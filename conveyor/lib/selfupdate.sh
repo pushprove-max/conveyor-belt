@@ -386,12 +386,21 @@ selfupdate_check() {
   cache_path=$(_su_cache_path)
   cached=$(_su_cache_read "$cache_path") || cached=''
   if [ -n "$cached" ]; then
-    fresh=$(jq -r --arg ch "$chan" --argjson ttl "$ttl" --argjson f "$force" --argjson now "$EPOCHSECONDS" '
+    fresh=$(jq -cr --arg ch "$chan" --argjson ttl "$ttl" --argjson f "$force" --argjson now "$EPOCHSECONDS" '
       ($now - (.checkedAt | fromdate? // ($now + 1))) as $age
-      | if $age >= 0 and (($f == 1 and $age < 60) or ($f == 0 and .channel == $ch and $age < $ttl)) then "yes" else empty end
+      | if $age >= 0 and $f == 1 and $age < 60 then
+          if .channel == $ch then "hit"
+          else {checkedAt: .checkedAt, channel: $ch, latest: null,
+                error: "--force cooldown active: last check was on \(.channel), wait \(60 - $age) s or omit --force"}
+          end
+        elif $age >= 0 and $f == 0 and .channel == $ch and $age < $ttl then "hit"
+        else empty end
     ' <<<"$cached" 2>/dev/null) || fresh=''
-    if [ "$fresh" = yes ]; then
+    if [ "$fresh" = hit ]; then
       _su_check_emit "$cached" "$as_json"
+      return $?
+    elif [ -n "$fresh" ]; then
+      _su_check_emit "$fresh" "$as_json"
       return $?
     fi
   fi

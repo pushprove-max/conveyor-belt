@@ -374,14 +374,21 @@ t_selfupdatecheck() {
   [ "$rc" = 0 ] && [ "$n_list" = 2 ] && [ "$n_view" = 1 ] \
     && [ "$(jq -r '.latest.notes' <<<"$out" | tr -d '\n' | LC_ALL=C wc -c | tr -d ' ')" -eq 16384 ] \
     || fail "--force after cooldown failed or re-fetched notes (rc=$rc list=$n_list view=$n_view): $out"
-  # 5. --force cooldown applies across channels: main --force and releases --force within 60 s make zero remote queries.
+  # 5. --force cooldown refuses cross-channel checks with exit 1 instead of returning the other channel's cache,
+  # while same-channel releases --force still hits cache; neither makes a remote query.
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel main --force --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(jq -r '.channel' <<<"$out")" = releases ] && [ "$(jq -r '.channel' "$cache")" = releases ] \
+  [ "$rc" = 1 ] \
+    && [ "$(jq -r '[.channel, (.latest | tostring), ((.error // "") | contains("cooldown") and contains("releases"))] | join("|")' <<<"$out")" = "main|null|true" ] \
+    && [ "$(jq -r '.channel' "$cache")" = releases ] \
     && [ "$(grep -cxF 'release list' "$d/gh.log")" = 2 ] \
-    || fail "cross-channel --force inside 60 s cooldown ran remote query (rc=$rc): out=$out gh=$(cat "$d/gh.log")"
+    || fail "cross-channel --force --json inside 60 s cooldown did not refuse for main (rc=$rc): out=$out gh=$(cat "$d/gh.log")"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel main --force 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *main* && $out == *cooldown* && $out != *'latest on releases'* ]] \
+    && [ "$(grep -cxF 'release list' "$d/gh.log")" = 2 ] \
+    || fail "cross-channel --force plain text inside 60 s cooldown did not refuse for main (rc=$rc): out=$out"
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --force --json 2>&1); rc=$?
-  [ "$rc" = 0 ] && [ "$(grep -cxF 'release list' "$d/gh.log")" = 2 ] \
-    || fail "releases --force inside 60 s cooldown hit gh (rc=$rc): $(cat "$d/gh.log")"
+  [ "$rc" = 0 ] && [ "$(jq -r '.channel' <<<"$out")" = releases ] && [ "$(grep -cxF 'release list' "$d/gh.log")" = 2 ] \
+    || fail "releases --force inside 60 s cooldown hit gh (rc=$rc): out=$out gh=$(cat "$d/gh.log")"
   # 6. Non-forced switch to --channel main queries mainof main without dropping cached release notes.
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update check --channel main --json 2>&1); rc=$?
   [ "$rc" = 0 ] && [ "$(jq -r '.channel + " " + .latest.commit + " " + .latest.version' <<<"$out")" = "main $B ${B:0:7}" ] \
