@@ -234,12 +234,13 @@ t_ibcoexistence() {
   [ "$rc" = 2 ] && [[ $out == 'usage: conveyor.sh '* && $out == *'ib-marker'* ]] \
     || fail "non-card A invocation did not hand off to B: rc=$rc out=$out"
 
-  # Running prune() with $IB_A and $IB_B before the newest two taken entries forces prune() to evaluate both:
+  # Running prune() with $IB_A and $IB_B before the newest three taken entries forces prune() to evaluate both:
   # it must keep A (in-flight card) and B (default-version in USES) while dropping the stale entries.
   jq -n --arg a "$IB_A" --arg b "$IB_B" \
     --arg d1 "1111111111111111111111111111111111111111" \
     --arg d2 "2222222222222222222222222222222222222222" \
-    '{commit:$d2,taken:[$a,$b,$d1,$d2]}' > "$R/.git/conveyor-engine.json"
+    --arg d3 "3333333333333333333333333333333333333333" \
+    '{commit:$d3,taken:[$a,$b,$d1,$d2,$d3]}' > "$R/.git/conveyor-engine.json"
   # shellcheck disable=SC2016 # expanded inside fx_in
   XDG_DATA_HOME="$IB_DATA" XDG_CONFIG_HOME="$IB_CFG" HOME="$IB_HOME" fx_in '
     . "$HERE/lib/install.sh" || exit 9

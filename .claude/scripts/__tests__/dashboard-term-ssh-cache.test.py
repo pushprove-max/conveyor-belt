@@ -2,7 +2,9 @@
 """Remote session listing cache and backoff tests for term_host_list_sessions() and GET /api/terms."""
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -203,6 +205,111 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
             r_abs = dh.get('/api/terms', self.jar)
             self.assertEqual((r_abs.json().get('sessions'), r_abs.json().get('hostError')), ([], None))
             self.assertEqual(run_ssh.call_count, 1)
+
+
+    def _make_remote_engine_fixture(self):
+        base = tempfile.mkdtemp(prefix='dhb.')
+        self.addCleanup(shutil.rmtree, base, True)
+        remote_repo, xdg, eng_dir = (os.path.join(base, n) for n in ('remote-repo', 'xdg', 'eng'))
+        commit_a, commit_b = 'a' * 40, 'b' * 40
+        bin_a = os.path.join(xdg, 'conveyor', 'versions', commit_a, 'bin')
+        bin_b = os.path.join(xdg, 'conveyor', 'versions', commit_b, 'bin')
+        eng_bin = os.path.join(eng_dir, 'bin')
+        for d in (remote_repo, bin_a, bin_b, eng_bin, os.path.join(eng_dir, 'conveyor', 'lib')):
+            os.makedirs(d)
+        dh.write(os.path.join(eng_dir, 'conveyor', 'conveyor.sh'), '#!/bin/sh\n', mode=0o755)
+        shutil.copy2(os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'lib', 'pluginpin.sh'),
+                     os.path.join(eng_dir, 'conveyor', 'lib', 'pluginpin.sh'))
+        probe_sh = os.path.join(base, 'probe-shell')
+        dh.write(probe_sh, '#!/bin/sh\nprintf "%s\\n" "$PATH"\n', mode=0o755)
+        base_env = {'HOME': base, 'XDG_DATA_HOME': xdg, 'SHELL': probe_sh, 'PATH': os.environ.get('PATH', '/usr/bin:/bin')}
+        return base, remote_repo, eng_dir, eng_bin, commit_a, bin_a, commit_b, bin_b, base_env
+
+    def test_remote_shell_host_prepends_engine_bin_without_local_stat(self):
+        # Bug (#3857): remote shell-host sessions did not prepend the remote project's engine install bin/
+        # to PATH, or inspected remote records[].main locally.
+        base, remote_repo, eng_dir, eng_bin, commit_a, bin_a, commit_b, bin_b, base_env = self._make_remote_engine_fixture()
+
+        def run_cmd(cwd, engine=None, env_override=None):
+            cmd = ds._term_host_shell_cmd(cwd, engine)
+            return subprocess.run(['/bin/sh', '-c', cmd], env={**base_env, **(env_override or {})},
+                                  capture_output=True, text=True, check=False)
+
+        self.assertEqual(run_cmd(remote_repo, eng_dir).stdout.strip().split(':')[0], eng_bin)
+        dh.write(os.path.join(remote_repo, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': commit_a}}))
+        self.assertEqual(run_cmd(remote_repo, eng_dir).stdout.strip().split(':')[0], bin_a)
+        dh.write(os.path.join(remote_repo, '.conveyor', 'project.json'), json.dumps({'plugin': {'follow': 'main'}}))
+        dh.write(os.path.join(remote_repo, '.git', 'conveyor-engine.json'), json.dumps({'commit': commit_b}))
+        self.assertEqual(run_cmd(remote_repo, eng_dir).stdout.strip().split(':')[0], bin_b)
+
+        # Malformed, missing-jq, and symlink packs must not fall back to engine/bin.
+        dh.write(os.path.join(remote_repo, '.conveyor', 'project.json'), '{bad')
+        bad_out = run_cmd(remote_repo, eng_dir).stdout.strip()
+        self.assertTrue(bad_out, 'probe shell must run for malformed pack')
+        self.assertNotEqual(bad_out.split(':')[0], eng_bin)
+
+        # Bug (E3): a jq-less PATH must still run probe_sh and fail closed even when /opt/homebrew/bin/jq exists.
+        no_jq_dir = os.path.join(base, 'no-jq')
+        os.makedirs(no_jq_dir)
+        dh.write(os.path.join(no_jq_dir, 'jq'), '#!/bin/sh\nexit 127\n', mode=0o755)
+        dh.write(os.path.join(remote_repo, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': commit_a}}))
+        no_jq_out = run_cmd(remote_repo, eng_dir, {'PATH': f'{no_jq_dir}:/usr/bin:/bin'}).stdout.strip()
+        self.assertTrue(no_jq_out, 'probe shell must run when jq fails')
+        self.assertEqual(no_jq_out.split(':')[0], no_jq_dir)
+
+        sym_repo = os.path.join(base, 'sym-repo')
+        os.makedirs(os.path.join(sym_repo, '.conveyor'))
+        os.symlink(os.path.join(remote_repo, '.conveyor', 'project.json'),
+                   os.path.join(sym_repo, '.conveyor', 'project.json'))
+        sym_out = run_cmd(sym_repo, eng_dir).stdout.strip()
+        self.assertTrue(sym_out, 'probe shell must run for symlink pack')
+        self.assertNotEqual(sym_out.split(':')[0], eng_bin)
+
+        # Remote non-existent local path: term_create_host_shell must never stat it locally.
+        ghost_cwd = '/nonexistent/remote-only/repo'
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': 'buildbox', 'ssh': TARGET, 'main': ghost_cwd, 'records': [{'repo': 'api', 'main': ghost_cwd}],
+        }))
+        seen_args = []
+        with mock.patch.object(ds, 'term_host_socket_path', return_value=OLD_SOCK), \
+                mock.patch.object(ds, 'term_host_list_sessions', return_value=[]), \
+                mock.patch.object(ds, 'term_tmux_host_run',
+                                  side_effect=lambda t, s, a, **kw: (seen_args.append(a), subprocess.CompletedProcess(a, 0, '1700000000\n', ''))[1]):
+            r_host = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, self.jar)
+        self.assertEqual(r_host.status, 201, r_host.body)
+        self.assertEqual(len(seen_args), 1)
+        self.assertIn(ghost_cwd, seen_args[0])
+        self.assertIn('pluginpin.sh', seen_args[0][seen_args[0].index(ghost_cwd) + 1])
+
+    def test_remote_shell_host_login_zsh_keeps_engine_bin_first(self):
+        # Bug (E2): remote login zsh rewriting PATH via path_helper and ~/.zprofile must still keep engine bin/ first.
+        # Bug (E5): macOS /etc/zshrc sets HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history while ZDOTDIR is the temp dir.
+        base, remote_repo, eng_dir, _, commit_a, bin_a, _, _, base_env = self._make_remote_engine_fixture()
+        dh.write(os.path.join(remote_repo, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': commit_a}}))
+        fake_zsh, fake_brew = os.path.join(base, 'zsh'), os.path.join(base, 'fake-brew', 'bin')
+        zdot_tmp, zsh_out = os.path.join(base, 'zdot-tmp'), os.path.join(base, 'zsh.out')
+        os.makedirs(fake_brew)
+        os.makedirs(zdot_tmp)
+        dh.write(fake_zsh, '#!/bin/sh\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zshenv" ] && . "${ZDOTDIR:-$HOME}/.zshenv"\n'
+                 'PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zprofile" ] && . "${ZDOTDIR:-$HOME}/.zprofile"\n'
+                 'HISTFILE="${ZDOTDIR:-$HOME}/.zsh_history"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zshrc" ] && . "${ZDOTDIR:-$HOME}/.zshrc"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zlogin" ] && . "${ZDOTDIR:-$HOME}/.zlogin"\n'
+                 f'printf "PATH=%s\\nHISTFILE=%s\\n" "$PATH" "${{HISTFILE-<unset>}}" > "{zsh_out}"\n', mode=0o755)
+        dh.write(os.path.join(base, '.zprofile'), f'PATH="{fake_brew}:$PATH"; export PATH\n')
+        cmd = ds._term_host_shell_cmd(remote_repo, eng_dir)
+        res = subprocess.run(['/bin/sh', '-c', cmd], env={**base_env, 'SHELL': fake_zsh, 'TMPDIR': zdot_tmp},
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(zsh_out, encoding='utf-8') as f:
+            kv = dict(line.strip().split('=', 1) for line in f if '=' in line)
+        got_zsh_path = kv.get('PATH', '')
+        self.assertEqual(got_zsh_path.split(':')[0], bin_a)
+        self.assertIn(fake_brew, got_zsh_path.split(':'))
+        self.assertEqual(kv.get('HISTFILE'), os.path.join(base, '.zsh_history'))
+        self.assertEqual(os.listdir(zdot_tmp), [])
 
 
 if __name__ == '__main__':

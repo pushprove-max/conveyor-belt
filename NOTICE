@@ -20,3 +20,7 @@ This product includes STE80 Humanizer (https://github.com/Dodaios/ste80-humanize
 0d6f7994a581205aba615e0663a4c509d8a35c7d, in conveyor/rules/ste80.md, Copyright (c) 2026 Dodaios,
 licensed under the MIT License. Its Pass 1 is adapted from humanizer (https://github.com/blader/humanizer),
 Copyright (c) 2025 Siqi Chen, licensed under the MIT License (both in conveyor/rules/ste80-LICENSE).
+
+This product includes termaid 0.16.0 (https://github.com/fasouto/termaid), from its claude-plugin branch at commit
+9f58359f1bb9d537c0e1208d879de46659c11f22, in conveyor/vendor/termaid/, Copyright (c) 2026 Fabio Souto, licensed under
+the MIT License (see conveyor/vendor/termaid/LICENSE).

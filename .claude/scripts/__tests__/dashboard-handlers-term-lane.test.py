@@ -33,6 +33,10 @@ def lane_env_args(main_real):
     return args
 
 
+def wrap_lane_cmd(cmd):
+    return ds.term_prepend_path_cmd(os.path.join(ds.PLUGIN_ROOT, 'bin'), cmd)
+
+
 def unlock_local(jar):
     return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
 
@@ -63,7 +67,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
     def setUp(self):
         dh.fresh()
 
-    def _start_tmux_fixture(self):
+    def _start_tmux_fixture(self, extra_env=None):
         if not REAL_TMUX:
             self.skipTest('tmux not installed')
         sock_dir = tempfile.mkdtemp(prefix='ctl.')
@@ -85,6 +89,8 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         for cli in ('claude', 'codex', 'opencode', 'agy'):
             dh.write(os.path.join(dh.BIN, cli), '#!/usr/bin/env bash\nexec cat\n', mode=0o755)
         env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        if extra_env:
+            env.update(extra_env)
         res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
                              env=env, capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, f'tmux start-server failed: {res.stderr!r}')
@@ -170,7 +176,13 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 self.assertNotIn('@conveyor_mode', launch)
             else:
                 self.assertIn('@conveyor_mode auto', launch)
-            self.assertIn(f'-c {real_wt} {env_prefix} {expect_cmd} ; set-option', launch)
+            if cli == 'shell-local':
+                want_shell = ds.term_prepend_path_cmd(
+                    os.path.join(ds.PLUGIN_ROOT, 'bin'), None, env_args=lane_env_args(os.path.realpath(api)),
+                )
+                self.assertIn(f'-c {real_wt} {want_shell} ; set-option', launch)
+            else:
+                self.assertIn(f'-c {real_wt} {wrap_lane_cmd(f"{env_prefix} {expect_cmd}")} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # Explicit records[].lanes.fast.worktree is also honored when it is a verified linked worktree on fast-lane.
@@ -293,10 +305,39 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(r_mismatch.status, 201, r_mismatch.body)
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r_mismatch.json()['id']}, jar).status, 200)
 
+    def _assert_research_model_catalog(self, api, pack_path, jar):
+        # Without clis.json, falls back to MODELS0 (folding Antigravity slugs into base model + slug efforts).
+        init_cap = dh.get('/api/terms', jar).json()
+        models0_got = init_cap['models']['api']
+        self.assertEqual(init_cap['researchModels'], {})
+        self.assertIn('claude-opus-5-5', models0_got['claude'])
+        self.assertIn('gpt-6.2-sol', models0_got['codex'])
+        self.assertEqual(models0_got['opencode'], [])
+        self.assertEqual(models0_got['antigravity'], ['gemini-4-neon'])
+        self.assertEqual(init_cap['efforts']['antigravity']['gemini-4-neon'], ['low', 'medium', 'high', 'xhigh'])
+
+        # clis.json drives models and efforts even when project.json models.allowed is narrower.
+        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
+            'claude': None,
+            'codex': ['cx-from-clis', 'cx-build'],
+            'opencode': ['p/m', 'missing-slash'],
+            'antigravity': ['gemini-4-neon-low', 'gemini-4-neon-high', 'gemini-plain', '-bad-agy'],
+        }}))
+        dh.write(pack_path, json.dumps({
+            'lanes': {'research': {'cli': 'claude', 'model': 'cl-1', 'effort': 'low'}},
+            'models': {'allowed': {'claude': ['cl-1'], 'codex-builder': ['cx-only-pack']}},
+        }))
+        cap = dh.get('/api/terms', jar).json()
+        self.assertEqual(cap['researchModels'], {'api': 'cl-1'})
+        self.assertEqual(cap['models']['api']['codex'], ['cx-from-clis', 'cx-build'])
+        self.assertEqual(cap['models']['api']['opencode'], ['opencode:p/m'])
+        self.assertEqual(cap['models']['api']['antigravity'], ['gemini-4-neon', 'gemini-plain'])
+        self.assertEqual(cap['efforts']['antigravity']['gemini-4-neon'], ['low', 'high'])
+        self.assertEqual(cap['efforts']['antigravity']['gemini-plain'], ['low', 'medium', 'high', 'xhigh', 'max'])
+
     def test_repo_models_and_research_lane_cli_model_override(self):
-        # Bug (#3853): GET /api/terms served no per-repo okmodels('builder') map, POST /api/terms ignored/rejected
-        # model overrides, refused lane-research with cli != lanes.research.cli (409), or allowed models from another
-        # CLI / reviewer-only codex list / invalid shapes instead of returning 400.
+        # Bug (#3861): GET /api/terms returned models.allowed instead of clis.json/MODELS0 with folded Antigravity
+        # models and per-model efforts, or POST /api/terms failed to resolve/validate effort flags for Research lane.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
         wt = add_worktree(api, f'{api}-research', 'unused', detach=True)
@@ -307,81 +348,66 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         conveyor_sh = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
         pack_path = os.path.join(api, '.conveyor', 'project.json')
 
-        # Default pack falls back to MODELS0 (no codex-builder or opencode models) and omits researchModels.
-        init_cap = dh.get('/api/terms', jar).json()
-        models0_got = init_cap['models']['api']
-        self.assertEqual(init_cap['researchModels'], {})
-        self.assertIn('claude-opus-5-5', models0_got['claude'])
-        self.assertEqual(models0_got['codex'], [])
-        self.assertEqual(models0_got['opencode'], [])
-        self.assertTrue(models0_got['antigravity'])
+        self._assert_research_model_catalog(api, pack_path, jar)
 
-        # Pack models.allowed uses okmodels('builder'): codex comes from codex-builder (not reviewer-only codex),
-        # opencode keeps the opencode: prefix and filters invalid entries, and antigravity filters invalid slugs.
-        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'),
-                 json.dumps({'clis': {'codex': ['cx-from-clis']}}))
-        dh.write(pack_path, json.dumps({
-            'lanes': {'research': {'cli': 'claude', 'model': 'cl-1', 'effort': 'low'}},
-            'models': {'allowed': {
-                'claude': ['cl-1'],
-                'codex': ['cx-rev-only'],
-                'codex-builder': ['cx-build'],
-                'opencode': ['opencode:p/m', 'missing-prefix'],
-                'antigravity': ['gem-1', '-bad-agy'],
-            }},
-        }))
-        cap = dh.get('/api/terms', jar).json()
-        self.assertEqual(cap['researchModels'], {'api': 'cl-1'})
-        self.assertEqual(cap['models']['api'], {
-            'claude': ['cl-1'],
-            'codex': ['cx-build'],
-            'opencode': ['opencode:p/m'],
-            'antigravity': ['gem-1'],
-        })
-
-        # Override CLI + model for lane-research (including preserving opencode: prefix for research.sh prepare()).
-        for cli, model in (('codex', 'cx-build'), ('opencode', 'opencode:p/m')):
-            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': cli, 'model': model}, jar)
-            self.assertEqual(r.status, 201, f'{cli}/{model}: {r.body!r}')
+        # Override CLI + model + effort for lane-research (Antigravity slug folds into --model gemini-4-neon-high;
+        # folded Antigravity model with no effort passes --model gemini-4-neon without --effort).
+        for cli, model, effort, want_flags in (
+            ('codex', 'cx-from-clis', 'high', '--model cx-from-clis --effort high'),
+            ('opencode', 'opencode:p/m', 'low', '--model opencode:p/m --effort low'),
+            ('antigravity', 'gemini-4-neon', 'high', '--model gemini-4-neon-high'),
+            ('antigravity', 'gemini-4-neon', None, '--model gemini-4-neon'),
+            ('antigravity', 'gemini-plain', 'max', '--model gemini-plain --effort max'),
+        ):
+            payload = {'kind': 'lane-research', 'repo': 'api', 'cli': cli, 'model': model}
+            if effort is not None:
+                payload['effort'] = effort
+            r = dh.post('/api/terms', payload, jar)
+            self.assertEqual(r.status, 201, f'{cli}/{model}/{effort}: {r.body!r}')
             sess = r.json()
             self.assertEqual(sess['model'], model)
+            if effort is not None:
+                self.assertEqual(sess['effort'], effort)
+            else:
+                self.assertNotIn('effort', sess)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {wt_real}' in ln), '')
-            expected = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --model {model} --mode auto'
-            self.assertIn(f'-c {wt_real} {expected} ; set-option', launch)
+            expected = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} {want_flags} --mode auto'
+            self.assertIn(f'-c {wt_real} {wrap_lane_cmd(expected)} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
-        # Empty or omitted model passes no --model flag.
+        # Empty or omitted model passes no --model or --effort flag.
         for body in (
             {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'},
-            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': ''},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': '', 'effort': ''},
         ):
             r = dh.post('/api/terms', body, jar)
             self.assertEqual(r.status, 201, r.body)
             sess = r.json()
             self.assertNotIn('model', sess)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {wt_real}' in ln), '')
-            self.assertIn(f'{conveyor_sh} lane research exec --cli codex --mode auto ; set-option', launch)
+            self.assertIn(f"{conveyor_sh} lane research exec --cli codex --mode auto' ; set-option", launch)
             self.assertNotIn('--model', launch)
+            self.assertNotIn('--effort', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
-        # Disallowed, cross-CLI, reviewer-only, unprefixed opencode, and malformed models return 400.
-        for cli, bad_model in (
-            ('codex', 'cl-1'),
-            ('codex', 'cx-rev-only'),
-            ('codex', 'cx-from-clis'),
-            ('claude', 'cx-build'),
-            ('opencode', 'p/m'),
-            ('antigravity', '-bad-agy'),
-            ('codex', '-flag'),
-            ('codex', 'has space'),
-            ('codex', None),
-            ('codex', 123),
-            ('codex', True),
-            ('codex', []),
-            ('codex', {}),
+        # Disallowed, cross-CLI, unprefixed opencode, bad effort, effort without model, and malformed values return 400.
+        for body in (
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': 'cx-only-pack'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude', 'model': 'cx-build'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'opencode', 'model': 'p/m'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'antigravity', 'model': '-bad-agy'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'antigravity', 'model': 'gemini-4-neon', 'effort': 'max'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'effort': 'high'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': '-flag'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': 'has space'},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': None},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': 123},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': True},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': []},
+            {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex', 'model': {}},
         ):
-            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': cli, 'model': bad_model}, jar)
-            self.assertEqual(r.status, 400, f'should reject {cli}/{bad_model!r}: {r.status} {r.body!r}')
+            r = dh.post('/api/terms', body, jar)
+            self.assertEqual(r.status, 400, f'should reject {body!r}: {r.status} {r.body!r}')
 
         # Invalid lanes.research.model is omitted from researchModels while valid cli stays in researchClis.
         dh.write(pack_path, json.dumps({'lanes': {'research': {'cli': 'claude', 'model': '-bad', 'effort': 'low'}}}))
@@ -389,69 +415,71 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(bad_rm['researchClis'], {'api': 'claude'})
         self.assertEqual(bad_rm['researchModels'], {})
 
-        # Malformed models.allowed omits repo from models and refuses model requests with 400.
+        # Antigravity lanes.research.model slug is folded in researchModels so the UI preselects it.
         dh.write(pack_path, json.dumps({
-            'lanes': {'research': {'cli': 'claude', 'model': 'cl-1', 'effort': 'low'}},
-            'models': {'allowed': 'invalid'},
+            'lanes': {'research': {'cli': 'antigravity', 'model': 'gemini-4-neon-high', 'effort': 'high'}},
         }))
-        self.assertNotIn('api', dh.get('/api/terms', jar).json()['models'])
-        r_bad_pack = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'claude', 'model': 'cl-1'}, jar)
-        self.assertEqual(r_bad_pack.status, 400)
+        self.assertEqual(dh.get('/api/terms', jar).json()['researchModels'], {'api': 'gemini-4-neon'})
 
     def test_lane_fast_model_validation_and_flags(self):
-        # Bug (#3853): lane-fast ignored or rejected model overrides, failed to strip opencode: prefix for
-        # `opencode --model <ocmodel>`, or accepted disallowed models / model on shell-local.
+        # Bug (#3861): lane-fast used models.allowed instead of clis.json/MODELS0 and dropped effort flags.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
         fast_wt = add_worktree(api, os.path.join(dh.M, 'fast-wt'), 'fast-lane')
         self._write_host([{'repo': 'api', 'main': api, 'lanes': {'fast': {'worktree': fast_wt}}}])
-        dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({
-            'models': {'allowed': {
-                'claude': ['cl-1'],
-                'codex': ['cx-rev-only'],
-                'codex-builder': ['cx-build'],
-                'opencode': ['opencode:p/m'],
-                'antigravity': ['gem-1'],
-            }},
-        }))
+        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
+            'claude': None,
+            'codex': ['cx-build'],
+            'opencode': ['p/m'],
+            'antigravity': ['gemini-4-neon-low', 'gemini-4-neon-high', 'gemini-plain'],
+        }}))
         jar = self._enroll_and_unlock()
         fast_real = os.path.realpath(fast_wt)
         env_prefix = shlex.join(lane_env_args(os.path.realpath(api)))
 
-        for cli, model, want_cmd in (
-            ('claude', 'cl-1', 'claude --model cl-1 --permission-mode auto'),
-            ('codex', 'cx-build', 'codex --model cx-build --approve-for-me'),
-            ('opencode', 'opencode:p/m', 'opencode --model p/m --auto'),
-            ('antigravity', 'gem-1', 'agy --model gem-1 --mode auto'),
+        for cli, model, effort, want_cmd in (
+            ('claude', 'claude-opus-5-5', 'high', 'claude --model claude-opus-5-5 --effort high --permission-mode auto'),
+            ('codex', 'cx-build', 'high', "codex -m cx-build -c 'model_reasoning_effort=\"high\"' --approve-for-me"),
+            ('opencode', 'opencode:p/m', 'low', "opencode -m 'p/m#low' --auto"),
+            ('antigravity', 'gemini-4-neon', 'high', 'agy --model gemini-4-neon-high --mode auto'),
+            ('antigravity', 'gemini-plain', 'max', 'agy --model gemini-plain --effort max --mode auto'),
+            ('opencode', 'opencode:p/m', None, 'opencode -m p/m --auto'),
         ):
-            r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': cli, 'model': model}, jar)
-            self.assertEqual(r.status, 201, f'{cli}/{model}: {r.body!r}')
+            payload = {'kind': 'lane-fast', 'repo': 'api', 'cli': cli, 'model': model}
+            if effort is not None:
+                payload['effort'] = effort
+            r = dh.post('/api/terms', payload, jar)
+            self.assertEqual(r.status, 201, f'{cli}/{model}/{effort}: {r.body!r}')
             sess = r.json()
             self.assertEqual(sess['model'], model)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
-            self.assertIn(f'-c {fast_real} {env_prefix} {want_cmd} ; set-option', launch)
+            self.assertIn(f'-c {fast_real} {wrap_lane_cmd(f"{env_prefix} {want_cmd}")} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
-        # CLI default (omitted or empty model) passes no --model flag.
+        # CLI default (omitted or empty model) passes no --model / -m / --effort flag.
         for body in (
             {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude'},
-            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude', 'model': ''},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude', 'model': '', 'effort': ''},
         ):
             r = dh.post('/api/terms', body, jar)
             self.assertEqual(r.status, 201, r.body)
             launch = next((ln for ln in dh.lines(log) if f'-s {r.json()["id"]} -c {fast_real}' in ln), '')
             self.assertNotIn('--model', launch)
+            self.assertNotIn('--effort', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
 
-        # Disallowed models and model on shells are rejected with 400.
+        # Disallowed models, invalid efforts, effort without model, and model/effort on shells are rejected with 400.
         for bad in (
-            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex', 'model': 'cl-1'},
-            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex', 'model': 'cx-rev-only'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex', 'model': 'claude-opus-5-5'},
             {'kind': 'lane-fast', 'repo': 'api', 'cli': 'opencode', 'model': 'p/m'},
-            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'model': 'cl-1'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'antigravity', 'model': 'gemini-4-neon', 'effort': 'max'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex', 'effort': 'high'},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'model': 'claude-opus-5-5'},
             {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'model': ''},
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local', 'effort': 'high'},
             {'kind': 'shell-local', 'repo': 'api', 'model': ''},
             {'kind': 'shell-host', 'repo': 'api', 'model': ''},
+            {'kind': 'shell-local', 'repo': 'api', 'effort': 'high'},
         ):
             self.assertEqual(dh.post('/api/terms', bad, jar).status, 400, f'should reject {bad!r}')
 
@@ -498,7 +526,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             launch = next((ln for ln in tmux_lines if f'-s {sess["id"]} -c {wt_real}' in ln), '')
             self.assertTrue(launch, f'expected tmux launch in {wt_real} for {cli}: {tmux_lines!r}')
             expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode auto'
-            self.assertIn(f'-c {wt_real} {expected_cmd} ; set-option', launch)
+            self.assertIn(f'-c {wt_real} {wrap_lane_cmd(expected_cmd)} ; set-option', launch)
             self.assertIn('@conveyor_kind lane-research', launch)
             self.assertIn('@conveyor_repo api', launch)
             self.assertIn(f'@conveyor_cli {cli}', launch)
@@ -571,9 +599,10 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertIn('Research lane folder', str(ctx.exception))
             self.assertIn('not owned by this user', str(ctx.exception))
 
-    def test_lane_research_prefers_checkout_script_and_unsets_env(self):
-        # Bug: term_create_lane_research() hardcoded PLUGIN_ROOT/conveyor/conveyor.sh instead of reusing
-        # _term_foreman_script(main_real), and did not unset CONVEYOR_FOREMAN* / CONVEYOR_CARD.
+    def test_lane_research_uses_plugin_root_script_and_unsets_env(self):
+        # Bug (#3862): _term_foreman_script() returned <cwd>/conveyor/conveyor.sh before
+        # PLUGIN_ROOT/conveyor/conveyor.sh, so a stale main checkout ran an older conveyor.sh
+        # lacking --model/--mode; also verifies CONVEYOR_FOREMAN* / CONVEYOR_CARD are unset.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
         wt = add_worktree(api, f'{api}-research', 'unused', detach=True)
@@ -585,30 +614,25 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         api_real = os.path.realpath(api)
         wt_real = os.path.realpath(wt)
         env_prefix = shlex.join(lane_env_args(api_real))
+        plugin_conv = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
 
         local_conv = os.path.join(api_real, 'conveyor', 'conveyor.sh')
         dh.write(local_conv, '#!/usr/bin/env bash\nexec cat\n', mode=0o755)
-        # Prefer the checkout copy even when PLUGIN_ROOT also has conveyor/conveyor.sh.
-        r_pref = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
-        self.assertEqual(r_pref.status, 201, r_pref.body)
-        pref_id = r_pref.json()['id']
-        pref_launch = next((ln for ln in dh.lines(log) if f'-s {pref_id} -c {wt_real}' in ln), '')
-        self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex --mode auto ; set-option', pref_launch)
-        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': pref_id}, jar).status, 200)
+        # Always run PLUGIN_ROOT's script even when the main checkout has its own conveyor/conveyor.sh.
+        r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
+        self.assertEqual(r.status, 201, r.body)
+        sess_id = r.json()['id']
+        launch = next((ln for ln in dh.lines(log) if f'-s {sess_id} -c {wt_real}' in ln), '')
+        self.assertIn(
+            f'{wrap_lane_cmd(f"{env_prefix} bash {plugin_conv} lane research exec --cli codex --mode auto")} ; set-option',
+            launch,
+        )
+        self.assertNotIn(local_conv, launch)
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess_id}, jar).status, 200)
 
-        # Also succeed when PLUGIN_ROOT has no conveyor.sh.
+        # When PLUGIN_ROOT has no conveyor.sh, return 503 even if the main checkout has one.
         fake_plugin = os.path.join(dh.M, 'empty-plugin')
         os.makedirs(fake_plugin, exist_ok=True)
-        with mock.patch.object(ds, 'PLUGIN_ROOT', fake_plugin):
-            r = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
-            self.assertEqual(r.status, 201, r.body)
-            sess_id = r.json()['id']
-            launch = next((ln for ln in dh.lines(log) if f'-s {sess_id} -c {wt_real}' in ln), '')
-            self.assertIn(f'{env_prefix} bash {local_conv} lane research exec --cli codex --mode auto ; set-option', launch)
-            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess_id}, jar).status, 200)
-
-        # When neither checkout nor PLUGIN_ROOT has conveyor.sh, return 503.
-        os.remove(local_conv)
         with mock.patch.object(ds, 'PLUGIN_ROOT', fake_plugin):
             r_miss = dh.post('/api/terms', {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'}, jar)
             self.assertEqual(r_miss.status, 503)
@@ -770,7 +794,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             sess = r.json()
             self.assertEqual(sess['mode'], mode)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
-            self.assertIn(f'-c {fast_real} {env_prefix} {expect_cmd} ; set-option', launch)
+            self.assertIn(f'-c {fast_real} {wrap_lane_cmd(f"{env_prefix} {expect_cmd}")} ; set-option', launch)
             self.assertIn(f'@conveyor_mode {mode}', launch)
             self.assertNotIn('--dangerously-bypass-hook-trust', launch)
             self.assertNotIn('--bare', launch)
@@ -797,11 +821,172 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 self.assertEqual(sess['mode'], mode)
                 launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {res_real}' in ln), '')
                 expected_cmd = f'{env_prefix} bash {conveyor_sh} lane research exec --cli {cli} --mode {mode}'
-                self.assertIn(f'-c {res_real} {expected_cmd} ; set-option', launch)
+                self.assertIn(f'-c {res_real} {wrap_lane_cmd(expected_cmd)} ; set-option', launch)
                 self.assertIn(f'@conveyor_mode {mode}', launch)
                 self.assertNotIn('--dangerously-bypass-hook-trust', launch)
                 self.assertNotIn('--bare', launch)
                 self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+
+    def test_session_prepends_engine_bin_to_path(self):
+        # Bug (#3857): /terminal sessions did not prepend the project's engine install bin/ folder to PATH,
+        # and tmux 3.6 ignores PATH passed via `new-session -e PATH=...` or `set-environment -t`.
+        fifo_dir = tempfile.mkdtemp(prefix='ctp.')
+        fifo = os.path.join(fifo_dir, 'path.fifo')
+        os.mkfifo(fifo)
+        probe_sh = os.path.join(fifo_dir, 'probe-shell')
+        dh.write(
+            probe_sh,
+            f'#!/usr/bin/env sh\n'
+            f'if [ "${{1:-}}" = "-c" ]; then shift; exec sh -c "$@"; fi\n'
+            f'printf "%s\\n" "$PATH" > "{fifo}"\n'
+            f'exec cat\n',
+            mode=0o755,
+        )
+        self.addCleanup(shutil.rmtree, fifo_dir, True)
+
+        log = self._start_tmux_fixture(extra_env={'SHELL': probe_sh})
+        api = init_main_repo(os.path.join(dh.M, 'api'))
+        lanes_dir = os.path.join(dh.M, 'lanes')
+        os.makedirs(lanes_dir, exist_ok=True)
+        add_worktree(api, os.path.join(lanes_dir, 'api-fast-lane'), 'fast-lane')
+        self._write_host([{'repo': 'api', 'main': api}], extra={'lanesDir': lanes_dir})
+        jar = self._enroll_and_unlock()
+
+        def read_path(body):
+            r = dh.post('/api/terms', body, jar)
+            self.assertEqual(r.status, 201, r.body)
+            with open(fifo, encoding='utf-8') as f:
+                val = f.readline().strip()
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+            return val
+
+        plugin_bin = os.path.join(ds.PLUGIN_ROOT, 'bin')
+        # 1) Default pack (no plugin key) uses PLUGIN_ROOT/bin.
+        self.assertEqual(read_path({'kind': 'shell-local', 'repo': 'api'}).split(':')[0], plugin_bin)
+
+        # 2) Explicit plugin.commit and plugin.follow use $XDG_DATA_HOME/conveyor/versions/<commit>/bin (also from lane).
+        xdg = os.path.join(dh.M, 'xdg-data')
+        commit_a, commit_b = 'a' * 40, 'b' * 40
+        bin_a = os.path.join(xdg, 'conveyor', 'versions', commit_a, 'bin')
+        bin_b = os.path.join(xdg, 'conveyor', 'versions', commit_b, 'bin')
+        os.makedirs(bin_a, exist_ok=True)
+        os.makedirs(bin_b, exist_ok=True)
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': xdg}):
+            dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': commit_a}}))
+            self.assertEqual(read_path({'kind': 'shell-local', 'repo': 'api'}).split(':')[0], bin_a)
+
+            dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({'plugin': {'follow': 'main'}}))
+            dh.write(os.path.join(api, '.git', 'conveyor-engine.json'), json.dumps({'commit': commit_b}))
+            self.assertEqual(read_path({'kind': 'shell-local', 'repo': 'api'}).split(':')[0], bin_b)
+            # Fast lane resolves bin/ from main_real, not the linked worktree (which has no .git/conveyor-engine.json).
+            self.assertEqual(
+                read_path({'kind': 'lane-fast', 'repo': 'api', 'cli': 'shell-local'}).split(':')[0],
+                bin_b,
+            )
+
+            # 3) Invalid, ambiguous, symlink, or missing-bin pinned packs never fall back to PLUGIN_ROOT/bin.
+            for label, payload in (
+                ('bad json', '{'),
+                ('non-object', '[]'),
+                ('bad plugin type', json.dumps({'plugin': 'bad'})),
+                ('both commit and follow', json.dumps({'plugin': {'commit': commit_a, 'follow': 'main'}})),
+                ('bad commit', json.dumps({'plugin': {'commit': 'short'}})),
+                ('bad follow', json.dumps({'plugin': {'follow': 'dev'}})),
+                ('missing bin', json.dumps({'plugin': {'commit': 'c' * 40}})),
+                ('empty plugin obj', json.dumps({'plugin': {}})),
+            ):
+                dh.write(os.path.join(api, '.conveyor', 'project.json'), payload)
+                self.assertIsNone(ds.term_engine_bin_dir(api), f'{label} must not fall back')
+
+            sym_repo = os.path.join(dh.M, 'sym-repo')
+            os.makedirs(os.path.join(sym_repo, '.conveyor'), exist_ok=True)
+            os.symlink(os.path.join(api, '.conveyor', 'project.json'),
+                       os.path.join(sym_repo, '.conveyor', 'project.json'))
+            self.assertIsNone(ds.term_engine_bin_dir(sym_repo), 'symlink pack must not fall back')
+
+        # Path containing ':' would split PATH into bogus segments and must be rejected.
+        colon_xdg = os.path.join(dh.M, 'xdg:colon')
+        os.makedirs(os.path.join(colon_xdg, 'conveyor', 'versions', commit_a, 'bin'), exist_ok=True)
+        dh.write(os.path.join(api, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': commit_a}}))
+        with mock.patch.dict(os.environ, {'XDG_DATA_HOME': colon_xdg}):
+            self.assertIsNone(ds.term_engine_bin_dir(api), 'colon in bin dir must be rejected')
+
+        self.assertTrue(any('__cv_bin=' in ln for ln in dh.lines(log)))
+
+    def test_login_zsh_keeps_engine_bin_first_after_profile_rewrite(self):
+        # Bug (E2, #3857): login zsh (macOS path_helper + ~/.zprofile brew shellenv) rewrites PATH after env setup.
+        # Bug (E5, #3857): /etc/zshrc sets HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history while ZDOTDIR is the temp dir.
+        base = tempfile.mkdtemp(prefix='ctl-zsh.')
+        self.addCleanup(shutil.rmtree, base, True)
+        home_dir, zdot_dir, tmp_dir = (os.path.join(base, n) for n in ('home', 'zdot', 'tmp'))
+        fake_brew, out_file = os.path.join(base, 'fake-brew', 'bin'), os.path.join(base, 'probe.out')
+        for d in (home_dir, zdot_dir, tmp_dir, fake_brew):
+            os.makedirs(d)
+        fake_zsh = os.path.join(base, 'zsh')
+        dh.write(fake_zsh, '#!/bin/sh\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zshenv" ] && . "${ZDOTDIR:-$HOME}/.zshenv"\n'
+                 'PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zprofile" ] && . "${ZDOTDIR:-$HOME}/.zprofile"\n'
+                 'HISTFILE="${ZDOTDIR:-$HOME}/.zsh_history"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zshrc" ] && . "${ZDOTDIR:-$HOME}/.zshrc"\n'
+                 '[ -r "${ZDOTDIR:-$HOME}/.zlogin" ] && . "${ZDOTDIR:-$HOME}/.zlogin"\n'
+                 'printf "PATH=%s\\nZDOTDIR=%s\\nHISTFILE=%s\\nRC_HISTFILE=%s\\nMARK=%s\\n" '
+                 '"$PATH" "${ZDOTDIR-<unset>}" "${HISTFILE-<unset>}" "${CV_RC_HF-<unset>}" "${CV_MARK:-}" > "$CV_PROBE_OUT"\n',
+                 mode=0o755)
+        dh.write(os.path.join(zdot_dir, '.zshenv'), 'CV_MARK="env"\n')
+        dh.write(os.path.join(zdot_dir, '.zprofile'), f'PATH="{fake_brew}:$PATH"; export PATH; CV_MARK="${{CV_MARK}},prof"\n')
+        dh.write(os.path.join(zdot_dir, '.zshrc'), f'CV_RC_HF="${{HISTFILE-<unset>}}"; PATH="{fake_brew}:$PATH"; export PATH; CV_MARK="${{CV_MARK}},rc"\n')
+        dh.write(os.path.join(zdot_dir, '.zlogin'), 'CV_MARK="${CV_MARK},login"\n')
+        eng_bin = os.path.join(ds.PLUGIN_ROOT, 'bin')
+        res = subprocess.run(
+            ['/bin/sh', '-c', ds.term_prepend_path_cmd(eng_bin, None)],
+            env={'PATH': '/usr/bin:/bin', 'HOME': home_dir, 'ZDOTDIR': zdot_dir,
+                 'TMPDIR': tmp_dir, 'SHELL': fake_zsh, 'CV_PROBE_OUT': out_file},
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        with open(out_file, encoding='utf-8') as f:
+            kv = dict(line.strip().split('=', 1) for line in f if '=' in line)
+        expected_hf = os.path.join(zdot_dir, '.zsh_history')
+        self.assertEqual(kv.get('PATH', '').split(':')[0], eng_bin)
+        self.assertIn(fake_brew, kv.get('PATH', '').split(':'))
+        self.assertEqual(kv.get('ZDOTDIR'), zdot_dir)
+        self.assertEqual(kv.get('RC_HISTFILE'), expected_hf)
+        self.assertEqual(kv.get('HISTFILE'), expected_hf)
+        self.assertEqual(kv.get('MARK'), 'env,prof,rc,login')
+        self.assertEqual(os.listdir(tmp_dir), [], 'temporary ZDOTDIR must be removed in .zlogin')
+
+    def test_login_bash_lane_shell_keeps_engine_bin_first(self):
+        # Bug (E2, #3857): interactive login bash (~/.bash_profile) rewrites PATH on Fast lane shell-local.
+        bash_bin = shutil.which('bash')
+        if not (bash_bin and REAL_TMUX):
+            self.skipTest('bash or tmux not installed')
+        base = tempfile.mkdtemp(prefix='ctl-bash.')
+        self.addCleanup(shutil.rmtree, base, True)
+        home_dir, bash_tmp, fake_brew = (os.path.join(base, n) for n in ('home', 'tmp', 'fake-brew/bin'))
+        for d in (home_dir, bash_tmp, fake_brew):
+            os.makedirs(d)
+        fifo = os.path.join(base, 'bash.fifo')
+        os.mkfifo(fifo)
+        dh.write(os.path.join(home_dir, '.bash_profile'),
+                 f'PATH="{fake_brew}:$PATH"; export PATH\n'
+                 f'PROMPT_COMMAND=\'printf "%s\\n" "$PATH" > "{fifo}"; unset PROMPT_COMMAND\'\n')
+        self._start_tmux_fixture(extra_env={'SHELL': bash_bin, 'HOME': home_dir, 'TMPDIR': bash_tmp})
+        api = init_main_repo(os.path.join(dh.M, 'api-bash'))
+        lanes_dir = os.path.join(dh.M, 'lanes-bash')
+        os.makedirs(lanes_dir, exist_ok=True)
+        add_worktree(api, os.path.join(lanes_dir, 'api-bash-fast-lane'), 'fast-lane')
+        self._write_host([{'repo': 'api-bash', 'main': api}], extra={'lanesDir': lanes_dir})
+        jar = self._enroll_and_unlock()
+        r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api-bash', 'cli': 'shell-local'}, jar)
+        self.assertEqual(r.status, 201, r.body)
+        with open(fifo, encoding='utf-8') as f:
+            got_path = f.readline().strip()
+        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+        self.assertEqual(got_path.split(':')[0], os.path.join(ds.PLUGIN_ROOT, 'bin'))
+        self.assertIn(fake_brew, got_path.split(':'))
+        self.assertEqual(os.listdir(bash_tmp), [], 'temporary bash --rcfile must be removed')
 
 
 if __name__ == '__main__':

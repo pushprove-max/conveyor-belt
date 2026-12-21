@@ -59,7 +59,7 @@ the Board's top strip, before **Live Floor**, and opens by default on a bare Boa
 `?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
 **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board** and **Pulse** links and the **Pulse** dock toggle stay
-hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). You can also open it from **Menu → Terminal** at
+hidden, and **Pop out ↗** opens the standalone page in a new tab with the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
 
@@ -122,13 +122,15 @@ terminal** to open the **New terminal** dialog. Use **Session** to pick **Forema
 (default: **Foreman**). **Foreman** starts a Foreman with the selected CLI, a local shell or a build-host shell over
 non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`). **Fast lane** and **Research lane** start the selected
 lane session. **Research lane** enables **Claude Code**, **Codex**, **OpenCode** and **Antigravity** in **CLI**, and
-selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick a
-model from that CLI's allowed models in the project pack (`models.allowed`, or the defaults). **Foreman** and **Fast
-lane** start on **CLI default** (no model flag). **Research lane** omits **CLI default** and selects
-`lanes.research.model` first when it is in the selected CLI's list, or the first model in that list. When the selected
-CLI has no allowed models in **Research lane**, **Model** and **Start terminal** are disabled; pick another CLI or allow
-a model for it in the project pack. **Model** stays hidden and disabled for **Login shell**, **Build-host shell (SSH)**
-and unconfigured **Research lane** projects. For
+selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
+from every model the selected CLI offers on this host (`clis.json`, or the built-in defaults). OpenCode models keep
+their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
+**Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
+**Model** is **CLI default**. **Foreman** and **Fast lane** start on **CLI default** (no model flag). **Research lane**
+omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
+the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
+terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
+disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
 guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
 (SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
@@ -172,8 +174,10 @@ local and remote sessions, the rail header shows each label separated by a comma
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
-- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Dragging to select text does
-  not open the link, and links with `javascript:`, `data:` or other schemes are ignored.
+- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. A `file://` link that a CLI
+  prints opens the file from that session's machine in a new tab through the Board when its host is empty, `localhost`,
+  or the session's host name. Dragging to select text does not open the link, and links with `javascript:`, `data:` or
+  other schemes are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
@@ -247,17 +251,16 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 
 ### Mermaid diagrams
 
-You can render Mermaid diagrams as Unicode or ASCII box-drawing art inside `/terminal` with
-[`termaid`](https://github.com/fasouto/termaid), an optional pure-Python CLI. It needs no `@xterm/addon-image` and no
-Chromium.
+Conveyor includes [`termaid`](https://github.com/fasouto/termaid) in `conveyor/vendor/termaid/`, a pure-Python
+renderer that requires Python 3.9 or later. It needs no `@xterm/addon-image`, no Chromium, and no separate install.
 
-Install it yourself when you want it (Conveyor does not auto-install or vendor it):
+In a Conveyor project, the plugin's `MessageDisplay` hook draws fenced Mermaid blocks in Claude Code replies as
+Unicode box-drawing art automatically. Do not install the separate `termaid` Claude Code plugin, or the same blocks
+are drawn twice. The bundled `mermaid` skill guides Claude to write diagrams as fenced Mermaid blocks.
 
-- `brew install termaid`
-- `pip install termaid`
-- `uvx termaid`
-
-Run `termaid` from Claude Code, Codex, Antigravity, OpenCode, or a plain shell:
+Each `/terminal` session (shell, Foreman, Fast lane, Research lane, and remote shell-host) puts the project's engine
+install `bin/` folder first on `PATH`. That lets Codex, Antigravity, OpenCode, and shells run `termaid`, `ast-grep`,
+`cb-ast`, and `conveyor` directly, with no path or separate install:
 
 ```sh
 termaid diagram.mmd
@@ -266,16 +269,13 @@ termaid --ascii diagram.mmd
 termaid --theme <name> diagram.mmd
 ```
 
-Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. For inline
-rendering in Claude Code replies, you can also install the optional Claude Code plugin:
+Outside `/terminal` and Claude Code, run `python3 "<plugin root>/conveyor/vendor/termaid/scripts/termaid.py"` with
+the same arguments.
 
-```sh
-/plugin install termaid --marketplace fasouto/termaid
-```
-
-See [fasouto/termaid](https://github.com/fasouto/termaid) for upstream install and theme options.
-`conveyor.sh doctor` reports the path to `termaid` when it is on `PATH`, or `not installed (optional)` otherwise. It
-never runs `termaid` or `uvx`.
+Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. See
+[fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` reports the bundled
+`termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`. It never runs
+`termaid` or `uvx`.
 
 ## Install the Board
 

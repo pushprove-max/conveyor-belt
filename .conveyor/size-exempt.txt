@@ -15,4 +15,8 @@ conveyor/lib/snapshot.sh	snapshot
 conveyor/lib/testfiles.sh	testspart
 conveyor/lib/views.sh	health
 conveyor/tests/helpers/swebench.sh	swemake
+conveyor/vendor/termaid/lib/termaid/renderer/draw.py
+conveyor/vendor/termaid/lib/termaid/renderer/relation_layout.py
+conveyor/vendor/termaid/lib/termaid/renderer/sequence.py
+conveyor/vendor/termaid/lib/termaid/routing/router.py
 hooks/sources.ts

@@ -5,6 +5,7 @@
 # status reporting. Local checkout resolution delegates to conveyor/pylib/local_checkout.py.
 import json
 import os
+import re
 import shlex
 import stat
 import subprocess
@@ -12,10 +13,14 @@ import sys
 
 import dashboard_server_base as _base
 import dashboard_server_control as _control
+import dashboard_server_patterns as _patterns
 import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
 
 TERM_FOREMAN_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity'})
+_TERM_CLI_ORDER = ('claude', 'codex', 'opencode', 'antigravity')
+_TERM_AGY_SLUG = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]*$')
+_TERM_OC_SLUG = re.compile(r'^opencode:[^/]+/.')
 TERM_FOREMAN_TIMEOUT = 10
 _TERM_FOREMAN_RUNNING_CODE = (
     'import sys; '
@@ -66,61 +71,103 @@ def _term_models0():
     return ''
 
 
-def term_model_flag_value(cli, model):
-    """Format a validated model for the CLI's --model flag (mirrors ocmodel() in lib/paths.sh with no effort)."""
-    if cli == 'opencode':
-        return model.removeprefix('opencode:')
-    return model
+def _term_cli_raw_list(cli, report, models0_map, seats_mod):
+    """Return validated raw model list for cli from clis.json report, else MODELS0."""
+    raw = report.get(cli) if isinstance(report, dict) else None
+    src = raw if (isinstance(raw, list) and raw) else models0_map.get(cli)
+    if not isinstance(src, list):
+        return []
+    out = []
+    for item in src:
+        if not isinstance(item, str) or not item:
+            continue
+        if cli == 'opencode':
+            norm = item if item.startswith('opencode:') else f'opencode:{item}'
+            if not _TERM_OC_SLUG.search(norm):
+                continue
+            item = norm
+        elif cli == 'antigravity':
+            if not _TERM_AGY_SLUG.fullmatch(item):
+                continue
+        elif not seats_mod.MODEL.fullmatch(item):
+            continue
+        if item not in out:
+            out.append(item)
+    return out
 
 
-def term_allowed_models(main_real, meta):
-    """Return okmodels('builder') dict {claude, codex, opencode, antigravity} for main_real, or None if invalid."""
-    seats = _term_seats_mod()
-    pack_path = os.path.join(main_real, '.conveyor', 'project.json')
-    pack = _term_read_json_nofollow(pack_path)
-    pack_text = ''
-    if pack is None:
-        # Mirror modelsallowed() (lib/control.sh): an existing pack must read; only a missing pack uses MODELS0.
-        try:
-            os.lstat(pack_path)
-            return None
-        except FileNotFoundError:
-            pass
-        except OSError:
-            return None
-    elif not isinstance(pack, dict):
-        return None
-    else:
-        models_sec = pack.get('models')
-        if models_sec is not None and not isinstance(models_sec, dict):
-            return None
-        if isinstance(models_sec, dict) and 'allowed' in models_sec and models_sec['allowed'] is not None:
-            pack_text = json.dumps(models_sec['allowed'])
+def term_fold_agy_model(slug, agy_efforts=None):
+    """Strip trailing -<effort> suffix for Antigravity effort slugs (matching seats.modeleffs)."""
+    efforts = _patterns.PS_EFFORTS_LIST.get('antigravity', []) if agy_efforts is None else agy_efforts
+    if not efforts:
+        return slug
+    return re.sub(r'-(' + '|'.join(re.escape(e) for e in efforts) + r')$', '', slug)
+
+
+def term_cli_catalog(main_real, meta):
+    """Return (models, efforts, raw_agy) for main_real from clis.json (falling back per CLI to MODELS0)
+    and efforts.json via seats.modeleffs(). Does not read project.json models.allowed."""
+    seats_mod = _term_seats_mod()
+    efforts_map = _patterns.PS_EFFORTS_LIST
     state_dir = os.path.dirname(_term_foreman_dir_for(main_real, meta))
     clis_doc = _term_read_json_nofollow(os.path.join(state_dir, 'clis.json'))
-    report = clis_doc.get('clis') if isinstance(clis_doc, dict) and isinstance(clis_doc.get('clis'), dict) else None
-    report_text = json.dumps(report) if report is not None else ''
-    models0 = _term_models0()
-    if not pack_text and not models0:
-        return None
+    report = clis_doc.get('clis') if isinstance(clis_doc, dict) and isinstance(clis_doc.get('clis'), dict) else {}
+    models0_raw = _term_models0()
     try:
-        allowed_text = seats.allowed(pack_text, report_text, models0)
-        if not allowed_text:
-            return None
-        return seats.okmodels(json.loads(allowed_text), 'builder')
-    except (seats.Fails, seats.Refused, ValueError):
-        return None
+        models0_map = json.loads(models0_raw) if models0_raw else {}
+    except ValueError:
+        models0_map = {}
+    if not isinstance(models0_map, dict):
+        models0_map = {}
+    raw_agy = _term_cli_raw_list('antigravity', report, models0_map, seats_mod)
+    agy_efforts = efforts_map.get('antigravity', [])
+    agy_report = {'antigravity': raw_agy}
+    models = {}
+    efforts = {}
+    for cli in _TERM_CLI_ORDER:
+        raw_list = _term_cli_raw_list(cli, report, models0_map, seats_mod)
+        if cli == 'antigravity':
+            folded = []
+            for slug in raw_list:
+                base = term_fold_agy_model(slug, agy_efforts)
+                if base and base not in folded:
+                    folded.append(base)
+            models[cli] = folded
+            efforts[cli] = {m: list(seats_mod.modeleffs(m, cli, efforts_map, agy_report) or []) for m in folded}
+        else:
+            models[cli] = raw_list
+            efforts[cli] = {m: list(seats_mod.modeleffs(m, cli, efforts_map, {}) or []) for m in raw_list}
+    return models, efforts, frozenset(raw_agy)
 
 
-def term_validate_model(repo, cli, model, main_real, meta):
-    """Verify optional model is in okmodels('builder')[cli] for repo, else raise Refused(400, 'bad-body')."""
+def term_resolve_model_effort(cli, model, effort=None, raw_agy=()):
+    """Resolve (model_flag, effort_flag) for cli: Antigravity uses <model>-<effort> when that slug is in raw_agy."""
     if not model:
-        return
+        return None, None
+    if cli == 'opencode':
+        return model.removeprefix('opencode:'), (effort or None)
+    if cli == 'antigravity' and effort and f'{model}-{effort}' in raw_agy:
+        return f'{model}-{effort}', None
+    return model, (effort or None)
+
+
+def term_validate_model(repo, cli, model, main_real, meta, effort=None):
+    """Verify optional model is offered by cli on this host (clis.json else MODELS0) and optional effort is valid
+    for that model via modeleffs(); returns raw_agy frozenset or raises Refused(400, 'bad-body')."""
+    if not model and not effort:
+        return frozenset()
     refuse = _term_grants._term_refuse
-    allowed = term_allowed_models(main_real, meta)
-    choices = allowed.get(cli, []) if isinstance(allowed, dict) else []
+    if effort and not model:
+        raise refuse('Effort requires a selected model.', 400, 'bad-body')
+    models, efforts, raw_agy = term_cli_catalog(main_real, meta)
+    choices = models.get(cli, [])
     if model not in choices:
-        raise refuse(f'Model {model} is not allowed for {cli} in {repo}.', 400, 'bad-body')
+        raise refuse(f'Model {model} is not offered by {cli} in {repo}.', 400, 'bad-body')
+    if effort:
+        allowed_efforts = efforts.get(cli, {}).get(model, [])
+        if effort not in allowed_efforts:
+            raise refuse(f'Effort {effort} is not supported for {model} on {cli} in {repo}.', 400, 'bad-body')
+    return raw_agy
 
 
 def _term_read_json_nofollow(path):
@@ -418,10 +465,7 @@ def term_foreman_status_fields(sessions):
         return {'foremen': [], 'foremenError': str(e)}
 
 
-def _term_foreman_script(cwd):
-    local_conv = os.path.join(cwd, 'conveyor', 'conveyor.sh')
-    if os.path.isfile(local_conv):
-        return local_conv
+def _term_foreman_script():
     plugin_conv = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
     if os.path.isfile(plugin_conv):
         return plugin_conv
@@ -429,10 +473,10 @@ def _term_foreman_script(cwd):
 
 
 def term_foreman_body_ok(body):
-    """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional takeover/new/mode/model.
-    The POST handler validates mode and model values once."""
+    """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional
+    takeover/new/mode/model/effort. The POST handler validates mode, model, and effort values once."""
     keys = set(body)
-    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new', 'mode', 'model'}):
+    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new', 'mode', 'model', 'effort'}):
         return False
     if 'takeover' in body and not isinstance(body['takeover'], bool):
         return False
@@ -442,45 +486,52 @@ def term_foreman_body_ok(body):
     return isinstance(cli, str) and cli in TERM_FOREMAN_CLIS
 
 
-def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False, model=None):
+def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False, model=None, effort=None, raw_agy=()):
     env_args = [f'CONVEYOR_MAIN={cwd}']
     if takeover:
         env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
     argv = ['env', *env_args, 'bash', conv_sh, 'foreman', '--cli', cli]
     if new:
         argv.append('--new')
-    if model:
-        argv.extend(['--model', term_model_flag_value(cli, model)])
+    m_flag, e_flag = term_resolve_model_effort(cli, model, effort, raw_agy)
+    if m_flag:
+        argv.extend(['--model', m_flag])
+    if e_flag:
+        argv.extend(['--effort', e_flag])
     if cli == 'claude':
         argv.extend(_term_mode_mod().cli_mode_args('claude', mode))
     return argv
 
 
-def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto', model=None):
-    """Validate cli, model, and repo, resolve verified local checkout (or group's first project), enforce
+def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto', model=None, effort=None):
+    """Validate cli, model, effort, and repo, resolve verified local checkout (or group's first project), enforce
     MAX_TERM_SESSIONS, detect external Foremen (refusing with 409 when external and takeover is False), and start the
-    official `foreman --cli <cli>` (with `--new` when new is True, `--model <m>` when model is set, and
-    `--permission-mode <...>` for Claude) inside conveyor-term tmux. Non-Claude Foremen run terminal.launch (deny_all)
-    with no interactive CLI permission prompts and accept only mode='auto' (the POST handler validates mode once and
-    refuses mode='yolo'). When takeover is True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers
-    the active claim under claim.lock."""
+    official `foreman --cli <cli>` (with `--new`, `--model <m>`, `--effort <e>`, and `--permission-mode <...>` for
+    Claude) inside conveyor-term tmux. Non-Claude Foremen run terminal.launch (deny_all) with no interactive CLI
+    permission prompts and accept only mode='auto' (the POST handler validates mode once and refuses mode='yolo').
+    When takeover is True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under
+    claim.lock."""
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
     info = _term_resolve_foreman_checkout(repo)
-    conv_sh = _term_foreman_script(info['cwd'])
+    conv_sh = _term_foreman_script()
     if conv_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')
     primary = info['primaryRepo']
-    if model:
-        term_validate_model(primary, cli, model, info['cwd'], _term_host_meta())
+    raw_agy = term_validate_model(primary, cli, model, info['cwd'], _term_host_meta(), effort=effort)
     label = f'{primary} foreman ({cli})'
-    cmd = shlex.join(_term_foreman_argv(conv_sh, info['cwd'], cli, mode, takeover=takeover, new=new, model=model))
+    cmd = shlex.join(_term_foreman_argv(
+        conv_sh, info['cwd'], cli, mode, takeover=takeover, new=new, model=model, effort=effort, raw_agy=raw_agy,
+    ))
     extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
     extra_fields = {'cli': cli, 'mode': mode, 'group': info['group'], 'projects': info['projects']}
     if model:
         extra_options += (('@conveyor_model', model),)
         extra_fields['model'] = model
+    if effort:
+        extra_options += (('@conveyor_effort', effort),)
+        extra_fields['effort'] = effort
     if takeover:
         extra_fields['takeover'] = True
     if new:

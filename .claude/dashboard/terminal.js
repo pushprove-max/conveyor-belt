@@ -35,6 +35,7 @@
   }
 
   function createState() {
+    const pendingOpen = parseOpenParam(window.location.search);
     return {
       mode: 'off',
       enrolled: false,
@@ -59,6 +60,7 @@
       researchClis: {},
       researchModels: {},
       models: {},
+      efforts: {},
       activeId: null,
       splitIds: null,
       tabs: new Map(),
@@ -68,8 +70,8 @@
       modalOpener: null,
       newKind: null,
       takeoverRepo: null,
-      pendingOpen: parseOpenParam(window.location.search),
-      pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search),
+      pendingOpen,
+      pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search) || (pendingOpen ? null : window.DASH_TERM_CHROME.readLastSession()),
       unloading: false,
       resizeObs: null,
     };
@@ -186,11 +188,11 @@
       const survivor = state.splitIds.find((id) => state.tabs.has(id)) || null;
       state.splitIds = null;
       if (state.activeId && !state.tabs.has(state.activeId)) {
-        state.activeId = survivor || state.tabs.keys().next().value || null;
+        window.DASH_TERM_CHROME.setActiveId(state, survivor || state.tabs.keys().next().value || null);
       }
       changed = true;
     } else if (state.activeId && !state.tabs.has(state.activeId)) {
-      state.activeId = state.tabs.keys().next().value || null;
+      window.DASH_TERM_CHROME.setActiveId(state, state.tabs.keys().next().value || null);
       changed = true;
     }
     if (changed) {
@@ -345,7 +347,8 @@
       setEntryError(entry, 'Terminal adapter failed to load.');
       return Promise.resolve(false);
     }
-    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document });
+    const session = state.sessions.find((s) => s.id === entry.id);
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: document, sessionId: entry.id, sessionHost: session && session.host });
     const promise = (async () => {
       let dims;
       try {
@@ -557,9 +560,9 @@
     if (state.splitIds && state.splitIds.includes(id)) {
       const other = state.splitIds.find((sid) => sid !== id) || null;
       state.splitIds = null;
-      if (state.activeId === id) state.activeId = other;
+      if (state.activeId === id) window.DASH_TERM_CHROME.setActiveId(state, other);
     } else if (state.activeId === id) {
-      state.activeId = state.tabs.keys().next().value || null;
+      window.DASH_TERM_CHROME.setActiveId(state, state.tabs.keys().next().value || null);
     }
     syncPaneVisibility();
     syncViewportLayout();
@@ -581,7 +584,7 @@
       termUi.closeHistory(false);
     }
     clearNotice();
-    state.activeId = id;
+    window.DASH_TERM_CHROME.setActiveId(state, id);
     syncPaneVisibility();
     renderChrome();
     const entry = state.tabs.get(id);
@@ -633,7 +636,7 @@
       }
     }
     const entry = ensurePaneEntry(session);
-    state.activeId = id;
+    window.DASH_TERM_CHROME.setActiveId(state, id);
     syncPaneVisibility();
     renderChrome();
     await mountAndConnectEntry(entry);
@@ -699,6 +702,7 @@
     state.researchClis = {};
     state.researchModels = {};
     state.models = {};
+    state.efforts = {};
     closeAllTabs();
   }
 
@@ -729,12 +733,12 @@
     const cli = els.newCli.value;
     const model = els.newModel.value;
     if (state.newKind === 'lane-research' && !model) {
-      setErr(els.newError, 'No allowed models are configured for the selected CLI. Pick another CLI or allow a model in the project pack.');
+      setErr(els.newError, 'No models are listed for the selected CLI on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.');
       termModals.syncNewSubmit();
       return;
     }
     const payload = window.DASH_TERM_MODALS.buildNewPayload(
-      state.newKind, repo, cli, els.newMode.value, model,
+      state.newKind, repo, cli, els.newMode.value, model, els.newEffort.value,
     );
     els.newSubmit.disabled = true;
     let session;
@@ -795,7 +799,7 @@
     const pair = window.DASH_TERM_UI.pickSplitPair(state.sessions, state.activeId);
     if (!pair) return;
     state.splitIds = pair;
-    state.activeId = pair[0];
+    window.DASH_TERM_CHROME.setActiveId(state, pair[0]);
     const entries = pair.map((id) => ensurePaneEntry(state.sessions.find((s) => s.id === id)));
     syncPaneVisibility();
     syncViewportLayout();

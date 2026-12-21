@@ -1123,7 +1123,8 @@ setup names the first model on the list and writes it in the pack. Setup keeps a
 matching record's `lanes.research.worktree` in the host file, else the top-level `lanes.research.worktree`
 (default: `<main checkout>-research`). If `lanes.research.model` is outside the
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
-changes the worktree or settings. Run it again to update the settings and keep the worktree. Use the command it
+changes the worktree or settings. Run it again to update the settings and keep the worktree. If that worktree is on
+a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the branch. Use the command it
 prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
 effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
 prepares those settings, hooks and environment and runs the selected CLI directly when the worktree exists. It checks

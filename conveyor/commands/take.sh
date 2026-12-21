@@ -10,9 +10,12 @@
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
-case $#:${2:-} in
-  1:) take && servicerenew ;;
-  2:wait) take wait && servicerenew ;;
-  2:stale) stalenote ;;
-  *) echo "usage: conveyor.sh take [wait|stale]" >&2; exit 2 ;;
+take_renew() { local pol; pol=$(selfupdate_policy) || return $?; selfupdate_held "$pol" || servicerenew; }
+case $#:${2:-}:${3:-} in
+  1::) take && take_renew ;;
+  2:wait:) take wait && take_renew ;;
+  2:--force:) take --force && servicerenew ;;
+  3:wait:--force|3:--force:wait) take wait --force && servicerenew ;;
+  2:stale:) stalenote ;;
+  *) echo "usage: conveyor.sh take [wait] [--force] | stale" >&2; exit 2 ;;
 esac

@@ -17,6 +17,10 @@ them:
   `.claude/dashboard/vendor/xterm/`. `@xterm/addon-ligatures` also includes `font-ligatures` (MIT licence) and bundles
   `opentype.js` (MIT licence) and `lru-cache` (Blue Oak Model License 1.0.0); their notices are in
   `.claude/dashboard/vendor/xterm/addon-ligatures.js.LICENSE.txt`.
+- [termaid](https://github.com/fasouto/termaid) by Fabio Souto, MIT licence (`conveyor/vendor/termaid/LICENSE`):
+  draws Mermaid diagrams as Unicode or ASCII box-drawing art in Claude Code replies and from the command line, a copy
+  of its `claude-plugin` branch at commit `9f58359f1bb9d537c0e1208d879de46659c11f22` (`v0.16.0`) in
+  `conveyor/vendor/termaid/`.
 
 Conveyor features are built on these works, which Conveyor does not copy:
 

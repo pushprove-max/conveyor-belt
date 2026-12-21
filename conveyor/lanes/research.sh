@@ -6,7 +6,8 @@
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
 #   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
 #   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
-#   it is not there (detached at the pack's defaultBranch), at the matching record's lanes.research.worktree in the host
+#   it is not there (detached at the pack's defaultBranch), or detaches an existing one that is on a clean branch
+#   (refusing if tracked files changed), at the matching record's lanes.research.worktree in the host
 #   file, else top-level lanes.research.worktree (~/ is the
 #   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
@@ -43,8 +44,28 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 
-prepare() { # <create|exec> <models in force> [want_cli] [want_model]
-  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} pack lane_cli pin shim jail pd err b cfg
+research_check_model() { # <mode> <models> <cli> <model> <want_model>
+  local mode=$1 models=$2 cli=$3 model=$4 want_model=$5 host_models='[]' clis_file clis_json='{}' err
+  if [ "$mode" = exec ] && [ -n "$want_model" ]; then
+    clis_file=${CONVEYOR_STATE_DIR:-${STATE%/*}}/clis.json
+    [ ! -f "$clis_file" ] || clis_json=$(jq -c '.clis | objects' "$clis_file" 2>/dev/null) || clis_json='{}'
+    host_models=$(jq -cn --argjson h "$clis_json" --argjson d "$MODELS0" --arg cli "$cli" '
+      ($h[$cli] | if type == "array" and length > 0 then . else $d[$cli] // [] end)
+      | if $cli == "opencode" then map(strings | if startswith("opencode:") then . else "opencode:" + . end) else map(strings) end
+    ') || host_models='[]'
+  fi
+  err=$(jq -er --arg model "$model" --arg cli "$cli" --argjson host "$host_models" --argjson e "$EFFORTS" "$OKMODELS"'
+    (((okmodels("builder")[$cli] | arrays) + $host) | unique) as $all
+    | $all | if any(.[]; . == $model)
+        or ($cli == "antigravity" and ($model | agybase($e)) == $model and ($model | agyeffs($e; {antigravity: $all}) | length > 0))
+      then ""
+      else "\($model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$models") \
+    || { echo "conveyor: could not read the $cli models in force for the research lane" >&2; return 1; }
+  [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
+}
+
+prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effort]
+  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} pack lane_cli pin shim jail pd err b cfg branch st s
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
@@ -61,13 +82,20 @@ prepare() { # <create|exec> <models in force> [want_cli] [want_model]
   else
     model=$(jq -er '.model' <<<"$lane") || return 1
   fi
-  effort=$(jq -er '.effort' <<<"$lane") || return 1
-  err=$(jq -er --arg model "$model" --arg cli "$cli" "$OKMODELS"'
-    okmodels("builder")[$cli] | arrays
-    | if any(.[]; . == $model) then ""
-      else "\($model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$models") \
-    || { echo "conveyor: could not read the $cli models in force for the research lane" >&2; return 1; }
-  [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
+  if [ -n "$want_effort" ]; then
+    effort=$want_effort
+  else
+    effort=$(jq -er '.effort' <<<"$lane") || return 1
+  fi
+  agy_effort=$effort
+  if [ "$cli" = antigravity ] && s=$(agyeffortsuffix "$model"); then
+    if [ -n "$want_effort" ] && [ "$s" != "$want_effort" ]; then
+      echo "conveyor: antigravity model $model conflicts with --effort $want_effort" >&2
+      return 2
+    fi
+    agy_effort=''
+  fi
+  research_check_model "$mode" "$models" "$cli" "$model" "$want_model" || return 1
   # The project's engine: the pin, or the current engine on this machine of a pack that follows the plugin's main.
   pin=$("$HERE/../lib/pack.sh" get plugin.commit "$pack") || return 1
   [ -z "$("$HERE/../lib/pack.sh" get plugin.follow "$pack")" ] || pin=$(jq -r '.commit // empty' "$main/.git/conveyor-engine.json" 2>/dev/null)
@@ -101,6 +129,14 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
   elif [ "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" != "$(git -C "$main" rev-parse --path-format=absolute --git-common-dir)" ] \
     || [ "$(git -C "$w" rev-parse --show-toplevel)" != "$(cd "$w" && pwd -P)" ] || [ "$(cd "$w" && pwd -P)" = "$(cd "$main" && pwd -P)" ]; then
     echo "conveyor: $w is there and is not a worktree of $main of its own (the main checkout, or a folder inside a worktree)" >&2; return 1
+  elif [ "$mode" = create ] && branch=$(git -C "$w" symbolic-ref -q --short HEAD); then
+    st=$(git -C "$w" status --porcelain --untracked-files=no) || return 1
+    if [ -n "$st" ]; then
+      echo "conveyor: the research lane's worktree $w is on $branch with changes; commit or drop them, then run create again" >&2
+      return 1
+    fi
+    git -C "$w" checkout -q --detach HEAD || return 1
+    echo "conveyor: put the research lane's worktree $w on a detached HEAD (it was on $branch)"
   fi
   if [ "$mode" = exec ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
     echo "conveyor: research lane (claude) cannot launch: Claude Code is not installed; install Claude Code or pass --cli codex, opencode, or antigravity with --model" >&2
@@ -126,7 +162,7 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
 }
 
 create() { # <models in force>
-  local main lane w ld f empty cli model effort settings='' launch=() skipped='' perm_mode=auto
+  local main lane w ld f empty cli model effort agy_effort='' settings='' launch=() skipped='' perm_mode=auto
   prepare create "$1" || return 1
   [ -z "$skipped" ] || return 0
   lanenote "$HOSTF" research "$main" "$w" || return 1
@@ -135,11 +171,11 @@ create() { # <models in force>
   printf '\n'
 }
 
-execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]
-  local usage="usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]"
+execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]
+  local usage="usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]"
   if [ "$#" -lt 1 ]; then echo "$usage" >&2; return 2; fi
-  local models=$1 want_cli='' want_model='' perm_mode=auto seen_cli='' seen_model='' seen_mode=''
-  local main lane w ld f empty cli model effort settings='' launch=()
+  local models=$1 want_cli='' want_model='' want_effort='' perm_mode=auto seen_cli='' seen_model='' seen_effort='' seen_mode=''
+  local main lane w ld f empty cli model effort agy_effort='' settings='' launch=()
   shift
   while [ "$#" -gt 0 ]; do
     case $1 in
@@ -149,6 +185,9 @@ execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--mo
       --model)
         [ -z "$seen_model" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
         seen_model=1; want_model=$2; shift 2 ;;
+      --effort)
+        [ -z "$seen_effort" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
+        seen_effort=1; want_effort=$2; shift 2 ;;
       --mode)
         [ -z "$seen_mode" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
         seen_mode=1; perm_mode=$2; shift 2 ;;
@@ -163,13 +202,17 @@ execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--mo
       echo "conveyor: invalid research lane CLI '${want_cli}'; expected claude, codex, opencode, or antigravity" >&2
       return 2 ;;
   esac
+  if [ -n "$seen_effort" ]; then
+    jq -en --arg cli "$want_cli" --arg e "$want_effort" "$EFFORTS | .[\$cli] // [] | index(\$e) != null" >/dev/null 2>&1 \
+      || { echo "conveyor: invalid research lane effort '${want_effort}' for ${want_cli}" >&2; return 2; }
+  fi
   case $perm_mode in
     auto | yolo) ;;
     *)
       echo "conveyor: invalid research lane mode '${perm_mode}'; expected auto or yolo" >&2
       return 2 ;;
   esac
-  prepare exec "$models" "$want_cli" "$want_model" || return 1
+  prepare exec "$models" "$want_cli" "$want_model" "$want_effort" || return 1
   cd "$w" || return 1
   exec "${launch[@]}"
 }
@@ -218,7 +261,11 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" --settings "$cfg/research.settings" || return 1
       [ -e "$f" ] || echo "$empty" > "$f" || return 1
       settings=$w/.agents/hooks.json
-      launch=(agy --model "$model" --effort "$effort" "${mode_args[@]}") ;;
+      if [ -n "${agy_effort:-}" ]; then
+        launch=(agy --model "$model" --effort "$agy_effort" "${mode_args[@]}")
+      else
+        launch=(agy --model "$model" "${mode_args[@]}")
+      fi ;;
   esac
 }
 
@@ -531,5 +578,5 @@ case ${1:-} in
     HERE=$HERE/lanes
     if [ "$1" = exec ]; then execlane "${@:2}"; else create "${2:-}"; fi ;;
   start | guard) "$1" ;;
-  *) echo "usage: research.sh create <models in force> | exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
+  *) echo "usage: research.sh create <models in force> | exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
 esac

@@ -348,7 +348,7 @@ test('mount applies 10k scrollback, cursorBlink default/override, options, and l
     assert.equal(term.opts.fontSize, 13);
     assert.equal(term.opts.fontFamily, 'monospace');
     assert.deepEqual(plain(term.opts.theme), dark);
-    assert.equal(term.opts.linkHandler.allowNonHttpProtocols, false);
+    assert.equal(term.opts.linkHandler.allowNonHttpProtocols, true);
     assert.equal(env.fits[0].activated, true);
     assert.equal(env.webLinks[0].activated, true);
     assert.equal(term.opened, true);
@@ -423,6 +423,53 @@ test('single-click http(s) links enforce noopener,noreferrer, block unsafe schem
     env.openCalls.length = 0;
     term.element.dispatchEvent(new env.window.MouseEvent('mousedown', { button: 2, clientX: 10, clientY: 10 }));
     webActivate({}, 'https://example.com/right-click');
+    assert.deepEqual(env.openCalls, []);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3865): OSC 8 file:// links fail to route through /api/terms/<id>/file in a new tab,
+// accept foreign hostnames, or allow javascript: links through after allowNonHttpProtocols is enabled.
+test('OSC 8 file:// links open through /api/terms/<id>/file for empty, localhost, or session host only', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter({ sessionId: 'ct-abc123', sessionHost: 'build-box' });
+    await adapter.mount(env.host);
+    const oscActivate = env.terms[0].opts.linkHandler.activate;
+
+    oscActivate({}, 'file:///srv/repo/reports/x.html');
+    oscActivate({}, 'file://localhost/tmp/a%20b.md');
+    oscActivate({}, 'file://BUILD-BOX/srv/repo/out.pdf');
+    assert.deepEqual(env.openCalls, [
+      {
+        url: '/api/terms/ct-abc123/file?path=%2Fsrv%2Frepo%2Freports%2Fx.html',
+        target: '_blank',
+        features: 'noopener,noreferrer',
+      },
+      {
+        url: '/api/terms/ct-abc123/file?path=%2Ftmp%2Fa%20b.md',
+        target: '_blank',
+        features: 'noopener,noreferrer',
+      },
+      {
+        url: '/api/terms/ct-abc123/file?path=%2Fsrv%2Frepo%2Fout.pdf',
+        target: '_blank',
+        features: 'noopener,noreferrer',
+      },
+    ]);
+
+    env.openCalls.length = 0;
+    for (const bad of [
+      'file://other-host/etc/passwd',
+      'file:///tmp/bad%00name.html',
+      'file:///tmp/bad%ZZ.html',
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+    ]) {
+      oscActivate({}, bad);
+    }
     assert.deepEqual(env.openCalls, []);
     adapter.dispose();
   } finally {

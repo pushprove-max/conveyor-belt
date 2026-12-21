@@ -144,7 +144,7 @@ from . import (
     terminal,
 )
 
-USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
+USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--effort <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
@@ -539,8 +539,19 @@ def _launch_ok(binary):
     return None
 
 
+def _effort_ok(cli, effort):
+    """True when effort is listed for cli in conveyor/lib/efforts.json."""
+    try:
+        with open(os.path.join(common.CODE, "lib", "efforts.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    allowed = data.get(cli) if isinstance(data, dict) else None
+    return isinstance(allowed, list) and effort in allowed
+
+
 def _parse_launch(args):
-    cli, new, model, extra = None, False, None, []
+    cli, new, model, effort, extra = None, False, None, None, []
     it = iter(args)
     for arg in it:
         if arg == "--":
@@ -552,21 +563,26 @@ def _parse_launch(args):
             if not model or not seats.MODEL.fullmatch(model):
                 _err("foreman: --model needs a valid model name")
                 return None
+        elif arg == "--effort" and effort is None:
+            effort = next(it, "")
+            if not effort or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", effort):
+                _err("foreman: --effort needs a valid effort name")
+                return None
         elif arg == "--new" and not new:
             new = True
-        elif arg in ("--cli", "--model", "--new") or arg.startswith("--cli="):
-            _err("foreman: use --cli <name>, --model <name> and --new at most once each")
+        elif arg in ("--cli", "--model", "--effort", "--new") or arg.startswith("--cli="):
+            _err("foreman: use --cli <name>, --model <name>, --effort <name> and --new at most once each")
             return None
         else:
             extra.append(arg)
-    return cli, new, model, extra
+    return cli, new, model, effort, extra
 
 
 def launch(args):
     parsed = _parse_launch(args)
     if parsed is None:
         return 2
-    cli, new, model, extra = parsed
+    cli, new, model, effort, extra = parsed
     if cli is None:
         cli = "claude"
     run.out(f"foreman: {cli} in {run.MAIN}\n")
@@ -576,7 +592,10 @@ def launch(args):
     if extra and cli != "claude":
         _err("foreman: only claude accepts extra arguments")
         return 2
-    return _launch_cli(cli, new, extra, model=model)
+    if effort is not None and not _effort_ok(cli, effort):
+        _err(f"foreman: {cli} does not support effort {effort}")
+        return 2
+    return _launch_cli(cli, new, extra, model=model, effort=effort)
 
 
 def login_cmd(args):
@@ -591,16 +610,20 @@ def login_cmd(args):
         return 1
 
 
-def _launch_cli(cli, new, extra, model=None):
+def _launch_cli(cli, new, extra, model=None, effort=None):
     binary = "agy" if cli == "antigravity" else cli
     path = _launch_ok(binary)
     if not path:
         return 1
     if cli == "claude":
-        return _claude(["--model", model, *extra] if model else extra, new)
+        head = (["--model", model] if model else []) + (["--effort", effort] if effort else [])
+        return _claude([*head, *extra], new)
     if not _state(common.FD):
         return 1
-    return terminal.launch(cli, path, new, model=model)
+    kw = {"model": model}
+    if effort is not None:
+        kw["effort"] = effort
+    return terminal.launch(cli, path, new, **kw)
 
 
 def _ensure_settings(fd):

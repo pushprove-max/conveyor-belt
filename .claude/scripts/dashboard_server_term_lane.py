@@ -275,10 +275,28 @@ def _term_resolve_research_lane(repo):
     return main_real, _term_verify_research_lane_worktree(main_real, clean, repo)
 
 
-def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None):
-    """Validate cli, model, and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the selected
-    CLI (claude, codex, opencode, antigravity, or shell-local) inside conveyor-term tmux. The POST handler validates
-    mode and model once (and refuses both on shell-local)."""
+def _term_fast_model_effort_args(cli, model, effort, raw_agy):
+    """Build CLI model and effort flags for a direct Fast lane launch."""
+    m_flag, e_flag = _term_foreman.term_resolve_model_effort(cli, model, effort, raw_agy)
+    if not m_flag:
+        return []
+    if cli == 'opencode':
+        return ['-m', f'{m_flag}#{e_flag}' if e_flag else m_flag]
+    if cli == 'codex':
+        args = ['-m', m_flag]
+        if e_flag:
+            args.extend(['-c', f'model_reasoning_effort="{e_flag}"'])
+        return args
+    args = ['--model', m_flag]
+    if e_flag:
+        args.extend(['--effort', e_flag])
+    return args
+
+
+def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=None):
+    """Validate cli, model, effort, and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the
+    selected CLI (claude, codex, opencode, antigravity, or shell-local) inside conveyor-term tmux. The POST handler
+    validates mode, model, and effort once (and refuses them on shell-local)."""
     refuse = _term_grants._term_refuse
     mode_mod = _term_foreman._term_mode_mod()
     if not (isinstance(cli, str) and cli in TERM_LANE_FAST_CLIS):
@@ -287,25 +305,29 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None):
             400, 'bad-body',
         )
     main_real, lane_real = _term_resolve_fast_lane(repo)
-    if model:
-        _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta())
+    raw_agy = _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort)
     label_cli = 'shell' if cli == 'shell-local' else cli
     label = f'{repo} fast lane ({label_cli})'
     env_args = _term_lane_env_args(main_real)
     extra_options = (('@conveyor_cli', cli),)
     extra_fields = {'cli': cli}
+    session_env_args = ()
     if cli == 'shell-local':
-        command = shlex.join([*env_args, 'sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])
+        command = None
+        session_env_args = env_args
     else:
         perm_mode = mode_mod.TERM_DEFAULT_MODE if mode is None else mode
         binary = 'agy' if cli == 'antigravity' else cli
-        model_args = ['--model', _term_foreman.term_model_flag_value(cli, model)] if model else []
+        model_args = _term_fast_model_effort_args(cli, model, effort, raw_agy)
         command = shlex.join([*env_args, binary, *model_args, *mode_mod.cli_mode_args(cli, perm_mode)])
         extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', perm_mode))
         extra_fields['mode'] = perm_mode
         if model:
             extra_options += (('@conveyor_model', model),)
             extra_fields['model'] = model
+        if effort:
+            extra_options += (('@conveyor_effort', effort),)
+            extra_fields['effort'] = effort
     return _term._term_create_session(
         kind='lane-fast',
         repo=repo,
@@ -315,6 +337,8 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None):
         command=command,
         extra_options=extra_options,
         extra_fields=extra_fields,
+        engine_main=main_real,
+        env_args=session_env_args,
     )
 
 
@@ -351,12 +375,15 @@ def _term_read_research_cli(main_real):
 
 
 def _term_read_research_model(main_real):
-    """Read a valid lanes.research.model string from main_real/.conveyor/project.json, or None."""
+    """Read a valid lanes.research.model string from main_real/.conveyor/project.json, folding Antigravity effort suffixes."""
     research, err = _term_read_research(main_real)
     if err is not None:
         return None
     raw_model = research.get('model')
     if isinstance(raw_model, str) and _term_foreman._term_seats_mod().MODEL.fullmatch(raw_model):
+        raw_cli = research.get('cli')
+        if raw_cli == 'antigravity':
+            return _term_foreman.term_fold_agy_model(raw_model) or raw_model
         return raw_model
     return None
 
@@ -405,23 +432,28 @@ def term_research_models():
     return out
 
 
-def term_repo_models():
-    """Return {repo: {claude, codex, opencode, antigravity}} from okmodels('builder') for owned local checkouts."""
+def term_repo_catalog():
+    """Return (models_by_repo, efforts_by_cli) from clis.json (else MODELS0) and efforts.json for owned checkouts."""
     meta, checkouts = _term_local_repo_checkouts()
     if meta is None:
-        return {}
-    out = {}
+        return {}, {}
+    models_out = {}
+    efforts_out = {}
     for repo, main_real in checkouts:
-        models = _term_foreman.term_allowed_models(main_real, meta)
-        if models is not None:
-            out[repo] = models
-    return out
+        models, efforts, _ = _term_foreman.term_cli_catalog(main_real, meta)
+        models_out[repo] = models
+        for cli, by_model in efforts.items():
+            dst = efforts_out.setdefault(cli, {})
+            for model, effs in by_model.items():
+                if model not in dst:
+                    dst[model] = effs
+    return models_out, efforts_out
 
 
-def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None):
-    """Validate cli, model, and repo, verify repo's detached Research lane worktree and lanes.research config, and
-    launch exclusively through `conveyor.sh lane research exec --cli <cli> [--model <model>] --mode <mode>` so all
-    research guards and env stay intact. The POST handler validates mode and model once."""
+def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effort=None):
+    """Validate cli, model, effort, and repo, verify repo's detached Research lane worktree and lanes.research config,
+    and launch exclusively through `conveyor.sh lane research exec --cli <cli> [--model <m>] [--effort <e>] --mode
+    <mode>` so all research guards and env stay intact. The POST handler validates mode, model, and effort once."""
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_LANE_RESEARCH_CLIS):
         raise refuse(
@@ -429,9 +461,8 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None):
             400, 'bad-body',
         )
     main_real, lane_real = _term_resolve_research_lane(repo)
-    if model:
-        _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta())
-    conveyor_sh = _term_foreman._term_foreman_script(main_real)
+    raw_agy = _term_foreman.term_validate_model(repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort)
+    conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
     _, cli_err = _term_read_research_cli(main_real)
@@ -452,9 +483,18 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None):
     extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
     extra_fields = {'cli': cli, 'mode': mode}
     if model:
-        exec_args.extend(['--model', model])
+        if cli == 'opencode':
+            m_flag, e_flag = model, (effort or None)
+        else:
+            m_flag, e_flag = _term_foreman.term_resolve_model_effort(cli, model, effort, raw_agy)
+        exec_args.extend(['--model', m_flag])
+        if e_flag:
+            exec_args.extend(['--effort', e_flag])
         extra_options += (('@conveyor_model', model),)
         extra_fields['model'] = model
+        if effort:
+            extra_options += (('@conveyor_effort', effort),)
+            extra_fields['effort'] = effort
     exec_args.extend(['--mode', mode])
     command = shlex.join([*_term_lane_env_args(main_real), 'bash', conveyor_sh, *exec_args])
     return _term._term_create_session(
@@ -466,6 +506,7 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None):
         command=command,
         extra_options=extra_options,
         extra_fields=extra_fields,
+        engine_main=main_real,
     )
 
 

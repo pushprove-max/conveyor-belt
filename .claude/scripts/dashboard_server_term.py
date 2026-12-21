@@ -16,6 +16,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term_create as _term_create
+import dashboard_server_term_file as _term_file
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_host as _term_host
@@ -28,7 +29,7 @@ import dashboard_server_term_ws_proto as _term_ws_proto
 
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
 TERM_TICKET_BODY = 1024   # POST /api/terms/ticket: {sessionId}
-TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?, mode?, model?, takeover?, new?}
+TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?, mode?, model?, effort?, takeover?, new?}
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
 TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code?}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
@@ -200,7 +201,7 @@ def term_list_sessions(*, require_service=False, auto_start=False):
             term_ensure_service()
             return term_list_sessions(require_service=True, auto_start=False)
         return _handle_rc(run)
-    sessions = [item for line in run.stdout.splitlines() if (item := _term_parse_session_line(line)) is not None]
+    sessions = _term_file.term_local_sessions(run.stdout, _term_parse_session_line)
     return _term_reconcile_dead_sessions(sessions, term_tmux_run, on_error=_handle_rc)
 
 
@@ -306,7 +307,7 @@ def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_
 
 
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
-                         extra_fields=None):
+                         extra_fields=None, engine_main=None, env_args=()):
     """Under TERM_LOCAL_SESSIONS_LOCK: inspect existing sessions via before_create(existing) before evicting any
     session, auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id, spawn a detached tmux session
     with optional command and @conveyor_* options, map tmux errors, and return the session dict."""
@@ -330,6 +331,9 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         sid = f'ct-{secrets.token_hex(6)}'
         while sid in existing_ids:
             sid = f'ct-{secrets.token_hex(6)}'
+        command = _term_create.term_prepend_path_cmd(
+            _term_create.term_engine_bin_dir(engine_main or cwd), command, env_args=env_args,
+        )
         args = _term_host._term_new_session_args(sid, cwd, kind, repo, owner, label, command=command,
                                            extra_options=extra_options)
         run = term_tmux_run(*args)
@@ -348,7 +352,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         'createdAt': created_at,
         'attached': 0,
     }
-    session.update(extra)
+    session.update({'host': _term_file.term_local_host(), **extra})
     try:
         sock_run = term_tmux_run(action='socket-path')
     except _auth.Refused as e:
@@ -663,8 +667,10 @@ class Terms:
         return _term_ws.term_ws_serve(self, path, user, store, wsproto_mod)
 
     def terms_get(self, path):
-        """GET /api/terms and GET /api/terms/<id>/history: behind authed(); local mode grants direct access from
-        Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
+        """GET /api/terms, /api/terms/<id>/history, and /api/terms/<id>/file: behind authed(); local mode grants
+        direct access from Board auth (loopback users and remote admins), while admin-mfa strictly requires pp_term."""
+        if _term_file.term_is_file_path(path):
+            return _term_file.term_file_get(self, path)
         history_sid = _term_subpath_session_id(path, '/history')
         action = 'term-history' if history_sid is not None else 'term-status'
         store = _auth.read_store()
@@ -700,6 +706,7 @@ class Terms:
                              reason=_term_refusal_reason(e))
             return self.reply(e.code, str(e), {'Cache-Control': 'no-store'})
         host_sessions, host_error = _term_host.term_host_status_sessions()
+        repo_models, cli_efforts = _term_lane.term_repo_catalog()
         return self.json_reply(200, {
             'mode': state['mode'],
             'enrolled': True,
@@ -710,7 +717,8 @@ class Terms:
             **({'hostError': host_error} if host_error else {}),
             'researchClis': _term_lane.term_research_clis(),
             'researchModels': _term_lane.term_research_models(),
-            'models': _term_lane.term_repo_models(),
+            'models': repo_models,
+            'efforts': cli_efforts,
         }, {'Cache-Control': 'no-store'})
 
     def terms_history(self, user, store, session_id):
@@ -790,48 +798,8 @@ class Terms:
         return self.send_error(404)
 
     def terms_create(self, user, store):
-        """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli, mode?, model?}."""
-        body = self._term_read_json(TERM_CREATE_BODY, 'term-create', user)
-        if body is None:
-            return None
-        parsed, err_msg = _term_create.parse_create_body(body)
-        if parsed is None:
-            self._term_audit('term-create', user, result='refused', status=400, reason='bad-body')
-            return self.reply(400, err_msg) if err_msg else self.send_error(400)
-        kind, repo, cli, lane, perm_mode, model = (
-            parsed['kind'], parsed['repo'], parsed['cli'], parsed['lane'], parsed['mode'], parsed['model'],
-        )
-        more = {'cli': cli} if (kind == 'foreman' or lane is not None) else {}
-        if model:
-            more['model'] = model
-        if kind == 'foreman':
-            more.update({k: True for k in ('takeover', 'new') if body.get(k) is True})
-        try:
-            _, grant = _term_grants.term_require_grant(
-                self.headers.get('Cookie', ''),
-                peer_ip=self.client_address[0],
-                host=self.headers.get('Host', ''),
-                server_port=self.server.server_address[1],
-                origin=self.headers.get('Origin'),
-                store=store,
-            )
-            if kind == 'foreman':
-                takeover, new = body.get('takeover') is True, body.get('new') is True
-                session = _term_foreman.term_create_foreman(repo, cli, grant['user'], takeover=takeover, new=new,
-                                                            mode=perm_mode, model=model)
-            elif lane is not None:
-                session = lane[1](repo, cli, grant['user'], mode=perm_mode, model=model)
-            elif kind == 'shell-host':
-                session = _term_host.term_create_host_shell(repo, grant['user'])
-            else:
-                session = term_create_local_shell(repo, grant['user'])
-        except _auth.Refused as e:
-            self._term_audit('term-create', user, '-', result='refused', status=e.code,
-                             reason=_term_refusal_reason(e), kind=kind, repo=repo, **more)
-            return self.reply(e.code, str(e))
-        self._term_audit('term-create', user, grant['user'], result='ok', mode=grant['mode'],
-                         kind=kind, repo=session['repo'], sessionId=session['id'], **more)
-        return self.json_reply(201, session, {'Cache-Control': 'no-store'})
+        """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli, mode?, model?, effort?}."""
+        return _term_create.handle_create(self, user, store, TERM_CREATE_BODY, term_create_local_shell)
 
     def terms_kill(self, user, store):
         """POST /api/terms/kill {sessionId}: end a tmux session on conveyor-term via term_tmux()."""

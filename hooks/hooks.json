@@ -204,6 +204,17 @@
           }
         ]
       }
+    ],
+    "MessageDisplay": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh hooks/termaid.sh",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# The plugin's termaid command. Claude Code puts the plugin's bin/ folder on the Bash tool's PATH while the plugin is
+# on, so a session runs `termaid` by its bare name. Runs the vendored termaid launcher with the first python3 or
+# python 3.9+ on PATH; prints an error and exits 127 when none is found.
+set -uo pipefail
+here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}
+script=$here/../conveyor/vendor/termaid/scripts/termaid.py
+for py in python3 python; do
+  command -v "$py" >/dev/null 2>&1 || continue
+  "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1 || continue
+  exec "$py" -B "$script" "$@"
+done
+echo "termaid: needs Python 3.9 or later" >&2
+exit 127
