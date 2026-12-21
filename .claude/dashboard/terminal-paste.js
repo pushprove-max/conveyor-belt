@@ -51,9 +51,22 @@
     liveEntry.adapter.paste(`${filePath} `);
   }
 
+  function isFindBarTarget(ctx, target) {
+    return Boolean(target && ctx.els && ctx.els.findBar && ctx.els.findBar.contains(target));
+  }
+
+  function pasteShortcutAction(ev, isMac) {
+    if (!ev || ev.type !== 'keydown' || ev.isComposing) return null;
+    if (!ev.ctrlKey || ev.altKey || ev.metaKey) return null;
+    const key = typeof ev.key === 'string' ? ev.key.toLowerCase() : '';
+    if (key !== 'v') return null;
+    if (ev.shiftKey) return 'clipboard';
+    return isMac ? 'clipboard' : 'native';
+  }
+
   function handlePasteEvent(ctx, ev) {
     const ui = window.DASH_TERM_UI;
-    if (ui.isInputBlocked(ctx)) return;
+    if (ui.isInputBlocked(ctx) || isFindBarTarget(ctx, ev.target)) return;
     const entry = ui.activeEntryOf(ctx.state);
     const session = ui.activeSessionOf(ctx.state);
     if (!session || !ui.isEntryConnected(entry) || !entry.adapter) return;
@@ -178,12 +191,29 @@
     }
   }
 
+  function handlePasteShortcut(ctx, ev) {
+    const ui = window.DASH_TERM_UI;
+    const action = pasteShortcutAction(ev, window.DASH_TERM_FIND.isMacPlatform(window));
+    if (!action) return true;
+    if (ui.isEditableOutsidePanes(ctx, ev.target) || isFindBarTarget(ctx, ev.target)) return false;
+    if (ui.isInputBlocked(ctx)) {
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      return false;
+    }
+    if (action === 'native') return false;
+    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+    handleTouchPaste(ctx);
+    return false;
+  }
+
   window.DASH_TERM_PASTE = Object.freeze({
     IMAGE_TYPES,
     normalizeImageType,
     findClipboardImageItem,
     uploadAndPasteImage,
+    pasteShortcutAction,
     handlePasteEvent,
+    handlePasteShortcut,
     writeClipboardText,
     handleTouchCopy,
     handleTouchPaste,

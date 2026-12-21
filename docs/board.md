@@ -160,8 +160,12 @@ local and remote sessions, the rail header shows each label separated by a comma
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
   server trims its start. The overlay does not show a notice for dropped text. When the active program uses the
   alternate screen (`#{alternate_on}`), a notice tells you to use that program's own history controls.
-- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+Z` or `Esc`.
-- Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables it.
+- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`, `Ctrl+Z` or `Esc`. Use
+  `Ctrl+V` there to send a literal `^V`.
+- Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste clipboard text or images into the active terminal.
+  Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables
+  it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
+  native paste. `Ctrl+Shift+V` also reads from the clipboard.
 - Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
   under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
   local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.

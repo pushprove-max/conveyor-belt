@@ -36,7 +36,7 @@ export function makeFakeWsClass(sockets) {
 export function makeFakeTermAdapter(adapters) {
   return {
     MAX_SEARCH_LEN: 500,
-    createTermAdapter() {
+    createTermAdapter(deps) {
       const inputCbs = new Set();
       const replyCbs = new Set();
       const progressCbs = new Set();
@@ -46,6 +46,7 @@ export function makeFakeTermAdapter(adapters) {
         textarea,
         el: null,
         mountOpts: null,
+        onPasteShortcut: deps && typeof deps.onPasteShortcut === 'function' ? deps.onPasteShortcut : null,
         inputMode: '',
         setInputModeCalls: [],
         blurCalls: 0,

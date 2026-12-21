@@ -509,9 +509,15 @@ test('History loads and filters scrollback while WS stays open, alternate_on not
 
     sendkeySummary.click();
     assert.equal(sendkeyMenu.open, true);
+    doc.querySelector('.sendkey-btn[data-key="Ctrl+V"]').click();
+    assert.equal(sendkeyMenu.open, false);
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 2]), { type: 'userInput', data: '\x16' });
+
+    sendkeySummary.click();
+    assert.equal(sendkeyMenu.open, true);
     doc.querySelector('.sendkey-btn[data-key="Esc"]').click();
     assert.equal(sendkeyMenu.open, false);
-    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 2]), { type: 'userInput', data: '\x1b' });
+    assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 3]), { type: 'userInput', data: '\x1b' });
   } finally {
     page.close();
   }
@@ -5437,6 +5443,119 @@ test('program status badges render via textContent on tabs and rail while connec
     await settle();
     assertNoProgramStatus();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (0)');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3894): terminal.js/terminal-ui.js/terminal-paste.js mishandled Ctrl+V, macOS Ctrl+V,
+// Ctrl+Shift+V, Cmd+V, Find bar paste, modal input paste, or blocked terminal paste.
+test('Ctrl+V and Ctrl+Shift+V route through DASH_TERM_PASTE with platform, Find bar, modal, and blocked guards', async () => {
+  const sessions = [{ id: 's-kbd', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  const savedPath = '/tmp/conveyor-term-images/s-kbd/20261221T100000Z-1.png';
+  const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+  let clipMode = 'text';
+  let clipReads = 0;
+  let platform = 'Linux x86_64';
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    clipboard: {
+      read: async () => {
+        clipReads += 1;
+        return clipMode === 'image' ? [{ types: ['image/png'], getType: async () => pngBlob }] : [];
+      },
+      readText: async () => 'pasted from clipboard',
+    },
+    setup: (w) => {
+      Object.defineProperty(w.navigator, 'platform', { configurable: true, get: () => platform });
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && opts.method === 'POST') {
+        return jsonResp({ ticket: 'tok-kbd', sessionId: 's-kbd', expiresIn: 15 });
+      }
+      if (url === '/api/terms/s-kbd/image' && opts.method === 'POST') {
+        return jsonResp({ path: savedPath });
+      }
+      if (url === '/api/terms/s-kbd/history?lines=2000') {
+        return jsonResp({ lines: [], alternateOn: false });
+      }
+      throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+    },
+  });
+  try {
+    const { doc, calls, sockets, adapters, w } = page;
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const adapter = adapters[0];
+    assert.equal(typeof adapter.onPasteShortcut, 'function');
+
+    const makeKey = (target, props) => {
+      const ev = new w.KeyboardEvent('keydown', { key: 'v', bubbles: true, cancelable: true, ...props });
+      Object.defineProperty(ev, 'target', { value: target });
+      const ret = adapter.onPasteShortcut(ev);
+      return { ret, prevented: ev.defaultPrevented };
+    };
+    const paneTarget = doc.getElementById('pane-host');
+
+    // Non-Mac Ctrl+V returns false without preventDefault and without reading clipboard or emitting 0x16.
+    const sentBefore = sockets[0].sent.length;
+    assert.deepEqual(makeKey(paneTarget, { ctrlKey: true }), { ret: false, prevented: false });
+    assert.equal(clipReads, 0);
+    assert.equal(sockets[0].sent.length, sentBefore);
+
+    // Ctrl+Shift+V prevents default and pastes image via upload endpoint; falls back to text when no image.
+    clipMode = 'image';
+    assert.deepEqual(makeKey(paneTarget, { ctrlKey: true, shiftKey: true, key: 'V' }), { ret: false, prevented: true });
+    await settle();
+    await settle();
+    assert.equal(clipReads, 1);
+    assert.equal(calls.filter((c) => c.url === '/api/terms/s-kbd/image').length, 1);
+    assert.deepEqual(adapter.pasteCalls, [`${savedPath} `]);
+
+    // macOS Ctrl+V prevents default and pastes clipboard text; Cmd+V passes through untouched.
+    platform = 'MacIntel';
+    clipMode = 'text';
+    assert.deepEqual(makeKey(paneTarget, { ctrlKey: true }), { ret: false, prevented: true });
+    await settle();
+    await settle();
+    assert.equal(clipReads, 2);
+    assert.deepEqual(adapter.pasteCalls, [`${savedPath} `, 'pasted from clipboard']);
+    assert.deepEqual(makeKey(paneTarget, { metaKey: true }), { ret: true, prevented: false });
+    assert.equal(clipReads, 2);
+
+    // Composing keydown passes through.
+    assert.deepEqual(makeKey(paneTarget, { ctrlKey: true, isComposing: true }), { ret: true, prevented: false });
+
+    // Find bar input keeps normal browser paste for both shortcut and multiline/image paste event.
+    doc.getElementById('btn-find').click();
+    const findInput = doc.getElementById('find-input');
+    assert.deepEqual(makeKey(findInput, { ctrlKey: true, shiftKey: true }), { ret: false, prevented: false });
+    assert.equal(clipReads, 2);
+    const findPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    findPaste.clipboardData = {
+      items: [{ type: 'image/png', getAsFile: () => pngBlob }],
+      getData: () => 'line1\nline2',
+    };
+    findInput.dispatchEvent(findPaste);
+    assert.equal(findPaste.defaultPrevented, false);
+    assert.equal(calls.filter((c) => c.url === '/api/terms/s-kbd/image').length, 1);
+    assert.equal(adapter.pasteCalls.length, 2);
+    doc.getElementById('btn-find-close').click();
+
+    // History open blocks terminal paste shortcuts with preventDefault; modal editable input keeps normal paste.
+    doc.getElementById('btn-history').click();
+    await settle();
+    assert.deepEqual(makeKey(paneTarget, { ctrlKey: true }), { ret: false, prevented: true });
+    assert.deepEqual(makeKey(paneTarget, { ctrlKey: true, shiftKey: true }), { ret: false, prevented: true });
+    const modalInput = doc.createElement('input');
+    doc.body.appendChild(modalInput);
+    assert.deepEqual(makeKey(modalInput, { ctrlKey: true }), { ret: false, prevented: false });
+    assert.equal(clipReads, 2);
   } finally {
     page.close();
   }
