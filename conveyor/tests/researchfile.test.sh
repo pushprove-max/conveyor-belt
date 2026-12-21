@@ -22,7 +22,8 @@ rf_setup() {
   RF_MISSING=$STUB/rf-missing
   RF_ASKLOG=$STUB/rf-ask.log
   RF_EDIT_FOREIGN=$STUB/rf-edit-foreign
-  export RF_GHLOG RF_FOREIGN RF_MISSING RF_ASKLOG RF_EDIT_FOREIGN
+  RF_GRAPHQL_FAIL=$STUB/rf-graphql-fail
+  export RF_GHLOG RF_FOREIGN RF_MISSING RF_ASKLOG RF_EDIT_FOREIGN RF_GRAPHQL_FAIL
   git -C "$R" remote set-url origin https://github.com/example/alpha.git || git -C "$R" remote add origin https://github.com/example/alpha.git
   git -C "$R" worktree add -q --detach "$RF_W" HEAD || fail "worktree add failed"
   mkdir -p "$RF_W/reports" "$RF_LD" "$RF_FILER" "$XDG_CONFIG_HOME/conveyor" "$bin"
@@ -57,6 +58,10 @@ case "${1:-}:${2:-}" in
     echo '[]'
     ;;
   api:graphql)
+    if [ -f "$RF_GRAPHQL_FAIL" ]; then
+      echo "HTTP 403: API rate limit exceeded" >&2
+      exit 1
+    fi
     echo '{"data":{"repository":{"nameWithOwner":"example/alpha","issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}'
     ;;
   *)
@@ -226,4 +231,34 @@ t_researchfilerelease() {
   [[ $resp == *'released 7, but not logged in rulings.jsonl:'* && $resp != *'not released'* ]] \
     || fail "release log-failure message contradicted what happened: $resp"
   jq -e '.held == []' "$ST/control.json" >/dev/null || fail "issue 7 should still be released: $(cat "$ST/control.json")"
+}
+
+# Bug caught (follow-up of #3890): research-file edit1 skipped log_ruling when gh issue edit exited 0 and the
+# post-edit filed hook returned a block reason (for example, control refresh failing in openissues).
+t_researchfileeditrefreshfail() {
+  local resp
+  rf_setup
+  local -x PATH="$RF_PATH"
+  echo 1 > "$RF_GRAPHQL_FAIL"
+
+  # 1. Exact proof input: gh issue edit exits 0, real control refresh 5 fails in openissues, filed returns block reason.
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"x"}')
+  jq -e '.ok == false and .done == true and (.out | contains("Cannot check the release of example/alpha#5."))' <<<"$resp" >/dev/null \
+    || fail "expected block reason with done true: $resp"
+  grep -qE '^issue edit 5 --body-file .*/body\.[A-Za-z0-9]+ -R example/alpha$' "$RF_GHLOG" \
+    || fail "missing expected gh issue edit call: $(cat "$RF_GHLOG")"
+  [ -s "$RF_RL" ] || fail "edit was not logged to $RF_RL when filed hook failed"
+  jq -e '.source == "lane-research" and .pick == "lane-research" and .action == "edit" and .issues == [5]' "$RF_RL" >/dev/null \
+    || fail "unexpected edit ruling row after filed hook failure: $(cat "$RF_RL")"
+
+  # 2. Combined failure: when filed hook returns a block reason AND log_ruling fails, both are reported with done true.
+  : > "$RF_GHLOG"; : > "$RF_RL"
+  jq -cn --arg m "$R" '{rulingPrefix:"r-1", records:[{repo:"alpha", main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD \
+    bash "$SRC/lanes/research-file" --edit 5 <<<'x' 2>&1) \
+    && fail "direct --edit with refresh and log failure unexpectedly succeeded: $resp"
+  [[ $resp == *'edited #5, but not logged in rulings.jsonl:'* && $resp == *'Cannot check the release of example/alpha#5.'* && $resp != *'not edited'* ]] \
+    || fail "combined refresh+log failure message lost a reason or contradicted what happened: $resp"
+  grep -q '^issue edit 5 ' "$RF_GHLOG" || fail "gh issue edit did not run before combined failure: $(cat "$RF_GHLOG")"
 }

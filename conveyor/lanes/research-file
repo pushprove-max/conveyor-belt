@@ -119,12 +119,13 @@ edit1() {
     tool_input: {command: $c}, tool_response: {stdout: $r, stderr: "", exitCode: $rc}}' \
     | bash "$HERE/../foreman/foreman.sh" filed 2>&1)
   why=$(jq -r '.reason // empty' <<<"$out" 2>/dev/null)
-  if [ "$rc" = 0 ] && [ -z "$why" ]; then
+  if [ "$rc" = 0 ]; then
     ans="edit #$n"; [ "$has_title" = 1 ] && ans+=" (title updated)"
-    err=$(log_ruling edit "$ans" "[$n]" 2>&1 >/dev/null) || { reply false "edited #$n, but not logged in rulings.jsonl: $err" true; return; }
-    reply true "$r${note:+$'\n'$note}"
+    err=$(log_ruling edit "$ans" "[$n]" 2>&1 >/dev/null) || { reply false "edited #$n, but not logged in rulings.jsonl: $err${why:+; $why}${note:+ $note}" true; return; }
+    if [ -z "$why" ]; then reply true "$r${note:+$'\n'$note}"
+    else reply false "$r $why${note:+ $note}" true; fi
   else
-    reply false "$r${why:+ $why}${note:+ $note}" "$([ "$rc" = 0 ] && echo true || echo false)"
+    reply false "$r${why:+ $why}${note:+ $note}" false
   fi
 }
 release1() {
