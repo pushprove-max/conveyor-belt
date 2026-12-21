@@ -780,8 +780,9 @@ function healthWorkView(ctx, d) {
     if (!groups.length && !other.length) det.append(h('p', 'work-state', 'Nothing is busy.'));
     groups.forEach((g) => {
       const div = h('div', g.closed ? 'work-group work-left' : 'work-group');
-      const head = h('p', 'work-head fact-row'), repo = ctx.text.repoOf(recordOf(g.project)); // as parts (ctx.text): its issue (a link in its project's record's repoUrl; else card id), its step (or left-over work) a chip, its CPU a measure
-      head.append(ctx.text.named(g.issue ? 'issue' : 'card', g.issue ? `#${g.issue}` : String(g.card || ''), repo && Number.isInteger(g.issue) && g.issue > 0 ? `${repo}/issues/${g.issue}` : undefined), h('span', null, `(${g.project})`), g.closed ? ctx.chip('closed: left over', 'warn') : ctx.chip(`${g.step || 'unknown'} step`, 'info'), ctx.text.measure('CPU', pct(g.cpu))); div.append(head, procs(g.processes));
+      const head = h('p', 'work-head fact-row'), repo = ctx.text.repoOf(recordOf(g.project)); // as parts (ctx.text): its issue (a link to issueUrl, falling back to repoUrl; else card id), its step (or left-over work) a chip, its CPU a measure
+      const issueItem = g.issue ? g : { name: String(g.card || '') };
+      head.append(ctx.text.named(g.issue ? 'issue' : 'card', ctx.text.issueLabel(issueItem), ctx.text.issueHref(issueItem, repo)), h('span', null, `(${g.project})`), g.closed ? ctx.chip('closed: left over', 'warn') : ctx.chip(`${g.step || 'unknown'} step`, 'info'), ctx.text.measure('CPU', pct(g.cpu))); div.append(head, procs(g.processes));
       if (g.stop) { const p = h('p', 'work-stop', 'Stop them: '); p.append(h('code', null, g.stop)); div.append(p); }
       det.append(div);
     });

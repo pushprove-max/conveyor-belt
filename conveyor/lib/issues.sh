@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-. "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" && . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # issueform(), which gh_write() asks of each issue it files; privmode(); ghissues(), the paged list openissues() reads
+. "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" && . "${BASH_SOURCE[0]%/*}/grow.sh" && . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # issueform(), which tracker_write() asks of each issue it files; privmode(); ghissues(), the paged list openissues() reads; tracker_write() and UNESCAPE
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
@@ -591,15 +591,7 @@ ghok() {
 # GitHub reached: `gh auth status` checks the token over the network. It fails when GitHub is slow, down or refuses the
 # token; health gives that as ghReached false, never as signed out.
 ghreach() { local r; if [ -n "$GITHUB" ]; then { r=$(<"$GITHUB/ghreach"); } 2>/dev/null; [ "$r" = true ]; else timeout 20 gh auth status >/dev/null 2>&1; fi; }
-# Every JSON and GraphQL string escape (\uXXXX, \u{X...}, \n, \/ ...) decoded, again on each result until nothing is
-# left to decode; one line per decoding that changed the text. A high and low surrogate \uXXXX pair decodes as the one
-# character it names, as JSON parsers read it; any other code point that is not a character decodes as U+FFFD.
-UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if $d >= 97 then $d - 87 else $d - 48 end));
-  def ch: if . > 1114111 or (. >= 55296 and . < 57344) then "\ufffd" else [.] | implode end;
-  def dec: gsub("\\\\(?:u\\{(?<b>[0-9A-Fa-f]+)\\}|u(?<p>[dD][89abAB][0-9A-Fa-f]{2})\\\\u(?<q>[dD][c-fC-F][0-9A-Fa-f]{2})|u(?<h>[0-9A-Fa-f]{4})|(?<c>[^u]))";
-    if .b then .b | hex | ch elif .p then (.p | hex) as $p | .q | hex | 65536 + ($p - 55296) * 1024 + . - 56320 | ch
-    elif .h then .h | hex | ch else .c as $c | {n: "\n", t: "\t", r: "\r", b: "\b", f: "\f"}[$c] // $c end);
-  def go: dec as $d | if $d == . then empty else $d, ($d | go) end; go'
+# UNESCAPE is defined in lib/tracker.sh (sourced above) so tracker_write() and gh_write() share the single jq decoder.
 # jq's row: a text as the check reads it, on one line: it, then each decoding (UNESCAPE); privwords(), prtext().
 PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");'
 # Every GitHub write the engine and the Board make (`gh-write`) goes through here (plan section 8, P5): a test fails on
@@ -620,45 +612,19 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # check, so an option goes in only for the commands where gh says it takes a value. A group of short options is read as
 # gh reads it: letter by letter, the first F or value option takes the rest of the group (an = first is dropped), or the
 # next argument when the group ends with it (-cb <text>, -wF <file>).
-# Argument parsing, flag extraction, and raw privacy-scan input preparation live in pylib/ghwrite.py (the single source
-# of truth for GHVALUE and per-command value options). gh_write() keeps GHGATE callbacks, GHGATEFD lock ownership,
-# issueform()/pluginissue(), jq escape decoding (UNESCAPE), privmode()/privhere(), exact stdin passthrough, final gh
-# exec, and exit codes in Bash.
+# Argument parsing, flag extraction, and raw privacy-scan input preparation live in pylib/tracker/writegate.py (the single
+# source of truth for GHVALUE and per-command value options). tracker_write() (lib/tracker.sh) keeps GHGATE callbacks,
+# GHGATEFD lock ownership, issueform()/pluginissue(), jq escape decoding (UNESCAPE), privmode()/privhere(), exact stdin
+# passthrough, final gh/tracker exec, and exit codes in Bash. gh_write() delegates directly to tracker_write gh.
 ghvalue() { # <gh arguments>: the value options of this command, space-separated
-  { [ $# -eq 0 ] || printf '%s\0' "$@"; } | PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.ghwrite value
+  { [ $# -eq 0 ] || printf '%s\0' "$@"; } | PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.tracker.writegate value
 }
 # The terms file the host file names: termsfile(), lib/records.sh.
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 ghnamed() { local -n gn_v=$1; gn_v=${2//"$CARDS"/<cards>}; gn_v=${gn_v//"${STATE%/*}"/<state>}; } # <name> <text>: the text as gh_write() posts it, into <name>: the cards and state folders named <cards> and <state>
-gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)
-  local st d h mode terms hits rc GHGATEFD='' cmd='' repo=- body='' args=() meta=()
-  st=${STATE%/*}; d=$st/privacy; h=$d/$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.txt
-  mkdir -p "$d" && : > "$h" && mode=$(privmode) || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
-  if ! PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.ghwrite prepare "$CARDS" "$st" "$h" "$h.body" "$h.body.meta" \
-      3< <([ $# -eq 0 ] || printf '%s\0' "$@"); then
-    rm -f "$h".body.*; return 3
-  fi
-  mapfile -d '' -t meta < "$h.body.meta" || { rm -f "$h".body.*; echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
-  cmd=${meta[0]:-}; repo=${meta[1]:--}; body=${meta[2]:-}; args=("${meta[@]:3}")
-  # ISSUEFROZEN (heldissues(), a plan's filing that goes on): the body is frozen, so issueform() makes no Data check.
-  local fa=("$MAIN" "${ISSUEPART:-0}" "${ISSUEPARTS:-0}"); [ -z "${ISSUEFROZEN:-}" ] || fa=()
-  if [[ $cmd == "issue create" || $cmd == "issue new" ]] && { ! issueform "$body" "${fa[@]}" >&2 || ! pluginissue "$repo" "$h"; }; then rm -f "$h" "$h".body.*; return 1; fi
-  # GitHub decodes escapes in what it posts: JSON's in api's --input, then GraphQL's in a query, so "\/home" and
-  # "\\u002fhome" post /home. The raw text alone misses that: each decoding, until none is left, is checked as well.
-  jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \
-    || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; rm -f "$h".body.*; return 3; }
-  terms=$(termsfile); privhere "$repo" "$cmd" "$@" || mode=public # a write to another repository is checked as a public one's (privhere())
-  if [ "$mode" != public ]; then hits='' # a private repository's text is posted with no check, and no warning
-  elif [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
-  else hits=$("$HERE/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi
-  hits=${hits//$'\n'/; }
-  if [ -n "$hits" ]; then
-    rm -f "$h".body.*; echo "conveyor: privacy: nothing posted; the text is kept at <state>/privacy/${h##*/}: $hits" >&2; return 3
-  fi
-  [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }
-  if [ -n "$GHGATEFD" ]; then timeout 60 gh "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else timeout 60 gh "${args[@]}"; rc=$?; fi; rm -f "$h" "$h".body.*; return $rc
-}
+# Compatibility wrapper delegating every GitHub write through the unified tracker_write() privacy gate (lib/tracker.sh).
+gh_write() { tracker_write gh "$@"; }
 # <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.
 privhit() {
   local hits; hits=$("$HERE/privacy/check.sh" ${2:+--terms "$2"} "$1"); [ $? -le 1 ] || return 1
@@ -779,8 +745,18 @@ issuesreadput() {
   { printf '{"readAt":"%s"}\n' "$1" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null
 }
 openissues() { # <json fields> [gh issue list arguments]
-  local out f=$1 a t h; shift
+  local out f=$1 a t h tt=github; shift
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" != github ]; then
+    t=$(clock) || return 1
+    out=$(tracker_openissues "$@") || { echo "conveyor: tracker open issues failed" >&2; return 1; }
+    out=$(benefityes "$out") || return 1
+    { [ -n "${NOFAR:-}" ] || out=$(farstates "$out"); } && out=$(jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out") || return 1
+    [ $# -gt 0 ] || [ "$out" != '[]' ] || issuesreadput "$t"
+    printf '%s\n' "$out"
+    return 0
+  fi
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
   while :; do t=$(clock) || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi # t: when the read began, h: the hold stamp then

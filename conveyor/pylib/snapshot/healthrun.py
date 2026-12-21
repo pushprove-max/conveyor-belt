@@ -7,6 +7,7 @@ import datetime
 import functools
 import os
 import re
+from typing import Any
 
 from . import acts, health, healthin, hostcli, procs, records, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
@@ -66,14 +67,21 @@ def befores(f, issues, r, c):
     c = c if isinstance(c, dict) else {}
     rules = rl if isinstance(rl := c.get("rules"), dict) else {}
     area, np, built = lab(f, "labels.areaPrefix"), lab(f, "labels.nonProductAreas") or [], lab(f, "labels.built")
-    out = []
+    out: list[dict[str, Any]] = []
     for x in issues:
         lb = [y.get("name") for y in x.get("labels") or []]
         if rules.get("visible") is False or not before(x, area or "", np) or str(x.get("number")) in taken or built in lb \
                 or x.get("number") in (c.get("held") or []) or any(y in (rules.get("never") or []) for y in lb):
             continue
-        out.append({"issue": x.get("number"), "title": (x.get("title") or "")[:200], "section": section(x.get("body")),
-                    "since": x.get("createdAt")})
+        row = {"issue": x.get("number"), "title": (x.get("title") or "")[:200], "section": section(x.get("body")),
+               "since": x.get("createdAt")}
+        if isinstance(x.get("key"), str) and x["key"]:
+            row["issueKey"] = x["key"]
+        elif isnum(x.get("number")) and x["number"] > 0:
+            row["issueKey"] = f"#{x.get('number')}"
+        if "url" in x:
+            row["issueUrl"] = x["url"] if isinstance(x.get("url"), str) and x["url"] else None
+        out.append(row)
     return sorted(out, key=lambda o: o["issue"])
 
 
@@ -211,8 +219,16 @@ class Machine:
         self.bpause = healthin.blocknow(f, c)
         self.pushing = healthin.pushing(f, now)
         self.pushlast = healthin.pushlast(f)
-        self.gh, self.ghwhy, self.ghread = healthin.ghok(f)
-        self.ghr = healthin.ghreach(f) if self.gh else None
+        if healthin.trackertype(f) == "github":
+            self.gh, self.ghwhy, self.ghread = healthin.ghok(f)
+            self.ghr = healthin.ghreach(f) if self.gh else None
+            self.tracker_type, self.tracker_health = healthin.trackerhealth(f, (self.gh, self.ghwhy, self.ghread, self.ghr))
+        else:
+            self.tracker_type, self.tracker_health = healthin.trackerhealth(f)
+            self.gh = bool(self.tracker_health["ok"])
+            self.ghwhy = "" if self.gh else (self.tracker_health["why"] or "")
+            self.ghread = self.tracker_health["readAt"]
+            self.ghr = self.tracker_health["reached"]
         rm = readjson(f.path("ROOMF")) if self.loop else None
         self.room = rm if isinstance(rm, dict) and isnum(rm.get("issue")) and isinstance(rm.get("reason"), str) else None
         self.mhost = healthin.mhost(f)
@@ -400,5 +416,6 @@ def body(f, k, c, r, old, v):
                 "unchecked": lp_["unchecked"], "report": tr, "routes": hostcli.routesnow(f), "quarantined": quarantined(f),
                 "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineCommit": mc, "machineVersion": mv,
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
-                "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"])})
+                "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
+                "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
     return timesadd(f, health.withnames(out, health.names(r, old)))

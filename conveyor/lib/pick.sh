@@ -557,7 +557,10 @@ pickfields() { # <issue> <the open issues>
   is=$(jq -c --argjson n "$1" 'map(select(.number == $n))' <<<"$2") && is=$(ownbodied "$is") || return 1
   sp=$(pickslices "$1" "$is") || sp='[]'
   jq -c --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'.[0] | cardkind($fu) as $k
-    | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$is" 2>/dev/null
+    | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)}
+      + (if (.key | type) == "string" and .key != "" then {key: .key} else {} end)
+      + (if has("url") then {url: (if (.url | type) == "string" and .url != "" then .url else null end)} else {} end)
+      + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$is" 2>/dev/null
 }
 pickjudged() { # <issue> <the control record>
   [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" --argjson q "$JUDGED" '(.now // []) as $w | $n | IN($q[]) or IN($w[])' <<<"$2" > /dev/null 2>&1 \

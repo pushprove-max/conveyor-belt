@@ -115,9 +115,9 @@ def bytext(i, who):
             and all(v["by"] in who or not any(benefitlike(y) for y in lines(v["text"])) for v in vs) and ownadd(vs, who))
 
 
-def yes(i, who):
-    """bycomment($who) or bylabel($who) or bytext($who) of one issue of GitHub's answer."""
-    return bycomment(i, who) or bylabel(i, who) or bytext(i, who)
+def yes(i, who, *, edit_history=True):
+    """bycomment($who) or bylabel($who) or (edit_history and bytext($who)) of one issue of GitHub's answer."""
+    return bycomment(i, who) or bylabel(i, who) or (edit_history and bytext(i, who))
 
 
 def wanted(issues):
@@ -135,7 +135,7 @@ def query(ns):
             f"{{ owner {{ login }}{qs} }} }}")
 
 
-def benefityes(issues, r, owners=None):
+def benefityes(issues, r, owners=None, *, edit_history=True):
     """The issues with benefitYes on each that GitHub's answer r (to query()) names; owners: the pack's owners list."""
     d = r.get("data") or {}
     who = [x for x in ((d.get("viewer") or {}).get("login"), ((d.get("repository") or {}).get("owner") or {}).get("login"),
@@ -144,5 +144,5 @@ def benefityes(issues, r, owners=None):
     out = []
     for i in issues:
         g = next((x for x in got if x.get("number") == i.get("number")), None)
-        out.append(i if g is None else {**i, "benefitYes": yes(g, who)})
+        out.append(i if g is None else {**i, "benefitYes": yes(g, who, edit_history=edit_history)})
     return out

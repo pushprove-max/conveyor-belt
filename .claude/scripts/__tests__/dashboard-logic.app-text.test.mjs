@@ -210,3 +210,36 @@ test('repoOf/fileUrl/lineUrl/issueUrl: accept a GHES repoUrl and preserve its ho
     assert.equal(issueUrl(`${bad}/issues/7`), false, `issueUrl should reject ${bad}/issues/7`);
   }
 });
+
+// Bug it catches: issueLabel, issueLink, and issueRef hardcoded GitHub `/issues/` URLs and `#N` labels, dropping
+// tracker `issueKey: "ENG-42"`, GitLab `/-/issues/42` URLs, or rendering broken links when `issueUrl` is null.
+test('issueLabel, issueLink, and issueRef: support issueKey, custom issueUrl, and null issueUrl', () => {
+  const { issueLabel, issueUrl, issueRef } = app.findingText;
+  const { issueLink } = app;
+  assert.equal(issueLabel({ issue: 42, issueKey: 'ENG-42' }), 'ENG-42');
+  assert.equal(issueLabel({ issue: 42 }), '#42');
+  assert.equal(issueUrl('https://gitlab.example.com/grp/proj/-/issues/42'), true);
+  assert.equal(issueUrl('javascript:alert(1)'), false);
+  assert.equal(issueUrl(null), false);
+
+  const gl = issueLink({ issue: 42, issueKey: 'ENG-42', issueUrl: 'https://gitlab.example.com/grp/proj/-/issues/42' });
+  assert.deepEqual([gl.tag, gl.text, gl.href], ['a', 'ENG-42', 'https://gitlab.example.com/grp/proj/-/issues/42']);
+
+  // Explicit issueUrl: null (local offline tracker) renders a span with no broken external link even when url is set.
+  const local = issueLink({ issue: 42, issueKey: 'ENG-42', issueUrl: null, url: 'https://github.com/o/r/issues/42' });
+  assert.deepEqual([local.tag, local.text, local.href], ['span', 'ENG-42', undefined]);
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(issueRef('https://gitlab.example.com/grp/proj/-/issues/42', 'other/x#9'))),
+    { issue: 9, name: 'other/x#9', url: 'https://gitlab.example.com/other/x/-/issues/9' },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(issueRef('https://linear.app/acme/issue/ENG-42', 'ENG-7'))),
+    { issue: 7, name: 'ENG-7', url: 'https://linear.app/acme/issue/ENG-7' },
+  );
+  // Non-matching address shapes must yield url: null rather than linking to the card's own issue.
+  assert.equal(issueRef('https://linear.app/acme/issue/ENG-42', '#7').url, null);
+  assert.equal(issueRef('https://gitlab.example.com/g/p/-/issues/42', 'ENG-7').url, null);
+  assert.equal(issueRef('https://linear.app/acme/issue/ENG-42', 'other/x#9').url, null);
+  assert.equal(issueRef('https://linear.app/acme/issue/ENG-42', 'tools #7').url, null);
+});

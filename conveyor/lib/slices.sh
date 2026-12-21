@@ -888,7 +888,9 @@ umbrellas() { # <open issues, a json list> [<done line>]
 # gh_write()'s 60 s, as askfiling() counts, as fullDatabaseId, a BigInt that GitHub sends as a string: databaseId is a
 # 32-bit Int, and an id over 2147483647 does not fit it. Prints why and fails at the first not attached; those before stay.
 attachparts() { # <parent> <issue>...
-  local p=$1 n id out; shift
+  local p=$1 n id out sub=true; shift
+  if declare -F _tracker_cap >/dev/null 2>&1; then sub=$(_tracker_cap subissues); fi
+  if [ "$sub" = false ]; then echo "sub-issues are not supported by this tracker"; return 1; fi
   for n; do
     id=$(timeout 60 gh api graphql -F owner='{owner}' -F repo='{repo}' -F number="$n" -f query='query($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) { issue(number: $number) { fullDatabaseId } } }' 2>/dev/null \

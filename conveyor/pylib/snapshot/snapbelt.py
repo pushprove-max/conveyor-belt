@@ -134,7 +134,7 @@ def beltrow(s, c):
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),
             "testSkipped": bool(tl) and tl[-1].get("result") == "skipped",
             "acts": [] if ld else alt(i["acts"].get(c.get("card")) if isinstance(c.get("card"), str) else None, []),
-            **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name"))}
+            **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name")), **s.issmeta(c)}
 
 
 def belt(s):
@@ -206,11 +206,11 @@ def queue(s):
                                         alt(i.get("soff"), []), alt(i.get("rp"), []), alt(i.get("unrec"), ())), i["rw"],
                           s.places, alt(i.get("fuch"), {}))
     hd, sk, wt = alt(q.get("holding"), None), alt(q.get("skipped"), None), alt(q.get("waiting"), None)
-    out = {"next": None if nx is None else [{**e, "parent": s.parent(e), **s.umbrella(e), **s.byof(e), **room(s, e)} for e in nx],
-           "order": [{**e, **s.umbrella(e), **s.byof(e), **room(s, e)} for e in ordr] if isinstance(ordr, list) else None,
-           "holding": None if hd is None else [{**e, **s.umbrella(e), **s.byof(e)} for e in hd],
-           "skipped": None if sk is None else [{**e, **s.umbrella(e), **s.byof(e)} for e in sk],
-           "waiting": None if wt is None else [{**e, **s.umbrella(e), **s.byof(e)} for e in wt],
+    out = {"next": None if nx is None else [{**e, "parent": s.parent(e), **s.umbrella(e), **s.byof(e), **room(s, e), **s.issmeta(e)} for e in nx],
+           "order": [{**e, **s.umbrella(e), **s.byof(e), **room(s, e), **s.issmeta(e)} for e in ordr] if isinstance(ordr, list) else None,
+           "holding": None if hd is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in hd],
+           "skipped": None if sk is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in sk],
+           "waiting": None if wt is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in wt],
            "cards": cs, "red": i["rq"]}
     od = [{"id": e.get("issue"), "kind": e.get("cardKind")} for e in alt(out["order"], [])]
     rd = [{"id": e.get("sha"), "kind": "red"} for e in alt(i["rq"], [])]

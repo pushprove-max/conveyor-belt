@@ -102,6 +102,9 @@ def _perlandedest(records):
 
 
 def _link(item, rec):
+    if isinstance(item, dict) and "issueUrl" in item:
+        iu = item.get("issueUrl")
+        return iu if isinstance(iu, str) and iu else None
     ru = g(rec, "repoUrl")
     iss = g(item, "issue")
     if ru is not None and isnum(iss) and iss > 0:
@@ -109,10 +112,22 @@ def _link(item, rec):
     return None
 
 
+def _issue_key(item):
+    if not isinstance(item, dict):
+        return None
+    k = item.get("issueKey")
+    if isinstance(k, str) and k:
+        return k
+    iss = item.get("issue")
+    return f"#{iss}" if isnum(iss) and iss > 0 else None
+
+
 def _tag(item, rec):
     if not isinstance(item, dict):
         raise JqError(f"cannot add {jtype(item)} and object")
-    return {**item, "repo": g(rec, "repo"), "repoUrl": g(rec, "repoUrl"), "url": _link(item, rec)}
+    k = _issue_key(item)
+    return {**item, "repo": g(rec, "repo"), "repoUrl": g(rec, "repoUrl"), "url": _link(item, rec),
+            **({"issueKey": k} if k is not None else {})}
 
 
 def _skips(item, rec):
@@ -183,14 +198,55 @@ def _limproj(records, lim_obj, nowt):
     }
 
 
+def _issue_index(rec):
+    snap = g(rec, "snap")
+    idx = {}
+    q = g(snap, "queue")
+    sources = (
+        g(snap, "belt"),
+        g(snap, "landed"),
+        *((g(q, "order"), g(q, "holding"), g(q, "waiting")) if isinstance(q, dict) else ()),
+    )
+    for src in sources:
+        if not isinstance(src, list):
+            continue
+        for x in src:
+            if not isinstance(x, dict):
+                continue
+            n = x.get("issue")
+            if isnum(n) and n > 0 and n not in idx:
+                idx[n] = x
+    return idx
+
+
+def _with_followup_meta(item, idx):
+    ups = item.get("followups")
+    if not (isinstance(ups, list) and len(ups) == 1 and isnum(ups[0]) and ups[0] > 0):
+        return item
+    ref = idx.get(ups[0])
+    if ref is None:
+        return item
+    out = dict(item)
+    if "followupKey" not in out:
+        k = _issue_key(ref)
+        if k is not None:
+            out["followupKey"] = k
+    if "followupUrl" not in out and "issueUrl" in ref:
+        u = ref.get("issueUrl")
+        out["followupUrl"] = u if isinstance(u, str) and u else None
+    return out
+
+
 def _landed_cards(records):
     rows = []
     for r in records or []:
         landed = g(r, "snap", "landed")
         if not isinstance(landed, list):
             raise JqError(f"cannot iterate over {jtype(landed)}")
+        idx = _issue_index(r)
         for item in landed:
             t = _skips(_tag(item, r), r)
+            t = _with_followup_meta(t, idx)
             t["tookSec"] = _took(t)
             t["sliced"] = _sliced(t)
             rows.append(t)

@@ -449,8 +449,12 @@ _PANELS_JQ='
   # in retrying and stays on the belt.
   def pushFailed: .landed == true and ((.track.steps // [])[5].state? == "failed")
     and ((.track.reason // "") | startswith("GitHub did not close the issue") | not);
-  [$belt[] | select(pushFailed) | . as $c | {repo, card, issue, name: (.name // null), title, url,
-       fix: ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0) | .issue][0] // null)}] as $retrying
+  [$belt[] | select(pushFailed) | . as $c
+    | ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0)][0] // null) as $fx
+    | {repo, card, issue, name: (.name // null), title, url, fix: ($fx.issue // null)}
+      + (if $fx != null then ($fx | issueKey | if . != null then {fixKey: .} else {} end)
+         + (if ($fx | has("issueUrl")) then {fixUrl: (if ($fx.issueUrl | type) == "string" and $fx.issueUrl != "" then $fx.issueUrl else null end)} else {} end)
+         else {} end)] as $retrying
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
       else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, asks: $asks, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
         autopilot: ([$R[]? | select(.steered)][0].snap.autopilot),
@@ -516,7 +520,7 @@ _PANELS_JQ='
           cap: ($R | slots)}}} end),
    health: {error: null, data: {
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
-        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, guard, state: (.state // null), newest, stuck, unpushed, pushing: (.pushing | if type == "object" then {stale: (.stale == true)} else null end), pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), snapshotBuildP95: (.snapshotBuildP95 // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
+        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, guard, state: (.state // null), newest, stuck, unpushed, pushing: (.pushing | if type == "object" then {stale: (.stale == true)} else null end), pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), snapshotBuildP95: (.snapshotBuildP95 // null)} + (if has("trackerType") then {trackerType} else {} end) + (if has("trackerHealth") then {trackerHealth} else {} end)) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
         # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
         limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd, conveyorUpdate: $conveyorUpdate,
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads

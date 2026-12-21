@@ -166,8 +166,8 @@ class Benefit(unittest.TestCase):
             json.dump(ANSWER, f)
             g.write(fe)
         try:
-            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--slurpfile", "fe", g.name,
-                      "--slurpfile", "r", f.name)
+            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--argjson", "hist", "true",
+                      "--slurpfile", "fe", g.name, "--slurpfile", "r", f.name)
         finally:
             os.unlink(f.name)
             os.unlink(g.name)
@@ -322,6 +322,9 @@ class F:
 
     def clock(self):
         return NOW
+
+    def get(self, key):
+        return ""
 
 
 class OpenIssues(unittest.TestCase):

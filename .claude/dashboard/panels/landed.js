@@ -158,8 +158,11 @@ window.DASH_APP.panel({
       if (!rounds.length || rounds[rounds.length - 1].verdict !== 'NO-GO' || !ups.length) return null;
       const chip = ctx.chip(`${ups.length} became ${ups.length === 1 ? 'a follow-up' : 'follow-ups'}`, 'info'), repo = ctx.text.repoOf(c);
       const p = h('p', 'row-meta');
-      // The link as every issue link is made (ctx.issueLink: a GitHub issue's address only), with the chip's look.
-      const a = ups.length === 1 && repo && Number.isInteger(ups[0]) && ups[0] > 0 ? ctx.issueLink({ issue: ups[0], url: `${repo}/issues/${ups[0]}` }) : null;
+      // The link as every issue link is made (ctx.issueLink: issueUrl, falling back to repoUrl/issues/n), with the chip's look.
+      const fuItem = ups.length === 1 && Number.isInteger(ups[0]) && ups[0] > 0
+        ? { issue: ups[0], ...(typeof c.followupKey === 'string' && c.followupKey ? { issueKey: c.followupKey } : {}), ...(Object.prototype.hasOwnProperty.call(c, 'followupUrl') ? { issueUrl: c.followupUrl } : {}) }
+        : null;
+      const a = fuItem ? ctx.issueLink(fuItem, repo) : null;
       if (!a || a.tagName !== 'A') { p.append(chip); return p; }
       a.className = `${chip.className} follow-chip`;
       a.replaceChildren(...chip.childNodes);

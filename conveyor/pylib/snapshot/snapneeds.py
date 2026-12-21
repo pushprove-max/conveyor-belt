@@ -65,7 +65,7 @@ def waiting(s, c):
     m = capture(alt(c.get("reason"), ""), r"\(it goes beyond the yes of #(?<from>[0-9]+): (?<what>.*)\)")
     if m is not None:
         r["beyond"] = {"from": tonumber(m["from"]), "what": m["what"]}
-    return {**r, **s.byof(c), **s.times(c)}
+    return {**r, **s.byof(c), **s.times(c), **s.issmeta(c)}
 
 
 def blocked(s, c):
@@ -74,7 +74,7 @@ def blocked(s, c):
          **common(s, c), "seats": seatsof(c), "stalls": x.get("stalls"), "waitsOn": x.get("waitsOn")}
     if c.get("card") in s.i["onm"]:
         r["onMain"] = True
-    return {**r, **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name"))}
+    return {**r, **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name")), **s.issmeta(c)}
 
 
 def pushwhy(h, chk, fx, ctl):

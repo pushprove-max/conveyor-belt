@@ -9,10 +9,16 @@ _PANELS_HISTORY_DEFS_JQ='
   # The dollars per landed card of the records read: each project'"'"'s cost.perLanded weighed by its landed cards (landedAfter), to 4 places; null with none, or a project with landings and no figure. perlandedest: how many priced steps of that figure are estimates, of the projects its average holds alone (Cost and Metrics alike).
   def perlanded: [.[] | {n: (.snap.cost.landedAfter | add), usd: .snap.cost.perLanded} | select(.n > 0)] | if length == 0 or any(.usd == null) then null else (map(.usd * .n) | add) / (map(.n) | add) * 10000 | round / 10000 end;
   def perlandedest: [.[].snap.cost | select((.landedAfter | add) > 0) | .perLandedEstimate | numbers] | add // 0;
-  def link($r): if $r.repoUrl != null and (.issue | type) == "number" and .issue > 0 then "\($r.repoUrl)/issues/\(.issue)" else null end;
+  def issueKey: (if (.issueKey | type) == "string" and .issueKey != "" then .issueKey
+    elif (.issue | type) == "number" and .issue > 0 then "#\(.issue)"
+    else null end);
+  def link($r): if (type == "object" and has("issueUrl")) then (if (.issueUrl | type) == "string" and .issueUrl != "" then .issueUrl else null end)
+    elif $r.repoUrl != null and (.issue | type) == "number" and .issue > 0 then "\($r.repoUrl)/issues/\(.issue)"
+    else null end;
   # repoUrl too: a card with no GitHub issue (a main-red fix, a Tests page card) has no url to take the repository
   # from, and its review'"'"'s file paths link to their lines in it (the page'"'"'s repoOf).
-  def tag($r): . + {repo: $r.repo, repoUrl: ($r.repoUrl // null), url: link($r)};
+  def tag($r): . + {repo: $r.repo, repoUrl: ($r.repoUrl // null), url: link($r)}
+    + (issueKey as $k | if $k != null then {issueKey: $k} else {} end);
   # A card whose track the page draws carries the rule Skip the Test step of its own project (the snapshot'"'"'s
   # testSkip): true, false, or null when the snapshot does not say (from an older engine).
   def skips($r): . + {testSkip: ($r.snap.testSkip | if type == "boolean" then . else null end)};
@@ -37,7 +43,19 @@ _PANELS_HISTORY_DEFS_JQ='
   # sliced: the card has filed the slices of its split, as GitHub issues (split.filed) or as cards with no GitHub
   # issue (split.cards, with filed []), as halt() and Landed today read them.
   def sliced: any(.split | objects | (.filed, .cards); type == "array" and length > 0);
-  def landed_cards($R): $R // [] | map(. as $r | .snap.landed[] | tag($r) | skips($r) | . + {tookSec: took, sliced: sliced}) | sort_by(.time) | reverse;
+  def issueIndex: reduce ([.snap.belt, .snap.landed, (.snap.queue | objects | .order, .holding, .waiting)]
+      | .[] | arrays | .[] | objects | select((.issue | type) == "number" and .issue > 0)) as $x ({};
+      if has($x.issue | tostring) then . else .[($x.issue | tostring)] = $x end);
+  def withFollowupMeta($idx):
+    if (.followups | type) == "array" and (.followups | length) == 1 and (.followups[0] | type) == "number" and .followups[0] > 0 then
+      ($idx[(.followups[0] | tostring)] // null) as $ref
+      | if $ref == null then . else
+          (if has("followupKey") then {} else ($ref | issueKey | if . != null then {followupKey: .} else {} end) end) as $fk
+          | (if has("followupUrl") or ($ref | has("issueUrl") | not) then {}
+             else {followupUrl: (if ($ref.issueUrl | type) == "string" and $ref.issueUrl != "" then $ref.issueUrl else null end)} end) as $fu
+          | . + $fk + $fu end
+    else . end;
+  def landed_cards($R): $R // [] | map(. as $r | ($r | issueIndex) as $idx | .snap.landed[] | tag($r) | skips($r) | withFollowupMeta($idx) | . + {tookSec: took, sliced: sliced}) | sort_by(.time) | reverse;
   def panel_landed($R; $cerr; $landed): if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed,
     count: ([$R[].snap.landedCount] | if all(.[]; type == "number") then add // 0 else null end), byRepo: ($R | map({key: .repo, value: {count: (.snap.landedCount | numbers // null)}}) | from_entries)}} end;
   # Declined: the declined list of every record (lines: the declined of its snapshot; rest: its declinedRest; none from an

@@ -19,7 +19,7 @@ privrepo() {
   u=${u%/}; printf '%s\n' "${u%.git}"
 }
 # The gh switches (options with no value) that leave a write's host and repository as they are: privhere() reads a
-# write with any option not in GHVALUE (pylib/ghwrite.py), ghvalue() (lib/issues.sh), the file options or this list as one that may go
+# write with any option not in GHVALUE (pylib/tracker/writegate.py), ghvalue() (lib/issues.sh), the file options or this list as one that may go
 # elsewhere (--hostname), and gh_write checks its text as a public repository's.
 GHSWITCH='--merge --squash --rebase --delete-branch --admin --auto --disable-auto --draft --verify-tag --prerelease
   --latest --generate-notes --paginate --silent --include --verbose --approve --request-changes --comment --fill --force
@@ -32,7 +32,7 @@ GHSWITCH=${GHSWITCH//$'\n'/ }
 # is one whose name gh_write knows (a value option of the command, ghvalue(); a file option; a switch of GHSWITCH) and
 # none other (--hostname, or any that may send the write to another host or repository); the repository its --repo or
 # -R value <repo> names (- when none is given: then GH_REPO's, as gh reads it, or the pack remote's) is the pack
-# remote's; api's endpoint in <command> (gh_cmd(), pylib/ghwrite.py) is repos/<owner>/<name>/... (repos/{owner}/{repo}/... keeps that
+# remote's; api's endpoint in <command> (gh_cmd(), pylib/tracker/writegate.py) is repos/<owner>/<name>/... (repos/{owner}/{repo}/... keeps that
 # target); and no argument is a whole URL (<scheme>://, no space) but one of https://<pack host>/<the pack remote>/. A
 # group of short options is read letter by letter until a value option (or F) takes the rest. It fails for any other
 # shape (another host, another repository, its URL, an api endpoint that names no repository such as graphql, an option

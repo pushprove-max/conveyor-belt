@@ -294,7 +294,7 @@
   // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
   const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, ownerRepo, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, ownerRepo, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueHref: (item, repo) => issueHref(item, repo), issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -761,13 +761,23 @@
   // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLabel(): a card's label, by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n> of <of>)" when its row has part: {n, of}, 1 <= n <= of. issueLink(): that label, a link to the issue when it has one.
   function splitPart(name) { return typeof name === 'string' && /^Split part of #[1-9][0-9]*$/.test(name); }
   function issueLabel(item) {
-    const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n} of ${p.of})` : '';
-    return item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
+    const n = item && item.issue, k = item && typeof item.issueKey === 'string' && item.issueKey ? item.issueKey : '';
+    const p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n} of ${p.of})` : '';
+    return item && typeof item.name === 'string' && item.name ? item.name + at : k ? k : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
   }
-  const issueUrl = (u) => Boolean(ghMatch(ISSUE_URL, u)); // a GitHub/GHES issue's address (also app-facts.js issueRef)
-  function issueLink(item) {
-    if (!item || !issueUrl(item.url)) return h('span', 'issue', issueLabel(item));
-    const a = h('a', 'issue', issueLabel(item)); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
+  // An https:// issue URL on a valid DNS host from any tracker (GitHub, GHES, GitLab /-/issues/, Linear, Azure DevOps); never http://, userinfo, ports, invalid hosts, empty path segments, or non-https schemes.
+  const TRACKER_URL = new RegExp(`^https://(${GH_HOST})/[^/\\s?#]+(?:/[^/\\s?#]+)*(?:[?#][^\\s]*)?$`);
+  const issueUrl = (u) => Boolean(ghMatch(TRACKER_URL, u)); // also app-facts.js issueRef
+  function issueHref(item, repo) {
+    if (!item) return undefined;
+    if (Object.prototype.hasOwnProperty.call(item, 'issueUrl')) return issueUrl(item.issueUrl) ? item.issueUrl : undefined;
+    if (issueUrl(item.url)) return item.url;
+    return repo && Number.isInteger(item.issue) && item.issue > 0 ? `${repo}/issues/${item.issue}` : undefined;
+  }
+  function issueLink(item, repo) {
+    const href = issueHref(item, repo);
+    if (!item || !href) return h('span', 'issue', issueLabel(item));
+    const a = h('a', 'issue', issueLabel(item)); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a;
   }
   // Reuses the node of every item that is still there (by key), so a row keeps its focus, its typed text and the
   // position its marker moves from; new rows come in with the `enter` motion once the list has been filled once.
@@ -898,6 +908,6 @@
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
     return { keep, PAGE, pageOf, rowsAbove, took, cap, since, sinceMs, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, rawButton, foldLines, shownLine, FAILLINE,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
-      issueLabel, issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
+      issueLabel, issueHref, issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });
 })();

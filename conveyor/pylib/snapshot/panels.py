@@ -34,6 +34,7 @@ from .jqv import (
     truth,
 )
 from .panels_hist import (
+    _issue_key,
     _landed_cards,
     _link,
     _panel_cost,
@@ -184,14 +185,23 @@ def _panel_needs(records, cerr, dec, kinds, belt, waiting, blocked, behind):
         None if records is None or any(not isinstance(g(r, "snap", "needsYou", "before"), list) for r in records)
         else [_tag(x, r) for r in records for x in g(r, "snap", "needsYou", "before")]
     )
-    retrying = [
-        {"repo": g(c, "repo"), "card": g(c, "card"), "issue": g(c, "issue"), "name": g(c, "name"),
-         "title": g(c, "title"), "url": g(c, "url"),
-         "fix": next((g(x, "issue") for x in belt
-                      if g(x, "repo") == g(c, "repo") and g(x, "landed") is not True
-                      and g(x, "parent") == g(c, "issue") and isnum(g(c, "issue")) and g(c, "issue") > 0), None)}
-        for c in belt if _push_failed(c)
-    ]
+    retrying = []
+    for c in belt:
+        if not _push_failed(c):
+            continue
+        fx = next((x for x in belt
+                   if g(x, "repo") == g(c, "repo") and g(x, "landed") is not True
+                   and g(x, "parent") == g(c, "issue") and isnum(g(c, "issue")) and g(c, "issue") > 0), None)
+        row = {"repo": g(c, "repo"), "card": g(c, "card"), "issue": g(c, "issue"), "name": g(c, "name"),
+               "title": g(c, "title"), "url": g(c, "url"), "fix": g(fx, "issue") if fx is not None else None}
+        if fx is not None:
+            fk = _issue_key(fx)
+            if fk is not None:
+                row["fixKey"] = fk
+            if "issueUrl" in fx:
+                fu = fx.get("issueUrl")
+                row["fixUrl"] = fu if isinstance(fu, str) and fu else None
+        retrying.append(row)
     tests_mt, engines, test_rules, prices_ny, unserved = _needs_extras(records)
     steered_rec = next((r for r in (records or []) if g(r, "steered")), None)
     return {
@@ -376,6 +386,8 @@ def _health_record(r):
         "quarantined": g(h, "quarantined"), "unknownRecords": g(h, "unknownRecords"),
         "serviceOld": g(h, "serviceOld"), "engineStopped": g(h, "engineStopped"),
         "snapshotBuildP95": g(h, "snapshotBuildP95"),
+        **({"trackerType": h["trackerType"]} if isinstance(h, dict) and "trackerType" in h else {}),
+        **({"trackerHealth": h["trackerHealth"]} if isinstance(h, dict) and "trackerHealth" in h else {}),
         "flaky": [{**x, "url": _link(x, r)} for x in fl] if isinstance(fl, list) else None,
     }
 

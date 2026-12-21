@@ -89,17 +89,24 @@ busy_procs() { # <records> <self>
 # by id: {issue (null for a main-red fix card, issue 0), step (the live record's, while open), closed, context (an open
 # card's, busy_context; null for a closed one)}. A card the records do not name is closed.
 busy_cards() { # <cards> <records file> <id>...
-  local id e p t o='{}' s x c=$1 rd=$2
+  local id e p t k u has_u o='{}' s x c=$1 rd=$2 row
   shift 2
   [ $# -gt 0 ] || { echo '{}'; return 0; }
-  while IFS=$'\t' read -r id e p t; do
+  while IFS= read -r row; do
+    IFS=$'\x1f' read -r id e p t k has_u u <<<"$row"
     s=null x=null; [ "$e" = false ] && [ -n "$p" ] && p_alive "$p" "$t" && { s=$(jq -c '.step | strings' "$c/$id.live" 2>/dev/null); s=${s:-null}; x=$(busy_context "$c" "$id"); e=false; } || e=true
-    o=$(jq -c --arg k "$id" --argjson s "$s" --argjson e "$e" --argjson x "$x" '.[$k] = {issue: ($k | capture("-(?<n>[0-9]+)$").n | tonumber | if . == 0 then null else . end), step: $s, closed: $e, context: $x}' <<<"$o")
+    o=$(jq -c --arg k "$id" --argjson s "$s" --argjson e "$e" --argjson x "$x" --arg ik "$k" --argjson hu "$has_u" --arg iu "$u" '
+      ($k | capture("-(?<n>[0-9]+)$").n | tonumber | if . == 0 then null else . end) as $n
+      | .[$k] = {issue: $n, step: $s, closed: $e, context: $x}
+        + (if $ik != "" then {issueKey: $ik} elif $n != null then {issueKey: "#\($n)"} else {} end)
+        + (if $hu then {issueUrl: (if $iu != "" then $iu else null end)} else {} end)' <<<"$o")
   done < <(jq -rn '$ARGS.positional as $ids
       | reduce (inputs | objects | select((.card | type) == "string" and (.card as $c | $ids | index($c)))) as $r ({};
-          .[$r.card] |= ((. // {ended: false}) | if ($r.step | IN("landed", "closed", "blocked")) then .ended = true else . end
-            | if $r.step == "worktree" and ($r.pid | type) == "number" then .pid = $r.pid | .started = ($r.started // "") else . end))
-      | . as $k | $ids[] | [., (if $k[.] then $k[.].ended else true end), ($k[.].pid // ""), ($k[.].started // "")] | @tsv' --args "$@" < "$rd" 2>/dev/null)
+          .[$r.card] |= ((. // {ended: false, hasUrl: false}) | if ($r.step | IN("landed", "closed", "blocked")) then .ended = true else . end
+            | if $r.step == "worktree" and ($r.pid | type) == "number" then .pid = $r.pid | .started = ($r.started // "") else . end
+            | if ($r.key | type) == "string" and $r.key != "" then .key = $r.key else . end
+            | if ($r | has("url")) then .hasUrl = true | .url = (if ($r.url | type) == "string" then $r.url else "" end) else . end))
+      | . as $k | $ids[] | [., (if $k[.] then $k[.].ended else true end), ($k[.].pid // ""), ($k[.].started // ""), ($k[.].key // ""), ($k[.].hasUrl // false), ($k[.].url // "")] | map(tostring) | join("\u001f")' --args "$@" < "$rd" 2>/dev/null)
   echo "$o"
 }
 
@@ -177,7 +184,9 @@ busy_read() {
   done
   jq -c --argjson c "$c" --argjson rs "$recs" --argjson t "$(p_stoppedpids | jq -Rcs 'split("\n") | map(select(. != ""))')" 'map(. as $p | ($c[$p.card // ""] // null) as $k
     | . + {issue: $k.issue, closed: $k.closed, step: (if $k == null or $k.closed then null else $k.step end), context: $k.context, stopped: (.pid | tostring | IN($t[])),
-        engine: first($rs[] | select(.engine == $p.pid) | .repo) // null})' <<<"$p"
+        engine: first($rs[] | select(.engine == $p.pid) | .repo) // null}
+      + (if ($k | type) == "object" and ($k | has("issueKey")) then {issueKey: $k.issueKey} else {} end)
+      + (if ($k | type) == "object" and ($k | has("issueUrl")) then {issueUrl: $k.issueUrl} else {} end))' <<<"$p"
 }
 
 # conveyor.sh why <pid | name> [--json], of the table on stdin (busy_table 0): the process <pid>, or every process
@@ -218,7 +227,9 @@ busy_work() { # [--json]
         step: .[0].step, closed: .[0].closed, cpu: (map(.cpu) | add * 10 | round / 10),
         ramMB: total(.ramMB), ioMBps: total(.ioMBps), context: .[0].context,
         stop: (.[0].card as $k | if .[0].closed then "kill \([$all[] | select(.card == $k) | .pid] | sort | map(tostring) | join(" "))" else null end),
-        processes: (sort_by(-.cpu) | map({pid, cpu, ramMB, ioMBps, command, stopped}))}) | sort_by(-.cpu)),
+        processes: (sort_by(-.cpu) | map({pid, cpu, ramMB, ioMBps, command, stopped}))}
+        + (if (.[0] | has("issueKey")) then {issueKey: .[0].issueKey} else {} end)
+        + (if (.[0] | has("issueUrl")) then {issueUrl: .[0].issueUrl} else {} end)) | sort_by(-.cpu)),
        other: ([$b[] | select(.card == null) | {pid, cpu, ramMB, ioMBps, command, stopped, engine}] | sort_by(-.cpu))}' <<<"$all") || return 1
   [ "${1:-}" != --json ] || { echo "$w"; return 0; }
   jq -r --argjson min "$BUSY_MIN" '"conveyor: busy now (\($min)% of one core or more over the last second), heaviest first",

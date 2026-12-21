@@ -15,8 +15,11 @@ import time
 
 from .. import views
 from ..control.checks import quietok, utc
+from ..tracker import get_tracker
+from ..tracker.base import TrackerError
 from . import procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
+from .issues import trackertype
 from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -360,6 +363,34 @@ def ghreach(f):
         return (readtext(os.path.join(f.github, "ghreach")) or "").rstrip("\n") == "true"
     r = _run(["gh", "auth", "status"], 20, cwd=f.main)
     return r is not None and r.returncode == 0
+
+
+def trackerhealth(f, gh_tuple=None):
+    """(trackerType, trackerHealth) for health.py/healthrun.py. Reuses gh_tuple=(ok, why, readAt, reached) for GitHub."""
+    tt = trackertype(f)
+    if tt == "github":
+        if gh_tuple is not None:
+            ok, why, rd, reached = gh_tuple
+        else:
+            ok, why, rd = ghok(f)
+            reached = ghreach(f) if ok else None
+        return tt, {"type": "github", "ok": ok, "reached": reached, "why": None if ok else (why or None), "readAt": rd}
+    rd = str(int(time.time() * 1e6))
+    try:
+        drv = get_tracker(repo_root=f.main)
+        st = drv.auth_status()
+        ok = bool(st.get("ok")) if isinstance(st, dict) else False
+        why = None if ok else (st.get("why") or st.get("error") or "tracker authentication failed" if isinstance(st, dict) else "tracker authentication failed")
+        if ok:
+            rc = drv.reach_check()
+            reached = bool(rc.get("ok")) if isinstance(rc, dict) else False
+            if not reached and isinstance(rc, dict):
+                why = rc.get("why") or rc.get("error") or why
+        else:
+            reached = None
+    except (TrackerError, OSError, ValueError, TypeError) as e:
+        ok, reached, why = False, None, str(e).replace("\n", " ")[:300]
+    return tt, {"type": tt, "ok": ok, "reached": reached, "why": None if ok else (str(why)[:300] if why else None), "readAt": rd}
 
 
 def says(f):

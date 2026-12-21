@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Argument parsing, flag extraction, and privacy-scan input preparation for gh_write (conveyor/lib/issues.sh).
+"""Argument parsing, payload scrubbing, and privacy-scan input preparation for tracker_write and gh_write.
 
-Returns structured parsed arguments and prepared scan text only. Escape decoding stays in Bash via jq and UNESCAPE
-(conveyor/lib/issues.sh). Never calls gh, never mutates GitHub, and never reads caller stdin (fd 0) unless a parsed
-argument extracts `-`.
+Single source of truth for GitHub write option tables (GHVALUE, COMMAND_VALUE_OPTS, API_VALUE_OPTS) and normalized
+tracker/forge write-op preparation (WRITE_OPS, prepare_op). Escape decoding stays in Bash via jq and UNESCAPE
+(conveyor/lib/tracker.sh). Never invokes gh or any tracker driver, and never reads caller stdin (fd 0) unless a
+parsed gh argument extracts `-`.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from dataclasses import dataclass
+from typing import Any
 
 # Options that take the next argument as their value in every gh write command.
 GHVALUE = (
@@ -39,12 +42,28 @@ COMMAND_VALUE_OPTS: dict[str, tuple[str, ...]] = {
 }
 API_VALUE_OPTS = ("--preview", "-f", "-p")
 
+# Allowlist of mutating normalized tracker and forge operations accepted by tracker_write.
+WRITE_OPS = frozenset({
+    "create_issue",
+    "edit_issue",
+    "comment_issue",
+    "close_issue",
+    "reopen_issue",
+    "create_label",
+    "attach_subissues",
+    "forge.pr_create",
+    "forge.pr_edit",
+    "forge.pr_merge",
+    "forge.commit_status_set",
+    "forge.release_create",
+})
+
 _FILE_FLAGS = (b"--body-file", b"--input", b"--notes-file")
 _FILE_FLAG_EQ = tuple(f + b"=" for f in _FILE_FLAGS)
 
 
 class GhWriteError(RuntimeError):
-    """A preparation error that must exit 3 so gh_write fails closed without posting."""
+    """A preparation error that must exit 3 so tracker_write/gh_write fails closed without posting."""
 
 
 @dataclass(frozen=True)
@@ -134,7 +153,9 @@ def _parse_pending(w: str, a: bytes, st: _ArgState) -> tuple[bytes, bytes, bool,
     return b"", b"", False, None
 
 
-def _parse_long_opt(a: bytes, val_set: frozenset[bytes], st: _ArgState) -> tuple[bytes, bytes, bytes, bool, bytes | None]:
+def _parse_long_opt(
+    a: bytes, val_set: frozenset[bytes], st: _ArgState
+) -> tuple[bytes, bytes, bytes, bool, bytes | None]:
     if a in _FILE_FLAGS:
         st.want = "src"
         return b"", b"", b"", False, None
@@ -262,6 +283,13 @@ def _read_source(src: bytes) -> bytes:
         raise GhWriteError(f"conveyor: privacy: {path} cannot be read; nothing posted") from None
 
 
+def _write_meta(meta_file: str, fields: tuple[bytes, ...]) -> None:
+    with open(meta_file, "wb") as mf:
+        for field in fields:
+            mf.write(field.replace(b"\x00", b""))
+            mf.write(b"\x00")
+
+
 def prepare_files(
     argv: list[bytes],
     cards: bytes,
@@ -270,7 +298,7 @@ def prepare_files(
     body_prefix: str,
     meta_file: str,
 ) -> dict[str, object]:
-    """Parse argv, read extracted files (and stdin only for `-`), and write raw scan/body/meta files."""
+    """Parse gh argv, read extracted files (and stdin only for `-`), and write raw scan/body/meta files."""
     parsed = parse_args(argv)
     body = b""
     out_args: list[bytes] = []
@@ -298,12 +326,66 @@ def prepare_files(
     with open(scan_file, "wb") as sf:
         sf.write(scan_raw)
 
-    with open(meta_file, "wb") as mf:
-        for field in (parsed.cmd, parsed.repo, body, *out_args):
-            mf.write(field.replace(b"\x00", b""))
-            mf.write(b"\x00")
-
+    _write_meta(meta_file, (parsed.cmd, parsed.repo, body, *out_args))
     return {"cmd": parsed.cmd, "repo": parsed.repo, "body": body, "args": out_args}
+
+
+def _scrub_value(value: Any, cards: str, state_dir: str, scan_parts: list[bytes]) -> Any:
+    if isinstance(value, str):
+        named = gh_named(value.encode("utf-8"), cards.encode("utf-8"), state_dir.encode("utf-8"))
+        scan_parts.append(named)
+        return named.decode("utf-8")
+    if isinstance(value, list):
+        return [_scrub_value(item, cards, state_dir, scan_parts) for item in value]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            key_s = k if isinstance(k, str) else str(k)
+            named_k = gh_named(key_s.encode("utf-8"), cards.encode("utf-8"), state_dir.encode("utf-8"))
+            scan_parts.append(named_k)
+            out[named_k.decode("utf-8")] = _scrub_value(v, cards, state_dir, scan_parts)
+        return out
+    return value
+
+
+def prepare_op(
+    op: str,
+    payload_bytes: bytes,
+    cards: bytes,
+    state_dir: bytes,
+    scan_file: str,
+    body_prefix: str,
+    meta_file: str,
+) -> dict[str, object]:
+    """Validate an allowlisted tracker/forge write op, scrub its JSON payload, and write scan/payload/meta files."""
+    if op not in WRITE_OPS:
+        raise GhWriteError(f"conveyor: privacy: unknown or read-only tracker write op {op!r}; nothing posted")
+    try:
+        raw_text = payload_bytes.decode("utf-8")
+        payload = json.loads(raw_text)
+    except (UnicodeDecodeError, ValueError):
+        raise GhWriteError(f"conveyor: privacy: invalid JSON payload for {op}; nothing posted") from None
+    if not isinstance(payload, dict):
+        raise GhWriteError(f"conveyor: privacy: payload for {op} must be a JSON object; nothing posted")
+
+    raw_body = payload.get("body")
+    body = raw_body.encode("utf-8") if isinstance(raw_body, str) else b""
+    raw_repo = payload.get("repo")
+    repo = raw_repo.encode("utf-8") if isinstance(raw_repo, str) and raw_repo else b"-"
+
+    scan_parts: list[bytes] = [op.encode("utf-8")]
+    scrubbed = _scrub_value(payload, os.fsdecode(cards), os.fsdecode(state_dir), scan_parts)
+    payload_path = f"{body_prefix}.payload"
+    with open(payload_path, "wb") as pf:
+        pf.write(json.dumps(scrubbed, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+        pf.write(b"\n")
+
+    scan_raw = b"".join(part + b"\n" for part in scan_parts)
+    with open(scan_file, "wb") as sf:
+        sf.write(scan_raw)
+
+    _write_meta(meta_file, (op.encode("utf-8"), repo, body, os.fsencode(payload_path)))
+    return {"op": op, "repo": repo, "body": body, "payload": scrubbed, "payload_path": payload_path}
 
 
 def _read_fd(fd: int) -> bytes:
@@ -319,11 +401,17 @@ def _dispatch(args: list[str]) -> int:
         return 0
     if sub == "prepare":
         if len(args) != 6:
-            sys.stderr.write("usage: ghwrite.py prepare <cards> <state_dir> <scan> <body_prefix> <meta>\n")
+            sys.stderr.write("usage: writegate.py prepare <cards> <state_dir> <scan> <body_prefix> <meta>\n")
             return 3
         prepare_files(_read_nul_bytes(_read_fd(3)), os.fsencode(args[1]), os.fsencode(args[2]), *args[3:6])
         return 0
-    sys.stderr.write(f"ghwrite: unknown command: {sub}\n")
+    if sub == "prepare-op":
+        if len(args) != 7:
+            sys.stderr.write("usage: writegate.py prepare-op <op> <cards> <state_dir> <scan> <body_prefix> <meta>\n")
+            return 3
+        prepare_op(args[1], _read_fd(3), os.fsencode(args[2]), os.fsencode(args[3]), *args[4:7])
+        return 0
+    sys.stderr.write(f"writegate: unknown command: {sub}\n")
     return 2
 
 
@@ -331,7 +419,10 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     try:
         if not args:
-            sys.stderr.write("usage: ghwrite.py value | prepare <cards> <state_dir> <scan> <body_prefix> <meta>\n")
+            sys.stderr.write(
+                "usage: writegate.py value | prepare <cards> <state_dir> <scan> <body_prefix> <meta>"
+                " | prepare-op <op> <cards> <state_dir> <scan> <body_prefix> <meta>\n"
+            )
             return 2
         return _dispatch(args)
     except GhWriteError as e:
@@ -340,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         sys.stderr.write(f"conveyor: privacy: {e}; nothing posted\n")
         return 3
-    except Exception as e:  # noqa: BLE001 -- fail closed with exit 3 so gh_write never posts on unexpected errors
+    except Exception as e:  # noqa: BLE001 -- fail closed with exit 3 so tracker_write never posts on unexpected errors
         sys.stderr.write(f"conveyor: privacy: unexpected error ({type(e).__name__}); nothing posted\n")
         return 3
 

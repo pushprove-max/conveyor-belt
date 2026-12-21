@@ -118,8 +118,8 @@ dwopen() { # <card> [ruled]
   echo "the kept patches card $1 carries go back more than 20 cards, so its Done-when check is not known"; return 1
 }
 # Report remaining items. Older commits with open items say Refs, so only a landing PR can close them automatically.
-dwkept() { # <card> <issue> <sha> [main]
-  local l o body err
+dwkept() { # <card> <issue> <sha> [main] [auto_close]
+  local l o body err tt=github auto_close=${5:-} has_open=0 msg payload
   l=$(stdb ask card "$1") && l=$(jq -cs '[.[] | objects | select(.step == "landed")] | last' <<<"$l") \
     && o=$(jq -c '.notes // .open // [] | if type == "array" and all(.[]; type == "string") then . else error("expected a list of Done-when items") end' <<<"$l") \
     || { echo "conveyor: card $1: could not read Done-when items for #$2" >&2; return 0; }
@@ -128,11 +128,29 @@ dwkept() { # <card> <issue> <sha> [main]
     [ "$o" != '[]' ] || return 0
     body=$(jq -r '"The engine did not run these Done-when items, and counts them as met:\n" + (map("- \(.): not run by the engine (the rule Skip the Test step is on)") | join("\n"))' <<<"$o") || return 1
   else
-    if [ "${4:-}" = main ] && jq -e '.notes == null' <<<"$l" >/dev/null; then
-      gh_write issue close "$2" || echo "conveyor: card $1: could not close #$2 after the push" >&2
-    fi
+    has_open=1
     body=$(jq -r '"These Done-when items still need verification after landing. They do not block closure.\n" + (map("- " + .) | join("\n"))' <<<"$o") || return 1
   fi
-  err=$(gh_write issue comment "$2" --body "Conveyor card $1 landed a change for this issue in ${3:0:12}. $body" 2>&1 >/dev/null) \
-    || echo "conveyor: card $1: could not post the Done-when comment on #$2: ${err:0:400}" >&2
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ -z "$auto_close" ]; then
+    if [ "$tt" != github ] && declare -F _tracker_cap >/dev/null 2>&1; then auto_close=$(_tracker_cap close_on_push)
+    else auto_close=true; fi
+  fi
+  if [ "$has_open" = 1 ] && [ "${4:-}" = main ] && [ "$auto_close" != false ] && jq -e '.notes == null' <<<"$l" >/dev/null; then
+    if [ "$tt" != github ]; then
+      payload=$(jq -cn --argjson n "$2" '{number: $n, reason: "completed"}') && tracker_write close_issue "$payload" \
+        || echo "conveyor: card $1: could not close #$2 after the push" >&2
+    else
+      gh_write issue close "$2" || echo "conveyor: card $1: could not close #$2 after the push" >&2
+    fi
+  fi
+  msg="Conveyor card $1 landed a change for this issue in ${3:0:12}. $body"
+  if [ "$tt" != github ] || [ "$auto_close" = false ]; then
+    payload=$(jq -cn --argjson n "$2" --arg b "$msg" '{number: $n, body: $b}') \
+      && err=$(tracker_write comment_issue "$payload" 2>&1 >/dev/null) \
+      || echo "conveyor: card $1: could not post the Done-when comment on #$2: ${err:0:400}" >&2
+  else
+    err=$(gh_write issue comment "$2" --body "$msg" 2>&1 >/dev/null) \
+      || echo "conveyor: card $1: could not post the Done-when comment on #$2: ${err:0:400}" >&2
+  fi
 }

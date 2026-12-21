@@ -7,7 +7,20 @@
 # repository has no such issue (deleted, or the number of a pull request); returns 1 and prints nothing when gh fails
 # in another way or the answer is not of that shape, with gh's error text on stderr.
 relissue() {
-  local r j
+  local r j tt=github err
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" != github ] && declare -F tracker_call >/dev/null 2>&1; then
+    err=$(mktemp) || return 1
+    r=$(tracker_call get_issue "{\"number\": $1}" 2>"$err"); local rc=$?
+    if [ "$rc" != 0 ]; then
+      if grep -qiE 'not[ _-]?found|HTTP 404' "$err"; then rm -f "$err"; return 2; fi
+      cat "$err" >&2; rm -f "$err"; return 1
+    fi
+    rm -f "$err"
+    jq -ce --argjson n "$1" 'objects | select(.number == $n and (.createdAt | strings) and (.state | strings))
+      | {number, body: (.body // ""), createdAt, state, authorAssociation: (.authorAssociation // "NONE"), author: {login: ((.author.login? | strings) // null)}}' <<<"$r" 2>/dev/null || return 1
+    return 0
+  fi
   r=$(timeout 60 gh api graphql -F owner='{owner}' -F repo='{repo}' -F n="$1" -f query='query relIssue($owner: String!, $repo: String!, $n: Int!) {
     repository(owner: $owner, name: $repo) { nameWithOwner issue(number: $n) { number body createdAt state authorAssociation author { login } } } }' < /dev/null) || :
   j=$(jq -ce --argjson n "$1" 'if (.errors // []) == [] then .data.repository.issue | objects
