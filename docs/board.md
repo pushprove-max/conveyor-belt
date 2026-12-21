@@ -988,7 +988,11 @@ On the right of the strip:
   **Pause all projects**, a **For…** timed-pause menu beside it (**1 hour**, **2 hours**, **4 hours**, and **Until next
   5h reset** when a future reset time is known), a **Resumes in <remaining>** countdown chip while a timed machine pause
   is active, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
-  Claude limit against its project's guard, and **Restart feed**, which asks for a second click.
+  Claude limit against its project's guard, and **Restart feed**, which asks for a second click. The pill also shows a
+  badge when a Conveyor update is available, draining, applying, blocked, pinned (purple **Pinned \<ver\>**), or when
+  the Board and build host differ (**Drift**). In the popover, **Conveyor version** shows the installed version or host
+  and Board versions, the update policy, and when Conveyor last checked. Admins get **Check now**, **Unpin**,
+  **Sync Board**, and **Versions & Rollback**. Members see read-only status.
 - **Needs you** shows or hides the **Needs you** dock on the right of the page. Its count is of the project that
   **Show** filters to, or of every project when **Show** is at all projects.
 - **⌘K** opens the command palette. Type a few words to find a view (such as **Tests › Diff Scan** or **Rules ›
@@ -1380,7 +1384,10 @@ project.
 
 The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds
 the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
-feed, and when a new version waits for a reload.
+feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled
+(immediately in auto mode), available, draining, applying, blocked, or pinned. Admins get **Drain & update** (or
+**Update now**), **Cancel**, **Sync Board**, **Retry**, **Unpin & resume**, and **Hide**. **Hide** hides the row for
+this visit only. Members see the read-only status and **Admin only**.
 
 Where a panel shows a count as a count tile, the number comes first, in bold, then its word, such as **12** open. A
 failed count has a red number, a warning an amber one, and a good one a green one. Only the number takes the colour.

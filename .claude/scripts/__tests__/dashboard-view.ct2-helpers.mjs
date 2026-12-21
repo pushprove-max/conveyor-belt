@@ -10,10 +10,12 @@ import { read, html, boot, mediaMatches, full, panel, TAB, LIST, SAYS, EMPTY, fa
 export const V2 = html;
 export const RULES = read('parts/ct-shell-rules.js');
 const NOTIFY_RULES = read('parts/ct-notify-rules.js');
+const UPDATE_RULES = read('parts/update-rules.js');
 const OVERLAYS = read('parts/ct-overlays.js');
 const ACCOUNT = read('parts/ct-account.js');
 const TOP = read('parts/ct-top.js');
 const SHELL_TERM = read('parts/ct-shell-term.js');
+const SHELL_UPDATE = read('parts/ct-shell-update.js');
 const NOTIFY = read('parts/ct-notify.js');
 const SHELL = read('parts/ct-shell.js');
 // window.CT_SHELL, for the destinations' list, views and palette.
@@ -24,10 +26,12 @@ const PAGE = `HTMLCanvasElement.prototype.getContext = () => null;
 document.documentElement.className = 'ct'; document.body.innerHTML = ${JSON.stringify(BODY)};
 ${RULES}
 ${NOTIFY_RULES}
+${UPDATE_RULES}
 ${OVERLAYS}
 ${ACCOUNT}
 ${TOP}
 ${SHELL_TERM}
+${SHELL_UPDATE}
 ${NOTIFY}
 ${SHELL}`;
 // o: boot()'s options; o.before runs before the page's files, o.extra after them. The document is index.html's.
