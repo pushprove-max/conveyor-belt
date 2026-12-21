@@ -803,12 +803,13 @@
       beatEnd();
     }, () => { app.aliveOld = false; beatEnd(); });
   }
-  // A page left open picks up a newer copy of itself only when the owner loses nothing by it (busy()): no focused field,
-  // no typed text, no two-click button or question that waits for its second click, no request in flight (but the
-  // uncounted open.json read, which the new copy does again). Until then the head says "New version. Reload" by the
+  // A page left open picks up a newer copy of itself only when the owner loses nothing by it (busy(): no focused field,
+  // no typed text, no two-click button or question that waits for its second click, no request in flight but the
+  // uncounted open.json read, which the new copy does again) and is not mid-read (readingBusy(): scrolled down,
+  // touching/scrolling, or viewing an open overlay or dialog). Until then the head says "New version. Reload" by the
   // status mark; the page reloads once it is idle (looked at on each tick and keystroke) or hidden, but never while a
-  // panel holds it (holdReload: a text the browser did not store for a reload). Its Reload click
-  // waits on busy() too (the click took the focus off a field), and the note then says so, as a reload loses a draft.
+  // panel holds it (holdReload: a text the browser did not store for a reload). Its Reload click waits only on busy()
+  // and holds (the click took the focus off a field), never on readingBusy(), and the note says so while busy().
   let newer = false, reloading = false;
   // A field the owner typed in, by its panel, label and place among the panel's fields of that label (a box that
   // can close names its project): a panel draws a field again (with its draft) as a new element in the same place. It holds
@@ -853,9 +854,16 @@
   function holdReload(key, on) {
     if (on) holds.add(key); else if (holds.delete(key)) newView();
   }
+  function readingBusy() {
+    if ((window.scrollY || 0) > 0) return true;
+    const deck = doc.querySelector('.needs-deck-canvas');
+    if (deck && deck.scrollTop > 0) return true;
+    if (app.scrolling?.()) return true;
+    return Boolean(doc.querySelector('#overlay-bg:not([hidden]), dialog[open]'));
+  }
   function newView() {
     if (!newer || reloading) return;
-    if (!holds.size && (doc.hidden || !busy())) { reload(); return; }
+    if (!holds.size && (doc.hidden || (!busy() && !readingBusy()))) { reload(); return; }
     const note = byId('new-view');
     if (note.hidden) { note.hidden = false; fitHead(); }
   }

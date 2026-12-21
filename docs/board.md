@@ -928,11 +928,15 @@ When the Board gets a new version, an open page loads it again by itself if you 
 using it when a field has the cursor, a field has text that you typed (also on another tab), the release notes box
 has an edit (also when you cleared the text), a button or a question
 waits for you to confirm (a button in a collapsed panel does not count), or a request has no answer yet. The read of **Open at start** is the one request that does
-not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
+not count, as the new version reads it again as it loads. It also waits to reload by itself while the page or the
+Needs You deck is scrolled down, while a scroll or touch gesture is active, or while an overlay or dialog is open.
+While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for
-example when you clear a text field (other than the release notes box) and move focus off it, or when you go to another
+example when you clear a text field (other than the release notes box) and move focus off it, when you return to the
+top and close the overlay, or when you go to another
 browser tab. For the release notes box, clearing the text keeps waiting until you click **Save and check** or
-**Cancel** (or go to another browser tab). Click **Reload** to load the new version at once when nothing is lost.
+**Cancel** (or go to another browser tab). Click **Reload** to load the new version at once when nothing is lost
+(being scrolled down or having an overlay open does not block **Reload**).
 While a field has text that you typed, the release notes box has an edit, a button waits for you to confirm, or a
 request has no answer yet, **Reload**
 does not load the page, and the notice says that it loads when you finish.

@@ -820,3 +820,105 @@ test('apply(), applyPanel(), and redrawParts() preserve window.scrollX/Y and .ne
     w.Element.prototype.replaceWith = origReplaceWith;
   }
 });
+
+// Bug it catches (#3905 D2): newView() only checked busy(), so a newer Board deploy reloaded the page mid-scroll,
+// mid-touch, or while an overlay or dialog was open.
+test('newView() defers auto-reload for scrollY, deck scrollTop, active touch, #overlay-bg, and dialog[open], then reloads when idle', async () => {
+  const { w } = fed();
+  await settle();
+  let sy = 120;
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => sy });
+  let deck = w.document.querySelector('.needs-deck-canvas');
+  if (!deck) {
+    deck = w.document.createElement('div');
+    deck.className = 'needs-deck-canvas';
+    w.document.body.append(deck);
+  }
+  const bg = $(w, '#overlay-bg');
+
+  // window.scrollY > 0 defers auto-reload and reveals #new-view.
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'window.scrollY > 0 defers auto-reload');
+  assert.equal($(w, '#new-view').hidden, false, '#new-view is revealed while scrolled down');
+
+  // .needs-deck-canvas.scrollTop > 0 defers auto-reload.
+  sy = 0;
+  deck.scrollTop = 50;
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, '.needs-deck-canvas.scrollTop > 0 defers auto-reload');
+
+  // Active touch/scroll gesture (app.scrolling()) defers auto-reload.
+  deck.scrollTop = 0;
+  w.document.body.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+  assert.equal(coreOf(w).scrolling(), true, 'touchstart sets app.scrolling() true');
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'active touch gesture defers auto-reload');
+
+  // Clear touch hold, then open #overlay-bg: still deferred.
+  const end = new w.Event('touchend', { bubbles: true });
+  end.touches = [];
+  w.document.body.dispatchEvent(end);
+  advance(w, 400);
+  assert.equal(coreOf(w).scrolling(), false, 'app.scrolling() clears 400 ms after touchend');
+  bg.hidden = false;
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'open #overlay-bg defers auto-reload');
+
+  // Hide #overlay-bg, then open <dialog open>: still deferred.
+  bg.hidden = true;
+  const dlg = w.document.createElement('dialog');
+  dlg.setAttribute('open', '');
+  w.document.body.append(dlg);
+  tick(w, 1000);
+  assert.equal(w.navigations, 0, 'open <dialog open> defers auto-reload');
+
+  // Returning to idle at scrollY === 0 with no overlay/dialog lets tick() auto-reload.
+  dlg.remove();
+  tick(w, 1000);
+  assert.equal(w.navigations, 1, 'idle page at scrollY === 0 auto-reloads on tick');
+});
+
+// Bug it catches (#3905 D2): readingBusy() must not block background-tab auto-reloads when doc.hidden is true.
+test('newView() still auto-reloads when the page is hidden even while scrolled down with an overlay open', async () => {
+  const { w } = fed();
+  await settle();
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => 200 });
+  $(w, '#overlay-bg').hidden = false;
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'visible scrolled page with open overlay defers auto-reload');
+  assert.equal($(w, '#new-view').hidden, false, '#new-view is revealed while deferred');
+  seen(w, false);
+  assert.equal(w.navigations, 1, 'hiding the tab auto-reloads despite readingBusy()');
+});
+
+// Bug it catches (#3905 D2): adding readingBusy() to busy() or the #reload handler would block explicit Reload clicks
+// while scrolled down or viewing an overlay; Reload must check only busy() and holds.
+test('manual #reload click ignores readingBusy() but still waits on busy()', async () => {
+  const { w } = fed();
+  await settle();
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => 200 });
+  $(w, '#overlay-bg').hidden = false;
+  const input = w.document.createElement('input');
+  input.type = 'text';
+  input.setAttribute('aria-label', 'Draft note');
+  w.document.body.append(input);
+  input.value = 'unsaved text';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'typed draft and readingBusy() defer auto-reload');
+  assert.equal($(w, '#new-view').hidden, false, '#new-view is revealed');
+
+  // While busy() is true, manual #reload still blocks and explains why.
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 0, 'manual #reload still waits while busy() is true');
+  assert.match($(w, '#new-view').textContent, /loads once you finish/, 'notice explains busy() blocked manual #reload');
+
+  // Clearing busy() while keeping scrollY > 0 and #overlay-bg open lets manual #reload reload immediately.
+  input.value = '';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  input.blur();
+  assert.equal(w.navigations, 0, 'clearing busy() still defers auto-reload while scrolled with open overlay');
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 1, 'manual #reload reloads immediately while only readingBusy() is true');
+});
