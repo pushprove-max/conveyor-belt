@@ -363,13 +363,27 @@ wsldoctor() {
   wslchromiumdoctor
 }
 
-# Optional termaid check for Unicode/ASCII Mermaid rendering in /terminal (single command -v lookup; never runs termaid
-# or uvx, never warns, and always returns 0).
+# Bundled termaid check for Mermaid rendering in Claude Code replies and /terminal (reads vendor/termaid/VERSION and
+# checks for Python 3.9+ on PATH; never runs termaid or uvx, never fails doctor, and always returns 0).
 termaiddoctor() {
-  local bin
-  if bin=$(command -v termaid 2>/dev/null); then
-    echo "ok: termaid ($bin), optional for Unicode/ASCII Mermaid rendering in /terminal"
+  local verfile ver='' py='' found=''
+  verfile=${HERE:-${BASH_SOURCE[0]%/*}/..}/vendor/termaid/VERSION
+  if [ -f "$verfile" ] && [ -r "$verfile" ]; then
+    IFS= read -r ver < "$verfile" || [ -n "$ver" ] || ver=''
+    ver=${ver%$'\r'}
+  fi
+  if [ -z "$ver" ] || [[ ! $ver =~ [^[:space:]] ]]; then
+    echo "warning: bundled termaid version file is missing or empty ($verfile)"
+    return 0
+  fi
+  for py in python3 python; do
+    found=$(type -P "$py" 2>/dev/null) || continue
+    "$found" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' </dev/null >/dev/null 2>&1 || { found=''; continue; }
+    break
+  done
+  if [ -n "$found" ]; then
+    echo "ok: termaid $ver (bundled; Python 3.9+ at $found)"
   else
-    echo "note: termaid is not installed (optional) for Unicode/ASCII Mermaid rendering in /terminal (https://github.com/fasouto/termaid)"
+    echo "note: termaid $ver (bundled), needs Python 3.9 or later on PATH for Mermaid rendering"
   fi
 }

@@ -273,8 +273,9 @@ Outside `/terminal` and Claude Code, run `python3 "<plugin root>/conveyor/vendor
 the same arguments.
 
 Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. See
-[fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` reports the path to
-`termaid` when it is on `PATH`, or `not installed (optional)` otherwise. It never runs `termaid` or `uvx`.
+[fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` reports the bundled
+`termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`. It never runs
+`termaid` or `uvx`.
 
 ## Install the Board
 

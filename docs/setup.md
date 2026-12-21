@@ -93,9 +93,9 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   `cb-ast`, and `conveyor` directly (for example, `termaid diagram.mmd`, `--ascii` for terminals without box-drawing
   characters, or `--theme` for themes). Outside `/terminal` and Claude Code, run
   `python3 "<plugin root>/conveyor/vendor/termaid/scripts/termaid.py"` with the same arguments. See
-  [fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` checks `PATH` for
-  `termaid` without running `termaid` or `uvx`. It prints the path or `not installed (optional)` without failing or
-  warning.
+  [fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` reports the bundled
+  `termaid` version from `conveyor/vendor/termaid/VERSION` and whether Python 3.9 or later is on `PATH`, without
+  running `termaid` or `uvx`.
 
 Conveyor runs on macOS, Linux, and Windows under WSL2.
 
