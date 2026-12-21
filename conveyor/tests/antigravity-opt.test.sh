@@ -564,3 +564,20 @@ t_agynostart() {
   fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'
   grep -qF 'the agy sign-in is missing' "$T/$CASE/run.out" || fail "an agy session ended on the error result \"not logged in: run agy and sign in\": nostart() did not name the agy sign-in: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: agyrun() started agy without creating <worktree>.shots.d or passing --add-dir for
+# <worktree>.shots.d and ${HOST%/*}/machine, so an agy build or fix session could not write shot outputs or shots.lock.
+t_agyrunshotsdirs() {
+  agysetup '[]'
+  local wt=$T/$CASE/cards/c7
+  mkdir -p "$wt" || fail "worktree dir"
+  printf '%s\n' "[ -d $(printf %q "$wt.shots.d") ] && echo exists > $(printf %q "$STUB/shots-existed") || echo missing > $(printf %q "$STUB/shots-existed")" \
+    'echo "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}"' > "$STUB/agy-cmd"
+  FXWT=$wt fx_in 'BUILD_TIMEOUT=60 agyrun "$FXWT" "hi" gem-1 high'
+  [ "$RC" = 0 ] || fail "agyrun() exited $RC: $(cat "$T/$CASE/run.out" "$wt.err" 2>&1)"
+  [ "$(cat "$STUB/shots-existed" 2>&1)" = exists ] || fail "agyrun() did not create $wt.shots.d before starting agy"
+  awk -v s="$wt.shots.d" -v m="$XDG_CONFIG_HOME/conveyor/machine" '
+    $0 == "--add-dir" { getline; seen[$0]++ }
+    END { exit !(seen[s] == 1 && seen[m] == 1) }' "$STUB/agy-args" \
+    || fail "agyrun() did not pass both --add-dir folders ($wt.shots.d and $XDG_CONFIG_HOME/conveyor/machine): $(cat "$STUB/agy-args")"
+}

@@ -74,7 +74,7 @@ EOF
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   c=$(st 'select(.step == "picked") | .card'); wt=$T/$CASE/cards/$c
   # Bug guarded: --mode auto, which fails on a host with no sandbox, in place of agy's prompts off and settings that ask nothing.
-  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p  --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 900s --model gem-1 --effort high --dangerously-skip-permissions" ] \
+  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p  --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 900s --model gem-1 --effort high --dangerously-skip-permissions --add-dir $wt.shots.d --add-dir $T/$CASE/config/conveyor/machine" ] \
     && [ "$(cat "$STUB/agy-dir")" = "$wt" ] || fail "agy was not run headless, with slash commands and permission prompts off, on the model and effort in the worktree with the step's time limit: $(cat "$STUB/agy-args" "$STUB/agy-dir")"
   p=$(jq -sr 'select(length == 1 and .[0].event == "user") | .[0].message.content' "$STUB/agy-in")
   [ "$(head -n 1 <<<"$p")" = '# Rules' ] && grep -q "^Conveyor card $c\. " <<<"$p" && grep -qF 'body of 7' <<<"$p" || fail "agy was not given the card's prompt as one stream-JSON message on stdin: $(head -c 300 "$STUB/agy-in")"

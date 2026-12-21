@@ -414,10 +414,12 @@ t_shotscmdsandbox() {
   local d=$T/$CASE cards=$T/$CASE/cards wt=$T/$CASE/cards/c7 out rc
   setup '[]'
   git -C "$R" worktree add -q --detach "$wt" || fail "card worktree"
-  mkdir -p "$wt.briefs" "$wt.shots.d/shots" && : > "$wt.shots.d/shots/stale.png" && : > "$wt.shots.d/count" || fail "shots paths"
+  mkdir -p "$d/none" "$wt.briefs" "$wt.shots.d/shots" && : > "$wt.shots.d/shots/stale.png" && : > "$wt.shots.d/count" || fail "shots paths"
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "stub browser"
   if shotsnojsdom; then printf '<h1>Plan</h1>' > "$d/mock.html" || fail "static mockup"; fi
   rm -f "$ST/cards-folder" && chmod a-w "$ST" "$cards" "$wt.shots.d" || fail "read-only mounts"
+  rc=0; out=$(cd "$wt" && env -u CONVEYOR_CARDS CONVEYOR_MAIN="$R" SHOTS_BROWSERS="$d/none" bash "$SRC/conveyor.sh" shots "$d/mock.html" "$d/other.html" 2>&1) || rc=$?
+  [ "$rc" = 6 ] && [ "$out" = "shots: no browser on this host" ] || { chmod u+w "$ST" "$cards" "$wt.shots.d"; fail "shots with read-only state folder and no browser did not get past records.sh (exit $rc): $out"; }
   rc=0; out=$(cd "$wt" && env -u CONVEYOR_CARDS CONVEYOR_MAIN="$R" SHOTS_BROWSERS="$d/browsers" STUB_LOG="$d/cdp.log" bash "$SRC/conveyor.sh" shots "$d/mock.html" "$d/other.html" 2>&1) || rc=$?
   chmod u+w "$ST" "$cards" "$wt.shots.d" || fail "restore perms"
   [ "$rc" = 0 ] || fail "shots failed with read-only state and cards folders (exit $rc): $out"
@@ -443,4 +445,28 @@ t_shotscmdsandbox() {
     rm -f "$wt.shots.d/shots" && mkdir -p "$wt.shots.d/shots" && ln -s "$T/$CASE/sb.err" "$wt.shots.d/count" && buildersandbox "$wt" 2>"$T/$CASE/sb3.err" && { echo "accepted .shots.d/count symlink"; exit 11; }
     grep -qF "cannot isolate builder writes" "$T/$CASE/sb.err" && grep -qF "cannot isolate builder writes" "$T/$CASE/sb2.err" && grep -qF "unsafe builder file" "$T/$CASE/sb3.err"'
   [ "$RC" = 0 ] || fail "buildersandbox shot mount/symlink checks failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  # Bug it catches: KEEP[] args can look right while the real bwrap/sandbox-exec still blocks .shots.d/shots or
+  # .shots.d/count writes, or leaves another card's folder, .shots.d/start, the state dir, or the ledger writable.
+  rm -f "$wt.shots.d/count" && mkdir -p "$cards/other" "$cards/other.shots.d/shots" "$R/.claude/metrics" && : > "$wt.shots.d/start" || fail "sandbox siblings"
+  FXWT=$wt fx_in 'wt=$FXWT other=$CARDS/other ldir=$MAIN/.claude/metrics
+    . "$HERE/lib/buildersandbox.sh"
+    if p_darwin; then sandbox-exec -p "(version 1) (allow default)" /usr/bin/true >/dev/null 2>&1 || exit 0
+    else bwrap --bind / / --dev /dev --unshare-pid --proc /proc -- /bin/true >/dev/null 2>&1 || exit 0; fi
+    cd "$wt" || exit 1
+    KEEP=(); buildersandbox "$wt" || exit 2
+    "${KEEP[@]}" bash -c '\''
+      wt=$1 other=$2 st=$3 ldir=$4
+      echo ok > "$wt.shots.d/shots/ok.png" || { echo "blocked .shots.d/shots write"; exit 11; }
+      echo 1 > "$wt.shots.d/count" || { echo "blocked .shots.d/count write"; exit 12; }
+      echo x > "$other/pwn" 2>/dev/null && { echo "allowed other card write"; exit 13; }
+      echo x > "$other.shots.d/shots/pwn" 2>/dev/null && { echo "allowed other shots write"; exit 14; }
+      echo x > "$wt.shots.d/start" 2>/dev/null && { echo "allowed .shots.d/start write"; exit 15; }
+      echo x > "$st/pwn" 2>/dev/null && { echo "allowed state dir write"; exit 16; }
+      echo x > "$ldir/pwn" 2>/dev/null && { echo "allowed ledger dir write"; exit 17; }
+      exit 0
+    '\'' _ "$wt" "$other" "$ST" "$ldir" || exit $?
+    [ "$(cat "$wt.shots.d/shots/ok.png")" = ok ] && [ "$(cat "$wt.shots.d/count")" = 1 ] || { echo "shot writes lost"; exit 18; }
+    [ ! -e "$other/pwn" ] && [ ! -e "$other.shots.d/shots/pwn" ] && [ ! -s "$wt.shots.d/start" ] || { echo "forbidden file created or modified"; exit 19; }
+    [ ! -e "$ST/pwn" ] && [ ! -e "$ldir/pwn" ] || { echo "state or ledger file created"; exit 20; }'
+  [ "$RC" = 0 ] || fail "real buildersandbox shot isolation failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }

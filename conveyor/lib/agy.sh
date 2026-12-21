@@ -128,13 +128,17 @@ agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin
 }
 # One agy build, fix or rebase session (builder(), lib/session.sh), run as a Claude one is: in the worktree, its
 # events in <worktree>.out, under the step's time limit, buildTimeout, with the card's guards (agyready()). agy's own
-# permission prompts are off (--dangerously-skip-permissions): the guard hook decides each tool call. Given a
+# permission prompts are off (--dangerously-skip-permissions): the guard hook decides each tool call. Makes
+# <worktree>.shots.d first and passes it and ${HOST%/*}/machine (shots.lock, commands/shots.sh) via --add-dir so
+# `conveyor.sh shots` can write them. Given a
 # conversation id (session1(): a warm fix's, fixresume(), or a stalled or refused build's, resumeid(), in
 # lib/claudelast.sh), it resumes that conversation (--conversation <id>).
 agyrun() { # <worktree> <prompt> <model> [effort] [conversation id to resume]
-  local c=(); [ -z "${5:-}" ] || c=(--conversation "$5")
+  local c=() m=${HOST%/*}/machine
+  [ -z "${5:-}" ] || c=(--conversation "$5")
+  mkdir -p "$1.shots.d" || return 1
   export CLAUDE_PROJECT_DIR=$1
-  agyexec "$BUILD_TIMEOUT" "$3" "${4:-}" --dangerously-skip-permissions "${c[@]}" <<<"$2" > "$1.out" 2> "$1.err" 8>&-
+  agyexec "$BUILD_TIMEOUT" "$3" "${4:-}" --dangerously-skip-permissions --add-dir "$1.shots.d" --add-dir "$m" "${c[@]}" <<<"$2" > "$1.out" 2> "$1.err" 8>&-
 }
 # One agy run, a review's, a judge call's, a test action's or an ask's (askmodel(), lib/pick.sh), read-only, as ocrun()
 # (lib/review.sh) runs an OpenCode one: in <folder>, under REVIEW_TIMEOUT, its prompt on stdin and its events on
