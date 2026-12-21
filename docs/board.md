@@ -1724,6 +1724,9 @@ The Board records each successful action in the ruling log.
   until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
+- **Issue tracker** in Health shows `Issue tracker (<provider>)` for each project. It reports whether the build machine
+  is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time reported by the
+  tracker. Click **Configure** to open **Rules → Issue tracker** for that project.
 - **Lint check** in Health counts the cards that landed with a lint command skipped because its tool is missing, as
   "2 unchecked". That command did not check their change. With no such card, the row does not show.
 - **Test times** in Health warns when the last card test runs recorded no test times. Its next step says what
@@ -2086,7 +2089,7 @@ What happens to that **Undo** shows in the view you are in. In **Projects** and 
 view's panel is collapsed, it shows in the bar. The bar stays until something else is said, also when no **Undo** is
 left.
 
-Above the rules are a search box and a row of seven group buttons. A dot on a group button shows that a rule in that
+Above the rules are a search box and a row of group buttons: **Issue tracker** first, then the seven rule groups. A dot on a group button shows that a rule in that
 group differs from the preset in force. Click a group to show its rules under the buttons. Under the group name, a
 line shows how many rules and parts it shows, and the project, such as `9 rules · 3 sections · owner/repo`. In a
 group, each part of its rules is a card with a heading of its own and the number of its rules that show. You change
@@ -2107,6 +2110,21 @@ under **Run the Test step**, and when and which tests of **Batch pushes after co
 
 Each row shows the rule name, one short line on what it does, and its control. A choice of two or more values is
 one control, and the value in force is the selected part.
+
+**Issue tracker** (before **Queue & intake**) sets the tracker for the selected project. Projects with no `tracker`
+block in `.conveyor/project.json` show as **GitHub**.
+
+- Pick from **GitHub**, **GitLab**, **Azure DevOps**, **Linear**, or **Local Markdown**, or click **Auto-detect from
+  git remote** to pre-fill coordinates from `origin`.
+- Fill in the provider's connection fields, choose a sign-in method (CLI session, local token store, or environment
+  variable), and open **Advanced mapping & defaults** for state maps and optional settings. For standalone trackers
+  (**Linear** and **Local Markdown**), choose whether to pair a git forge or push plain git commits.
+- Click **Test connection** to check auth, access, labels, and visibility without saving.
+- The preview separates what saves to `.conveyor/project.json` (no secrets) from what saves locally in
+  `tracker-auth.json` (mode `0600`). Admins can remove unused credential profiles. Non-admin users see a read-only
+  summary with no token inputs, save buttons, or remove buttons.
+- Switching `tracker.type` asks for a second click, refuses to switch while cards run on that project, and holds open
+  issues on the new tracker so nothing starts until you release them.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5, 3 at

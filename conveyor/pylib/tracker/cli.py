@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Mapping
 from typing import Any
 
 from .. import local_checkout, nofollow
@@ -265,12 +266,17 @@ def _local_auth_check(tracker: dict[str, Any]) -> dict[str, Any]:
 
 
 def _github_reach(
-    tracker: dict[str, Any], root: str | None, *, include_auth: bool, remote: str | None = None
+    tracker: dict[str, Any],
+    root: str | None,
+    *,
+    include_auth: bool,
+    remote: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
     from . import get_tracker
 
     cfg = tracker if remote is None or "remote" in tracker else {**tracker, "remote": remote}
-    reach = get_tracker(cfg, repo_root=root).reach_check()
+    reach = get_tracker(cfg, repo_root=root, env=env).reach_check()
     items = reach.get("checks", [])
     if not include_auth:
         items = [item for item in items if item.get("name") != "auth"]

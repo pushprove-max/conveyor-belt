@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
   // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
   let findCache = new WeakMap();
@@ -733,9 +733,13 @@
     const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row, :scope > .rules-split-grid > .rules-row'), (x) => [x.dataset.rule, x]));
     const rowsOf = (keys) => Array.from(new Set(keys.filter((x) => byRule.has(x)).map((x) => byRule.get(x))
       .map((x) => (x.parentNode.matches('.rules-split-grid') ? x.parentNode : x))));
-    // The address's rule (?rule=, from Needs you's View in Lanes: its row's group is picked) or group (?group=, a SETS key, from Rules › Self-heals), read once; one of no group picks nothing.
+    // The address's rule (?rule=, from Needs you's View in Lanes: its row's group is picked) or group (?group=, a SETS key or 'tracker', from Rules › Self-heals or Health), read once; one of no group picks nothing.
     const want = S.ctx.param('rule'), group = S.ctx.param('group'), at = byRule.has(want) ? SETS.find((s) => s[3].some((x) => (Array.isArray(x) ? x.slice(2) : [x]).includes(want))) : SETS.find((s) => s[0] === group);
-    if (want !== null || group !== null) { S.ctx.params({ rule: null, group: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; S.ruleModified = false; } }
+    if (want !== null || group !== null) {
+      S.ctx.params({ rule: null, group: null });
+      if (group === 'tracker' && !byRule.has(want)) { S.ruleSet = 'tracker'; S.ruleFind = ''; S.ruleModified = false; }
+      else if (at) { S.ruleSet = at[0]; S.ruleFind = ''; S.ruleModified = false; }
+    }
     const sets = rulesSets(h, rowsOf);
     const find = h('input', 'field rules-field rules-find');
     find.type = 'search'; find.placeholder = 'Search rules'; find.value = S.ruleFind; find.dataset.act = 'rules-find';
@@ -744,10 +748,15 @@
     const shown = () => find.closest('.rules-side') || el;
     find.addEventListener('input', () => { S.ruleFind = find.value; index(shown()); relength(PART); });
     const mod = modifiedToggle(Array.from(byRule.values()), shown);
-    // The groups as pills in a line, each with a dot while a rule of it differs from the preset in force (data-drift).
+    // The groups as pills in a line (Issue tracker beside Queue & intake), each SETS pill with a dot while a rule of it differs from the preset in force (data-drift).
     const nav = h('nav', 'rules-index');
     nav.setAttribute('aria-label', 'Rule groups');
-    nav.append(...SETS.map(([k, name, , keys]) => {
+    const trackerPill = button('Issue tracker', 'btn-quiet rules-index-item', 'rules-set-tracker', 'Show the Issue tracker configuration', () => {
+      S.ruleSet = 'tracker'; S.ruleFind = ''; S.ruleModified = false; find.value = '';
+      if (ensureTrackerLoaded && S.d && S.d.repo) ensureTrackerLoaded(S.d.repo);
+      index(shown()); relength(PART);
+    });
+    nav.append(trackerPill, ...SETS.map(([k, name, , keys]) => {
       const n = keys.flatMap((x) => (Array.isArray(x) ? x.slice(2) : [x])).filter((x) => byRule.has(x) && byRule.get(x).dataset.drift === 'true').length;
       const b = button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules${n ? `: ${plural(n, 'rule differs', 'rules differ')} from the preset in force` : ''}`, () => {
         S.ruleSet = k; S.ruleFind = ''; S.ruleModified = false; find.value = ''; index(shown()); relength(PART);
@@ -764,6 +773,7 @@
   // The seven groups (SETS) as sections, each part's rows in a .rules-card; rowsOf(keys) gives the rows (rulesIndexed).
   function rulesSets(h, rowsOf) {
     const sets = h('div', 'rules-sets');
+    if (rulesTracker) sets.append(rulesTracker(h));
     SETS.forEach(([k, name, what, keys]) => {
       const set = h('section', 'rules-set');
       set.dataset.set = k;
@@ -815,6 +825,11 @@
     const q = S.ruleFind.trim().toLowerCase(), mod = !!S.ruleModified;
     let any = false;
     el.querySelectorAll('.rules-set').forEach((set) => {
+      if (set.dataset.set === 'tracker') {
+        set.hidden = q || mod ? true : S.ruleSet !== 'tracker';
+        if (!set.hidden) any = true;
+        return;
+      }
       const name = set.querySelector('.rules-set-name').textContent;
       let hits = 0;
       set.querySelectorAll('.rules-row').forEach((r) => {
@@ -826,6 +841,8 @@
       set.hidden = q || mod ? !hits : set.dataset.set !== S.ruleSet;
       if (!set.hidden) any = true;
     });
+    const tb = el.querySelector('[data-act="rules-set-tracker"]');
+    if (tb) tb.setAttribute('aria-pressed', String(!q && !mod && S.ruleSet === 'tracker'));
     SETS.forEach(([k]) => { const b = el.querySelector(`[data-act="rules-set-${k}"]`); if (b) b.setAttribute('aria-pressed', String(!q && !mod && k === S.ruleSet)); });
     const m = el.querySelector('[data-act="rules-modified"]');
     if (m) { m.setAttribute('aria-pressed', String(mod)); m.disabled = !mod && !el.querySelector('.rules-row[data-drift="true"]'); }
@@ -833,6 +850,7 @@
     if (none) { none.hidden = any; none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.'; }
     lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js); then the heads' counts (the mockup's) of the rows shown: each card its rules, each group its rules, cards and project
     el.querySelectorAll('.rules-set').forEach((set) => {
+      if (set.dataset.set === 'tracker') return;
       const gs = Array.from(set.querySelectorAll(':scope > .rules-group'));
       const c = setCounts(gs.map((g) => ({ shown: !g.hidden, rows: Array.from(g.querySelectorAll('.rules-row'), (r) => !r.hidden) })), S.d.repo);
       gs.forEach((g, i) => { g.querySelector(':scope > .rules-group-count').textContent = c.sections[i]; });
@@ -853,7 +871,7 @@
       num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
     // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).

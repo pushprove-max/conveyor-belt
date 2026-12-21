@@ -823,6 +823,33 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(tt, "linear")
         self.assertEqual((th["ok"], th["reached"], th["why"]), (True, False, "API endpoint unreachable"))
 
+    def test_trackerhealth_emits_rate_limit_from_driver_and_ghlimit(self):
+        """Bug caught (E8): healthin.trackerhealth() never emitted rateLimit, so Health never showed rate-limit detail."""
+        import json
+        import tempfile
+        from unittest import mock
+
+        from pylib.snapshot import healthin as snap_healthin
+
+        fake_f = mock.Mock(main="/repo", github="")
+        fake_f.get.return_value = "linear"
+        fake_f.path.return_value = "/nonexistent-ghlimit"
+        fake_drv = mock.Mock()
+        fake_drv.auth_status.return_value = {"ok": True}
+        fake_drv.reach_check.return_value = {"ok": True}
+        fake_drv.rate_limit.return_value = {"remaining": 420, "limit": 500, "resetAt": "2027-01-01T00:00:00Z"}
+        with mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
+            _tt, th = snap_healthin.trackerhealth(fake_f)
+        self.assertEqual(th["rateLimit"], {"remaining": 420, "limit": 500, "resetAt": "2027-01-01T00:00:00Z"})
+
+        with tempfile.TemporaryDirectory() as td:
+            lim = os.path.join(td, "ghlimit")
+            with open(lim, "w", encoding="utf-8") as fh:
+                json.dump({"until": "2099-01-01T00:00:00Z"}, fh)
+            fake_f.st = td
+            _tt2, th2 = snap_healthin.trackerhealth(fake_f)
+        self.assertEqual(th2["rateLimit"], {"limited": True, "until": "2099-01-01T00:00:00Z"})
+
     def test_healthrun_emits_tracker_type_health_and_before_meta(self):
         """Bug caught: healthrun.py omitted trackerType/trackerHealth from the health record or dropped
         issueKey/issueUrl on before entries for non-GitHub trackers."""

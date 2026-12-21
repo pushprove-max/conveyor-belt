@@ -761,6 +761,7 @@
   Object.assign(shared, suite, window.DASH_APP.use('rules-spine', shared));
   Object.assign(shared, window.DASH_APP.use('rules-lanes', shared), window.DASH_APP.use('rules-modelfind', shared));
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
+  Object.assign(shared, window.DASH_APP.use('rules-tracker', shared));
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));

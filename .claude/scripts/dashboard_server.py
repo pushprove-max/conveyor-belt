@@ -147,11 +147,12 @@ import dashboard_server_term_ws as _term_ws
 import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
 import dashboard_server_testsreset as _testsreset
+import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
 
 _PARTS = (
     _base, _feed, _control, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
-    _pages, _plans, _update, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image,
+    _pages, _plans, _update, _tracker, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image,
     _term_file, _term_ws_attach, _term_ws_proto, _term_ws, _handler,
 )
 

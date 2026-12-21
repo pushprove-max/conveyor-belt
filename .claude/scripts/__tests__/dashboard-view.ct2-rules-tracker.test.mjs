@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom view tests for Rules -> Issue tracker (parts/rules-tracker.js, parts/rules-rows.js) and Telemetry -> Health
+// (panels/health.js): provider picker, auto-detect banner, progressive forms & ADO presets, 4-point test checklist,
+// schema-valid split file preview, non-admin read-only state, 2-click switch confirmation, active-cards block, and
+// Health "Issue tracker (<provider>)" row with Configure navigation.
+import assert from 'node:assert/strict';
+import { cases, full, deliver, next, settle, act, rulesP, panel } from './dashboard-view.helpers.mjs';
+import { v2 } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+
+function jsonRes(status, data) {
+  return Promise.resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    text: () => Promise.resolve(JSON.stringify(data)),
+    json: () => Promise.resolve(data),
+  });
+}
+
+function mockTrackerFetch(w, handlers) {
+  const calls = [];
+  const orig = w.fetch;
+  w.fetch = (url, opts = {}) => {
+    const u = String(url);
+    if (u.startsWith('/api/tracker/')) {
+      const method = (opts.method || 'GET').toUpperCase();
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ method, url: u, body });
+      const key = `${method} ${u.split('?')[0]}`;
+      if (handlers[key]) return handlers[key](u, body, opts);
+      return jsonRes(404, { error: `unmocked ${key}` });
+    }
+    return orig ? orig(url, opts) : jsonRes(404, {});
+  };
+  return calls;
+}
+
+const baseConfig = (overrides = {}) => ({
+  repo: 'sample',
+  isAdmin: true,
+  configured: false,
+  tracker: { type: 'github' },
+  authRefs: [{ ref: 'gitlab-corp', type: 'gitlab', method: 'token', token: '****9f3a' }],
+  activeCards: 0,
+  activeCardIds: [],
+  detected: {
+    provider: 'gitlab',
+    host: 'gitlab.example.com',
+    slug: 'team/sub/app',
+    tracker: { type: 'gitlab', project: 'team/sub/app' },
+  },
+  remoteUrl: 'https://gitlab.example.com/team/sub/app.git',
+  ...overrides,
+});
+
+// Bug caught: Issue tracker pill missing beside Queue & intake, or ?group=tracker failing to show provider picker and live preview without secrets.
+test('Rules -> Issue tracker renders pill, loads config, switches provider forms, previews schema-valid JSON, and runs detect/test', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  const calls = mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/detect': () => jsonRes(200, baseConfig().detected),
+    'POST /api/tracker/test': () => jsonRes(200, {
+      ok: true,
+      type: 'gitlab',
+      checks: [
+        { name: 'auth', ok: true, detail: 'token valid' },
+        { name: 'access', ok: true, detail: 'project readable' },
+        { name: 'labels', ok: true, detail: 'labels ok' },
+        { name: 'visibility', ok: true, detail: 'private' },
+      ],
+    }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+
+  const pills = Array.from(rulesP(w).querySelectorAll('.rules-index > .rules-index-item'), (b) => b.dataset.act);
+  assert.equal(pills[0], 'rules-set-tracker', 'Issue tracker pill should sit first beside Queue & intake');
+  assert.equal(pills[1], 'rules-set-queue', 'Queue & intake should follow Issue tracker pill');
+
+  const section = rulesP(w).querySelector('[data-set="tracker"]');
+  assert.ok(section && !section.hidden, 'tracker section should be visible for ?group=tracker');
+  assert.equal(section.querySelectorAll('.tracker-prov-card').length, 5, 'all 5 providers must render');
+
+  // Auto-detect pre-fills GitLab coordinates.
+  act(section, 'tracker-detect').click();
+  await settle(); await settle();
+  assert.equal(act(section, 'tracker-project').value, 'team/sub/app');
+
+  // Switch to Azure DevOps and check process template preset + Markdown array schema compliance.
+  act(section, 'tracker-pick-azure-devops').click();
+  await settle();
+  const adv = section.querySelector('details.tracker-adv');
+  adv.open = true;
+  adv.dispatchEvent(new w.Event('toggle'));
+  const preset = act(section, 'tracker-ado-preset');
+  preset.value = 'Scrum';
+  preset.dispatchEvent(new w.Event('change'));
+  await settle();
+  const preview = JSON.parse(section.querySelector('.tracker-code-block').textContent);
+  assert.equal(preview.tracker.type, 'azure-devops');
+  assert.equal(preview.tracker.stateMap.open, 'New, Approved, Committed');
+  assert.deepEqual(preview.tracker.markdownFields, ['System.Description']);
+
+  // Enter token in local token store preview -> pack preview stays secret-free, auth tab never leaks raw token.
+  act(section, 'tracker-auth-token').click();
+  await settle();
+  const tokInp = act(section, 'tracker-token-input');
+  assert.equal(tokInp.tagName, 'INPUT', 'token input data-act must resolve to the INPUT, not the method button');
+  const rawTok = 'azdo-secret-token-77ab';
+  tokInp.value = rawTok;
+  tokInp.dispatchEvent(new w.Event('input'));
+  assert.ok(!section.querySelector('.tracker-code-block').textContent.includes(rawTok), 'pack preview must never contain raw token');
+  act(section, 'tracker-code-auth').click();
+  await settle();
+  const authPreview = section.querySelector('.tracker-code-block').textContent;
+  assert.ok(!authPreview.includes(rawTok), 'auth preview must not leak raw token');
+  assert.ok(authPreview.includes('****'), 'auth preview should mask draft token');
+
+  // Switch to Linear and verify Git Forge pairing toggle appears.
+  act(section, 'tracker-pick-linear').click();
+  await settle();
+  assert.ok(section.querySelector('.tracker-forge-pair'), 'standalone tracker must show Git Forge pairing');
+
+  // Test connection renders all 4 normalized checks.
+  act(section, 'tracker-test').click();
+  await settle(); await settle();
+  const checkNames = Array.from(section.querySelectorAll('.tracker-test-item strong'), (el) => el.textContent);
+  assert.deepEqual(checkNames, ['auth', 'access', 'labels', 'visibility']);
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url === '/api/tracker/detect'));
+  assert.ok(calls.some((c) => c.method === 'POST' && c.url === '/api/tracker/test'));
+});
+
+// Bug caught: switching tracker.type saved on the first click without 2-click arming, or allowed switching while active cards run.
+test('Rules -> Issue tracker enforces 2-click switch confirmation and disables switch while active cards run', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  const calls = mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/config': (_u, body) => jsonRes(200, {
+      ok: true,
+      switched: true,
+      tracker: body.tracker,
+      heldIssues: 4,
+      heldNote: null,
+      authRefs: [],
+    }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const section = () => rulesP(w).querySelector('[data-set="tracker"]');
+  act(section(), 'tracker-pick-gitlab').click();
+  await settle();
+  // First click arms only, sends no POST.
+  const save1 = act(section(), 'tracker-save');
+  assert.match(save1.textContent, /Switch to GitLab/);
+  save1.click();
+  await settle();
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'first click must only arm switch');
+  const save2 = act(section(), 'tracker-save');
+  assert.equal(save2.dataset.armed, 'tracker-switch');
+  save2.click();
+  await settle(); await settle();
+  const postCalls = calls.filter((c) => c.method === 'POST' && c.url === '/api/tracker/config');
+  assert.equal(postCalls.length, 1, 'second click sends POST /api/tracker/config');
+  assert.match(section().querySelector('.tracker-banner-ok').textContent, /Held 4 open issue/);
+
+  // Active cards block: fresh view with 2 running cards disables switching and names running card IDs.
+  const wBusy = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  let busyCount = 2;
+  mockTrackerFetch(wBusy, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig(
+      busyCount > 0 ? { activeCards: 2, activeCardIds: ['c-311', 'c-318'] } : { activeCards: 0, activeCardIds: [] },
+    )),
+  });
+  const dBusy1 = full();
+  dBusy1.panels.rules.data.building = 2;
+  dBusy1.panels.rules.data.onBelt = [311, 318];
+  deliver(wBusy, dBusy1);
+  await settle(); await settle();
+  const secBusy = () => rulesP(wBusy).querySelector('[data-set="tracker"]');
+  act(secBusy(), 'tracker-pick-local').click();
+  await settle();
+  const saveBusy = act(secBusy(), 'tracker-save');
+  assert.equal(saveBusy.disabled, true, 'switch button must be disabled while cards run');
+  assert.match(saveBusy.textContent, /Blocked: 2 cards running/);
+  assert.match(secBusy().querySelector('.tracker-save-note').textContent, /c-311, c-318/);
+
+  // Bug caught (E6): activeCards stayed stale after running cards finished, keeping Save disabled until reload.
+  busyCount = 0;
+  const dBusy2 = full();
+  dBusy2.panels.rules.data.building = 0;
+  dBusy2.panels.rules.data.onBelt = [];
+  next(wBusy, dBusy2);
+  await settle(); await settle();
+  const saveIdle = act(secBusy(), 'tracker-save');
+  assert.equal(saveIdle.disabled, false, 'switch button must re-enable after refreshed snapshot shows no running cards');
+  assert.match(saveIdle.textContent, /Switch to Local Markdown/);
+});
+
+// Bug caught (E7): choosing CLI sign-in left draft.authRef set so isDirty stayed false and Save stayed disabled.
+test('Rules -> Issue tracker clears authRef when switching from token profile to CLI login', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({
+      configured: true,
+      tracker: { type: 'gitlab', project: 'g/r', authRef: 'gitlab-corp' },
+    })),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const section = () => rulesP(w).querySelector('[data-set="tracker"]');
+  assert.equal(act(section(), 'tracker-save').disabled, true, 'initial saved config should be clean');
+  act(section(), 'tracker-auth-cli').click();
+  await settle();
+  const preview = JSON.parse(section().querySelector('.tracker-code-block').textContent);
+  assert.equal('authRef' in preview.tracker, false, 'CLI sign-in must clear authRef from pack preview');
+  assert.equal(act(section(), 'tracker-save').disabled, false, 'clearing authRef must mark form dirty and enable Save');
+});
+
+// Bug caught: non-admin members seeing token inputs, save buttons, or auth profile delete controls.
+test('Rules -> Issue tracker renders read-only view for non-admin users', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({
+      isAdmin: false,
+      configured: true,
+      tracker: { type: 'gitlab', project: 'team/app', authRef: 'gitlab-corp' },
+    })),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const section = rulesP(w).querySelector('[data-set="tracker"]');
+  assert.equal(section.querySelector('input[type="password"]'), null, 'non-admin must not see token input');
+  assert.equal(section.querySelector('[data-act="tracker-save"]'), null, 'non-admin must not see save button');
+  assert.equal(section.querySelector('[data-act="tracker-test"]'), null, 'non-admin must not see test button');
+  assert.equal(section.querySelector('[data-act^="tracker-auth-remove-"]'), null, 'non-admin must not see auth remove button');
+  assert.match(section.querySelector('.tracker-readonly').textContent, /\*\*\*\*9f3a/);
+});
+
+// Bug caught: Health still rendering hardcoded "GitHub" row without provider name, status, or Configure button to Rules -> Issue tracker.
+test('Health renders Issue tracker (<provider>) per project and Configure jumps to Rules -> Issue tracker', async () => {
+  const d = full();
+  d.panels.health.data.records = [
+    {
+      ...d.panels.health.data.records[0],
+      repo: 'billing',
+      trackerType: 'azure-devops',
+      trackerHealth: { type: 'azure-devops', ok: false, reached: false, why: 'PAT expired', readAt: '1' },
+    },
+    {
+      ...d.panels.health.data.records[0],
+      repo: 'notes',
+      trackerType: 'local',
+      trackerHealth: { type: 'local', ok: true, reached: true, why: null, readAt: '1' },
+    },
+    {
+      ...d.panels.health.data.records[0],
+      repo: 'api',
+      trackerType: 'github',
+      trackerHealth: { type: 'github', ok: true, reached: true, why: null, readAt: '1', rateLimit: { remaining: 4200, limit: 5000 } },
+    },
+  ];
+  const w = v2({ tab: 'overview', open: ['health'] });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig({ repo: 'billing', tracker: { type: 'azure-devops' } })),
+  });
+  deliver(w, d);
+  w.history.replaceState(null, '', '?tab=overview&view=health');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+
+  const hEl = panel(w, 'health');
+  assert.match(hEl.textContent, /Issue tracker \(Azure DevOps\)/);
+  assert.match(hEl.textContent, /PAT expired/);
+  assert.match(hEl.textContent, /Issue tracker \(Local Markdown\)/);
+  assert.match(hEl.textContent, /Offline/);
+  assert.match(hEl.textContent, /4200\/5000 API pts left/);
+
+  const cfg = hEl.querySelector('[data-act="tracker-configure-billing"]');
+  assert.ok(cfg, 'Health row missing Configure button');
+  cfg.click();
+  await settle();
+  const params = new URLSearchParams(w.location.search);
+  assert.equal(params.get('tab'), 'rules');
+  assert.equal(params.get('repo'), 'billing');
+});
