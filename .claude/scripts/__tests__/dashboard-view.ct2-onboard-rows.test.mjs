@@ -422,3 +422,37 @@ test('v2 Setup: a Rules part that changes only its readAt keeps the open setup\'
   next(w, d);
   assert.equal(box(w).querySelector('.onboard-body .rules-row'), row, 'a part new only in its readAt (+1 s) left the first setup row the same node');
 });
+
+// Bug it catches (#3918): on Quiet hours at Off with an empty field, Save in the New rules box must send quiet=off
+// with setup and mark the row set, and Finish must confirm quiet so the box and line close. (The Python tests in
+// dashboard-server-setup.test.py catch the setup_rule_row() mapping fault.)
+test('v2 Setup: Quiet hours as the one new rule at Off with an empty field saves quiet=off and closes the box', async () => {
+  const w = rulesPage();
+  const before = snap(null);
+  delete before.panels.rules.data.control.onboarded;
+  deliver(w, before);
+  const done = drawnRows(w).map((r) => r.dataset.rule).filter((k) => k !== 'quiet');
+  next(w, snap({ at: '2026-11-01T00:00:00Z', rules: done }));
+  assert.equal(box(w).hidden, true, 'a project set up before waits for Review');
+  act(w.document.getElementById('onboard-line'), 'onboard-open').click();
+  assert.equal(box(w).hidden, false, 'Review opens the New rules box');
+  assert.deepEqual(asked(w), ['quiet']);
+  const input = act(rowOf(w, 'quiet'), 'quiet-window');
+  assert.equal(input.value, '', 'Quiet hours at Off opens with an empty field');
+
+  const savedRec = { ...clone(DEFAULTS), onboarded: { at: '2026-11-01T00:00:00Z', rules: done } };
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(savedRec)) };
+  const savePosts = await sent(w, () => act(rowOf(w, 'quiet'), 'quiet-save').click());
+  assert.deepEqual(savePosts, [{ action: 'rules', args: ['quiet=off'], repo: 'sample', setup: true }], 'Save with an empty field sends quiet=off with setup');
+  assert.equal(rowOf(w, 'quiet').dataset.set, 'true', 'saved quiet=off marks Quiet hours set');
+
+  const confirmedRec = { ...clone(DEFAULTS), onboarded: { at: '2026-11-01T00:01:00Z', rules: done.concat(['quiet']) } };
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(confirmedRec)) };
+  const finishPosts = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.equal(finishPosts.length, 1, 'Finish sends one onboarded action');
+  assert.equal(finishPosts[0].action, 'onboarded');
+  assert.equal(finishPosts[0].setup, true);
+  assert.ok(finishPosts[0].args.includes('quiet'), 'Finish confirms quiet');
+  assert.equal(box(w).hidden, true, 'New rules box closes after quiet is confirmed');
+  assert.equal(w.document.getElementById('onboard-line').hidden, true, 'New rules line hides after quiet is confirmed');
+});

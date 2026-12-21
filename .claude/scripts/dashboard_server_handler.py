@@ -204,7 +204,10 @@ class Handler(_pages.Pages, _term.Terms, _plans.Plans, _update.Updates, _tracker
             # A setup action changes only a rule the setup asks: one already confirmed (onboarded.rules) is refused
             # on the host, from the record read under the lock its write takes, and nothing changes.
             if body.get('setup'):
-                keys = _base.setup_rules(action, args)
+                try:
+                    keys = _base.setup_rules(action, args)
+                except ValueError as e:
+                    return self.reply(503, f'{e}; nothing changed')
                 if keys is None or files:
                     return self.reply(400, f'the setup does not send {action}; nothing changed')
                 script = _base.setup_script(keys, script)

@@ -161,11 +161,34 @@ CONTROL_KEYS = {'action', 'args', 'repo'}
 # The Setup box's rules (the Rules tab's rows, ROWKEYS in parts/rules-moves.js) that are one action of the same name.
 SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'reviewer', 'judge', 'account', 'review-account',
                         'dep-guard', 'land-as', 'pr-merge', 'push-check', 'fix-session', 'build-prompt'})
-# The named rules of `control rules <name>=<value>` (lib/control.sh), each its own row; any other name is an area of
-# the row Never build.
-SETUP_NAMED = frozenset({'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'flakyheld',
-                         'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
-                         'splitissues', 'split', 'pick', 'healsdays', 'batchsize', 'followupdepth', 'cardusd', 'issueusd', 'dayusd', 'serena', 'teststep', 'reviewsmax', 'reviewsmin', 'minorstop'})
+# The engine's default rules file, read once per path by setup_rule_names() so a rule added to control-defaults.json
+# needs no edit here. Any name not in its rules object (nor in SETUP_PACK_RULES) is an area of the row Never build.
+CONTROL_DEFAULTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor', 'lib', 'control-defaults.json')
+# The pack-backed review rules are not keys of rules in control-defaults.json (their defaults live in pack.schema.json),
+# so keep them named explicitly rather than mapping them to never.
+SETUP_PACK_RULES = frozenset({'reviewsmax', 'reviewsmin', 'minorstop'})
+_SETUP_RULES = None  # (path, frozenset[str]) once read from CONTROL_DEFAULTS
+
+
+def setup_rule_names():
+    """The rule keys of rules in CONTROL_DEFAULTS, read once per path; raises ValueError when the file cannot be read
+    or does not hold a non-empty rules object of non-empty string keys."""
+    global _SETUP_RULES
+    path = CONTROL_DEFAULTS
+    cached = _SETUP_RULES
+    if cached is not None and cached[0] == path:
+        return cached[1]
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError(f'cannot read {path}: {e}') from e
+    rules = data.get('rules') if isinstance(data, dict) else None
+    if not isinstance(rules, dict) or not rules or not all(isinstance(k, str) and k for k in rules):
+        raise ValueError(f'cannot read {path}: expected a non-empty "rules" object of string keys')
+    names = frozenset(rules)
+    _SETUP_RULES = (path, names)
+    return names
 
 
 def setup_rules(action, args):
@@ -183,12 +206,15 @@ def setup_rules(action, args):
     if action not in ('split-limits', 'rules'):
         return None
     names = [x.split('=', 1)[0] for x in args]
-    keys = (['split-' + k.lower() for k in names] if action == 'split-limits' else
-            [setup_rule_row(k) for k in names])
+    if action == 'split-limits':
+        keys = ['split-' + k.lower() for k in names]
+    else:
+        known = setup_rule_names()
+        keys = [setup_rule_row(k, known) for k in names]
     return [k for i, k in enumerate(keys) if k not in keys[:i]]
 
 
-def setup_rule_row(k):
+def setup_rule_row(k, known):
     """The row of the rule k of `control rules <k>=<value>`."""
     if k in ('P0', 'P1', 'P2', 'P3', 'followups'):
         return 'build'
@@ -196,7 +222,7 @@ def setup_rule_row(k):
         return 'pushbatch'
     if k in ('mutwhen', 'mutmin'):
         return 'mutation'
-    return k if k in SETUP_NAMED else 'never'
+    return k if k in known or k in SETUP_PACK_RULES else 'never'
 
 
 def setup_script(keys, script):
