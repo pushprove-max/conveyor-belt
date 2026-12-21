@@ -1084,8 +1084,8 @@ Plans:
   message file or use `-` to read them from standard input. To change seats, give all three seat options.
   For `POST /api/plans/<id>/draft`, send `repo` and `rev`. You can include a `message` with your changes
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
-  The planner returns one fenced block that starts with three backticks and the word
-  `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
+  The planner returns one fenced block for `plan` and one for `issues` (three or more backticks or tildes,
+  with optional horizontal space and the word in any case). The `issues` block holds a JSON array of issues with
   `title` and `body`. For a small change that fits in one issue, the planner prefers one standalone issue.
   It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
@@ -1102,7 +1102,7 @@ Plans:
   draft start no turn, exit 2 and say so. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
   `plan preflight`, and the plan keeps neither. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too. When the
-  last draft failed a check of its filing, the next `plan draft` or `plan resume` gives the planner that reason
+  last draft failed a format or filing check, the next `plan draft` or `plan resume` gives the planner that reason
   before the draft's message: "Your last draft failed this check: <reason>. Write the plan and its issues again so
   that this check passes." The chat shows this message as the owner's message of the new turn.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
