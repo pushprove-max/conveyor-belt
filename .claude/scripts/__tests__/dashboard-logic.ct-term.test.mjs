@@ -27,6 +27,13 @@ const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
 
+function dispatchTouch(env, term, type, x, y, id = 1) {
+  const ev = new env.window.Event(type, { cancelable: true });
+  ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
+  term.element.dispatchEvent(ev);
+  return ev;
+}
+
 function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 } } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>');
   const { window } = dom;
@@ -536,38 +543,31 @@ test('touch selection handles long-press, forward/backward drag with viewportY, 
     const term = env.terms[0];
     term.buffer.active.viewportY = 5;
 
-    const touchEvent = (type, x, y, id = 1) => {
-      const ev = new env.window.Event(type, { cancelable: true });
-      ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
-      term.element.dispatchEvent(ev);
-      return ev;
-    };
-
     // Rect is left=10, top=20, cell=8x16 -> (26, 52) is col=2, screenRow=2, bufferRow=7.
-    touchEvent('touchstart', 26, 52);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
     assert.equal(env.timers.size, 1);
     env.fireTimers();
     assert.deepEqual(plain(term.selections.at(-1)), { col: 2, row: 7, length: 1 });
 
     // Forward drag to col=5, screenRow=2 (bufferRow=7) -> length 4.
-    const fwd = touchEvent('touchmove', 50, 52);
+    const fwd = dispatchTouch(env, term, 'touchmove', 50, 52);
     assert.equal(fwd.defaultPrevented, true);
     assert.deepEqual(plain(term.selections.at(-1)), { col: 2, row: 7, length: 4 });
 
     // Backward drag to col=0, screenRow=2 (bufferRow=7) -> start col=0, length 3.
-    touchEvent('touchmove', 10, 52);
+    dispatchTouch(env, term, 'touchmove', 10, 52);
     assert.deepEqual(plain(term.selections.at(-1)), { col: 0, row: 7, length: 3 });
-    touchEvent('touchend', 10, 52);
+    dispatchTouch(env, term, 'touchend', 10, 52);
 
     // Moving before long-press fires cancels the timer and takes over as terminal touch scroll.
-    touchEvent('touchstart', 26, 52);
-    const scrollMove = touchEvent('touchmove', 26, 80);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    const scrollMove = dispatchTouch(env, term, 'touchmove', 26, 80);
     assert.equal(scrollMove.defaultPrevented, true);
     assert.equal(env.timers.size, 0);
     assert.deepEqual(term.scrollLinesCalls, [-1]);
 
     // Pending timer and all DOM listeners are cleared on dispose().
-    touchEvent('touchstart', 26, 52);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
     assert.equal(env.timers.size, 1);
     adapter.dispose();
     assert.equal(env.timers.size, 0);
@@ -595,23 +595,16 @@ test('touch drag with mouse tracking sends SGR wheel sequences with 1-based scre
     term.modes.mouseTrackingMode = 'vt200';
     term.buffer.active.viewportY = 5;
 
-    const touchEvent = (type, x, y, id = 1) => {
-      const ev = new env.window.Event(type, { cancelable: true });
-      ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
-      term.element.dispatchEvent(ev);
-      return ev;
-    };
-
     // Rect is left=10, top=20, cell=8x16 -> x=26 is col 2 (1-based 3).
     // Drag down 3 cell heights (52 -> 100): screenRow=(100-20)/16=5 (1-based 6, not shifted by viewportY=5).
-    touchEvent('touchstart', 26, 52);
-    const down = touchEvent('touchmove', 26, 100);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    const down = dispatchTouch(env, term, 'touchmove', 26, 100);
     assert.equal(down.defaultPrevented, true);
     assert.equal(env.timers.size, 0);
     assert.deepEqual(inputs, [`${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`]);
 
     // Drag up 3 cell heights (100 -> 52): screenRow=2 (1-based 3).
-    const up = touchEvent('touchmove', 26, 52);
+    const up = dispatchTouch(env, term, 'touchmove', 26, 52);
     assert.equal(up.defaultPrevented, true);
     assert.deepEqual(inputs, [
       `${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`, `${ESC}[<64;3;6M`,
@@ -621,11 +614,11 @@ test('touch drag with mouse tracking sends SGR wheel sequences with 1-based scre
 
     // A 15-cell jump in one touchmove caps at 10 wheel sequences; the next 1-cell move sends 1.
     inputs.length = 0;
-    touchEvent('touchmove', 26, 52 + 15 * 16);
+    dispatchTouch(env, term, 'touchmove', 26, 52 + 15 * 16);
     assert.equal(inputs.length, 10);
-    touchEvent('touchmove', 26, 52 + 16 * 16);
+    dispatchTouch(env, term, 'touchmove', 26, 52 + 16 * 16);
     assert.equal(inputs.length, 11);
-    touchEvent('touchend', 26, 52 + 16 * 16);
+    dispatchTouch(env, term, 'touchend', 26, 52 + 16 * 16);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -644,36 +637,29 @@ test('touch drag with mouse tracking off calls scrollLines and long press still 
     const term = env.terms[0];
     term.modes.mouseTrackingMode = 'none';
 
-    const touchEvent = (type, x, y, id = 1) => {
-      const ev = new env.window.Event(type, { cancelable: true });
-      ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
-      term.element.dispatchEvent(ev);
-      return ev;
-    };
-
     // Drag down 3 cell heights (scroll up, older lines) -> scrollLines(-1) x3.
-    touchEvent('touchstart', 26, 52);
-    const down = touchEvent('touchmove', 26, 100);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    const down = dispatchTouch(env, term, 'touchmove', 26, 100);
     assert.equal(down.defaultPrevented, true);
     assert.deepEqual(term.scrollLinesCalls, [-1, -1, -1]);
     assert.deepEqual(inputs, []);
 
     // Drag up 3 cell heights (scroll down, newer lines) -> scrollLines(1) x3.
-    touchEvent('touchmove', 26, 52);
+    dispatchTouch(env, term, 'touchmove', 26, 52);
     assert.deepEqual(term.scrollLinesCalls, [-1, -1, -1, 1, 1, 1]);
     assert.deepEqual(inputs, []);
-    touchEvent('touchend', 26, 52);
+    dispatchTouch(env, term, 'touchend', 26, 52);
 
     // Long press still selects cells and neither scrolls nor sends session input.
     term.scrollLinesCalls.length = 0;
-    touchEvent('touchstart', 26, 52);
+    dispatchTouch(env, term, 'touchstart', 26, 52);
     env.fireTimers();
-    const selMove = touchEvent('touchmove', 26, 100);
+    const selMove = dispatchTouch(env, term, 'touchmove', 26, 100);
     assert.equal(selMove.defaultPrevented, true);
     assert.ok(term.selections.length >= 2);
     assert.deepEqual(term.scrollLinesCalls, []);
     assert.deepEqual(inputs, []);
-    touchEvent('touchend', 26, 100);
+    dispatchTouch(env, term, 'touchend', 26, 100);
     adapter.dispose();
   } finally {
     env.cleanup();
@@ -1401,13 +1387,23 @@ test('real vendored FitAddon fit() clamps rows inside .gcanvas padding on deskto
   }
 });
 
-// Bug it catches (#3830): CT_TERM left term.textarea inputmode unset with no setInputMode/blur control,
-// so mobile browsers raised the soft keyboard whenever xterm focused the textarea on tmux mouse taps.
-test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux screen mousedown, toggles modes, and blurs active textarea', async () => {
+// Bug it catches (#3930): CT_TERM left term.textarea enabled and editable in inputMode="none",
+// so mobile WebKit raised the soft keyboard on screen taps or focusQuiet(); also catches broken
+// mode restoration, paste(), or mouse reporting while locked.
+test('CT_TERM locks textarea in none mode, suppresses focusQuiet while keeping paste and mouse reporting, and restores modes', async () => {
   const env = makeRealXtermEnv();
   const { window } = env;
+  const focusCalls = [];
+  window.DASH_FOCUS = {
+    focusQuiet(el) { focusCalls.push(el); el.focus(); },
+  };
   try {
-    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
+    let realTerm = null;
+    const RealTerminal = window.Terminal;
+    class CapturingTerminal extends RealTerminal {
+      constructor(opts) { super(opts); realTerm = this; }
+    }
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document, Terminal: CapturingTerminal });
     await adapter.mount(window.document.getElementById('host'), {
       cols: 80,
       rows: 24,
@@ -1418,44 +1414,170 @@ test('CT_TERM applies inputMode on mount, keeps readOnly false across tmux scree
     assert.ok(ta && screen, 'expected xterm textarea and screen');
     assert.equal(ta.inputMode, 'none');
     assert.equal(ta.getAttribute('inputmode'), 'none');
-    assert.equal(ta.readOnly, false);
+    assert.equal(ta.readOnly, true);
+    assert.equal(ta.disabled, true);
 
-    // Simulating a tap on a tmux UI button keeps inputmode="none" and readOnly=false even after xterm focuses.
-    screen.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-    screen.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-    assert.equal(window.document.activeElement, ta);
+    // focus() and focusQuiet() are suppressed while inputMode === 'none'.
+    adapter.focus();
+    adapter.focusQuiet();
+    assert.equal(focusCalls.length, 0);
+    assert.notEqual(window.document.activeElement, ta);
+
+    // Screen taps keep the textarea locked and unfocused while SGR mouse reporting still emits input.
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await new Promise((resolve) => {
+      adapter.write(`${ESC}[?1000h${ESC}[?1006h`, resolve);
+    });
+    const dims = realTerm._core._renderService.dimensions;
+    dims.css.cell.width = 8;
+    dims.css.cell.height = 16;
+    dims.css.canvas.width = 640;
+    dims.css.canvas.height = 384;
+    dims.device.cell.width = 8;
+    dims.device.cell.height = 16;
+    dims.device.canvas.width = 640;
+    dims.device.canvas.height = 384;
+    Object.defineProperty(realTerm._core._charSizeService, 'hasValidSize', { get: () => true });
+    screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 384 });
+    screen.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: 8, clientY: 16 }));
+    screen.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX: 8, clientY: 16 }));
+    assert.notEqual(window.document.activeElement, ta);
     assert.equal(ta.inputMode, 'none');
     assert.equal(ta.getAttribute('inputmode'), 'none');
-    assert.equal(ta.readOnly, false);
+    assert.equal(ta.readOnly, true);
+    assert.equal(ta.disabled, true);
+    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[<0;`) && d.endsWith('M')), `expected SGR mouse press, got ${JSON.stringify(inputs)}`);
+    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[<0;`) && d.endsWith('m')), `expected SGR mouse release, got ${JSON.stringify(inputs)}`);
 
-    // Switching to 'text' updates both property and attribute; invalid modes are rejected; '' removes attribute.
+    // paste() still emits user input while locked.
+    assert.equal(adapter.paste('hello'), true);
+    assert.ok(inputs.includes('hello'), `expected pasted text, got ${JSON.stringify(inputs)}`);
+
+    // Switching to 'text' unlocks textarea, updates attribute, and restores focusQuiet().
     assert.equal(adapter.setInputMode('text'), true);
     assert.equal(adapter.setInputMode('text'), false);
     assert.equal(ta.inputMode, 'text');
     assert.equal(ta.getAttribute('inputmode'), 'text');
+    assert.equal(ta.readOnly, false);
+    assert.equal(ta.disabled, false);
+    adapter.focusQuiet();
+    assert.equal(focusCalls.length, 1);
+    assert.equal(window.document.activeElement, ta);
+
+    // Invalid modes are rejected without altering current mode or lock flags.
     assert.equal(adapter.setInputMode('numeric'), false);
     assert.equal(ta.getAttribute('inputmode'), 'text');
-    assert.equal(adapter.setInputMode(''), true);
-    assert.equal(ta.inputMode, '');
-    assert.equal(ta.getAttribute('inputmode'), null);
+    assert.equal(ta.readOnly, false);
+    assert.equal(ta.disabled, false);
 
-    // blur() blurs only when the terminal textarea is activeElement.
+    // Switching from focused 'text' to 'none' locks all three guards and blurs the active textarea.
     let blurs = 0;
     const origBlur = ta.blur.bind(ta);
     ta.blur = () => { blurs += 1; origBlur(); };
+    let blurState = null;
+    adapter.onBlur(() => {
+      blurState = { disabled: ta.disabled, readOnly: ta.readOnly, inputmode: ta.getAttribute('inputmode') };
+    });
+    assert.equal(adapter.setInputMode('none'), true);
+    assert.equal(ta.inputMode, 'none');
+    assert.equal(ta.getAttribute('inputmode'), 'none');
+    assert.equal(ta.readOnly, true);
+    assert.equal(ta.disabled, true);
+    assert.equal(blurs, 1);
+    assert.notEqual(window.document.activeElement, ta);
+    assert.deepEqual(blurState, { disabled: true, readOnly: true, inputmode: 'none' });
+
+    // Switching to '' unlocks textarea and removes the inputmode attribute.
+    assert.equal(adapter.setInputMode(''), true);
+    assert.equal(ta.inputMode, '');
+    assert.equal(ta.getAttribute('inputmode'), null);
+    assert.equal(ta.readOnly, false);
+    assert.equal(ta.disabled, false);
+    assert.equal(adapter.setInputMode(''), false);
+
+    // blur() blurs only when the terminal textarea is activeElement.
     const other = window.document.createElement('button');
     window.document.body.appendChild(other);
     other.focus();
     assert.equal(window.document.activeElement, other);
     assert.equal(adapter.blur(), false);
-    assert.equal(blurs, 0);
+    assert.equal(blurs, 1);
     ta.focus();
     assert.equal(adapter.blur(), true);
-    assert.equal(blurs, 1);
+    assert.equal(blurs, 2);
 
     adapter.dispose();
     assert.equal(adapter.setInputMode('none'), false);
     assert.equal(adapter.blur(), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3930): adapter.onBlur failed to validate callbacks, notify on textarea blur,
+// unsubscribe cleanly, or remove its tracked DOM listener on dispose(); also confirms touch scroll
+// and long-press selection keep working while inputMode === 'none'.
+test('onBlur lifecycle cleans up on unsubscribe/dispose and touch scroll/selection work while locked', async () => {
+  const env = makeEnv();
+  try {
+    const adapter = env.makeAdapter();
+    assert.throws(() => adapter.onBlur('not-a-fn'), { name: 'TypeError', message: /listener must be a function/ });
+
+    let preMountBlurs = 0;
+    const unsubPre = adapter.onBlur(() => { preMountBlurs += 1; });
+    await adapter.mount(env.host, { inputMode: 'none' });
+    const term = env.terms[0];
+    const ta = term.textarea;
+    assert.equal(ta.disabled, true);
+    assert.equal(ta.readOnly, true);
+    assert.equal(ta.getAttribute('inputmode'), 'none');
+
+    let removedBlur = 0;
+    const origRemove = ta.removeEventListener.bind(ta);
+    ta.removeEventListener = (type, fn, opts) => {
+      if (type === 'blur') removedBlur += 1;
+      return origRemove(type, fn, opts);
+    };
+
+    let activeBlurs = 0;
+    adapter.onBlur(() => { activeBlurs += 1; });
+    ta.dispatchEvent(new env.window.FocusEvent('blur'));
+    assert.equal(preMountBlurs, 1);
+    assert.equal(activeBlurs, 1);
+
+    unsubPre();
+    ta.dispatchEvent(new env.window.FocusEvent('blur'));
+    assert.equal(preMountBlurs, 1);
+    assert.equal(activeBlurs, 2);
+
+    // Touch scroll (scrollback + mouse wheel reporting) and long-press selection still work while locked.
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    dispatchTouch(env, term, 'touchmove', 26, 20);
+    dispatchTouch(env, term, 'touchend', 26, 20);
+    assert.ok(term.scrollLinesCalls.length > 0, 'expected touch scrollback while locked');
+
+    term.modes.mouseTrackingMode = 'vt200';
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    dispatchTouch(env, term, 'touchmove', 26, 20);
+    dispatchTouch(env, term, 'touchend', 26, 20);
+    assert.ok(inputs.some((d) => d.startsWith(`${ESC}[<65;`)), `expected mouse wheel report while locked, got ${JSON.stringify(inputs)}`);
+
+    dispatchTouch(env, term, 'touchstart', 26, 52);
+    env.fireTimers();
+    assert.equal(term.selections.length, 1);
+    dispatchTouch(env, term, 'touchend', 26, 52);
+
+    // dispose() removes the tracked DOM blur listener and ignores later registrations and events.
+    adapter.dispose();
+    assert.equal(removedBlur, 1);
+    let postDisposeBlurs = 0;
+    adapter.onBlur(() => { postDisposeBlurs += 1; });
+    ta.dispatchEvent(new env.window.FocusEvent('blur'));
+    assert.equal(activeBlurs, 2);
+    assert.equal(postDisposeBlurs, 0);
   } finally {
     env.cleanup();
   }

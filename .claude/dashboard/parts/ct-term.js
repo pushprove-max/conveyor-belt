@@ -728,6 +728,7 @@
       installTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
       state.term = term;
+      trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       attachVisibility(state);
@@ -833,13 +834,16 @@
     const next = typeof mode === 'string' ? mode : '';
     if (next !== '' && next !== 'none' && next !== 'text') return false;
     const ta = state.term.textarea;
-    if (next) {
-      if (ta.getAttribute('inputmode') === next) return false;
-      ta.setAttribute('inputmode', next);
-    } else {
-      if (!ta.hasAttribute('inputmode')) return false;
-      ta.removeAttribute('inputmode');
-    }
+    const locked = next === 'none';
+    const attrSame = next ? ta.getAttribute('inputmode') === next : !ta.hasAttribute('inputmode');
+    const changed = state.inputMode !== next || !attrSame || ta.readOnly !== locked || ta.disabled !== locked;
+    state.inputMode = next;
+    if (!changed) return false;
+    ta.disabled = locked;
+    ta.readOnly = locked;
+    if (next) ta.setAttribute('inputmode', next);
+    else ta.removeAttribute('inputmode');
+    if (locked) blurAdapter(state);
     return true;
   }
 
@@ -853,7 +857,7 @@
   }
 
   function focusAdapter(state) {
-    if (state.disposed || !state.term) return;
+    if (state.disposed || !state.term || state.inputMode === 'none') return;
     const target = state.term.textarea || state.term.element || state.container;
     const helper = resolveFocus(state.deps, state.win);
     if (target && helper && typeof helper.focusQuiet === 'function') helper.focusQuiet(target);
@@ -901,6 +905,7 @@
     state.titleListeners.clear();
     state.progressListeners.clear();
     state.programStatusListeners.clear();
+    state.blurListeners.clear();
     TERM_OSC52.resetOsc52(state.osc52);
     cleanupMount(state, state.term, state.fitAddon, state.webLinksAddon, state.unicode11Addon, state.searchAddon, state.imageAddon, state.ligaturesAddon, state.progressAddon, state.programStatusAddon);
   }
@@ -925,14 +930,14 @@
       term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
-      pendingUserInput: false,
+      pendingUserInput: false, inputMode: '',
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       linkDragStart: null, linkDragged: false,
       kittyStack: [], modifyOtherKeys: 0,
       touch: { timer: null, id: null, active: false, scrolling: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
       osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
-      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(),
+      inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(),
     };
   }
 
@@ -952,6 +957,7 @@
       onTitleChange: (cb) => addListener(state, state.titleListeners, cb),
       onProgressChange: (cb) => addListener(state, state.progressListeners, cb),
       onProgramStatusChange: (cb) => addListener(state, state.programStatusListeners, cb),
+      onBlur: (cb) => addListener(state, state.blurListeners, cb),
       resize: (cols, rows) => resizeAdapter(state, cols, rows),
       fit: () => fitAdapter(state),
       setTheme: (theme) => setThemeAdapter(state, theme),
