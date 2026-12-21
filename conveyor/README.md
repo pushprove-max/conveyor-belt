@@ -4256,6 +4256,46 @@ release runs to finish before it restarts `conveyor-machine`. Set `CONVEYOR_REST
 positive whole number of minutes. When cards or a release run still run at that limit, the command removes the restart
 marker, leaves the service running, names each busy project and exits with an error.
 
+## Self-update
+
+`conveyor.sh self-update` manages machine-wide updates, version pins, cached upstream checks, local version lists, and
+detached five-phase switches (`staging`, `precheck`, `draining`, `applying`, `verifying`). It reads and writes the
+`updates` object in `~/.config/conveyor/host.json` under lock. State, lock, history, and log files live
+under `${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/machine/` (`self-update.json`, `self-update.lock`,
+`self-update-history.jsonl`, and `self-update.log`). See
+[Machine-wide updates](../docs/configuration.md#machine-wide-updates) for every `host.json` key.
+
+Subcommands:
+
+- `self-update policy [<key>=<value>...]`: prints the effective `updates` JSON when given no arguments, or updates one
+  or more keys (`mode`, `channel`, `when`, `window`, `every`, or `keep`). The short CLI keys map to `host.json` fields:
+  `window` sets `windowUtc`, `every` sets `checkMinutes`, and `keep` sets `keepVersions`.
+- `self-update pin <tag|sha> [--version <v>] [--by <actor>] [--reason <text>] [--now]`: writes `updates.pin` right away
+  when the target matches the running commit. Otherwise it starts a detached switch with auto-pin enabled so auto-update
+  stays paused until unpinned.
+- `self-update unpin`: clears `updates.pin` to `null` and keeps all other policy keys.
+- `self-update check [--channel releases|main] [--force] [--json]`: checks the latest `vX.Y.Z` release (using `gh`,
+  or `git ls-remote --tags` when `gh` is missing or signed out) or `main` commit. It caches the result in
+  `${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/update-check.json` and stores release notes in `update-check-notes.json`.
+  `checkMinutes` sets the cache TTL, and `--force` enforces a 60-second cooldown across channel switches.
+- `self-update status [--json]`: makes no network calls. It reports the running version, commit, source,
+  `machineCommit`, `defaultVersion`, policy, pin, launcher state (`user-managed`, `homebrew`, `absent`, or `other`),
+  cached check, local installs, active cards, release run status, and each project's pin, follow, and engine state.
+- `self-update versions [--limit 20] [--json]`: makes no network calls. It merges local installs with cached releases
+  and accepts `--limit` from `1` to `50`.
+- `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. `--now` skips waiting
+  for cards when no release run is active. `--auto` returns `0` with no change when `updates.pin` is set, `updates.mode`
+  is not `auto`, or the machine already runs the target.
+- `self-update rollback [<tag|sha>] [--now] [--reason <text>]`: switches to the given target or the previous taken
+  local install and sets `updates.pin` automatically so auto-update stays paused.
+- `self-update cancel`: requests cancellation during `staging` or `precheck`, or cancels a waiting drain. It refuses
+  once `applying` or `verifying` has started, or while another machine restart is going.
+
+During `applying`, Conveyor updates `default-version`, atomically refreshes a regular-file `~/.local/bin/conveyor`
+launcher (leaving symlinks and absent launchers unchanged), restarts `conveyor-machine` and the Board when needed, and
+runs `prune` using `updates.keepVersions` while keeping `updates.pin.commit`. Projects that pin `plugin.commit` in
+`.conveyor/project.json` are skipped by `precheck`, `apply`, `rollback`, and `pin`.
+
 ## Help
 
 `conveyor.sh help`, `-h`, `--help`, and no arguments source `commands/help.sh` before `lib/paths.sh`, the older-copy

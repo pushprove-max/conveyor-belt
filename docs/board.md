@@ -737,19 +737,27 @@ Keys on the page:
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
 - `n` shows or hides the Needs you dock.
 - `/` goes to the Queue filter.
-- `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists update details, auto-update settings,
-  and Telemetry › Health for all users. Admins also get rollback, pin, unpin, check, update, cancel, retry, and sync
-  actions. **Open Conveyor Update details** opens the Conveyor Update modal on its **Overview & Status** tab. The
-  rollback and pin entries open the modal on its **Versions, Pin & Rollback** tab. The **Overview & Status** tab shows
-  the current version status, any pin banner, drift warnings, the machine-wide update scope table, and collapsible
-  release notes. While draining or applying, it shows a 5-step progress list. When blocked before restart, it shows the
-  pre-check output and **Sync Board** when the Board version differs from the build host. The **Versions, Pin &
-  Rollback** tab lists available versions with a filter field for all users. Admins see **Switch & pin**, **Rollback &
-  pin**, **Pin here**, or **Unpin** in the version table, plus a **Pin SHA** field that takes a 40-character
-  hexadecimal commit SHA. Picking a version or SHA opens a confirmation box with an optional reason field and a choice
-  between running now and running when idle. **Pin here** and **Pin at current** pin the running version with no
-  restart. When cards are active, click the restart-now button a second time to confirm the restart. While a release
-  run is active, the restart-now button is disabled.
+- `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists **Open Conveyor Update details**,
+  **Auto-update settings (Rules › All projects)**, and **Open Telemetry › Health** for all users. Admins also get
+  rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
+  Conveyor Update modal on its **Overview & Status** tab. The rollback and pin entries open the modal on its
+  **Versions, Pin & Rollback** tab. Both tabs have **Auto-update settings →** to jump to **Rules › All projects**.
+  - **Overview & Status** shows the current version, any active pin banner, drift warnings, the machine-wide update
+    scope table, and collapsible release notes. While draining or applying, it shows a 5-step progress list. When
+    blocked before restart, it shows the pre-check output and **Sync Board** when the Board differs from the build
+    host. Admins get **Skip `<tag>`** when an update is scheduled or available, **Rollback to `<version>`…** when up to
+    date or pinned, **Update now** and **Update when idle** when an update is ready, **Cancel drain** while draining,
+    **Retry update** when blocked, and **Check now** otherwise.
+  - **Versions, Pin & Rollback** lists available versions with a filter field for all users. Admins see **Switch &
+    pin**, **Rollback & pin**, **Pin here**, or **Unpin** in the version table, plus a **Pin SHA** field for a
+    40-character hexadecimal commit SHA (converted to lowercase) and **Pin at current** when unpinned. Rolling back or switching to a
+    selected version automatically sets a machine-wide pin and pauses auto-update until an admin unpins it. Picking a
+    version or SHA opens a confirmation box with an optional reason field and a choice between running now and running
+    when idle. **Pin here** and **Pin at current** pin the running version with no restart. When cards are active,
+    click the restart-now button a second time to confirm. While a release run is active, the restart-now button is
+    disabled.
+  - Members can open both tabs, filter versions, and read scope, drift, and release notes. Mutating buttons are
+    hidden, and the modal shows an **Admin only** chip.
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
 - `?` shows the list of keys, including the Plan shortcuts. `Esc` closes it, and the focus goes back to where it was.
 - On **Plan** (**2. Decisions**), `Alt+1` to `Alt+8` pick an option, and `ArrowLeft` and `ArrowRight` step to the previous or next decision.
@@ -1001,10 +1009,13 @@ On the right of the strip:
   5h reset** when a future reset time is known), a **Resumes in <remaining>** countdown chip while a timed machine pause
   is active, a **Pause** or **Resume** for each project, the all-projects daily dollar limit, the weekly
   Claude limit against its project's guard, and **Restart feed**, which asks for a second click. The pill also shows a
-  badge when a Conveyor update is available, draining, applying, blocked, pinned (purple **Pinned \<ver\>**), or when
-  the Board and build host differ (**Drift**). In the popover, **Conveyor version** shows the installed version or host
-  and Board versions, the update policy, and when Conveyor last checked. Admins get **Check now**, **Unpin**,
-  **Sync Board**, and **Versions & Rollback**. Members see read-only status.
+  badge for Conveyor update state: **Update blocked**, `<step>/5` while applying, **Draining → `<version>`** (or
+  **Draining**), purple **Pinned `<version>`**, `<version>` when an update is available, or **Drift** when the Board
+  and build host differ. In the popover, the **Conveyor version** block shows the installed version or the host and
+  Board versions, the update policy chip, and when Conveyor last checked. Everyone gets **Versions & Rollback** (or
+  **Details** when an update is available and unpinned for a member). Admins also get **Check now**, **Unpin**,
+  **Sync Board**, and **Update / Rollback** (when an update is available and unpinned). Members see a read-only note
+  that checks and updates need an Admin account.
 - **Needs you** shows or hides the **Needs you** dock on the right of the page. Its count is of the project that
   **Show** filters to, or of every project when **Show** is at all projects.
 - **⌘K** opens the command palette. Type a few words to find a view (such as **Tests › Diff Scan** or **Rules ›
@@ -1396,10 +1407,13 @@ project.
 
 The alert strip under the top strip shows while the machine is paused, while the all-projects daily dollar limit holds
 the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
-feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled
-(immediately in auto mode), available, draining, applying, blocked, or pinned. Admins get **Drain & update** (or
-**Update now**), **Cancel**, **Sync Board**, **Retry**, **Unpin & resume**, and **Hide**. **Hide** hides the row for
-this visit only. Members see the read-only status and **Admin only**.
+feed, and when a new version waits for a reload. It also shows a Conveyor update row when an update is scheduled,
+available (in **Notify only** mode), draining, applying, blocked, or pinned. Everyone sees the read-only view actions
+for that state: **What's new**, **Details**, **View progress**, **View details**, or **Versions & Rollback**. Admins
+also get the action buttons for that state: **Drain & update** (or **Update now**), **Cancel**, **Sync Board**,
+**Retry**, **Unpin & resume**, and **Hide**. **Hide** hides the row for this visit only, and you can reopen updates
+from Machine Pulse. Members see no mutating buttons (including **Hide**) and see an **Admin only** chip in every state
+except applying, where everyone sees only **View progress**.
 
 Where a panel shows a count as a count tile, the number comes first, in bold, then its word, such as **12** open. A
 failed count has a red number, a warning an amber one, and a good one a green one. Only the number takes the colour.
@@ -1744,17 +1758,25 @@ The Board records each successful action in the ruling log.
   `conveyor.sh self-update check --json` and writes `conveyor-update.json` in its output folder. That file holds the
   running and latest versions, the update policy, any pin, the launcher state, and any active worker progress. The
   Board also starts a machine-wide Conveyor update with `conveyor.sh self-update apply --auto` when all of these hold:
-  `updates.mode` is `auto` (the default in the host file), `updates.pin` is `null`, no update worker holds
+  `updates.mode` in `host.json` is `auto` (the default setting), `updates.pin` is `null`, no update worker holds
   `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, and `updates.when`
   allows it (`idle`, or the UTC time is inside `updates.windowUtc`). Outside `updates.windowUtc`,
   `conveyor-update.json` stays populated. After a failed automatic check, the Board waits one hour before it checks
   again. Admins manage updates, pins, rollbacks, skips in `update-dismissed.json`, and policy over HTTPS through the
-  `/api/update` endpoints ([Board update endpoints](configuration.md#board-update-endpoints)). When the Board reports
-  Conveyor update status, Health replaces **Dashboard code** with **Conveyor version**, **Host / Board drift** (when
-  versions or commits differ), **CLI launcher**, **Board & Terminal service**, and **Pinned projects**. Everyone gets
-  **Versions / Rollback** (or **View details** when blocked). Admins also get **Unpin**, **Check now**, and
-  **Sync Board** buttons. Members see read-only status and **Admin only**. On a checkout Board without update status,
-  **Dashboard code** stays unchanged.
+  `/api/update` endpoints ([Board update endpoints](configuration.md#board-update-endpoints)). When an installed Board
+  reports Conveyor update status, Health replaces **Dashboard code** with these rows:
+  - **Conveyor version**: shows the running version (or build host and Board versions), the machine-wide channel, and
+    any active pin, drain, apply step, or block reason. Everyone gets **Versions / Rollback** (or **View details**
+    when blocked). Admins also get **Unpin** (when pinned) and **Check now**. Members see **Admin only**.
+  - **Host / Board drift**: appears only when the Board and build host differ in version or commit. Admins get
+    **Sync Board** to match the build host. Members see **Admin only**.
+  - **CLI launcher**: shows whether `~/.local/bin/conveyor` is **Synced** (a regular file refreshed on each update),
+    **Homebrew** (a symlink left unchanged), **Not found**, or **Unmanaged** (left unchanged with a warning).
+  - **Board & Terminal service**: shows the read-only install that the Board and `conveyor-term` run from.
+  - **Pinned projects**: lists each project that pins `plugin.commit` in `.conveyor/project.json`. Machine-wide
+    updates leave pinned projects unchanged.
+
+  On a checkout Board without update status, **Dashboard code** stays unchanged.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
   **Push now** for the project of the row, the same buttons as in Push and tests. They are greyed while a push of that
   project is under way, as in Push and tests. When they are on, click one, then click again. A click
@@ -2017,16 +2039,17 @@ show as three measures: **Builder**, **Reviewer** and **Judge**, each with its m
 **Raise or turn off the limit** in the machine head opens
 that view. It has five rows:
 
-- **Conveyor updates**: sets the machine-wide update policy in the host file (`updates`). It applies to
-  `conveyor-machine`, Board, `conveyor-term`, `~/.local/bin/conveyor`, and non-pinned projects. Choose **Auto-update**,
-  **Notify only**, or **Off**, plus the **Machine channel** (**Stable releases** or **Main**) and the **Check
-  interval**. Under **Auto-update**, choose **When idle** or **Quiet window** (with UTC start and end fields in
-  `HH:MM` and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see the
-  controls disabled with a read-only note.
+- **Conveyor updates**: sets the machine-wide `updates` object in `host.json`
+  ([Machine-wide updates](configuration.md#machine-wide-updates)). It applies to `conveyor-machine`, the Board,
+  `conveyor-term`, `~/.local/bin/conveyor`, and non-pinned projects. Choose **Auto-update**, **Notify only**, or **Off**,
+  plus **Machine channel** (**Stable releases** or **Main**) and **Check interval** (**15 min**, **30 min**,
+  **1 hour**, or **6 hours**). Under **Auto-update**, choose **When idle** or **Quiet window** (with UTC start and end
+  fields in `HH:MM` and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see
+  the controls disabled with a read-only note.
 - **Machine version pin**: shows whether this machine follows its channel or is pinned to one release or commit SHA.
-  A pin pauses auto-update until unpinned. Admins get **Pin at current** (pins the running version with no restart)
-  when unpinned, **Unpin & resume** when pinned, and **Rollback / Pin specific…** to open the **Versions, Pin &
-  Rollback** tab. Members see a note that an admin manages pins.
+  A pin pauses auto-update until an admin unpins it. Admins get **Pin at current** (pins the running version with no
+  restart) when unpinned, **Unpin & resume** when pinned, and **Rollback / Pin specific…** to open the **Versions,
+  Pin & Rollback** tab. Members see a note that an admin manages pins.
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.

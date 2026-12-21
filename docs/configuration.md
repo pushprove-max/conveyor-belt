@@ -1761,6 +1761,46 @@ and writes an id only after the webhook answers with a 2xx code. When the send f
 code that is not 2xx), the engine logs one line that does not hold the address, and sends the notice again in the next
 pass.
 
+### Machine-wide updates
+
+The `updates` object in `~/.config/conveyor/host.json` sets how Conveyor updates this machine. Change these settings
+in **Rules › All projects** on the Board (except `keepVersions`), with `conveyor.sh self-update policy`, or directly in
+`host.json`. Invalid keys or values exit with an error instead of falling back to defaults.
+
+- `mode`: `"auto"`, `"notify"`, or `"off"` (default `"auto"`). `"auto"` installs updates automatically when allowed.
+  `"notify"` alerts without installing. `"off"` stops automatic installs and hides the alert-strip row. An installed
+  Board still runs `self-update check --json` on each update pass.
+- `channel`: `"releases"` or `"main"` (default `"releases"`). `"releases"` follows published `vX.Y.Z` tags. `"main"`
+  follows pushed `main` commits.
+- `when`: `"idle"` or `"window"` (default `"idle"`). Under `mode: "auto"`, `"idle"` updates whenever the belt is idle,
+  and `"window"` updates only inside `windowUtc`.
+- `windowUtc`: `"HH:MM-HH:MM"` in UTC (default `"03:00-05:00"`). Sets the quiet window used when `when` is `"window"`.
+- `checkMinutes`: integer from `15` to `1440` (default `30`). Sets how long a cached upstream check stays fresh.
+- `keepVersions`: integer from `2` to `10` (default `3`). Sets how many taken commits `prune` keeps in
+  `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/` for each project. `prune` also keeps `pin.commit` and any
+  commit still used by running cards, loops, services, or another project. Set it in `host.json` or with
+  `conveyor.sh self-update policy keep=<n>`.
+- `pin`: `null` or an object with `version`, `commit` (40-character lowercase hex SHA), `at` (UTC ISO timestamp),
+  `by` (actor name), and `reason` (0 to 240 characters). A non-null pin pauses auto-update until cleared. Rollback
+  and version pinning write this object automatically.
+
+On the Board, any signed-in user can view update status and the version list. Only a Board admin can change update
+policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board
+([Board update endpoints](#board-update-endpoints)).
+
+Each update refreshes `default-version` and a regular-file `~/.local/bin/conveyor` launcher atomically. Conveyor
+leaves symlinked launchers (such as Homebrew installs) and absent launchers unchanged. It also leaves other file types
+unchanged and reports a warning in **Telemetry › Health**.
+
+On a two-machine setup over SSH, the build host runs the update stages and passes `servicecheck` before the Board
+device installs that commit, refreshes its own `~/.local/bin/conveyor`, and runs `conveyor.sh board` to renew the
+Board and `conveyor-term`.
+
+A project-level `plugin.commit` pin in `.conveyor/project.json` takes precedence over machine-wide `updates.mode`,
+`updates.channel`, and `updates.pin` for that project. Machine-wide updates, rollbacks, and pins skip it. A project
+that uses `plugin.follow` obeys `updates.pin` and `updates.mode`, and when unpinned uses `updates.channel` if set in
+`host.json` (otherwise its own `plugin.follow` value).
+
 ### Board update endpoints
 
 The Board serves HTTP endpoints under `/api/update` for machine-wide Conveyor updates. The handlers run
