@@ -405,7 +405,8 @@
           "*.js",
           "*.ts",
           "*.tsx",
-          ":(exclude).claude/dashboard/vendor"
+          ":(exclude).claude/dashboard/vendor",
+          ":(exclude)conveyor/vendor"
         ],
         "triggers": [
           ".conveyor/size-exempt.txt"
@@ -417,7 +418,8 @@
       },
       {
         "files": [
-          "*.py"
+          "*.py",
+          ":(exclude)conveyor/vendor"
         ],
         "triggers": [
           "ruff.toml"

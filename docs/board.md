@@ -247,35 +247,25 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 
 ### Mermaid diagrams
 
-You can render Mermaid diagrams as Unicode or ASCII box-drawing art inside `/terminal` with
-[`termaid`](https://github.com/fasouto/termaid), an optional pure-Python CLI. It needs no `@xterm/addon-image` and no
-Chromium.
+Conveyor includes [`termaid`](https://github.com/fasouto/termaid) in `conveyor/vendor/termaid/`, a pure-Python
+renderer that requires Python 3.9 or later. It needs no `@xterm/addon-image`, no Chromium, and no separate install.
 
-Install it yourself when you want it (Conveyor does not auto-install or vendor it):
+In a Conveyor project, the plugin's `MessageDisplay` hook draws fenced Mermaid blocks in Claude Code replies as
+Unicode box-drawing art automatically. Do not install the separate `termaid` Claude Code plugin, or the same blocks
+are drawn twice. The bundled `mermaid` skill guides Claude to write diagrams as fenced Mermaid blocks.
 
-- `brew install termaid`
-- `pip install termaid`
-- `uvx termaid`
-
-Run `termaid` from Claude Code, Codex, Antigravity, OpenCode, or a plain shell:
+You can also run the bundled launcher directly from Claude Code, Codex, Antigravity, OpenCode, or a plain shell:
 
 ```sh
-termaid diagram.mmd
-echo "graph LR; A-->B" | termaid
-termaid --ascii diagram.mmd
-termaid --theme <name> diagram.mmd
+python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py" diagram.mmd
+echo "graph LR; A-->B" | python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py"
+python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py" --ascii diagram.mmd
+python3 "${CLAUDE_PLUGIN_ROOT}/conveyor/vendor/termaid/scripts/termaid.py" --theme <name> diagram.mmd
 ```
 
-Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. For inline
-rendering in Claude Code replies, you can also install the optional Claude Code plugin:
-
-```sh
-/plugin install termaid --marketplace fasouto/termaid
-```
-
-See [fasouto/termaid](https://github.com/fasouto/termaid) for upstream install and theme options.
-`conveyor.sh doctor` reports the path to `termaid` when it is on `PATH`, or `not installed (optional)` otherwise. It
-never runs `termaid` or `uvx`.
+Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--theme` to pick a theme. See
+[fasouto/termaid](https://github.com/fasouto/termaid) for theme options. `conveyor.sh doctor` reports the path to
+`termaid` when it is on `PATH`, or `not installed (optional)` otherwise. It never runs `termaid` or `uvx`.
 
 ## Install the Board
 

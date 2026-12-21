@@ -4,7 +4,7 @@
 # form, on the line after the shebang or the HTML doctype where there is one, one a line; of the files named (paths
 # from the working folder), or with none, of every file git tracks here. The source files are the shell, Python,
 # JavaScript, TypeScript, CSS and HTML files, the YAML under .github/ and any file with no extension that starts with a
-# shebang; the vendored files (.claude/dashboard/vendor/) keep their own license, and a named file of another kind is
+# shebang; the vendored files (.claude/dashboard/vendor/ and conveyor/vendor/) keep their own license, and a named file of another kind is
 # skipped. Exit 1 when a file is named, 2 when a named file is not there or the files cannot be read. The project's
 # checks (.conveyor/checks.sh) run it on the files a change adds or changes.
 set -uo pipefail
@@ -15,7 +15,7 @@ for f in "$@"; do [ -f "$f" ] || { echo "spdx.sh: no such file: $f" >&2; exit 2;
 # file of another kind (a page) made the check exit 2 with no file named.
 while IFS= read -r -d '' f; do
   case $f in
-    .claude/dashboard/vendor/*) ;;
+    .claude/dashboard/vendor/* | conveyor/vendor/*) ;;
     *.sh | *.py | *.js | *.mjs | *.cjs | *.ts | *.tsx | *.css | *.html | .github/*.yml | .github/*.yaml) src+=("$f") ;;
     *) [[ ${f##*/} != *.* ]] && [ "$(head -c 2 "$f")" = '#!' ] && src+=("$f") ;;
   esac
