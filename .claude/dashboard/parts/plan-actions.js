@@ -238,13 +238,16 @@
     retry.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, plan));
     return retry;
   }
+  function noteShowsReason(dr, plan) {
+    return Boolean(plan?.reason && typeof dr?.note?.text === 'string' && dr.note.text.includes(plan.reason));
+  }
   function bar(h, ctx, dr, plan, repo, api) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
     const tone = barTone(dr);
     if (tone) box.dataset.tone = tone;
     const { button } = api;
-    const reason = barReason(h, ctx, plan);
+    const reason = noteShowsReason(dr, plan) ? null : barReason(h, ctx, plan);
     if (reason) box.append(reason);
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
     const preflightRunning = Boolean(plan && dr.file?.[plan.id]?.running);

@@ -1011,3 +1011,30 @@ test('Revise plan shows a subtle shortcut hint and guards Cmd+Enter against blan
   assert.equal(w.planPosts.length, 1);
   assert.equal(w.planPosts[0].body.message, 'Tighten the scope.');
 });
+
+// Bug it catches (#3901): when a draft run failed, #plan-bar rendered both barReason() ("Draft · <reason>") and
+// noteRow() ("The run ended failed: <reason>.") at the same time instead of restoring barReason() only after Close.
+test('#plan-bar does not duplicate the draft failure reason while the run-end notice is open', async () => {
+  const reason = 'the answer has no plan block';
+  const plan = { ...PLAN, batch: null };
+  const w = await page(plan);
+  const bar = () => $(w, '#plan-bar').textContent;
+  w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 2 }) };
+  let failed = false;
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [failed
+    ? { ...plan, run: 2, draftRun: 2, state: 'failed', reason }
+    : w.planPosts.length ? { ...plan, run: 2, draftRun: 2, state: 'running' } : plan] });
+  $(w, '#plan-rv-draft').click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  failed = true;
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'failed', reason }], cursor: 1 };
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.match(bar(), /The run ended failed: the answer has no plan block\./);
+  assert.doesNotMatch(bar(), /Draft · the answer has no plan block/);
+  assert.ok($(w, `#plan-rerun-${ID}`), 'Retry last turn stays visible');
+  $(w, '#plan-note-close').click();
+  assert.doesNotMatch(bar(), /The run ended failed:/);
+  assert.match(bar(), /Draft · the answer has no plan block/);
+});

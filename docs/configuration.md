@@ -64,8 +64,10 @@ Some pack settings that this site names:
   The temporary checkout is removed each time.
 - `owners`: the GitHub logins or GitLab usernames whose issues count as yours ([Who opened an issue](#who-opened-an-issue)).
   It is empty by default.
-- `tracker`: optional issue tracker configuration in `.conveyor/project.json`. When you omit `tracker` or
-  `tracker.type`, Conveyor defaults to `github`. Keep only non-secret provider fields in this block:
+- `tracker`: optional issue tracker configuration in `.conveyor/project.json`. Legacy packs that omit `tracker` or
+  `tracker.type` keep defaulting to `github` with no migration step. For a full capability comparison across all five
+  providers, see [Choosing an issue tracker](setup.md#choosing-an-issue-tracker). Keep only non-secret provider fields
+  in this block:
   - `type`: `github` (default), `gitlab`, `azure-devops`, `linear` or `local`.
   - `host`, `repo`, `project`, `org` and `team`: provider coordinates. `host` is the tracker host name, such as
     `github.com`, `gitlab.example.com` or `dev.azure.com`. `repo` is the repository path or slug, including nested
@@ -74,35 +76,66 @@ Some pack settings that this site names:
   - `workItemType`, `areaPath` and `useWorkItems`: settings for trackers that use work items, such as GitLab and Azure
     DevOps. `useWorkItems` is `true` or `false`. On GitLab, it defaults to `true` and controls whether Conveyor uses
     GraphQL Work Item hierarchy links before falling back to `Follow-up of #N` descriptions.
-  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names using
-    keys `open` (comma-separated list), `closed`, and `notPlanned`. For `azure-devops`, Conveyor defaults to the
-    `Agile` preset (`open`: `New, Active`, `closed`: `Closed`, `notPlanned`: `Removed`) and recognizes `Basic`
+  - `stateMap` and `markdownFields`: `stateMap` maps normalized Conveyor state names to provider state names. For
+    `azure-devops`, it uses keys `open` (comma-separated list), `closed`, and `notPlanned`, defaulting to the
+    `Agile` preset (`open`: `New, Active`, `closed`: `Closed`, `notPlanned`: `Removed`) and recognizing `Basic`
     (`open`: `To Do, Doing`, `closed`: `Done`, `notPlanned`: `Done`) and `Scrum` (`open`: `New, Approved, Committed`,
-    `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. `markdownFields` lists provider field names
-    that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
+    `closed`: `Done`, `notPlanned`: `Removed`), plus custom overrides. For `linear`, `stateMap` accepts only `done`
+    and `canceled` (defaulting to the team's first `completed` and `canceled` issue states). `markdownFields` lists
+    provider field names that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
     `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
+  - GitHub credentials: without `authRef`, Conveyor uses the signed-in `gh` CLI for `tracker.host` (default
+    `github.com`). With a `cli` `authRef`, `tracker test` checks that `gh` is on `PATH` and checks repo and label access.
+  - GitLab credentials: without `authRef`, Conveyor reads `GITLAB_TOKEN` or runs `glab config get token --host <host>`.
+    With an `authRef`, Conveyor validates that entry before calling the GitLab API.
   - Azure DevOps credentials: `AZDO_PAT` (Basic auth) and the `az account get-access-token` fallback (Entra bearer
     token) apply only to `https://dev.azure.com`. For an on-prem Azure DevOps Server URL or any other non-default
     host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type azure-devops --method <cli|env|token>
-    --host <base_url>` and set `tracker.authRef`.
+    --host <base_url>` and set `tracker.authRef`. Azure DevOps reports `create_label` and `close_on_push` as `no`
+    in `conveyor.sh tracker capabilities` (or `false` with `--json`).
+  - Linear credentials: `LINEAR_API_KEY` (raw API key, or `lin_oauth_...` OAuth bearer token) applies only to
+    `https://api.linear.app`. An `authRef` saved without `--host` also applies only to `https://api.linear.app`. For
+    another host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type linear --method <env|token>
+    --host <base_url>` and set `tracker.authRef`. Conveyor never forwards Linear's `tracker.authRef` to a paired Git
+    forge driver.
   - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
-    fields with the tracker. `closeOnPush` controls whether pushing landed commits closes matching issues.
+    fields with the tracker. For `linear`, `syncPriority` (default `true`) syncs Linear `priority` values (`1` Urgent
+    to `P0`, `2` High to `P1`, `3` Medium to `P2`, `4` Low to `P3`, `0` No priority) with `P0`-`P3` labels in both
+    directions. `closeOnPush` controls whether pushing landed commits closes matching issues. For `linear`,
+    `closeOnPush` is always `false`, so Conveyor moves Linear issues to `done` and posts a landed-commit comment after
+    `git push` succeeds.
   - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (default, Conveyor's state folder)
     or `repo` (the repository). `path` is a relative directory path for issue files. It defaults to `local-issues` for
     `state` storage and `.conveyor/issues` for `repo` storage. Paths that escape the base folder, use `.git`, or point
     through a symlink fail. Each issue lives in `<NNNN>.md` with YAML frontmatter and an append-only
     `<!-- conveyor:comments -->` section. Label and reopen events append to `events.jsonl`, and `next-id` tracks the
     next issue number under `.lock`. `autoCommit` is `true` or `false`, for whether repository storage commits issue
-    edits automatically.
+    edits automatically. When `visibility` is unset, `state` storage defaults to `private` and `repo` storage defaults
+    to `public`.
   - `visibility`: `public` or `private`. It hints at repository visibility for the tracker or forge.
   - `forge`: `same` (the tracker host), `auto` (detect from the remote) or `none`. It picks the Git forge for pull or
-    merge requests, commit statuses and releases.
-  - `authRef`: key name in the machine-local tracker auth store for credentials kept outside the repository.
+    merge requests, commit statuses and releases. For `linear`, `auto` and `same` pair with a GitHub, GitLab, or Azure
+    Repos remote while `none` pushes directly with no forge calls. For `local`, set `forge` to `none` because no paired
+    forge driver is implemented for `local` yet.
+  - `authRef`: key name in the machine-local tracker auth store at `$XDG_CONFIG_HOME/conveyor/tracker-auth.json`
+    (fallback `$HOME/.config/conveyor/tracker-auth.json`).
 
-  The pack check (`conveyor.sh check`) refuses `token`, `apiKey`, `pat` and `password` inside `tracker`. Each fails
-  with `.tracker.<key>: secret key '<key>' is not allowed in .conveyor/project.json: store credentials outside the
-  repository and reference them with tracker.authRef`. The pack check also refuses `null`, unknown fields and values
-  outside the allowed enum lists.
+  **Secrets never go in `.conveyor/project.json`.** The pack check (`conveyor.sh check`) refuses `token`, `apiKey`, `pat`
+  and `password` inside `tracker`. Each fails with `.tracker.<key>: secret key '<key>' is not allowed in
+  .conveyor/project.json: store credentials outside the repository and reference them with tracker.authRef`. The pack
+  check also refuses `null`, unknown fields and values outside the allowed enum lists.
+
+  **Credential storage (`tracker-auth.json`).** Store credentials outside the repository in
+  `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`), written at mode
+  `0600`. The store uses `version: 1` and a `refs` object keyed by ref name (`1` to `64` characters matching
+  `[A-Za-z0-9][A-Za-z0-9._-]*`). Each entry holds `type`, `method` (`cli`, `env` or `token`), optional `host` and
+  `org`, plus `envVar` (for `env`) or `token` (for `token`, passed on stdin via `--token-stdin`). Writes take an
+  exclusive lock on `tracker-auth.lock`, refuse symlinked, hard-linked, non-regular, or wrong-owner files and
+  directories, and replace the file atomically. `conveyor.sh tracker auth list` masks tokens to their last 4 characters
+  (`****` for 4 characters or fewer).
+
+  **Switching trackers.** Changing `tracker.type` on an existing project refuses while cards run on that project. After
+  you switch in **Rules → Issue tracker**, Conveyor holds open issues on the new tracker until you release them.
 - `pipelineFiles`: the files that change how cards are built, reviewed, fixed, tested, landed or pushed. A follow-up
   that changes one is filed held.
 - `labels.areaPaths`: the path-to-area map. `paths` gives the area label of each path from the top of your checkout. A
@@ -2543,9 +2576,20 @@ At each push, Conveyor writes the pull request's body again. It lists every card
 Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
 In the title and the `D<n>` lines, an issue after a closing word shows without its `#`: `Fixes #7` shows as
 `Fixes issue 7`. The merge then closes only the issues of the `Closes #N` lines.
-When the repository is public on GitHub, a line of a card's report that the privacy check flags is left out of the
-pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags shows
-`(no title)`. The card records keep the whole line, and the push does not stop.
+When the repository is public on GitHub (or on the paired GitHub, GitLab, or Azure Repos remote when `tracker.type` is
+`linear` and `tracker.forge` is `auto` or `same`), a line of a card's report that the privacy check flags is left out of
+the pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags
+shows `(no title)`. The card records keep the whole line, and the push does not stop.
+
+When `tracker.type` is `linear`:
+
+- With `tracker.forge` set to `auto` or `same`, Land as `pr` opens, updates, reads, and merges the pull or merge
+  request through the paired GitHub, GitLab, or Azure Repos driver. Each card uses its Linear key (such as `ENG-42`)
+  in its heading and `Closes ENG-N` line, so merging does not close `#N` in the paired repository. Conveyor closes
+  those issues in Linear after the pull or merge request merges, whether Conveyor merged it or you merged it on the
+  forge.
+- With `tracker.forge` set to `none`, Land as `main` pushes directly with no forge calls, and Land as `pr` fails
+  because no forge is configured.
 
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
 Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`

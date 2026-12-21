@@ -722,13 +722,19 @@ releaseprep() { # <version>
 }
 RELBY='' RELANY='' RELALLOW=() RELSKIP='' # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them (RELSKIP: release-run skip, relskip(), lib/relskip.sh)
 # Merge PR release: after release's merge of pull request <n> (prmerge()), main here must hold the merge commit GitHub
-# says it made. When it does not, prmain() (lib/push.sh) is tried once more: a fetch made just after the merge can read
+# or the paired forge says it made. When it does not, prmain() (lib/push.sh) is tried once more: a fetch made just after the merge can read
 # origin's default branch from before it (prff() then moves nothing and fails nothing), and a fetch or move that
 # failed leaves main behind too. Prints the merge commit, or why main here is not at it.
 relatmerge() { # <n>
-  local m h x=''
-  m=$(timeout 20 gh pr view "$1" --json mergeCommit < /dev/null 2>/dev/null | jq -er '.mergeCommit.oid | strings' 2>/dev/null) \
-    || { echo "pull request #$1 is merged, but GitHub did not give its merge commit, so it is not known that $BRANCH here is at it"; return 1; }
+  local m h x='' who=GitHub
+  if _push_use_forge; then
+    who="the forge"
+    m=$(jq -cn --argjson n "$1" '{number: $n}' | TRACKER_TIMEOUT=20 tracker_call forge.pr_view - 2>/dev/null \
+      | jq -er '.mergeCommit.oid | strings' 2>/dev/null)
+  else
+    m=$(timeout 20 gh pr view "$1" --json mergeCommit < /dev/null 2>/dev/null | jq -er '.mergeCommit.oid | strings' 2>/dev/null)
+  fi \
+    || { echo "pull request #$1 is merged, but $who did not give its merge commit, so it is not known that $BRANCH here is at it"; return 1; }
   ! git merge-base --is-ancestor "$m" HEAD 2>/dev/null || { echo "$m"; return 0; }
   x=$(prmain) || :
   ! git merge-base --is-ancestor "$m" HEAD 2>/dev/null || { echo "$m"; return 0; }

@@ -72,7 +72,7 @@ _DEFAULT_CAPABILITIES: dict[str, dict[str, bool]] = {
         "labels": True,
         "create_label": True,
         "label_events": True,
-        "edit_history": True,
+        "edit_history": False,
         "subissues": True,
         "rate_limit": True,
         "close_on_push": False,

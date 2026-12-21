@@ -94,9 +94,11 @@ class Preview(unittest.TestCase):
             ]
             out.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
             got = planreads.activity(str(out), str(wt))
+            # Check existing assertions with unwrapped Codex bash -lc command.
             self.assertEqual(got["phase"], "reading")
             self.assertEqual(got["reads"], 3)
             self.assertEqual(len(got["recent"]), 5)
+            self.assertEqual(got["recent"][1], "Running cd /tmp && cat a.txt")
             self.assertTrue(all(len(s) <= 80 for s in got["recent"]))
             # Symlink, directory and missing paths safely return default activity.
             link = Path(d, "link.out")
@@ -105,3 +107,115 @@ class Preview(unittest.TestCase):
             self.assertEqual(planreads.activity(str(link), str(wt)), empty)
             self.assertEqual(planreads.activity(str(wt), str(wt)), empty)
             self.assertEqual(planreads.activity(str(Path(d, "missing.out")), str(wt)), empty)
+
+    def test_activity_antigravity_tool_info_thinking_and_streamed_response(self):
+        # Bug it catches: Antigravity tool_info.parameters, SearchDirectory, thinking, and streamed ACTIVE->DONE
+        # agent_response deltas were dropped or kept generic fallback labels when RUNNING omitted parameters.
+        with tempfile.TemporaryDirectory() as d:
+            wt = Path(d, "wt")
+            wt.mkdir()
+            (wt / "a.txt").write_text("one\n", encoding="utf-8")
+            (wt / "sub").mkdir()
+            out = Path(d, "agy.out")
+            lines = [
+                # RUNNING without params -> DONE with tool_info.parameters must upgrade in place and count as 1 read.
+                {"event": "step_update", "step_update": {"step_index": 1, "state": "RUNNING", "step_type": "tool", "tool_name": "read_file"}},
+                {"event": "step_update", "step_update": {"step_index": 2, "state": "RUNNING", "step_type": "tool", "tool_name": "find_by_name", "tool_info": {"parameters": {"SearchDirectory": str(wt / "sub")}}}},
+                {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "tool", "tool_name": "read_file", "tool_info": {"parameters": {"Path": str(wt / "a.txt")}}}},
+                # DONE without params must not regress a label already populated on RUNNING.
+                {"event": "step_update", "step_update": {"step_index": 2, "state": "DONE", "step_type": "tool", "tool_name": "find_by_name"}},
+                # Legacy args fallback still works when tool_info.parameters is absent.
+                {"event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "tool", "tool_name": "read_file", "args": {"Path": "a.txt"}}},
+                # Thinking step sets phase to thinking.
+                {"event": "step_update", "step_update": {"step_index": 4, "state": "ACTIVE", "step_type": "thinking"}},
+            ]
+            out.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+            got = planreads.activity(str(out), str(wt))
+            self.assertEqual(got["phase"], "thinking")
+            self.assertEqual(got["reads"], 3)
+            self.assertEqual(got["recent"], ["Reading a.txt", "Searching sub", "Reading a.txt"])
+
+            # Streamed agent_response across ACTIVE -> RUNNING -> DONE (empty DONE delta) surfaces the full line once.
+            stream_lines = lines + [
+                {"event": "step_update", "step_update": {"step_index": 5, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "Drafting "}},
+                {"event": "step_update", "step_update": {"step_index": 5, "state": "RUNNING", "step_type": "agent_response", "text_delta": "API_KEY=top"}},
+                {"event": "step_update", "step_update": {"step_index": 5, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "secret plan.\nMore text"}},
+                {"event": "step_update", "step_update": {"step_index": 5, "state": "DONE", "step_type": "agent_response", "text_delta": ""}},
+                # Code-fence-only response does not leak code body.
+                {"event": "step_update", "step_update": {"step_index": 6, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "```json\n{\"secret\":1}\n"}},
+                {"event": "step_update", "step_update": {"step_index": 6, "state": "DONE", "step_type": "agent_response", "text_delta": "```"}},
+            ]
+            out.write_text("\n".join(json.dumps(x) for x in stream_lines) + "\n", encoding="utf-8")
+            got = planreads.activity(str(out), str(wt))
+            self.assertEqual(got["phase"], "writing")
+            self.assertEqual(got["recent"][-1], "Drafting [redacted] plan.")
+            self.assertEqual(got["recent"].count("Drafting [redacted] plan."), 1)
+            self.assertNotIn("topsecret", json.dumps(got))
+            self.assertNotIn("secret\":1", json.dumps(got))
+
+    def test_activity_codex_opencode_claude_stream_and_15_cap(self):
+        # Bug it catches: Codex bash -lc wrappers consumed 80-char budget and reasoning/non-command items were dropped;
+        # OpenCode list/reasoning/repeat part.id failed to label or update; Claude stream_event crashed or lost blocks;
+        # and recent was capped at 5 instead of 15 entries.
+        with tempfile.TemporaryDirectory() as d:
+            wt = Path(d, "wt")
+            wt.mkdir()
+            (wt / "a.txt").write_text("one\n", encoding="utf-8")
+            out = Path(d, "mixed.out")
+            lines = [
+                {"type": "item.completed", "item": {"id": "cx1", "type": "command_execution", "command": f"/bin/zsh -lc 'cat {wt}/a.txt'", "exit_code": 0}},
+                {"type": "item.completed", "item": {"id": "cx_bad", "type": "command_execution", "command": "bash -lc 'echo \"unterminated", "exit_code": 1}},
+                {"type": "item.completed", "item": {"id": "cx_mcp", "type": "mcp_tool_call", "server": "docs", "tool": "search", "arguments": {"query": "routing"}}},
+                {"type": "item.started", "item": {"id": "cx_web", "type": "web_search"}},
+                {"type": "item.completed", "item": {"id": "cx_web", "type": "web_search", "query": "python shlex"}},
+                {"type": "item.completed", "item": {"id": "cx_fc", "type": "file_change", "changes": [{"path": str(wt / "a.txt"), "kind": "update"}]}},
+                {"type": "item.completed", "item": {"id": "cx_r", "type": "reasoning", "text": "**Check routing**\nDetails"}},
+                {"type": "tool_use", "part": {"id": "oc1", "tool": "list", "state": {"status": "pending", "input": {}}}},
+                {"type": "tool_use", "part": {"id": "oc1", "tool": "list", "state": {"status": "completed", "input": {"path": str(wt)}}}},
+                {"type": "reasoning", "part": {"text": "Comparing options"}},
+                # Claude stream_event: malformed payloads ignored, tool_use upgraded on assistant, multi-turn index 0 reused.
+                {"type": "stream_event", "event": "bad"},
+                {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "cl1", "name": "Read", "input": {}}}},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "cl1", "name": "Read", "input": {"file_path": str(wt / "a.txt")}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "cl1", "content": "ok"}]}},
+                {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}},
+                {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Part one "}}},
+                {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "part two"}}},
+                {"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}},
+                {"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}},
+                {"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Second turn"}}},
+                {"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}},
+            ]
+            out.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+            got = planreads.activity(str(out), str(wt))
+            self.assertEqual(got["phase"], "writing")
+            self.assertEqual(got["reads"], 2)
+            self.assertEqual(got["recent"], [
+                "Running cat a.txt",
+                "Running bash -lc 'echo \"unterminated",
+                "docs.search: routing",
+                "Searching python shlex",
+                "Editing a.txt",
+                "Thinking: Check routing",
+                "Listing .",
+                "Thinking: Comparing options",
+                "Reading a.txt",
+                "Part one part two",
+                "Second turn",
+            ])
+
+            # 18 distinct items retain the latest 15, all <= 80 chars, worktree-stripped, and redacted.
+            cap_lines = []
+            for i in range(18):
+                fname = f"f{i:02d}.txt"
+                (wt / fname).write_text("x\n", encoding="utf-8")
+                cap_lines.append({"type": "item.completed", "item": {"id": f"r{i}", "type": "command_execution", "command": f"/bin/bash -lc 'cat {wt}/{fname} # token=sec{i}'", "exit_code": 0}})
+            out.write_text("\n".join(json.dumps(x) for x in cap_lines) + "\n", encoding="utf-8")
+            got = planreads.activity(str(out), str(wt))
+            self.assertEqual(got["reads"], 18)
+            self.assertEqual(len(got["recent"]), 15)
+            self.assertEqual(got["recent"][0], "Running cat f03.txt # [redacted]")
+            self.assertEqual(got["recent"][-1], "Running cat f17.txt # [redacted]")
+            self.assertTrue(all(len(s) <= 80 for s in got["recent"]))
+            self.assertNotIn(str(wt), json.dumps(got))
+            self.assertNotIn("sec17", json.dumps(got))

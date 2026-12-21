@@ -559,3 +559,131 @@ test('Plan view keeps index.html CSP without wasm-unsafe-eval and places Termina
   const navIds = Array.from(w.document.querySelectorAll('#top-nav > .nav-btn'), (b) => b.id);
   assert.deepEqual(navIds.slice(0, 2), ['nav-terminal', 'nav-live']);
 });
+
+// Bug it catches (#3900): Full size button missing on visualHtml previews or leaking onto .mini fallbacks;
+// clicking Full size firing a card pick; missing sandbox/CSP/theme/full CSS in modal srcdoc; Decision shortcuts
+// firing while the modal is open; Close/Esc/backdrop failing to close or return focus to #plan-opt-zoom-A;
+// or in-place patching dropping the updated button handler or disconnecting the iframe.
+test('Full size preview button opens a sandboxed modal without picking, blocks shortcuts, returns focus, and survives polls', async () => {
+  const htmlA = '<style>.box{color:red}</style><svg viewBox="0 0 20 20"><circle r="5"/></svg><button type="button">Fake</button>';
+  const make = (overrides = {}, nameA = 'Files `v1`') => ({
+    ...PLAN,
+    decisions: [
+      { id: 'D-01', title: 'Store', options: [{ id: 'A', name: nameA, visualHtml: htmlA }, { id: 'B', name: 'SQLite', visual: 'split' }] },
+      DECISIONS[1],
+    ],
+    decisionNames: ['d1', 'd2'],
+    ...overrides,
+  });
+  const w = await page([make()]);
+  w.document.documentElement.dataset.theme = 'dark';
+  $(w, '#plan-stage-2').click();
+
+  const preA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview');
+  const preB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview');
+  const frameA = preA.querySelector('iframe');
+  const zoomA = $(w, '#plan-opt-zoom-A');
+  assert.ok(zoomA && !zoomA.disabled, 'visualHtml option renders enabled #plan-opt-zoom-A');
+  assert.equal(zoomA.textContent, 'Full size');
+  assert.equal(zoomA.getAttribute('aria-label'), 'View Option A preview full size');
+  assert.equal(zoomA.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(preA.getAttribute('aria-hidden'), null, 'wrapper with interactive button is not aria-hidden');
+  assert.equal(frameA.getAttribute('aria-hidden'), 'true', 'card iframe itself is aria-hidden');
+  assert.equal(preB.getAttribute('aria-hidden'), 'true', '.mini fallback wrapper stays aria-hidden');
+  assert.equal($(w, '#plan-opt-zoom-B'), null, '.mini fallback option has no Full size button');
+
+  // Clicking Full size opens the modal without firing a pick POST.
+  zoomA.click();
+  const modal = $(w, '#plan-opt-preview-modal');
+  assert.ok(modal, 'modal opens in overlay slot');
+  assert.equal(modal.closest('#overlay-bg')?.hidden, false, 'modal lives in visible #overlay-bg');
+  assert.equal(modal.getAttribute('role'), 'dialog');
+  assert.equal(modal.getAttribute('aria-modal'), 'true');
+  const heading = $(w, '#' + modal.getAttribute('aria-labelledby'));
+  assert.equal(heading?.textContent, 'Option A: Files v1');
+  assert.equal(heading?.querySelector('code')?.textContent, 'v1', 'modal heading renders backticks via text.fill');
+  const mFrame = modal.querySelector('.sheet-body iframe');
+  assert.equal(mFrame.getAttribute('sandbox'), '');
+  assert.equal(mFrame.getAttribute('inert'), null, 'modal iframe allows scrolling');
+  assert.ok(mFrame.srcdoc.endsWith(htmlA), 'modal preserves visualHtml verbatim');
+  assert.ok(mFrame.srcdoc.startsWith(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">`));
+  const parsed = new w.DOMParser().parseFromString(mFrame.srcdoc.slice(0, -htmlA.length), 'text/html');
+  assert.equal(parsed.querySelector('meta[name="color-scheme"]')?.content, 'dark');
+  assert.match(mFrame.srcdoc, /padding:16px/);
+  assert.match(mFrame.srcdoc, /overflow:auto/);
+  assert.match(mFrame.srcdoc, /body > svg \{ width:100%; height:auto \}/);
+  assert.match(mFrame.srcdoc, /pointer-events:none/);
+  assert.deepEqual([picks(w), pressed(w)], [[], []], 'opening modal does not pick Option A');
+
+  // Decision shortcuts stay blocked while the modal is open.
+  alt(w, 2);
+  key(w, 'ArrowRight', w.document.body);
+  await settle();
+  assert.deepEqual(picks(w), [], 'Alt+2 blocked while preview modal is open');
+  assert.equal($(w, '#plan-question').textContent, 'Store', 'ArrowRight blocked while preview modal is open');
+
+  // Idle poll switches the plan into a running state, then a 2 s live poll updates option A's name while keeping
+  // the card iframe and open modal mounted.
+  const livePlan = make({ planRev: 2, state: 'running', run: 2, live: { kind: 'plan', run: 2, startedAt: '2026-12-08T05:01:00Z' } }, 'Files `v2`');
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([livePlan]) });
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.equal($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe'), frameA, 'card iframe survives patch');
+  assert.equal($(w, '#plan-opt-preview-modal'), modal, 'open modal survives poll');
+  assert.equal($(w, '#plan-opt-zoom-A').disabled, false, 'Full size stays enabled while a run is in flight');
+
+  const livePlan2 = make({ planRev: 3, state: 'running', run: 2, live: { kind: 'plan', run: 2, startedAt: '2026-12-08T05:01:00Z', usd: 0.2 } }, 'Files `v3`');
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([livePlan2]) });
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe'), frameA, 'card iframe survives 2 s live poll');
+  assert.equal($(w, '#plan-opt-preview-modal'), modal, 'open modal survives 2 s live poll');
+  assert.equal($(w, '#plan-opt-zoom-A').disabled, false, 'Full size stays enabled on 2 s live poll');
+
+  // Close button closes modal and returns focus to live #plan-opt-zoom-A.
+  modal.querySelector('.sheet-head button').click();
+  await settle();
+  assert.equal($(w, '#plan-opt-preview-modal'), null, 'Close removes modal');
+  assert.equal(w.document.activeElement, $(w, '#plan-opt-zoom-A'), 'Close restores focus to Full size button');
+
+  // Reopening uses the patched button handler with the updated option name; Esc closes and restores focus.
+  $(w, '#plan-opt-zoom-A').click();
+  assert.equal($(w, '#plan-opt-preview-heading').textContent, 'Option A: Files v3');
+  key(w, 'Escape', w.document.body);
+  await settle();
+  assert.equal($(w, '#plan-opt-preview-modal'), null, 'Esc removes modal');
+  assert.equal(w.document.activeElement, $(w, '#plan-opt-zoom-A'), 'Esc restores focus to Full size button');
+
+  // Backdrop click on #overlay-bg closes modal and restores focus.
+  $(w, '#plan-opt-zoom-A').click();
+  assert.ok($(w, '#plan-opt-preview-modal'));
+  $(w, '#overlay-bg').click();
+  await settle();
+  assert.equal($(w, '#plan-opt-preview-modal'), null, 'backdrop click removes modal');
+  assert.equal(w.document.activeElement, $(w, '#plan-opt-zoom-A'), 'backdrop click restores focus to Full size button');
+});
+
+// Bug it catches (#3900): read-only lock() disabling .opt-zoom, or leaving #plan-opt-preview-modal open after workspace disconnect.
+test('Full size preview works in read-only mode and closes when the workspace disconnects', async () => {
+  const htmlA = '<div>Read-only mockup</div>';
+  const plan = {
+    ...PLAN,
+    decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files', visualHtml: htmlA }, { id: 'B', name: 'SQLite' }] }],
+    decisionNames: ['d1'],
+  };
+  const w = await page([plan]);
+  w.plansReply = () => ({ ok: true, status: 200, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: () => Promise.resolve([plan]) });
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.equal($(w, '#plan-opt-A').disabled, true, 'read-only lock disables pick button');
+  const zoomA = $(w, '#plan-opt-zoom-A');
+  assert.equal(zoomA.disabled, false, 'read-only lock leaves Full size enabled');
+  zoomA.click();
+  assert.ok($(w, '#plan-opt-preview-modal'), 'Full size opens modal in read-only mode');
+
+  // Navigating away disconnects the Plan workspace, closing and removing the modal.
+  $(w, '#nav-live').click();
+  await settle();
+  assert.equal($(w, '#plan-opt-preview-modal'), null, 'modal closes and clears when workspace disconnects');
+  assert.equal($(w, '#overlay-bg').hidden, true, 'overlay backdrop hides after disconnect');
+});

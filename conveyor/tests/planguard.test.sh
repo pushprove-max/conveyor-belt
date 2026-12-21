@@ -327,28 +327,34 @@ t_plandraftwhy() {
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
     planrun() { :; }; planseat() { :; }
-    p1=0000000000a1 p2=0000000000a2 p3=0000000000a3 w="the draft fails a check of its filing: $(printf "y%.0s" {1..700})"
-    for p in "$p1" "$p2" "$p3"; do
+    p1=0000000000a1 p2=0000000000a2 p3=0000000000a3 p4=0000000000a4 w="the draft fails a check of its filing: $(printf "y%.0s" {1..700})"
+    for p in "$p1" "$p2" "$p3" "$p4"; do
       mkdir -p "$PLANS/$p/artifacts/decision" "$PLANS/$p/artifacts/mockup" || exit 1
       jq -cn "{id: \"D-01\", title: \"Store\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"A\"}" > "$PLANS/$p/artifacts/decision/d1" \
         && echo "<p>page</p>" > "$PLANS/$p/artifacts/mockup/v1" || exit 1
     done
     jq -cn --arg w "$w" --arg p "$p1" "{id: \$p, planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"failed\", run: 1, draftRun: 1, pid: null, pstart: null, reason: \$w, created: \"2026-01-01T00:00:00Z\"}" > "$PLANS/$p1/plan.json" \
       && jq -c --arg p "$p2" ". + {id: \$p, reason: \"its runner ended before the run did\"}" "$PLANS/$p1/plan.json" > "$PLANS/$p2/plan.json" \
-      && jq -c --arg p "$p3" ". + {id: \$p}" "$PLANS/$p2/plan.json" > "$PLANS/$p3/plan.json" || exit 1
+      && jq -c --arg p "$p3" ". + {id: \$p}" "$PLANS/$p2/plan.json" > "$PLANS/$p3/plan.json" \
+      && jq -c --arg p "$p4" ". + {id: \$p, reason: \"the answer has no plan block\"}" "$PLANS/$p1/plan.json" > "$PLANS/$p4/plan.json" || exit 1
     { planline 1 user "Start."; planline 1 assistant "Noted."; } > "$PLANS/$p1/messages.jsonl" && planline 1 user "$(plandraftmsg)" > "$PLANS/$p2/messages.jsonl" \
-      && planline 1 user "$PLANDRAFT" > "$PLANS/$p3/messages.jsonl" || exit 1
+      && planline 1 user "$PLANDRAFT" > "$PLANS/$p3/messages.jsonl" && planline 1 user "$(plandraftmsg)" > "$PLANS/$p4/messages.jsonl" || exit 1
     plancmd draft "$p1" || exit 7
     plancmd resume "$p2" || exit 8
     plancmd resume "$p3" || exit 9
+    plancmd resume "$p4" || exit 10
     x="Your last draft failed this check: ${w:0:600}. Write the plan and its issues again so that this check passes."
     jq -e --arg x "$x"$'\''\n\n'\''"$(plandraftmsg)" "select(.run == 2) | .role == \"user\" and .text == \$x" "$PLANS/$p1/messages.jsonl" > /dev/null && echo p1line
     a=$(grep -nF -m 1 "$x" "$PLANS/$p1/runs/2.prompt" | cut -d : -f 1) b=$(grep -nF -m 1 "Write the plan and its issues from" "$PLANS/$p1/runs/2.prompt" | cut -d : -f 1)
     [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && echo p1prompt
     [ "$(wc -l < "$PLANS/$p2/messages.jsonl")" = 1 ] && [ -f "$PLANS/$p2/runs/2.prompt" ] && ! grep -q "Your last draft failed" "$PLANS/$p2/runs/2.prompt" && echo p2none
     [ "$(wc -l < "$PLANS/$p3/messages.jsonl")" = 2 ] && jq -e --arg x "$(plandraftmsg)" "select(.run == 2) | .role == \"user\" and .text == \$x" "$PLANS/$p3/messages.jsonl" > /dev/null \
-      && grep -qF "$(head -n 1 "$PLANFORM")" "$PLANS/$p3/runs/2.prompt" && echo p3form'
-  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'p1line p1prompt p2none p3form' ] \
+      && grep -qF "$(head -n 1 "$PLANFORM")" "$PLANS/$p3/runs/2.prompt" && echo p3form
+    # Bug it catches (#3901): structural plandraftsave() reasons like "the answer has no plan block" were dropped on retry.
+    x4="Your last draft failed this check: the answer has no plan block. Write the plan and its issues again so that this check passes."
+    jq -e --arg x "$x4"$'\''\n\n'\''"$(plandraftmsg)" "select(.run == 2) | .role == \"user\" and .text == \$x" "$PLANS/$p4/messages.jsonl" > /dev/null \
+      && grep -qF "$x4" "$PLANS/$p4/runs/2.prompt" && echo p4fmt'
+  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'p1line p1prompt p2none p3form p4fmt' ] \
     || fail "plan draft after a failed filing check did not put its reason, cut at 600, before the draft's message in the turn's line and prompt, a resume after another failure got such text or a new line, or a resume of a draft stored without the rules of form was not sent them (exit $RC): $(cut -c 1-300 "$T/$CASE/run.out")"
 }
 # Issue 3265. Bug it catches: a draft turn started with no rules of form when their file (PLANFORM,

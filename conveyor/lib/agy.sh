@@ -40,6 +40,27 @@ AGYRESP='reduce (inputs | fromjson? | objects) as $e ({text: ""};
     | if .answer.result == "" then .answer.result = (.text | sub("\\s+$"; "")) else . end | .text = ""
   else . end) | .answer | objects'
 AGYANSWER=$AGYRESP' | .result | select(. != "")'
+# A planner turn's answer on agy (planfinish(), lib/planrun.sh): unlike AGYRESP (which clears earlier text on each
+# result and falls back only when result.response is empty), accumulate agent_response text_delta chunks across the
+# turn (separating distinct step_index values with a newline when needed) so plan/issues blocks emitted in an earlier
+# step survive a short wrap-up in result.response, without duplicating text when both match.
+# shellcheck disable=SC2034 # read by planfinish() in lib/planrun.sh
+AGYPLAN='reduce (inputs | fromjson? | objects) as $e ({text: "", step: null, res: ""};
+  if $e.event == "step_update" and $e.step_update?.step_type? == "agent_response" then
+    ($e.step_update.text_delta | strings // "") as $d
+    | ($e.step_update.step_index) as $i
+    | if $d == "" then .
+      else .text += (if .text != "" and $i != null and .step != null and $i != .step
+        and (.text | endswith("\n") | not) and ($d | startswith("\n") | not) then "\n" else "" end) + $d
+        | .step = (if $i != null then $i else .step end)
+      end
+  elif $e.event == "result" then
+    .res = ($e.result.response? | strings // "" | sub("\\s+$"; ""))
+  else . end)
+| (.text | sub("\\s+$"; "")) as $stream
+| .res as $res
+| if $stream != "" and ($res == "" or ($stream | contains($res)) or ($stream | length) > ($res | length))
+  then $stream else $res end'
 # The effort suffix of an Antigravity model name (minimal, low, medium, high, xhigh or max), or fails when it has none.
 # Single source of the effort-suffix rule for agyexec() and lanes/research.sh.
 agyeffortsuffix() { # <model>

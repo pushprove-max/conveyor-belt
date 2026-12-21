@@ -1113,7 +1113,8 @@ test('PLAN_STATE.isSubmitKey and PLAN_DEC decisionKeyAction / activeOf / prevOf 
   assert.equal(step([], 'D-01', 1), undefined);
 });
 
-// Bug it catches (#3610): start/chat/draft runs lacked a pure activity formatter and event-list builder, and
+// Bug it catches (#3610, #3899): start/chat/draft runs lacked a pure activity formatter and event-list builder,
+// earlier tool rows shadowed thinking/writing phases and live recent rows were capped at 5 instead of 15, and
 // live->idle completion transitions (including draftRun on chat kind, review rounds, and excluding stops/trash) were undetected.
 test('planActivitySummary, planActivityItems and planCompletedRuns format live activity and detect completion transitions', () => {
   // planActivitySummary: start/chat/draft shape and mockup shape, plus empty/malformed inputs.
@@ -1123,7 +1124,18 @@ test('planActivitySummary, planActivityItems and planCompletedRuns format live a
   assert.equal(CT.planActivitySummary({ activity: { phase: 'reading', reads: 12, recent: ['Searching foo', 'Reading plan-file.js'] } }),
     'Reading plan-file.js · 12 reads');
   assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 3, recent: [] } }), 'Thinking · 3 reads');
+  // Thinking and writing phases must not be shadowed by earlier tool or thinking entries in recent.
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 3, recent: ['Reading a.js'] } }), 'Thinking · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 3, recent: ['Reading a.js', 'Thinking: Checking plan state'] } }),
+    'Thinking: Checking plan state · 3 reads');
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'thinking', reads: 2, recent: ['Drafting options'] } }), 'Thinking · 2 reads');
   assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 0, recent: [] } }), 'Writing answer');
+  for (const stale of ['Reading a.js', 'Searching foo', 'Running rg foo', 'Listing src', 'Editing a.js', 'Thinking: Checking plan state']) {
+    assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 4, recent: [stale] } }),
+      'Writing answer · 4 reads', `phase=writing should replace stale entry: ${stale}`);
+  }
+  assert.equal(CT.planActivitySummary({ activity: { phase: 'writing', reads: 4, recent: ['Reading a.js', 'Drafting decisions'] } }),
+    'Drafting decisions · 4 reads');
   assert.equal(CT.planActivitySummary({ activity: { reads: 2, files: ['a.txt', 'b.txt'] } }), 'Reading b.txt · 2 reads');
   assert.equal(CT.planActivitySummary({ activity: { reads: 0, files: [] } }), '');
 
@@ -1144,6 +1156,15 @@ test('planActivitySummary, planActivityItems and planCompletedRuns format live a
   ]);
   const many = Array.from({ length: 30 }, (_, i) => ({ kind: 'saved', artifact: `decision/D-${i}` }));
   assert.equal(CT.planActivityItems({ activity: { recent: ['Step A'] } }, many).length, 20, 'capped to 20 entries');
+  // Bug it catches (#3899): drawer sliced live recent rows to 5 even though planActivityItems allows 20 total.
+  const recent18 = Array.from({ length: 18 }, (_, i) => `Step ${i + 1}`);
+  const live15 = plain(CT.planActivityItems({ activity: { recent: recent18 } }, []));
+  assert.deepEqual(live15.map((x) => x.detail), recent18.slice(-15), 'retains last 15 live recent rows');
+  const events10 = Array.from({ length: 10 }, (_, i) => ({ kind: 'saved', artifact: `decision/D-${i + 1}` }));
+  const mixed = plain(CT.planActivityItems({ activity: { recent: recent18 } }, events10));
+  assert.equal(mixed.length, 20, 'combined events + 15 live rows capped to 20');
+  assert.deepEqual(mixed.slice(0, 5).map((x) => x.detail), ['decision/D-6', 'decision/D-7', 'decision/D-8', 'decision/D-9', 'decision/D-10']);
+  assert.deepEqual(mixed.slice(5).map((x) => x.detail), recent18.slice(-15));
 
   // planCompletedRuns: detects start/chat/draft/mockup/review completions, ignores manual stops, trash, and unchanged plans.
   const base = { id: '0123456789ab', name: 'Live feed', run: 2, state: 'running', live: { kind: 'start', run: 2 } };

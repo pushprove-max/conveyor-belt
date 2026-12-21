@@ -52,7 +52,7 @@ planidle() {
 plantrash() {
   planidle "$1" && plansave "$1" ".deletedAt = $2"
 }
-# <out file> <worktree prefix>: bounded live activity {phase, reads, recent} (at most 5 short strings, <=80 chars each)
+# <out file> <worktree prefix>: bounded live activity {phase, reads, recent} (at most 15 short strings, <=80 chars each)
 # read strictly read-only from runs/<n>.out for start, chat and draft runs through pylib.planreads (the same project
 # read counter mockup runs use). Ignores symlinks and tool outputs, strips the worktree prefix, and redacts secrets.
 planactivity() {

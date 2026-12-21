@@ -27,7 +27,11 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   installs the Board's Python packages there (`pyotp`, `segno`, `cryptography`, `wsproto` and `h11`) and checks that
   each imports. When terminal mode is `off`, setup, Board installs and `conveyor.sh doctor` do not require `wsproto` or
   `h11`, and `conveyor.sh doctor` reports them as `not checked:` instead of `missing:`.
-- The GitHub CLI, `gh`, signed in. When it is not signed in, setup starts `gh auth login`.
+- The GitHub CLI, `gh`, signed in. Setup still installs and checks `gh` for every project today, and `conveyor.sh
+  doctor` checks `gh` and its sign-in even for non-GitHub trackers. When `gh` is not signed in, setup starts `gh auth
+  login`. For tracker calls, other providers use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps),
+  `LINEAR_API_KEY` (Linear), or no tracker credentials (Local Markdown). See
+  [Choosing an issue tracker](#choosing-an-issue-tracker).
 - The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded
   Claude sessions need Claude Code 2.1.329 or newer: on those versions, a guard that fails to run (it crashes, times
   out or is missing) blocks the call. Launching a guarded Claude session refuses a missing, unreadable or older
@@ -668,6 +672,60 @@ For one project, replace `sample` in `/pulse?project=sample` with the project na
 
 To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup desktop` in your project's checkout
 ([In Claude Desktop](units.md#in-claude-desktop)).
+
+### Choosing an issue tracker
+
+Conveyor supports five issue trackers per project: GitHub (including GitHub Enterprise Server), GitLab, Azure DevOps,
+Linear, and Local Markdown. Legacy projects that omit `tracker` in `.conveyor/project.json` keep defaulting to `github`
+with no migration step.
+
+During or after setup, choose a tracker in one of two ways:
+
+1. Open the Board and go to **Rules → Issue tracker**. Pick a provider or click **Auto-detect from git remote**, enter
+   the connection fields, run **Test connection**, and save.
+2. Run `conveyor.sh tracker detect` in your checkout, add the `tracker` block to `.conveyor/project.json`
+   ([The pack](configuration.md#the-pack)), save any credentials with `conveyor.sh tracker auth set`, and verify with
+   `conveyor.sh tracker test` ([Commands](commands.md)).
+
+> Never put tokens, API keys, PATs, or passwords in `.conveyor/project.json`. Store credentials outside the repository
+> in `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`, mode `0600`),
+> or use a CLI login or environment variable.
+
+Switching `tracker.type` on an existing project refuses while cards are running on that project. After you confirm the
+switch, Conveyor holds open issues on the new tracker so nothing starts until you release them.
+
+#### Tracker capability comparison
+
+Default capability flags reported by `conveyor.sh tracker capabilities` for each tracker today (text output prints
+`yes` or `no`; `--json` prints `true` or `false` nested under `capabilities`):
+
+| Tracker | Close on push | Approval verification | Sub-issues | PR / MR support (`forge`) | Authentication |
+| --- | --- | --- | --- | --- | --- |
+| GitHub / GHES (`github`) | Yes (`close_on_push: yes`) | Body, comment, and label with edit history (`edit_history: yes`) | Native sub-issues (`subissues: yes`) | Integrated PRs (`forge: yes`) | `gh` CLI login or `authRef` |
+| GitLab (`gitlab`) | Yes (`close_on_push: yes`) | Comment and label. Body edit history is unavailable on Free/CE (`edit_history: no`) | Work Item Tasks (`useWorkItems: true`) with `Follow-up of #N` fallback (`subissues: yes`) | Integrated MRs (`forge: yes`) | `GITLAB_TOKEN`, `glab` CLI, or `authRef` |
+| Azure DevOps (`azure-devops`) | No today (`close_on_push: no`) | Comment and tags (`edit_history: no`) | Parent/child hierarchy links (`subissues: yes`) | Integrated Azure Repos PRs (`forge: yes`) | `AZDO_PAT` or `az` CLI on `dev.azure.com`, or host-scoped `authRef` |
+| Linear (`linear`) | No. Moves issue to `done` and comments after push or merge (`close_on_push: no`) | Comment and label (`edit_history: no`) | Native GraphQL parent/child and `blocks` links (`subissues: yes`) | Pair `forge: "auto"` or `"same"` with GitHub, GitLab, or Azure Repos, or `"none"` for plain git push | `LINEAR_API_KEY` on `api.linear.app`, or host-scoped `authRef` |
+| Local Markdown (`local`) | No remote push close. Updates local frontmatter state (`close_on_push: no`) | Owner local trust (`edit_history: no`) | No (`subissues: no`) | `forge: "none"` (plain git push only) | None (`auth_required: no`) |
+
+Azure DevOps also reports `create_label: no`. Local Markdown reports `rate_limit: no` and `issue_url: no`.
+
+#### Provider setup notes
+
+- **GitHub / GHES**: sign in with `conveyor login gh` (or `gh auth login`). For GitHub Enterprise Server, set
+  `tracker.host` and `tracker.repo`, or detect them from `origin`.
+- **GitLab**: supports `gitlab.com`, self-hosted hosts, and nested subgroups (such as `group/sub/repo`). Set
+  `GITLAB_TOKEN`, sign in with `glab`, or store an `authRef`. Leave `useWorkItems` on `true` to try GraphQL Work Item
+  hierarchy links before falling back to `Follow-up of #N` notes.
+- **Azure DevOps**: supports `https://dev.azure.com/<org>/<project>` and on-prem Azure DevOps Server base URLs. On
+  `dev.azure.com`, set `AZDO_PAT` or sign in with `az`. For any other host, save an `authRef` with `--host <base_url>`.
+  Use `stateMap` for `Agile` (default), `Basic`, `Scrum`, or custom states.
+- **Linear**: set `tracker.team` (and optional `tracker.project`). Conveyor uses `ENG-N` display keys and syncs
+  `P0` to `P3` labels with Linear priorities by default (`syncPriority: true`). On `https://api.linear.app`, set
+  `LINEAR_API_KEY`. For another host, save an `authRef` with `--host <base_url>`. Conveyor never forwards Linear's
+  `tracker.authRef` to a paired Git forge.
+- **Local Markdown**: works offline with zero credentials and zero API rate limits. Default `storage` is `"state"`
+  (under Conveyor's state folder as `local-issues`). Set `storage: "repo"` to store files inside the checkout
+  (`.conveyor/issues` by default). Create and edit issues from the Board's **+ New issue** composer and issue drawer.
 
 ## Following releases or main, or pinning a commit
 

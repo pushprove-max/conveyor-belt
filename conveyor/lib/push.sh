@@ -449,7 +449,12 @@ pushfill() { # <Land as>
   mapfile -t got < <(pushcards "$r" ${p:+"$p"})
   [ ${#got[@]} != 0 ] || { echo 0; return 0; }
   if [ "$1" = pr ]; then
-    m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,mergeCommit,isCrossRepository 2>/dev/null) \
+    if _push_use_forge; then
+      m=$(jq -cn --arg h "$LANDING" --arg b "$BRANCH" --argjson l "$PRLIST" '{state: "merged", head: $h, base: $b, limit: $l}' \
+        | TRACKER_TIMEOUT=20 tracker_call forge.pr_list - 2>/dev/null)
+    else
+      m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,mergeCommit,isCrossRepository 2>/dev/null)
+    fi \
       && m=$(jq -r 'map(select(.isCrossRepository == false and (.mergeCommit.oid | strings))) | sort_by(.mergedAt)[] | "\(.number) \(.mergeCommit.oid)"' <<<"$m" 2>/dev/null) \
       || { echo "the merged pull requests from $LANDING could not be read" >&2; echo 0; return 1; }
   fi
@@ -460,6 +465,8 @@ pushfill() { # <Land as>
   done
   echo "$k"
 }
+# True when PR/MR, visibility, and post-merge close calls should route through the paired Forge/Tracker drivers.
+_push_use_forge() { declare -F _tracker_type >/dev/null 2>&1 && [ "$(_tracker_type)" = linear ]; }
 # Before a push (pushone()): the remote's default branch fetched (prfetch(): a pull request merged on GitHub puts
 # landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy set, when that branch holds the
 # commit to push (<commit>, else main's) already: nothing is left to push. Fails with 2, pwhy set and nothing pushed,
@@ -499,6 +506,13 @@ pushto() { local la; la=$(landas) || return 1; if [ "$la" = pr ]; then echo "$LA
 PRLIST=200
 landingprs() { # [seconds to wait for gh, default 60]
   local out b
+  if _push_use_forge; then
+    out=$(jq -cn --arg h "$LANDING" --arg b "$BRANCH" --argjson l "$PRLIST" '{state: "open", head: $h, base: $b, limit: $l}' \
+      | TRACKER_TIMEOUT="${1:-60}" tracker_call forge.pr_list - 2>&1) \
+      && jq -ce 'arrays | map(select(.isCrossRepository == false) | {number, url})' <<<"$out" 2>/dev/null \
+      || { echo "$out"; return 1; }
+    return
+  fi
   b=$(jq -rn --arg b "$BRANCH" '$b | @uri') || return 1
   out=$(timeout "${1:-60}" gh api "repos/{owner}/{repo}/pulls?head={owner}:$LANDING&base=$b&state=open&per_page=100" 2>&1) \
     && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url})' <<<"$out" 2>/dev/null \
@@ -514,7 +528,7 @@ landingprs() { # [seconds to wait for gh, default 60]
 # why, when the check could not be made.
 prtext() { # <text>
   local mode terms t a hits
-  mode=$(privmode)
+  if _push_use_forge; then mode=$(_forge_vis); else mode=$(privmode); fi
   [ "$mode" = public ] || { printf '%s\n' "$1"; return 0; }
   terms=$(termsfile)
   [ -n "$terms" ] || ! termsnamed || { echo "the host file's terms file cannot be read"; return 1; }
@@ -522,10 +536,10 @@ prtext() { # <text>
   t=$(mktemp) || { echo "no temporary file for the check"; return 1; }
   jq -Rr "$PRIVROW"' row' <<<"$a" > "$t" && hits=$(privhit "$t" "$terms") || { rm -f "$t"; echo "the privacy check failed"; return 1; }
   rm -f "$t"
-  jq -Rrs --arg h "$hits" '[$h | split("\n")[] | select(. != "") | split(" ")[0] | tonumber] as $x
+  jq -Rrs --arg h "$hits" --arg kre "$TRACKER_KEY_RE" '[$h | split("\n")[] | select(. != "") | split(" ")[0] | tonumber] as $x
     | split("\n") | to_entries
     | map(if .key < 2 or (.key + 1 | IN($x[]) | not) then .value
-          elif .value | startswith("## ") then (.value | capture("^(?<p>## (#[0-9]+ )?)").p) + "(no title)"
+          elif .value | startswith("## ") then (.value | capture("^(?<p>## ((#[0-9]+|" + $kre + ") )?)").p) + "(no title)"
           else "  - (left out: the privacy check flags this line)" end)
     | join("\n")' < <(printf '%s' "$1")
 }
@@ -533,21 +547,45 @@ prtext() { # <text>
 # (the first push, or the first after it was merged) one is opened. Its body is written whole at each push: every card
 # in it, in landing order (the cards whose pushed line names it, and those still on LANDING of another one closed
 # unmerged, then those this push carries), each with its
-# "Closes #N" (a card of no issue has none), title, card id, Done-when check with its D<n> lines (doneLines, each with
+# "Closes #N" (or "Closes ENG-N" on Linear; a card of no issue has none), title, card id, Done-when check with its D<n> lines (doneLines, each with
 # its state), fix rounds and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land); in its
 # title, D<n> lines and unmet items a closing word's issue is named without its # (DWNOCLOSE, lib/dwopen.sh), so the merge closes only the Closes lines' issues. Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
-  local n out text url car
+  local n out text url car all forge=0 team='' rows keymap='{}' cid cnum ckey ctr entries=()
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "the open pull request from $LANDING could not be read: ${out:0:600}"; return 1; }
   url=$(jq -r '.[0].url // "" | strings' <<<"$out" 2>/dev/null)
   car=$(prcarried "$n") || { echo "$car"; return 1; }
-  text=$(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --arg b "$BRANCH" --argjson car "$car" "$DWNOCLOSE"'. as $all | $ARGS.positional as $new
+  all=$(stdb ask lines cards 2>/dev/null) || all=''
+  if _push_use_forge; then
+    forge=1
+    packget tracker.team team 2>/dev/null || team=''
+  fi
+  rows=$(jq -rs --argjson n "$n" --argjson car "$car" '. as $all | $ARGS.positional as $new
+    | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
+    | reduce (.[] | select(.step == "landed" and (.card | IN($in[])))) as $l ([]; if any(.[]; .card == $l.card) then . else . + [$l] end)
+    | .[] | . as $l | ([$all[] | select(.card == $l.card) | .key // empty | strings | select(. != "")] | first // "") as $k
+    | "\($l.card)\t\($l.issue)\t\($k)"' --args "${@%% *}" <<<"$all" 2>/dev/null) \
+    || { echo "the pull request's body could not be made from the card records"; return 1; }
+  while IFS=$'\t' read -r cid cnum ckey; do
+    [ -n "$cid" ] && [ "$cnum" != 0 ] || continue
+    if [ "$forge" = 1 ] && [ -z "$ckey" ]; then
+      [ -n "$team" ] && ckey="${team}-${cnum}" \
+        || { echo "the pull request's body could not be made: no issue key for card $cid (issue $cnum) and tracker.team is not set"; return 1; }
+    fi
+    ctr=$(closetrailer "$cnum" "$ckey") || { echo "the pull request's body could not be made: invalid issue reference for card $cid"; return 1; }
+    entries+=("$cid"$'\t'"${ctr#* }"$'\t'"$ctr")
+  done <<<"$rows"
+  if [ ${#entries[@]} -gt 0 ]; then
+    keymap=$(printf '%s\n' "${entries[@]}" | jq -cRs 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: {ref: .[1], close: .[2]}}) | from_entries') \
+      || { echo "the pull request's body could not be made from the card records"; return 1; }
+  fi
+  text=$(jq -rs --argjson n "$n" --arg b "$BRANCH" --argjson car "$car" --argjson forge "$forge" --argjson km "$keymap" "$DWNOCLOSE"'. as $all | $ARGS.positional as $new
     | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
     | reduce (.[] | select(.step == "landed" and (.card | IN($in[])))) as $l ([]; if any(.[]; .card == $l.card) then . else . + [$l] end)
     | "Conveyor: \(length) card\(if length == 1 then "" else "s" end) landed on \($b)",
-      "Conveyor lands these cards on \($b) through this pull request, in the order they landed. Merging it closes their issues.", "",
+      (if $forge == 1 then "Conveyor lands these cards on \($b) through this pull request, in the order they landed. Conveyor closes their issues after it merges." else "Conveyor lands these cards on \($b) through this pull request, in the order they landed. Merging it closes their issues." end), "",
       (.[] | . as $l | [$all[] | select(.card == $l.card)] as $c
         | ([$c[] | .title // empty | strings | select(. != "")] | first // "(no title)" | .[0:200] | noclose) as $t
         | ([$c[] | select(.doneWhen)] | last // null) as $dl | ($dl.doneWhen // null) as $d
@@ -557,8 +595,8 @@ landpr() { # <"card issue sha" of each card this push carries>...
         # keeps the rest off it.
         | [$c[] | select(.step == "test" and (.reused | not))] as $r
         | (($r | map(select(.ended != "nothing selected" and .selected.files != 0 and .selected.cases != 0)) | last) // ($r | last)) as $x
-        | "## \(if $l.issue != 0 then "#\($l.issue) " else "" end)\($t)", "",
-          (if $l.issue != 0 then "Closes #\($l.issue)" else empty end),
+        | "## \(if $l.issue != 0 then "\($km[$l.card].ref) " else "" end)\($t)", "",
+          (if $l.issue != 0 then $km[$l.card].close else empty end),
           "- Card: `\($l.card)`",
           (if $d == null then "- Done when: not checked" else "- Done when: \($d.met) of \($d.items) met" end),
           ($dl.doneLines // [] | .[] | strings | "  - \(.[0:300] | noclose)"),
@@ -569,13 +607,26 @@ landpr() { # <"card issue sha" of each card this push carries>...
            else "- Tests: \($x.ended // $x.result)\($x.tests // {} | to_entries | map(select(.value != null) | ", \(.value) \(.key)") | join(""))",
              ([$r[] | (.ran // [] | arrays | .[] | strings), (.times, .clocks, .ranCases | objects | keys[])] | unique[]
                | . as $f | "  - `\($f)`\([$r[] | .ranCases | objects | .[$f] | arrays | .[] | strings] | unique
-                 | if . == [] then "" else ": " + join(", ") end)") end), "")' --args "${@%% *}") \
+                 | if . == [] then "" else ": " + join(", ") end)") end), "")' --args "${@%% *}" <<<"$all") \
     || { echo "the pull request's body could not be made from the card records"; return 1; }
   text=$(prtext "$text") || { echo "the pull request's text could not be checked for privacy: $text"; return 1; }
   # The body goes to gh by file (--body-file -: gh_write writes stdin to a file, checks it for privacy as it checks a
   # --body text, and removes it): as one argument, a body over 131,072 bytes stops the command before it starts
   # ("Argument list too long", #3151).
-  if [ "$n" = 0 ]; then
+  if _push_use_forge; then
+    local title=${text%%$'\n'*} body=${text#*$'\n'} payload
+    if [ "$n" = 0 ]; then
+      payload=$(jq -cn --arg t "$title" --arg b "$body" --arg h "$LANDING" --arg base "$BRANCH" '{title: $t, body: $b, head: $h, base: $base}') \
+        && out=$(printf '%s' "$payload" | tracker_write forge.pr_create - 2>&1) \
+        && n=$(jq -er '.number | numbers | select(. >= 1)' <<<"$out" 2>/dev/null) \
+        && url=$(jq -r '.url // "" | strings' <<<"$out" 2>/dev/null) \
+        || { echo "the pull request could not be opened: ${out:0:600}"; return 1; }
+    else
+      payload=$(jq -cn --argjson n "$n" --arg t "$title" --arg b "$body" '{number: $n, title: $t, body: $b}') \
+        && out=$(printf '%s' "$payload" | tracker_write forge.pr_edit - 2>&1) \
+        || { echo "pull request #$n could not be updated: ${out:0:600}"; return 1; }
+    fi
+  elif [ "$n" = 0 ]; then
     out=$(printf '%s' "${text#*$'\n'}" | gh_write pr create --base "$BRANCH" --head "$LANDING" --title "${text%%$'\n'*}" --body-file - 2>&1) && url=$(tail -n 1 <<<"$out") && n=${url##*/pull/} && [[ $n =~ ^[1-9][0-9]*$ ]] \
       || { echo "the pull request could not be opened: ${out:0:600}"; return 1; }
   else
@@ -646,12 +697,17 @@ prsync() {
 }
 # prsync() with none open from LANDING: pull request <n>, which $LANDPR names open or closed unmerged, brought to
 # GitHub's state, under prsync()'s push lock (fd $lk, closed for each gh call). One merged on GitHub is merged here too,
-# with GitHub's time, so health's landingMerged names it (lib/views.sh), and sets merged=1 for prsync() to call prmain(). A lookup that fails (GitHub does not answer, or
+# with GitHub's time, so health's landingMerged names it (lib/views.sh), and sets merged=1 for prsync() to call prmain().
+# Under Linear pairing (_push_use_forge), also closes the Linear issues of the merged pull request. A lookup that fails (GitHub does not answer, or
 # the card records cannot be read) leaves $LANDPR as it is, so the next sync asks again. One recorded closed is asked
 # of again at each sync until a merge is found, and keeps the time it was first recorded closed.
 prclosed() { # <n>
-  local n=$1 out u c m=null car
-  out=$(timeout 20 gh pr view "$n" --json state,mergedAt,closedAt {lk}>&- 2>/dev/null) \
+  local n=$1 out u c m=null car mn
+  if _push_use_forge; then
+    out=$(jq -cn --argjson n "$n" '{number: $n}' | TRACKER_TIMEOUT=20 tracker_call forge.pr_view - {lk}>&- 2>/dev/null)
+  else
+    out=$(timeout 20 gh pr view "$n" --json state,mergedAt,closedAt {lk}>&- 2>/dev/null)
+  fi \
     && jq -e 'objects | .state | strings' <<<"$out" > /dev/null 2>&1 || return 0
   u=$(jq -r 'select(.state == "MERGED") | .mergedAt // "" | strings' <<<"$out")
   # One closed unmerged, then another from LANDING (one reopened) merged on GitHub after that close, whether or not
@@ -659,18 +715,48 @@ prclosed() { # <n>
   # names it merged with them as its carried, and health's landingMerged names their issues. A fork's pull request from
   # a branch of the same name is not one from LANDING.
   if [ -z "$u" ] && c=$(jq -er '.closedAt | strings' <<<"$out" 2>/dev/null); then
-    m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,isCrossRepository {lk}>&- 2>/dev/null) \
+    if _push_use_forge; then
+      m=$(jq -cn --arg h "$LANDING" --arg b "$BRANCH" --argjson l "$PRLIST" '{state: "merged", head: $h, base: $b, limit: $l}' \
+        | TRACKER_TIMEOUT=20 tracker_call forge.pr_list - {lk}>&- 2>/dev/null)
+    else
+      m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,isCrossRepository {lk}>&- 2>/dev/null)
+    fi \
       && m=$(jq -c --arg c "$c" 'arrays | map(select(.isCrossRepository == false and (.mergedAt | strings) >= $c)) | max_by(.mergedAt)
         | if . == null then . else {number, mergedAt} end' <<<"$m" 2>/dev/null) && [ -n "$m" ] || return 0
   fi
   if [ "$m" = null ]; then
     prstate "$n" '.closed = (.closed // $t) | .merged = (if $m == "" then null else $m end)' --arg m "$u" || return 0
-    [ -z "$u" ] || merged=1
+    [ -z "$u" ] || { merged=1; ! _push_use_forge || _pr_close_issues "$n" {lk}>&- || :; }
     return
   fi
   car=$(stdb ask lines cards 2>/dev/null) && car=$(jq -cs --argjson n "$n" --slurpfile x "$LANDPR" \
     '[.[] | select(.step == "pushed" and .pr == $n) | .card] + ($x[0].carried // [] | arrays) | unique' <<<"$car" 2>/dev/null) || return 0
-  prstate "$(jq -r .number <<<"$m")" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car" && merged=1
+  mn=$(jq -r .number <<<"$m")
+  prstate "$mn" '.closed = $t | .merged = $m | .carried = $c' --arg m "$(jq -r .mergedAt <<<"$m")" --argjson c "$car" \
+    && { merged=1; ! _push_use_forge || _pr_close_issues "$mn" {lk}>&- || :; }
+}
+# Close the tracker issues of all cards pushed into or carried by pull request <n> (under the push lock).
+_pr_close_issues() { # <pr number>
+  local n=$1 rc=0 c i out st
+  while read -r c i; do
+    if _push_use_forge; then
+      if out=$(jq -cn --argjson i "$i" --arg cm "Closed by the merge of pull request #$n." '{number: $i, reason: "completed", comment: $cm}' | tracker_write close_issue - 2>&1); then
+        record "$c" "$i" issue ok
+      else
+        rc=1; record "$c" "$i" issue fail "$(jq -cn --arg r "the merge of pull request #$n did not close the issue: ${out:0:600}" '{reason: $r}')"
+        echo "conveyor: issue #$i was not closed after the merge: ${out:0:600}" >&2
+      fi
+      continue
+    fi
+    st=$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
+    if [ "$st" = CLOSED ] || out=$(gh_write issue close "$i" --comment "Closed by the merge of pull request #$n." 2>&1 < /dev/null) \
+      || [ "$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = CLOSED ]; then record "$c" "$i" issue ok
+    else rc=1; record "$c" "$i" issue fail "$(jq -cn --arg r "the merge of pull request #$n did not close the issue: ${out:0:600}" '{reason: $r}')"
+      echo "conveyor: issue #$i was not closed after the merge: ${out:0:600}" >&2; fi
+  done < <(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --slurpfile car <(jq -c --argjson n "$n" 'objects | select(.number == $n) | .carried // [] | arrays' "$LANDPR" 2>/dev/null) \
+    'map(select(.step == "pushed" and (.pr == $n or (.card | IN(($car[0] // [])[]))) and .issue != 0))
+    | unique_by(.card) | .[] | "\(.card) \(.issue)"')
+  return $rc
 }
 # The rule "Merge PR" (docs/configuration.md): who merges the pull request of Land as pr. button (the default): only the
 # owner, with the Board's Merge or `conveyor.sh pr merge`; release: `release` merges it before it tags; idle: the loop
@@ -731,15 +817,7 @@ mergeone() { # <who> [<n> [<zone>]]
   m=$(prmain) || { rc=3; echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $m" >&2; }
   # GitHub closes the issues the pull request names itself, seconds after the merge: a close it refuses as that one
   # landed after the first read is done when a second read finds the issue closed.
-  while read -r c i; do
-    st=$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
-    if [ "$st" = CLOSED ] || out=$(gh_write issue close "$i" --comment "Closed by the merge of pull request #$n." 2>&1 < /dev/null) \
-      || [ "$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = CLOSED ]; then record "$c" "$i" issue ok
-    else rc=3; record "$c" "$i" issue fail "$(jq -cn --arg r "the merge of pull request #$n did not close the issue: ${out:0:600}" '{reason: $r}')"
-      echo "conveyor: issue #$i was not closed after the merge: ${out:0:600}" >&2; fi
-  done < <(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --slurpfile car <(jq -c --argjson n "$n" 'objects | select(.number == $n) | .carried // [] | arrays' "$LANDPR" 2>/dev/null) \
-    'map(select(.step == "pushed" and (.pr == $n or (.card | IN(($car[0] // [])[]))) and .issue != 0))
-    | unique_by(.card) | .[] | "\(.card) \(.issue)"')
+  _pr_close_issues "$n" || rc=3
   return $rc
 }
 # GitHub's merge of pull request <n> for <who>. For idle, the rule, Land as, the card records and the queue are read
@@ -751,9 +829,14 @@ mergeone() { # <who> [<n> [<zone>]]
 # be taken, and nothing was asked; any failure of the merge itself is 1, as gh's own exit 4 (sign-in needed) must read
 # as a refusal.
 mergecall() { # <who> <pull request>
-  local gate='' held=''
+  local gate='' held='' payload
   [ "$1" != idle ] || gate=idlegate
-  GHGATE=$gate gh_write pr merge "$2" --merge && return 0
+  if _push_use_forge; then
+    payload=$(jq -cn --argjson n "$2" '{number: $n, method: "merge"}') \
+      && GHGATE=$gate tracker_write forge.pr_merge "$payload" && return 0
+  else
+    GHGATE=$gate gh_write pr merge "$2" --merge && return 0
+  fi
   [ -z "$held" ] || return 4
   return 1
 }

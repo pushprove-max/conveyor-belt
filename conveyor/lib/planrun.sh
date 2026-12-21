@@ -52,7 +52,7 @@ PLANDECBYTES=65536
 # and its batch: the form of the answer. The rules of form that the filing's checks apply (pfdraftcheck(),
 # commands/plan-file.sh; planissues and heldcheck(), commands/parts.sh) are in PLANFORM, which plandraftmsg() puts
 # after it. Bug: the message named some of those rules only, so each draft that followed it met the next check.
-PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown, and one fenced block that starts with three backticks and the word issues and holds a JSON array of 1 to 40 objects with title and body. Prefer one standalone issue for a small, cohesive change. Conveyor can split large issues automatically. Only for distinct phases, put the parent issue first, then its parts in the order they land. The plan and each body follow the rules below.'
+PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown (if the plan contains triple-backtick code fences, wrap the outer block in four backticks, ````plan, or tildes, ~~~plan), and one fenced block that starts with three backticks and the word issues and holds a JSON array of 1 to 40 objects with title and body. Prefer one standalone issue for a small, cohesive change. Conveyor can split large issues automatically. Only for distinct phases, put the parent issue first, then its parts in the order they land. The plan and each body follow the rules below.'
 PLANFORM=$HERE/lib/plan-issue-form.md # the rules of form of a plan and its issues, the one text of them a planner gets
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
@@ -237,11 +237,17 @@ plango() {
   jq -en --argjson l "$left" '$l > 0' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
   [ -z "${5:-}" ] || { cli=$5 model=$6 effort=$7; }
   [ "${4:-}" = seated ] || planseat "$cli" "$model" "$effort" || return
-  # A draft turn after a draft run that failed a check of its filing (plandraftsave()) is told that run's reason,
-  # before the draft's message, in a user line of its own run: a resume gets that line too. Bug: the resumed turn got
-  # the same message and no reason, and the planner made the same fault again.
-  [ "$mk" != draft ] || why=$(jq -r --argjson n "$n" 'if .draftRun == $n and .state == "failed"
-    and ((.reason // "") | startswith("the draft fails a check of its filing:")) then .reason[:600] | rtrimstr(".") else "" end' <<<"$r") || return 1
+  # A draft turn after a draft run that failed a check in plandraftsave() is told that run's reason, before the draft's
+  # message, in a user line of its own run: a resume gets that line too. Bug: the resumed turn got the same message
+  # with no reason (or dropped structural failures other than filing checks), and the planner made the same fault again.
+  [ "$mk" != draft ] || why=$(jq -r --argjson n "$n" '(.reason // "") as $w
+    | if .draftRun == $n and .state == "failed" and (
+        ($w | startswith("the draft fails a check of its filing:"))
+        or ($w | startswith("the answer has "))
+        or ($w | startswith("its plan block "))
+        or ($w | startswith("its issues block "))
+        or ($w | startswith("the batch of the draft is not "))
+      ) then $w[:600] | rtrimstr(".") else "" end' <<<"$r") || return 1
   [ -z "$why" ] || why="Your last draft failed this check: $why. Write the plan and its issues again so that this check passes."$'\n\n'
   last=$(tail -n 1 "$d/messages.jsonl" 2>/dev/null | jq -r '.role // empty' 2>/dev/null)
   if [ -n "$2" ]; then
@@ -456,6 +462,7 @@ planfinish() {
     '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o") && [ -n "$usd" ]; } || return 1
   if [ "$st" = 'done' ]; then
     if [ -n "${6:-}" ]; then a=$(planmocktext "$o")
+    elif [ "$cli" = antigravity ]; then a=$(jq -Rnrj "$AGYPLAN" "$o" 2>/dev/null)
     else a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null); fi
     if [[ $a != *[![:space:]]* ]]; then st=failed why="the model gave no answer"
     elif jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then

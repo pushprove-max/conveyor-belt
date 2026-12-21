@@ -1280,7 +1280,7 @@ the cost so far if known, and the latest planner activity with the read count.
 Open **Activity** in the running bar to inspect recent start events, file reads or tool calls, saved artifacts and warnings while the planner works.
 Check **Notify when done** to opt into browser notifications when the browser grants permission. If browser notifications are unavailable or denied, the Board falls back to its own toast.
 You can switch views while you wait. When a run finishes, the Board shows a completion toast with **Open** to jump straight to the plan, even from another tab or sub-view.
-During a `start`, `chat` or `draft` run, `plan list` reports the current phase, read count and up to five recent activity lines in `live.activity`.
+During a `start`, `chat` or `draft` run, `plan list` reports the current phase, read count and up to 15 recent activity lines in `live.activity`.
 During a mockup run, `plan list` gives the number of successful project reads in `live.activity.reads`.
 `live.activity.files` lists the last five file paths from the root of the checkout.
 `live.streams` tells you whether the planner can show a live preview.
@@ -1319,6 +1319,9 @@ Click it to save each recommended option without changing decisions you already 
 Each question has 2 to 8 cards, labelled **A** through **H** in order. Four cards form a 2 × 2 grid.
 In a narrow window, the cards and each card's tradeoffs form one column. A card can show a visual preview, when the option works well and what to watch for.
 The preview uses the Board’s light or dark theme and keeps the styles the planner supplied.
+Cards with a supplied visual preview show a **Full size** button in the corner of the preview.
+Click **Full size** to open the preview in a large modal without changing your pick. It stays available in read-only mode and while a run is active.
+Choose **Close**, press `Esc`, or click outside the modal to close it and return focus to that card's **Full size** button.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 
 The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
@@ -1724,9 +1727,10 @@ The Board records each successful action in the ruling log.
   until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
-- **Issue tracker** in Health shows `Issue tracker (<provider>)` for each project. It reports whether the build machine
-  is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time reported by the
-  tracker. Click **Configure** to open **Rules → Issue tracker** for that project.
+- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project. It reports whether
+  the build machine is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time
+  reported by the tracker. Status chips are **Reachable**, **Offline** (for Local Markdown), **Not signed in**,
+  **Not reached**, and **Rate limited**. Click **Configure** to open **Rules → Issue tracker** for that project.
 - **Lint check** in Health counts the cards that landed with a lint command skipped because its tool is missing, as
   "2 unchecked". That command did not check their change. With no such card, the row does not show.
 - **Test times** in Health warns when the last card test runs recorded no test times. Its next step says what
@@ -2112,23 +2116,29 @@ Each row shows the rule name, one short line on what it does, and its control. A
 one control, and the value in force is the selected part.
 
 **Issue tracker** (before **Queue & intake**) sets the tracker for the selected project. Projects with no `tracker`
-block in `.conveyor/project.json` show as **GitHub**.
+block in `.conveyor/project.json` show as **GitHub**. See [Choosing an issue tracker](setup.md#choosing-an-issue-tracker)
+for the capability comparison table.
 
 - Pick from **GitHub**, **GitLab**, **Azure DevOps**, **Linear**, or **Local Markdown**, or click **Auto-detect from
   git remote** to pre-fill coordinates from `origin`.
 - Fill in the provider's connection fields, choose a sign-in method (CLI session, local token store, or environment
-  variable), and open **Advanced mapping & defaults** for state maps and optional settings. For standalone trackers
-  (**Linear** and **Local Markdown**), choose whether to pair a git forge or push plain git commits.
+  variable), and open **Advanced mapping & defaults** for state maps and optional settings. For **Linear**, choose
+  whether to pair a Git forge (**Auto from git remote**) or push plain Git commits (**Plain Git push only (Main)**).
+  For **Local Markdown**, use **Plain Git push only (Main)** because no paired forge driver is implemented for `local`
+  yet.
 - Click **Test connection** to check auth, access, labels, and visibility without saving.
 - The preview separates what saves to `.conveyor/project.json` (no secrets) from what saves locally in
-  `tracker-auth.json` (mode `0600`). Admins can remove unused credential profiles. Non-admin users see a read-only
-  summary with no token inputs, save buttons, or remove buttons.
-- Switching `tracker.type` asks for a second click, refuses to switch while cards run on that project, and holds open
-  issues on the new tracker so nothing starts until you release them.
-- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to write an issue directly in the
-  Board. The composer checks the `## Done when` section as you type and lets admins pick **Create in Held** or
-  **Create & Queue**. Clicking any `#N` issue opens the inline Local Issue Drawer to view, edit title, body, labels, or
-  milestone, post comments, close, or reopen the issue. Local issue reads and edits require admin access.
+  `$XDG_CONFIG_HOME/conveyor/tracker-auth.json` (fallback `$HOME/.config/conveyor/tracker-auth.json`, mode `0600`).
+  Admins can click **Save tracker settings**, **Discard**, or **Remove** on unused credential profiles. Non-admin users
+  see a read-only summary with no token inputs, save buttons, or remove buttons.
+- Switching `tracker.type` uses a two-click confirmation: the button reads **Switch to <Provider>…**, and the first
+  click changes it to **Confirm switch to <Provider> (holds existing issues)**. Conveyor refuses to switch
+  while cards run on that project and holds open issues on the new tracker so nothing starts until you release them.
+- For a **Local Markdown** project, **Held and queued issues** shows **+ New issue** to open the **New local issue**
+  composer drawer. It includes **Title**, **Body (Markdown)**, **Labels**, and **Milestone**, checks the `## Done when`
+  section as you type, and lets admins pick **Create in Held** or **Create & Queue**. Clicking any `#N` issue opens
+  the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
+  comment**, **Close issue**, or **Reopen issue**. Local issue reads and edits require admin access.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5, 3 at

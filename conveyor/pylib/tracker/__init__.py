@@ -87,6 +87,64 @@ def _resolve_azdo_config(out: dict[str, Any]) -> None:
         raise TrackerError("invalid tracker.authRef: expected a non-empty string")
 
 
+def _resolve_linear_config(out: dict[str, Any]) -> None:
+    from .base import TrackerError
+    from .linear_config import (
+        parse_linear_endpoint,
+        resolve_state_map,
+        validate_forge_mode,
+        validate_opt_text,
+    )
+
+    raw_host = out.get("host")
+    if raw_host is not None and not isinstance(raw_host, str):
+        raise TrackerError(f"invalid tracker.host {raw_host!r}: expected a hostname or URL string")
+    try:
+        display_host, base_url, _graphql_url = parse_linear_endpoint(raw_host)
+        out["host"] = base_url if base_url.startswith("http://") else display_host
+        for key in ("team", "project", "authRef"):
+            if key in out:
+                out[key] = validate_opt_text(out.get(key), f"tracker.{key}")
+        if "stateMap" in out:
+            out["stateMap"] = resolve_state_map(out.get("stateMap"))
+        if "forge" in out:
+            out["forge"] = validate_forge_mode(out.get("forge"))
+    except (ValueError, TypeError) as err:
+        raise TrackerError(str(err)) from None
+    raw_sp = out.get("syncPriority")
+    if raw_sp is not None and not isinstance(raw_sp, bool):
+        raise TrackerError(f"invalid tracker.syncPriority {raw_sp!r}: expected a boolean")
+
+
+def _build_linear_tracker(
+    cfg: Mapping[str, Any],
+    pack: Mapping[str, Any],
+    config: Mapping[str, Any] | None,
+    env: Mapping[str, str] | None,
+) -> TrackerBase:
+    from .base import TrackerError
+    from .linear import LinearTracker
+
+    raw_owners = pack.get("owners") if config is None else config.get("owners")
+    owners = [x for x in raw_owners if isinstance(x, str)] if isinstance(raw_owners, list) else None
+    try:
+        return LinearTracker(
+            host=cfg.get("host"),
+            team=cfg.get("team"),
+            project=cfg.get("project"),
+            remote=cfg.get("remote", "origin"),
+            state_map=cfg.get("stateMap"),
+            sync_priority=cfg.get("syncPriority", True),
+            forge_mode=cfg.get("forge"),
+            auth_ref=cfg.get("authRef"),
+            owners=owners,
+            repo_root=cfg.get("repoRoot"),
+            env=env,
+        )
+    except (ValueError, TypeError) as err:
+        raise TrackerError(str(err)) from None
+
+
 def _resolve_with_pack(
     config: Mapping[str, Any] | None = None,
     *,
@@ -118,6 +176,8 @@ def _resolve_with_pack(
         _resolve_host_repo_config(out, env, resolve_host, validate_repo)
     elif tracker_type == "azure-devops":
         _resolve_azdo_config(out)
+    elif tracker_type == "linear":
+        _resolve_linear_config(out)
     elif tracker_type == "local":
         from .local import (
             DEFAULT_REPO_PATH,
@@ -218,6 +278,8 @@ def get_tracker(
             )
         except (ValueError, TypeError) as err:
             raise TrackerError(str(err)) from None
+    if tracker_type == "linear":
+        return _build_linear_tracker(cfg, pack, config, env)
     if tracker_type == "local":
         from .local import LocalTracker
 
@@ -229,6 +291,42 @@ def get_tracker(
             env=env,
         )
     raise TrackerError(f"tracker driver for {tracker_type!r} is not implemented yet")
+
+
+def _resolve_linear_forge(
+    cfg: Mapping[str, Any],
+    env: Mapping[str, str] | None,
+) -> ForgeBase:
+    from .base import TrackerError
+    from .linear_config import resolve_paired_forge
+
+    remote = cfg.get("remote") or "origin"
+    root, parsed = resolve_paired_forge(remote, cfg.get("repoRoot"))
+    # Never forward Linear's tracker.authRef to a paired Git forge driver.
+    try:
+        if parsed.provider == "github":
+            from ..forge.github import GitHubForge
+
+            return GitHubForge(host=parsed.host, repo=parsed.repo, remote=remote, repo_root=root, env=env)
+        if parsed.provider == "gitlab":
+            from ..forge.gitlab import GitLabForge
+
+            return GitLabForge(host=parsed.host, repo=parsed.repo, remote=remote, repo_root=root, env=env)
+        if parsed.provider == "azure-devops":
+            from ..forge.azdo import AzdoForge
+
+            return AzdoForge(
+                host=parsed.host,
+                org=parsed.org,
+                project=parsed.project,
+                repo=parsed.repo,
+                remote=remote,
+                repo_root=root,
+                env=env,
+            )
+    except (ValueError, TypeError) as err:
+        raise TrackerError(str(err)) from None
+    raise TrackerError(f"unsupported forge provider {parsed.provider!r} for remote {remote!r}; set tracker.forge=none")
 
 
 def get_forge(
@@ -281,4 +379,6 @@ def get_forge(
             )
         except (ValueError, TypeError) as err:
             raise TrackerError(str(err)) from None
+    if tracker_type == "linear":
+        return _resolve_linear_forge(cfg, env)
     raise TrackerError(f"forge driver for {tracker_type!r} is not implemented yet")

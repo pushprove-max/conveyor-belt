@@ -172,7 +172,7 @@ def _cmd_capabilities(args: list[str]) -> int:
         pack = _read_pack(_git_toplevel())
         tracker = _tracker_block(pack)
         tracker_type = tracker["type"]
-        if tracker_type in ("github", "gitlab", "azure-devops"):
+        if tracker_type in ("github", "gitlab", "azure-devops", "linear"):
             from . import get_tracker
 
             caps = get_tracker(tracker).capabilities()
@@ -310,7 +310,7 @@ def _run_test_checks(
                 tracker, root, include_auth=False, remote=remote
             )
             checks.extend(extra)
-        elif tracker_type == "gitlab" and auth_check["ok"]:
+        elif tracker_type in ("gitlab", "linear") and auth_check["ok"]:
             resolved_host, resolved_repo, visibility, extra = _driver_reach(
                 tracker, root, include_auth=True, remote=remote
             )
@@ -320,7 +320,7 @@ def _run_test_checks(
                         checks[-1] = {**item, "authRef": auth_ref}
                 else:
                     checks.append(item)
-    elif tracker_type in ("github", "gitlab", "azure-devops"):
+    elif tracker_type in ("github", "gitlab", "azure-devops", "linear"):
         resolved_host, resolved_repo, visibility, extra = _driver_reach(
             tracker, root, include_auth=True, remote=remote
         )

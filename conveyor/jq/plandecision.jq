@@ -29,17 +29,18 @@ def decwhy:
     else null end;
 # fenceblocks($w): of an answer as the one fence reader marks it (unfenced with <mark> 1, lib/issueform.sh: \u0002
 # before the opening fence of a block, \u0001 before each line in it), the texts of its blocks of the word $w (a word
-# of letters), in order: the lines of each block whose opening fence is three backticks and the word, not in another
-# block (a block quoted in a longer fence is an example), each up to its closing line of backticks. A block that ends
-# with no such line (the end of the answer, or a list item's end) gives null. decblocks: its decision blocks; a draft
-# turn's plan and issues blocks are read here too (plandraftsave(), lib/plandraft.sh).
+# of letters), in order: the lines of each top-level block whose opening fence is three or more backticks or tildes,
+# optional horizontal space and the word (any case), not in another block (a block quoted in a longer fence is an
+# example), each up to its closing line of backticks or tildes. A block that ends with no such line (the end of the
+# answer, or a list item's end) gives null. decblocks: its decision blocks; a draft turn's plan and issues blocks are
+# read here too (plandraftsave(), lib/plandraft.sh).
 def fenceblocks($w):
   reduce split("\n")[] as $x ({b: [], c: null};
     (if .c == null then .
      elif ($x | startswith("\u0001")) then .c += [$x[1:]]
-     elif ($x | test("\\A\\s*```+\\s*\\z")) then .b += [.c | join("\n")] | .c = null
+     elif ($x | test("\\A\\s*(?:```+|~~~+)\\s*\\z")) then .b += [.c | join("\n")] | .c = null
      else .b += [null] | .c = null end)
-    | if .c == null and ($x | test("\\A\u0002\\s*```" + $w + "\\s*\\z")) then .c = [] else . end)
+    | if .c == null and ($x | test("\\A\u0002\\s*(?:```+|~~~+)[ \\t]*" + $w + "\\s*\\z"; "i")) then .c = [] else . end)
   | .b + (if .c == null then [] else [null] end);
 def decblocks: fenceblocks("decision");
 # decnorm: normalize planner shorthand before decwhy: an option's pros or cons list of texts becomes one "; "-joined

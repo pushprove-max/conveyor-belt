@@ -435,7 +435,7 @@ t_planliveactivity() {
   wait_until "grep -q 'Preparing decisions' '$d/1.out'" || fail "streamed events never reached 1.out"
   out=$(loop plan list) || fail "plan list failed during start"
   jq -e --arg wt "$wt" '.[0].live.activity |
-    .phase == "writing" and .reads == 5 and (.recent | length == 5) and all(.recent[]; length <= 80)
+    .phase == "writing" and .reads == 5 and (.recent | length == 8) and all(.recent[]; length <= 80)
     and (.recent[-1] == "Preparing decisions.")
     and any(.recent[]; . == "Reading .conveyor/test-links.json")
     and any(.recent[]; contains("[redacted]"))
@@ -443,28 +443,50 @@ t_planliveactivity() {
     <<<"$out" >/dev/null || fail "unexpected start live.activity: $out"
   exec {fd}>&-
   pl_wait "$id" 'done'
-  # Chat run: Codex shell reads (sed, rg) and Antigravity RUNNING->DONE reads count via pylib.planreads; ls and failed commands do not.
+  # Chat run: Codex bash -lc unwrapping, reasoning/non-command items, Antigravity tool_info.parameters/SearchDirectory/thinking/streamed agent_response, OpenCode list/repeat part.id, and 15-item cap.
   mkfifo "$STUB/pl-stream-2" || fail "second fifo"
   rm -f "$STUB/pl-stream" && mv "$STUB/pl-stream-2" "$STUB/pl-stream"
   loop plan step "$id" "$STUB/pl-msg" || fail "plan step"
   exec {fd}>"$STUB/pl-stream"
   wait_until "[ -f '$d/2.out' ]" || fail "run 2 out never created"
   {
-    printf '%s\n' '{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"sed -n 1,80p a.txt"}}'
-    printf '%s\n' '{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"sed -n 1,80p a.txt","aggregated_output":"SECRET_OUT","exit_code":0}}'
+    printf '%s\n' '{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"/bin/bash -lc '\''sed -n 1,80p a.txt'\''"}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"/bin/bash -lc '\''sed -n 1,80p a.txt'\''","aggregated_output":"SECRET_OUT","exit_code":0}}'
     printf '%s\n' '{"type":"item.started","item":{"id":"c2","type":"command_execution","command":"rg one ."}}'
     printf '%s\n' '{"type":"item.completed","item":{"id":"c2","type":"command_execution","command":"rg one .","exit_code":0}}'
     printf '%s\n' '{"type":"item.completed","item":{"id":"c3","type":"command_execution","command":"ls -la","exit_code":0}}'
     printf '%s\n' '{"type":"item.completed","item":{"id":"c4","type":"command_execution","command":"cat a.txt","exit_code":1}}'
-    printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"RUNNING","step_type":"tool","tool_name":"read_file","args":{"Path":"./a.txt"}}}'
-    printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file"}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c5","type":"mcp_tool_call","server":"docs","tool":"lookup","arguments":{"query":"plan"}}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c6","type":"web_search","query":"shlex"}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c7","type":"file_change","changes":[{"path":"a.txt","kind":"update"}]}}'
+    printf '%s\n' '{"type":"item.completed","item":{"id":"c8","type":"reasoning","text":"**Reviewing flow**"}}'
+    printf '%s\n' '{"type":"tool_use","part":{"id":"o1","tool":"list","state":{"status":"pending","input":{}}}}'
+    printf '%s\n' '{"type":"tool_use","part":{"id":"o1","tool":"list","state":{"status":"completed","input":{"path":"."}}}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"RUNNING","step_type":"tool","tool_name":"read_file"}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"./a.txt"}}}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"find_by_name","tool_info":{"parameters":{"SearchDirectory":"."}}}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"thinking"}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":4,"state":"ACTIVE","step_type":"agent_response","text_delta":"Summarizing "}}'
+    printf '%s\n' '{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"agent_response","text_delta":"findings."}}'
   } >&"$fd"
-  wait_until "grep -q 'step_index' '$d/2.out'" || fail "run 2 events never reached 2.out"
+  wait_until "grep -q 'findings.' '$d/2.out'" || fail "run 2 events never reached 2.out"
   out=$(loop plan list) || fail "plan list failed during chat"
-  jq -e '.[0].live | .kind == "chat" and .activity.phase == "reading" and .activity.reads == 3
-    and .activity.recent == ["Running sed -n 1,80p a.txt", "Running rg one .", "Running ls -la", "Running cat a.txt", "Reading a.txt"]
+  jq -e '.[0].live | .kind == "chat" and .activity.phase == "writing" and .activity.reads == 4
+    and .activity.recent == ["Running sed -n 1,80p a.txt", "Running rg one .", "Running ls -la", "Running cat a.txt", "docs.lookup: plan", "Searching shlex", "Editing a.txt", "Thinking: Reviewing flow", "Listing .", "Reading a.txt", "Searching .", "Summarizing findings."]
     and (.activity | tostring | contains("SECRET_OUT") | not)' <<<"$out" >/dev/null \
     || fail "wrong chat live.activity or read count: $out"
+  # 6 more commands verify the 15-item cap drops oldest entries while keeping <= 80 char redacted lines.
+  for i in 1 2 3 4 5 6; do
+    printf '{"type":"item.completed","item":{"id":"k%s","type":"command_execution","command":"/bin/bash -lc '\''echo item-%s API_KEY=s%s'\''","exit_code":0}}\n' "$i" "$i" "$i" >&"$fd"
+  done
+  wait_until "grep -q 'item-6' '$d/2.out'" || fail "cap events never reached 2.out"
+  out=$(loop plan list) || fail "plan list failed after cap events"
+  jq -e '.[0].live.activity | .reads == 4 and (.recent | length == 15)
+    and (.recent[0] == "Running cat a.txt")
+    and (.recent[-1] == "Running echo item-6 [redacted]")
+    and all(.recent[]; length <= 80)
+    and (tostring | contains("API_KEY=s") | not)' <<<"$out" >/dev/null \
+    || fail "wrong capped live.activity: $out"
   # Explicit draft kind with symlink .out must refuse the symlink and return safe default activity.
   jq '.kind = "draft"' "$ST/plans/$id/plan.json" > "$T/$CASE/p.json" && mv "$T/$CASE/p.json" "$ST/plans/$id/plan.json"
   printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a.txt"}}]}}' > "$T/$CASE/target"

@@ -21,6 +21,31 @@ _LEAD_SKIP = re.compile(r"^(?:\{|\[|<|---)")
 _LEAD_TRIM = re.compile(r"^[#*>\s-]+")
 
 
+_MAX_RECENT = 15
+
+
+def _unwrap_shell(cmd):
+    if not isinstance(cmd, str):
+        return ""
+    try:
+        args = shlex.split(cmd)
+    except ValueError:
+        return cmd
+    if len(args) >= 3 and pathlib.Path(args[0]).name in ("bash", "sh", "zsh") and args[1] in ("-c", "-lc"):
+        return args[2]
+    return cmd
+
+
+def _step_params(step):
+    info = step.get("tool_info")
+    if isinstance(info, dict):
+        params = info.get("parameters")
+        if isinstance(params, dict) and params:
+            return params
+    args = step.get("args")
+    return args if isinstance(args, dict) and args else None
+
+
 class Reads:
     def __init__(self, checkout):
         self.root = pathlib.Path(checkout).resolve()
@@ -40,9 +65,7 @@ class Reads:
 
     @staticmethod
     def words(cmd):
-        args = shlex.split(cmd)
-        if len(args) >= 3 and pathlib.Path(args[0]).name in ("bash", "sh", "zsh") and args[1] in ("-c", "-lc"):
-            cmd = args[2]
+        cmd = _unwrap_shell(cmd)
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|\n")
         lex.whitespace = " \t\r"
         lex.whitespace_split = True
@@ -90,13 +113,13 @@ class Reads:
         if not isinstance(step, dict) or step.get("step_type") != "tool":
             return None
         idx = step.get("step_index")
-        args = step.get("args")
+        args = _step_params(step)
         if step.get("state") != "DONE":
-            if step.get("state") in ("RUNNING", "ACTIVE") and idx is not None and isinstance(args, dict) and args:
+            if step.get("state") in ("RUNNING", "ACTIVE") and idx is not None and args:
                 self.step_args[idx] = args
             return None
         saved = self.step_args.pop(idx, None) if idx is not None else None
-        return {"name": step["tool_name"], "args": args if isinstance(args, dict) and args else saved}
+        return {"name": step["tool_name"], "args": args if args else saved}
 
     def tool(self, event):
         kind = event.get("type")
@@ -120,7 +143,7 @@ class Reads:
             path = self.inside(data.get("file_path") or data.get("filePath") or data.get("AbsolutePath")
                                or data.get("Path") or data.get("path"))
         elif name in ("grep", "glob", "grep_search", "find_by_name"):
-            path = self.inside(data.get("path") or data.get("SearchPath") or ".", True)
+            path = self.inside(data.get("path") or data.get("SearchPath") or data.get("SearchDirectory") or ".", True)
         elif name in ("bash", "shell", "run_command"):
             return self.shell(data.get("command") or data.get("CommandLine") or "")
         else:
@@ -192,16 +215,22 @@ def _toollabel(name, inp, prefixes):
         t = _clean(_pick(inp, ("file_path", "filePath", "AbsolutePath", "Path", "path")), prefixes)
         label = "Reading " + t if t else "Reading files"
     elif n in ("grep", "grep_search", "glob", "find_by_name"):
-        t = _clean(_pick(inp, ("pattern", "Pattern", "Query", "path", "SearchPath")), prefixes)
+        t = _clean(_pick(inp, ("pattern", "Pattern", "Query", "path", "SearchPath", "SearchDirectory")), prefixes)
         label = "Searching " + t if t else "Searching files"
+    elif n == "web_search":
+        t = _clean(_pick(inp, ("query", "Query")), prefixes)
+        label = "Searching " + t if t else "Searching web"
     elif n in ("bash", "shell", "run_command"):
-        t = _clean(_pick(inp, ("command", "CommandLine")), prefixes)
+        t = _clean(_unwrap_shell(_pick(inp, ("command", "CommandLine"))), prefixes)
         label = "Running " + t if t else "Running command"
-    elif n in ("list_dir", "ls"):
+    elif n in ("list_dir", "list", "ls"):
         t = _clean(_pick(inp, ("DirectoryPath", "path", "Path")), prefixes)
         label = "Listing " + t if t else "Listing files"
+    elif n == "file_change":
+        t = _clean(_pick(inp, ("path", "Path", "file_path")), prefixes)
+        label = "Editing " + t if t else "Editing files"
     else:
-        t = _clean(_pick(inp, ("file_path", "filePath", "AbsolutePath", "Path", "path", "pattern", "url")), prefixes)
+        t = _clean(_pick(inp, ("file_path", "filePath", "AbsolutePath", "Path", "path", "pattern", "query", "url")), prefixes)
         base = _clean(name, prefixes)
         label = f"{base}: {t}" if t else base
     return label[:79] + "…" if len(label) > 80 else label
@@ -241,22 +270,69 @@ class _Activity:
         self.phase = "starting"
         self.reads = 0
         self.recent = []
-        self.seen = set()
+        self.recent_tids = []
+        self.seen = {}
+        self.agent_buf = {}
+        self.agent_done = set()
 
-    def push(self, item):
+    def push(self, item, tid=""):
         if not item or (self.recent and self.recent[-1] == item):
             return
         self.recent.append(item)
-        if len(self.recent) > 5:
-            del self.recent[:-5]
+        self.recent_tids.append(tid)
+        if len(self.recent) > _MAX_RECENT:
+            del self.recent[:-_MAX_RECENT]
+            del self.recent_tids[:-_MAX_RECENT]
+
+    def _thinkingline(self, txt):
+        line = _statusline(txt, self.prefixes)
+        if not line:
+            return ""
+        line = line.rstrip("*").strip()
+        if not line:
+            return ""
+        return line if line.startswith("Thinking") else _clean(f"Thinking: {line}", self.prefixes)
+
+    def _delta(self, key, delta, done, persist=True):
+        if persist and key in self.agent_done:
+            return
+        buf = self.agent_buf.get(key, "")
+        if isinstance(delta, str) and delta:
+            buf += delta
+        if done or "\n" in buf:
+            line = _statusline(buf, self.prefixes)
+            if line:
+                self.push(line)
+                if persist:
+                    self.agent_done.add(key)
+                self.agent_buf.pop(key, None)
+                return
+            if done or "```" in buf:
+                if persist and "```" in buf:
+                    self.agent_done.add(key)
+                self.agent_buf.pop(key, None)
+                return
+        if buf:
+            self.agent_buf[key] = buf
 
     def addtool(self, tid, name, inp):
         self.phase = "reading"
+        label = _toollabel(name, inp, self.prefixes)
         if isinstance(tid, str) and tid:
             if tid in self.seen:
+                prev = self.seen[tid]
+                if label == prev or prev != _toollabel(name, None, self.prefixes):
+                    return
+                self.seen[tid] = label
+                if tid in self.recent_tids:
+                    self.recent[self.recent_tids.index(tid)] = label
+                else:
+                    self.push(label, tid)
                 return
-            self.seen.add(tid)
-        self.push(_toollabel(name, inp, self.prefixes))
+            self.seen[tid] = label
+            self.push(label, tid)
+            return
+        self.push(label)
 
     def _assistant(self, msg):
         content = msg.get("content") if isinstance(msg, dict) else None
@@ -274,14 +350,64 @@ class _Activity:
                 self.phase = "writing"
                 self.push(_statusline(b.get("text"), self.prefixes))
 
+    def _block_start(self, key, cb):
+        if not isinstance(cb, dict):
+            return
+        self.agent_done.discard(key)
+        self.agent_buf.pop(key, None)
+        ct = cb.get("type")
+        if ct == "tool_use":
+            self.addtool(cb.get("id"), cb.get("name") or "tool", cb.get("input"))
+        elif ct == "thinking":
+            self.phase = "thinking"
+        elif ct == "text":
+            self.phase = "writing"
+
+    def _stream(self, ev):
+        if not isinstance(ev, dict):
+            return
+        et = ev.get("type")
+        idx = ev.get("index")
+        key = f"cs:{idx}" if idx is not None else "cs"
+        if et == "content_block_start":
+            self._block_start(key, ev.get("content_block"))
+        elif et == "content_block_delta":
+            delta = ev.get("delta")
+            dt = delta.get("type") if isinstance(delta, dict) else None
+            if dt == "thinking_delta":
+                self.phase = "thinking"
+            elif dt == "text_delta":
+                self.phase = "writing"
+                self._delta(key, delta.get("text"), False, idx is not None)
+        elif et == "content_block_stop" and key in self.agent_buf:
+            self._delta(key, None, True, idx is not None)
+
     def _codex(self, item):
         if not isinstance(item, dict):
             return
         it = item.get("type")
         if it == "command_execution":
             self.addtool(item.get("id"), "bash", {"command": item.get("command") or ""})
+        elif it == "mcp_tool_call":
+            server = item.get("server") if isinstance(item.get("server"), str) else ""
+            tool = item.get("tool") if isinstance(item.get("tool"), str) else item.get("name")
+            tool = tool if isinstance(tool, str) and tool else "mcp"
+            name = f"{server}.{tool}" if server else tool
+            args = item.get("arguments") if isinstance(item.get("arguments"), dict) else item.get("args")
+            self.addtool(item.get("id"), name, args)
+        elif it == "web_search":
+            query = item.get("query")
+            if not isinstance(query, str) or not query:
+                action = item.get("action")
+                query = action.get("query") if isinstance(action, dict) else ""
+            self.addtool(item.get("id"), "web_search", {"query": query} if isinstance(query, str) and query else None)
+        elif it == "file_change":
+            changes = item.get("changes")
+            paths = [c["path"] for c in changes if isinstance(c, dict) and isinstance(c.get("path"), str) and c["path"]] if isinstance(changes, list) else []
+            self.addtool(item.get("id"), "file_change", {"path": ", ".join(paths)} if paths else None)
         elif it == "reasoning":
             self.phase = "thinking"
+            self.push(self._thinkingline(item.get("text")))
         elif it == "agent_message":
             self.phase = "writing"
             self.push(_statusline(item.get("text"), self.prefixes))
@@ -293,11 +419,14 @@ class _Activity:
         if st == "tool":
             idx = step.get("step_index")
             sid = f"agy:{idx}" if idx is not None else ""
-            self.addtool(sid, step.get("tool_name") or "tool", step.get("args"))
+            self.addtool(sid, step.get("tool_name") or "tool", _step_params(step))
+        elif st == "thinking":
+            self.phase = "thinking"
         elif st == "agent_response":
             self.phase = "writing"
-            if step.get("state") == "DONE":
-                self.push(_statusline(step.get("text_delta"), self.prefixes))
+            idx = step.get("step_index")
+            key = f"agy:{idx}" if idx is not None else "agy"
+            self._delta(key, step.get("text_delta"), step.get("state") == "DONE", idx is not None)
 
     def _opencode(self, kind, part):
         if not isinstance(part, dict):
@@ -317,12 +446,17 @@ class _Activity:
         kind = event.get("type")
         if kind == "assistant":
             self._assistant(event.get("message"))
+        elif kind == "stream_event":
+            self._stream(event.get("event"))
         elif kind in ("item.started", "item.completed"):
             self._codex(event.get("item"))
         elif kind in ("tool_use", "text"):
             self._opencode(kind, event.get("part"))
         elif kind == "reasoning":
             self.phase = "thinking"
+            part = event.get("part")
+            if isinstance(part, dict):
+                self.push(self._thinkingline(part.get("text")))
         elif event.get("event") == "step_update":
             self._step(event.get("step_update"))
 
