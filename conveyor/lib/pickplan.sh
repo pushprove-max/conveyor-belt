@@ -196,15 +196,17 @@ planfail() { # <the candidate: what changed>
   echo "conveyor: 3 of the pick's planned candidates were picked, held or shut since its plan; nothing is picked, and the pick plans again" >&2; return 2
 }
 # The commit's check of a candidate against <the control record> read under the lock: what changed since the plan, or
-# nothing. An issue (<issue>, 0 for a card) held; a rule, the dependency guard or a force changed, or a start seen left
-# (the queue's reading of each candidate, jq/upnext.jq and testpick(), rests on them); out of the release limit read
-# under the lock (RELONLY: rellimit(), lib/pick.sh), by the issue's number or the card's names (<names>, a json list).
-# A start seen that only grew (a `control now` or a release since: issue 2689) changes no candidate of the plan: it
-# lets only its own issues out of a hold, and those the plan read as held are none of its candidates.
+# nothing. An issue (<issue>, 0 for a card) held; a rule or the dependency guard changed; or, for an issue, its own
+# forced entry changed or it left startSeen (the queue's reading of each candidate, jq/upnext.jq and testpick(), rests
+# on them); or out of the release limit read under the lock (RELONLY: rellimit(), lib/pick.sh), by the issue's number or
+# the card's names (<names>, a json list). A start seen that only grew (a `control now` or a release since: issue 2689)
+# changes no candidate of the plan: it lets only its own issues out of a hold, and those the plan read as held are none
+# of its candidates. A start seen or forced change for another issue changes no candidate of the plan.
 planctl() { # <the control record> <issue, or 0> [<names>]
-  jq -r --slurpfile p "$GHPLAN/reads/pick.ctl" --argjson n "$2" --argjson e "${3:-[]}" --argjson rel "${RELONLY:-null}" 'def k: [.rules, .depGuard, .forced];
+  jq -r --slurpfile p "$GHPLAN/reads/pick.ctl" --argjson n "$2" --argjson e "${3:-[]}" --argjson rel "${RELONLY:-null}" 'def k: [.rules, .depGuard];
     . as $c | if $n != 0 and ($n | IN($c.held[]?)) then "held"
-    elif k != ($p[0] | k) or (($p[0].startSeen // []) - ($c.startSeen // [])) != [] then "a rule of the control record changed"
+    elif k != ($p[0] | k) then "a rule of the control record changed"
+    elif $n != 0 and (($n | IN($c.forced[]?)) != ($n | IN($p[0].forced[]?)) or (($n | IN($p[0].startSeen[]?)) and ($n | IN($c.startSeen[]?) | not))) then "a rule of the control record changed"
     elif $rel != null and (if $n != 0 then $n | IN($rel.issues[]?) else any($e[]; IN($rel.cards[]?)) end | not) then "out of the release limit"
     else empty end' <<<"$1"
 }
@@ -371,17 +373,27 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpi
 # of retried, no card with no GitHub issue is either, whatever lane would take it (testpick() looking only, TCPROBE,
 # or in the commit the plan's reading of them, tcq()):
 # Tests page cards that no free lane takes are no empty queue. False when that look fails, and in the commit when a
-# rule changed since the plan (planctl(), read under the lock) and the plan had an untaken ready issue or card to
-# reject: a plan that had no ready candidate at all is still empty.
+# rule, or an untaken ready issue's own forced or startSeen state, changed since the plan (planctl(), read under the
+# lock) and the plan had an untaken ready issue or card to reject: a plan that had no ready candidate at all is still
+# empty.
 pickempty() { # <the queue's lines> <the open issues json> [retried or ""]
-  local k c
+  local k c q ns n w
   [ -z "${1//[[:space:]]/}" ] || return 1
   if [ "${PICKPASS:-}" = commit ]; then
     c=$(ctl 2>/dev/null) || c=null
+    q=$(pickq "$2" "${3:-}" 2>/dev/null) || return 1
     if [ -n "$(RELONLY='' planctl "$c" 0)" ]; then
-      [ "$(pickq "$2" "${3:-}" 2>/dev/null)" = '[]' ] || return 1
+      [ "$q" = '[]' ] || return 1
       [ -n "${3:-}" ] || [ ! -s "${TACARDS:-}" ] || { k=$(TCPROBE=raw tcq "$2") && [ -z "$k" ]; }
       return
+    fi
+    if [ "$q" != '[]' ]; then
+      ns=$(jq -r '.[].number' <<<"$q" 2>/dev/null) || return 1
+      while read -r n; do
+        [ -n "$n" ] || continue
+        w=$(RELONLY='' planctl "$c" "$n") || return 1
+        [ "$w" != "a rule of the control record changed" ] || return 1
+      done <<<"$ns"
     fi
   fi
   [ -n "${3:-}" ] || [ ! -s "${TACARDS:-}" ] || { k=$(TCPROBE=1 tcq "$2") && [ -z "$k" ]; }

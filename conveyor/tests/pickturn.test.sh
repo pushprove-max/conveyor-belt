@@ -129,3 +129,90 @@ t_pickturnpart() {
   [ "$(jq -s '[.[] | select(.step == "picked" and .entry == "cU")] | length' "$ST/cards.jsonl")" = 0 ] \
     || fail "cU, a review follow-up of #7, was picked though its split part cP was given back during the plan: started $(cat "$T/$CASE/started" 2>&1): $out"
 }
+
+# Bug it catches (#3929): planctl() compared startSeen and forced across all issues, so closing another issue (which
+# drops it from startSeen) or forcing another issue (`control force`) after the plan refused the ready candidate #7
+# with "a rule of the control record changed". Here #9 leaves startSeen and #8 is forced during the plan's GitHub
+# read: #7 still starts, with one plan and one GitHub read.
+t_pickturnother() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02 | jq -c '.body = "Depends on: #9"'), $(issue 9 2026-01-03)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  loop control dep-guard off > /dev/null || fail "control dep-guard off was refused"
+  jq -c '.startSeen = [7, 8, 9]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
+    || fail "startSeen was not seeded"
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn 'c=$(ctl) && ctlput "$c" "$(jq -c ".startSeen -= [9]" <<<"$c")"; echo "drop: $?"
+    locked control force 8 > /dev/null; echo "force: $?"' "$PTPLANS"
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^drop: 0$' <<<"$out" && grep -q '^force: 0$' <<<"$out" || fail "dropping #9 from startSeen or forcing #8 during the plan failed: $out"
+  jq -e '(.startSeen | index(9) == null) and (.forced | index(8) != null)' "$ST/control.json" >/dev/null \
+    || fail "control.json did not record #9 leaving startSeen and #8 forced: $(jq -c '{startSeen, forced}' "$ST/control.json")"
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] && [ "$(ppcount 7)" = 1 ] \
+    || fail "with only #9 leaving startSeen and #8 forced after the plan, #7 did not start: started $(cat "$T/$CASE/started" 2>&1), picked $(ppcount 7): $out"
+  [ "$(cat "$STUB/ghreads")" = 1 ] && [ "$(wc -l < "$T/$CASE/plans")" = 1 ] \
+    || fail "the pick planned again after another issue left startSeen or was forced (GitHub read $(cat "$STUB/ghreads") times, plans $(wc -l < "$T/$CASE/plans")): $out"
+}
+
+# Bug it catches (#3929): holding the candidate's own issue after the plan must still refuse it even when planctl()
+# ignores other issues' startSeen and forced changes, and pickempty() must still report the turn empty (not confuse
+# "held" with a rule change). Here #7 is held during the plan's GitHub read: #7 is not started, the commit says it was
+# held since the plan, and the turn ends empty.
+t_pickturnownhold() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn 'locked control hold 7 > /dev/null; echo "hold: $?"' \
+    'eval "$(declare -f turnpick | sed "1s/^turnpick /ptturnpick /")"; turnpick() { ptturnpick; local r=$?; echo "why: ${TURNWHY:-}"; return "$r"; }'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^hold: 0$' <<<"$out" || fail "control hold 7 during the plan failed: $out"
+  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] && grep -qF "#7: held since the pick's plan" <<<"$out" \
+    || fail "#7, held after the plan, was not refused: started $(cat "$T/$CASE/started" 2>&1), picked $(ppcount 7): $out"
+  grep -qx 'why: empty' <<<"$out" \
+    || fail "with #7 held after the plan and nothing else ready, the turn did not end empty: $out"
+}
+
+# Bug it catches (#3929, E1): pickempty() asked planctl() with issue 0, so it missed a ready issue refused for its own
+# forced or startSeen change after the plan and reported the turn empty instead of none. Here the dependency guard is
+# off, #7 is the only ready issue, and `control force 7` runs during the plan's GitHub read: #7 is refused and the
+# turn does not end empty.
+t_pickturnownrule() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  loop control dep-guard off > /dev/null || fail "control dep-guard off was refused"
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn 'locked control force 7 > /dev/null; echo "force: $?"' \
+    'eval "$(declare -f turnpick | sed "1s/^turnpick /ptturnpick /")"; turnpick() { ptturnpick; local r=$?; echo "why: ${TURNWHY:-}"; return "$r"; }'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^force: 0$' <<<"$out" || fail "control force 7 during the plan failed: $out"
+  [ ! -e "$T/$CASE/started" ] && grep -qF "#7: a rule of the control record changed since the pick's plan" <<<"$out" \
+    || fail "#7, forced after the plan, was not refused: started $(cat "$T/$CASE/started" 2>&1): $out"
+  grep -q '^why: ' <<<"$out" && ! grep -qx 'why: empty' <<<"$out" \
+    || fail "with #7 still ready after control force 7 during the plan, the turn ended empty (or gave no why): $out"
+}
+
+# Bug it catches (#3929): scoping planctl() to the candidate's own issue must still refuse the candidate when its own
+# startSeen entry leaves or its own forced membership changes (added or removed), while still allowing startSeen to
+# grow and ignoring another issue's startSeen or forced change.
+t_pickturnownctl() {
+  setup '[]'
+  fx_in 'GHPLAN=$T/$CASE/plan; mkdir -p "$GHPLAN/reads"
+    base=$(ctl | jq -c ".depGuard = false | .startSeen = [7, 8] | .forced = [7]")
+    printf "%s\n" "$base" > "$GHPLAN/reads/pick.ctl"
+    c_drop=$(jq -c ".startSeen = [8]" <<<"$base")
+    c_unforce=$(jq -c ".forced = []" <<<"$base")
+    c_force9=$(jq -c ".forced = [7, 9]" <<<"$base")
+    c_grow=$(jq -c ".startSeen = [7, 8, 9]" <<<"$base")
+    c_other=$(jq -c ".startSeen = [7] | .forced = [7, 8]" <<<"$base")
+    echo "drop7: $(planctl "$c_drop" 7)"
+    echo "drop7_for8: $(planctl "$c_drop" 8)"
+    echo "unforce7: $(planctl "$c_unforce" 7)"
+    echo "unforce7_for0: $(planctl "$c_unforce" 0)"
+    echo "force9_for9: $(planctl "$c_force9" 9)"
+    echo "force9_for7: $(planctl "$c_force9" 7)"
+    echo "grow9_for9: $(planctl "$c_grow" 9)"
+    echo "other_for7: $(planctl "$c_other" 7)"
+    echo "other_for0: $(planctl "$c_other" 0)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$out" = $'drop7: a rule of the control record changed\ndrop7_for8: \nunforce7: a rule of the control record changed\nunforce7_for0: \nforce9_for9: a rule of the control record changed\nforce9_for7: \ngrow9_for9: \nother_for7: \nother_for0: ' ] \
+    || fail "planctl() did not scope startSeen and forced to the candidate's own issue: $out"
+}
