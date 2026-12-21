@@ -11,6 +11,7 @@ export const V2 = html;
 export const RULES = read('parts/ct-shell-rules.js');
 const NOTIFY_RULES = read('parts/ct-notify-rules.js');
 const UPDATE_RULES = read('parts/update-rules.js');
+const UPDATE_MODAL = read('parts/update-modal.js');
 const OVERLAYS = read('parts/ct-overlays.js');
 const ACCOUNT = read('parts/ct-account.js');
 const TOP = read('parts/ct-top.js');
@@ -27,6 +28,7 @@ document.documentElement.className = 'ct'; document.body.innerHTML = ${JSON.stri
 ${RULES}
 ${NOTIFY_RULES}
 ${UPDATE_RULES}
+${UPDATE_MODAL}
 ${OVERLAYS}
 ${ACCOUNT}
 ${TOP}

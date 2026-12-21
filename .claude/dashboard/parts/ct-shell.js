@@ -501,6 +501,7 @@
   function draw() {
     drawNav(); drawScope(); drawPulse(); drawNeeds(); drawDock(); drawSub(); drawSteer(); drawAlerts(); TOP.place(app); tileLinks();
     if (OV.shows(byId('pulse-pop')) && !byId('pulse-more').contains(document.activeElement)) drawPulseMore();
+    upd.renderIfOpen();
   }
   // ---- the popovers: Scope, Machine Pulse and Menu, and app.js's Preferences, in the overlay slot ----
   const POPS = { 'pill-scope': ['scope-pop', () => drawScopePop()], 'pill-pulse': ['pulse-pop', () => drawPulseMore()], 'btn-mobile-menu': ['menu-pop', () => drawMenu()] };
@@ -855,6 +856,8 @@
     draw();
     const hp = app.panels.get('health');
     if (hp && hp.ctx && hp.state === 'ready' && !hp.body.hidden && !hp.el.hasAttribute('data-ct-off')) hp.ctx.redraw();
+    const mp = app.panels.get('machine-all');
+    if (mp && mp.ctx && mp.state === 'ready' && !mp.body.hidden && !mp.el.hasAttribute('data-ct-off')) mp.ctx.redraw();
   } });
   DA.update = upd;
   const term = CT_TERM.create({

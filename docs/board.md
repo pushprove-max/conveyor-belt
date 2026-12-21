@@ -739,15 +739,17 @@ Keys on the page:
 - `/` goes to the Queue filter.
 - `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists update details, auto-update settings,
   and Telemetry › Health for all users. Admins also get rollback, pin, unpin, check, update, cancel, retry, and sync
-  actions. **Open Conveyor Update details** opens the Conveyor Update modal on its **Details** tab. The rollback and
-  pin entries open the modal on its **Versions, Pin & Rollback** tab. The **Details** tab shows the current version
-  status, any pin banner, drift warnings, and release notes. The **Versions, Pin & Rollback** tab lists available
-  versions with a filter field for all users. Admins see **Switch & pin**, **Rollback & pin**, **Pin here**, or
-  **Unpin** in the version table, plus a **Pin SHA** field that takes a 40-character hexadecimal commit SHA. Picking a
-  version or SHA opens a confirmation box with an optional reason field and a choice between running now and running
-  when idle. **Pin here** and **Pin at current** pin the running version with no restart. When cards are active, click
-  the restart-now button a second time to confirm the restart. While a release run is active, the restart-now button
-  is disabled.
+  actions. **Open Conveyor Update details** opens the Conveyor Update modal on its **Overview & Status** tab. The
+  rollback and pin entries open the modal on its **Versions, Pin & Rollback** tab. The **Overview & Status** tab shows
+  the current version status, any pin banner, drift warnings, the machine-wide update scope table, and collapsible
+  release notes. While draining or applying, it shows a 5-step progress list. When blocked before restart, it shows the
+  pre-check output and **Sync Board** when the Board version differs from the build host. The **Versions, Pin &
+  Rollback** tab lists available versions with a filter field for all users. Admins see **Switch & pin**, **Rollback &
+  pin**, **Pin here**, or **Unpin** in the version table, plus a **Pin SHA** field that takes a 40-character
+  hexadecimal commit SHA. Picking a version or SHA opens a confirmation box with an optional reason field and a choice
+  between running now and running when idle. **Pin here** and **Pin at current** pin the running version with no
+  restart. When cards are active, click the restart-now button a second time to confirm the restart. While a release
+  run is active, the restart-now button is disabled.
 - `t` switches between Dark and Light theme, and `d` switches between Comfortable and Compact density.
 - `?` shows the list of keys, including the Plan shortcuts. `Esc` closes it, and the focus goes back to where it was.
 - On **Plan** (**2. Decisions**), `Alt+1` to `Alt+8` pick an option, and `ArrowLeft` and `ArrowRight` step to the previous or next decision.
@@ -2013,7 +2015,18 @@ as a chip, then the measures **Cards at once** (the cards running of its limit, 
 show as the measure **Rules: builds**, a **Follow-ups** or **No follow-ups** chip and the measure **Never**. Its seats
 show as three measures: **Builder**, **Reviewer** and **Judge**, each with its model, or "off" for a judge that is off.
 **Raise or turn off the limit** in the machine head opens
-that view. It has three rows:
+that view. It has five rows:
+
+- **Conveyor updates**: sets the machine-wide update policy in the host file (`updates`). It applies to
+  `conveyor-machine`, Board, `conveyor-term`, `~/.local/bin/conveyor`, and non-pinned projects. Choose **Auto-update**,
+  **Notify only**, or **Off**, plus the **Machine channel** (**Stable releases** or **Main**) and the **Check
+  interval**. Under **Auto-update**, choose **When idle** or **Quiet window** (with UTC start and end fields in
+  `HH:MM` and **Save window**). Admins also get **Check now** and **Versions, Pin & Rollback…**. Members see the
+  controls disabled with a read-only note.
+- **Machine version pin**: shows whether this machine follows its channel or is pinned to one release or commit SHA.
+  A pin pauses auto-update until unpinned. Admins get **Pin at current** (pins the running version with no restart)
+  when unpinned, **Unpin & resume** when pinned, and **Rollback / Pin specific…** to open the **Versions, Pin &
+  Rollback** tab. Members see a note that an admin manages pins.
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.

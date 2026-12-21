@@ -798,6 +798,137 @@
     return out;
   }
 
+  const HHMM_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+  const SKIP_TAG_RE = /^v?[0-9]+\.[0-9]+\.[0-9]+$/;
+  const UPDATE_INTERVALS = [[15, '15 min'], [30, '30 min'], [60, '1 hour'], [360, '6 hours']];
+  const STEP_DEFS = [
+    [1, 'Stage & verify', 'Verify target read-only tree and sync `board-venv`'],
+    [2, 'Pre-check packs & hooks', 'Run `pack.sh check` and `hooksmissing` for non-pinned projects'],
+    [3, 'Drain active cards & freeze release locks', 'Wait for running cards and hold `relfreeze()`'],
+    [4, 'Restart services & update CLI launcher', 'Restart `conveyor-machine`, refresh `default-version` and `~/.local/bin/conveyor`, renew Board & `conveyor-term`'],
+    [5, 'Verify & reload browser', 'Verify `servicecheck()` and publish new view checksum'],
+  ];
+
+  function policyDetailsOf(cu) {
+    const base = policyOf(cu);
+    const pol = isObj(cu && cu.policy) ? cu.policy : {};
+    const parts = base.windowUtc.split('-');
+    const winStart = parts.length === 2 && HHMM_RE.test(parts[0]) ? parts[0] : '03:00';
+    const winEnd = parts.length === 2 && HHMM_RE.test(parts[1]) ? parts[1] : '05:00';
+    const checkMinutes = Number.isInteger(pol.checkMinutes) && pol.checkMinutes >= 15 && pol.checkMinutes <= 1440 ? pol.checkMinutes : 30;
+    const keepVersions = Number.isInteger(pol.keepVersions) && pol.keepVersions >= 2 && pol.keepVersions <= 10 ? pol.keepVersions : 3;
+    return { ...base, winStart, winEnd, windowUtc: `${winStart}-${winEnd}`, checkMinutes, keepVersions };
+  }
+
+  function validateWindow(start, end) {
+    const s = nonEmpty(start);
+    const e = nonEmpty(end);
+    if (!HHMM_RE.test(s) || !HHMM_RE.test(e)) {
+      return { ok: false, windowUtc: '', error: 'Window times must use HH:MM (UTC), e.g. 03:00 and 05:00.' };
+    }
+    return { ok: true, windowUtc: `${s}-${e}`, error: '' };
+  }
+
+  function skipTagOf(cu) {
+    const lat = latestOf(cu);
+    if (!lat || !lat.rawVersion || !SKIP_TAG_RE.test(lat.rawVersion)) return '';
+    return lat.rawVersion.startsWith('v') ? lat.rawVersion : `v${lat.rawVersion}`;
+  }
+
+  function stepStatusFor(n, state, w) {
+    if (state === 'blocked') {
+      if (w && w.step > 0) return n < w.step ? 'done' : (n === w.step ? 'bad' : 'wait');
+      return n === 1 ? 'done' : (n === 2 ? 'bad' : 'wait');
+    }
+    if (state === 'draining') return n < 3 ? 'done' : (n === 3 ? 'active' : 'wait');
+    if (state === 'applying') {
+      const cur = (w && w.step) || 1;
+      return n < cur ? 'done' : (n === cur ? 'active' : 'wait');
+    }
+    return 'wait';
+  }
+
+  function stepperOf(cu) {
+    const state = stateOf(cu);
+    const w = workerOf(cu);
+    return STEP_DEFS.map(([num, title, desc]) => ({ num, title, desc, status: stepStatusFor(num, state, w) }));
+  }
+
+  function launcherScopeAction(l) {
+    if (!l || !nonEmpty(l.state) || l.state === 'user-managed') return { label: 'Atomic refresh', tone: 'ok' };
+    if (l.state === 'homebrew') return { label: 'Homebrew (left alone)', tone: 'quiet' };
+    if (l.state === 'absent') return { label: 'Not found', tone: 'quiet' };
+    return { label: 'Unmanaged (left alone)', tone: 'warn' };
+  }
+
+  function projectScopeRow(p, runVer, targetVer, targetCommit, blocked) {
+    const repo = nonEmpty(p.repo);
+    if (p.pinned === true) {
+      const ver = fmtVersion(p.release) || shortSha(p.pluginCommit) || 'pinned';
+      return { kind: 'project', label: repo, current: ver, target: ver, action: 'Pinned (unchanged)', tone: 'quiet', pinned: true };
+    }
+    const curVer = fmtVersion(p.release) || shortSha(p.engineCommit) || runVer || '—';
+    const refMatch = isObj(p.refused) && isHex(targetCommit) && sameCommit(p.refused.commit, targetCommit);
+    if (refMatch) return { kind: 'project', label: repo, current: curVer, target: targetVer || '—', action: 'Pack check failed', tone: 'bad', pinned: false };
+    if (blocked) return { kind: 'project', label: repo, current: curVer, target: targetVer || '—', action: 'Pre-check passed', tone: 'ok', pinned: false };
+    return { kind: 'project', label: repo, current: curVer, target: targetVer || curVer, action: 'Machine-wide', tone: 'info', pinned: false };
+  }
+
+  function boardScopeAction(drift, runVer, blocked) {
+    if (!blocked) return { label: 'Install & renew', tone: 'ok' };
+    return drift.drift && runVer ? { label: `Behind host (${runVer})`, tone: 'warn' } : { label: 'Untouched', tone: 'quiet' };
+  }
+
+  function componentScopeRows(cu, run, targetVer, drift, blocked) {
+    const l = isObj(cu.launcher) ? cu.launcher : null;
+    const lp = (l && nonEmpty(l.path)) || '~/.local/bin/conveyor';
+    const lAct = blocked ? { label: 'Untouched', tone: 'quiet' } : launcherScopeAction(l);
+    const bAct = boardScopeAction(drift, run.version, blocked);
+    return [
+      { kind: 'component', label: run.name ? `conveyor-machine (${run.name})` : 'conveyor-machine', current: run.version || '—', target: targetVer || '—', action: blocked ? 'Staged, untouched' : 'Install & restart', tone: blocked ? 'quiet' : 'ok', pinned: false },
+      { kind: 'component', label: 'Board & conveyor-term', current: drift.board.version || run.version || '—', target: targetVer || '—', action: bAct.label, tone: bAct.tone, pinned: false },
+      { kind: 'component', label: `default-version & ${lp}`, current: run.version || '—', target: targetVer || '—', action: lAct.label, tone: lAct.tone, pinned: false },
+    ];
+  }
+
+  function scopeRowsOf(cu) {
+    if (!isObj(cu)) return [];
+    const run = runningOf(cu), lat = latestOf(cu), w = workerOf(cu), drift = driftOf(cu);
+    const blocked = stateOf(cu) === 'blocked';
+    const activeW = w && !w.completedAt ? w : null;
+    const targetVer = (activeW && activeW.target.version) || (lat ? lat.version : run.version);
+    const targetCommit = (activeW && activeW.target.commit) || (lat ? lat.commit : '');
+    const rows = componentScopeRows(cu, run, targetVer, drift, blocked);
+    const projects = Array.isArray(cu.projects) ? cu.projects.filter((p) => isObj(p) && nonEmpty(p.repo)) : [];
+    projects.forEach((p) => rows.push(projectScopeRow(p, run.version, targetVer, targetCommit, blocked)));
+    return rows;
+  }
+
+  function previousVersionOf(cu, versionsData) {
+    if (isObj(versionsData) && Array.isArray(versionsData.versions)) {
+      const prevCommit = nonEmpty(versionsData.previous).toLowerCase();
+      const row = versionsData.versions.find((v) => isObj(v) && (v.previous === true || (prevCommit && sameCommit(nonEmpty(v.commit).toLowerCase(), prevCommit))));
+      if (row) {
+        const commit = nonEmpty(row.commit).toLowerCase();
+        return { version: fmtVersion(row.version) || shortSha(commit), rawVersion: nonEmpty(row.version), commit, shortCommit: shortSha(commit) };
+      }
+    }
+    return null;
+  }
+
+  function rulesStatusChipOf(cu) {
+    if (!isObj(cu)) return { label: 'Not read', tone: 'quiet' };
+    const state = stateOf(cu);
+    const pin = pinOf(cu);
+    const run = runningOf(cu);
+    const lat = latestOf(cu);
+    if (pin) return { label: `Pinned at ${pin.version}`, tone: 'purple' };
+    if (state === 'blocked') return { label: 'Update blocked', tone: 'bad' };
+    if (state === 'draining' || state === 'applying') return { label: opVerb(workerOf(cu)?.kind), tone: 'info' };
+    if (hasUpdate(cu) && lat) return { label: `${run.version ? `${run.version} → ` : ''}${lat.version} available`, tone: 'info' };
+    return { label: run.version ? `Up to date (${run.version})` : 'Up to date', tone: 'ok' };
+  }
+
   window.UPDATE_RULES = Object.freeze({
     isAdmin,
     shortSha,
@@ -806,6 +937,17 @@
     hasUpdate,
     driftOf,
     stateOf,
+    runningOf,
+    latestOf,
+    workerOf,
+    channelLabel,
+    policyDetailsOf,
+    validateWindow,
+    skipTagOf,
+    stepperOf,
+    scopeRowsOf,
+    previousVersionOf,
+    rulesStatusChipOf,
     bannerOf,
     pulsePipOf,
     pulseBlockOf,
@@ -813,6 +955,7 @@
     paletteEntriesOf,
     validatePinSha,
     versionsRowsOf,
+    UPDATE_INTERVALS,
     MUTATING_ACTS: Array.from(MUTATING_ACTS),
   });
 })();

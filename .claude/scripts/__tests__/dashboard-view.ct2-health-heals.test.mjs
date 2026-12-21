@@ -336,7 +336,7 @@ test('⌘K Rollback/Pin and Health update buttons open Versions modal and post r
   await settle();
   modal = w.document.getElementById('update-modal');
   assert.ok(modal && !modal.hidden, '⌘K Open Conveyor Update details opened modal');
-  assert.equal(modal.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Details');
+  assert.equal(modal.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Overview & Status');
   w.CT_OVERLAYS.close(false);
 
   // Admin selects Rollback from ⌘K -> opens Versions modal -> posts /api/update/rollback.
