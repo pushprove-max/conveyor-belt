@@ -231,12 +231,221 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
 # moved (the last move, kept across runs, so the page says the restart was on new code; with
 # restartFailed while its restart has not succeeded, which each run retries)}.
 # A Board whose code is not in that checkout (one the plugin installed for a project: $BOARD is the install's) leaves
-# the checkout alone: no fetch, no move, no restart. Its record has head, error, ahead and moved null and install
-# (board_install, dashboard_panels.sh).
+# the checkout alone: no fetch, no move, no restart. Its update.json record has head, error, ahead and moved null and
+# install (board_install, dashboard_panels.sh); update_installed() then runs self-update check --json, writes
+# $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, skip/refused guards,
+# quiet-window timing, and an unlocked self-update.lock allow (backing off failed auto-checks for UPDATE_FAIL_BACKOFF seconds).
+UPDATE_FAIL_BACKOFF=3600
+# in_update_window <windowUtc> <epoch> -- 0 when <epoch>'s UTC HH:MM lies inside half-open [start, end), handling
+# midnight wrap (e.g. 23:00-02:00). Returns 1 when outside, equal bounds, or not strict 24-hour HH:MM-HH:MM.
+in_update_window() {
+  local win=${1:-} now=${2:-} hm sh sm eh em nh nm s e n
+  [[ $win =~ ^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || return 1
+  sh=${BASH_REMATCH[1]} sm=${BASH_REMATCH[2]} eh=${BASH_REMATCH[3]} em=${BASH_REMATCH[4]}
+  [[ $now =~ ^[0-9]+$ ]] || return 1
+  TZ=UTC printf -v hm '%(%H:%M)T' "$now" || return 1
+  nh=${hm%%:*} nm=${hm##*:}
+  s=$((10#$sh * 60 + 10#$sm))
+  e=$((10#$eh * 60 + 10#$em))
+  n=$((10#$nh * 60 + 10#$nm))
+  if [ "$s" -lt "$e" ]; then
+    [ "$n" -ge "$s" ] && [ "$n" -lt "$e" ]
+  elif [ "$s" -gt "$e" ]; then
+    [ "$n" -ge "$s" ] || [ "$n" -lt "$e" ]
+  else
+    return 1
+  fi
+}
+# read_update_dismissed <path> -- prints skipped tag (empty when absent or null). Returns 1 on symlink or invalid shape.
+read_update_dismissed() {
+  local f=$1
+  [ ! -L "$f" ] || { echo "dashboard: $f must not be a symlink" >&2; return 1; }
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] || { echo "dashboard: $f must be a regular file" >&2; return 1; }
+  jq -ers '
+    if length != 1 then error("expected a single JSON object")
+    else .[0] |
+      if type != "object" then error("expected JSON object")
+      elif (keys | sort) != ["skipped"] then error("expected only key skipped")
+      elif .skipped == null then ""
+      elif (.skipped | type) == "string" then .skipped
+      else error("skipped must be a string or null") end
+    end
+  ' "$f"
+}
+# write_conveyor_update <json> -- writes $OUT/conveyor-update.json atomically via same-directory mktemp + mv -f.
+write_conveyor_update() {
+  local tmp=''
+  mkdir -p "$OUT" || return 1
+  tmp=$(mktemp "$OUT/.conveyor-update.json.XXXXXX") || return 1
+  if printf '%s\n' "$1" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$OUT/conveyor-update.json"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+# update_auto_skip <check_ok> <in_backoff> <status_ok> <status_json> <target_ver> <target_commit> <now> <dismissed_ok> <skipped>
+# Prints a short skip reason when auto-apply must not run, or prints nothing when all guards allow apply --auto.
+update_auto_skip() {
+  local check_ok=$1 in_backoff=$2 status_ok=$3 sjson=$4 tver=$5 tcommit=$6 now=$7 d_ok=$8 skipped=$9
+  local mode pin_set when win run_commit
+  [ "$in_backoff" = 0 ] || { echo backoff; return 0; }
+  [ "$check_ok" = 1 ] || { echo check-failed; return 0; }
+  [ "$status_ok" = 1 ] || { echo status-failed; return 0; }
+  IFS=$'\037' read -r mode pin_set when win run_commit < <(
+    jq -r '[(.policy.mode // ""), (if .pin != null or .policy.pin != null then "1" else "0" end), (.policy.when // ""), (.policy.windowUtc // ""), ((.running.machineCommit | strings) // (.running.commit | strings) // (.running.defaultVersion | strings) // "")] | join("\u001f")' <<<"$sjson" 2>/dev/null
+  ) || { echo status-failed; return 0; }
+  [ "$mode" = auto ] || { echo "mode:${mode:-unknown}"; return 0; }
+  [ "$pin_set" = 0 ] || { echo pinned; return 0; }
+  [[ $tcommit =~ ^[0-9a-f]{40}$ ]] || { echo no-target; return 0; }
+  [ "$tcommit" != "$run_commit" ] || { echo up-to-date; return 0; }
+  [ "$d_ok" = 1 ] || { echo dismissed-invalid; return 0; }
+  [ -z "$skipped" ] || { [ "$tver" != "$skipped" ] && [ "$tcommit" != "$skipped" ]; } || { echo skipped; return 0; }
+  if jq -e --arg tc "$tcommit" 'any(.projects[]?; (.refused | objects) and .refused.commit == $tc)' <<<"$sjson" >/dev/null 2>&1; then
+    echo refused; return 0
+  fi
+  if [ "$when" = window ]; then
+    in_update_window "$win" "$now" || { echo outside-window; return 0; }
+  elif [ "$when" != idle ]; then
+    echo "when:${when:-unknown}"; return 0
+  fi
+}
+# _update_worker_running <lock_file> -- 0 when a live self-update worker holds <lock_file> (matching selfupdateapply.sh).
+_update_worker_running() {
+  local lf=$1 rc=0
+  [ -f "$lf" ] && [ ! -L "$lf" ] || return 1
+  ( exec 9<"$lf" 2>/dev/null || exit 2; flock -n 9 ) || rc=$?
+  [ "$rc" = 1 ]
+}
+# _read_json_obj <path> -- prints a compact single JSON object from a regular non-symlink file, else null.
+_read_json_obj() {
+  local f=$1
+  [ -f "$f" ] && [ ! -L "$f" ] && jq -ces 'select(length == 1) | .[0] | objects' "$f" 2>/dev/null || echo null
+}
+# _upd_fail_stamp <now> -- records failed auto-check epoch in $CACHE/conveyor-update-failed-at and prints backoffUntil.
+_upd_fail_stamp() {
+  mkdir -p "$CACHE" && printf '%s\n' "$1" > "$CACHE/conveyor-update-failed-at" || :
+  iso $(($1 + UPDATE_FAIL_BACKOFF))
+}
+# _conveyor_update_payload <now> <inst> <sjson> <cjson> <err_txt> <auto_applied> <skip_reason> <backoff_until>
+# Reads active worker progress and writes $OUT/conveyor-update.json atomically via write_conveyor_update.
+_conveyor_update_payload() {
+  local now=$1 inst=$2 sjson=$3 cjson=$4 err_txt=$5 auto_applied=$6 skip_reason=$7 backoff_until=$8
+  local wf=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/machine/self-update.json worker payload
+  worker=$(_read_json_obj "$wf")
+  payload=$(jq -cn --arg at "$(iso "$now")" --arg inst "$inst" --argjson sj "$sjson" --argjson cj "$cjson" \
+    --argjson wk "$worker" --arg err "$err_txt" --argjson aa "$auto_applied" --arg sr "$skip_reason" --arg bu "$backoff_until" '{
+      checkedAt: (($cj.checkedAt | strings) // $at),
+      install: $inst,
+      channel: (($cj.channel | strings) // ($sj.policy.channel | strings) // null),
+      current: (if ($sj.running | objects) then {
+        version: ($sj.running.version // null),
+        commit: ($sj.running.commit // null),
+        source: ($sj.running.source // null),
+        machineCommit: ($sj.running.machineCommit // null),
+        defaultVersion: ($sj.running.defaultVersion // null)
+      } else null end),
+      latest: ($cj.latest // null),
+      policy: ($sj.policy // null),
+      pin: ($sj.pin // null),
+      launcher: ($sj.launcher // null),
+      activity: ($sj.activity // null),
+      projects: ($sj.projects // []),
+      worker: $wk,
+      error: (if $err != "" then $err else null end),
+      autoApplied: $aa,
+      autoSkipReason: (if $sr != "" then $sr else null end),
+      backoffUntil: (if $bu != "" then $bu else null end)
+    }') || return 1
+  write_conveyor_update "$payload"
+}
+# update_installed <inst> -- collects Conveyor update status and schedules auto-apply for an installed Board.
+update_installed() {
+  local inst=$1 conv=${BOARD%/*}/conveyor/conveyor.sh mach=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/machine now fail_at='' in_backoff=0 backoff_until=''
+  local errf s_out='' s_rc=0 s_ok=0 sjson='{}' c_out='' c_rc=0 c_ok=0 cjson='null' c_err='' prev_check='null'
+  local tver='' tcommit='' skipped='' d_ok=1 skip_reason='' auto_applied=false apply_rc=0 errs=() err_txt='' _e=''
+  now=$(date +%s)
+  fail_at=$(cat "$CACHE/conveyor-update-failed-at" 2>/dev/null) || fail_at=''
+  if [[ $fail_at =~ ^[0-9]+$ ]] && [ "$fail_at" -le "$now" ] && [ $((now - fail_at)) -lt "$UPDATE_FAIL_BACKOFF" ]; then
+    in_backoff=1; backoff_until=$(iso $((fail_at + UPDATE_FAIL_BACKOFF)))
+  fi
+  [ -f "$OUT/conveyor-update.json" ] && [ ! -L "$OUT/conveyor-update.json" ] \
+    && prev_check=$(jq -ces 'select(length == 1) | .[0] | objects | {checkedAt: (.checkedAt // null), channel: (.channel // null), latest: (.latest // null), error: (.error // null)}' "$OUT/conveyor-update.json" 2>/dev/null) \
+    || prev_check=null
+  errf=$(mktemp "$OUT/.upd-err.XXXXXX") || return 1
+  if [ ! -f "$conv" ]; then
+    errs+=("missing conveyor.sh at $conv"); backoff_until=$(_upd_fail_stamp "$now"); skip_reason=check-failed
+    cjson=$(jq -cn --arg at "$(iso "$now")" --arg e "${errs[0]}" '{checkedAt: $at, channel: null, latest: null, error: $e}')
+  else
+    s_out=$(CONVEYOR_MAIN="$PP_MAIN" timeout 120 bash "$conv" self-update status --json 2>"$errf") || s_rc=$?
+    if [ "$s_rc" = 0 ] && sjson=$(jq -ces 'select(length == 1) | .[0] | objects' <<<"$s_out" 2>/dev/null); then
+      s_ok=1
+    else
+      errs+=("self-update status failed: $(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)"); sjson='{}'
+    fi
+    if [ "$in_backoff" = 1 ]; then
+      cjson=$prev_check
+      [ "$cjson" != null ] || cjson=$(jq -c '(.cache | objects) // {checkedAt: null, channel: (.policy.channel // null), latest: null, error: "update check backing off"}' <<<"$sjson")
+      c_err=$(jq -r '.error // empty' <<<"$cjson")
+      [ -z "$c_err" ] || errs+=("$c_err")
+    else
+      : > "$errf"
+      c_out=$(CONVEYOR_MAIN="$PP_MAIN" timeout 120 bash "$conv" self-update check --json 2>"$errf") || c_rc=$?
+      if cjson=$(jq -ces 'select(length == 1) | .[0] | objects' <<<"$c_out" 2>/dev/null); then
+        c_err=$(jq -r '.error // empty' <<<"$cjson")
+        if [ "$c_rc" = 0 ] && [ -z "$c_err" ]; then
+          c_ok=1; rm -f "$CACHE/conveyor-update-failed-at"
+        else
+          backoff_until=$(_upd_fail_stamp "$now")
+          [ -n "$c_err" ] || c_err="self-update check exited $c_rc"
+          errs+=("$c_err")
+        fi
+      else
+        backoff_until=$(_upd_fail_stamp "$now")
+        c_err=$(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)
+        [ -n "$c_err" ] || c_err="self-update check exited $c_rc"
+        errs+=("self-update check failed: $c_err")
+        cjson=$(jq -cn --arg at "$(iso "$now")" --argjson prev "$prev_check" --argjson sj "$sjson" --arg e "self-update check failed: $c_err" \
+          '{checkedAt: $at, channel: (($prev.channel // $sj.policy.channel) // null), latest: (($prev.latest // $sj.cache.latest) // null), error: $e}')
+      fi
+    fi
+    IFS=$'\037' read -r tver tcommit < <(jq -r '[(.latest.version | strings // ""), (.latest.commit | strings // "")] | join("\u001f")' <<<"$cjson" 2>/dev/null) || { tver=''; tcommit=''; }
+    : > "$errf"
+    skipped=$(read_update_dismissed "$OUT/update-dismissed.json" 2>"$errf") || {
+      d_ok=0; errs+=("$(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)"); skipped=''
+    }
+    skip_reason=$(update_auto_skip "$c_ok" "$in_backoff" "$s_ok" "$sjson" "$tver" "$tcommit" "$now" "$d_ok" "$skipped")
+    if [ -z "$skip_reason" ] && _update_worker_running "$mach/self-update.lock"; then
+      skip_reason=in-progress
+    fi
+    if [ -z "$skip_reason" ]; then
+      : > "$errf"
+      if CONVEYOR_MAIN="$PP_MAIN" timeout 120 bash "$conv" self-update apply --auto >/dev/null 2>"$errf"; then
+        auto_applied=true
+      else
+        apply_rc=$?
+        c_err=$(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)
+        [ -n "$c_err" ] || c_err="exit $apply_rc"
+        errs+=("auto-apply failed: $c_err")
+        echo "$(date +%FT%T) dashboard: self-update apply --auto failed: $c_err" >&2
+      fi
+    fi
+  fi
+  rm -f "$errf"
+  if [ "${#errs[@]}" -gt 0 ]; then
+    err_txt=${errs[0]}
+    for _e in "${errs[@]:1}"; do err_txt+="; $_e"; done
+  fi
+  _conveyor_update_payload "$now" "$inst" "$sjson" "$cjson" "$err_txt" "$auto_applied" "$skip_reason" "$backoff_until"
+}
 update() {
   local m=$PP_MAIN br out err='' ahead=null moved from to n restart=false inst
   inst=$(board_install)
-  if [ -n "$inst" ]; then write_update '' null null "$inst"; return; fi
+  if [ -n "$inst" ]; then
+    write_update '' null null "$inst" || return 1
+    update_installed "$inst"
+    return
+  fi
   moved=$(jq -ce '.moved | objects' "$OUT/update.json" 2>/dev/null) || moved=null
   # A restart that failed is still owed, through any later move too.
   if [ "$(jq -r '.restartFailed == true' <<<"$moved")" = true ]; then restart=true; moved=$(jq -c 'del(.restartFailed)' <<<"$moved"); fi

@@ -1716,7 +1716,15 @@ The Board records each successful action in the ruling log.
   waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
   plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
   from, for example "The Board runs from the plugin's install 0123456789ab.", with no Next step. The project's
-  cards that wait for a push show in its **Last push** row.
+  cards that wait for a push show in its **Last push** row. On each update cycle, an installed Board runs
+  `conveyor.sh self-update check --json` and writes `conveyor-update.json` in its output folder. That file holds the
+  running and latest versions, the update policy, any pin, the launcher state, and any active worker progress. The
+  Board also starts a machine-wide Conveyor update with `conveyor.sh self-update apply --auto` when all of these hold:
+  `updates.mode` is `auto` (the default in the host file), `updates.pin` is `null`, no update worker holds
+  `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, and `updates.when`
+  allows it (`idle`, or the UTC time is inside `updates.windowUtc`). Outside `updates.windowUtc`,
+  `conveyor-update.json` stays populated. After a failed automatic check, the Board waits one hour before it checks
+  again.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
   **Push now** for the project of the row, the same buttons as in Push and tests. They are greyed while a push of that
   project is under way, as in Push and tests. When they are on, click one, then click again. A click
