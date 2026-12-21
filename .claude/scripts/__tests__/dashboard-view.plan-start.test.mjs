@@ -794,18 +794,18 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   assert.deepEqual(cardActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
   $(w, `#plan-resume-${PLAN.id}`).click();
   const headerActs = [...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent);
-  assert.deepEqual(headerActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
+  assert.deepEqual(headerActs, ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
   // Archive and Unarchive work directly from the open-plan header.
   $(w, `#plan-archive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/archive`, { repo: 'sample', rev: 1 }]]);
   assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
-    ['Rename', 'Duplicate', 'Unarchive', 'Delete']);
+    ['Rename', 'Move to…', 'Duplicate', 'Unarchive', 'Delete']);
   $(w, `#plan-unarchive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/unarchive`, { repo: 'sample', rev: 2 }]]);
   assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
-    ['Rename', 'Duplicate', 'Archive', 'Delete']);
+    ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
 });
 
 // Bug it catches: after POST api/plans returns 202 and before reread() resolves, Plan flashed "No plan open yet"
