@@ -300,7 +300,7 @@ conflictof() { # <worktree> <base commit, or ""> <why>
   local f=() by=''
   mapfile -t f < <(conflictfiles "$3")
   [ ${#f[@]} -gt 0 ] || { echo '{}'; return 0; }
-  [ -z "$2" ] || by=$(git -C "$1" log -1 --format=%B "$2..refs/heads/$BRANCH" -- "${f[@]}" 2>/dev/null | sed -nE -e 's/^(Closes|Fixes) (#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+)$/\2/p' -e 's/^Conveyor card ([^ ,]+)(, branch [^ ]+)?$/card \1/p'); by=${by%%$'\n'*}
+  [ -z "$2" ] || by=$(git -C "$1" log -1 --format=%B "$2..refs/heads/$BRANCH" -- "${f[@]}" 2>/dev/null | sed -nE -e 's/^(Closes|Fixes) (#[0-9]+|'"$TRACKER_KEY_RE"')$/\2/p' -e 's/^Conveyor card ([^ ,]+)(, branch [^ ]+)?$/card \1/p'); by=${by%%$'\n'*}
   jq -cn --arg by "$by" '$ARGS.positional as $f | ($f | length) as $n | {reason: ("Conflict in "
     + (if $n == 1 then $f[0] elif $n <= 3 then ($f[:-1] | join(", ")) + " and " + $f[-1] else ($f[:3] | join(", ")) + " and \($n - 3) more" end)
     + (if $by == "" then "" else " with \($by)" end))}' --args "${f[@]}"

@@ -134,6 +134,30 @@ class AzdoUrlAndConfigTests(unittest.TestCase):
         with self.assertRaises(TrackerError):
             resolve_tracker_config({"type": "azure-devops", "markdownFields": True}, repo_root="/tmp/none")
 
+    def test_get_tracker_azdo_reads_pack_once(self):
+        # Bug caught: get_tracker() called cli._read_pack() a second time on the azure-devops branch instead of reusing pack.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = os.path.join(tmp, ".conveyor")
+            os.makedirs(cfg_dir)
+            with open(os.path.join(cfg_dir, "project.json"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "tracker": {
+                            "type": "azure-devops",
+                            "host": "http://127.0.0.1:9999",
+                            "org": "acme",
+                            "project": "My Proj",
+                        },
+                        "owners": ["owner@example.com"],
+                    },
+                    fh,
+                )
+            with mock.patch.object(cli, "_read_pack", wraps=cli._read_pack) as read_pack:
+                drv = get_tracker(repo_root=tmp, env={"AZDO_PAT": "pat-1234"})
+            assert isinstance(drv, AzdoTracker)
+            self.assertEqual(read_pack.call_count, 1)
+            self.assertEqual(drv._owners, frozenset({"owner@example.com"}))
+
 
 class AzdoAuthTests(unittest.TestCase):
     def setUp(self):

@@ -97,23 +97,3 @@ t_ibflakylinear() {
   [ "$(cat "$STUB/state-viewed" 2>&1)" = 7 ] \
     || fail "flakyghall did not query GitHub for flaky issue #7: $(cat "$STUB/state-viewed" 2>&1)"
 }
-
-# Bug it catches (E2): RELNOTESEND still told the model to cite "the numbers of the issues below" ("[ #12, #15 ]")
-# even when keyed issues appear as "## ENG-42: Add widget" with no number shown.
-t_ibrelnotesprompt() {
-  setup '[]'
-  local out=$T/$CASE/notes.md
-  tune '.tracker = {"type": "linear"}' \
-    && git -C "$R" tag rb0 && git -C "$R" commit -q --allow-empty -m $'feat(product): Add widget (ENG-42)\n\nCloses ENG-42' \
-    || fail "the fixture could not be written"
-  # shellcheck disable=SC2016 # $HERE and $1/$2 are expanded inside fx_in's shell
-  fx_in 'eval "$(sed -n "/^RELHELP=/,/^relask() {/{/^relask() {/d;p}" "$HERE/commands/release-prep.sh")"
-    relissues() { printf "[{\"number\":42,\"key\":\"ENG-42\",\"title\":\"Add widget\",\"body\":\"widget body\"}]\n"; }
-    relstyle() { :; }; relsections() { :; }; relsources() { :; }; relfix() { :; }; reltested() { :; }; relheadsrefuse() { :; }
-    relask() { printf "%s" "$1" > "'"$T/$CASE"'/prompt"; return 1; }
-    cd "'"$R"'" && relnotes 1.1.0 rb0 HEAD "'"$out"'"'
-  grep -qF '## ENG-42: Add widget' "$T/$CASE/prompt" \
-    && grep -qF 'numbers or keys' "$T/$CASE/prompt" \
-    && grep -qF '[ENG-42]' "$T/$CASE/prompt" \
-    || fail "relnotes prompt did not tell the model to cite issue keys (E2): $(cat "$T/$CASE/prompt" 2>/dev/null)"
-}

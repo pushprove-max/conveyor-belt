@@ -710,7 +710,7 @@ def _removed_priority_update(
     removed_keys = _priority_label_keys(removed_labels)
     if not removed_keys:
         return None
-    if isinstance(current_priority, int) and not isinstance(current_priority, bool):
+    if current_priority is not None:
         current_label = PRIORITY_TO_LABEL.get(current_priority)
         return 0 if current_label is not None and current_label.lower() in removed_keys else None
     if removed_keys & prev_keys:
