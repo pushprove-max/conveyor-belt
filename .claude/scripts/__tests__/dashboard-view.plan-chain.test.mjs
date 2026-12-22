@@ -19,11 +19,11 @@ const test = cases(import.meta.url);
 const ENGINE = `act=$1; shift
 CASE=case
 fail() { printf 'plan chain: %s\\n' "$*" >&2; exit 1; }
+setup() { setup_main || fail "main could not be made"; }
 . "$SRC/tests/wait.sh" && . "$SRC/tests/helpers/plan.sh" || exit 1
 route() { python3 "$ROOT/.claude/scripts/__tests__/plan_route.py" "$@"; }
 case $act in
   start|setup|rename|draft) mkdir -p "$T/$CASE"
-    setup_main || fail "main could not be made"
     pl_setup; ST=$(loop state-dir) || fail "no state folder"
     id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
     pl_wait "$id" done
@@ -100,6 +100,8 @@ test('Load GitHub Issue loses open issue fields or All Plans keeps stale rows af
   try {
     const made = engine(dir, 'start');
     assert.equal(made.status, 0, made.stderr);
+    // Catches pl_setup_nohost calling an undefined setup() (prints setup: command not found to stderr).
+    assert.doesNotMatch(made.stderr, /command not found/, made.stderr);
     const { w, lists } = await board(dir);
     const { id } = lists.at(-1)[0];
     $(w, '#plan-src-issue').click();
