@@ -471,11 +471,6 @@
     } catch { /* Private storage can be unavailable. */ }
   }
 
-  function setActiveId(state, id) {
-    state.activeId = id;
-    if (id) writeLastSession(id);
-  }
-
   function parseOpenMessage(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data) || data.type !== 'conveyor-term-open') return null;
     const sp = new URLSearchParams();
@@ -989,5 +984,5 @@
     };
   }
 
-  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, readLastSession, writeLastSession, setActiveId, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, sessionScopeLabel, statusBarSessionLabel, railSectionTag, fillBannerDiscText, collectChromeEls, createTermChrome });
+  window.DASH_TERM_CHROME = Object.freeze({ isEmbedded, parseOpenParam, parseSessionParam, readLastSession, writeLastSession, parseOpenMessage, parseCapability, focusEscapeKey, requestParentFocus, sessionScopeLabel, statusBarSessionLabel, railSectionTag, fillBannerDiscText, collectChromeEls, createTermChrome });
 })();

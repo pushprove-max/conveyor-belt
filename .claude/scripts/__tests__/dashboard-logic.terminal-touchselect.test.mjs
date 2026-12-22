@@ -14,6 +14,7 @@ const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', i
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
+const TERMINAL_STATE_SRC = readFileSync(new URL('../../dashboard/terminal-state.js', import.meta.url), 'utf8');
 const TERMINAL_WS_SRC = readFileSync(new URL('../../dashboard/terminal-ws.js', import.meta.url), 'utf8');
 const ESC = '\u001b';
 const CELL_W = 8;
@@ -438,6 +439,7 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
 
     // Find open, History open, modal (via syncTouchBar), session change (via resetTouch), and exited session clear touch selection.
     vm.runInNewContext(TERMINAL_FIND_SRC, { window: env.window, document: env.doc });
+    vm.runInNewContext(TERMINAL_STATE_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_WS_SRC, { window: env.window, document: env.doc });
     const makeBtn = () => {
       const listeners = new Map();

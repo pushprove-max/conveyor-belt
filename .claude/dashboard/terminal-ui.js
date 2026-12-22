@@ -699,7 +699,7 @@
     if (state.activeId === sid || ui.historySessionId === sid) closeHistory(ctx, false);
     if (notFound && targetEntry && state.activeId === sid) {
       if (!targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
-        targetEntry.status = 'ended';
+        window.DASH_TERM_STATE.setEntryStatus(targetEntry, 'ended');
       }
       actions.renderChrome();
     } else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) {

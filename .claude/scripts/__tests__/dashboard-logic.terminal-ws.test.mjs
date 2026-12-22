@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
+const STATE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-state.js'), 'utf8');
 
 function createHarness({ readyState = 1, startTimerId = 0, asyncWrite = false } = {}) {
   let nextTimerId = startTimerId;
@@ -32,6 +33,7 @@ function createHarness({ readyState = 1, startTimerId = 0, asyncWrite = false } 
       if (rec) rec.cleared = true;
     },
   };
+  new Function('window', STATE_SRC)(window);
   new Function('window', WS_SRC)(window);
 
   const ws = {

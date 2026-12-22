@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+// Single-source state transitions for /terminal entry connection status and active tab switching.
+(() => {
+  'use strict';
+
+  // 'idle', 'connecting' and 'error' keep reconnectAttempts so backoff still stops at RECONNECT_MAX_ATTEMPTS
+  // (browsers fire WebSocket error right before close(1006)) and leaving a retrying tab keeps its retry count.
+  const STATUS_RESETS = Object.freeze({
+    idle: Object.freeze({ errorMessage: '', programStatus: null }),
+    connecting: Object.freeze({ errorMessage: '', programStatus: null }),
+    connected: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
+    disconnected: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
+    exited: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
+    ended: Object.freeze({ errorMessage: '', programStatus: null, reconnectAttempts: 0 }),
+    error: Object.freeze({ programStatus: null }),
+  });
+
+  const ACTIVE_REASONS = Object.freeze(new Set([
+    'activate',
+    'focus-split',
+    'remove',
+    'prune',
+    'split',
+    'lock',
+    'unload',
+  ]));
+
+  function setEntryStatus(entry, status, message) {
+    if (!Object.prototype.hasOwnProperty.call(STATUS_RESETS, status)) {
+      throw new Error(`Unknown terminal status: ${status}`);
+    }
+    if (!entry) return null;
+    entry.status = status;
+    Object.assign(entry, STATUS_RESETS[status]);
+    if (status === 'error') {
+      entry.errorMessage = typeof message === 'string' ? message : '';
+    }
+    return entry;
+  }
+
+  function switchActive(state, id, reason, hooks) {
+    if (!ACTIVE_REASONS.has(reason)) {
+      throw new Error(`Unknown active tab switch reason: ${reason}`);
+    }
+    const prevId = state.activeId;
+    const nextId = id || null;
+    if (prevId === nextId) return false;
+    const quietReason = reason === 'lock' || reason === 'unload';
+    if (prevId) {
+      if (hooks && typeof hooks.resetTouch === 'function') hooks.resetTouch();
+      if (hooks && typeof hooks.closeHistory === 'function') hooks.closeHistory(false);
+      if (!quietReason && hooks && typeof hooks.clearNotice === 'function') hooks.clearNotice();
+    }
+    state.activeId = nextId;
+    if (nextId && !quietReason && hooks && typeof hooks.saveLastSession === 'function') {
+      hooks.saveLastSession(nextId);
+    }
+    return Boolean(nextId);
+  }
+
+  window.DASH_TERM_STATE = Object.freeze({
+    STATUS_RESETS,
+    ACTIVE_REASONS,
+    setEntryStatus,
+    switchActive,
+  });
+})();

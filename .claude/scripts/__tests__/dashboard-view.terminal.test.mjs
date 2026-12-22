@@ -5866,3 +5866,49 @@ test('Ctrl+V and Ctrl+Shift+V route through DASH_TERM_PASTE with platform, Find 
     page.close();
   }
 });
+
+// Bug it catches: removeSession() did not reset touch keys when ending the active session, leaving Ctrl armed on the next tab
+// if the End modal was dismissed while the kill request was in flight.
+test('ending the active session disarms Ctrl on the touch bar for the next tab', async () => {
+  const baseFetch = makeTouchBarFetch();
+  let resolveKill = null;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms/kill' && opts && opts.method === 'POST') {
+        return new Promise((resolve) => { resolveKill = () => resolve(jsonResp({ ok: true })); });
+      }
+      return baseFetch(url, opts);
+    },
+  });
+  try {
+    const { doc, sockets } = page;
+    const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k2"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    // Dismiss the End modal while the kill request is still in flight, then arm Ctrl on s-k2.
+    doc.getElementById('end-cancel').click();
+    ctrlBtn.click();
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(ctrlBtn.classList.contains('on'), true);
+
+    resolveKill();
+    await settle();
+    await settle();
+    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-k1"]').classList.contains('active'));
+    assert.equal(ctrlBtn.disabled, false);
+    assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(ctrlBtn.classList.contains('on'), false);
+  } finally {
+    page.close();
+  }
+});

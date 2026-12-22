@@ -11,6 +11,7 @@ const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-u
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
 const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
 const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
+const STATE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-state.js'), 'utf8');
 const PASTE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-paste.js'), 'utf8');
 
 function loadUi() {
@@ -33,8 +34,15 @@ function loadModals() {
   return window.DASH_TERM_MODALS;
 }
 
+function loadState() {
+  const window = {};
+  new Function('window', STATE_SRC)(window);
+  return window.DASH_TERM_STATE;
+}
+
 function loadWs() {
   const window = {};
+  new Function('window', STATE_SRC)(window);
   new Function('window', SRC)(window);
   new Function('window', WS_SRC)(window);
   return window.DASH_TERM_WS;
@@ -619,4 +627,114 @@ test('pasteShortcutAction classifies Ctrl+V, Ctrl+Shift+V, and Cmd+V per platfor
   assert.equal(paste.pasteShortcutAction(kd({ type: 'keyup', ctrlKey: true }), false), null);
   assert.equal(paste.pasteShortcutAction(kd({ ctrlKey: true, key: 'c' }), false), null);
   assert.equal(paste.pasteShortcutAction(null, false), null);
+});
+
+// Bug it catches: terminal status transitions reset different subsets of errorMessage, programStatus, and reconnectAttempts
+// (for example, reconcileClosedSession and finishEndKill reset none), or reset reconnectAttempts on idle/connecting/error.
+test('setEntryStatus applies STATUS_RESETS for every status, keeps reconnectAttempts on idle/connecting/error, and rejects unknown statuses', () => {
+  const { STATUS_RESETS, setEntryStatus } = loadState();
+  const makeDirty = () => ({
+    status: 'connected',
+    errorMessage: 'stale error',
+    programStatus: { state: 'working', progress: 42, label: 'running' },
+    reconnectAttempts: 3,
+  });
+
+  const expectedStatuses = ['idle', 'connecting', 'connected', 'disconnected', 'exited', 'ended', 'error'];
+  assert.deepEqual(Object.keys(STATUS_RESETS).sort(), [...expectedStatuses].sort());
+
+  for (const status of ['connected', 'disconnected', 'exited', 'ended']) {
+    const entry = makeDirty();
+    assert.equal(setEntryStatus(entry, status, 'ignored'), entry);
+    assert.equal(entry.status, status);
+    assert.equal(entry.errorMessage, '');
+    assert.equal(entry.programStatus, null);
+    assert.equal(entry.reconnectAttempts, 0);
+  }
+
+  for (const status of ['idle', 'connecting']) {
+    const entry = makeDirty();
+    assert.equal(setEntryStatus(entry, status, 'ignored'), entry);
+    assert.equal(entry.status, status);
+    assert.equal(entry.errorMessage, '');
+    assert.equal(entry.programStatus, null);
+    assert.equal(entry.reconnectAttempts, 3);
+  }
+
+  const errored = makeDirty();
+  setEntryStatus(errored, 'error', 'ticket failed');
+  assert.equal(errored.status, 'error');
+  assert.equal(errored.errorMessage, 'ticket failed');
+  assert.equal(errored.programStatus, null);
+  assert.equal(errored.reconnectAttempts, 3);
+
+  const erroredEmpty = makeDirty();
+  setEntryStatus(erroredEmpty, 'error');
+  assert.equal(erroredEmpty.errorMessage, '');
+  assert.equal(erroredEmpty.programStatus, null);
+  assert.equal(erroredEmpty.reconnectAttempts, 3);
+
+  assert.equal(setEntryStatus(null, 'idle'), null);
+  assert.throws(() => setEntryStatus(makeDirty(), 'bogus'), /Unknown terminal status/);
+  assert.throws(() => setEntryStatus(makeDirty(), 'toString'), /Unknown terminal status/);
+  assert.throws(() => setEntryStatus(makeDirty(), '__proto__'), /Unknown terminal status/);
+});
+
+// Bug it catches: active tab switches skipped touch/History/notice cleanup (as removeSession did), cleared notices on null->tab,
+// overwrote the saved session on lock/unload, or accepted unknown switch reasons.
+test('switchActive runs hooks per transition reason, preserves saved session on lock/unload, and rejects unknown reasons', () => {
+  const { switchActive } = loadState();
+  const makeLog = () => {
+    const events = [];
+    return {
+      events,
+      hooks: {
+        resetTouch: () => events.push('resetTouch'),
+        closeHistory: (restore) => events.push(`closeHistory:${restore}`),
+        clearNotice: () => events.push('clearNotice'),
+        saveLastSession: (id) => events.push(`save:${id}`),
+      },
+    };
+  };
+
+  // Same active tab is a no-op.
+  const same = makeLog();
+  const stSame = { activeId: 's-1' };
+  assert.equal(switchActive(stSame, 's-1', 'activate', same.hooks), false);
+  assert.deepEqual(same.events, []);
+
+  // null -> tab saves last session and returns true without clearing initial notice/touch/history.
+  const initial = makeLog();
+  const stInit = { activeId: null };
+  assert.equal(switchActive(stInit, 's-1', 'activate', initial.hooks), true);
+  assert.equal(stInit.activeId, 's-1');
+  assert.deepEqual(initial.events, ['save:s-1']);
+
+  // tab -> other tab resets touch, closes history, clears notice, saves new tab, and returns true.
+  const swap = makeLog();
+  const stSwap = { activeId: 's-1' };
+  assert.equal(switchActive(stSwap, 's-2', 'remove', swap.hooks), true);
+  assert.equal(stSwap.activeId, 's-2');
+  assert.deepEqual(swap.events, ['resetTouch', 'closeHistory:false', 'clearNotice', 'save:s-2']);
+
+  // tab -> null (prune/remove last tab) runs cleanup, does not save, and returns false.
+  const clear = makeLog();
+  const stClear = { activeId: 's-1' };
+  assert.equal(switchActive(stClear, null, 'prune', clear.hooks), false);
+  assert.equal(stClear.activeId, null);
+  assert.deepEqual(clear.events, ['resetTouch', 'closeHistory:false', 'clearNotice']);
+
+  // lock/unload resets touch and closes history without clearing notice or saving last session.
+  for (const reason of ['lock', 'unload']) {
+    const q = makeLog();
+    const st = { activeId: 's-1' };
+    assert.equal(switchActive(st, null, reason, q.hooks), false);
+    assert.equal(st.activeId, null);
+    assert.deepEqual(q.events, ['resetTouch', 'closeHistory:false']);
+  }
+
+  // Unknown reason throws without mutating state.
+  const stBad = { activeId: 's-1' };
+  assert.throws(() => switchActive(stBad, 's-2', 'bogus'), /Unknown active tab switch reason/);
+  assert.equal(stBad.activeId, 's-1');
 });

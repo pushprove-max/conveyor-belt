@@ -209,6 +209,7 @@ export async function bootTerminalPage({
     focusQuiet(el) { focusLog.push(el); origQuiet(el); },
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
+  w.eval(read('terminal-state.js'));
   w.eval(read('terminal-ws.js'));
   w.eval(read('terminal-paste.js'));
   w.eval(read('terminal-find.js'));

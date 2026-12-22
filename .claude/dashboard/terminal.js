@@ -7,6 +7,7 @@
   'use strict';
 
   const { WS_PROTO, WS_TICKET_PREFIX, wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
+  const { setEntryStatus, switchActive } = window.DASH_TERM_STATE;
 
   function parseOpenParam(search) { return window.DASH_TERM_CHROME.parseOpenParam(search); }
 
@@ -90,11 +91,16 @@
 
   function clearExternalNotice(sessionId) { termChrome.clearExternalNotice(sessionId); }
 
-  function setEntryError(entry, msg) {
-    entry.status = 'error';
-    entry.programStatus = null;
-    entry.errorMessage = msg;
+  function activeHooks() {
+    return {
+      clearNotice,
+      resetTouch: () => { if (termUi) termUi.resetTouch(); },
+      closeHistory: (restore) => { if (termUi) termUi.closeHistory(restore); },
+      saveLastSession: window.DASH_TERM_CHROME.writeLastSession,
+    };
   }
+
+  function setEntryError(entry, msg) { setEntryStatus(entry, 'error', msg); }
 
   function setErr(el, text) {
     setText(el, text || '');
@@ -152,13 +158,6 @@
     let changed = false;
     for (const [id, entry] of [...state.tabs.entries()]) {
       if (liveIds.has(id) || id === keepId) continue;
-      if (state.activeId === id) {
-        clearNotice();
-        if (termUi) {
-          termUi.resetTouch();
-          termUi.closeHistory(false);
-        }
-      }
       state.tabs.delete(id);
       disposeEntry(entry);
       changed = true;
@@ -174,27 +173,24 @@
       return;
     }
     const keepId = opts && opts.keepId ? opts.keepId : null;
-    const prevActiveId = state.activeId;
     const liveIds = new Set(state.sessions.map((s) => s.id));
     let changed = pruneDeadTabs(liveIds, keepId);
+    let nextId = state.activeId;
     if (state.splitIds && !state.splitIds.every((id) => liveIds.has(id))) {
       const survivor = state.splitIds.find((id) => state.tabs.has(id)) || null;
       state.splitIds = null;
-      if (state.activeId && !state.tabs.has(state.activeId)) {
-        window.DASH_TERM_CHROME.setActiveId(state, survivor || state.tabs.keys().next().value || null);
-      }
+      if (state.activeId && !state.tabs.has(state.activeId)) nextId = survivor || state.tabs.keys().next().value || null;
       changed = true;
     } else if (state.activeId && !state.tabs.has(state.activeId)) {
-      window.DASH_TERM_CHROME.setActiveId(state, state.tabs.keys().next().value || null);
+      nextId = state.tabs.keys().next().value || null;
       changed = true;
     }
+    const shouldReconnect = switchActive(state, nextId, 'prune', activeHooks());
     if (changed) {
       syncPaneVisibility();
       syncViewportLayout();
     }
-    if (state.activeId && state.activeId !== prevActiveId) {
-      reconnectIfIdle(state.tabs.get(state.activeId));
-    }
+    if (shouldReconnect) reconnectIfIdle(state.tabs.get(state.activeId));
   }
 
   async function loadTerms() {
@@ -394,15 +390,13 @@
     window.DASH_TERM_WS.clearReconnectTimer(entry);
     const ui = window.DASH_TERM_UI;
     if (entry.reconnectAttempts >= ui.RECONNECT_MAX_ATTEMPTS) {
-      entry.status = 'disconnected';
-      entry.errorMessage = '';
+      setEntryStatus(entry, 'disconnected');
       renderChrome();
       return;
     }
     entry.reconnectAttempts += 1;
     const delay = ui.reconnectDelayMs(entry.reconnectAttempts);
-    entry.status = 'connecting';
-    entry.errorMessage = '';
+    setEntryStatus(entry, 'connecting');
     renderChrome();
     entry.reconnectTimer = window.setTimeout(() => {
       entry.reconnectTimer = null;
@@ -417,9 +411,7 @@
     ws.addEventListener('open', () => {
       if (entry.ws !== ws) return;
       window.DASH_TERM_WS.clearReconnectTimer(entry);
-      entry.reconnectAttempts = 0;
-      entry.status = 'connected';
-      entry.errorMessage = '';
+      setEntryStatus(entry, 'connected');
       clearExternalNotice(entry.id);
       renderChrome();
       fitAndResize(entry);
@@ -440,17 +432,14 @@
       window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
       if (ev && (ev.code === 1008 || (ev.code === 1000 && ev.reason === 'attachment evicted'))) {
-        entry.reconnectAttempts = 0;
-        entry.errorMessage = '';
         if (ev.code === 1008) state.unlocked = false;
-        entry.status = 'disconnected';
+        setEntryStatus(entry, 'disconnected');
         clearExternalNotice(entry.id);
         renderChrome();
         return;
       }
       if (entry.status !== 'error' || (ev && ev.code === 1006)) {
-        entry.errorMessage = '';
-        entry.status = state.unlocked ? 'connecting' : 'disconnected';
+        setEntryStatus(entry, state.unlocked ? 'connecting' : 'disconnected');
       }
       clearExternalNotice(entry.id);
       renderChrome();
@@ -466,8 +455,7 @@
 
   async function runConnectSession(entry) {
     const seq = (entry.connectSeq += 1);
-    entry.status = 'connecting';
-    entry.errorMessage = '';
+    setEntryStatus(entry, 'connecting');
     restoreLastingError();
     renderChrome();
     let ticketData;
@@ -513,10 +501,7 @@
   function disconnectEntry(entry) {
     if (!entry) return;
     cancelPendingConnect(entry);
-    entry.reconnectAttempts = 0;
-    entry.status = 'disconnected';
-    entry.programStatus = null;
-    entry.errorMessage = '';
+    setEntryStatus(entry, 'disconnected');
     window.DASH_TERM_WS.closeEntryWs(entry);
     if (termUi && (state.activeId === entry.id || termUi.historySessionId() === entry.id)) {
       termUi.resetTouch();
@@ -535,28 +520,28 @@
   }
 
   function removeSession(id) {
-    const prevActiveId = state.activeId;
-    if (state.activeId === id) clearNotice();
     const entry = state.tabs.get(id);
     if (entry) {
       state.tabs.delete(id);
       disposeEntry(entry);
     }
     state.sessions = state.sessions.filter((s) => s.id !== id);
+    let nextId = state.activeId;
     if (state.splitIds && state.splitIds.includes(id)) {
       const other = state.splitIds.find((sid) => sid !== id) || null;
       state.splitIds = null;
-      if (state.activeId === id) window.DASH_TERM_CHROME.setActiveId(state, other);
+      if (state.activeId === id) nextId = other;
     } else if (state.activeId === id) {
-      window.DASH_TERM_CHROME.setActiveId(state, state.tabs.keys().next().value || null);
+      nextId = state.tabs.keys().next().value || null;
     }
+    const shouldReconnect = switchActive(state, nextId, 'remove', activeHooks());
     syncPaneVisibility();
     syncViewportLayout();
     renderChrome();
     fitVisibleEntries();
     if (state.activeId) {
       const nextEntry = state.tabs.get(state.activeId);
-      if (state.activeId !== prevActiveId) reconnectIfIdle(nextEntry);
+      if (shouldReconnect) reconnectIfIdle(nextEntry);
       if (nextEntry && nextEntry.adapter && !state.openModal) focusEntry(nextEntry);
     } else {
       focusQuiet(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
@@ -565,12 +550,7 @@
 
   function focusSplitPane(id) {
     if (!state.splitIds || !state.splitIds.includes(id) || state.activeId === id) return;
-    if (termUi) {
-      termUi.resetTouch();
-      termUi.closeHistory(false);
-    }
-    clearNotice();
-    window.DASH_TERM_CHROME.setActiveId(state, id);
+    switchActive(state, id, 'focus-split', activeHooks());
     syncPaneVisibility();
     renderChrome();
     const entry = state.tabs.get(id);
@@ -606,23 +586,18 @@
     const prevId = state.activeId;
     if (prevId && prevId !== id) {
       const prevEntry = state.tabs.get(prevId);
-      if (termUi) {
-        termUi.resetTouch();
-        termUi.closeHistory(false);
-      }
-      clearNotice();
       if (state.splitIds) {
         state.splitIds = state.splitIds.map((sid) => (sid === prevId ? id : sid));
         if (prevEntry) {
           cancelPendingConnect(prevEntry);
-          if (window.DASH_TERM_WS.closeEntryWs(prevEntry)) prevEntry.status = 'idle';
+          if (window.DASH_TERM_WS.closeEntryWs(prevEntry)) setEntryStatus(prevEntry, 'idle');
         }
       } else if (prevEntry && !prevEntry.ws) {
         cancelPendingConnect(prevEntry);
       }
     }
     const entry = ensurePaneEntry(session);
-    window.DASH_TERM_CHROME.setActiveId(state, id);
+    switchActive(state, id, 'activate', activeHooks());
     syncPaneVisibility();
     renderChrome();
     await mountAndConnectEntry(entry);
@@ -652,14 +627,10 @@
   }
 
   function closeAllTabs() {
-    if (termUi) {
-      termUi.resetTouch();
-      termUi.closeHistory(false);
-    }
+    switchActive(state, null, state.unloading ? 'unload' : 'lock', activeHooks());
     state.splitIds = null;
     for (const entry of state.tabs.values()) disposeEntry(entry);
     state.tabs.clear();
-    state.activeId = null;
     syncPaneVisibility();
     syncViewportLayout();
   }
@@ -789,7 +760,7 @@
     const pair = window.DASH_TERM_UI.pickSplitPair(state.sessions, state.activeId);
     if (!pair) return;
     state.splitIds = pair;
-    window.DASH_TERM_CHROME.setActiveId(state, pair[0]);
+    switchActive(state, pair[0], 'split', activeHooks());
     const entries = pair.map((id) => ensurePaneEntry(state.sessions.find((s) => s.id === id)));
     syncPaneVisibility();
     syncViewportLayout();
