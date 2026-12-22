@@ -1443,8 +1443,8 @@ The Cost panel shows the picked cards in a table with one row for each group and
 
 A judge replay tells you how a different judge would rule on the findings that your judge already ruled on. It runs
 only when you start it. Start it from the Cost panel on the Board, or with
-`conveyor.sh pick replay judge <model> [<effort>] [--last <n>]`. Any well-formed model of an installed CLI works,
-naming its CLI if needed. With no effort, the effort is medium.
+`conveyor.sh pick replay judge [<cli>] <model> [<effort>] [--last <n>]`. Any well-formed model of an installed CLI works.
+Name its CLI before the model if needed. With no effort, the effort is medium.
 
 The replay takes the newest review lines, in the card records and the retried lines, where the judge accepted,
 declined or ruled OUTSIDE findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge

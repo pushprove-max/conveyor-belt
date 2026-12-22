@@ -2229,10 +2229,12 @@ for the capability comparison table.
    - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
      comments**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
      fixer**, **Fix: judge** and **Fix: larger model**. Search rules matches each step row on its own. Each row uses
-     the same CLI, model and effort menus as **Builder**, **Reviewer** and **Judge**: a CLI menu (**Default** with the
-     step's default model, or any installed CLI), a model menu for that CLI only (a search field when a CLI lists more
-     than 50 models, and **Other…** for a custom model name), and an effort menu (with Antigravity per-model efforts).
-     A fix step's default uses the pack's model if set; other steps use the defaults in `control-defaults.json` or the
+     the same CLI, model and effort menus as **Builder**, **Reviewer** and **Judge**. The CLI menu lists **Default**
+     (with the step's default model) and each installed CLI. When you pick **Default**, the model and effort menus stay
+     disabled (**Default model** and **Default effort**). When you pick a CLI, the model menu lists only that CLI's
+     models and **Other…** for a custom name. When a CLI lists more than 50 models, the model menu is a find field. The
+     effort menu lists the efforts for that CLI and model (for Antigravity, the efforts `agy models` lists for that
+     model). A fix step's default uses the pack's model if set. Other steps use the defaults in `control-defaults.json` or the
      first Claude model in force ([Self-heals fix](configuration.md#self-heals-fix)). Changing a menu marks the row
      **Unsaved** and sends nothing until you click **Save** (`conveyor.sh control heals <step> [<cli>] <model>
      [<effort>]`, or `default`, [Commands](commands.md)). **Cancel** discards the draft and restores the saved menus.

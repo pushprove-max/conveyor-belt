@@ -1498,9 +1498,9 @@ Reading the belt:
   issue that the release lets start. It reads the count of cards blocked in a row, `blockrun.json`, from `<dir>`: while
   that count holds new cards ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)), it prints nothing.
   To show the pick of another belt, copy that file with the rest of its state folder.
-- `pick replay judge <model> [<effort>] [--last <n>] [--estimate]` gives the findings that the project's judge ruled
-  on to another judge, and compares the rulings ([Judge replay](configuration.md#judge-replay)). `--estimate` prints
-  the estimated cost, and calls no model.
+- `pick replay judge [<cli>] <model> [<effort>] [--last <n>] [--estimate]` gives the findings that the project's judge
+  ruled on to another judge, and compares the rulings ([Judge replay](configuration.md#judge-replay)). `--estimate`
+  prints the estimated cost and calls no model.
 - `pick models <builder|reviewer|judge> <model>[=<min>-<max>]...` sets the pick list of a seat for the rule Pick
   settings, in `pick.<seat>` of the pack: the models that the judge can give the seat, each with its effort range.
   Leave `<min>` or `<max>` empty for no limit on that side. `pick models <seat> clear` removes the list
