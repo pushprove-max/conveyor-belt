@@ -497,3 +497,33 @@ def fresh():
     # The login page's files; ct-shell.css is there too, so its 302 with no login is the guard's, not a missing file's.
     for f in ('login.html', 'login.js', 'focus.js', 'login.css', 'ct-shell.css', 'icon.svg'):
         shutil.copy(os.path.join(VIEW, f), OUT)
+
+
+def foreman_tmux_wrap_script(log, real_tmux):
+    """Build a tmux wrapper script that logs invocations and keeps Foreman panes alive until killed."""
+    return (
+        '#!/usr/bin/env bash\n'
+        f'printf "TMUX=%s\\t" "${{TMUX-<unset>}}" >> "{log}"\n'
+        f'printf "%s\\n" "$*" >> "{log}"\n'
+        '# Keep spawned Foreman panes alive until /api/terms/kill: the real PLUGIN_ROOT conveyor.sh\n'
+        '# exits immediately in a temp repo, inside a card/lane, or without the CLI on PATH.\n'
+        'args=()\n'
+        'state=0\n'
+        'for a in "$@"; do\n'
+        '  if (( state == 0 )) && [[ "$a" == "new-session" ]]; then\n'
+        '    state=1\n'
+        '  elif (( state == 1 )) && [[ "$a" == "-c" ]]; then\n'
+        '    state=2\n'
+        '  elif (( state == 2 )); then\n'
+        '    state=3\n'
+        '  elif (( state == 3 )); then\n'
+        '    state=4\n'
+        '    if [[ "$a" != ";" && "$a" == *" foreman --cli "* ]]; then\n'
+        '      args+=("read -r _ || true")\n'
+        '      continue\n'
+        '    fi\n'
+        '  fi\n'
+        '  args+=("$a")\n'
+        'done\n'
+        f'exec "{real_tmux}" "${{args[@]}}"\n'
+    )

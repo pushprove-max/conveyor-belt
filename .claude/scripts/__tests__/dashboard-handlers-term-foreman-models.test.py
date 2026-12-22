@@ -47,34 +47,7 @@ class TerminalForemanModels(unittest.TestCase):
         log = os.path.join(sock_dir, 'tmux.log')
         wrap = os.path.join(sock_dir, 'tmux-wrap')
         dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\n', mode=0o600)
-        dh.write(
-            wrap,
-            '#!/usr/bin/env bash\n'
-            f'printf "TMUX=%s\\t" "${{TMUX-<unset>}}" >> "{log}"\n'
-            f'printf "%s\\n" "$*" >> "{log}"\n'
-            '# Keep spawned Foreman panes alive until /api/terms/kill: the real PLUGIN_ROOT conveyor.sh\n'
-            '# exits immediately in a temp repo, inside a card/lane, or without the CLI on PATH.\n'
-            'args=()\n'
-            'state=0\n'
-            'for a in "$@"; do\n'
-            '  if (( state == 0 )) && [[ "$a" == "new-session" ]]; then\n'
-            '    state=1\n'
-            '  elif (( state == 1 )) && [[ "$a" == "-c" ]]; then\n'
-            '    state=2\n'
-            '  elif (( state == 2 )); then\n'
-            '    state=3\n'
-            '  elif (( state == 3 )); then\n'
-            '    state=4\n'
-            '    if [[ "$a" != ";" && "$a" == *" foreman --cli "* ]]; then\n'
-            '      args+=("read -r _ || true")\n'
-            '      continue\n'
-            '    fi\n'
-            '  fi\n'
-            '  args+=("$a")\n'
-            'done\n'
-            f'exec "{REAL_TMUX}" "${{args[@]}}"\n',
-            mode=0o755,
-        )
+        dh.write(wrap, dh.foreman_tmux_wrap_script(log, REAL_TMUX), mode=0o755)
         env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
         res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
                              env=env, capture_output=True, text=True, check=False)
