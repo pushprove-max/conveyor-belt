@@ -35,6 +35,7 @@ function loadModals() {
 
 function loadWs() {
   const window = {};
+  new Function('window', SRC)(window);
   new Function('window', WS_SRC)(window);
   return window.DASH_TERM_WS;
 }

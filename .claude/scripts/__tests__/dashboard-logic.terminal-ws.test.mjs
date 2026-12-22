@@ -20,7 +20,7 @@ function createHarness({ readyState = 1, startTimerId = 0, asyncWrite = false } 
     ArrayBuffer,
     Uint8Array,
     TextEncoder,
-    DASH_TERM_UI: { HISTORY_DEFAULT_LINES: 2000 },
+    DASH_TERM_UI: { HISTORY_DEFAULT_LINES: 2000, clearEntryTouchSelection() {} },
     setTimeout(fn, ms) {
       const rec = { id: nextTimerId++, fn, ms, cleared: false, ran: false };
       timers.push(rec);
