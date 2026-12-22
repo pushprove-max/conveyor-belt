@@ -681,7 +681,7 @@ test('at 390px Queue is one list and its cards show their move buttons, which ar
   const w = page(390, 'board');
   const viewport = w.document.head.querySelectorAll('meta[name="viewport"]');
   assert.equal(viewport.length, 1, 'the page head has one viewport tag');
-  assert.equal(viewport[0].getAttribute('content'), 'width=device-width, initial-scale=1');
+  assert.equal(viewport[0].getAttribute('content'), 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content');
   const style = w.document.head.lastElementChild, board = w.document.querySelector('#panel-board .board');
   const moves = board.querySelector('.board-moves');
   assert.ok(moves, 'a card on Queue has its move buttons');

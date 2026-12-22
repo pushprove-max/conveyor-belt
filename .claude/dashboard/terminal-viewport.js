@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Viewport resize, ResizeObserver, and standalone visualViewport pinning for /terminal (#3930).
+// Viewport resize, ResizeObserver, and visualViewport pinning shared by standalone /terminal and the Board shell (#3930).
 (() => {
   'use strict';
 
@@ -26,7 +26,6 @@
     const innerH = Number(win.innerHeight);
     const vvH = Number(vv.height);
     if (!Number.isFinite(innerW) || !Number.isFinite(innerH) || !Number.isFinite(vvH) || innerW <= 0 || innerH <= 0 || vvH <= 0) return null;
-    if (isHidden(win)) return null;
     const rawTop = Number(vv.offsetTop);
     const safeTop = Number.isFinite(rawTop) && rawTop > 0 ? Math.round(rawTop) : 0;
     return { innerW, innerH, vvH, height: Math.round(vvH), safeTop };
@@ -155,6 +154,7 @@
   }
 
   window.DASH_TERM_VIEWPORT = Object.freeze({
+    watchVisualViewport,
     watchTerminalViewport,
   });
 })();

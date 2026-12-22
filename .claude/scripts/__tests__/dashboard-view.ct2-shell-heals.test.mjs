@@ -3,8 +3,8 @@
 // fails and a draw that changes nothing: what the sub-view ribbon, Menu, the Action Dock and the Tests panel show.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { cssAt, full, next, tick, cases, panel, iso, settle, deliver, TA } from './dashboard-view.helpers.mjs';
-import { v2, live, two, showAt, coreOf, key, $ } from './dashboard-view.ct2-helpers.mjs';
+import { cssAt, read, full, next, tick, cases, panel, iso, settle, deliver, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
+import { v2, live, two, showAt, coreOf, key, $, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -750,4 +750,152 @@ test('timed-pause menu offers durations, gates 5h reset, and ticks countdown chi
   } finally {
     w.fetch = origFetch;
   }
+});
+
+// Stylesheet and HTML head check: jsdom performs no layout or viewport-meta handling, so inspect the shipped text.
+// Bug it catches (#3930 D1/D5): index.html lacked viewport-fit=cover / interactive-widget=resizes-content, or
+// ct-shell.css kept fixed 100dvh without --ct-term-vvh and .term-vv-pin positioning for the embedded Terminal tab.
+test('index.html viewport meta and ct-shell.css embedded Terminal pin rules match soft-keyboard contract', () => {
+  assert.match(V2, /<meta\s+name="viewport"\s+content="[^"]*viewport-fit=cover[^"]*interactive-widget=resizes-content[^"]*">/);
+  const sheet = read('ct-shell.css');
+  assert.match(sheet, /\.ct\[data-ct-dest="terminal"\]\s+body\s*\{[^}]*height:\s*var\(--ct-term-vvh,\s*100dvh\);/);
+  const pinBlock = sheet.match(/\.ct\[data-ct-dest="terminal"\]\.term-vv-pin\s+body\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(pinBlock, /position:\s*fixed;/);
+  assert.match(pinBlock, /top:\s*var\(--ct-term-vv-top,\s*0px\);/);
+  assert.match(pinBlock, /left:\s*0;/);
+  assert.match(pinBlock, /right:\s*0;/);
+  assert.match(pinBlock, /width:\s*100%;/);
+  assert.match(pinBlock, /height:\s*var\(--ct-term-vvh,\s*100dvh\);/);
+  // With viewport-fit=cover, edge-to-edge Board bars and content must clear horizontal safe areas in landscape.
+  for (const sel of ['\\.topbar', '\\.alert-strip', '\\.kpi-strip', '\\.subribbon', '\\.term-view', '\\.main-col']) {
+    assert.match(sheet, new RegExp(`${sel}\\s*\\{[^}]*env\\(safe-area-inset-right\\)[^}]*env\\(safe-area-inset-left\\)`));
+  }
+  assert.match(sheet, /\.action-dock\s*\{[^}]*padding-right:\s*env\(safe-area-inset-right\);/);
+  const phoneBlock = sheet.slice(sheet.indexOf('@media (max-width: 700px)'));
+  assert.match(phoneBlock, /\.topbar\s*\{[^}]*env\(safe-area-inset-top\)[^}]*env\(safe-area-inset-right\)[^}]*env\(safe-area-inset-left\)/);
+  assert.match(phoneBlock, /\.main-col\s*\{[^}]*env\(safe-area-inset-right\)[^}]*env\(safe-area-inset-left\)/);
+});
+
+async function bootTermVv() {
+  const w = v2({ width: 390, before: ON_REPLY });
+  Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+  const scrollCalls = [];
+  w.scrollTo = (x, y) => { scrollCalls.push([x, y]); };
+  Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 0 });
+  const vv = makeFakeVisualViewport(w, { height: 844 });
+  await settle();
+  await settle();
+  const frame = $(w, '#term-frame');
+  const posted = [];
+  Object.defineProperty(frame, 'contentWindow', {
+    configurable: true,
+    value: { postMessage: (msg, origin) => posted.push({ msg, origin }) },
+  });
+  return { w, vv, root: w.document.documentElement, frame, posted, scrollCalls };
+}
+
+// Bug it catches (#3930 D1): embedded Board Terminal tab ignored visualViewport resize/offsetTop, reacted to pinch-zoom
+// or zero height, leaked listeners or pin styles across tab switches, or missed posting conveyor-term-keyboard-closed.
+test('embedded Terminal visualViewport pins, ignores pinch-zoom/zero height, restores with postMessage, and cleans up on tab switch', async () => {
+  const { w, vv, root, posted, scrollCalls } = await bootTermVv();
+  assert.equal(root.dataset.ctDest, 'terminal');
+  assert.equal(vv.counts.resize, 1);
+  assert.equal(vv.counts.scroll, 1);
+
+  // Shrink >= 100px with offsetTop -> pins and sets custom properties on documentElement.
+  vv.height = 480;
+  vv.offsetTop = 24;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '480px');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '24px');
+
+  // Scroll event updates --ct-term-vv-top.
+  vv.offsetTop = 40;
+  vv.emit('scroll');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '40px');
+
+  // Pinch-zoom (scale > 1.01) and zero height are ignored.
+  vv.scale = 1.5;
+  vv.height = 300;
+  vv.offsetTop = 100;
+  vv.emit('resize');
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '480px');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '40px');
+
+  vv.scale = 1;
+  vv.height = 0;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '480px');
+
+  // Returning to full height clears pin/vars, scrolls to (0, 0), and posts conveyor-term-keyboard-closed same-origin.
+  Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 40 });
+  vv.height = 844;
+  vv.offsetTop = 0;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
+    { msg: { type: 'conveyor-term-keyboard-closed' }, origin: w.location.origin },
+  ]);
+
+  // Sub-100px shrink pins and restores without posting keyboard-closed.
+  posted.length = 0;
+  vv.height = 745;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  vv.height = 844;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.deepEqual(posted, []);
+
+  // Android resizes-content (innerHeight shrinks with vv.height) still posts keyboard-closed on >= 100px recovery.
+  Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 480 });
+  vv.height = 480;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+  vv.height = 844;
+  vv.emit('resize');
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [
+    { msg: { type: 'conveyor-term-keyboard-closed' }, origin: w.location.origin },
+  ]);
+
+  // Switching away from Terminal while pinned clears pin/vars, scrolls to (0, 0), removes listeners, and does not post.
+  posted.length = 0;
+  scrollCalls.length = 0;
+  vv.height = 500;
+  vv.offsetTop = 18;
+  vv.emit('resize');
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 18 });
+  $(w, '#nav-live').click();
+  assert.equal(root.dataset.ctDest, 'live');
+  assert.equal(vv.counts.resize, 0);
+  assert.equal(vv.counts.scroll, 0);
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '');
+  assert.deepEqual(scrollCalls, [[0, 0]]);
+  assert.deepEqual(posted, []);
+
+  // Events while on another tab do not re-pin or mutate CSS vars.
+  vv.height = 420;
+  vv.offsetTop = 10;
+  vv.emit('resize');
+  vv.emit('scroll');
+  assert.equal(root.classList.contains('term-vv-pin'), false);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '');
+
+  // Returning to Terminal re-attaches listeners and pins immediately to the already-shrunk viewport.
+  $(w, '#nav-terminal').click();
+  assert.equal(root.dataset.ctDest, 'terminal');
+  assert.equal(vv.counts.resize, 1);
+  assert.equal(vv.counts.scroll, 1);
+  assert.equal(root.classList.contains('term-vv-pin'), true);
+  assert.equal(root.style.getPropertyValue('--ct-term-vvh'), '420px');
+  assert.equal(root.style.getPropertyValue('--ct-term-vv-top'), '10px');
 });

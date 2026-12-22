@@ -34,6 +34,33 @@
     host.append(frame);
   }
 
+  function postKeyboardClosed(ctx) {
+    const frame = ctx.byId('term-frame');
+    if (frame && frame.contentWindow && typeof frame.contentWindow.postMessage === 'function') {
+      frame.contentWindow.postMessage({ type: 'conveyor-term-keyboard-closed' }, window.location.origin);
+    }
+  }
+
+  function syncVvWatch(ctx, isTerm) {
+    if (!isTerm) {
+      if (ctx.vvWatcher) {
+        ctx.vvWatcher.dispose();
+        ctx.vvWatcher = null;
+      }
+      return;
+    }
+    if (ctx.vvWatcher) return;
+    ctx.vvWatcher = window.DASH_TERM_VIEWPORT.watchVisualViewport({
+      win: window,
+      targetEl: document.documentElement,
+      heightVar: '--ct-term-vvh',
+      topVar: '--ct-term-vv-top',
+      pinClass: 'term-vv-pin',
+      isKeyboardOpen: () => true,
+      onKeyboardDismissed: () => postKeyboardClosed(ctx),
+    });
+  }
+
   function syncTermView(ctx, openParams) {
     const isTerm = ctx.getCur().dest === 'terminal' && ctx.state.on;
     const waitTerm = ctx.CT.termWaiting(ctx.known, ctx.getUserMoved(), ctx.getCur().dest, ctx.getAutoOpenTerm());
@@ -41,6 +68,7 @@
     ctx.app().setHidden(ctx.byId('term-view'), !isTerm);
     ctx.app().setHidden(ctx.byId('kpi-strip'), isTerm || waitTerm);
     ctx.app().setHidden(ctx.byId('workspace'), isTerm || waitTerm);
+    syncVvWatch(ctx, isTerm);
   }
 
   function focusTermFrame(ctx) {
@@ -117,7 +145,7 @@
   }
 
   function create(deps) {
-    const ctx = { ...deps, state: { on: false, count: 0 }, loading: false, known: false, lastAt: null };
+    const ctx = { ...deps, state: { on: false, count: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null };
     return {
       isOn: () => ctx.state.on === true,
       isKnown: () => ctx.known,

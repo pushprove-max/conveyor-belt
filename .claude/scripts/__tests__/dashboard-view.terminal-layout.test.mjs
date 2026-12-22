@@ -2,7 +2,7 @@
 // jsdom tests for /terminal 2-pane horizontal Split layout (>= 1100px) and phone rail sheet +
 // sticky touch accessory bar (<= 700px) (#3714).
 import assert from 'node:assert/strict';
-import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, makeFakeVisualViewport, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, jsonResp, makeFakeTermAdapter, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1087,30 +1087,6 @@ test('dismiss button falls back to empty-state New button on desktop when no ter
     page.close();
   }
 });
-
-function makeFakeVisualViewport(w, { height = 844, offsetTop = 0, scale = 1 } = {}) {
-  const target = new w.EventTarget();
-  const counts = { resize: 0, scroll: 0, added: 0, removed: 0 };
-  const vv = {
-    height,
-    offsetTop,
-    scale,
-    addEventListener(type, fn, opts) {
-      counts.added += 1;
-      if (type === 'resize' || type === 'scroll') counts[type] += 1;
-      target.addEventListener(type, fn, opts);
-    },
-    removeEventListener(type, fn, opts) {
-      counts.removed += 1;
-      if (type === 'resize' || type === 'scroll') counts[type] -= 1;
-      target.removeEventListener(type, fn, opts);
-    },
-    emit(type) { target.dispatchEvent(new w.Event(type)); },
-    counts,
-  };
-  Object.defineProperty(w, 'visualViewport', { configurable: true, writable: true, value: vv });
-  return vv;
-}
 
 function bootVvPage({ width = 390, innerHeight = 844, embedded = false, vvOpts = {} } = {}) {
   let vv = null;

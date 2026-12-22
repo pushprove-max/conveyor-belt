@@ -203,7 +203,8 @@ local and remote sessions, the rail header shows each label separated by a comma
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
-  **Keyboard** to open the on-screen keyboard and focus the terminal, and select it again to close the keyboard. Opening
+  **Keyboard** to open the on-screen keyboard and focus the terminal. Both the **Terminal** tab and standalone
+  `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
   **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. Closing the system
   keyboard also turns **Keyboard** off so other buttons do not reopen it. On phones (700 pixels wide or
   less), the terminal also uses smaller text. At 420 pixels wide or less, the top bar wraps the tab strip onto a second

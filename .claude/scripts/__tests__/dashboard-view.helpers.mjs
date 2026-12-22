@@ -693,6 +693,30 @@ export function pageVisibility(w) {
 }
 // seen(w, on): the page's tab is put in view (true) or in the background (false), as the browser tells the page.
 export function seen(w, on) { w.pageHidden = !on; w.document.dispatchEvent(new w.Event('visibilitychange')); }
+// Stub window.visualViewport with controllable height, offsetTop, scale, listener counts, and emit(type).
+export function makeFakeVisualViewport(w, { height = 844, offsetTop = 0, scale = 1 } = {}) {
+  const target = new w.EventTarget();
+  const counts = { resize: 0, scroll: 0, added: 0, removed: 0 };
+  const vv = {
+    height,
+    offsetTop,
+    scale,
+    addEventListener(type, fn, opts) {
+      counts.added += 1;
+      if (type === 'resize' || type === 'scroll') counts[type] += 1;
+      target.addEventListener(type, fn, opts);
+    },
+    removeEventListener(type, fn, opts) {
+      counts.removed += 1;
+      if (type === 'resize' || type === 'scroll') counts[type] -= 1;
+      target.removeEventListener(type, fn, opts);
+    },
+    emit(type) { target.dispatchEvent(new w.Event(type)); },
+    counts,
+  };
+  Object.defineProperty(w, 'visualViewport', { configurable: true, writable: true, value: vv });
+  return vv;
+}
 export function later(w) { for (const t of w.timeouts.splice(0)) t.fn(); }
 // advance(w, ms) moves the page's clock on ms and runs each timer due by then (its `at`), also one a timer sets, in
 // the order they fall due; a timer due later stays queued.
