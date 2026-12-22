@@ -246,7 +246,7 @@ cmd login login.sh 'login'
 cmd help help.sh 'help [<command>]'
 cmd completion completion.sh 'completion <bash|zsh>'
 cmd tuning tuning.sh 'tuning --json'
-cmd tracker tracker.sh 'tracker detect [--json] [--remote <name>] | tracker capabilities [--type <type>] [--json] | tracker test [--json] | tracker auth set|list|remove'
+cmd tracker tracker.sh 'tracker detect [--json] [--remote <name>] | tracker capabilities [--type <type>] [--json] | tracker test [--config <file>] [--token-stdin] [--json] | tracker auth set|list|remove'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }
 # The Board's Setup box's rules (CONVEYOR_SETUP_KEYS, setupkept() in lib/control.sh): read here and kept from the

@@ -166,7 +166,7 @@
     },
     gitlab(t, d) {
       if (d.host && d.host !== 'gitlab.com') t.host = d.host;
-      copyIf(t, d, ['project', 'authRef']); copyVis(t, d);
+      copyIf(t, d, ['repo', 'authRef']); copyVis(t, d);
       if (typeof d.useWorkItems === 'boolean') t.useWorkItems = d.useWorkItems;
     },
     'azure-devops'(t, d) {
@@ -201,7 +201,7 @@
     const dt = det.tracker && typeof det.tracker === 'object' ? det.tracker : {};
     const byType = {
       github: () => ({ type, host: dt.type === 'github' ? det.host || 'github.com' : 'github.com', repo: dt.type === 'github' ? dt.repo || det.slug || '' : '' }),
-      gitlab: () => ({ type, host: dt.type === 'gitlab' ? det.host || 'gitlab.com' : 'gitlab.com', project: dt.type === 'gitlab' ? dt.project || det.slug || '' : '', useWorkItems: true }),
+      gitlab: () => ({ type, host: dt.type === 'gitlab' ? det.host || 'gitlab.com' : 'gitlab.com', repo: dt.type === 'gitlab' ? dt.repo || det.slug || '' : '', useWorkItems: true }),
       'azure-devops': () => ({ type, org: dt.org || '', project: dt.project || repo, repo: dt.repo || '', workItemType: 'Issue', markdownFields: ['System.Description'], stateMap: Object.assign({}, ADO_PRESETS.Agile) }),
       linear: () => ({ type, team: 'ENG', syncPriority: true, stateMap: { done: 'Done', canceled: 'Canceled' }, forge: 'auto' }),
       local: () => ({ type, storage: 'state', path: '.conveyor/issues', autoCommit: false, forge: 'none' }),
@@ -627,7 +627,7 @@
     } else if (d.type === 'gitlab') {
       grid.append(
         makeField(h, 'GitLab host', textInput(h, repo, st, 'tracker-host', d.host, 'gitlab.com', ro, (v) => { d.host = v; clearArm(st); }), 'Supports GitLab.com and Self-Hosted instances.'),
-        makeField(h, 'Project path', textInput(h, repo, st, 'tracker-project', d.project, 'group/subgroup/repo', ro, (v) => { d.project = v; clearArm(st); }), 'Full namespace path, such as `platform/core/infra-api`.'),
+        makeField(h, 'Project path', textInput(h, repo, st, 'tracker-repo', d.repo, 'group/subgroup/repo', ro, (v) => { d.repo = v; clearArm(st); }), 'Full namespace path, such as `platform/core/infra-api`.'),
       );
     } else if (d.type === 'azure-devops') {
       grid.append(

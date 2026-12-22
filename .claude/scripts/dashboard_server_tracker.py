@@ -315,28 +315,24 @@ def safe_refs():
     except tauth.AuthError as e:
         return [], str(e)
 
-def _github_env_with_token(cfg, token):
-    env = dict(os.environ)
-    host = (cfg.get("host") or "").strip().lower()
-    if host and host != "github.com":
-        env["GH_HOST"] = host
-        env["GH_ENTERPRISE_TOKEN"] = token
-    else:
-        env["GH_TOKEN"] = token
-    return env
-
-def _github_draft_reach(cfg, root, remote, token):
+def _run_test_path(cfg, root, remote, env=None, secret=None):
     try:
-        return tcli._driver_reach(
-            cfg, root, include_auth=True, remote=remote, env=_github_env_with_token(cfg, token)
-        )
+        run_env = tcli._token_env(cfg, secret, base_env=env) if secret else env
+        host, repo, vis, checks = tcli._run_test_checks(cfg, root, remote=remote, env=run_env)
     except (tbase.TrackerError, tauth.AuthError) as e:
+        detail = tcli._redact_secret(str(e), secret) if secret else str(e)
         return cfg.get("host"), cfg.get("repo") or cfg.get("project"), None, [
-            {"name": "auth", "ok": False, "detail": str(e)},
+            {"name": "auth", "ok": False, "detail": detail},
             {"name": "access", "ok": False, "detail": "skipped until authenticated"},
             {"name": "labels", "ok": False, "detail": "skipped until authenticated"},
             {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
         ]
+    if secret:
+        host = tcli._redact_secret(host, secret) if isinstance(host, str) else host
+        repo = tcli._redact_secret(repo, secret) if isinstance(repo, str) else repo
+        vis = tcli._redact_secret(vis, secret) if isinstance(vis, str) else vis
+        checks = tcli._redact_checks(checks, secret)
+    return host, repo, vis, checks
 
 def test_tracker(engine, root, payload):
     t0 = time.monotonic()
@@ -351,10 +347,12 @@ def test_tracker(engine, root, payload):
     vis = None
     checks = []
     if isinstance(draft_auth, dict):
+        clean_cfg = {k: v for k, v in cfg.items() if k != "authRef"}
         method = draft_auth.get("method")
         if method == "cli":
-            clean_cfg = {k: v for k, v in cfg.items() if k != "authRef"}
-            host, repo, vis, checks = tcli._run_test_checks(clean_cfg, root, remote=remote)
+            clean_env = dict(os.environ)
+            clean_env.pop(tauth.TOKEN_HOST_ENV, None)
+            host, repo, vis, checks = _run_test_path(clean_cfg, root, remote, env=clean_env)
         elif method == "env":
             ev = draft_auth.get("envVar") or ""
             tok = os.environ.get(ev, "")
@@ -365,25 +363,11 @@ def test_tracker(engine, root, payload):
                     {"name": "labels", "ok": False, "detail": "skipped until authenticated"},
                     {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
                 ]
-            elif ttype == "github":
-                host, repo, vis, checks = _github_draft_reach(cfg, root, remote, tok)
             else:
-                checks = [
-                    {"name": "auth", "ok": True, "detail": f"env var {ev} is set"},
-                    {"name": "access", "ok": False, "detail": f"{ttype} live reach check is not implemented yet"},
-                    {"name": "labels", "ok": False, "detail": f"{ttype} label probe is not implemented yet"},
-                    {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
-                ]
+                host, repo, vis, checks = _run_test_path(clean_cfg, root, remote, secret=tok)
         elif method == "token" and draft_auth.get("token"):
-            if ttype == "github":
-                host, repo, vis, checks = _github_draft_reach(cfg, root, remote, draft_auth["token"])
-            else:
-                checks = [
-                    {"name": "auth", "ok": False, "detail": f"{ttype} token verification is not implemented yet"},
-                    {"name": "access", "ok": False, "detail": "skipped until authenticated"},
-                    {"name": "labels", "ok": False, "detail": "skipped until authenticated"},
-                    {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
-                ]
+            tok = draft_auth["token"]
+            host, repo, vis, checks = _run_test_path(clean_cfg, root, remote, secret=tok)
         else:
             checks = [
                 {"name": "auth", "ok": False, "detail": "no credentials configured"},
@@ -392,24 +376,39 @@ def test_tracker(engine, root, payload):
                 {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
             ]
     else:
-        try:
-            host, repo, vis, checks = tcli._run_test_checks(cfg, root, remote=remote)
-        except (tbase.TrackerError, tauth.AuthError) as e:
-            checks = [
-                {"name": "auth", "ok": False, "detail": str(e)},
-                {"name": "access", "ok": False, "detail": "skipped until authenticated"},
-                {"name": "labels", "ok": False, "detail": "skipped until authenticated"},
-                {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
+        clean_env = dict(os.environ)
+        clean_env.pop(tauth.TOKEN_HOST_ENV, None)
+        host, repo, vis, checks = _run_test_path(cfg, root, remote, env=clean_env)
+        if ttype == "local" and checks and all(bool(c.get("ok")) for c in checks):
+            storage = cfg.get("storage", "state")
+            path_txt = cfg.get("path") or "<state>/local-issues"
+            checks = list(checks) + [
+                {"name": "access", "ok": True, "detail": f"storage target: {path_txt if storage == 'repo' else '<state>/local-issues'}"},
+                {"name": "labels", "ok": True, "detail": "local Markdown frontmatter labels supported"},
+                {"name": "visibility", "ok": True, "detail": "private (local storage); paired forge controls repo visibility"},
             ]
-        else:
-            if ttype == "local":
-                storage = cfg.get("storage", "state")
-                path_txt = cfg.get("path") or "<state>/local-issues"
-                checks = list(checks) + [
-                    {"name": "access", "ok": True, "detail": f"storage target: {path_txt if storage == 'repo' else '<state>/local-issues'}"},
-                    {"name": "labels", "ok": True, "detail": "local Markdown frontmatter labels supported"},
-                    {"name": "visibility", "ok": True, "detail": "private (local storage); paired forge controls repo visibility"},
-                ]
+    if ttype == "linear" and checks:
+        by_n = {c.get("name"): c for c in checks if isinstance(c, dict)}
+        extra = []
+        if "access" not in by_n:
+            if not bool(by_n.get("auth", {}).get("ok")):
+                extra.append({"name": "access", "ok": False, "detail": "skipped until authenticated"})
+            else:
+                parts = [by_n[k] for k in ("team", "project", "states", "forge") if k in by_n]
+                bad = [c for c in parts if not c.get("ok")]
+                if not parts:
+                    extra.append({"name": "access", "ok": False, "detail": "team not checked"})
+                elif bad:
+                    extra.append({"name": "access", "ok": False, "detail": "; ".join(f"{c['name']}: {c.get('detail') or 'failed'}" for c in bad)})
+                else:
+                    extra.append({"name": "access", "ok": True, "detail": "; ".join(c.get("detail") or f"{c['name']} ok" for c in parts)})
+        if "visibility" not in by_n:
+            if vis in ("public", "private"):
+                extra.append({"name": "visibility", "ok": True, "detail": f"{vis} (Linear workspace); paired forge controls repo visibility"})
+            else:
+                extra.append({"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"})
+        if extra:
+            checks = list(checks) + extra
     if repo is None:
         repo = cfg.get("project")
     ms = int((time.monotonic() - t0) * 1000)

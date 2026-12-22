@@ -7,7 +7,7 @@
 tracker_usage() {
   echo "usage: conveyor.sh tracker detect [--json] [--remote <name>]" >&2
   echo "       conveyor.sh tracker capabilities [--type <github|gitlab|azure-devops|linear|local>] [--json]" >&2
-  echo "       conveyor.sh tracker test [--json]" >&2
+  echo "       conveyor.sh tracker test [--config <file>] [--token-stdin] [--json]" >&2
   echo "       conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local> --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin]" >&2
   echo "       conveyor.sh tracker auth list [--json]" >&2
   echo "       conveyor.sh tracker auth remove <ref>" >&2

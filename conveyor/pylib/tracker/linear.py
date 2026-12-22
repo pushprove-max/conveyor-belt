@@ -201,7 +201,7 @@ class LinearTracker(TrackerBase):
             return self._resolve_auth_ref(self.auth_ref)
         api_key = self._env.get("LINEAR_API_KEY", "")
         if api_key:
-            mismatch = self._auth_host_mismatch(None, source="LINEAR_API_KEY")
+            mismatch = self._auth_host_mismatch(self._env.get(auth.TOKEN_HOST_ENV), source="LINEAR_API_KEY")
             if mismatch is not None:
                 return None, {"method": "env", **mismatch}
             if auth._has_ctrl(api_key):

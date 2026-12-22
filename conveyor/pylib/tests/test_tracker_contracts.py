@@ -13,8 +13,10 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
+from typing import Any
 from unittest import mock
 
 from pylib.forge.base import ForgeBase
@@ -23,6 +25,7 @@ from pylib.tracker.base import (
     CAPABILITY_KEYS,
     TRACKER_TYPES,
     TrackerBase,
+    TrackerError,
     UnsupportedCapabilityError,
     capabilities_for,
     positive_int,
@@ -239,6 +242,107 @@ class TrackerCliTests(unittest.TestCase):
         rc, _out, err = _capture_cli(["test", "--json"])
         self.assertEqual(rc, 1)
         self.assertIn("invalid tracker.authRef", err)
+
+    def test_token_env_for_all_trackers(self):
+        # Bug caught: _token_env failing to scope AZDO_PAT/LINEAR_API_KEY to tracker host or leaving stale TOKEN_HOST_ENV.
+        tok = "secret-unsaved-tok-4321"
+        base = {"PATH": "/usr/bin", auth.TOKEN_HOST_ENV: "https://stale.example"}
+
+        gh_cloud = cli._token_env({"type": "github"}, tok, base)
+        self.assertEqual(gh_cloud["GH_TOKEN"], tok)
+        self.assertNotIn(auth.TOKEN_HOST_ENV, gh_cloud)
+        gh_ent = cli._token_env({"type": "github", "host": "GH.Corp.Example"}, tok, base)
+        self.assertEqual(gh_ent["GH_HOST"], "gh.corp.example")
+        self.assertEqual(gh_ent["GH_ENTERPRISE_TOKEN"], tok)
+        self.assertNotIn("GH_TOKEN", gh_ent)
+        self.assertNotIn(auth.TOKEN_HOST_ENV, gh_ent)
+        # Bug caught (E3): unset tracker.host with ambient GH_HOST must use GH_ENTERPRISE_TOKEN and clear stale GH_TOKEN.
+        gh_env_host = cli._token_env(
+            {"type": "github", "repo": "o/r"},
+            tok,
+            {**base, "GH_HOST": "GHE.Corp.Example", "GH_TOKEN": "stale-gh-tok"},
+        )
+        self.assertEqual(gh_env_host["GH_HOST"], "ghe.corp.example")
+        self.assertEqual(gh_env_host["GH_ENTERPRISE_TOKEN"], tok)
+        self.assertNotIn("GH_TOKEN", gh_env_host)
+        # Explicit github.com overrides ambient GH_HOST and clears stale GH_ENTERPRISE_TOKEN.
+        gh_override = cli._token_env(
+            {"type": "github", "host": "github.com"},
+            tok,
+            {**base, "GH_HOST": "ghe.corp.example", "GH_ENTERPRISE_TOKEN": "stale-ent-tok"},
+        )
+        self.assertEqual(gh_override["GH_HOST"], "github.com")
+        self.assertEqual(gh_override["GH_TOKEN"], tok)
+        self.assertNotIn("GH_ENTERPRISE_TOKEN", gh_override)
+        with self.assertRaises(TrackerError):
+            cli._token_env({"type": "github", "host": "https://bad.example"}, tok, base)
+        self.assertEqual(cli._token_env({"type": "gitlab"}, tok, base)["GITLAB_TOKEN"], tok)
+        az_env = cli._token_env({"type": "azure-devops", "host": "http://127.0.0.1:9999"}, tok, base)
+        self.assertEqual(az_env["AZDO_PAT"], tok)
+        self.assertEqual(az_env[auth.TOKEN_HOST_ENV], "http://127.0.0.1:9999")
+        lin_env = cli._token_env({"type": "linear", "host": "http://127.0.0.1:8888"}, tok, base)
+        self.assertEqual(lin_env["LINEAR_API_KEY"], tok)
+        self.assertEqual(lin_env[auth.TOKEN_HOST_ENV], "http://127.0.0.1:8888")
+        loc_env = cli._token_env({"type": "local"}, tok, base)
+        self.assertNotIn(auth.TOKEN_HOST_ENV, loc_env)
+
+    def test_unsaved_config_token_stdin_and_auth_dedup(self):
+        # Bug caught: unsaved --config/--token-stdin writing auth files, leaking tokens, accepting --token/--token-stdin on local, or duplicating auth checks.
+        tok = "secret-unsaved-tok-4321"
+        repo = os.path.join(self.tmp.name, "unsaved-repo")
+        _init_git_repo(repo)
+        os.chdir(repo)
+        cfg_file = os.path.join(self.tmp.name, "cfg.json")
+        with open(cfg_file, "w", encoding="utf-8") as f:
+            json.dump({"type": "gitlab", "host": "gitlab.example.com", "repo": "grp/app", "authRef": "stale-ref"}, f)
+
+        seen: dict[str, Any] = {}
+
+        def fake_reach(tracker, root, *, include_auth, remote=None, env=None):
+            seen["tracker"] = tracker
+            seen["token"] = (env or {}).get("GITLAB_TOKEN")
+            seen["include_auth"] = include_auth
+            return "gitlab.example.com", "grp/app", "private", [
+                {"name": "auth", "ok": False, "detail": f"bad token {tok}"},
+                {"name": "repo", "ok": False, "detail": "skipped"},
+            ]
+
+        with (
+            mock.patch.object(cli, "_driver_reach", side_effect=fake_reach),
+            mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(f"{tok}\n".encode()))),
+        ):
+            rc, out, err = _capture_cli(["test", "--config", cfg_file, "--token-stdin", "--json"])
+        self.assertEqual(rc, 1, err)
+        self.assertEqual(seen["token"], tok)
+        self.assertNotIn("authRef", seen["tracker"])
+        self.assertNotIn(tok, out)
+        self.assertNotIn(tok, err)
+        self.assertIn("[redacted]", out)
+        self.assertIsNone(json.loads(out)["authRef"])
+        self.assertFalse(os.path.exists(os.path.join(self.xdg, "conveyor", auth.AUTH_FILE)))
+
+        # Refuse --token on argv and --token-stdin on local.
+        rc, _out, err = _capture_cli(["test", "--token", tok])
+        self.assertEqual(rc, 2)
+        self.assertIn("--token-stdin", err)
+        local_cfg = os.path.join(self.tmp.name, "local.json")
+        with open(local_cfg, "w", encoding="utf-8") as f:
+            json.dump({"type": "local", "storage": "state"}, f)
+        rc, _out, err = _capture_cli(["test", "--config", local_cfg, "--token-stdin", "--json"])
+        self.assertEqual(rc, 1)
+        self.assertIn("not supported for tracker type 'local'", err)
+
+        # authRef with azure-devops replaces checks[-1] on failing driver auth check instead of duplicating auth.
+        auth.set_ref("ado-tok", tracker_type="azure-devops", method="token", host="dev.azure.com", token=tok)
+        fail_extra = [{"name": "auth", "ok": False, "detail": "HTTP 401"}, {"name": "access", "ok": False, "detail": "skipped"}]
+        with mock.patch.object(cli, "_driver_reach", return_value=("dev.azure.com", None, None, fail_extra)):
+            _h, _r, _v, checks = cli._run_test_checks(
+                {"type": "azure-devops", "org": "acme", "project": "p", "authRef": "ado-tok"}, repo
+            )
+        auth_checks = [c for c in checks if c["name"] == "auth"]
+        self.assertEqual(len(auth_checks), 1)
+        self.assertFalse(auth_checks[0]["ok"])
+        self.assertEqual(auth_checks[0]["authRef"], "ado-tok")
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ LOCK_FILE = "tracker-auth.lock"
 STORE_VERSION = 1
 AUTH_TYPES = ("github", "gitlab", "azure-devops", "linear", "local")
 AUTH_METHODS = ("cli", "env", "token")
+TOKEN_HOST_ENV = "CONVEYOR_TRACKER_TOKEN_HOST"
 MAX_BYTES = 256 * 1024
 MAX_TOKEN_BYTES = 16 * 1024
 MAX_FIELD_LEN = 253

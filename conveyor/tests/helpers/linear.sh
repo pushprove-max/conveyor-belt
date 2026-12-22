@@ -9,6 +9,7 @@ import http.server, json, os, sys
 
 port_file, log_file = sys.argv[1], sys.argv[2]
 fail_auth = os.environ.get("LIN_FAIL_AUTH", "0") == "1"
+expect_auth = os.environ.get("LIN_EXPECT_AUTH", "")
 fail_close = os.environ.get("LIN_FAIL_CLOSE", "0") == "1"
 STATES = [
     {"id": "st-todo", "name": "Todo", "type": "unstarted", "position": 0},
@@ -57,7 +58,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 lf.write(json.dumps({"path": self.path, "auth": self.headers.get("Authorization", ""), "query": q.split("(")[0].strip()[:40], "variables": v}) + "\n")
         if self.path != "/graphql":
             return self._reply(404, {"message": f"unexpected path {self.path}"})
-        if fail_auth:
+        if fail_auth or (expect_auth and self.headers.get("Authorization", "") != expect_auth):
             return self._reply(401, {"errors": [{"message": "Invalid API key"}]})
         if "issueUpdate" in q:
             if fail_close:
