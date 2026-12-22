@@ -1195,8 +1195,9 @@ only when it holds none of the owner's work ([Lanes](../docs/lanes.md)).
 
 ## Test slots
 
-Every test run on the machine takes its workers from one pool of test slots, so test runs never share a core with
-each other, whatever number of cards and projects test at once: a card's test run holds a slot until its command and
+Except for the Board pool of a parallel suite (below), every test run on the machine takes its workers from one pool
+of test slots, so those runs never share a core with each other, whatever number of cards and projects test at once:
+a card's test run holds a slot until its command and
 all the command started have ended, and a test runner holds one more for each worker it runs beside the first.
 The host file's `testSlots` is the size of the pool (the default, and the most, is the machine's cores); the pool is the folder
 `/tmp/conveyor-test-slots`, the same for every Conveyor on the machine (`testSlotsDir` names another, for a test of
@@ -1204,7 +1205,11 @@ the slots themselves). A slot is a core: on Linux a test command is pinned to it
 starts without a slot of their own share that one core, and one that cannot be pinned does not start. A pinned test
 command gets `GOMAXPROCS=1`, `RAYON_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`,
 `UV_THREADPOOL_SIZE=2` and `CONVEYOR_WORKER_THREADS=1`, so its thread pools fit the one core; a value already set in
-its environment is kept. A project's runner that wants more cores sources the file
+its environment is kept. In parallel mode, `.conveyor/test-full.sh` sets `CONVEYOR_WORKER_THREADS` for the Board pool
+to the smaller of `CONVEYOR_SUITE_AT_ONCE` (at most the pool's slots) and the usable cores. That replaces an inherited
+value, such as `1` from `slot_mine()`. Where `taskset` is present, the suite runs the pool on those cores with
+`taskset`. If `taskset` is present and the suite cannot read those cores, the suite prints one line and the pool keeps
+its inherited values. A project's runner that wants more cores sources the file
 `CONVEYOR_TEST_SLOTS` names and, for each worker, calls `slot_pool` once, then `slot_take` before the worker,
 `slot_mine` in it and `slot_free` after starting it. When Conveyor runs a card's failing tests on main next to the
 controls, it sets `CONVEYOR_TEST_ONESLOT`: `slot_take` then gives each worker the run's own slot, one at a time, so
