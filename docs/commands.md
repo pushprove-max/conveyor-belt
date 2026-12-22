@@ -539,11 +539,21 @@ Tests:
   result: `pass`, `findings: <n>`, `skipped: missing <tool>`, `execution error: <why>` or `no files`. A command that
   has files to check, but whose trigger file main added after the commit of the worktree and the worktree does not
   have, is `skipped: missing <file>` with the rest of the reason that [Lint](configuration.md#lint) gives. Then it
-  lists the findings that fail the check and make it exit 1: findings on lines that the change added or changed (except
-  unreported `complexity` findings of a command without `ratchet: false`), every finding of a command with
-  `ratchet: false`, and, in a card's worktree, any finding on any line that the card's lint gate reported on the change
-  and that is still there. A finding with a `complexity` code on a changed line of a command without `ratchet: false`
-  that the gate did not report is listed under "The gate decides these" and does not change the exit code. Other
+  lists the findings that fail the check and make it exit 1:
+  - Findings on lines that the change added or changed, except a `complexity` finding on a changed line of a file that
+    the base commit has (the next item covers those). A `complexity` finding in a new file always fails.
+  - A `complexity` finding on a changed line of a file that the base commit has, when the command has no
+    `ratchet: false`, the engine saved the base commit's complexity list for the current base commit and `lint` field,
+    no trigger or `lint.policy` file changed (and the pack's `lint` field did not change), and the base list does not
+    have the same finding in the lines the hunk replaced.
+  - Every finding of a command with `ratchet: false`.
+  - In a card's worktree, any finding on any line that the card's lint gate reported on the change and that is still
+    there.
+
+  A `complexity` finding on a changed line of a file that the base commit has stays under "The gate decides these" and
+  does not change the exit code when the gate did not report it and the base list has the same finding, is missing,
+  cannot be read, or is for another base commit or `lint` field, or a trigger or `lint.policy` file changed (or the
+  pack's `lint` field changed). Other
   findings on lines the change did not touch are only counted. It exits 2 when a command ends in an execution error and
   no finding made it exit 1.
 - `precheck [<issue> <reply file>]` runs, in the worktree it is called in, what the engine checks after a build or fix
