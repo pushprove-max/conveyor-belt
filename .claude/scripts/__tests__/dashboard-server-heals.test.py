@@ -714,15 +714,30 @@ class BoardServer(unittest.TestCase):
             unauth = dh.get(route)
             self.assertEqual((unauth.status, unauth.headers.get('Location')), (302, '/login?next=' + dh.ds.urllib.parse.quote_plus(route)), route)
 
+        # Read expected manifests from shipped index.html with a local regex (not the server parser) so adding a
+        # script or stylesheet needs no test edit, while a fault in dashboard_server_bundle._parse_index_manifest fails.
+        tags = list(dh.ds.re.finditer(
+            r'^[ \t]*(?:<link rel="stylesheet" href="([^"]+)">|<script src="([^"]+)"></script>)[ \t]*\r?$',
+            dh.read(os.path.join(dh.VIEW, 'index.html')), dh.ds.re.MULTILINE,
+        ))
+        expected_css = [m.group(1) for m in tags if m.group(1) is not None]
+        index_scripts = [m.group(2) for m in tags if m.group(2) is not None]
+        self.assertTrue(expected_css, 'index.html must list at least one stylesheet')
+        self.assertTrue(index_scripts, 'index.html must list at least one script')
+        self.assertEqual(index_scripts[-1], 'boot.js')
+        expected_init = index_scripts[:-1]
+        self.assertEqual(expected_init[:2], ['focus.js', 'app.js'])
+
         root = dh.get('/', self.jar, headers=accept)
         idx = dh.get('/index.html', self.jar, headers=accept)
         self.assertEqual((root.status, idx.status, root.headers.get('Content-Encoding'), root.headers.get('ETag')),
                          (200, 200, 'gzip', idx.headers.get('ETag')))
         html_text = gzip.decompress(root.body).decode('utf-8')
-        self.assertIn('<link rel="stylesheet" href="bundle/styles.css" data-fallback="ct-base.css,ct-panels.css,ct-board.css,ct-views.css,ct-floor.css,ct-shell.css">', html_text)
-        self.assertIn('<script src="bundle/core.js"></script>\n<script src="bundle/panels.js"></script>\n<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,head.js,panels/index.js,parts/ct-shell-rules.js,parts/ct-notify-rules.js,parts/update-rules.js,parts/update-modal.js,parts/ct-overlays.js,parts/ct-account.js,parts/ct-top.js,terminal-viewport.js,parts/ct-shell-term.js,parts/ct-shell-update.js,parts/ct-shell-alerts.js,parts/ct-notify.js,parts/ct-shell.js"></script>', html_text)
-        self.assertNotIn('<link rel="stylesheet" href="ct-base.css">', html_text)
-        self.assertNotIn('<script src="app.js"></script>', html_text)
+        self.assertIn(f'<link rel="stylesheet" href="bundle/styles.css" data-fallback="{",".join(expected_css)}">', html_text)
+        self.assertIn('<script src="bundle/core.js"></script>\n<script src="bundle/panels.js"></script>\n'
+                      f'<script src="boot.js" data-bundles="1" data-init="{",".join(expected_init)}"></script>', html_text)
+        self.assertNotIn(f'<link rel="stylesheet" href="{expected_css[0]}">', html_text)
+        self.assertNotIn(f'<script src="{expected_init[1]}"></script>', html_text)
         self.assertEqual(dh.get('/', self.jar, headers=accept + [('If-None-Match', root.headers['ETag'])]).status, 304)
 
         for route, ctype in (('/bundle/styles.css', 'text/css'), ('/bundle/core.js', 'text/javascript'), ('/bundle/panels.js', 'text/javascript')):
@@ -749,14 +764,11 @@ class BoardServer(unittest.TestCase):
 
         # Verify exact manifest order inside each bundle against the shipped files.
         styles_body = dh.get('/bundle/styles.css', self.jar).text
-        self.assertEqual(styles_body, '\n'.join(dh.read(os.path.join(dh.VIEW, f)) for f in (
-            'ct-base.css', 'ct-panels.css', 'ct-board.css', 'ct-views.css', 'ct-floor.css', 'ct-shell.css')) + '\n')
+        self.assertEqual(styles_body, '\n'.join(dh.read(os.path.join(dh.VIEW, f)) for f in expected_css) + '\n')
         core_body = dh.get('/bundle/core.js', self.jar).text
         core_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', core_body, dh.ds.re.MULTILINE)]
-        self.assertEqual(core_order[:17], ['focus.js', 'app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js', 'parts/ct-notify-rules.js',
-                                           'parts/update-rules.js', 'parts/update-modal.js', 'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-top.js',
-                                           'terminal-viewport.js', 'parts/ct-shell-term.js', 'parts/ct-shell-update.js', 'parts/ct-shell-alerts.js', 'parts/ct-notify.js', 'parts/ct-shell.js'])
-        self.assertEqual(core_order[17:], dh.ds._parse_app_parts(dh.read(os.path.join(dh.VIEW, 'app.js'))))
+        self.assertEqual(core_order[:len(expected_init)], expected_init)
+        self.assertEqual(core_order[len(expected_init):], dh.ds._parse_app_parts(dh.read(os.path.join(dh.VIEW, 'app.js'))))
         self.assertIn('window.__DASH_CORE_OK = true;', core_body)
         panels_body = dh.get('/bundle/panels.js', self.jar).text
         panels_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', panels_body, dh.ds.re.MULTILINE)]
