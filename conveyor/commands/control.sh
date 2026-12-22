@@ -19,8 +19,8 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/slices.sh" || exit 1
-# A card's seats, the light judge, Self-heals steps and Pick for me refresh Codex and Antigravity lists first so a
-# model either CLI reports is shown in the catalogue.
+# A card's seats, the light judge, Self-heals steps without a named CLI (except opencode:*) and Pick for me refresh
+# Codex and Antigravity lists first so a model either CLI reports is shown in the catalogue.
 cardclis() {
   local c
   for c in codex antigravity; do
@@ -39,13 +39,17 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   # An OpenCode builder, fix or test-fix seat, and a Self-heals step set to an OpenCode model, are checked by one
   # OpenCode run (up to 60 s) before the lock (occheck()).
   case ${1:-}:${2:-} in model:opencode | fix:opencode | test-fix:opencode) occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $? ;; esac
-  # A Self-heals step set to an OpenCode model is checked once before the lock (occheck()).
-  if [ "${1:-}" = heals ]; then
-    if [ "${3:-}" = opencode ] && [ -n "${4:-}" ]; then
-      occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:4}" || exit $?
+  # A Self-heals step's named CLI is refreshed before the lock (as model|reviewer|judge do), and an OpenCode step is
+  # checked once before the lock (occheck()).
+  if [ "${1:-}" = heals ] && [ -n "${3:-}" ] && [ "${3:-}" != default ]; then
+    if [[ " $CLINAMES " == *" ${3:-} "* ]]; then
+      if [ -n "${4:-}" ]; then
+        hostclis "$3" >/dev/null || :
+        [ "$3" != opencode ] || occheck "$(jq -c '.opencode' <<<"${HOST_R:-}" 2>/dev/null)" "${@:4}" || exit $?
+      fi
     elif [[ ${3:-} == opencode:* ]]; then
       occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $?
-    elif [ -n "${3:-}" ] && [ "${3:-}" != default ]; then
+    else
       cardclis
     fi
   fi
