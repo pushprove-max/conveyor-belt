@@ -4135,7 +4135,7 @@ test('mobile touch bar Copy copies selected terminal text with feedback and hand
     await settle();
     await settle();
     sockets[1].open();
-    notice.textContent = 'current tab notice';
+    doc.querySelector('#term-notice-text').textContent = 'current tab notice';
     resolveWrite();
     await settle();
     assert.equal(notice.textContent, 'current tab notice');
