@@ -98,20 +98,21 @@ Some pack settings that this site names:
     another host, create an `authRef` with `conveyor.sh tracker auth set <ref> --type linear --method <env|token>
     --host <base_url>` and set `tracker.authRef`. Conveyor never forwards Linear's `tracker.authRef` to a paired Git
     forge driver.
-  - `syncPriority` and `closeOnPush`: `true` or `false` flags. `syncPriority` controls syncing priority labels or
-    fields with the tracker. For `linear`, `syncPriority` (default `true`) syncs Linear `priority` values (`1` Urgent
-    to `P0`, `2` High to `P1`, `3` Medium to `P2`, `4` Low to `P3`, `0` No priority) with `P0`-`P3` labels in both
-    directions. `closeOnPush` controls whether pushing landed commits closes matching issues. For `linear`,
-    `closeOnPush` is always `false`, so Conveyor moves Linear issues to `done` and posts a landed-commit comment after
-    `git push` succeeds.
+  - `syncPriority` and `closeOnPush`: `true` or `false` flags. For `linear`, `syncPriority` (default `true`) syncs
+    Linear `priority` values (`1` Urgent to `P0`, `2` High to `P1`, `3` Medium to `P2`, `4` Low to `P3`, `0` No
+    priority) with `P0`-`P3` labels in both directions. For other tracker types, Conveyor checks `syncPriority` in the
+    schema but does not read it yet. `closeOnPush` is checked in the schema and stored, but no tracker driver reads it
+    yet. Close-on-push behavior comes from each driver's fixed `close_on_push` capability in
+    `conveyor.sh tracker capabilities`. For `linear`, that capability is always `false`, so Conveyor moves Linear
+    issues to `done` and posts a landed-commit comment after `git push` succeeds.
   - `storage`, `path` and `autoCommit`: local tracker settings. `storage` is `state` (default, Conveyor's state folder)
     or `repo` (the repository). `path` is a relative directory path for issue files. It defaults to `local-issues` for
     `state` storage and `.conveyor/issues` for `repo` storage. Paths that escape the base folder, use `.git`, or point
     through a symlink fail. Each issue lives in `<NNNN>.md` with YAML frontmatter and an append-only
     `<!-- conveyor:comments -->` section. Label and reopen events append to `events.jsonl`, and `next-id` tracks the
-    next issue number under `.lock`. `autoCommit` is `true` or `false`, for whether repository storage commits issue
-    edits automatically. When `visibility` is unset, `state` storage defaults to `private` and `repo` storage defaults
-    to `public`.
+    next issue number under `.lock`. `autoCommit` is `true` or `false` and is checked in the schema and stored, but
+    Conveyor does not read it yet and does not commit local issue edits automatically. When `visibility` is unset,
+    `state` storage defaults to `private` and `repo` storage defaults to `public`.
   - `visibility`: `public` or `private`. It hints at repository visibility for the tracker or forge.
   - `forge`: `same` (the tracker host), `auto` (detect from the remote) or `none`. It picks the Git forge for pull or
     merge requests, commit statuses and releases. For `linear`, `auto` and `same` pair with a GitHub, GitLab, or Azure
@@ -1854,9 +1855,16 @@ An automatic update does not repeat a target commit whose last automatic attempt
 it starts an apply, the Board's update pass and `self-update apply --auto` read `self-update-history.jsonl` in
 `~/.config/conveyor/machine/`. If the last entry for the target commit is an automatic attempt with state `failed`,
 automatic update skips it with the reason `failed-before`. If it is an automatic attempt with state `idle` and error
-`cancelled`, automatic update skips it with the reason `cancelled-before`. If `self-update-history.jsonl` is a symlink
-or cannot be read, automatic update skips it with the reason `history-invalid`. A new target commit or a manual
-`self-update apply` clears the skip for that target, and the Board's update row shows the skip reason.
+`cancelled`, automatic update skips it with the reason `cancelled-before`. A new target commit or a manual
+`self-update apply` clears `failed-before` and `cancelled-before` for that target, and the Board's update row shows the
+skip reason. If `self-update-history.jsonl` is a symlink, is not a regular file, cannot be read, or contains an invalid
+JSONL line, the Board's update pass skips automatic update with the reason `history-invalid`, and
+`self-update apply --auto` exits `1` with a read error instead of printing `history-invalid`. A new target commit does
+not clear `history-invalid`. A manual `self-update apply` replaces the path with a new regular file (when it is not a
+directory), which clears `history-invalid` for an unreadable file, a non-regular file, or a symlink whose target has no
+invalid JSONL. Because the manual append keeps existing lines (including lines read through a symlink), an invalid
+JSONL line remains until you fix or remove `self-update-history.jsonl`, or until later entries push the line past the
+history limit.
 
 When a loop turn starts no card because the machine holds back new cards, the loop prints the refusal reason from
 `room.json` once until the reason changes. This covers the machine cap, the host pause, another project's turn, an
@@ -2021,8 +2029,11 @@ sessions survive Board restarts.
 
 The build-host shell target (`shell-host`) connects with non-multiplexed SSH (`ssh -tt` with `ControlMaster=no`,
 `ControlPath=none`, `EscapeChar=none` and `StrictHostKeyChecking=accept-new`). Forwarding follows the user's
-`~/.ssh/config`. Polling errors and multiplexed socket resets leave active terminal sessions running. The remote build
-host must run its own `conveyor-term` service.
+`~/.ssh/config`. Polling errors and multiplexed socket resets leave active terminal sessions running. After an SSH or
+remote listing failure, `GET /api/terms` keeps the last `hostError` (when the failure returned an error) and skips
+polling the build host for 5 seconds, doubling on each repeated failure up to 60 seconds. Starting a build-host shell
+from the Board bypasses this wait and clears it on success, so new remote sessions can take up to that wait to appear
+on the terminal page. The remote build host must run its own `conveyor-term` service.
 
 ### xterm.js isolation
 
