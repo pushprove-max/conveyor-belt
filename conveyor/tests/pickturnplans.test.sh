@@ -135,3 +135,50 @@ t_pickturnretriedorder() {
   [ "$RC" = 0 ] && grep -qx 'first: 7' <<<"$out" && grep -qx 'retried: 9 true' <<<"$out" \
     || fail "with retried #10 waiting on #9, reused \"\" plan did not pick #9 ahead of #8 (exit $RC): $out"
 }
+
+# Bug it catches: a $ctl.<field> added to conveyor/jq/upnext.jq without adding it to PLANCTL (lib/pickplan.sh) or to
+# the list of fields checked elsewhere left a pick plan unable to detect changes to that field. Also checks through
+# pick() that changing each whole-queue field of PLANCTL (rules, depGuard, order) between the plan and the commit
+# starts no card on the stale plan.
+t_pickturnctlfields() {
+  setup "[$(issue 7 2026-01-01 P2), $(issue 8 2026-01-02 P2)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  local lim; lim=$(loadlimit 20)
+  ppgh "read -r -t $lim -u 3 _"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '
+    # Check every $ctl.<field> read in upnext.jq against PLANCTL planctl_fields and elsewhere.
+    used=$(jq -Rrn "[inputs | sub(\"#.*\$\"; \"\") | scan(\"\\\\\$ctl\\\\.([A-Za-z_][A-Za-z0-9_]*)\") | .[0]] | unique | .[]" "$CODE/jq/upnext.jq") || exit 1
+    [ -n "$used" ] || { echo "no \$ctl.<field> found in upnext.jq"; exit 1; }
+    elsewhere='"'"'{"guard5h":"cardheld()"}'"'"'
+    missing=$(jq -rn --arg u "$used" --argjson e "$elsewhere" "$PLANCTL"'\''($u | split("\n") | map(select(. != ""))) - planctl_fields - ($e | keys) | .[]'\'') || exit 1
+    [ -z "$missing" ] || { echo "unlisted \$ctl fields: $(tr "\n" " " <<<"$missing")"; exit 1; }
+    # Change each whole-queue field of PLANCTL between the plan and the commit through pick().
+    qfields=$(jq -rn "$PLANCTL"'\''planctl_queue[]'\'') || exit 1
+    [ -n "$qfields" ] || { echo "no planctl_queue fields"; exit 1; }
+    base_ctl=$(ctl) && i=$(cat "$STUB/issues.json") || exit 1
+    mkfifo "$STUB/ingh" "$STUB/go" && exec {ing}<> "$STUB/ingh" || exit 1
+    while read -r f; do
+      [ -n "$f" ] || continue
+      rm -f "$STUB/ghreads" && : > "$ST/cards.jsonl" && printf "%s\n" "$base_ctl" > "$CONTROL" || exit 1
+      pick "" "" "$i" > "$T/$CASE/pick.$f.out" 2>&1 & pp=$!
+      if ! read -r -t '"$lim"' -u "$ing" _; then echo "$f: no GitHub read began"; wait "$pp" || :; exit 1; fi
+      case $f in
+        rules) locked control rules P2=off > /dev/null ;;
+        depGuard) locked control dep-guard off > /dev/null ;;
+        order) locked control order 8 7 > /dev/null ;;
+        *) echo "unknown queue field: $f"; printf "go\n" 1<> "$STUB/go"; wait "$pp" || :; exit 1 ;;
+      esac || { echo "$f: control change failed"; printf "go\n" 1<> "$STUB/go"; wait "$pp" || :; exit 1; }
+      printf "go\n" 1<> "$STUB/go"; wait "$pp" || :
+      echo "$f: picked=$(jq -sc "[.[] | select(.step == \"picked\") | .issue]" "$ST/cards.jsonl") reads=$(cat "$STUB/ghreads" 2>/dev/null || echo 0)"
+    done <<<"$qfields"
+    exec {ing}>&-'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] || fail "t_pickturnctlfields failed (exit $RC): $out"
+  grep -qx 'rules: picked=\[\] reads=1' <<<"$out" \
+    || fail "changing rules between plan and commit started a card on the stale plan: $out"
+  grep -qx 'depGuard: picked=\[\] reads=1' <<<"$out" \
+    || fail "changing depGuard between plan and commit started a card on the stale plan: $out"
+  grep -qx 'order: picked=\[8\] reads=2' <<<"$out" \
+    || fail "changing order between plan and commit did not reject stale #7 and re-plan for #8: $out"
+}
