@@ -390,7 +390,9 @@ const mergeQueues = (queues: Queued[][]): Queued[] => {
 // ORDER's Waiting table with BAD_DEPS_ROW, which names the form and not a missing #N: the line itself is not shown.
 const BAD_DEPS_RULE = /^the line "[\s\S]*", not a list of issues in the form #N$/
 const BAD_DEPS = 'bad Depends on', BAD_DEPS_ROW = 'a Depends on line not in the form Depends on: #N'
-const ruleLabel = (rule: string) => (BAD_DEPS_RULE.test(rule) ? BAD_DEPS : rule)
+const NO_BENEFIT = 'no live benefit'
+// Older snapshots can still hold the long `no live benefit: ...` paragraph as the rule text.
+const ruleLabel = (rule: string) => (BAD_DEPS_RULE.test(rule) ? BAD_DEPS : rule.startsWith(`${NO_BENEFIT}:`) ? NO_BENEFIT : rule)
 const heldCounts = (skipped: unknown, holding: unknown, held: unknown): Record<string, number> => {
   const out: Record<string, number> = {}
   for (const x of Array.isArray(skipped) ? skipped : []) if (x && typeof x === 'object' && one((x as any).rule)) { const k = ruleLabel(one((x as any).rule)); out[k] = (out[k] ?? 0) + 1 }

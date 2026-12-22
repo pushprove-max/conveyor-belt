@@ -200,7 +200,7 @@
   function pick(b, p, belt) {
     const queue = b.queue, waits = b.waits?.filter(c => !c.forced) ?? p?.waiting;
     const held = new Map();
-    for (const c of rows(b.skipped)) held.set(c.rule, (held.get(c.rule) || 0) + 1);
+    for (const c of rows(b.skipped)) { const rule = window.DASH_APP.text.ruleName(c.rule); held.set(rule, (held.get(rule) || 0) + 1); }
     if (b.held?.length) held.set('held', b.held.length);
     const fu = window.DASH_FOLLOWUPS.followups({ belt, queue, cards: b.cards, order: b.control?.order });
     const next = fu.next.length + fu.issues.length;

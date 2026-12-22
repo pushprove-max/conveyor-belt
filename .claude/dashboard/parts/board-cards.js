@@ -55,7 +55,7 @@
     // (a standing rule of Conveyor's own and one not picked for a reason named too), Waiting on #N.
     return issues(x.reasons).map((r) => ({
       split: splitHold(x),
-      you: r.split && splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${r.rule}`, standing: `Skipped by a rule: ${r.rule || 'Conveyor\'s own'}`,
+      you: r.split && splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${S.ctx.text.ruleName(r.rule)}`, standing: `Skipped by a rule: ${S.ctx.text.ruleName(r.rule) || 'Conveyor\'s own'}`,
       waits: `Waiting on ${issues(r.waitsFor).map(S.ctx.depRef).join(', ')}`,
       // A split's umbrella the record does not hold (its hold failed, or a release before control release refused it) is held by its closed card: that chip names the slices.
       card: r.step === 'blocked' ? 'Card blocked (Needs you)' : (r.step === 'closed' && !kinds(x).includes('you') && splitHold(x))
@@ -368,7 +368,7 @@
       card.append(b);
     } else if (kinds(item).includes('standing')) {
       const r = issues(item.reasons).find((x) => x.kind === 'standing');
-      card.append(h('p', 'board-why', `Skipped by a rule of Conveyor's own (${(r && r.rule) || 'not named'}): you cannot queue it from the Board.`));
+      card.append(h('p', 'board-why', `Skipped by a rule of Conveyor's own (${(r && S.ctx.text.ruleName(r.rule)) || 'not named'}): you cannot queue it from the Board.`));
     } else if (kinds(item).includes('rule')) {
       // The rule is changed in Rules: the link opens that tab.
       const p = h('p', 'board-why', 'Skipped by a rule: change it in ');
@@ -425,7 +425,7 @@
     const mk = compact ? metaChip : S.ctx.chip;
     if ((r.kind !== 'rule' && r.kind !== 'standing') || typeof r.rule !== 'string' || !r.rule) return mk(t, tone);
     const c = mk('Skipped by a rule: ', tone);
-    c.lastChild.append(S.ctx.text.named('rule', r.rule));
+    c.lastChild.append(S.ctx.text.named('rule', S.ctx.text.ruleName(r.rule)));
     return c;
   }
   // Queue status tags shared by compact list rows and the Issue Inspector: wait/forced/pinned chips plus queueTags().

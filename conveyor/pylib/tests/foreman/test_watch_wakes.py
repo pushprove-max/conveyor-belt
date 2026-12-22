@@ -263,6 +263,32 @@ class NewHeldOnce(Watcher):
         self.assertIn("held as the umbrella of a split: waits for ca cb", out.getvalue())
         self.assertNotIn("your hold", out.getvalue())
 
+    def test_benefit_wake_and_status_use_short_text_even_for_old_long_rule(self):
+        # Bug (#3954): the benefit wake printed .rule whole, so a paragraph appeared in wakes; status must name the rule in three words.
+        old = 'no live benefit: a "Benefit:" or "Guards:" line says "Not measured" or "No live case"; long details'
+        held = [{"issue": 12, "reasons": [{"kind": "standing", "rule": old}]}]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            W.status_belt("acme", json.dumps({"belt": [], "open": {"held": held}}), NOW, 0)
+        self.assertIn("rule no live benefit:", out.getvalue())
+        self.assertNotIn('a "Benefit:"', out.getvalue())
+        for m, k in ((R, "KINDS"), (R, "PROBLEMS")):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+        R.KINDS, R.PROBLEMS, R.RECS = f"{CODE}/../.claude/scripts/dashboard_needs.json", watch_jq.problems(), [("acme", self.t)]
+        health = {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "unpushed": [], "before": [],
+                  "time": "2026-12-03T09:00:00Z", "pushFailingSince": None}
+        snap = json.dumps({"belt": [], "queue": {"next": []}, "open": {"held": held}, "health": health})
+        puts = []
+        with mock.patch.object(R, "ask", side_effect=lambda repo, main, *a, **k: (0, snap) if a[0] == "snapshot" else (1, "")), \
+                mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(common, "pending_put", side_effect=lambda t: puts.append(t) or True):
+            W.Poll(NOW).run()
+        self.assertEqual(len(puts), 1, puts)
+        want = ('#12 waits for the owner\'s yes: its text says that the gain is not measured or that no live case is known. '
+                'On a yes, comment "Benefit approved: <reason>" on the issue.')
+        self.assertIn(want, puts[0])
+        self.assertNotIn('a "Benefit:"', puts[0])
+
     # Bug it catches: an issue the start rule held as new, not released, that another session filed woke nothing, so
     # the Foreman could not ask the owner; the wake must also leave out the issues the Foreman's filing hook filed
     # (filed.txt) and name each issue once. Polls of the real Record read, the snapshot asked through ask(). Review bugs

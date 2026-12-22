@@ -205,7 +205,7 @@
     if (rule === 'follow-ups') return 'follow-ups are off';
     if (/^P[0-3]$/.test(rule)) return `${rule} is off`;
     if (isArea(rule)) return `Conveyor never builds ${rule}`;
-    return String(rule || 'a rule');
+    return String(window.DASH_APP.text.ruleName(rule) || 'a rule');
   }
 
   // ---- the last change made here, one a project: what, when, the project, and the steps that undo it (null: none) ----

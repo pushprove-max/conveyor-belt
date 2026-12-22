@@ -293,8 +293,11 @@
   const PLACE_AT = new RegExp(String.raw`^(${PLACE})[:,]?\s+(?=\S)`);
   // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
   const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
+  // Shortens the legacy `no live benefit: ...` paragraph from older snapshots or records to the rule name alone.
+  const NO_BENEFIT = 'no live benefit';
+  const ruleName = (rule) => (typeof rule === 'string' && rule.startsWith(`${NO_BENEFIT}:`) ? NO_BENEFIT : rule);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, ownerRepo, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, issueLabel, issueHref: (item, repo) => issueHref(item, repo), issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, CODE, unpad, firstRaw, pathsIn, ownerRepo, repoOf, fileUrl, lineUrl, BARE, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, excerptsAt, splitPart, ruleName, issueLabel, issueHref: (item, repo) => issueHref(item, repo), issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).

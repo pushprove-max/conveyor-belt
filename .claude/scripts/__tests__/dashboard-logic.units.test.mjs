@@ -202,3 +202,17 @@ test('parts/needs-actions.js exports FIXES, fixOf, target, isPart, and hasFresh 
   assert.equal(hasFresh({ issue: 0, name: 'Split part of #99', waitsOn: { card: 'c1-sib' } }), false);
   assert.equal(hasFresh({ issue: 0, name: 'Split part of #99' }), false);
 });
+
+// Bug it catches (#3954): an old snapshot or record can still carry the long `no live benefit: ...` paragraph as a rule.
+test('ruleName and Pulse pick shorten legacy no live benefit rule strings and leave other rules unchanged', () => {
+  const { ruleName } = window.DASH_APP.text;
+  const old = 'no live benefit: a "Benefit:" or "Guards:" line says "Not measured"';
+  assert.equal(ruleName(old), 'no live benefit');
+  assert.equal(ruleName('no live benefit:'), 'no live benefit');
+  assert.equal(ruleName('no live benefit'), 'no live benefit');
+  assert.equal(ruleName('other rule: detail'), 'other rule: detail');
+  assert.equal(ruleName(''), '');
+  assert.equal(ruleName(null), null);
+  const { groups } = window.UNITS.read({ board: { data: { repo: 'one', skipped: [{ issue: 1, rule: old }, { issue: 2, rule: 'no live benefit' }] } } });
+  assert.equal(groups[0].held, '2 no live benefit');
+});

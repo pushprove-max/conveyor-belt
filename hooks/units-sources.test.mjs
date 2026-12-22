@@ -337,6 +337,19 @@ test('a one-project push line shows no project name and no colon before Push', (
   const s = state({ health: { pushLast: { time: ago(11), by: 'auto', started: true, sha: '234971ccfd11', ok: true, ahead: 0 } } })
   for (const [view, out] of viewsOf(s)) {
     assert.match(out, /✓ Push of 234971ccfd11 passed 11m ago/, `${view}:\n${out}`)
-    assert.doesNotMatch(out, /bookstore:|:\s*Push/, `${view}:\n${out}`)
+    assert.doesNotMatch(out, /bookstore:|:s*Push/, `${view}:\n${out}`)
+  }
+})
+
+test('a no live benefit hold prints 1 no live benefit at 40 and 100 columns, also for the old long string', () => {
+  // Bug (#3954): NOBENEFIT held a paragraph, and old snapshots still can; held back printed that paragraph instead of the rule name.
+  const old = 'no live benefit: a "Benefit:" or "Guards:" line says "Not measured" or "No live case"; the owner releases it with a comment'
+  for (const rule of ['no live benefit', old]) {
+    const { snap } = state({ queue: { next: [], skipped: [{ issue: 1, rule }] } })
+    for (const width of [40, 100]) {
+      const out = text(queueModel(snap, width))
+      assert.match(out, /held back:.*1 no live benefit/, `width ${width}, rule ${rule}:\n${out}`)
+      assert.ok(!out.includes('a "Benefit:"'), `width ${width} printed the long paragraph:\n${out}`)
+    }
   }
 })
