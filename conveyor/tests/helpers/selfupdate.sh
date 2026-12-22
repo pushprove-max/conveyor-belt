@@ -84,6 +84,28 @@ _su_apply_setup() {
   _su_venv_stub; _su_serviced "$host" "$SU_OLD"; _su_svc_stub "$d" "$host"
 }
 
+# Writes a manual-apply update job and runs selfupdate_worker via fx_load with MACHINE_RESTART_POLL (default 0.1s) so
+# tests do not wait on the 15s default drain sleep. Waits until draining with restart.json, setting wpid in the caller;
+# kills and reaps the worker before returning 1 on timeout.
+_su_start_drain() { # <dir> <job> <old-sha> <new-sha> [poll-sec]
+  local d=$1 job=$2 old=$3 new=$4 poll=${5:-0.1} mach=$XDG_CONFIG_HOME/conveyor/machine sf rf
+  sf=$mach/self-update.json; rf=$mach/restart.json
+  jq -cn --arg s "$new" --arg v "${new:0:7}" --arg fs "$old" --arg fv "${old:0:7}" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,by:"cli",reason:"",fromSha:$fs,fromVer:$fv,startedAt:"2026-12-20T00:00:00Z"}' > "$job" \
+    || return 1
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  ( XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data SU_TEST_JOB=$job SU_TEST_POLL=$poll fx_load '
+    . "$HERE/lib/prompts.sh"; . "$HERE/lib/pick.sh"; . "$HERE/lib/run.sh"
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    MACHINE_RESTART_POLL=$SU_TEST_POLL
+    selfupdate_worker "$SU_TEST_JOB"
+  ' ) > "$mach/self-update.log" 2>&1 &
+  # shellcheck disable=SC2034 # read by callers
+  wpid=$!
+  wait_until "[ \"\$(jq -r '.state // \"\"' '$sf' 2>/dev/null)\" = draining ] && [ -s '$rf' ]" "cat '$sf' '$mach/self-update.log' 2>/dev/null" \
+    || { kill "$wpid" 2>/dev/null || :; wait "$wpid" 2>/dev/null || :; return 1; }
+}
+
 # Polls self-update.json for a CLI-started detached worker: a direct selfupdate_worker call via fx_in cannot test
 # _su_start_switch()'s detached p_execsid spawn, lock handoff, or early CLI exit before completion.
 _su_wait_done() { # <self-update.json>

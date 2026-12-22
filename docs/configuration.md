@@ -1848,6 +1848,10 @@ issue or queued card is ready in any project, the update stops with state `idle`
 restart marker. The next update pass checks again. A manual `self-update apply` drains as before. A card that becomes
 ready during the short restart waits only for `RESTART_LIMIT`.
 
+When a loop turn starts no card because a restart marker holds back new cards, the loop prints the reason from
+`room.json` once for each marker. It does not repeat that line on later turns while the same marker stays in place,
+including when the marker moves into the applying step.
+
 On the Board, any signed-in user can view update status and the version list. Only a Board admin can change update
 policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board
 ([Board update endpoints](#board-update-endpoints)).

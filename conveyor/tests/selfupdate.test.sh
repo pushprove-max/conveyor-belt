@@ -488,20 +488,8 @@ t_selfupdatecancel() {
   # Seed a live busy card in loop.json so apply enters draining and waits on RESTARTF.
   started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
   jq -cn --argjson p "$$" --arg s "$started" --arg c "$SU_OLD" '{pid:$p,started:$s,commit:$c,running:1}' > "$R/conveyor/state/loop.json"
-  # Run the drain-cancel worker directly via fx_load with MACHINE_RESTART_POLL=0.1 to avoid the 15s default drain sleep.
   local job=$mach/self-update.job.cancel wpid=''
-  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
-    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,by:"cli",reason:"",fromSha:$fs,fromVer:$fv,startedAt:"2026-12-20T00:00:00Z"}' > "$job"
-  # shellcheck disable=SC2016 # expanded inside fx_load
-  ( XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data SU_TEST_JOB=$job fx_load '
-    . "$HERE/lib/prompts.sh"; . "$HERE/lib/pick.sh"; . "$HERE/lib/run.sh"
-    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
-    MACHINE_RESTART_POLL=0.1
-    selfupdate_worker "$SU_TEST_JOB"
-  ' ) > "$mach/self-update.log" 2>&1 &
-  wpid=$!
-  wait_until "[ \"\$(jq -r '.state // \"\"' '$sf' 2>/dev/null)\" = draining ] && [ -f '$rf' ]" "cat '$sf' '$mach/self-update.log' 2>/dev/null" \
-    || { kill "$wpid" 2>/dev/null || :; wait "$wpid" 2>/dev/null || :; fail "worker did not enter draining with RESTARTF"; }
+  _su_start_drain "$d" "$job" "$SU_OLD" "$SU_NEW" || fail "worker did not enter draining with RESTARTF"
   out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update cancel 2>&1); rc=$?
   [ "$rc" = 0 ] && [ ! -e "$rf" ] || { kill "$wpid" 2>/dev/null || :; wait "$wpid" 2>/dev/null || :; fail "cancel did not clear RESTARTF (rc=$rc): $out"; }
   wait "$wpid" 2>/dev/null || :
