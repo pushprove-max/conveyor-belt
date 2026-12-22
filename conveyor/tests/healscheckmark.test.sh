@@ -151,7 +151,6 @@ t_healscheckdocsfail() {
 # MODELS0 falls back to 5.5 instead of 5.6.
 t_healscheckdefaults() {
   setup '[]'
-  tune 'del(.models.allowed)'
   fx_in 'printf "%s,%s\n" "$(healsdefault check.second)" "$(healsdefault fix.second)"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'claude-sonnet-5-6,claude-opus-5-6' ] \
     || fail "healsdefault did not return Claude 5.6 defaults (rc $RC): $(cat "$T/$CASE/run.out")"

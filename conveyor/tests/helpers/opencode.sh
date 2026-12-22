@@ -25,11 +25,11 @@ occlis() { # [opencode models json, default ["prov/mod-1"]]
 
 # Base OpenCode fixture ($FIXTURE.oc, built once per run via template()): main, origin, stub with the OpenCode stub and
 # GO review, issue #7, control.json set to opencode:prov/mod-1 at no effort, and pack template with
-# models.allowed.opencode = ["opencode:prov/mod-1"].
+# Shared OpenCode fixture helper.
 ocbase() { # <folder>
   mkdir -p "$1" && cp -a "$FIXTURE/main" "$FIXTURE/stub" "$FIXTURE/origin" "$1/" || return 1
   echo "[$(issue 7 2026-01-01)]" > "$1/stub/issues.json" && echo "$GO" > "$1/stub/review.1" || return 1
-  jq '.models.allowed.opencode = ["opencode:prov/mod-1"]' "$FIXTURE/project.json.tmpl" > "$1/project.json.tmpl" \
+  jq '.models = (.models // {})' "$FIXTURE/project.json.tmpl" > "$1/project.json.tmpl" \
     && jq -c '.model = {model: "opencode:prov/mod-1", effort: null}' "$1/main/conveyor/state/control.json" > "$1/c.new" \
     && mv "$1/c.new" "$1/main/conveyor/state/control.json" || return 1
   # stub: an OpenCode that records how the engine started it and what it was given

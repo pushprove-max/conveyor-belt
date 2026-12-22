@@ -328,9 +328,9 @@
 #   reads again a closing older than an entry: a case kept off again after Put back).
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
-#   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and allowed (the
-#   pack's models by CLI, the builder's as modelSettings gives them, that the Board offers for a CLI that lists none;
-#   null when the pack does not read), and debug (the limits of a debug run, lib/testdebug.sh: max, the debuggers of
+#   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and models (the
+#   model catalogue by CLI, as modelSettings gives it, that the Board offers for a CLI that lists none;
+#   null when it cannot be read), and debug (the limits of a debug run, lib/testdebug.sh: max, the debuggers of
 #   one ask, TADEBUGMAX; limit, the seconds each may run, TADEBUGLIMIT; places, the test actions that run at once,
 #   TAMAX; each null in a shell that has not sourced its file).
 # tests: each test file's figures, the test settings of the pack and the totals of the card test steps
@@ -524,7 +524,7 @@ blockwhy() {
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
   local k cb bw rv a hd m
-  modelsallowed a 2>/dev/null || a='{}'
+  modelcatalog a 2>/dev/null || a='{}'
   hd=$(jq -ce '.heals' <<<"$MODELDEFAULTS") || return 1
   for k in $(jq -r 'keys[]' <<<"$hd"); do
     m=$(healsdefault "$k" "$a" 2>/dev/null) || return 1

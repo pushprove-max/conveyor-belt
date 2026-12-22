@@ -332,52 +332,43 @@ t_ovloutcomequeued() {
   ' "$ST/overlap.jsonl" >/dev/null || fail "queued-card outcome refs wrong: $(cat "$ST/overlap.jsonl")"
 }
 
-# Bug it catches: overlapcall() copied askmodel()'s okmodels("builder") rule instead of reading $d/model written by
+# Bug it catches: overlapcall() copied askmodel()'s light-model rule instead of reading $d/model written by
 # askmodel(), so the two could drift and log a model the call did not run on.
 t_ovlmodel() {
   ovlcsetup 'echo NONE'
   unset CONVEYOR_OVERLAP_CMD
   echo NONE > "$STUB/claude-answer"
-  jq -c '.models.allowed.claude = ["claude-sonnet-4-5", "claude-opus-4-6"]' "$R/.conveyor/project.json" > "$R/.conveyor/project.new" \
-    && mv "$R/.conveyor/project.new" "$R/.conveyor/project.json" || fail "pack models not updated"
   loop control model claude claude-sonnet-4-5 medium >/dev/null || fail "control model not set"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'eval "real_$(declare -f modelsallowed)"
-    modelsallowed() {
-      if [ "${FUNCNAME[1]}" = overlapcall ]; then printf -v "$1" "%s" "{\"claude\":[\"claude-wrong\"]}"; return 0; fi
-      real_modelsallowed "$@"
-    }
-    cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
   [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with claude stub failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  grep -q -- '--model claude-opus-4-6' "$STUB/ask-args" || fail "askmodel() did not run claude-opus-4-6: $(cat "$STUB/ask-args" 2>&1)"
-  jq -e '.model == "claude-opus-4-6" and .cli == "claude"' "$ST/overlap.jsonl" >/dev/null \
-    || fail "overlap.jsonl did not record askmodel()'s model claude-opus-4-6: $(cat "$ST/overlap.jsonl")"
+  grep -q -- '--model claude-haiku-5-5' "$STUB/ask-args" || fail "askmodel() did not run claude-haiku-5-5: $(cat "$STUB/ask-args" 2>&1)"
+  jq -e '.model == "claude-haiku-5-5" and .cli == "claude"' "$ST/overlap.jsonl" >/dev/null \
+    || fail "overlap.jsonl did not record askmodel()'s model claude-haiku-5-5: $(cat "$ST/overlap.jsonl")"
 }
 
 # Bug it catches (#3916): with an Antigravity builder listed low..xhigh, askmodel() took the last entry (-xhigh) and
-# agyexec() dropped --effort low, so overlapcall() ran at xhigh and logged effort "low". It must use -low when allowed
-# and keep the last model when -low is not allowed.
+# agyexec() dropped --effort low, so overlapcall() ran at xhigh and logged effort "low". It must use -low when listed
+# and keep the builder's model when -low is not listed.
 t_ovlmodelagy() {
   ovlcsetup 'echo NONE'; agystub
   unset CONVEYOR_OVERLAP_CMD
   printf '%s\n' 'echo '\''{"event":"result","result":{"status":"SUCCESS","response":"NONE","num_turns":1,"usage":{"input_tokens":10,"output_tokens":2}}}'\''' > "$STUB/agy-cmd"
-  jq -c '.models.allowed.antigravity = ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]' "$R/.conveyor/project.json" > "$R/.conveyor/project.new" \
-    && mv "$R/.conveyor/project.new" "$R/.conveyor/project.json" || fail "pack models not updated"
+  jq -cn '{at: (now | floor), clis: {antigravity: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]}, px: false}' > "$ST/clis.json" || fail "clis report not written"
   jq -c '.model = {cli: "antigravity", model: "gemini-4-neon-xhigh"}' "$ST/control.json" > "$ST/control.new" \
     && mv "$ST/control.new" "$ST/control.json" || fail "control model not updated"
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlapcall "[]" "[]" "$is" "$c" '\''["cQ"]'\'' '\''[{"card":"'"$OVB"'","title":"Split part B","entry":"eB"}]'\'''
-  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with agy stub (-low allowed) failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with agy stub (-low listed) failed (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(awk '$0 == "--model" { getline; print }' "$STUB/agy-args")" = gemini-4-neon-low ] \
     || fail "agy stub did not get gemini-4-neon-low: $(cat "$STUB/agy-args" 2>&1)"
   jq -e '.model == "gemini-4-neon-low" and .cli == "antigravity" and .rc == 0' "$ST/overlap.jsonl" >/dev/null \
     || fail "overlap.jsonl did not record gemini-4-neon-low: $(cat "$ST/overlap.jsonl")"
   rm -f "$ST/overlap.jsonl" "$STUB/agy-args"
-  jq -c '.models.allowed.antigravity = ["gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]' "$R/.conveyor/project.json" > "$R/.conveyor/project.new" \
-    && mv "$R/.conveyor/project.new" "$R/.conveyor/project.json" || fail "pack models not updated"
+  jq -cn '{at: (now | floor), clis: {antigravity: ["gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]}, px: false}' > "$ST/clis.json" || fail "clis report not written"
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlapcall "[]" "[]" "$is" "$c" '\''["cQ"]'\'' '\''[{"card":"'"$OVB"'","title":"Split part B","entry":"eB"}]'\'''
   [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with agy stub (no -low) failed (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(awk '$0 == "--model" { getline; print }' "$STUB/agy-args")" = gemini-4-neon-xhigh ] \
-    || fail "agy stub did not keep last model gemini-4-neon-xhigh when -low is not allowed: $(cat "$STUB/agy-args" 2>&1)"
+    || fail "agy stub did not keep builder model gemini-4-neon-xhigh when -low is not listed: $(cat "$STUB/agy-args" 2>&1)"
   jq -e '.model == "gemini-4-neon-xhigh" and .cli == "antigravity" and .rc == 0' "$ST/overlap.jsonl" >/dev/null \
     || fail "overlap.jsonl did not record gemini-4-neon-xhigh: $(cat "$ST/overlap.jsonl")"
 }

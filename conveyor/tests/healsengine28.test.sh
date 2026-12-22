@@ -112,7 +112,7 @@ t_h28mholdgone() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R" || exit 8
     machineheld() { echo "the machine hold stands"; }; pushturn() { :; }; askjob() { :; }
-    serve="" nopack="" pusher="" htold="" wtold="" told="" lim="" base=5 cap=5 ttook=0 rtried=0 atried=0
+    serve="" nopack="" pusher="" htold="" told="" lim="" base=5 cap=5 ttook=0 rtried=0 atried=0
     turnopen; echo "now=$now mhold=$mhold"'
   [ "$RC" = 0 ] && grep -qx 'now=paused mhold=the machine hold stands' "$T/$CASE/run.out" \
     && jq -e '.state == "stopped" and (.ended | type) == "string" and (.reasons | index("its process ended before it wrote its end: the run was lost, and must start again") != null)' "$run" > /dev/null \

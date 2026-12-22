@@ -276,18 +276,16 @@
   // model an ID likely is (likely); added to P.
   function priceOffered(P) {
     const { ms, roles, seen, over, canon, isModel, models, nameOf, noRow } = P;
-    // Offered or run with no price: a model a role runs, or one the models.allowed in force offers a role (the pack's
-    // list when it sets one, with the host's Codex models added to its codex list when that list has a model in it, else the built-in models with the
-    // host's Codex models in place of the built-in Codex ones, and none of them when the host has no Codex,
-    // modelsallowed() in conveyor/lib/control.sh), that no
-    // model and no alias prices and no step has run yet (those are Seen but not priced). OpenCode's keep the cost OpenCode reports. A one-word name (sol, opus) is a family or an alias, no
-    // model ID: the CLI runs a model of its own choice, so the name has no price to add. Needs you counts these and
-    // the Seen but not priced ones (noprice()).
+    // Offered or run with no price: a model a role runs, or one the model catalogue in force offers a role
+    // (modelcatalog() in conveyor/lib/control.sh), that no model and no alias prices and no step has run yet (those are
+    // Seen but not priced). OpenCode's keep the cost OpenCode reports. A one-word name (sol, opus) is a family or an
+    // alias, no model ID: the CLI runs a model of its own choice, so the name has no price to add. Needs you counts
+    // these and the Seen but not priced ones (noprice()).
     const offered = new Set(roles.keys());
     ROLES.forEach((k) => {
       const s = ms[k];
       if (!s) return;
-      Object.entries(s.allowed && typeof s.allowed === 'object' ? s.allowed : {}).forEach(([c, o]) => {
+      Object.entries(s.models && typeof s.models === 'object' ? s.models : {}).forEach(([c, o]) => {
         if (c !== 'opencode') list(o).forEach((m) => { if (typeof m === 'string' && m) offered.add(m); });
       });
     });

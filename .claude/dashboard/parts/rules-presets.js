@@ -643,16 +643,15 @@
   const SEATOF = { model: 'builder', reviewer: 'reviewer', judge: 'judge', tests: 'reviewer', fix: 'builder', testFix: 'builder' };
   const obj = (x) => (x && typeof x === 'object' ? x : null);
   // What the seat k offers with v picked: {clis, cur, of: the CLI picked as installed, listed: its models, alone, typed};
-  // null when the build machine names no models. alone: a fix seat with no CLI, which names a model alone, one of the
-  // pack's models.allowed under any CLI (presetcheck(), lib/preset.sh): listed are those.
+  // null when the build machine names no models. alone: a fix seat with no CLI, which names a model alone.
   function seatOffer(ms, k, v, other) {
     const s = ms[SEATOF[k]] || ms.reviewer, clis = obj(s && s.clis);
     if (!clis) return null;
     const o = obj(v) || {}, cur = { cli: o.cli || '', model: o.model || '', effort: o.effort || null }, of = cur.cli ? obj(clis[cur.cli]) : null;
     const alone = FIXSEATS.includes(k) && !cur.cli;
     const listed = alone
-      ? Array.from(new Set(Object.values(obj(s.allowed) || {}).flatMap((x) => list(x)).filter((m) => typeof m === 'string' && m)))
-      : window.CT_SHELL.roleModels(s, cur.cli, of || {}); // Keep pack models for a saved CLI that is no longer installed.
+      ? Array.from(new Set(Object.values(obj(s.models) || {}).flatMap((x) => list(x)).filter((m) => typeof m === 'string' && m)))
+      : window.CT_SHELL.roleModels(s, cur.cli, of || {}); // Keep catalogue models for a saved CLI that is no longer installed.
     return { clis, cur, of, listed, alone, typed: !!of && (!listed.length || other || (cur.model !== '' && !listed.includes(cur.model))) };
   }
   const seatSel = (k, name, part) => { const x = S.ctx.h('select', 'field board-select'); x.dataset.act = `preset-seat-${k}-${part}`; x.setAttribute('aria-label', `${name} ${part}`); return x; };

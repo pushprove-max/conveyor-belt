@@ -323,7 +323,7 @@ tuned() { # <jq filter> <command...>
 # issues is off (its default is on): a card's lines are those of today's cards; its cases (slices.test.sh) turn it on.
 seed() {
   mkdir -p "$ST"
-  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","never":[]},"model":{"model":"m","effort":"medium"},"reviewer":{"model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
+  echo '{"mode":"run","cap":5,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"visible":true,"split":"off","never":[]},"model":{"cli":"claude","model":"m","effort":"medium"},"reviewer":{"cli":"codex","model":"x","effort":"medium"},"judge":null,"judgeOn":false,"start":"queue","startHeld":[],"startSeen":[]}' \
     > "$ST/control.json"
   # The sort of the work filed before the self-heals list, logged as run: a loop picks nothing before one is
   # (healsonce(), lib/heals.sh); and the pass that fills heal, marked as run (healsrejudge()), so it takes no stub judge answer. Their cases remove them.
@@ -388,7 +388,9 @@ rulewt() { # <name> <change>
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/$1" && (cd "$T/$CASE/cards/$1" && eval "$2") && git -C "$T/$CASE/cards/$1" add -A \
     || fail "the worktree $1 and its change"
 }
-seatset() { jq -c --arg k "$1" --arg m "$2" '.[$k].model = $m' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; } # <model|reviewer> <model>
+seatset() { # <model|reviewer> <model> [cli]
+  jq -c --arg k "$1" --arg m "$2" --arg c "${3:-}" '.[$k].model = $m | if $c != "" then .[$k].cli = $c elif ($m | startswith("opencode:")) then .[$k].cli = "opencode" elif ($m | startswith("claude-")) then .[$k].cli = "claude" elif ($m | startswith("gpt-")) then .[$k].cli = "codex" elif ($m | startswith("gemini-")) then .[$k].cli = "antigravity" else . end' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+}
 GO=$'USER-VISIBLE: no\nVERDICT: GO'
 NOGO=$'[P1] a.txt:1 wrong word\nNEW CARD: b.txt is stale\nUSER-VISIBLE: no\nVERDICT: NO-GO'
 NOGO3=$'[P0] a.txt:1 wrong word\nb.txt:22 no mark here\n[P2] c.txt:3 a nit\nNEW CARD: b.txt is stale\nUSER-VISIBLE: no\nVERDICT: NO-GO'
@@ -525,7 +527,7 @@ fixture() { # <folder>
   # Dana, and no monthly test-speed survey (a `serve` run at 03:00 on the 1st would file one: tests/survey.test.sh turns it on). The ruling
   # log is in the case's stub folder, __STUB__ until setup names it.
   jq '.test.survey = false | .rulings.log = "__STUB__/rulings" | .owner.name = "Dana"
-      | .models.allowed.claude += ["m"] | .models.allowed.codex += ["x"] | .tunables += {live: 0.2, closeWait: 0, reviewPause: 0}' \
+      | .tunables += {live: 0.2, closeWait: 0, reviewPause: 0}' \
     "$SRC/lib/test-pack.json" > "$R/.conveyor/project.json" || return 1
   filemode
   seed

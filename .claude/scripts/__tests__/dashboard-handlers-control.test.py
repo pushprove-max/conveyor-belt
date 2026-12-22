@@ -834,6 +834,21 @@ class DiffEndpoint(unittest.TestCase):
         self.assertNotEqual(bad_res.returncode, 0)
         self.assertEqual(bad_res.stdout, '')
 
+    def test_card_and_heals_accept_optional_cli_and_refuse_bad_shapes(self):
+        # Bug it catches (#3917 E13): control_ok refused card Settings and Self-heals saves when the Board sent a CLI before the model.
+        for args in (['20', 'builder', 'codex', 'gpt-6.1-sol', 'high'], ['20', 'builder', 'codex', 'gpt-6.1-sol'],
+                     ['20', 'reviewer', 'gpt-6.1-sol', 'high'], ['20', 'judge', 'claude-opus-5-6'], ['20', 'builder', 'clear']):
+            self.assertTrue(h.ds.control_ok({'action': 'card', 'args': args, 'repo': 'sample'}), args)
+        for args in (['20', 'builder', 'badcli', 'gpt-6.1-sol', 'high'], ['20', 'builder', 'codex', 'clear'],
+                     ['20', 'builder', 'codex', 'gpt-6.1-sol', 'loud'], ['20', 'builder', 'codex', 'gpt-6.1-sol', 'high', 'extra']):
+            self.assertFalse(h.ds.control_ok({'action': 'card', 'args': args, 'repo': 'sample'}), args)
+        for args in (['fix.fixer', 'codex', 'gpt-6.1-sol'], ['fix.fixer', 'codex', 'gpt-6.1-sol', 'high'],
+                     ['check.first', 'gpt-5.5-mini', 'high'], ['fix.second', 'default']):
+            self.assertTrue(h.ds.control_ok({'action': 'heals', 'args': args, 'repo': 'sample'}), args)
+        for args in (['fix.judge', 'badcli', 'gpt-6.1-sol', 'high'], ['fix.judge', 'codex', 'default'],
+                     ['fix.judge', 'codex', 'gpt-6.1-sol', 'loud'], ['fix.judge', 'codex', 'gpt-6.1-sol', 'high', 'extra']):
+            self.assertFalse(h.ds.control_ok({'action': 'heals', 'args': args, 'repo': 'sample'}), args)
+
 
 if __name__ == '__main__':
     unittest.main()

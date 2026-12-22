@@ -67,22 +67,28 @@ t_doctorgatedclaude() {
   out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$noclaude bash "$X" setup --owner Dana --product src/ --test t --pin 2>&1); rc=$?
   [ "$rc" = 2 ] && ! grep -qF -- '--matt-skills ' <<<"$out" \
     || fail "setup without claude asked for --matt-skills (rc=$rc): $out"
-  # 2. Full non-Claude project doctor emits skipped status lines for all Claude-only integrations and passes.
-  # Keep required schema keys claude and claude-reviewer in models.allowed; all effective seats run on codex.
-  jq '.models.allowed = {claude:["claude-opus-5-5"],"claude-reviewer":["claude-opus-5-5"],codex:["gpt-a"]}' "$S/.conveyor/project.json" > "$S/.conveyor/project.tmp" \
+  # 2. Full non-Claude project doctor emits skipped status lines for all Claude-only integrations and passes,
+  # even when OpenCode 1.x is on PATH with no seat using OpenCode (#3917 E2).
+  local oc1=$T/$CASE/oc1
+  mkdir -p "$oc1"
+  # stub: OpenCode 1.x binary to verify doctor warns instead of failing when no seat uses OpenCode.
+  printf '#!/bin/sh\n[ "${1:-}" = --version ] && { echo 1.4.0; exit 0; }\nexit 1\n' > "$oc1/opencode" && chmod +x "$oc1/opencode"
+  # All effective seats run on codex.
+  jq '.models = (.models // {})' "$S/.conveyor/project.json" > "$S/.conveyor/project.tmp" \
     && mv "$S/.conveyor/project.tmp" "$S/.conveyor/project.json"
   jq '.mode = "run" | .signin = null | .model = {cli:"codex",model:"gpt-a",effort:"medium"} | .reviewer = {cli:"codex",model:"gpt-a",effort:"medium"} | .judge = {cli:"codex",model:"gpt-a",effort:"medium"}' \
     "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json"
-  out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$noclaude bash "$X" doctor 2>&1); rc=$?
+  out=$(cd "$S" && env -u CLAUDE_PLUGIN_ROOT PATH=$oc1:$noclaude bash "$X" doctor 2>&1); rc=$?
   [ "$rc" = 0 ] \
     && grep -qxF 'not checked: the plugin mattpocock-skills@claude-plugins-official, for /conveyor-belt:plan (skipped: Claude Code is not installed)' <<<"$out" \
     && grep -qxF 'note: lean settings (setup --lean-settings): skipped (Claude Code is not installed); Serena config: none' <<<"$out" \
     && grep -qxF 'note: auto-update for the conveyor-belt marketplace (extraKnownMarketplaces.conveyor-belt.autoUpdate): skipped (Claude Code is not installed)' <<<"$out" \
     && ! grep -qF 'note: research lane (claude): skipped' <<<"$out" \
     && grep -qF 'note: Self-heals check (claude): skipped (Claude Code is not installed;' <<<"$out" \
+    && grep -qF 'warning: no seat runs on opencode now, so OpenCode 2.x is not needed yet:' <<<"$out" \
     && grep -qxF 'board readiness: ready' <<<"$out" \
     && grep -qxF 'build readiness: ready' <<<"$out" \
-    || fail "doctor without claude failed or missed skip line (rc=$rc): $out"
+    || fail "doctor without claude failed or missed skip/warning line (rc=$rc): $out"
   # 2b. When a research lane is recorded for this checkout (claude) and claude is absent, doctor reports it skipped.
   local host=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
   jq --arg w "$S-research" '.records[0].lanes.research.worktree = $w' "$host" > "$host.tmp" && mv "$host.tmp" "$host"
@@ -104,7 +110,7 @@ case " $* " in
 esac
 EOF
   chmod +x "$b/claude"
-  jq '.models.allowed = {claude:["claude-opus-5-5"],"claude-reviewer":["claude-opus-5-5"],codex:["gpt-a"]}' "$S/.conveyor/project.json" > "$S/.conveyor/project.tmp" \
+  jq '.models = (.models // {})' "$S/.conveyor/project.json" > "$S/.conveyor/project.tmp" \
     && mv "$S/.conveyor/project.tmp" "$S/.conveyor/project.json"
   jq '.model = {cli:"claude",model:"claude-opus-5-5",effort:"medium"} | .reviewer = {cli:"claude",model:"claude-opus-5-5",effort:"medium"} | .judge = {cli:"claude",model:"claude-opus-5-5",effort:"medium"}' \
     "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json"

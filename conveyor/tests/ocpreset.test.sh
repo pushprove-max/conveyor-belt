@@ -16,7 +16,7 @@
 t_ocpresetvariant() {
   local m=openrouter/deepseek/deepseek-v4.1-flash-1017 s k x out rc before
   ocsetup
-  tune --arg m "opencode:$m" '.models.allowed.opencode += [$m]'
+  : # opencode models come from catalogue
   mkfifo "$STUB/bar"
   # stub: each check run is counted (oc-checks); medium is no variant of the model; the high check ends met (oc-met)
   # only when the max check writes the FIFO bar while it waits: both run at once, not one after the other.
@@ -62,7 +62,7 @@ EOF
 t_ocpresetonce() {
   local m=openrouter/deepseek/deepseek-v4.1-flash-1017 pf out rc before
   ocsetup
-  tune --arg m "opencode:$m" '.models.allowed.opencode += [$m]'
+  : # opencode models come from catalogue
   mkfifo "$STUB/bar"
   pf=$(loop preset list | jq -r .file); echo "$pf" > "$STUB/pfile"
   # stub: medium is no variant of the model; the high check puts the presets file v2 in place while it runs (a save of
@@ -152,7 +152,7 @@ t_presetversion() {
 t_ocpresetstale() {
   local m=openrouter/deepseek/deepseek-v4.1-flash-1017 out rc before
   ocsetup
-  tune --arg m "opencode:$m" '.models.allowed.opencode += [$m]'
+  : # opencode models come from catalogue
   # stub: each check run is counted (oc-checks); medium is no variant of the model, as in t_ocpresetvariant.
   cat > "$STUB/oc-cmd" <<'EOF'
 echo "$*" >> "$STUB/oc-checks"

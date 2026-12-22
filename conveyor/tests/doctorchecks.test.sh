@@ -289,15 +289,16 @@ t_doctorreleasetier() {
 t_doctoropencode() {
   local X out rc b=$T/$CASE/ocbin h; doctor_ro; h=$XDG_CONFIG_HOME/conveyor/host.json
   echo PRIVATE > "$G/visibility"; rm -f "$S/conveyor/state/privacy-visibility.json" # setup's public read is kept for an hour
-  jq '.models.allowed = {claude: ["claude-opus-5-5"], codex: [], "claude-reviewer": ["claude-opus-5-5"], opencode: ["opencode:p/m"]}' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "the pack was not rewritten"
   # stub: OpenCode is not installed where the tests run; this one prints the version line and run --help the case gives it
   mkdir -p "$b" && printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "$OCV"; exit 0; }' '[ "$*" != "run --help" ] || { printf "%b\n" "$OCH"; exit 0; }' 'exit 1' > "$b/opencode" \
     && chmod +x "$b/opencode" || fail "the opencode stub was not made"
+  # A builder on OpenCode: an OpenCode that cannot run a card is a missing item only when a seat runs on it.
+  cp "$S/conveyor/state/control.json" "$T/$CASE/control.json" && jq '.model = {cli: "opencode", model: "opencode:p/m"}' "$T/$CASE/control.json" > "$S/conveyor/state/control.json" || fail "the builder was not set to OpenCode"
   mv "$h" "$T/$CASE/host.json" || fail "the host file was not moved away"
   out=$(cd "$S" && OCV='opencode v2.0.3' OCH='  --standalone' PATH=$b:$PATH bash "$X" doctor 2>&1); rc=$?
   [ "$rc" != 0 ] && ! grep -q 'terms file' <<<"$out" && grep -q "^missing: the host file $h; fix: run /conveyor-belt:setup" <<<"$out" \
     || fail "doctor, private and no host file (exit $rc): $out"
-  grep -qxF 'missing: OpenCode 2.x, for the OpenCode models: OpenCode opencode v2.0.3 lists no --archived for opencode run, which every OpenCode 2.x run passes, so each would fail: install a later 2.x; fix: install a 2.x release (npm install -g @opencode/cli), or take its models out of models.allowed' <<<"$out" \
+  grep -qxF 'missing: OpenCode 2.x, for the seats set to it: OpenCode opencode v2.0.3 lists no --archived for opencode run, which every OpenCode 2.x run passes, so each would fail: install a later 2.x; fix: install a 2.x release (npm install -g @opencode/cli), or use another CLI for your seats' <<<"$out" \
     && ! grep -q 'opencode-ai' <<<"$out" \
     || fail "doctor on OpenCode v2.0.3 (run --help lists --standalone alone) did not name the missing --archived and the 2.x package: $(grep -i opencode <<<"$out")"
   # Issue 3067. Bug: doctor passes an OpenCode 1.x, or still offers its 1.x install (opencode-ai@1), though Conveyor
@@ -305,13 +306,14 @@ t_doctoropencode() {
   # Runs ocmajor() directly while host.json is moved away (Zygote-eligible); 2.0.3 above already guards doctor's wrapper.
   mkdir -p "$T/$CASE/v1/bin" && ln -s "$SRC/tests/stubs/opencode" "$T/$CASE/v1/bin/opencode" && echo 1.4.0 > "$T/$CASE/v1/opencode-version" || fail "the 1.x stand-in was not made"
   R=$S STUB=$T/$CASE/v1 PATH=$T/$CASE/v1/bin:$PATH fx_in 'ocmajor'
-  [ "$RC" != 0 ] && grep -qxF 'OpenCode 1.4.0 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed' "$T/$CASE/run.out" \
+  [ "$RC" != 0 ] && grep -qxF 'OpenCode 1.4.0 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or use another CLI for your seats' "$T/$CASE/run.out" \
     && ! grep -q 'opencode-ai' "$T/$CASE/run.out" \
     || fail "ocmajor on OpenCode 1.4.0 did not refuse it with the 2.x install command alone (exit $RC): $(cat "$T/$CASE/run.out")"
+  mv "$T/$CASE/control.json" "$S/conveyor/state/control.json" || fail "the control record was not put back"
   mv "$T/$CASE/host.json" "$h"
   # Its pass is a whole doctor's, with the sample's judge that answers (G/ask unset): doctoraskempty's other half.
   out=$(cd "$S" && OCV='opencode v2.4.1' OCH='  --standalone\n  --archived' PATH=$b:$PATH bash "$X" doctor 2>&1) || fail "doctor failed on the sample with OpenCode v2.4.1: $out"
-  grep -qxF 'ok: opencode, for the default models the pack names for it' <<<"$out" && ! grep -q '^missing: OpenCode' <<<"$out" && grep -qE '^ok: the judge \([^)]*, claude\) answers a call with no tools$' <<<"$out" \
+  grep -qxF 'ok: opencode is installed' <<<"$out" && ! grep -q '^missing: OpenCode' <<<"$out" && grep -qE '^ok: the judge \([^)]*, claude\) answers a call with no tools$' <<<"$out" \
     || fail "doctor refused OpenCode v2.4.1 (run --help lists --standalone and --archived), or did not pass its judge: $(grep -i 'opencode\|judge' <<<"$out")"
 }
 # Bug it catches: a project loop killed alone leaves its cards' processes holding its run lock, and doctorloops() still

@@ -61,12 +61,12 @@ const DEFAULTS = { 'check.first': 'claude-haiku-5-5', 'check.second': 'claude-so
 
 // Bug it catches: the control record's heals is read in the wrong place (heals.check.first is one step, not a flat
 // key), a setting with no model counts as set, or a step with none loses the pack's or the engine's default.
-test('healsOf: a step set in the control record runs on its model and effort; another on its default', () => {
+test('healsOf: a step set in the control record runs on its cli, model and effort; another on its default', () => {
   const heals = { check: { first: { model: 'gpt-5.5-mini', effort: null } }, fix: { fixer: { model: 'opencode:p/m', effort: 'high' }, judge: { effort: 'low' } } };
-  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'check.first') }, { model: 'gpt-5.5-mini', effort: null, set: true });
-  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer') }, { model: 'opencode:p/m', effort: 'high', set: true });
-  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.judge') }, { model: 'claude-haiku-5-5', effort: null, set: false });
-  assert.deepEqual({ ...seats.healsOf(null, null, 'check.second') }, { model: null, effort: null, set: false });
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'check.first') }, { cli: null, model: 'gpt-5.5-mini', effort: null, set: true });
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer') }, { cli: null, model: 'opencode:p/m', effort: 'high', set: true });
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.judge') }, { cli: null, model: 'claude-haiku-5-5', effort: null, set: false });
+  assert.deepEqual({ ...seats.healsOf(null, null, 'check.second') }, { cli: null, model: null, effort: null, set: false });
   assert.equal(seats.healsAtDefault(heals, DEFAULTS, 'check'), false);
   assert.equal(seats.healsAtDefault({ fix: heals.fix }, DEFAULTS, 'check'), true);
 });
@@ -80,21 +80,17 @@ test('healsAtDefault: a step set to its default model at the default effort is a
   assert.equal(at({ effort: 'high' }), false);
 });
 
-test('healsOf keeps an allowed Antigravity fixer instead of showing the default', () => {
-  const builder = { choices: ['gem-1'], allowed: { antigravity: ['gem-1'] } };
-  const heals = { fix: { fixer: { model: 'gem-1' } } };
-  assert.equal(seats.healsOf(heals, DEFAULTS, 'fix.fixer', { builder }).model, 'gem-1');
+test('healsOf keeps any saved Antigravity fixer and cli instead of dropping to default', () => {
+  const heals = { fix: { fixer: { cli: 'antigravity', model: 'gem-1' } } };
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer') }, { cli: 'antigravity', model: 'gem-1', effort: null, set: true });
 });
 
-// Bug it catches (#3087 review): a saved fixer the pack no longer allows the builder read as the fixer, so the button
-// named it and the estimate was withheld, while healsmodel() passes over it and runs the step on its default.
-test('healsOf: a saved model the pack no longer allows the step\'s seat runs on the default', () => {
-  const ms = { builder: { choices: ['claude-haiku-5-5'], allowed: { claude: ['claude-haiku-5-5'] } }, reviewer: { choices: [], allowed: {} } };
+// Bug it catches (#3917): healsOf dropped a saved fixer not in a legacy list instead of keeping it.
+test('healsOf: a saved model not in a legacy list is kept and never dropped to the default', () => {
+  const ms = { builder: { choices: ['claude-haiku-5-5'], models: { claude: ['claude-haiku-5-5'] } }, reviewer: { choices: [], models: {} } };
   const heals = { fix: { fixer: { model: 'claude-fable-5-2' } } };
-  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer', ms) }, { model: 'claude-haiku-5-5', effort: null, set: false });
-  assert.equal(seats.healsAtDefault(heals, DEFAULTS, 'fix', ms), true);
-  const kept = { ...ms, builder: { choices: ['claude-fable-5-2'], allowed: { claude: ['claude-fable-5-2'] } } };
-  assert.equal(seats.healsOf(heals, DEFAULTS, 'fix.fixer', kept).model, 'claude-fable-5-2');
+  assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer', ms) }, { cli: null, model: 'claude-fable-5-2', effort: null, set: true });
+  assert.equal(seats.healsAtDefault(heals, DEFAULTS, 'fix', ms), false);
 });
 
 // Bug it catches (#3087): with a reader set to another model, the check's ask prices it at ESTIMATE, the price of the

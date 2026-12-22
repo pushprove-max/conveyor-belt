@@ -9,16 +9,15 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
-# A stale research model used to reach the lane settings and fail only when Claude started.
+# A malformed research model used to reach the lane settings; it must be refused before any worktree is made.
 t_researchmodel() {
-  local out models
+  local out
   setup '[]'
-  tune '.lanes.research = {model:"claude-stale", effort:"medium"}'
-  models=$(jq -r '.models.allowed.claude | join(", ")' "$R/.conveyor/project.json")
-  out=$(loop lane research create 2>&1) && fail "lane research create accepted claude-stale"
-  [[ $out == *"the research lane's model claude-stale is not one of the models in force ($models)"* ]] \
-    || fail "lane research create did not name claude-stale and the Claude models ($models): $out"
-  [ ! -e "$R-research" ] || fail "lane research create made a worktree for claude-stale"
+  tune '.lanes.research = {model:"-bad", effort:"medium"}'
+  out=$(loop lane research create 2>&1) && fail "lane research create accepted malformed model -bad"
+  [[ $out == *"not a well-formed model name"* ]] \
+    || fail "lane research create did not refuse malformed model -bad: $out"
+  [ ! -e "$R-research" ] || fail "lane research create made a worktree for -bad"
 }
 
 # A bare launch inherited external write tools. Check the command and files together as the lane changes CLI.
@@ -33,16 +32,13 @@ t_researchmcp() {
   ln -s "$(type -P true)" "$engine/lanes/research-bash"
   ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}
-    | .models.allowed += {"codex-builder":["x"], opencode:["opencode:p/model"], antigravity:["gem-1"]}'
+    | .models = (.models // {})'
   out=$(loop lane research create 2>&1) || fail "$out"
   [[ $out == *"&& claude --strict-mcp-config --mcp-config /dev/null --permission-mode auto" ]] &&
     jq -e '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}' "$w/.claude/settings.local.json" >/dev/null ||
     fail "default Claude launch inherits MCP: $out"
 
-  tune '.lanes.research.cli = "codex" | .lanes.research.model = .models.allowed.codex[0]'
-  out=$(loop lane research create 2>&1) && fail "accepted a reviewer-only Codex model"
-  [[ $out == *"not one of the models in force (x)"* ]] || fail "wrong builder list: $out"
-  tune '.lanes.research.model = "x"'
+  tune '.lanes.research.cli = "codex" | .lanes.research.model = "x"'
   printf '%s\n' '[mcp_servers.mail]' 'command="mail"' > "$CODEX_HOME/config.toml"
   chmod u+w "$w" && mkdir "$w/.codex"
   printf '%s\n' '[mcp_servers.drive]' 'command="drive"' > "$w/.codex/config.toml"
@@ -88,7 +84,7 @@ t_researchopencodestart() {
   printf '{"mcp":{"ambient":{"type":"local","command":["false"]}}}\n' > "$XDG_CONFIG_HOME/opencode/opencode.json"
   printf 'export default { id: "user-other", async setup() {} }\n' > "$XDG_CONFIG_HOME/opencode/plugins/user-other.js"
   jq -n --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
-  tune --arg pin "$pin" '.plugin = {commit:$pin} | .models.allowed.opencode = ["opencode:p/model"]
+  tune --arg pin "$pin" '.plugin = {commit:$pin}
     | .lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
   # stub: load OpenCode plugins from $XDG_CONFIG_HOME/opencode/plugins and run session.created -> context end-to-end
   cat > "$STUB/opencode" <<'EOF'
@@ -375,7 +371,7 @@ t_researchparity() {
   researchver "$ver"
   rfq=$(printf %q "$ver/conveyor/lanes/research-file")
   tune --arg pin "$pin" '.plugin = {commit:$pin}
-    | .models.allowed += {"codex-builder":["x"], opencode:["opencode:p/model"], antigravity:["gem-1"]}'
+    | .models = (.models // {})'
 
   checkagyparity "$ver" "$w" "$ld" "$cfg" "$rfq"
   checkocparity "$ver" "$w" "$ld" "$cfg" "$rfq"

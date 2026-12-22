@@ -10,7 +10,7 @@ reviewacctsetup() { # <issues json>
   jq -cn --arg a "$T/$CASE/acct1" --arg b "$T/$CASE/acct2" '{accounts: [{name: "first", configDir: $a}, {name: "second", configDir: $b}]}' \
     > "$XDG_CONFIG_HOME/conveyor/host.json"
   setup "$1"
-  tune --slurpfile real "$SRC/lib/test-pack.json" '.models.allowed = $real[0].models.allowed | .models.allowed.claude += ["m"] | .tunables += {limitTtl: 0, poll: 1}'
+  tune '.tunables += {limitTtl: 0, poll: 1}'
   ctl() { loop control "$@" 2>&1; }
   [ "$(ctlrec reviewer claude claude-opus-5-5 | jq -r .reviewer.model)" = claude-opus-5-5 ] || fail "a Claude reviewer was not set"
   # Each session, build or review (the one given --tools), says the config folder it ran with.

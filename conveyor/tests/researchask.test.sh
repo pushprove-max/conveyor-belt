@@ -72,7 +72,7 @@ t_researchaskrefuse() {
   setup '[]'
   researchask_stubs
   tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}
-    | .models.allowed += {claude:["m"], codex:["cx-rev"], "codex-builder":["cx-bld"], opencode:["opencode:p/model"], antigravity:["gemini-4-neon-low","gemini-4-neon-high"]}'
+    | .models = (.models // {})'
 
   for bad in \
     "" \
@@ -109,10 +109,6 @@ t_researchaskrefuse() {
     && fail "research-ask accepted whitespace-only prompt: $out"
   [[ $out == *"prompt on stdin is empty"* ]] || fail "unexpected empty-prompt error: $out"
 
-  out=$(cd "$R" && PATH=$STUB/ask-bin:$PATH bash "$SRC/lanes/research-ask" --cli codex --model not-allowed <<<'hi' 2>&1) \
-    && fail "research-ask accepted disallowed model: $out"
-  [[ $out == *"not one of the models in force"* ]] || fail "unexpected model refusal: $out"
-
   out=$(cd "$R" && PATH=$STUB/ask-bin:$PATH bash "$SRC/lanes/research-ask" --cli codex --effort ultra <<<'hi' 2>&1) \
     && fail "research-ask accepted invalid effort: $out"
   [[ $out == *"invalid research lane effort"* ]] || fail "unexpected effort refusal: $out"
@@ -148,7 +144,7 @@ t_researchaskclis() {
   setup '[]'
   researchask_stubs
   tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}
-    | .models.allowed += {claude:["m"], codex:["cx-rev"], "codex-builder":["cx-bld"], opencode:["opencode:p/model"], antigravity:["gemini-4-neon-low","gemini-4-neon-high"]}'
+    | .models = (.models // {})'
   w=$R-research
   git -C "$R" worktree add -q --detach "$w" HEAD || fail "worktree add failed"
   chmod a-w "$w/a.txt" "$w"
@@ -178,7 +174,7 @@ t_researchaskclis() {
     and ($a | index("-s") as $i | $i != null and $a[$i+1] == "read-only")
     and ($a | any(. == "approvals_reviewer=\"auto_review\""))
     and ($a | any(. == "web_search=\"disabled\""))
-    and ($a | index("-m") as $i | $i != null and $a[$i+1] == "cx-rev")
+    and ($a | index("-m") as $i | $i != null and $a[$i+1] == "gpt-6.2-sol")
     and ($a | any(. == "model_reasoning_effort=\"medium\""))
     and .prompt == "review codex"' "$STUB/ask-codex.json" >/dev/null \
     || fail "codex wrong read-only argv: $(cat "$STUB/ask-codex.json")"
@@ -258,7 +254,7 @@ t_researchaskbroker() {
   setup '[]'
   researchask_stubs
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
-    | .models.allowed += {claude:["m"], codex:["cx-rev"], "codex-builder":["cx-bld"], opencode:["opencode:p/model"], antigravity:["gemini-4-neon-high"]}'
+    | .models = (.models // {})'
   git -C "$R" remote set-url origin https://github.com/example/alpha.git || git -C "$R" remote add origin https://github.com/example/alpha.git
   w=$R-research
   ld=$ST/lanes/research

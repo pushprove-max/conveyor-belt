@@ -13,7 +13,7 @@
 t_ocpresetheld() {
   local m=openrouter/deepseek/deepseek-v4.1-flash-1017 out rc
   ocsetup
-  tune --arg m "opencode:$m" '.models.allowed.opencode += [$m]'
+  : # opencode models come from catalogue
   echo "$ST/control.json" > "$STUB/cfile"
   # stub: medium is no variant of the model; the high check runs the command in $STUB/c2 while it runs (a reset or an
   # undo from another Board or a shell, through the real conveyor.sh), once, its output and exit in $STUB/c2.out, and

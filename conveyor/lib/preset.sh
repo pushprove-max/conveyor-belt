@@ -60,7 +60,7 @@ presetcheck() { # <set json>
           (if ($e.path | length) == 1 and ($d | has($e.key)) or ($e.path[0] == "rules" and ($d.rules | has($e.path[1]))) then "a preset never holds it: it belongs to one project or one machine"
            else "this version of Conveyor has no such rule" end)
         elif pseat then (.value | if . == null then null
-          # A fix or testFix seat can name a model alone, one of the pack'"'"'s models.allowed (as `control` writes it).
+          # A fix or testFix seat can name a model alone (resolved by catalogue or prefix, as `control` writes it).
           elif ($e.key | IN("fix", "testFix")) and type == "object" and (keys - ["effort"]) == ["model"] and (.effort == null or (.effort | type) == "string") then
             (if .model | type == "string" and test("^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$") then null else "not a model name" end)
           elif type != "object" or ((keys - ["effort"]) != ["cli", "model"]) or (.cli | type != "string" or (IN($cl | split(" ")[]) | not)) then "not a seat: it names a CLI Conveyor runs, a model and an effort"
@@ -331,7 +331,7 @@ presetapplysh() { # <id> [--version <n>] [--skip <rule>]...
 # putback of <preset> ({id, version, set}) would write (a change of its diff it keeps none of, not skipped) checked as
 # `control model|fix|test-fix opencode <model> [effort]` checks it (occheck(), lib/control.sh): a model or an effort
 # OpenCode refuses ends the action, exit 2, nothing written. A seat is OpenCode as the engine reads it (fixseat(),
-# FIXSEAT of lib/control.sh): its cli, or, with none, a model the pack allows on OpenCode. The checks run at once (each
+# FIXSEAT of lib/control.sh): its cli, or, with none, a model in OpenCode's catalogue. The checks run at once (each
 # up to 70 s), so three seats take no longer than one and end within the Board's deadline. The diff of the seats alone
 # reads no devbox; the whole diff runs beside the checks, so the account's devboxes, when the preset needs them, are
 # listed once, at the same time, into PYBOTH_ONCE (pyonce()), where the write under the lock reads them. The seats
@@ -357,7 +357,7 @@ presetocseats() { # <control record> <preset> [<rule to skip>]...
   local s d a
   s=$(jq -ce '.set |= with_entries(select(.key | IN("model", "fix", "testFix")))' <<<"$2" 2>/dev/null) || return 0
   d=$(presetdiff "$1" "$s" 2>/dev/null) || d='{"changes": []}'
-  modelsallowed a 2>/dev/null || a=null
+  modelcatalog a 2>/dev/null || a=null
   jq -r --argjson d "$d" --args "$SEATNOW$FIXSEAT"'. as $a | [$d.changes[] | select(.kept == null and (.key | IN("model", "fix", "testFix"))
     and (.key | IN($ARGS.positional[]) | not) and (.after | type) == "object")
     | {(.key): .after} as $c | .key as $k | $a | fixseat($c; $k; null) | objects | select(.agent == "opencode") | [.model, .effort]] | unique[] | @tsv' \
@@ -502,7 +502,7 @@ presetundosh() { # [--at <time>]
 # The rules of the record <c> that a preset can hold, as a set: the builder's, reviewer's, judge's and tests seats
 # only when `control model` (or reviewer, judge, tests) set it, naming its CLI; one that names none is the seed's
 # default, which no other machine need share. The fix and testFix seats always: null is the builder's, and one that
-# names a model alone is one of the pack's models.allowed. A key the record does not hold (lanes, laneLend) is saved
+# names a model alone resolves by catalogue or prefix. A key the record does not hold (lanes, laneLend) is saved
 # as null, as the record reads it.
 presetrules() { # <control record>
   jq -c --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" '. as $c | ([$t[] | select(IN("model", "reviewer", "judge", "tests") and ($c[.].cli? | type) != "string" | not) | {key: ., value: $c[.]}] | from_entries)

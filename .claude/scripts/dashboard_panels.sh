@@ -175,7 +175,7 @@
 #           repository's https address, else null), tests (the snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
 #           filed for it ($TAFILED) with its url, state (closed for an open one the snapshot's open issues lack), landed commit, fix and the proof's before and after CPU s, the pack's test
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
-#           actions, each with its text, allowed, the pack's models by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
+#           actions, each with its text, models, the model catalogue by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
 #           (the CLIs installed on the host, as the judge's role offers them), flaky (the snapshot's flaky cases),
 #           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()) and healsBatched (the self-heal ids
 #           held or fixed by batch cards, from selfheals.batched, docs.batched and fixed-batch dropped entries); each null from a snapshot
@@ -563,7 +563,7 @@ _PANELS_JQ='
         elif (.files | type) == "array" then .files |= map(if type == "object" then (.runs |= runsOf($r))
           | if (.failures | type) == "array" then .failures |= map(if type == "object" then tag($r) else . end) else . end
           | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),
-        testActions: ((.snap.testActions | objects | {limit, actions, allowed, debug}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
+        testActions: ((.snap.testActions | objects | {limit, actions, models, debug}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
         flaky: (.snap.flaky | arrays // null), testMap: (.snap.testMap | objects // null),
         healsBatched: (.snap.selfheals | if type != "object" then null else
           (((.batched | objects) // {}) + ((.docs | objects | .batched | objects) // {})

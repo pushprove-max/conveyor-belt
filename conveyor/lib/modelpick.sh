@@ -17,11 +17,9 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
   rule=$(jq -r '.rules.pick // "off"' <<<"$c" 2>/dev/null)
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
   b=$(seat builder "$c" | jq -c '{model, effort}') && [ -n "$b" ] || { echo "conveyor: card $1: no builder to record in its pick" >&2; return 0; }
-  # The owner's builder for the issue counts only when the pack allows its model the builder: one it no longer allows is
-  # passed over (percard(), seat()), and the card builds on the project's, or on the pick's (a project builder of the
-  # same model does not make it the owner's).
-  modelsallowed a 2>/dev/null || a=null
-  ! jq -e --arg n "$2" --argjson c "$c" "$OKMODELS"'$c.cards[$n].builder | objects | .model as $m | [$a | okmodels("builder")[][]] | index($m) != null' \
+  # The owner's builder for the issue counts whenever it names a model (with its cli, or resolved via catalogue/prefix).
+  modelcatalog a 2>/dev/null || a='{}'
+  ! jq -e --arg n "$2" --argjson c "$c" "$MODELCAT"'$c.cards[$n].builder | objects | select((.model | type) == "string" and .model != "") | .model as $m | (.cli // ($a | cliof($m))) != null' \
     --argjson a "$a" -n >/dev/null 2>&1 || by=owner
   group=$(stdb ask issue retried "$2" -- issue cards "$2" 2>/dev/null | jq -rs --argjson n "$2" '
     map(objects | select(.issue == $n and (.pick.group | type) == "string")) | sort_by(.time) | last | .pick.group // empty' 2>/dev/null)
@@ -60,30 +58,20 @@ planneed() {
   g=$(cardgroup "$1") || return 1
   case $g in *\ code | medium\ * | large\ * | *\ pipeline) echo 1 ;; *) echo 0 ;; esac
 }
-# The judge's fit of its answer to what the pack allows each seat, in jq, with $r the pack's pick lists (pick: {<seat>:
-# {<model>: {min, max}}}; {} when it sets none): effs($r; $e; $s; $g; $m), the efforts seat $s may take on model $m of
-# program $g: those the model takes (modeleffs() of lib/paths.sh, with EFFORTS, $e, and the host's report, $h, which
-# each caller passes: an Antigravity model's are those `agy models` lists it with; none for an OpenCode builder)
-# inside the model's range in the seat's list
-# (either bound left out: none on that side; in the order of $e.opencode, which lists every effort); chosen($r; $e;
-# $s), on models.allowed, the models the pick may give seat $s, each {model, g: its program, efforts}: those the pack
-# allows the seat (okmodels: the builder's, or the review's for the reviewer and the judge) that its list names (all
-# of them when the seat has no list), less one of a program with no effort in its range; fit(...; $m; $f), the effort
-# for effort $f: $f itself, else the nearest end of the range (null: the program takes none).
-# clamp($ans; $r; $e; $now; $pr), on models.allowed, is the answer fitted: each seat {model, effort, why, asked:
-# {model, effort} as the judge gave them} and, when either was moved, clamp: why and what it was moved to. A model
-# not chosen gives, for a seat with a list, the chosen one nearest in price to it (input and output per million
-# tokens, in the price table $pr: {<model>: {input, output}}, pickcall()'s, read by priced(): an agy slug at its
-# model's price), else the project's model ($now, the
-# seats in force) when it is chosen, else the first chosen; a seat with none chosen at all is {why, asked, clamp},
-# and the project's seat stands.
-PICKCLAMP="$OKMODELS"'def noeff($s; $g): $s == "builder" and $g == "opencode";
+# The judge's fit of its answer to the model catalogue and any pick.<seat> effort ranges ($r: {<seat>: {<model>:
+# {min, max}}}; {} when unset): effs($r; $e; $s; $g; $m) gives the efforts seat $s may take on model $m of program $g
+# inside its range; chosen($r; $e; $s) lists the catalogue's models (filtered by $r[$s] if set, resolving any listed
+# model via cliof()) with their allowed efforts; fit(...; $m; $f) clamps an effort into range.
+# clamp($ans; $r; $e; $now; $pr) fits the judge's answer to chosen().
+PICKCLAMP="$MODELCAT"'def noeff($s; $g): $s == "builder" and $g == "opencode";
   def listed($r; $s): ($r[$s] | type) == "object";
   def effs($r; $e; $s; $g; $m): (if noeff($s; $g) then [] else ($m | modeleffs($g; $e; $h)) // [] end) as $l | $e.opencode as $o
     | (($r[$s] | objects | .[$m] | objects) // {}) as $b | ($o | index($b.min // $o[0])) as $lo | ($o | index($b.max // $o[-1])) as $hi
     | $l | map(. as $f | ($o | index($f)) as $i | select($lo != null and $hi != null and $i >= $lo and $i <= $hi));
-  def chosen($r; $e; $s): [okmodels(if $s == "builder" then "builder" else "reviewer" end) | to_entries[] | .key as $g | .value[] | . as $m
-    | select((listed($r; $s) | not) or ($r[$s] | has($m))) | {model: $m, g: $g, efforts: effs($r; $e; $s; $g; $m)} | select(noeff($s; .g) or .efforts != [])];
+  def chosen($r; $e; $s): . as $a | (if listed($r; $s)
+      then [$r[$s] | keys[] as $m | ($a | cliof($m)) as $g | select($g != null) | {model: $m, g: $g}]
+      else [catorder($s)[] as $g | ($a[$g] // [])[] | {model: ., g: $g}] end)
+    | map(. + {efforts: effs($r; $e; $s; .g; .model)} | select(noeff($s; .g) or .efforts != []));
   def fit($r; $e; $s; $g; $m; $f): effs($r; $e; $s; $g; $m) as $l | $e.opencode as $o
     | if $l == [] then null elif ($l | index($f)) != null then $f
       else (($o | index($f)) // -1) as $i | [$l[] | . as $x | select(($o | index($x)) <= $i)] | last // $l[0] end;
@@ -96,13 +84,13 @@ PICKCLAMP="$OKMODELS"'def noeff($s; $g): $s == "builder" and $g == "opencode";
        else null end) as $near
     | (first($ok[] | select(.model == $q.model)) // $near // first($ok[] | select(.model == $now[$s].model)) // $ok[0]) as $m
     | {why: ($q.why | strings // null), asked: {model: ($q.model // null), effort: ($q.effort // null)}} as $w
-    | {key: $s, value: (if $m == null then $w + {clamp: (if listed($r; $s) then "pick.\($s) names no model the pack allows the \($s) with an effort its program takes" else "the pack allows the \($s) no model" end) + ", so the project'"'"'s \($s) stands"}
+    | {key: $s, value: (if $m == null then $w + {clamp: (if listed($r; $s) then "pick.\($s) names no model with a known CLI and valid effort" else "no model is available for the \($s)" end) + ", so the project'"'"'s \($s) stands"}
         else fit($r; $e; $s; $m.g; $m.model; (if ($q.effort | type) == "string" then $q.effort else $now[$s].effort end)) as $f
           | {model: $m.model, effort: $f} + $w
           + (if $m.model == $q.model and $f == $q.effort then {}
              else {clamp: ([if $m.model == $q.model then empty elif ($q.model | type) != "string" then "the answer named no model for the \($s)"
                    elif listed($r; $s) then "\($q.model) is not one of the models pick.\($s) lets the pick give the \($s)"
-                   else "\($q.model) is not a model the pack allows the \($s)" end,
+                   else "\($q.model) is not in the model catalogue" end,
                  if $f == $q.effort then empty
                  elif ($q.effort | type) != "string" then (if $m.model == $q.model then "the answer named no effort for the \($s)" else empty end)
                  elif noeff($s; $m.g) then "\($m.model) takes no effort"
@@ -125,16 +113,16 @@ pickjudge() { # <card> <issue> <control record> [<issue json>]
   # The judge is given only the models the pick may give each seat, each at the efforts of its range (chosen()).
   packget pick r 2>/dev/null && [ -n "$r" ] || r='{}'
   h=$(hostclis 2>/dev/null) && [ -n "$h" ] || h=null
-  ! modelsallowed a || k=$(jq -c --argjson r "$r" --argjson e "$EFFORTS" --argjson h "$h" "$PICKCLAMP"'{builder: chosen($r; $e; "builder"), reviewer: chosen($r; $e; "reviewer"), judge: chosen($r; $e; "judge")}' <<<"$a" 2>/dev/null) || k=''
+  ! modelcatalog a || k=$(jq -c --argjson r "$r" --argjson e "$EFFORTS" --argjson h "$h" "$PICKCLAMP"'{builder: chosen($r; $e; "builder"), reviewer: chosen($r; $e; "reviewer"), judge: chosen($r; $e; "judge")}' <<<"$a" 2>/dev/null) || k=''
   [ -n "$PICKWHY" ] || pickcall "$issue" "$3" "$k" || :
   if [ -z "$PICKWHY" ]; then
     if ! jq -e 'any(.[]; type == "object" and (.model | type == "string"))' <<<"$PICKANS" >/dev/null 2>&1; then PICKWHY="the judge's answer named no model for any seat: ${PICKANS:0:300}"
     else
       now=$(for x in builder reviewer judge; do SEATCARD='' seat "$x" "$3" || echo null; done | jq -cs '{builder: .[0], reviewer: .[1], judge: .[2]}')
       [ -n "$PICKPRICES" ] || PICKPRICES='{}'
-      modelsallowed a && asked=$(jq -c --argjson q "$PICKANS" --argjson r "$r" --argjson e "$EFFORTS" --argjson h "$h" --argjson now "$now" --arg m "$PICKMODEL" --argjson pr "$PICKPRICES" \
+      modelcatalog a && asked=$(jq -c --argjson q "$PICKANS" --argjson r "$r" --argjson e "$EFFORTS" --argjson h "$h" --argjson now "$now" --arg m "$PICKMODEL" --argjson pr "$PICKPRICES" \
         "$PICKCLAMP"'clamp($q; $r; $e; $now; $pr) + {model: $m}' <<<"$a" 2>/dev/null) && [ -n "$asked" ] \
-        || PICKWHY="the judge's answer could not be fitted to the models and efforts the pack allows"
+        || PICKWHY="the judge's answer could not be fitted to the models and efforts in force"
     fi
   fi
   if [ -n "$PICKWHY" ]; then

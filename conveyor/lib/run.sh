@@ -355,14 +355,12 @@ turnopen() {
   fi
   askjob
   # The seats and the host's CLIs are worked out once in this shell (clis, its words dropped), so the check below,
-  # the pick and the cards this turn starts find them kept (seat, hostclis, seatready). Unused-CLI warnings print only
-  # when they change (wtold), as packturn() and mhold do.
+  # the pick and the cards this turn starts find them kept (seat, hostclis, seatready).
   if [ -n "$nopack" ]; then
     nocli=''
   else
-    CLIS_QUIET=1 clis >/dev/null 2>&1 || :
-    [ "$CLIS_WARN" = "$wtold" ] || { wtold=$CLIS_WARN; [ -z "$wtold" ] || printf '%s' "$wtold" >&2; }
-    nocli=$(CLIS_QUIET=1 clis && codexready) || : # a seat whose CLI is gone, or a reviewer model family that resolves to no model id, holds this turn's pick
+    clis >/dev/null 2>&1 || :
+    nocli=$(clis && codexready) || : # a seat whose CLI is gone, or a reviewer model family that resolves to no model id, holds this turn's pick
   fi
   pushturn # the push, when one is owed and due (lib/push.sh)
   # The control record, at every turn: the cap in force, the guard's reading (taken here, outside the lock:
@@ -790,7 +788,7 @@ run() { # [max-cards] [serve]
   local inhibitor='' inhibitfailed=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards='' runseen='' swept=''
-  local dayspend='' blockrun='[]' bhold='' mhold htold='' wtold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''
+  local dayspend='' blockrun='[]' bhold='' mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''
   local others=0 othercards='' # the turn's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick()), and their ids (loop.json's others)
   local inuse hb rev tst PICKJQ=$STATE.pickjq # the machine's count of the turn (turncount()), and its cards in review and in their test step (rev, tst: turnsay()); the turn's pick status (turnpicks()), 0 too when the rule Harm batches filed a card; PICKJQ: left by a pick whose program did not compile (turnbroke())
   # The loop's own cards in progress: pid -> "card issue"; took: those it adopted at its start -> the commit they run;

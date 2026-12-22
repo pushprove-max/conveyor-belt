@@ -107,9 +107,7 @@ researchexec_check_agy_effort() {
     || fail "antigravity folded model exec failed: $(cat "$STUB/exec-agy-folded.out")"
   jq -e '.args == ["--model", "gemini-4-neon", "--effort", "high", "--mode", "auto"]' "$STUB/exec-agy.json" >/dev/null \
     || fail "antigravity folded model exec wrong argv: $(cat "$STUB/exec-agy.json")"
-  out=$(loop lane research exec --cli antigravity --model gemini-4-neon-max --mode auto 2>&1) \
-    && fail "antigravity accepted unlisted suffix gemini-4-neon-max: $out"
-  [[ $out == *"not one of the models in force"* ]] || fail "unexpected refusal for unlisted suffix: $out"
+  # Conflicting --effort with a suffixed slug is still refused; unlisted suffix is allowed under explicit --cli.
   out=$(loop lane research exec --cli antigravity --model gemini-4-neon-high --effort low --mode auto 2>&1) \
     && fail "antigravity accepted conflicting --effort with suffixed slug: $out"
 
@@ -145,7 +143,7 @@ t_researchexec() {
   researchexec_stubs
 
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
-    | .models.allowed += {"codex-builder":["x"], opencode:["opencode:p/model"], antigravity:["gem-1"]}'
+    | .models = (.models // {})'
 
   # 1. Claude: prepare settings, hooks, env, and exec from inside the research worktree.
   out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
@@ -263,9 +261,9 @@ t_researchexecrefuse() {
 
   out=$(loop lane research exec --cli claude --model "" 2>&1) && fail "accepted empty --model: $out"
 
-  # Without --model, --cli codex defaults to lanes.research.model ("m") and refuses it against codex-builder models.
-  out=$(loop lane research exec --cli codex 2>&1) && fail "accepted claude model m for --cli codex: $out"
-  [[ $out == *"the research lane's model m is not one of the models in force"* && $out != *"set to claude, not codex"* ]] \
+  # Bug caught (#3917 E5): without --model, --cli codex must refuse instead of launching Codex on Claude's lanes.research.model.
+  out=$(loop lane research exec --cli codex 2>&1) && fail "accepted claude model m for --cli codex without --model: $out"
+  [[ $out == *"--cli codex requires --model"* ]] \
     || fail "unexpected refusal for --cli codex without --model: $out"
 
   out=$(loop lane research exec --cli claude 2>&1) && fail "accepted missing research worktree: $out"
@@ -292,7 +290,7 @@ t_researchexecoverride() {
   researchexec_stubs
 
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
-    | .models.allowed += {claude:["m", "m2"], "codex-builder":["x"], opencode:["opencode:p/model"], antigravity:["gem-1"]}'
+    | .models = (.models // {})'
   out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
 
   # 1. Codex override from a Claude pack: execs Codex with guards, env, MCP disabled, and lanes.research.effort kept.
@@ -321,12 +319,9 @@ t_researchexecoverride() {
   jq -e '.lanes.research == {cli:"claude", model:"m", effort:"high"}' "$R/.conveyor/project.json" >/dev/null \
     || fail "exec mutated lanes.research in pack"
 
-  # 2. Refuses a Claude model, omitted model (defaults to "m"), and an unknown Codex model for --cli codex.
-  for bad_args in "--cli codex --model m" "--cli codex" "--cli codex --model cx-not-offered"; do
-    # shellcheck disable=SC2086
-    out=$(loop lane research exec $bad_args 2>&1) && fail "codex exec accepted invalid model ($bad_args): $out"
-    [[ $out == *"not one of the models in force"* ]] || fail "wrong builder refusal for ($bad_args): $out"
-  done
+  # 2. Refuses a malformed model name for --cli codex (explicit CLI accepts any well-formed model name).
+  out=$(loop lane research exec --cli codex --model -bad 2>&1) && fail "codex exec accepted malformed model -bad: $out"
+  [[ $out == *"not a well-formed model name"* ]] || fail "wrong refusal for malformed model -bad: $out"
 
   # 3. Claude --model override writes the overridden model into .claude/settings.local.json (not $lane.model).
   loop lane research exec --cli claude --model m2 > "$STUB/exec-claude-ov.out" 2>&1 \

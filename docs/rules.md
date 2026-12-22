@@ -9,8 +9,8 @@ Conveyor's copy beside the worktree, the guard blocks all MCP calls.
 
 # Self-heals on Antigravity
 
-On the Rules tab, open **Models & AI** and choose an Antigravity model under **Self-heals**.
-The pack lists the models you can use in `models.allowed.antigravity`.
+On the Rules tab, open **Models & AI** and choose **antigravity** and a model under **Self-heals**.
+Every project can use every Antigravity model that `agy models` lists, the built-in defaults, or another name in **Other…**.
 
 Both check readers and the fix judge run `agy` in a read-only sandbox. The fixer and the larger
 model can edit files in their worktrees. Leave the effort at **Default effort** to use the

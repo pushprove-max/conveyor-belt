@@ -41,3 +41,18 @@ t_pickoldclaim() {
   fx_in 'sayself() { exit 0; }; run'
   [ "$RC" = 0 ] && [ ! -e "$ST/trial.card" ] || fail "startup left the trial claim (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught (#3917 E3): a card builder saved before this change with no cli field read .model from the catalogue
+# instead of the builder object in jq, so modelpick recorded by: "auto" instead of "owner".
+t_pickownerlegacy() {
+  setup "[$(issue 15 2026-01-01 | jq -c '.body = "Change src/a.js."')]"
+  loop control rules pick=on >/dev/null || fail "control rules pick=on was refused"
+  jq '.cards["15"].builder = {"model":"claude-opus-5-5"}' "$ST/control.json" > "$ST/control.tmp" \
+    && mv "$ST/control.tmp" "$ST/control.json"
+  fx_in 'pickcall() { PICKANS="{\"builder\":{\"model\":\"claude-haiku-5-5\",\"effort\":\"low\"}}"; }
+    SEATCARD=15 PICK="" PICKSEAT="" PICKSEATS=""
+    modelpick c1-15 15
+    echo "$PICK"'
+  [ "$RC" = 0 ] && jq -e '.by == "owner"' "$T/$CASE/run.out" >/dev/null \
+    || fail "legacy card builder without cli did not count as owner: $(cat "$T/$CASE/run.out")"
+}

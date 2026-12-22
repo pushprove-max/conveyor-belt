@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of codex.test.sh: the builder seat on Codex, with a stub `codex`.
 
-# One issue, #7, its builder the Codex model cx-1 the pack allows (models.allowed.codex-builder), its review a GO, a
+# One issue, #7, its builder the Codex model cx-1, its review a GO, a
 # Codex home of the case's own, and a stub `codex`: a review (-o) runs as lib.sh's stub does; `exec --help` names
 # --dangerously-bypass-hook-trust unless $STUB/cx-old is there, and then goes on long, as Codex's does (a check that
 # stops reading at the flag must not read the help it cut short as a Codex without hooks); a session keeps its arguments one a line (cx-args),
@@ -9,7 +9,7 @@
 cxsetup() {
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
   export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME/sessions/2026"
-  tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
+  seatset model cx-1 codex
   mv "$STUB/codex" "$STUB/codex-review"
   # stub: no real Codex runs in a case; this one keeps what each session was given and runs the case's $STUB/cx-cmd
   cat > "$STUB/codex" <<'EOF'

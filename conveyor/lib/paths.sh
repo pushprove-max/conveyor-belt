@@ -452,14 +452,10 @@ else
   EFFORTS=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and length > 0 and (to_entries | all((.key | length > 0) and (.value | type == "array" and length > 0 and all(type == "string" and length > 0)))))' "$CODE/lib/efforts.json" 2>/dev/null) \
     || { echo "conveyor: the efforts list $CODE/lib/efforts.json is missing or invalid" >&2; exit 1; }
 fi
-# The pack's own models for a seat, by the program that runs them, from its models.allowed: the seed's (the first
-# of them) and the program of a seat the control record names by its model alone (no cli). They limit nothing the
-# record names with its CLI (seatnow()): any CLI installed here runs any model named, listed by it or not. The builder's
-# are Claude's, OpenCode's (opencode:<provider>/<model>) and the Codex models listed for the build (codex-builder); the
-# reviewer's are Codex's, the Claude models listed for the review (a backup when Codex usage runs out) and the OpenCode
-# ones (opencode:<provider>/<model>, OpenCode's provider/model). A reviewer's model is OpenCode's by that name alone:
-# one listed under another program is not that program's, and one with no provider is no model. Both seats have the
-# Antigravity models (antigravity: agy's slugs, as `agy models` lists them; a name of another shape is none).
+# The model catalogue by CLI, the same for every project and every seat: the models each installed CLI reports
+# (hostclis()), then the built-in models of MODELS0 for that CLI, each once. A model with no CLI set runs on the CLI
+# whose catalogue lists it, else by prefix (claude- -> claude, gpt- -> codex, opencode: -> opencode, gemini- ->
+# antigravity); any other name requires its CLI to be named.
 # priced($pr), on a model name, is its row in the price table $pr ({<model>: {input, output}}, pickcall()'s): the
 # name's own, else its OpenCode name with no opencode: mark, else an agy slug's with no effort at its end
 # (gemini-4-neon-high is priced as gemini-4-neon, as known() of dashboard_limit_pricing.py prices it); null with none.
@@ -470,11 +466,15 @@ fi
 # another CLI, takes its CLI's EFFORTS. agyhas($e; $h) is true when $h lists that Antigravity model directly, without
 # its effort suffix, or with any effort slug of EFFORTS (agyeffs($e; $h)).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/planrun.sh, which conveyor.sh sources beside this file
-OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | ($a.antigravity // [] | map(strings | select(test("^[A-Za-z0-9][A-Za-z0-9._:-]*$")))) as $agy | if $s == "builder" then {claude: ($a.claude // [] | map(strings)), opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/]+/.")))),
-    codex: ($a["codex-builder"] // [] | map(strings)), antigravity: $agy}
-  else {codex: ($a.codex // [] | map(strings | select(oc | not))), claude: ($a["claude-reviewer"] // [] | map(strings | select(oc | not))),
-    opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/[:space:]]+/[^[:space:]]+$")))), antigravity: $agy} end;
-  def seed($s): {model: ([okmodels($s)[][]] | first), effort: "medium"};
+MODELCAT='def catorder($s): if $s == "builder" then ["claude", "opencode", "codex", "antigravity"] else ["codex", "claude", "opencode", "antigravity"] end;
+  def catmodels($s): . as $a | [catorder($s)[] as $k | ($a[$k] // [] | map(strings))[]];
+  def cliof($m): . as $a | (["claude", "codex", "opencode", "antigravity"] | map(select(($a[.] // [] | index($m)) != null)) | first)
+    // (if ($m | startswith("claude-")) then "claude"
+        elif ($m | startswith("gpt-")) then "codex"
+        elif ($m | startswith("opencode:")) then "opencode"
+        elif ($m | startswith("gemini-")) then "antigravity"
+        else null end);
+  def seed($s): {model: (catmodels($s) | first), effort: "medium"};
   def priced($pr): $pr[.] // $pr[sub("^opencode:"; "")] // $pr[sub("^(?<m>(gemini|claude)-.+)-(low|medium|high|xhigh|max)$"; "\(.m)")];
   def agybase($e): sub("-(\($e.antigravity | join("|")))$"; "");
   def agylist($h): (($h | objects | .antigravity) // [] | arrays);
@@ -482,12 +482,11 @@ OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | ($a.antig
   def agyhas($e; $h): . as $m | agybase($e) as $s | agylist($h) as $l | ($l | index([$m]) != null) or ($l | index([$s]) != null) or (agyeffs($e; $h) | length > 0);
   def modeleffs($g; $e; $h): if $g != "antigravity" then $e[$g]
     else agyeffs($e; $h) | if . == [] then $e.antigravity else . end end;'
-# The models.allowed of a pack that sets none (modelsallowed()): Claude's are this list, as Claude Code reports no
-# list of the models an account can use; Codex's are the ones Codex reports (climodels()), none when it is not
-# installed, and these only when an installed Codex has reported none. A pack that sets a codex list with a model in it
-# has the ones Codex reports added to it.
+# The built-in models for each CLI, appended after what each installed CLI reports (modelcatalog()): Claude's are this
+# list, as Claude Code reports no list of models; Codex's and Antigravity's follow what each CLI reports, and stand in
+# when a CLI's report is stale or missing.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/snapshot.sh
-MODELS0='{"claude":["claude-opus-5-6","claude-opus-5-5","claude-fable-5-2","claude-sonnet-5-6","claude-sonnet-5-5","claude-haiku-5-5"],"codex":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6.1-sol","gpt-6-astra","gpt-6-sol","gpt-6-luna","gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna","gpt-daybreak-blue-latest"],"claude-reviewer":["claude-opus-5-6","claude-opus-5-5","claude-sonnet-5-6","claude-sonnet-5-5","claude-fable-5-2"],"antigravity":["gemini-4-neon-low","gemini-4-neon-medium","gemini-4-neon-high","gemini-4-neon-xhigh"]}'
+MODELS0='{"claude":["claude-opus-5-6","claude-opus-5-5","claude-fable-5-2","claude-sonnet-5-6","claude-sonnet-5-5","claude-haiku-5-5"],"codex":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6.1-sol","gpt-6-astra","gpt-6-sol","gpt-6-luna","gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna","gpt-daybreak-blue-latest"],"antigravity":["gemini-4-neon-low","gemini-4-neon-medium","gemini-4-neon-high","gemini-4-neon-xhigh"]}'
 # The CLIs a seat can run, and how each lists the models it has registered on this host (climodels()); a CLI that
 # offers no list (Claude Code's --model takes an alias or a full name, and nothing lists them) has null for its models.
 # CLIBIN: the command of a CLI whose name is not its command (antigravity runs as agy, lib/agy.sh).
@@ -808,7 +807,7 @@ ocmajor() {
   v=$(timeout 60 opencode --version </dev/null 2>/dev/null); v=${v%%$'\n'*}
   [[ $v =~ ^(opencode )?v?([12])\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
     || { echo "OpenCode ${v:-of no version it would say} is not 1.x or 2.x, whose plugin API the guard plugin is written for: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  [ "${BASH_REMATCH[2]}" = 1 ] && { echo "OpenCode $v is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed"; return 1; }
+  [ "${BASH_REMATCH[2]}" = 1 ] && { echo "OpenCode $v is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or use another CLI for your seats"; return 1; }
   h=$(timeout 60 opencode run --help </dev/null 2>&1)
   for f in --standalone --archived; do
     grep -E -- "(^|[^-[:alnum:]])$f([^-[:alnum:]]|\$)" >/dev/null <<<"$h" && continue

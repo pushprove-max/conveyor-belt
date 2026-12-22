@@ -136,7 +136,7 @@ test('planSaved: the record\'s saved flags, only of the shape plansaved() gives'
 });
 
 // A Rules role as the Rules part gives it (modelSettings.<role>): Claude lists no models (the pack's allowed does).
-const ROLE = { agent: 'claude', model: 'claude-opus-5-5', effort: 'max', allowed: { claude: ['claude-opus-5-5'] }, missing: null,
+const ROLE = { agent: 'claude', model: 'claude-opus-5-5', effort: 'max', models: { claude: ['claude-opus-5-5'] }, missing: null,
   clis: { claude: { models: null, efforts: ['low', 'high', 'max'] }, codex: { models: ['gpt-6.1-sol'], efforts: ['minimal', 'low', 'high'] },
     opencode: { models: ['prov/m-2'], efforts: ['low', 'medium'] } } };
 
@@ -147,17 +147,14 @@ test('planSeatMove: an effort the new CLI lacks becomes high, else the last one 
   assert.deepEqual(plain(CT.planSeatMove(ROLE, seat, { cli: 'opencode' })), { cli: 'opencode', model: 'prov/m-2', effort: 'medium', other: false });
 });
 
-test('planRoster: Claude and Codex cannot bypass the role list with Other or start on a stale model', () => {
-  for (const cli of ['claude', 'codex']) {
-    const planner = { cli, model: 'gone', other: true, effort: 'high' };
+// Bug it catches (#3917): planRoster refused typed/unlisted models on Claude and Codex.
+test('planRoster: every installed CLI allows Other and unlisted models without list refusal', () => {
+  for (const cli of ['claude', 'codex', 'opencode']) {
+    const planner = { cli, model: 'custom-model', other: true, effort: 'high' };
     const ro = CT.planRoster(ROLE, planner);
-    assert.deepEqual(plain([ro.typed, ro.other, ro.unlisted]), [false, false, true]);
-    const listed = CT.roleModels(ROLE, cli, ROLE.clis[cli]);
-    assert.equal(CT.planStartBody({ brief: 'x', planner }, ROLE).error,
-      `The Planner cannot start: a plan runs ${cli} on ${listed.join(', ')}, not gone.`);
+    assert.deepEqual(plain([ro.typed, ro.other, ro.unlisted, ro.cannot]), [true, true, false, null]);
   }
-  assert.match(CT.planRoster({ clis: ROLE.clis }, { cli: 'claude' }).cannot, /names no claude models a plan runs on/);
-  assert.equal(CT.planRoster(ROLE, { cli: 'opencode' }).typed, true, 'OpenCode takes a name typed in');
+  assert.match(CT.planRoster(ROLE, { cli: 'antigravity' }).cannot, /not installed/);
 });
 
 // Bug it catches: an OpenCode role in force as opencode:<provider>/<model> shown "(not listed)" beside the same model

@@ -5,10 +5,9 @@
 # `conveyor.sh pick models <builder|reviewer|judge> <model>[=<min>-<max>]... | pick models <seat> clear`: the models
 # the rule Pick settings may give one seat, each with its effort range (<min> or <max> left empty: no bound on that
 # side), saved in main's pack as pick.<seat> (packset(), lib/testfiles.sh), from the Board's Rules tab (Pick
-# settings), or taken off, so the pick may give the seat any model models.allowed lists for it, at any effort. A
-# model the seat does not allow, an effort its model does not take (cardok(), lib/control.sh: an Antigravity model
-# takes those `agy models` lists it with), or a min
-# that comes after its max, is refused with why, and the pack is left as it was. Sourced by conveyor.sh.
+# settings), or taken off, so the pick may give the seat any model of the catalogue, at any effort. A model with no
+# resolved CLI, an effort its model does not take (seatok(), lib/control.sh: an Antigravity model takes those
+# `agy models` lists it with), or a min that comes after its max, is refused with why, and the pack is left as it was. Sourced by conveyor.sh.
 if [ "${2:-}" = models ]; then
   . "$HERE/lib/prompts.sh" || exit 1
   . "$HERE/lib/control.sh" || exit 1
@@ -30,7 +29,7 @@ if [ "${2:-}" = models ]; then
     m=${BASH_REMATCH[1]} mn=${BASH_REMATCH[3]} mx=${BASH_REMATCH[4]}
     for f in - "$mn" "$mx"; do
       [ -n "$f" ] || continue
-      why=$(cardok "$s" "$m" "${f#-}") || exit 1
+      why=$(seatok "$s" "$m" "${f#-}") || exit 1
       [ -z "$why" ] || { echo "conveyor: pick models $s: $why; nothing changed" >&2; exit 1; }
     done
     if [ -n "$mn" ] && [ -n "$mx" ] && ! jq -en --arg a "$mn" --arg b "$mx" --argjson e "$EFFORTS" '$e.opencode | index($a) <= index($b)' >/dev/null; then

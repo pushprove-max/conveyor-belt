@@ -105,7 +105,7 @@ t_undokeptpack() {
   # Bug it catches too: the Undo of an Auto-pick models by card group save (pick models) wrote the old Reviewer list
   # with no check, over a newer list saved in another tab. F2's proof: one tab adds a model to the Reviewer list, another
   # tab adds a different model, then the first tab's Undo.
-  tune '.models.allowed.codex += ["gpt-6-sol", "gpt-6-luna"]'
+  : # codex models come from catalogue
   rev() { jq -c '.pick.reviewer' "$R/.conveyor/project.json"; }
   loop pick models reviewer gpt-6-sol > /dev/null && loop pick models reviewer gpt-6-sol gpt-6-luna > /dev/null || fail "the Reviewer lists could not be saved"
   out=$(CONVEYOR_UNDOES='[["pick-models",["reviewer","gpt-6-sol"]]]' loop pick models reviewer clear 2>&1); [ $? = 3 ] \

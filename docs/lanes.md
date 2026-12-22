@@ -13,8 +13,9 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
 - **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
   start the session, or skips without making the worktree when `cli` is `claude` and Claude Code is not installed. Use
   that command each time, or run `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
-  to prepare the guards and start the CLI directly. If you omit `--model`, `exec` uses `lanes.research.model`. It checks
-  the model against the builder list for the selected CLI and keeps `lanes.research.effort`. `lanes.research.cli` sets the
+  to prepare the guards and start the CLI directly. If you omit `--model`, `exec` uses `lanes.research.model` when
+  `--cli` matches `lanes.research.cli` (otherwise `--cli` requires `--model`). It keeps `lanes.research.effort` and checks
+  that the model name is well formed for the selected CLI. `lanes.research.cli` sets the
   default CLI for `create` and the first selection on the Board. Both `create` and `exec` pass Auto permission flags by
   default (`--permission-mode auto` for `claude`, `-c approvals_reviewer="auto_review"` for `codex`, `--auto` for
   `opencode`, `--mode auto` for `antigravity`). Pass `--mode yolo` to `exec` for YOLO permission flags
@@ -22,8 +23,8 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   `--dangerously-skip-permissions`). Research guards stay active in both modes. Run `create` again after you change
   the lane or MCP settings.
 
-Set `lanes.research` in `.conveyor/project.json`. Choose a `model` from the builder list for the selected `cli`
-on this machine and set `effort`. For example, use `"cli": "codex"` with a model from `models.allowed.codex-builder`.
+Set `lanes.research` in `.conveyor/project.json`. Choose any `cli` installed on this machine, any well-formed `model`
+for it, and an `effort` that the CLI takes.
 `lanes.research.cli` is the default CLI and the initial selection.
 
 All four CLIs keep tracked files in the worktree read-only on disk. Shell commands run inside the same read-only,
@@ -33,8 +34,8 @@ under `reports/`. Every CLI runs the shared research-lane guard and filing check
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
 `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or
-`conveyor.sh lane ask` with the same flags. `research-ask` checks the model and effort against the project's allowed
-lists, refuses extra flags, and runs in read-only mode.
+`conveyor.sh lane ask` with the same flags. `research-ask` checks that the model name is well formed and that the CLI
+takes the effort, refuses extra flags, and runs in read-only mode.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
   directly through `research-bash`. If Claude Code is not installed, `create` skips without making the worktree and

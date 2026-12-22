@@ -517,10 +517,8 @@ t_judgedtrees() {
     4: z4" ] || rev_die "the judge'\''s message after fix round 2 does not hold the line round 1 added and round 2 deleted: $(cat "$T/$CASE/j.deleted")"'
 }
 
-# Bug it catches (#2649): a reviewer seat lookup that failed (modelsallowed(), or the ctlask seats that seat() runs
-# through seatpy()) blocked the card as "the pack's models.allowed lists no reviewer model", a false configuration fault that
-# sent the owner to a pack that was fine, and lost the real cause. Each entry (<stand-in>|<step>|<error>) forces one
-# failure with a stand-in for one step of the lookup; the last call is the real lookup on a pack with no reviewer model.
+# Bug it catches (#2649): a reviewer seat lookup that failed (modelcatalog(), or the ctlask seats that seat() runs
+# through seatpy()) blocked the card as "no reviewer model could be resolved", hiding the real cause.
 t_reviewseatfail() {
   setup "[$(issue 7 2026-01-01)]"
   # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
@@ -530,15 +528,11 @@ t_reviewseatfail() {
       '\''seatpy() { :; }|gave 0 parts, not 5|'\'' \
       '\''seatpy() { printf "%s\0" a b c d; }|gave 4 parts, not 5|'\'' \
       '\''seatpy() { printf "%s\0" a b c d e; }|seat is not one this engine reads: b|'\'' \
-      '\''modelsallowed() { echo "packget broke" >&2; return 1; }|modelsallowed() failed|packget broke'\''; do
+      '\''modelcatalog() { echo "catalog broke" >&2; return 1; }|modelcatalog() failed|catalog broke'\''; do
       IFS="|" read -r stub step err <<<"$f"
       out=$(eval "$stub"; review "$CARDS/c7" brief 2>&1); rc=$?
       [ "$rc" != 0 ] && [ -n "$out" ] && [ "$(wc -l <<<"$out")" = 1 ] && grep -qF -- "$err" <<<"$(grep -F -- "$step" <<<"$out")" \
-        && ! grep -q "lists no reviewer model" <<<"$out" \
+        && ! grep -q "no reviewer model could be resolved" <<<"$out" \
         || rev_die "review() with the lookup stand-in '\''$stub'\'' gave no one-line reason naming the step ('\''$step'\'') and its error ('\''$err'\''): exit $rc, $out"
-    done
-    tune ".models.allowed = {claude: [\"m\"], \"claude-reviewer\": [], codex: []}"
-    out=$(review "$CARDS/c7" brief 2>&1); rc=$?
-    [ "$rc" != 0 ] && [ "$out" = "the pack'\''s models.allowed lists no reviewer model" ] \
-      || rev_die "review() on a pack whose models.allowed is {claude: [m], claude-reviewer: [], codex: []} did not say it lists no reviewer model: exit $rc, $out"'
+    done'
 }

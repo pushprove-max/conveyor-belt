@@ -13,37 +13,38 @@
 
   // ---- a seat's row of menus, of data alone: the part seat-menus gives it to other panels too ----
   const listOf = (v) => (Array.isArray(v) ? v : []);
-  // The efforts model's CLI takes in seat s (a seat of modelSettings): the CLI that the pack lists the model under
-  // (allowed); none with no seat or no model.
-  function seatEfforts(s, model) {
+  const OTHER = '\u0000other';
+  const PREFIX_CLI = [['claude-', 'claude'], ['gpt-', 'codex'], ['opencode:', 'opencode'], ['gemini-', 'antigravity']];
+  // The CLI of model from seat s's catalogue (s.models), else by prefix (matching seats.py resolve_cli).
+  function cliOf(s, model) {
+    if (!model || typeof model !== 'string') return null;
+    const bare = model.replace(/^opencode:/, '');
+    const models = s && s.models && typeof s.models === 'object' ? s.models : {};
+    const hit = Object.keys(models).find((c) => listOf(models[c]).includes(bare));
+    if (hit) return hit;
+    const pre = PREFIX_CLI.find(([p]) => model.startsWith(p));
+    return pre ? pre[1] : null;
+  }
+  // The efforts model's CLI takes in seat s (a seat of modelSettings): explicit cli first, else cliOf(s, model).
+  function seatEfforts(s, model, cli) {
     if (!s || !model) return [];
-    const cli = cliOf(s, model), e = cli && s.clis && s.clis[cli] ? s.clis[cli].efforts : null;
+    const g = cli || cliOf(s, model), e = g && s.clis && s.clis[g] ? s.clis[g].efforts : null;
     return listOf(e).filter((x) => typeof x === 'string');
   }
-  const cliOf = (s, model) => Object.keys((s && s.allowed) || {}).find((c) => listOf(s.allowed[c]).includes(model.replace(/^opencode:/, ''))) || null;
-  // One seat's row (key): its name, a model menu (first: the entry of no model of its own, value '') of the models
-  // choices, each as modelName names it, and an effort menu (effortFirst, then efforts(model)) shown only while a model
-  // is picked, with same in its place. d: {model, effort}, the row's choice, which a change sets; a model no longer in
-  // choices shows as the first entry and marks d stale until the model menu changes. change(what), when given, is
-  // called after a change of the model or the effort menu. act and aria name the menus (data-act, aria-label).
-  function seatMenus(h, { key, act, name, aria, first, choices, modelName, efforts, effortFirst, same, d, change }) {
-    const row = h('div', 'board-seat-row');
-    row.dataset.seat = key;
-    const m = h('select', null), e = h('select', null), eff = h('label', 'board-seat-effort'), quiet = h('span', 'board-seat-same', same);
-    m.dataset.act = `${act}-model-${key}`; e.dataset.act = `${act}-effort-${key}`;
-    m.setAttribute('aria-label', aria('model')); e.setAttribute('aria-label', aria('effort'));
-    const opt = (v, text) => { const o = h('option', null, text); o.value = v; return o; };
-    m.append(opt('', first), ...choices.map((c) => opt(c, modelName(c))));
-    m.value = d.model;
+  // One seat's row (key): when s/clis are provided, renders CLI select (every installed CLI), Model select (only that
+  // CLI's models, then Other… with a text input), and Effort select. Without clis, keeps the simple model+effort row.
+  function fillSeatEffort(e, eff, quiet, opt, effs, effortFirst, d) {
+    e.replaceChildren(opt('', effortFirst), ...effs.map((x) => opt(x, x)));
+    eff.hidden = !d.model; quiet.hidden = !!d.model;
+    if (!effs.includes(d.effort)) d.effort = '';
+    e.value = d.effort || '';
+  }
+  function seatSimpleRow(h, row, m, e, eff, quiet, opt, { name, first, choices, modelName, efforts, effortFirst, d, change }) {
+    m.append(opt('', first), ...listOf(choices).map((c) => opt(c, modelName(c))));
+    m.value = d.model || '';
     if (m.selectedIndex < 0) { m.value = ''; d.model = ''; d.stale = true; }
     m.title = m.options[m.selectedIndex].textContent;
-    const fill = () => {
-      e.replaceChildren(opt('', effortFirst), ...efforts(d.model).map((x) => opt(x, x)));
-      // With no model of its own there is no effort to pick: say so, in place of a greyed menu with no reason.
-      eff.hidden = !d.model; quiet.hidden = !!d.model;
-      if (!efforts(d.model).includes(d.effort)) d.effort = '';
-      e.value = d.effort;
-    };
+    const fill = () => fillSeatEffort(e, eff, quiet, opt, efforts(d.model), effortFirst, d);
     fill();
     m.addEventListener('change', () => { d.model = m.value; d.stale = false; m.title = m.options[m.selectedIndex].textContent; fill(); if (change) change('model'); });
     e.addEventListener('change', () => { d.effort = e.value; if (change) change('effort'); });
@@ -51,32 +52,80 @@
     row.append(h('span', 'board-label', name), m, eff, quiet);
     return row;
   }
+  function wireCliModel(cliSel, m, other, e, eff, quiet, opt, listFor, { modelName, efforts, effortFirst, d, change }) {
+    const fillModels = () => {
+      const c = d.cli || '', listed = listFor(c);
+      const bare = c === 'opencode' && d.model ? d.model.replace(/^opencode:/, '') : (d.model || '');
+      const typed = !!c && (!!d.other || (bare !== '' && !listed.includes(bare)) || !listed.length);
+      m.hidden = !c;
+      if (!c) {
+        m.replaceChildren(opt('', 'No model')); other.hidden = true; eff.hidden = true; quiet.hidden = false; return;
+      }
+      m.replaceChildren(opt('', 'Pick a model'), ...listed.map((x) => opt(x, modelName(x))), opt(OTHER, 'Other…'));
+      m.value = typed ? OTHER : bare; other.hidden = !typed; other.placeholder = `a ${c} model`; other.value = typed ? bare : '';
+      fillSeatEffort(e, eff, quiet, opt, efforts(d.model, c), effortFirst, d);
+    };
+    fillModels();
+    cliSel.addEventListener('change', () => { d.cli = cliSel.value; d.model = ''; d.effort = ''; d.other = false; d.stale = false; fillModels(); if (change) change('cli'); });
+    m.addEventListener('change', () => {
+      if (m.value === OTHER) {
+        d.other = true;
+        if (listFor(d.cli).includes((d.model || '').replace(/^opencode:/, ''))) d.model = '';
+        other.hidden = false; other.value = d.model || '';
+      } else { d.other = false; d.model = m.value; other.hidden = true; }
+      d.stale = false; fillSeatEffort(e, eff, quiet, opt, efforts(d.model, d.cli), effortFirst, d); if (change) change('model');
+    });
+    const refillEffort = () => fillSeatEffort(e, eff, quiet, opt, efforts(d.model, d.cli), effortFirst, d);
+    other.addEventListener('input', () => { d.model = other.value.trim(); d.other = true; d.stale = false; refillEffort(); });
+    other.addEventListener('change', () => { d.model = other.value.trim(); d.other = true; d.stale = false; refillEffort(); if (change) change('model'); });
+    e.addEventListener('change', () => { d.effort = e.value; if (change) change('effort'); });
+  }
+  function seatMenus(h, opts) {
+    const { key, act, name, aria, first, s, d } = opts;
+    const row = h('div', 'board-seat-row'); row.dataset.seat = key;
+    const opt = (v, text) => { const o = h('option', null, text); o.value = v; return o; };
+    const clis = s && s.clis && typeof s.clis === 'object' ? s.clis : null;
+    const m = h('select', null), e = h('select', null), eff = h('label', 'board-seat-effort'), quiet = h('span', 'board-seat-same', opts.same);
+    m.dataset.act = `${act}-model-${key}`; e.dataset.act = `${act}-effort-${key}`;
+    m.setAttribute('aria-label', aria('model')); e.setAttribute('aria-label', aria('effort'));
+    if (!clis) return seatSimpleRow(h, row, m, e, eff, quiet, opt, opts);
+    const cliSel = h('select', null); cliSel.dataset.act = `${act}-cli-${key}`; cliSel.setAttribute('aria-label', aria('CLI'));
+    if (!d.cli && d.model) d.cli = cliOf(s, d.model) || '';
+    cliSel.append(opt('', first), ...Object.keys(clis).map((c) => opt(c, c)));
+    if (d.cli && !Object.hasOwn(clis, d.cli)) cliSel.append(opt(d.cli, `${d.cli} (not installed)`));
+    cliSel.value = d.cli || '';
+    const other = h('input', 'field board-seat-other'); other.type = 'text';
+    other.dataset.act = `${act}-model-other-${key}`; other.setAttribute('aria-label', aria('model, not listed'));
+    const listFor = (c) => (c ? window.CT_SHELL.roleModels(s, c, (clis[c] && typeof clis[c] === 'object') ? clis[c] : {}) : []);
+    wireCliModel(cliSel, m, other, e, eff, quiet, opt, listFor, opts);
+    eff.append(h('span', 'board-label', 'Effort'), e);
+    row.append(h('span', 'board-label', name), cliSel, m, other, eff, quiet);
+    return row;
+  }
   // The five steps of the Self-heals buttons (`conveyor.sh control heals <key>`): [key, row name, the seat of
   // modelSettings whose models it takes]. A step that only reads takes the reviewer's, one that changes files the builder's.
   const HEALS = [['check.first', 'Check: first reader', 'reviewer'], ['check.second', 'Check: second reader', 'reviewer'],
     ['fix.fixer', 'Fix: fixer', 'builder'], ['fix.judge', 'Fix: judge', 'reviewer'], ['fix.second', 'Fix: larger model', 'builder']];
   const healsChoices = (s) => listOf(s && s.choices).filter((c) => typeof c === 'string' && cliOf(s, c));
-  // The model step key runs on: {model, effort, set}. set: the control record's heals (heals) names a model for it
-  // that the pack still allows the step's seat (ms: modelSettings, or its reviewer and builder; with none given, any
-  // model), as healsmodel() (lib/healscheck.sh) passes over one it no longer allows; else the model is the step's
-  // default (defaults: the snapshot's selfheals.stepModels; null when it has none).
-  function healsOf(heals, defaults, key, ms) {
+  // The model step key runs on: {cli, model, effort, set}. Never drops a saved model because of a list.
+  function healsOf(heals, defaults, key) {
     const [g, k] = key.split('.'), grp = heals && typeof heals === 'object' ? heals[g] : null, o = grp && typeof grp === 'object' ? grp[k] : null;
-    const seat = (HEALS.find(([x]) => x === key) || [])[2], allowed = (m) => !ms || healsChoices(ms[seat]).includes(m);
-    if (o && typeof o === 'object' && typeof o.model === 'string' && o.model && allowed(o.model)) return { model: o.model, effort: typeof o.effort === 'string' && o.effort ? o.effort : null, set: true };
-    return { model: defaults && typeof defaults === 'object' && typeof defaults[key] === 'string' ? defaults[key] : null, effort: null, set: false };
+    if (o && typeof o === 'object' && typeof o.model === 'string' && o.model) {
+      return { cli: typeof o.cli === 'string' && o.cli ? o.cli : null, model: o.model, effort: typeof o.effort === 'string' && o.effort ? o.effort : null, set: true };
+    }
+    return { cli: null, model: defaults && typeof defaults === 'object' && typeof defaults[key] === 'string' ? defaults[key] : null, effort: null, set: false };
   }
   // Whether every step of run g (check or fix) runs on its default model at the default effort (medium, or none named),
   // as healsOf reads it: the Board's estimates are for those alone. A step set to its default model is at the default.
-  const healsAtDefault = (heals, defaults, g, ms) => HEALS.every(([key]) => {
-    const x = healsOf(heals, defaults, key, ms);
+  const healsAtDefault = (heals, defaults, g) => HEALS.every(([key]) => {
+    const x = healsOf(heals, defaults, key);
     return !key.startsWith(`${g}.`) || !x.set || (x.model === healsOf(null, defaults, key).model && (x.effort === null || x.effort === 'medium'));
   });
-  window.DASH_APP.part('seat-menus', () => ({ seatMenus, seatEfforts, HEALS, healsChoices, healsOf, healsAtDefault }));
+  window.DASH_APP.part('seat-menus', () => ({ seatMenus, seatEfforts, cliOf, HEALS, healsChoices, healsOf, healsAtDefault }));
 
   // Settings: the card's (or queued issue's) builder, reviewer and judge, each its own (the control record's cards,
   // `conveyor.sh control card`) or the project's (modelSettings); one of its own is marked. Opened, each seat has a
-  // model (Project's, or one the pack allows the seat) and an effort (Project's, or one that model's CLI takes); Save
+  // CLI and model (Project's, or any installed CLI and model, or Other…) and an effort (Project's, or one that model's CLI takes); Save
   // sends one POST control card a changed seat. Pick for me asks the project's judge (POST control card <issue> pick):
   // its settings and a reason each are shown, and change nothing until Apply sends them; Discard drops them.
   // Each of them acts on the card's own project (P, projectOf()), the one steered or another: Settings and Pick for me
@@ -108,11 +157,11 @@
   const seatKey = (P, n) => `${P.repo}#${n}`;
   const ownSeats = (n, P) => { const c = P.ctl, o = c && c.cards && typeof c.cards === 'object' ? c.cards[String(n)] : null; return o && typeof o === 'object' ? o : {}; };
   const projSeat = (k, P) => { const m = P.d.modelSettings, s = m && typeof m === 'object' ? m[k] : null; return s && typeof s === 'object' ? s : null; };
-  const effortsOf = (k, model, P) => seatEfforts(projSeat(k, P), model);
+  const effortsOf = (k, model, P, cli) => seatEfforts(projSeat(k, P), model, cli);
   // The effort a card's own seat with no effort of its own runs at, as the engine works it out (cardfit, lib/control.sh):
   // the project's, else medium when the model's CLI does not take it; none when the CLI takes none (an OpenCode builder).
-  function ownEffort(k, model, pe, P) {
-    const e = effortsOf(k, model, P);
+  function ownEffort(k, model, pe, P, cli) {
+    const e = effortsOf(k, model, P, cli);
     return !pe || !e.length ? null : e.includes(pe) ? pe : 'medium';
   }
   const seatText = (x) => `${S.ctx.modelName(x.model)}${x.effort ? ` at ${x.effort}` : ''}`;
@@ -142,25 +191,23 @@
     lines.forEach((t) => box.append(h('span', 'why-line', t)));
     return box;
   }
-  // The card's own seat o, or null when it has none or its model is not one the pack allows the seat (p: the project's
-  // seat): the engine passes over such a seat (percard, lib/control.sh), and the form marks it stale.
-  function ownSeat(o, p) {
-    const mine = o && typeof o.model === 'string' ? o : null;
-    return mine && !(p && Array.isArray(p.choices) && !p.choices.includes(mine.model)) ? mine : null;
+  // The card's own seat o, or null when it has none. Never drops a seat because a list lacks its model.
+  function ownSeat(o) {
+    return o && typeof o.model === 'string' && o.model ? o : null;
   }
   // The seat k a card runs on (seatList): o, the owner's own seat, or null; x, its model and effort, or null; by, who
   // chose it (SEATBY), or null for the project's. own: the card's own seats; run: the seats the rule set.
   function seatRun(k, P, own, run) {
-    const p = P ? projSeat(k, P) : null, o = ownSeat(own[k], p);
+    const p = P ? projSeat(k, P) : null, o = ownSeat(own[k]);
     // On a card of a project the page holds (P), the owner's seat is the control record's as it is now (own), not the
     // pick's record of it: a seat the owner cleared since runs on the project's.
     const q = !o && run[k] && typeof run[k].model === 'string' && SEATBY[run[k].by] && !(P && run[k].by === 'card') ? run[k] : null;
-    const x = o ? { model: o.model, effort: o.effort || ownEffort(k, o.model, p && p.effort, P) }
+    const x = o ? { model: o.model, effort: o.effort || ownEffort(k, o.model, p && p.effort, P, o.cli) }
       : q ? { model: q.model, effort: seatStr(q.effort) } : p && p.model ? p : null;
     return { o, x, by: o ? 'card' : q ? q.by : null };
   }
-  // The Judge's answer for seat k (s: the card's seats), as the lines of its callout (a clamp with no model: the pack
-  // allowed it none, so the project's stands); the card does not run on it only when it is another model or effort
+  // The Judge's answer for seat k (s: the card's seats), as the lines of its callout (a clamp with no model: no model
+  // matched the pick ranges, so the project's stands); the card does not run on it only when it is another model or effort
   // than the row's (x, chosen by `by`).
   function judgeWhy(s, k, x, by) {
     const a = s && s[k] && typeof s[k] === 'object' ? s[k] : null, am = a && seatStr(a.model) ? a : null;
@@ -200,7 +247,11 @@
     const b = button(opts.editLabel || 'Settings', 'btn-quiet', 'seats', `The builder, reviewer and judge of ${t}`, () => {
       // base: the seats as the form opened, so Save sends only a seat changed in the form, not one that changed since
       // (an Apply while the form is open).
-      const at = () => Object.fromEntries(SEATS.map(([k]) => [k, { model: own[k] ? own[k].model : '', effort: own[k] && own[k].effort ? own[k].effort : '' }]));
+      const at = () => Object.fromEntries(SEATS.map(([k]) => {
+        const p = projSeat(k, P), m = own[k] ? own[k].model : '';
+        const cli = own[k] ? (own[k].cli || cliOf(p, m) || '') : '';
+        return [k, { cli, model: m, effort: own[k] && own[k].effort ? own[k].effort : '' }];
+      }));
       S.seats = open ? null : { issue: n, repo: P.repo, draft: at(), base: at() };
       drawn();
     });
@@ -222,18 +273,18 @@
       const p = projSeat(k, P);
       // With no seat of the card's own, use the Judge's pick or the project's seat.
       const { x, by } = seatRun(k, P, {}, run), whose = by ? `${SEATBY[by].charAt(0).toUpperCase()}${SEATBY[by].slice(1)}` : 'Project\'s';
-      // A saved model no longer in the allowed list is marked stale (seatMenus) until the model menu changes, so Save
-      // does not read it as an edit and clear the saved setting; the base keeps the saved model, so a later explicit
-      // choice of Project's still clears it.
+      // Each seat row shows a CLI picker (every installed CLI), a model menu for that CLI only with Other…, and efforts.
+      // A stale saved model is left untouched so Save does not clear it; base keeps it so picking Project's still clears it.
       f.append(seatMenus(h, { key: k, act: 'seat', name, aria: (w) => `${name} ${w} of #${n}`, first: `${whose}: ${x && x.model ? seatText(x) : 'not set'}`,
-        choices: issues(p && p.choices), modelName: S.ctx.modelName, efforts: (m) => effortsOf(k, m, P), effortFirst: 'Project\'s effort',
+        s: p, choices: issues(p && p.choices), modelName: S.ctx.modelName, efforts: (m, c) => effortsOf(k, m, P, c), effortFirst: 'Project\'s effort',
         same: by ? 'the effort it names' : 'the project\'s effort', d: d[k] }));
     });
     f.append(button(opts.saveLabel || 'Save', 'btn-quiet', 'seats-save', `Save the settings of #${n}`, () => {
       const was = S.seats.base;
-      const changes = SEATS.map(([k]) => k).filter((k) => !d[k].stale && (d[k].model !== was[k].model ||(d[k].model && d[k].effort !== was[k].effort)))
-        .map((k) => (d[k].model ? [String(n), k, d[k].model].concat(d[k].effort ? [d[k].effort] : []) : [String(n), k, 'clear']));
-      if (!changes.length) { say('Nothing changed.'); return; }
+      const changed = SEATS.map(([k]) => k).filter((k) => !d[k].stale && (d[k].cli !== was[k].cli || d[k].model !== was[k].model || (d[k].model && d[k].effort !== was[k].effort)));
+      if (!changed.length) { say('Nothing changed.'); return; }
+      if (changed.some((k) => d[k].cli && !d[k].model)) { say('Pick the model first.'); return; }
+      const changes = changed.map((k) => (d[k].model ? [String(n), k].concat(d[k].cli ? [d[k].cli] : [], [d[k].model], d[k].effort ? [d[k].effort] : []) : [String(n), k, 'clear']));
       sendAll(changes, S.seats.repo).then((ok) => { if (ok) { S.seats = null; drawn(); } });
     }));
     return f;

@@ -7,7 +7,7 @@
 # The links are in <folder>/bin, beside an opt that links to Homebrew's: on macOS conveyor.sh's p_path() takes the
 # prefix from the linked gtimeout, so it finds the gnubin folders there and puts back only <folder>/bin, not
 # Homebrew's own bin with the programs left out.
-without() { local p=$T/$CASE/without-${*// /-} d f n o fs=(); local -A seen; mkdir -p "$p/bin"
+without() { local w=$* p d f n o fs=(); p=$T/$CASE/without-${w// /-}; local -A seen; mkdir -p "$p/bin"
   o=$(p_brewprefix)/opt; [ ! -d "$o" ] || [ -e "$p/opt" ] || ln -s "$o" "$p/opt"
   for d in ${PATH//:/ }; do for f in "$d"/*; do n=${f##*/}
     case " $* " in *" $n "*) ;; *) [ -x "$f" ] && [ -z "${seen["$n"]:-}" ] && seen["$n"]=1 && fs+=("$f") ;; esac

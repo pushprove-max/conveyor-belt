@@ -43,9 +43,8 @@ def plugin: objects | .plugin | objects | select(has("commit") == has("follow"))
 def lintentry: objects | .lint | objects | .commands | arrays | to_entries[] | .key as $i | .value | objects | select(has("run") == has("size"))
   | ".lint.commands[\($i)]: \(if has("run") then "both run and size are set" else "neither run nor size is set" end): set one";
 # The effort range of a model in the pick list of a seat (pick.<seat>.<model>) runs from its min up to its max, in the
-# order its enum lists the efforts. Whether the seat allows the model, and its program takes the efforts, rests on
-# models.allowed as the host reads it (with the list Codex reports added), so `conveyor.sh pick models` checks that, and the
-# pick leaves out a model the seat does not allow (PICKCLAMP, lib/modelpick.sh).
+# order its enum lists the efforts. Whether the model resolves to a CLI and its program takes the efforts is checked by
+# `conveyor.sh pick models`, and the pick leaves out a model with no resolved CLI (PICKCLAMP, lib/modelpick.sh).
 def pickrange($s): objects | .pick | objects | to_entries[] | .key as $k | .value | objects | to_entries[] | .key as $m | .value | objects
   | ($s.properties.pick.properties[$k].additionalProperties.properties.min.enum // []) as $o
   | .min as $mn | .max as $mx | ($o | index($mn)) as $lo | ($o | index($mx)) as $hi

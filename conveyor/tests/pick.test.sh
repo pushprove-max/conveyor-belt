@@ -514,14 +514,14 @@ t_picksplitnote() {
 t_pickmodels() {
   setup '[]'
   local out before a p=$R/.conveyor/project.json
-  tune '.models.allowed.codex += ["gpt-6-sol"]'
+  # no-op: codex models come from catalogue
   loop pick models builder claude-opus-5-5=medium-high claude-sonnet-5-5=-low claude-haiku-5-5 > /dev/null \
     && loop pick models judge gpt-6-sol=low- > /dev/null || fail "a good list was not saved"
   [ "$(jq -c .pick "$p")" = '{"builder":{"claude-opus-5-5":{"min":"medium","max":"high"},"claude-sonnet-5-5":{"max":"low"},"claude-haiku-5-5":{}},"judge":{"gpt-6-sol":{"min":"low"}}}' ] \
     || fail "the pack's lists: $(jq -c .pick "$p")"
   before=$(cat "$p")
-  out=$(loop pick models builder some-model=low-high 2>&1) && fail "a model the builder does not allow was taken"
-  [[ $out == *"some-model is not one of the models"*"nothing changed"* ]] || fail "a model not allowed did not say why: $out"
+  out=$(loop pick models builder some-model=low-high 2>&1) && fail "a model name with no known CLI was taken"
+  [[ $out == *"cannot tell which CLI runs some-model: name its CLI"*"nothing changed"* ]] || fail "an unknown model name did not say why: $out"
   out=$(loop pick models reviewer gpt-6-sol=low-max 2>&1) && fail "an effort Codex does not take was taken"
   [[ $out == *"codex takes no effort max"*"nothing changed"* ]] || fail "an effort Codex does not take did not say why: $out"
   out=$(loop pick models reviewer gpt-6-sol=high-low 2>&1) && fail "a min after its max was taken"
@@ -543,7 +543,7 @@ t_pickmodels() {
 t_pickmodelsagy() {
   setup '[]'
   local out before p=$R/.conveyor/project.json
-  tune '.models.allowed.antigravity = ["gemini-4-neon-high", "gemini-9-x"]'
+  # no-op: antigravity models come from catalogue
   # stub: agy is not installed where the tests run, and hostclis() counts a CLI only when it is on PATH; its list is
   # the saved report below, read as fresh, so the stub is never asked for it
   printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/agy" && chmod +x "$STUB/agy"

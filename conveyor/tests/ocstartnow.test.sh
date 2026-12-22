@@ -165,7 +165,7 @@ t_agyroutes() {
   setup '[]'
   agystub
   mkdir -p "$d/bin" "$XDG_CONFIG_HOME/conveyor/keys"
-  tune '.models.allowed.antigravity = ["gem-1"] | .models.allowed.claude = [] | .models.allowed.codex = [] | .models.allowed["claude-reviewer"] = []'
+  seatset model gem-1 antigravity && seatset reviewer gem-1 antigravity
   # stub: fail and record if routes() ever falls through to Codex for an antigravity seat
   printf '#!/usr/bin/env bash\necho "$*" >> "%s/codex-called"\nexit 99\n' "$d" > "$d/bin/codex" && chmod +x "$d/bin/codex"
   # shellcheck disable=SC2016 # expanded inside fx_in

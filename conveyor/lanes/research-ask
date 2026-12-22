@@ -91,7 +91,7 @@ parse_args() { # sets ASK_CLI ASK_MODEL ASK_EFFORT
 pick_defaults_and_validate() { # <cli> <want_model> <want_effort> <pack> -> sets RUN_MODEL RUN_EFFORT
   local cli=$1 want_model=$2 want_effort=$3 pack=$4 models lane lane_cli='' lane_model='' lane_effort='' host_models
   models=''
-  modelsallowed models || { echo "research-ask: could not read the models in force" >&2; return 1; }
+  modelcatalog models || { echo "research-ask: could not read the model catalogue" >&2; return 1; }
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack" 2>/dev/null || :)
   if [ -n "$lane" ]; then
     lane_cli=$(jq -r '.cli // "claude" | strings' <<<"$lane" 2>/dev/null || :)
@@ -104,9 +104,9 @@ pick_defaults_and_validate() { # <cli> <want_model> <want_effort> <pack> -> sets
     RUN_MODEL=$lane_model
   else
     host_models=$(research_host_models "$cli") || host_models='[]'
-    RUN_MODEL=$(jq -r --arg cli "$cli" --argjson host "$host_models" "$OKMODELS"'
-      ((okmodels("reviewer")[$cli] | arrays) + (okmodels("builder")[$cli] | arrays) + $host) | first // ""' <<<"$models") || RUN_MODEL=''
-    [ -n "$RUN_MODEL" ] || { echo "research-ask: no allowed model is configured for $cli" >&2; return 1; }
+    RUN_MODEL=$(jq -r --arg cli "$cli" --argjson host "$host_models" '
+      ((.[$cli] // []) + $host) | first // ""' <<<"$models") || RUN_MODEL=''
+    [ -n "$RUN_MODEL" ] || { echo "research-ask: no model is configured for $cli" >&2; return 1; }
   fi
   if [ -n "$want_effort" ]; then
     research_check_effort "$cli" "$want_effort" || return 2

@@ -62,7 +62,7 @@ t_contractclaudeschemahelp() {
 # Bug: askmodel() reads a Codex seat's answer from the file its -o flag names; a codex stub that writes it elsewhere fails
 # every call on a Codex seat.
 t_contractcodex() {
-  ctask 'echo "{\"ok\":1}" > "$STUB/codex-answer"; tune ".models.allowed[\"codex-builder\"] = [\"cx-1\"]"; seatset model cx-1' \
+  ctask 'echo "{\"ok\":1}" > "$STUB/codex-answer"; seatset model cx-1 codex' \
     || fail "askmodel failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] || fail "askmodel did not give the codex stub's answer: $(cat "$T/$CASE/out")"
 }
@@ -72,7 +72,7 @@ t_contractcodex() {
 # judge call and ask fails; or it runs without --standalone and joins the shared `opencode service`, whose config
 # holds none of the read-only permissions the run gives it.
 t_contractopencode() {
-  ctask 'echo "{\"ok\":1}" > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
+  ctask 'echo "{\"ok\":1}" > "$STUB/opencode-answer"; seatset model opencode:p/m' \
     || fail "askmodel failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] || fail "askmodel did not give the opencode stub's answer: $(cat "$T/$CASE/out")"
   [ "$(cat "$STUB/sessions")" = 'run --standalone --archived --format json --agent conveyor-readonly -m p/m#low' ] \
@@ -91,7 +91,7 @@ t_contractocreviewjudge() {
 }
 # Bug: an OpenCode 2.x with no --standalone runs a read-only run (ocrun()) in the shared service, without its permissions.
 t_contractopencodenostandalone() {
-  ctask 'echo "{\"ok\":1}" > "$STUB/opencode-answer"; echo 2.3.0 > "$STUB/opencode-version"; echo "  --archived" > "$STUB/opencode-help"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
+  ctask 'echo "{\"ok\":1}" > "$STUB/opencode-answer"; echo 2.3.0 > "$STUB/opencode-version"; echo "  --archived" > "$STUB/opencode-help"; seatset model opencode:p/m' \
     && fail "askmodel answered on an OpenCode 2.3.0 whose run --help lists no --standalone: $(cat "$T/$CASE/out")"
   [ ! -e "$STUB/sessions" ] || fail "an OpenCode 2.3.0 with no --standalone ran: $(cat "$STUB/sessions")"
 }
@@ -115,7 +115,7 @@ t_contractusageclaude() {
 # Bug: a Codex build session starts only past cxready() (`codex exec --help`) and its usage is read from the events
 # `codex exec --json` prints (CODEXREAD); a stub or a builder out of step with either leaves a Codex card unbuilt or unread.
 t_contractusagecodex() {
-  csession 'tune ".models.allowed[\"codex-builder\"] = [\"cx-1\"]"; seatset model cx-1' \
+  csession 'seatset model cx-1 codex' \
     || fail "the session failed: $(cat "$T/$CASE/out")"
   [ "$(jq -c '{input, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":40,"read":60,"output":7}' ] \
     || fail "the session's usage is not the codex stub's: $(cat "$T/$CASE/out")"
@@ -158,7 +158,7 @@ t_cxreviewbox() {
 # Bug: a Codex build in a benchmark's task container (the arm whose builder is Codex) ran in Codex's own sandbox
 # (-s workspace-write), which cannot start a command there, so it could change no file.
 t_cxbuildbox() {
-  csession 'tune ".models.allowed[\"codex-builder\"] = [\"cx-1\"]"; seatset model cx-1; export CONVEYOR_BENCH_BOX=1
+  csession 'seatset model cx-1 codex; export CONVEYOR_BENCH_BOX=1
     sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex"' || fail "the session failed: $(cat "$T/$CASE/out")"
   grep -q -- '^exec --json --dangerously-bypass-approvals-and-sandbox -C ' "$STUB/codex-args" && ! grep -q -- ' -s ' "$STUB/codex-args" \
     || fail "the build in a benchmark's container kept Codex's sandbox: $(cat "$STUB/codex-args" 2>&1)"
@@ -224,7 +224,7 @@ t_cxreviewsandbox() {
 # person and `codex exec` refused it, and under approval_policy never Codex refused the `rm -f` that the Bash guard's
 # wrapper puts in each command; the card blocked with no change.
 t_cxbuildsandbox() {
-  csession 'tune ".models.allowed[\"codex-builder\"] = [\"cx-1\"]"; seatset model cx-1
+  csession 'seatset model cx-1 codex
     sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex"' || fail "the session failed: $(cat "$T/$CASE/out")"
   grep -q -- '^exec --json -s workspace-write -c approvals_reviewer="auto_review" -C ' "$STUB/codex-args" \
     && ! grep -q -- 'approval_policy' "$STUB/codex-args" \
@@ -261,7 +261,7 @@ t_claudepartverdict() {
 # The builder seat opencode:p/m with no effort, as `control model opencode p/m` sets it: the seed's medium would be its variant.
 ocnoeffort() { seatset model opencode:p/m && jq -c '.model.effort = null' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"; }
 t_contractusageopencodev2() {
-  csession 'echo ok > "$STUB/opencode-answer"; echo opencode v2.4.1 > "$STUB/opencode-version"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; ocnoeffort' \
+  csession 'echo ok > "$STUB/opencode-answer"; echo opencode v2.4.1 > "$STUB/opencode-version"; ocnoeffort' \
     || fail "the session failed on OpenCode v2.4.1: $(cat "$T/$CASE/out")"
   w=$T/$CASE/cards/c7
   [ "$(jq -c '{input, write, read, output}' "$T/$CASE/out" 2>&1)" = '{"input":100,"write":50,"read":1000,"output":20}' ] \
@@ -274,7 +274,7 @@ t_contractusageopencodev2() {
 # (OCSESSID, claudelast()), with `opencode run --session <id>` (builder()), and the card keeps that id for tidy()
 # (<worktree>.ocids); a reader or a builder out of step with the stub leaves every OpenCode fix cold.
 t_contractresumeopencode() {
-  csession 'echo ok > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; ocnoeffort' \
+  csession 'echo ok > "$STUB/opencode-answer"; ocnoeffort' \
     'session1 "$w" "the fix brief" fix fix > /dev/null && cat "$w.ocids"' || fail "the build or the fix failed: $(cat "$T/$CASE/out")"
   [ "$(sed -n 2p "$STUB/sessions")" = 'run --standalone --archived --session s1 --model p/m --format json --auto' ] && [ "$(tail -n 1 "$T/$CASE/out")" = s1 ] \
     || fail "the OpenCode fix did not resume the stub's session s1, or the card did not keep its id: $(cat "$STUB/sessions") / $(cat "$T/$CASE/out")"
@@ -466,13 +466,13 @@ STUBEOF
   # shellcheck disable=SC2016 # expanded in cread's shell
   # stub: agy is not installed where tests run; rejects conflicting --model suffix and --effort as real agy does
   cread 'printf "%s\n" "$s" > "$STUB/agy" && chmod +x "$STUB/agy"
-    tune ".models.allowed.antigravity = [\"gemini-4-neon-low\", \"gemini-4-neon-xhigh\"]"
+    : # antigravity models come from catalogue
     jq -c ".model = {cli: \"antigravity\", model: \"gemini-4-neon-low\"}" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
     d=$T/$CASE/ask && mkdir -p "$d" && out=$(askmodel "$d" 60 medium "" question); echo "ask=$? out=$out ans=$(cat "$d/answer" 2>/dev/null)"
     for pair in "gemini-4-neon-xhigh:medium" "gemini-4-neon-minimal:low" "gemini-4-neon-high:high" "gemini-4-neon:medium" "gemini-4-neon-xhigh:" "gemini-4-high-preview:medium"; do
       (agyexec 60 "${pair%%:*}" "${pair#*:}" <<<q > /dev/null); echo "${pair}=$?"
     done'
-  want=$(printf '%s\n' 'gemini-4-neon-xhigh|none' 'gemini-4-neon-xhigh|none' 'gemini-4-neon-minimal|none' 'gemini-4-neon-high|high' 'gemini-4-neon|medium' 'gemini-4-neon-xhigh|none' 'gemini-4-high-preview|medium')
+  want=$(printf '%s\n' 'gemini-4-neon-medium|medium' 'gemini-4-neon-xhigh|none' 'gemini-4-neon-minimal|none' 'gemini-4-neon-high|high' 'gemini-4-neon|medium' 'gemini-4-neon-xhigh|none' 'gemini-4-high-preview|medium')
   grep -qx 'ask=0 out= ans=ok' "$T/$CASE/out" && ! grep -q '=[^0]$' "$T/$CASE/out" \
     && [ "$(cat "$STUB/agy-seen" 2>&1)" = "$want" ] \
     || fail "askmodel()/agyexec() passed a conflicting --effort or dropped a valid one: $(cat "$T/$CASE/out") seen: $(cat "$STUB/agy-seen" 2>&1)"
@@ -496,7 +496,7 @@ STUBEOF
   # shellcheck disable=SC2016 # expanded in cread's shell
   # stub: agy is not installed where tests run; emits each failure shape (stderr, result.error object, both, silent)
   cread 'printf "%s\n" "$s" > "$STUB/agy" && chmod +x "$STUB/agy"
-    tune ".models.allowed.antigravity = [\"gemini-4-neon\"]"
+    : # antigravity models come from catalogue
     jq -c ".model = {cli: \"antigravity\", model: \"gemini-4-neon\"}" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
     for m in err event-obj both silent; do
       echo "$m" > "$STUB/agy-mode"; d=$T/$CASE/ask-$m && mkdir -p "$d"

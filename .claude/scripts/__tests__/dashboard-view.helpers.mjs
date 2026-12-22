@@ -737,17 +737,18 @@ export const counts = (P0, P1, P2, P3) => ({ P0, P1, P2, P3 });
 const EFF = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['minimal', 'low', 'medium', 'high', 'xhigh'], opencode: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] };
 export const CLIS = { claude: { models: null, efforts: EFF.claude }, codex: { models: ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra'], efforts: EFF.codex },
   opencode: { models: ['openrouter/vendor/m-1', 'prov/m-2'], efforts: EFF.opencode } };
-// allowed: the pack's models.allowed by CLI, what the Board offers after a CLI's own models (alone for one that lists none).
+// models: the per-CLI model catalogue, the same for every seat (reported + built-in MODELS0).
 export const CLAUDE4 = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+const CODEX_LIST = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra'];
+const CAT_MODELS = { claude: CLAUDE4, codex: CODEX_LIST, opencode: ['openrouter/vendor/m-1', 'prov/m-2'] };
 export const MODELS = {
-  builder: { model: 'claude-opus-5-5', effort: 'high', agent: 'claude', modelFrom: 'control', effortFrom: 'control', choices: ['claude-fable-5-2', 'claude-opus-5-5'], efforts: EFF.claude,
-    allowed: { claude: CLAUDE4, opencode: [], codex: [] }, clis: CLIS, missing: null },
-  reviewer: { model: 'gpt-6.1-sol', effort: 'medium', agent: 'codex', modelFrom: 'seed', effortFrom: 'seed', choices: ['gpt-6.1-sol', 'gpt-6-astra'], efforts: EFF.codex,
-    allowed: { codex: ['gpt-6.1-sol', 'gpt-6-astra'], claude: [], opencode: [] }, clis: CLIS, missing: null },
-  // The review's judge: its models are every one the pack allows the review and its CLIs every one installed, the
-  // reviewer's Codex too; the reviewer is Codex's, so its default is the first Claude one.
-  judge: { model: 'claude-opus-5-5', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: ['gpt-6.1-sol', 'gpt-6-astra', 'claude-opus-5-5', 'claude-sonnet-5-5'], efforts: EFF.claude, default: 'claude-opus-5-5',
-    allowed: { codex: ['gpt-6.1-sol', 'gpt-6-astra'], claude: ['claude-opus-5-5', 'claude-sonnet-5-5'], opencode: [] }, clis: CLIS, missing: null },
+  builder: { model: 'claude-opus-5-5', effort: 'high', agent: 'claude', modelFrom: 'control', effortFrom: 'control', choices: [...CLAUDE4, ...CAT_MODELS.opencode, ...CODEX_LIST], efforts: EFF.claude,
+    models: CAT_MODELS, clis: CLIS, missing: null },
+  reviewer: { model: 'gpt-6.1-sol', effort: 'medium', agent: 'codex', modelFrom: 'seed', effortFrom: 'seed', choices: [...CODEX_LIST, ...CLAUDE4, ...CAT_MODELS.opencode], efforts: EFF.codex,
+    models: CAT_MODELS, clis: CLIS, missing: null },
+  // The review's judge: its models are the full catalogue and its CLIs every one installed, the reviewer's too.
+  judge: { model: 'claude-opus-5-5', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: [...CODEX_LIST, ...CLAUDE4, ...CAT_MODELS.opencode], efforts: EFF.claude, default: 'claude-opus-5-5',
+    models: CAT_MODELS, clis: CLIS, missing: null },
 };
 export const CONTROL = { mode: 'run', cap: null, guard: 90, held: [76], order: [], rules: { P0: true, P1: true, P2: true, followups: true, never: ['area:infra'] }, model: { cli: 'claude', model: 'claude-opus-5-5', effort: 'high' }, reviewer: null,
   judge: null, judgeOn: false, judgeAlways: [], start: 'queue', startHeld: [], startSeen: [], depGuard: true, forced: [] };

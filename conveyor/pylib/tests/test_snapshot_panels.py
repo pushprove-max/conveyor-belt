@@ -208,7 +208,7 @@ def _rich_fixture():
         tests={"files": [{"file": "a.test.sh", "runs": [{"card": "c20261209T114000-p0-10", "sec": 1.2}],
                           "failures": [{"issue": 10, "why": "boom"}],
                           "optimize": [{"issue": 300, "state": "open"}, {"issue": 301, "state": "open"}]}]},
-        testActions={"limit": 5, "actions": [], "allowed": True, "debug": {}, "extra": "drop"},
+        testActions={"limit": 5, "actions": [], "models": True, "debug": {}, "extra": "drop"},
         testMap={"a.py": ["a.test.sh"]},
         bench={"runs": []},
         drift={"ok": True},

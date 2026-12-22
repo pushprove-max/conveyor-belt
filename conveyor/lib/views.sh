@@ -375,12 +375,12 @@ cards() {
 # cap at its last turn: every card on the belt but one that lands, run()) and waitingCount (its cards left
 # out of the machine's count as they only wait; null for both when no loop runs), models and
 # efforts (the ones in force, {claude, codex}: the next session's and the next review's), and homes (plan section 6).
-# homes: each setting the loop reads, by its name in the pack (tunables.poll, models.allowed, rulings.log, checks)
+# homes: each setting the loop reads, by its name in the pack (tunables.poll, rulings.log, checks)
 # or the control record (control.cap, control.model, control.reviewer), as {value: the one in force, home: "pack",
 # "schema default", "control record", "seed" (the control record leaves it to the seed, CTL0), or "none" for a pack
 # field left out that has no default}.
 homes() { # <control record>
-  local a; modelsallowed a || a=null
+  local a; modelcatalog a || a=null
   jq -c --slurpfile p "$PACK" --slurpfile s "$CODE/schema/pack.schema.json" --argjson c "$1" --argjson e "$EFFORTS" \
       --argjson d "$CAP0" "$SETTINGS"'
     (first(seatnow("builder"; $c)) // null) as $b | (first(seatnow("reviewer"; $c)) // null) as $r | settings($c; $e; {}) as $m
@@ -388,7 +388,7 @@ homes() { # <control record>
     | def seat($k; $v): {value: $v, home: (if $m[$k].modelFrom == "control" then "control record" else "seed" end)};
       def f($k; $v; $d): {($k): (if $v != null then {value: $v, home: "pack"} elif $d != null then {value: $d, home: "schema default"} else {value: null, home: "none"} end)};
     [($sp.tunables.properties | to_entries[] | f("tunables.\(.key)"; $p.tunables[.key]; .value.default)),
-     f("models.allowed"; $p.models.allowed; null), f("rulings.log"; $p.rulings.log; null), f("checks"; $p.checks; $sp.checks.default),
+     f("rulings.log"; $p.rulings.log; null), f("checks"; $p.checks; $sp.checks.default),
      {"control.cap": (if $c.cap != null then {value: $c.cap, home: "control record"} else {value: $d, home: "seed"} end),
       "control.model": seat("builder"; $b), "control.reviewer": seat("reviewer"; $r)}] | add' <<<"$a"
 }

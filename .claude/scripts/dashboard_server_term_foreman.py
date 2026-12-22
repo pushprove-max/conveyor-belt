@@ -106,7 +106,7 @@ def term_fold_agy_model(slug, agy_efforts=None):
 
 def term_cli_catalog(main_real, meta):
     """Return (models, efforts, raw_agy) for main_real from clis.json (falling back per CLI to MODELS0)
-    and efforts.json via seats.modeleffs(). Does not read project.json models.allowed."""
+    and efforts.json via seats.modeleffs()."""
     seats_mod = _term_seats_mod()
     efforts_map = _patterns.PS_EFFORTS_LIST
     state_dir = os.path.dirname(_term_foreman_dir_for(main_real, meta))

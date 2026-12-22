@@ -473,17 +473,17 @@ Cards:
 - `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
-  `control heals check.first|check.second <model> [<effort>]` sets the model of the first or second reader of
-  `heals check`. Choose a model that the pack's `models.allowed` lists for the reviewer on claude, codex, opencode or antigravity. A model
-  the pack does not allow, or an effort that its CLI does not take, is refused with the reason, and nothing changes.
+  `control heals check.first|check.second [<cli>] <model> [<effort>]` sets the model of the first or second reader of
+  `heals check`. Every installed CLI and model can be used; if you leave out `<cli>`, Conveyor resolves it from the
+  catalogue or by prefix (`claude-`, `gpt-`, `opencode:`, `gemini-`). A model that has no resolvable CLI, an
+  uninstalled CLI, or an effort that its CLI does not take is refused with the reason, and nothing changes.
   When `opencode` is on PATH, an OpenCode model set with an effort, or with no effort when the host's OpenCode list
   does not include it, runs one OpenCode check first, as an OpenCode builder seat does. An effort or model that
   OpenCode refuses is not saved. A listed model with no effort, or a host without `opencode` on PATH, runs no check. With no effort, Claude and Codex run at medium, OpenCode runs with no variant
   and Antigravity uses the model's own effort. `control heals check.first
   default` takes the setting off, and the reader runs on its default model again.
-  `control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets the model of a step of `heals fix` in the
-  same way. The judge only reads, so it takes a model that `models.allowed` lists for the reviewer. The fixer and the
-  second model change files, so they take a model that `models.allowed` lists for the builder. `control heals
+  `control heals fix.fixer|fix.judge|fix.second [<cli>] <model> [<effort>]` sets the model of a step of `heals fix` in the
+  same way. `control heals
   fix.fixer default` takes the setting off, and the step runs on the pack's `heals.fix.fixer` again, or on its default
   model when the pack sets none. On the Board, the **Self-heals** rows of the Rules tab (**Models & AI**) send
   `control heals` for each of the five steps ([Board](board.md)).
@@ -980,8 +980,8 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   Each session runs on the CLI of its model, with the same effort rules as `heals check`.
   The fixer and the second model can change files only in their worktree, and the judge only reads. A
   session that fails or gives no answer is started one more time. A Claude session is not started again when its
-  output says a usage limit or a refused login. When the pack's model is not in a list of `models.allowed` for its
-  step, the command exits 2 and names it. One run at a time, and none while a `heals check`
+  output says a usage limit or a refused login. When the pack's model has no resolvable CLI, the command exits 2 and
+  names it. One run at a time, and none while a `heals check`
   runs: a second start exits 2. A run of more than 600 entries exits 2. Four sessions run at once, and a session ends
   after 25 minutes. `healsfix.json` in the state folder gives main's commit, the state, the progress of each step, the
   dollars so far, each landing and, once results are written, `counts` (`judgeLanded`, `secondLanded`, `staleDropped`

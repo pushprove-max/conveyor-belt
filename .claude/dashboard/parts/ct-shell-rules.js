@@ -655,13 +655,12 @@
   }
   const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
   const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
-  // A role's model roster, the Rules tab's role picker's (parts/rules-rows.js) and Start plan's seats': bareModel, an
-  // OpenCode model as OpenCode lists it and the record holds it, without the opencode: mark it is in force with;
-  // roleModels, what an installed CLI c offers (o: its models) with the pack's models for it (role s's allowed) after
-  // them, each once; ownEfforts, the efforts the Antigravity model m takes, from role s's modelEfforts (modeleffs() of
-  // lib/paths.sh: agy refuses another), else null: its CLI's.
+  // A role's model roster, shared across the Rules tab, Start plan, Self-heals, card Settings, Presets and Tests:
+  // bareModel, an OpenCode model without its opencode: mark; roleModels, what an installed CLI c offers (o.models) with
+  // the catalogue's models for that CLI (role s's models[c]) after them, each once (never another CLI's models);
+  // ownEfforts, the efforts an Antigravity model m takes from role s's modelEfforts, else null (its CLI's).
   const bareModel = (c, m) => (c === 'opencode' && typeof m === 'string' ? m.replace(/^opencode:/, '') : m);
-  const roleModels = (s, c, o) => (!o ? [] : Array.from(new Set(strs(o.models).concat(strs(obj(s) && obj(s.allowed) ? s.allowed[c] : null)))));
+  const roleModels = (s, c, o) => (!o || !c ? [] : Array.from(new Set(strs(o.models).concat(strs(obj(s) && obj(s.models) ? s.models[c] : null)))));
   const ownEfforts = (s, cli, m) => (cli === 'antigravity' && obj(s) && obj(s.modelEfforts) && Array.isArray(s.modelEfforts[m]) ? s.modelEfforts[m] : null);
   // Antigravity model IDs that embed their effort as a trailing suffix (e.g. gemini-4-neon-high,
   // claude-opus-5-5-medium); returns the encoded effort or null for other CLIs and suffix-free models.
@@ -687,20 +686,16 @@
   }
   // Why the seat on cli (of: what the host's CLI offers) cannot start, from its role r, else null.
   const seatCannot = (r, cli, of) => (!cli ? null : !of ? `${cli} is not installed here` : (cli === r.agent && typeof r.missing === 'string' && r.missing) || null);
-  // Claude and Codex require a listed model. Other CLIs also take a name typed in.
+  // Every installed CLI takes any model from its catalogue or a typed name (Other…).
   function planRoster(role, seat) {
     const r = obj(role) || {}, s = obj(seat) || {}, clis = obj(r.clis) || {};
-    const cli = typeof s.cli === 'string' ? s.cli : '', of = cli ? obj(clis[cli]) : null, typed = cli !== 'claude' && cli !== 'codex';
+    const cli = typeof s.cli === 'string' ? s.cli : '', of = cli ? obj(clis[cli]) : null, typed = true;
     const models = roleModels(r, cli, of);
     const model = typeof s.model === 'string' ? s.model.trim() : '', own = ownEfforts(r, cli, model);
-    const unlisted = !(s.other && typed) && model !== '' && !models.includes(model);
-    let cannot = seatCannot(r, cli, of);
-    if (!cannot && !typed) {
-      if (!models.length) cannot = `the build machine names no ${cli} models a plan runs on`;
-      else if (unlisted) cannot = `a plan runs ${cli} on ${models.join(', ')}, not ${model}`;
-    }
+    const unlisted = !s.other && model !== '' && !models.includes(model);
+    const cannot = seatCannot(r, cli, of);
     return { clis: Object.keys(clis).filter((c) => obj(clis[c])), models, efforts: own ? strs(own) : of ? strs(of.efforts) : [],
-      typed, other: typed && Boolean(s.other), unlisted, cannot };
+      typed, other: Boolean(s.other), unlisted, cannot };
   }
   // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. When the model
   // embeds its effort suffix and the seat takes it, effort syncs to that suffix; else the effort is kept when the new

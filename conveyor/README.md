@@ -182,7 +182,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   card's own builder when you set it (`control card`). The project's judge then chooses the builder, reviewer and
   judge of the card, from the seat's pick list in `pick.<seat>` when the pack sets one: the models that the judge can
   give the seat, each with its effort range (the Board's Pick settings row, or `conveyor.sh pick models <seat>
-  <model>[=<min>-<max>]...`). Conveyor fits each choice to that list, or to `models.allowed` for a seat with no list,
+  <model>[=<min>-<max>]...`). Conveyor fits each choice to that list, or to the model catalogue for a seat with no list,
   and records it in `pick` as `asked`. The judge's call has its own `seats` line, which counts in
   the cost of the card. On Claude, the judge's call, as each call with no tools (the split check, doctor's call
   checks, the seat check and the proxy check), starts as a build session does, with the same shared arguments
@@ -583,13 +583,12 @@ such a decline starts with "rare case". At each other level, "rare case" is no r
 `conveyor.sh control judge rare none` clears the levels. The default is none: the judge declines no finding as a rare
 case. A word that is not a level is refused, and the setting does not change.
 
-`conveyor.sh control judge light <model> [effort]` sets a light judge: a second model that judges a review in place of
+`conveyor.sh control judge light [<cli>] <model> [effort]` sets a light judge: a second model that judges a review in place of
 the judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
-other review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review, and the
-effort one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
+other review goes to the judge. Every project can use any model of any installed CLI (name its CLI if it is not in the
+catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`), and the effort must be one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
 command refuses it and the setting does not change. With no effort, it runs at
 medium (or Antigravity's own default for an Antigravity model). `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review.
-When the pack stops listing the model, the judge judges every review again.
 
 The judge also gives each finding that it accepts or marks outside a kind, from what its failure does, never from
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,
@@ -639,7 +638,7 @@ closed files nothing (exit 2).
 `conveyor.sh heals check` (the Board's "Check which are fixed") checks the open entries of the self-heals list and of
 the docs list against main with calls of a
 first and a second reader: the defaults in `conveyor/lib/control-defaults.json` (`defaults.heals.check.first` and
-`check.second`, falling back to another allowed Claude model when the pack omits one), or the models that
+`check.second`, falling back to the first Claude model in the catalogue when the default is missing), or the models that
 `conveyor.sh control heals check.first|check.second <model> [<effort>]` sets, on Claude, Codex or OpenCode. Each call
 can only read the copy of main. `conveyor.sh heals fix` (the Board's "Fix comments with <fixer>") runs its fixer,
 judge and larger model on the models that `conveyor.sh control heals fix.fixer|fix.judge|fix.second` sets, else on the
@@ -669,7 +668,7 @@ and the docs list is not checked. A failed judge call stops the check for an hou
 `conveyor.sh control judge <cli> <model> [effort]` names the judge (a CLI installed on the host, the reviewer's too,
 and any model, listed by that CLI or not: docs/configuration.md, Models); a judge set to the reviewer's CLI is used, of the same
 family as the reviewer. `conveyor.sh control judge default` leaves it to the first model of another CLI than the
-reviewer's that the pack's `models.allowed` lists for the review (Claude Code or OpenCode for a Codex reviewer, and
+reviewer's from the model catalogue (Claude Code or OpenCode for a Codex reviewer, and
 so on), at medium effort. The Board's Judge row offers every installed CLI, says "same family as the reviewer" when
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
 or gives an answer that cannot be read, Conveyor accepts every finding. The judge cannot block a card.
@@ -801,8 +800,7 @@ judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot c
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
 `conveyor.sh control model opencode <provider>/<model> [effort]` (the provider and model as `opencode models` names them; one
 it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab, where a list of more
-than 50 models is a find field: type a part of the name, then click the model, or press × to clear the filter; the pack's `models.allowed.opencode`,
-as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 2.x,
+than 50 models is a find field: type a part of the name, then click the model, or press × to clear the filter. OpenCode 2.x,
 with `--standalone` and `--archived`, must be on PATH (`npm install -g @opencode/cli`; OpenCode 1.x is no longer
 supported: to upgrade, run that command, then `conveyor.sh doctor`) and signed in to the provider (`opencode auth login`). A step it
 runs names its model `opencode:<provider>/<model>`.
@@ -823,7 +821,7 @@ prompt "Reply with the one word OK.", 60 seconds at most) and writes nothing whe
 "Invalid model reference" prints "OpenCode has no model <name>. A model is <provider>/<model>, as `opencode models`
 lists it." Any other end of the run (a timeout, no sign-in) saves the seat. A listed model with no effort runs nothing.
 `conveyor.sh preset apply <id>` and `preset putback` check each OpenCode builder, fix or test-fix seat that they change
-in the same way, all at once. A seat with no CLI and a model that `models.allowed.opencode` lists is an OpenCode seat.
+in the same way, all at once. A seat with no CLI and a model in the OpenCode catalogue or starting with `opencode:` is an OpenCode seat.
 When OpenCode refuses one, it prints the same text and changes no rule. An apply with no `--version` writes the version
 that it checked: when a new version is saved during the check, the apply is refused and you preview the preset again.
 When a rule or the preset in force changes during the check (a reset, an undo) so that the apply or the putback would
@@ -909,8 +907,7 @@ Plugins you installed for OpenCode (`~/.config/opencode`) do not load in a build
 
 The builder seat (build, fix and rebase sessions) can run on Codex, as the reviewer and the judge already can. Choose
 it with `conveyor.sh control model codex <model> [effort]` (a model Codex lists, from its models cache or `codex debug models`, or any name typed in, which fails in the card when Codex cannot run it; a family name, such
-as `sol`, runs the newest of it, as for a review) or in the Board's Builder row on the Rules tab; the pack's
-`models.allowed["codex-builder"]` can name one as the seat's default. It takes Codex's efforts. The Codex CLI must be on PATH and
+as `sol`, runs the newest of it, as for a review) or in the Board's Builder row on the Rules tab. It takes Codex's efforts. The Codex CLI must be on PATH and
 signed in, its `exec` must have `--dangerously-bypass-hook-trust` (Codex 0.167 has it), and `node` must be on PATH for
 the guard hook.
 
@@ -1142,7 +1139,7 @@ a branch with no tracked changes, `create` puts it on a detached HEAD at that co
 prints for [MCP isolation on each CLI](../docs/lanes.md). For Claude, `.claude/settings.local.json` sets the model,
 effort, 1-hour prompt cache, shell and hooks. `conveyor.sh lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--mode <auto|yolo>]`
 prepares those settings, hooks and environment and runs the selected CLI directly when the worktree exists. It checks
-`--model` (or `lanes.research.model` when omitted) against `okmodels("builder")[<cli>]` and keeps
+`--model` (or `lanes.research.model` when omitted) for well-formed shape and keeps
 `lanes.research.effort`. `lanes.research.cli` is the default CLI for `create` and the initial selection. Both `create`
 and `exec` default to `--mode auto` (`--permission-mode auto` for `claude`, `-c approvals_reviewer="auto_review"` for
 `codex`, `--auto` for `opencode`, `--mode auto` for `antigravity`). Pass `--mode yolo` to `exec` for YOLO permission
@@ -4100,7 +4097,7 @@ the wrong type stops the view, which names the line and the field), the typed sc
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,
 `stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`, the seat and account actions
 `model`, `reviewer`, `judge`, `tests`, `card`, `account` and `review-account`, the commands `conveyor.sh preset list`,
-`show`, `diff`, `apply`, `putback` and `undo`, and what a session runs on: the seats in force, the models allowed, the
+`show`, `diff`, `apply`, `putback` and `undo`, and what a session runs on: the seats in force, the model catalogue, the
 model settings of the Board, the route through a proxy, the route's key, Codex's provider and the folder of an
 account). They use the Python 3 standard library only, and need no build step. The engine runs each one by
 its module name, with the engine folder on the path:

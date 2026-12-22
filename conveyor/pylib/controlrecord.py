@@ -71,6 +71,7 @@ class Rules(Shape):
 class CardSeat(Shape):
     model: str
     effort: str | None = ABSENT
+    cli: Literal["claude", "codex", "opencode", "antigravity"] | None = ABSENT
 
 
 class CardSeats(Shape):

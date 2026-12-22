@@ -34,8 +34,8 @@ The keys, each a value the caller has (the daemon has not the caller's environme
                                                        or a Self-heals step set to a model: CLINAMES (words) and
                                                        EFFORTS (lib/paths.sh)
   clis                                                 for a seat set to a CLI: the host's report (hostclis())
-  allowed                                              for a card's seat, the light judge or a Self-heals step set
-                                                       to a model: the models.allowed in force (modelsallowed()), as
+  catalog                                              for a card's seat, the light judge or a Self-heals step set
+                                                       to a model: the model catalogue in force (modelcatalog()), as
                                                        JSON text
   host                                                 for an account named, and each preset action: the host
                                                        file (HOST, lib/paths.sh)
@@ -56,9 +56,9 @@ The seats, routes and accounts a session runs on (seats.py, routes.py), each a q
 and lib/paths.sh have to work it out, its texts as they have them:
   python3 -S -m pylib.control <state folder> ask <question> <key>=<value>...
   seats a= c= n= e= pick= picks=          seat(): the builder's, reviewer's, judge's, fix's and testFix's seats, each
-                                          as JSON ("": none) and ended by a NUL; exit 1 where its jq fails
-  allowed pack= report= models0=          modelsallowed()'s models.allowed, as JSON; exit 1 where its jq fails
-  settings a= c= e= h=                    modelsettings()'s answer, as JSON; null where its jq fails
+                                          as JSON ("": none) and ended by a NUL; exit 1 where its input fails
+  catalog report= models0=                modelcatalog()'s per-CLI catalogue, as JSON; exit 1 where it fails
+  settings a= c= e= h=                    modelsettings()'s answer, as JSON; null where it fails
   route host= pack= cli= role= now=       proxyroute(): proxy, subscription, or nothing
   routekey route= settings= service= cwd= routekey(): the key, where it was found, and the variable for the shell to
                                           read in the environment Conveyor started in, each ended by a NUL
@@ -85,7 +85,7 @@ PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
-KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "allowed", "host", "ctlheld",
+KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "catalog", "host", "ctlheld",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes",
         "umbrellas")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
@@ -173,10 +173,8 @@ def account(q, mine, why):
 QUESTIONS = {
     "seats": (("a", "c", "n", "e", "pick", "picks"),
               lambda q, mine: (nul("" if x is None else core.dump(x) for x in seats.seats(q["a"], q["c"], q["n"], q["e"], q["pick"], q["picks"])), 0)),
-    "allowed": (("pack", "report", "models0"), lambda q, mine: (line(seats.allowed(q["pack"], q["report"], q["models0"])), 0)),
+    "catalog": (("report", "models0"), lambda q, mine: (line(seats.catalog(q["report"], q["models0"])), 0)),
     "settings": (("a", "c", "e", "h"), lambda q, mine: (settings(q), 0)),
-    # The kind of model (builder or reviewer) a Self-heals step takes (HEALSTEPS); exit 1 for no such step.
-    "healkind": (("step",), lambda q, mine: (line(seats.HEALSTEPS.get(q["step"], "")), 0 if q["step"] in seats.HEALSTEPS else 1)),
     "route": (("host", "pack", "cli", "role", "now"),
               lambda q, mine: (line(routes.route(mine(q["host"]), q["pack"], q["cli"], q["role"], q["now"])), 0)),
     "routekey": (("route", "settings", "service", "cwd"),

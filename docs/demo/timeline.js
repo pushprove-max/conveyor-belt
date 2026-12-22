@@ -556,14 +556,14 @@ export function createTimeline(wallStart = Date.now()) {
       antigravity: { models: ['gemini-3.1-pro', 'gemini-3.1-flash'], efforts: ['low', 'medium', 'high'] },
     };
     const AGY_EFFORTS = { 'gemini-3.1-pro': ['low', 'medium', 'high'], 'gemini-3.1-flash': ['low', 'medium'] };
-    const ALLOWED = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], codex: ['gpt-6.1-sol', 'gpt-5.4-codex'], antigravity: ['gemini-3.1-pro', 'gemini-3.1-flash'], opencode: [] };
+    const MODELS = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], codex: ['gpt-6.1-sol', 'gpt-5.4-codex'], antigravity: ['gemini-3.1-pro', 'gemini-3.1-flash'], opencode: [] };
     const models = {
       builder: { model: control.model.model, effort: control.model.effort, agent: control.model.cli || 'claude', modelFrom: 'control', effortFrom: 'control', choices: ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gemini-3.1-pro'], efforts: EFFORTS,
-        allowed: ALLOWED, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
+        models: MODELS, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
       reviewer: { model: 'gpt-6.1-sol', effort: 'high', agent: 'codex', modelFrom: 'control', effortFrom: 'control', choices: ['gpt-6.1-sol', 'claude-opus-5-5', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'],
-        allowed: ALLOWED, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
+        models: MODELS, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
       judge: { model: 'claude-opus-5-5', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: ['claude-opus-5-5', 'gpt-6.1-sol', 'gemini-3.1-pro'], efforts: EFFORTS, default: 'claude-opus-5-5',
-        allowed: ALLOWED, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
+        models: MODELS, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
     };
     const guard = { at: 90, reading: 31, readAt: iso(t - 1), missing: false };
     const unpushed = [

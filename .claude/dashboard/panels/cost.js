@@ -27,7 +27,8 @@ const REPLAY = new Map();
 const replayCost = (ctx, v) => (typeof v === 'number' ? ctx.money(v) : 'unknown: a call has no price');
 function replayEfforts(j, model) {
   const bare = String(model).replace(/^opencode:/, '');
-  const cli = Object.keys(j.allowed || {}).find((k) => Array.isArray(j.allowed[k]) && j.allowed[k].includes(bare));
+  const models = j.models && typeof j.models === 'object' ? j.models : {};
+  const cli = Object.keys(models).find((k) => Array.isArray(models[k]) && models[k].includes(bare));
   const e = cli && j.clis && j.clis[cli] ? j.clis[cli].efforts : null;
   return Array.isArray(e) ? e.filter((x) => typeof x === 'string') : [];
 }
@@ -73,7 +74,7 @@ function replayBox(r, ctx) {
   } else box.append(h('p', 'foot replay-last', 'No replay has run.'));
   const j = r.judge && typeof r.judge === 'object' ? r.judge : null;
   const choices = j && Array.isArray(j.choices) ? j.choices.filter((m) => typeof m === 'string') : [];
-  if (!choices.length) { box.append(h('p', 'foot', 'The pack allows the judge no model, so no replay can run.')); return box; }
+  if (!choices.length) { box.append(h('p', 'foot', 'No judge model is available, so no replay can run.')); return box; }
   if (!choices.includes(s.model)) s.model = choices[0];
   const efforts = replayEfforts(j, s.model);
   if (!efforts.includes(s.effort)) s.effort = efforts.includes('medium') ? 'medium' : efforts[0] || '';

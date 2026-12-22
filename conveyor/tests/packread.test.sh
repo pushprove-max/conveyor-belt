@@ -6,14 +6,13 @@
 t_packskew() {
   setup '[]'
   local -x MAIN=$R HERE=$SRC OWN='' CONVEYOR_CARDRUN='' LOOPCARD='' VERSIONS=$R/versions
-  local lint allowed models before commit
+  local lint models commit
   . "$SRC/lib/packread.sh"
-  packget models.allowed before && [ -n "$before" ] || fail "cannot read the original models"
   mkdir -p "$R/conveyor/schema" && jq '.properties.models.properties.future = {type:"boolean", futureKeyword:true}
     | .properties.pick.properties.builder.additionalProperties.properties.future = {type:"string"}' "$SCHEMA" > "$R/conveyor/schema/pack.schema.json" || fail "new schema"
   tune '.models.future = true | .pick.builder["model.2"].future = "added" | .lint = {commands:[]}' || fail "new pack"
   CONVEYOR_CARDRUN=c7
-  packget lint lint models.allowed allowed models models && [ "$lint" = '{"commands":[]}' ] && [ "$allowed" = "$before" ] \
+  packget lint lint models models && [ "$lint" = '{"commands":[]}' ] \
     && jq -e 'has("future") | not' <<<"$models" >/dev/null || fail "new fields blocked the card or leaked into models"
   CONVEYOR_CARDRUN=''
   packget lint lint && fail "a strict read reused the card result"
@@ -22,7 +21,7 @@ t_packskew() {
   grep -qF '.models.future: not a field of the schema' "$T/$CASE/check" || fail "check missed the unknown field"
   LOOPCARD=1
   tuned '.models.typo = true' packget lint lint && fail "card accepted a typo"
-  tuned '.models.allowed = false' packget lint lint && fail "card accepted invalid models"
+  tuned '.models = {allowed: false}' packget lint lint && fail "card accepted invalid models"
   commit=$(git -C "$R" rev-parse HEAD) || fail "fixture commit"
   OWN=old
   tune --arg commit "$commit" '.plugin = {commit:$commit}' || fail "pin the installation"

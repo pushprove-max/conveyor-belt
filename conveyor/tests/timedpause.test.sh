@@ -83,7 +83,7 @@ t_timedpausekeep() {
 # now=running on the same turn), resumed early before pauseUntil, cleared a signin pause, or clobbered a pauseUntil
 # extended by `control pause` between the unlocked ctlread and ctllocked taking CONTROL.lock.
 t_timedpauseturnopen() {
-  local setup_env='nopack=1 pusher="" FOLLOW="" serve="" lim="" base=6 cap=6 wtold="" htold="" told="" ttook=0 rtried=0 atried=0 CLIS_WARN="" mhold=""; pushturn() { :; }; askjob() { :; }'
+  local setup_env='nopack=1 pusher="" FOLLOW="" serve="" lim="" base=6 cap=6 htold="" told="" ttook=0 rtried=0 atried=0 mhold=""; pushturn() { :; }; askjob() { :; }'
   setup '[]'
   # Future pauseUntil stays paused and logs nothing.
   jq -cn '{mode: "pause", pauseUntil: "2026-01-01T01:00:00Z", signin: null}' > "$ST/control.json"

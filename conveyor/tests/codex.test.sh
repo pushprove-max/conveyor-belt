@@ -194,7 +194,7 @@ t_codexnohooks() {
 # settings, its effort), or is run by Codex; its line is read as a Codex session's. session() is called as card()
 # calls it for a build: its fields are the build line's.
 t_codexclaude() {
-  cxsetup; fx_wt : b.txt one; seatset model m
+  cxsetup; fx_wt : b.txt one; seatset model m claude
   fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Claude build session exited $RC: $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow,NotebookEdit --setting-sources  --strict-mcp-config --settings $FXWT.settings --output-format stream-json --verbose" ] \
     || fail "the Claude build was not launched as before: $(cat "$STUB/sessions")"
@@ -209,8 +209,8 @@ t_codexclaude() {
 t_codexlimit() {
   cxsetup; tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='echo "{\"seven_day\":{\"utilization\":95}}"'
   loop control guard 90 >/dev/null; local turn='c=$(cat "$CONTROL") && state "$c" "$(guardread "$c" ask | jq -r ".pct // empty")"'
-  seatset model m; [ "$(engine_once "$turn" 2>&1)" = 'paused by guard' ] || fail "a Claude builder's card was not held at the limit: $(engine_once "$turn" 2>&1)"
-  seatset model cx-1; [ "$(engine_once "$turn" 2>&1)" = running ] || fail "Claude's limit held back the Codex builder's card: $(engine_once "$turn" 2>&1)"
+  seatset model m claude; [ "$(engine_once "$turn" 2>&1)" = 'paused by guard' ] || fail "a Claude builder's card was not held at the limit: $(engine_once "$turn" 2>&1)"
+  seatset model cx-1 codex; [ "$(engine_once "$turn" 2>&1)" = running ] || fail "Claude's limit held back the Codex builder's card: $(engine_once "$turn" 2>&1)"
 }
 
 # Bug: a Codex build the API refused (in Codex's own words, "exceeded retry limit, last status: 429") was read as
@@ -269,13 +269,13 @@ t_codexapiproxy() {
 # Claude's: with no result event the reason took Codex's stderr, and block() posts the reason on GitHub. The reason
 # of the fifth refusal names the status alone.
 t_codexapiswitch() {
-  cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; seatset model m
+  cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; seatset model m claude
   # shellcheck disable=SC2016 # expanded in the claude stub
   echo 'echo x >> "$STUB/cl-tries"; echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 Overloaded\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}"; exit 1' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded in the codex stub
   echo 'echo x >> "$STUB/cx-tries"; echo "API Error: 429 https://demo:pw123@example.com/" >&2; exit 1' > "$STUB/cx-cmd"
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
-  local moved='sleep() { [ "${FUNCNAME[1]}" != apitries ] || [ "$try" != 4 ] || { jq ".model.model = \"cx-1\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"; }; command sleep "$@"; }; ' # sleep: the engine's wait before the fifth try, which moves the seat as `control model codex` does
+  local moved='sleep() { [ "${FUNCNAME[1]}" != apitries ] || [ "$try" != 4 ] || { jq ".model.model = \"cx-1\" | .model.cli = \"codex\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"; }; command sleep "$@"; }; ' # sleep: the engine's wait before the fifth try, which moves the seat as `control model codex` does
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
   fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cl-tries")" = 4 ] && [ "$(wc -l < "$STUB/cx-tries")" = 1 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \
@@ -369,13 +369,13 @@ t_codexmcpnone() {
 # (invalid transport), so each project-only server gets a stand-in of its own kind (bug: enabled=false alone stopped
 # Codex in a fresh worktree). The stub cannot show Codex's refusal; the arguments that prevent it are checked.
 t_codexmcpjudge() {
-  mcpsetup "$MCPTOML"; tune '.models.allowed["codex-builder"] = ["cx-1"]'
+  mcpsetup "$MCPTOML"
   engine_once 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" "[mcp_servers.proj.env]" "url = \"e\"" "[mcp_servers.pweb]" "url = \"https://example.com/p\"" > "$w/.codex/config.toml" \
     && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$w" instructions findings' > "$T/$CASE/run.out" 2>&1
   mcpcheck "judgecall <worktree with .codex/config.toml of the servers proj and pweb> instructions findings, on Codex model x" \
     node_repl 'proj:command="true"' 'pweb:url="http://127.0.0.1:9"' serena web
   argcheck "judgecall <worktree> instructions findings, on Codex model x" "$CXNOWEB" "$CXCOMPACT"
-  echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1; rm -f "$STUB/mcp-args"
+  echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1 codex; rm -f "$STUB/mcp-args"
   engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' > "$T/$CASE/run.out" 2>&1
   mcpcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' node_repl serena web
   argcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1' "$CXNOWEB" "$CXREVIEWER"
@@ -477,7 +477,7 @@ schemacheck() {
 # kept read would turn the schema off until Codex is updated). askmodel() gives a caller's schema the same way, and
 # none to a caller that gives none.
 t_codexjudgeschema() {
-  mcpsetup; tune '.models.allowed["codex-builder"] = ["cx-1"]'
+  mcpsetup
   local s=('#!/usr/bin/env bash' '[ "${1:-} ${2:-}" != "exec --help" ] || { echo "      --output-schema <FILE>"; exit 0; }'
     'printf "%s\n" "$@" > "$STUB/mcp-args"; p=; for a in "$@"; do [ "$p" != --output-schema ] || cp "$a" "$STUB/schema-seen"; p=$a; done' 'exec "$STUB/codex" "$@"')
   # stub: the shared stub's exec --help has no --output-schema, and it keeps no copy of the schema file it is given
@@ -500,7 +500,7 @@ t_codexjudgeschema() {
   [ "$(cat "$w.judge")" = 'F1 ACCEPT: harm: in plain text' ] && [ ! -e "$w.rv" ] \
     || fail "judgecall on Codex with --output-schema, answered in plain text, did not keep the answer as it is, or left $w.rv: $(cat "$w.judge" 2>&1)"
   engine_once "CALLSTEP=heals $j" > "$T/$CASE/run.out" 2>&1; schemacheck "CALLSTEP=heals judgecall <worktree> instructions findings" '' no
-  echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1
+  echo '{"ok":1}' > "$STUB/codex-answer"; seatset model cx-1 codex
   engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"integer\"}}}" && echo "dir=$d"' > "$T/$CASE/run.out" 2>&1
   local d; d=$(sed -n 's/^dir=//p' "$T/$CASE/run.out")
   schemacheck 'askmodel <folder> 60 low "" question <a schema of an optional integer ok>' "$d/schema.json" yes
@@ -511,13 +511,13 @@ t_codexjudgeschema() {
 # Bug (#2163): a Codex whose exec --help has no --output-schema refuses the option and would not start. Its judge and
 # askmodel() get none (askmodel() with a schema still asks), and its answer stays as it is, even one that reads as JSON.
 t_codexjudgeold() {
-  mcpsetup; tune '.models.allowed["codex-builder"] = ["cx-1"]'; local w=$T/$CASE/cards/c7-7
+  mcpsetup; local w=$T/$CASE/cards/c7-7
   printf '%s' "$CXDECISIONS" > "$STUB/codex-answer"
   engine_once 'git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings' > "$T/$CASE/run.out" 2>&1
   schemacheck 'judgecall <worktree> instructions findings, on a Codex with no --output-schema' '' no
   [ "$(cat "$w.judge")" = "$CXDECISIONS" ] && [ ! -e "$w.rv" ] \
     || fail "judgecall on a Codex with no --output-schema changed its answer, or made $w.rv: $(cat "$w.judge" 2>&1)"
-  seatset model cx-1
+  seatset model cx-1 codex
   engine_once 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\"}" && cat "$d/answer"' > "$T/$CASE/run.out" 2>&1
   schemacheck 'askmodel <folder> 60 low "" question <a schema>, on a Codex with no --output-schema' '' no
   grep -qF '"decisions"' "$T/$CASE/run.out" || fail "askmodel with a schema on a Codex with no --output-schema gave no answer: $(cat "$T/$CASE/run.out")"

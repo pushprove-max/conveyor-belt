@@ -304,7 +304,7 @@ c=$(cat "$STUB/agy-control"); [ $k != review ] || { jq -c '.rules.serena = ["jud
 jq -cn '{event: "init", init: {model: "gem"}}'
 jq -cn --arg r "$r" '{event: "result", result: {status: "SUCCESS", response: $r, num_turns: 1, usage: {input_tokens: 100, output_tokens: 7, cache_read_tokens: 60}}}'
 EOF
-  chmod +x "$STUB/agy"; tune '.models.allowed.antigravity = ["gem-1", "gem-2"]'
+  chmod +x "$STUB/agy"
   loop control reviewer antigravity gem-1 high >/dev/null && loop control judge antigravity gem-2 >/dev/null \
     || fail "control reviewer antigravity gem-1 high, or control judge antigravity gem-2, was refused with agy on PATH"
   judgeone 7 -

@@ -24,7 +24,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 controlsetup() { # <issues json>
   setup "$1"
   S=$ST; C=$S/control.json
-  tune '.models.allowed = {claude: ["m", "m2"], codex: ["x", "x2"], "claude-reviewer": []} | .tunables.limitTtl = 0'
+  tune '.tunables.limitTtl = 0'
   export CONVEYOR_LIMIT_CMD='cat "$STUB/limit"'
   ctl() { loop control "$@" 2>&1; }
   picks() { st 'select(.step == "picked") | .issue' | tr '\n' ' '; }
@@ -42,13 +42,11 @@ t_control() {
   # shellcheck disable=SC2034 # q is read in fx_in's shell
   local -A q=([none]='[.mode, .cap, .guard, .held, .order, .model, .reviewer, .judge, .judgeOn, .judgeAlways, .rules, .depGuard, .start]'
     [seed]='[.models, .efforts, .builderCap, (.homes | [.["control.cap"].value, (.["control.model"] | [.value.model, .home])])]'
-    [sonnet]='.models.allowed = {claude: ["claude-sonnet-5-5"], codex: ["gpt-6-astra"], "claude-reviewer": []}'
-    [homes]='.homes | [.["tunables.poll"], .["tunables.limitTtl"], .["models.allowed"].home, .["rulings.log"].home, .["checks"].home, .["control.cap"], (.["control.model"] | [.value.model, .home])]'
+    [homes]='.homes | [.["tunables.poll"], .["tunables.limitTtl"], .["rulings.log"].home, .["checks"].home, .["control.cap"], (.["control.model"] | [.value.model, .home])]'
     [schema]='.homes | [.["tunables.poll"], .["checks"], .["rulings.log"]]')
   local want=('no record does not read as the plugin project'\''s settings, or the read wrote it' 'none: ["run",6,98,[],[],{"model":"claude-opus-5-6","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-6","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"batchsize":10,"followupdepth":3,"blockrun":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"healbatch":false,"nightly":false,"p2followups":"queue","mutwhen":"off","mutmin":70,"quiet":null,"serena":[],"never":[]},true,"queue"] kept'
-    'no record does not have the seed'\''s seats and the defaults'\'' cap, or health does not name the seed as the seat'\''s home' 'seed: [{"claude":"m","codex":"x"},{"claude":"medium","codex":"medium"},6,[6,["m","seed"]]]'
-    'the seed is not the pack'\''s first allowed model' 'sonnet: {"claude":"claude-sonnet-5-5","codex":"gpt-6-astra"}'
-    'a record with no seat or effort does not have the seed'\''s' 'cap3: [{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"},3]'
+    'no record does not have the seed'\''s seats and the defaults'\'' cap, or health does not name the control record as the seat'\''s home' 'seed: [{"claude":"claude-opus-5-6","codex":"gpt-6.1-sol"},{"claude":"medium","codex":"medium"},6,[6,["claude-opus-5-6","control record"]]]'
+    'a record with no seat or effort does not have the catalogue default' 'cap3: [{"claude":"claude-opus-5-6","codex":"x2"},{"claude":"medium","codex":"medium"},3]'
     'the record {"rules": {"P1": false}}, with no docsweeps, harmbatch or healbatch, does not read as all false' 'p1: [false,false,false,false]')
   # Shell-only seat/action refusals plus representative rule-family smoke refusals (pure Python rule-boundary
   # repetitions are covered in conveyor/pylib/tests/test_control_core.py).
@@ -65,8 +63,8 @@ t_control() {
     'model claude m2 high' .model '{"model":"m2","effort":"high","cli":"claude"}' pause .mode '"pause"' stop .mode '"stop"' resume .mode '"run"')
   fx_in 'n=0; h() { whole && health | jq -c "$1"; }
     rm "$CONTROL" || exit 8; echo "none: $(control | jq -c "${q[none]}") $([ -e "$CONTROL" ] && echo written || echo kept)"
-    echo "seed: $(h "${q[seed]}")"; echo "sonnet: $(tuned "${q[sonnet]}" h .models)"
-    echo "{\"cap\":3,\"model\":null,\"reviewer\":{\"model\":\"x2\"}}" > "$CONTROL"; echo "cap3: $(h "[.models, .efforts, .builderCap]")"
+    echo "seed: $(h "${q[seed]}")"
+    echo "{\"cap\":3,\"model\":null,\"reviewer\":{\"cli\":\"codex\",\"model\":\"x2\"}}" > "$CONTROL"; echo "cap3: $(h "[.models, .efforts, .builderCap]")"
     echo "{\"rules\": {\"P1\": false}}" > "$CONTROL"; echo "p1: $(control | jq -c "[.rules.docsweeps, .rules.harmbatch, .rules.healbatch, .rules.P1]")"; rm "$CONTROL"
     for r in flakyheld:docsweeps docsweeps:harmbatch harmbatch:healbatch; do out=$(locked control rules ${r#*:}=maybe 2>&1); rc=$?
       [ "$rc" = 2 ] && [ ! -e "$CONTROL" ] && grep -qF "|${r%:*}|${r#*:}|" <<<"$out" || echo "bad: control rules ${r#*:}=maybe, exit $rc, not refused with the usage line naming it: $out"; done
@@ -85,21 +83,21 @@ t_control() {
   # out healbatch or batchsize.
   loop control rules healbatch=on batchsize=5 >/dev/null && loopstdb preset save "Heal" > "$T/$CASE/save" 2>&1 && loop control rules healbatch=off >/dev/null && [ "$(jq -c .rules.healbatch "$C")" = false ] \
     && [ "$(loopstdb preset list | jq -c '[.presets[] | select(.id == "heal") | .set.rules | [.healbatch, .batchsize]]')" = '[[true,5]]' ] || fail "healbatch=off did not store false, or preset save dropped healbatch or batchsize: $(cat "$C" "$T/$CASE/save")"
-  # The Board's model settings: each in force, where it comes from, and the choices the pack allows.
-  settings() { loop snapshot --fresh | jq -c '.modelSettings | [(.builder, .reviewer) | [.model, .effort, .modelFrom, .effortFrom, .choices, (.efforts | length)]]'; }
-  [ "$(settings)" = '[["m2","high","control","control",["m","m2"],5],["x2","medium","control","control",["x","x2"],5]]' ] || fail "snapshot model settings set by the record: $(settings)"
+  # The Board's model settings: each in force, where it comes from, and the full catalogue choices.
+  settings() { loop snapshot --fresh | jq -c '.modelSettings | [(.builder, .reviewer) | [.model, .effort, .modelFrom, .effortFrom, (.choices | length > 0), (.efforts | length)]]'; }
+  [ "$(settings)" = '[["m2","high","control","control",true,5],["x2","medium","control","control",true,5]]' ] || fail "snapshot model settings set by the record: $(settings)"
   # Health: the models in force, each value in force and its home (plan section 6), a schema default as the home of a
-  # pack field left out; a seat the record names no model for, or one the pack no longer allows, has the seed's.
+  # pack field left out; a seat the record names no model for has the catalogue default.
   fx_in 'h() { whole && health | jq -c "$1"; }
     echo "force: $(h "[.models, .efforts, .builderCap]")"; echo "homes: $(h "${q[homes]}")"; echo "schema: $(tuned "del(.tunables.poll) | del(.checks) | del(.rulings)" h "${q[schema]}")"
-    jq -c ".model = {model: \"gone\", effort: \"high\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "gone: $(h "[.models.claude, .efforts.claude]")"
+    jq -c ".model = {cli: \"claude\", model: \"gone\", effort: \"high\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "gone: $(h "[.models.claude, .efforts.claude]")"
     jq -c ".model = null" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "nomodel: $(h "[.models, .efforts]")"'
   want=('health does not name the models in force' 'force: [{"claude":"m2","codex":"x2"},{"claude":"high","codex":"medium"},5]'
-    'health does not name each value'\''s home' 'homes: [{"value":30,"home":"pack"},{"value":0,"home":"pack"},"pack","pack","pack",{"value":5,"home":"control record"},["m2","control record"]]'
+    'health does not name each value'\''s home' 'homes: [{"value":30,"home":"pack"},{"value":0,"home":"pack"},"pack","pack",{"value":5,"home":"control record"},["m2","control record"]]'
     'health does not name a schema default as the home' 'schema: [{"value":30,"home":"schema default"},{"value":[],"home":"schema default"},{"value":null,"home":"none"}]'
-    'a model the pack no longer allows is said to be in force' 'gone: ["m","medium"]' 'a seat with no model does not have the seed'\''s' 'nomodel: [{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"}]')
+    'a model with its CLI named is not kept in force' 'gone: ["gone","high"]' 'a seat with no model does not have the catalogue default' 'nomodel: [{"claude":"claude-opus-5-6","codex":"x2"},{"claude":"medium","codex":"medium"}]')
   [ "$RC" = 0 ] || fail "the health reads did not run whole (exit $RC): $(cat "$T/$CASE/run.out")"; wants
-  [ "$(settings)" = '[["m","medium","seed","seed",["m","m2"],5],["x2","medium","control","control",["x","x2"],5]]' ] || fail "snapshot model settings with no builder model: $(settings)"
+  [ "$(settings)" = '[["claude-opus-5-6","medium","seed","seed",true,5],["x2","medium","control","control",true,5]]' ] || fail "snapshot model settings with no builder model: $(settings)"
   # A record that does not read: nothing is picked, and health says so. A real run, as only a run shows its own exit.
   echo '{"mode":"sideways"}' > "$C"; loop run >/dev/null 2>&1 && fail "a run went on over a control record that does not read" # loop: the run's exit over the record
   [ -z "$(picks)" ] && [ "$(loop health | jq -r .state)" = "control record unreadable" ] || fail "an unreadable record: $(picks) $(loop health)"
@@ -209,7 +207,7 @@ t_controlread() {
 # record changed, so the fix or the review runs on the seat set before.
 t_controlmodel() {
   setup "[$(issue 30 2026-07-01 P0)]"; S=$ST
-  tune '.models.allowed = {claude: ["m", "m2"], codex: ["x", "x2"], "claude-reviewer": []}'
+  tune '.tunables.limitTtl = 0'
   printf '%s\n' "$NOGO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
   # Scoped exported jq function (indented for fnclash.sh) keeps the in-process C jq builtin active while counting jq calls.
   jq() {
@@ -585,13 +583,13 @@ t_controlreleaseshut() {
 t_controlclaude56() {
   setup "[$(issue 5 2026-01-01 P2)]"
   local c=$ST/control.json
-  tune 'del(.models.allowed)'
+  tune 'del(.models)'
   loop control model claude claude-opus-5-6 high >/dev/null && loop control reviewer claude claude-sonnet-5-6 medium >/dev/null \
     && loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
     && loop control card 5 judge claude-sonnet-5-6 >/dev/null || fail "default MODELS0 refused Claude 5.6 seat: $(cat "$c" 2>&1)"
   [ "$(jq -c '[.model.model,.reviewer.model,.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6","claude-sonnet-5-6","claude-sonnet-5-6"]' ] \
     || fail "default MODELS0 stored wrong seats: $(cat "$c")"
-  tune --slurpfile repo "$SRC/../.conveyor/project.json" '.models.allowed = $repo[0].models.allowed'
+  tune --slurpfile repo "$SRC/../.conveyor/project.json" '.models = ($repo[0].models // {})'
   loop control card 5 builder claude-opus-5-6 high >/dev/null && loop control card 5 reviewer claude-sonnet-5-6 medium >/dev/null \
     && loop control card 5 judge claude-opus-5-6 medium >/dev/null || fail "repo project.json refused Claude 5.6 seat: $(cat "$c" 2>&1)"
   [ "$(jq -c '[.cards["5"].builder.model,.cards["5"].reviewer.model,.cards["5"].judge.model]' "$c")" = '["claude-opus-5-6","claude-sonnet-5-6","claude-opus-5-6"]' ] \

@@ -757,9 +757,9 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # waits far longer. So the issues the free slots would take now (upnext's first <free slots>, in queue order) are read
 # beside the cards on the belt (a card of an issue with a picked line and no landed, closed or blocked one) and beside
 # each other by one short judgement before the turn starts them (turnpick(), lib/run.sh; again if a card with no GitHub issue or the last judged issue starts and another check is needed): the builder's CLI on the
-# last model the pack's models.allowed lists for that CLI (the pack lists them best first: the seed is the first; none
+# last model of MODELS0 for Claude (else the seat's own model; none
 # listed, the builder's own; for Antigravity, when that name carries a different effort suffix and the same model with
-# low is listed, that one) at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that an issue
+# low is listed by the host or MODELS0, that one) at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that an issue
 # and card #N, or an issue #N before it in that list, clearly change the same part of the same file does the issue get
 # `Depends on: #N` (depends(), the Board's "Depends on…", which refuses a cycle) and a one-line comment naming the file
 # and #N; the open issues the pick reads then hold that line, so it takes the next issue, and this one waits on #N as
@@ -926,24 +926,24 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
     fi; r=$?; rm -f "$b"; [ "$r" = 0 ] || return 0
   done
 }
-# One answer from a model with no tools: the builder's CLI on the last model the pack's models.allowed lists for that CLI (none
-# listed, the builder's own; for Antigravity, when that name carries a different effort suffix and the same model with <effort>
-# is listed, that one), at <effort>, <seconds> at most, run in <folder> (a scratch folder the caller removes), the answer
-# left in <folder>/answer. Returns the CLI's exit (124: the timeout); when no CLI could be started, a Claude seat sent back an
-# error or an empty answer, or an Antigravity seat exited non-zero with error output, 1 (or its exit) with why on stdout (nothing else is printed there). With ASKSEAT=judge it runs on the
-# judge's seat, its own CLI and model (the split check, lib/slices.sh); ASKSEAT=reviewer, the reviewer's (doctor's check,
-# askcheck()). <a JSON schema> (its text) goes to a claude that takes --json-schema (claudedyn(), lib/control.sh): its answer is then its structured_output, as JSON, when it gives one;
-# to a codex that takes --output-schema (codexcaps() schema), made strict (CXSTRICT), as <folder>/schema.json, its answer then that JSON. Other CLIs, and one without the flag, are asked as with none.
+# One answer from a model with no tools: for Claude the last model of the built-in list (MODELS0.claude); for Codex, OpenCode and Antigravity the seat's own model (for Antigravity, when that name carries a different effort suffix and the
+# same model with <effort> is listed by the host or MODELS0, that one), at <effort>, <seconds> at most, run in <folder> (a scratch folder the caller removes), the answer left in <folder>/answer. Returns the CLI's exit (124: the timeout);
+# when no CLI could be started, a Claude seat sent back an error or an empty answer, or an Antigravity seat exited non-zero with error output, 1 (or its exit) with why on stdout (nothing else is printed there). With ASKSEAT=judge it runs on
+# the judge's seat, its own CLI and model (the split check, lib/slices.sh); ASKSEAT=reviewer, the reviewer's (doctor's check, askcheck()). <a JSON schema> (its text) goes to a claude that takes --json-schema (claudedyn(), lib/control.sh):
+# its answer is then its structured_output, as JSON, when it gives one; to a codex that takes --output-schema (codexcaps() schema), made strict (CXSTRICT), as <folder>/schema.json, its answer then that JSON. Other CLIs, and one without the
+# flag, are asked as with none.
 askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> [<a JSON schema>]
   local d=$1 p=$5 s a agent model acct rc js=() so=false w e
-  s=$(seat "${ASKSEAT:-builder}" "$4") && jqget "$s" agent agent model model && modelsallowed a \
+  s=$(seat "${ASKSEAT:-builder}" "$4") && jqget "$s" agent agent model model \
     || { echo "no ${ASKSEAT:-builder} model"; return 1; }
   if [ -z "${ASKSEAT:-}" ]; then
-    model=$(jq -r --arg g "$agent" --arg m "$model" "$OKMODELS"'okmodels("builder")[$g] // [] | last // $m' <<<"$a") || model=''
-    # Antigravity names carry their effort, and agyexec() omits --effort when it conflicts: pick the asked effort's model when allowed.
-    if [ "$agent" = antigravity ] && [ -n "${3:-}" ] && s=$(agyeffortsuffix "$model") && [ "$s" != "$3" ]; then
+    if [ "$agent" = claude ]; then
+      model=$(jq -r --arg m "$model" '.claude | arrays | last // $m' <<<"$MODELS0") || model=''
+    # Antigravity names carry their effort, and agyexec() omits --effort when it conflicts: pick the asked effort's model when listed.
+    elif [ "$agent" = antigravity ] && [ -n "${3:-}" ] && s=$(agyeffortsuffix "$model") && [ "$s" != "$3" ]; then
       e="${model%-"$s"}-$3"
-      ! jq -e --arg m "$e" "$OKMODELS"'okmodels("builder").antigravity // [] | index($m) != null' <<<"$a" >/dev/null 2>&1 || model=$e
+      hostclis >/dev/null 2>&1 || HOST_R=''
+      ! jq -e --arg m "$e" --argjson d "$MODELS0" '(.antigravity | if type == "array" and length > 0 then . else $d.antigravity // [] end) | index($m) != null' <<<"${HOST_R:-null}" >/dev/null 2>&1 || model=$e
     fi
   fi
   # Record the model askmodel() chose so callers that log usage (overlapcall(), splitcall(), pickcall()) do not repeat this rule.

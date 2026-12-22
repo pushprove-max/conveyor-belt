@@ -23,7 +23,7 @@ load('rules-presets', window);
 
 test('Debug and preset seats use the shared roster so pack-only models cannot disappear or move ahead of CLI models', (t) => {
   load('ct-shell-rules', window);
-  const role = { clis: { codex: { models: ['second', 'first'] } }, allowed: { codex: ['first', 'pack'], claude: ['elsewhere'] } };
+  const role = { clis: { codex: { models: ['second', 'first'] } }, models: { codex: ['first', 'pack'], claude: ['elsewhere'] } };
   const expected = window.CT_SHELL.roleModels(role, 'codex', role.clis.codex);
   assert.deepEqual([...expected], ['second', 'first', 'pack']);
   const roster = t.mock.method(window.CT_SHELL, 'roleModels');

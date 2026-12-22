@@ -52,6 +52,19 @@ from dashboard_server_base import (
 )
 
 
+def seat_args_ok(rest, clear):
+    """Whether rest is [clear], [<model> [effort]] or [<cli> <model> [effort]] for card/heals (clear: 'clear' or 'default')."""
+    if rest == [clear]:
+        return True
+    if len(rest) in (2, 3) and rest[0] in _base.SEAT_CLIS:
+        model, eff = rest[1], rest[2:]
+    elif len(rest) in (1, 2):
+        model, eff = rest[0], rest[1:]
+    else:
+        return False
+    return _base.MODEL.fullmatch(model) is not None and model != clear and (not eff or eff[0] in _base.EFFORTS)
+
+
 def suite_word(x, first, extra, longest):
     """Whether x is one word of control suite-machine: ASCII letters and digits and the characters extra, the first
     of them a letter, a digit or one of first, at most longest long."""
@@ -241,12 +254,12 @@ def control_ok(body):
         return v[1:] == ['none'] or (2 <= n <= 5 and all(x in ('P0', 'P1', 'P2', 'P3') for x in v[1:]))
     if a in ('model', 'reviewer', 'judge', 'tests'):  # tests: the Tests seat of the Tests page's actions
         return v == ['default'] or (n in (2, 3) and v[0] in _base.SEAT_CLIS and _base.MODEL.fullmatch(v[1]) is not None and (n == 2 or v[2] in _base.EFFORTS))
-    if a == 'card':  # one issue's own seat: a model (the host checks the pack allows it) and an effort, or clear; or Pick for me
+    if a == 'card':  # one issue's own seat: [<cli>] <model> [<effort>] or clear; or Pick for me
         if n < 2 or not ISSUE.fullmatch(v[0]):
             return False
         if v[1:] in (['clear'], ['pick']):
             return True
-        return v[1] in CARD_SEATS and (v[2:] == ['clear'] or (n in (3, 4) and MODEL.fullmatch(v[2]) is not None and v[2] != 'clear' and (n == 3 or v[3] in EFFORTS)))
+        return v[1] in CARD_SEATS and seat_args_ok(v[2:], 'clear')
     if a in ('account', 'review-account'):  # one of the host file's accounts, by name (the host checks it is listed); none: no account
         return n == 0 or (n == 1 and ACCOUNT.fullmatch(v[0]) is not None)
     if a == 'start':  # where the owner's new issues start, or (collaborator) a collaborator's
@@ -296,7 +309,7 @@ def control_ok(body):
             ids = (_base.HEALS_ID, _base.DOCS_ID) if v[0] in ('fixed', 'keep') else (_base.HEALS_ID,)
             return (n == 3 and _base.HEALS_ID.fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (_base.HEALS_HARM_MAX if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])
         if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or _base.LABEL.fullmatch(v[1]) is not None)):
-            return n in (2, 3) and v[0] in HEALS_STEPS and _base.MODEL.fullmatch(v[1]) is not None and (n == 2 or (v[1] != 'default' and v[2] in _base.EFFORTS))
+            return v[0] in HEALS_STEPS and seat_args_ok(v[1:], 'default')
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
         entry = _base.DOCS_ID if v[0] == 'docs' else _base.HEALS_ID

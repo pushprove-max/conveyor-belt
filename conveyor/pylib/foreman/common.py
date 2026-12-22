@@ -97,7 +97,7 @@ def subagent_models():
     if rc:
         return None
     try:
-        models = json.loads(text)["modelSettings"]["builder"]["allowed"]["claude"]
+        models = json.loads(text)["modelSettings"]["builder"]["models"]["claude"]
     except (ValueError, KeyError, TypeError):
         return None
     return models if isinstance(models, list) and all(isinstance(m, str) for m in models) else None

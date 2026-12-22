@@ -59,7 +59,7 @@ healsfix() { # [stop [<run id>]]
 # model in HFFIXER, HFJUDGE and HFSECOND, and the pack's heals.fix.estimate in HFEST (HEALSFIXEST when unset). HFATDEF
 # is 1 when each step runs on its default model (the pack's heals.fix.<step>, else healsdefault's) at medium effort (or
 # none), as the Board's healsAtDefault (parts/board-seats.js): HFEST prices only such a run. Refused
-# (2), with healsmodel()'s reason, when the pack's heals.fix.<step> is a model no list of models.allowed holds for it.
+# (2), with healsmodel()'s reason, when a model has no resolvable CLI.
 healsfixmodels() {
   local k s rc d
   declare -gA HFSTEP=()

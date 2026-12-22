@@ -261,9 +261,9 @@ t_opencodenov2() {
 # or the build blocks without that line as its reason. The shared stand-in (stubs/opencode) in its 1.x mode. Runs
 # ocmajor() and card() in one rulecard shell for the reason t_opencodenoguard does.
 t_opencodev1refused() {
-  local want='OpenCode 1.4.0 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed'
+  local want='OpenCode 1.4.0 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or use another CLI for your seats'
   setup "[$(issue 7 2026-01-01)]"; echo ok > "$STUB/opencode-answer"; echo 1.4.0 > "$STUB/opencode-version"
-  tune '.models.allowed.opencode = ["opencode:p/m"]'; seatset model opencode:p/m; occlis null
+  seatset model opencode:p/m; occlis null
   rulecard 7 '{ ocmajor; echo "rc=$?"; } > "$T/$CASE/ocmajor.out"'
   [ "$(cat "$T/$CASE/ocmajor.out")" = "$want"$'\nrc=1' ] || fail "ocmajor on the stand-in's 1.4.0 did not fail with the 2.x install line: $(cat "$T/$CASE/ocmajor.out")"
   ! grep -q '^run ' "$STUB/sessions" 2>/dev/null && [[ $(st 'select(.step == "blocked") | .reason') == *"$want"* ]] \
@@ -287,7 +287,7 @@ t_ocmajor() {
     got=$(OCV=$v OCH=$h PATH=$d/bin:$PATH ocmajor); [ $? = 0 ] || got="refused: $got"
     [[ $got == "$want"* ]] || fail "ocmajor on --version '$v' and run --help '$h': got '$got', not '$want'"
   done <<'EOF'
-1.19.5|none|refused: OpenCode 1.19.5 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or take the OpenCode models out of models.allowed
+1.19.5|none|refused: OpenCode 1.19.5 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release (npm install -g @opencode/cli), or use another CLI for your seats
 v1.0.150\nmore|none|refused: OpenCode v1.0.150 is 1.x, and Conveyor runs OpenCode 2.x: install a 2.x release
 2.3.0|  --standalone  run alone\n  --archived  keep it out of lists|2
 v2.3.0-beta.1|  --archived\n  --standalone|2
@@ -326,7 +326,7 @@ t_ocreadyversions() {
 # Bugs: with OpenCode models allowed, a Claude build is launched otherwise than before (its arguments, its settings,
 # its effort), is given OpenCode's environment, or is run by OpenCode; its line is read as an OpenCode session's.
 t_opencodeclaude() {
-  ocsetup; seatset model m
+  ocsetup; seatset model m claude
   echo 'echo "${OPENCODE_CONFIG:-none} ${CONVEYOR_GUARD_SETTINGS:-none}" > "$STUB/claude-env"; echo two >> a.txt' > "$STUB/build"
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   c=$(st 'select(.step == "picked") | .card')
@@ -350,7 +350,8 @@ t_opencodelimit() {
   ocsetup; echo 'echo "{\"type\":\"step_finish\",\"part\":{\"cost\":0.01,\"tokens\":{\"input\":1,\"output\":1}}}"' > "$STUB/oc-cmd"
   tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='echo "{\"seven_day\":{\"utilization\":95}}"'
   loop control guard 90 >/dev/null
-  seatset model m; out=$(loop run 1 2>&1); grep -q 'paused by guard' <<<"$out" && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
+  # loop: only a whole run shows that the guard pauses the pick of a Claude builder.
+  seatset model m claude; out=$(loop run 1 2>&1); grep -q 'paused by guard' <<<"$out" && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
     || fail "a Claude builder's card was not held at the limit: $out"
   seatset model opencode:prov/mod-1; out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   [ "$(st 'select(.step == "picked") | .issue')" = 7 ] && [ -e "$STUB/oc-run" ] || fail "Claude's limit held back the OpenCode builder's card: $out"

@@ -69,7 +69,7 @@ def seatwhy(e, o):
     v = e["value"]
     if v is None:
         return None
-    # A fix or testFix seat can name a model alone, one of the pack's models.allowed (as `control` writes it).
+    # A fix or testFix seat can name a model alone (resolved by catalogue or prefix, as `control` writes it).
     if e["key"] in FIXSEATS and isinstance(v, dict) and sorted(set(v) - {"effort"}) == ["model"] \
             and (v.get("effort") is None or isinstance(v["effort"], str)):
         return None if isinstance(v["model"], str) and re.search(f"^{MODEL.pattern}$", v["model"]) else "not a model name"

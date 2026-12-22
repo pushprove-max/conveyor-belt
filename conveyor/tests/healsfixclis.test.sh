@@ -23,7 +23,7 @@ hfc_setup() {
   setup '[]'
   mkdir -p "$R/src" && printf '%s\n' '#!/usr/bin/env bash' '# adds two' 'echo $((1 + 1))' > "$R/src/a.sh" \
     && git -C "$R" add src && git -C "$R" commit -qm 'src' || fail "main's src could not be committed"
-  tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'
+  : # opencode models come from catalogue
   echo OK > "$STUB/opencode-answer"
   # stub: an opencode whose fix session writes as its permissions let it (the shared one changes no file)
   { printf '%s\n' '#!/usr/bin/env bash' "shared=$SRC/tests/stubs/opencode"; cat <<'EOF'; } > "$STUB/opencode" && chmod +x "$STUB/opencode" || fail "no stand-in opencode"
@@ -90,7 +90,7 @@ hfc_why() { echo "record: $(cat "$ST/healsfix.json" 2>&1) run: $(cat "$ST"/heals
 t_healsagy() {
   hfc_setup
   agystub
-  tune '.models.allowed.antigravity = ["gem-1", "gem-2-high"] | .heals.fix.second = "gem-2-high"'
+  tune '.heals.fix.second = "gem-2-high"'
   loop control heals check.first gem-2-high >/dev/null && loop control heals fix.fixer gem-1 high >/dev/null \
     && loop control heals fix.judge gem-1 >/dev/null || fail "control heals refused an allowed Antigravity model"
   cat > "$STUB/agy-cmd" <<'EOF'
@@ -132,37 +132,30 @@ t_healsfixdefaults() {
   local d want out
   hfc_setup
   d=$(jq -r '.defaults.heals["fix.fixer"]' "$SRC/lib/control-defaults.json")
-  tune --arg d "$d" '.models.allowed.claude -= [$d]'
-  for want in "$(jq -r '.models.allowed.claude[0]' "$R/.conveyor/project.json")" "$d"; do
-    if [ "$want" = "$d" ]; then tune --arg d "$d" '.models.allowed.claude += [$d]'; fi
-    # Only a real fix shows the model passed to the CLI and the warning the operator sees.
-    hfc_run
-    [[ $(head -1 "$STUB/sessions") == *"--model $want "* ]] || fail "expected fixer $want: $(cat "$STUB/sessions")"
-    out=$(<"$T/$CASE/run.out")
-    if [ "$want" = "$d" ]; then
-      [[ $out != *"is not in force"* ]] || fail "unexpected fallback for $d: $out"
-    else
-      [[ $out == *"$d is not in force; $want is used"* ]] || fail "missing fallback for $d: $out"
-    fi
-    out=$(loop snapshot --fresh) || fail "snapshot failed for fixer $want"
-    [ "$(jq -r '.selfheals.stepModels["fix.fixer"]' <<<"$out")" = "$want" ] || fail "Board default differs from fixer $want"
-  done
+  # Test pack default heals.fix.second runs on its configured model.
+  want=$d
+  # Only a real fix shows the model passed to the CLI and the warning the operator sees.
+  hfc_run
+  [[ $(head -1 "$STUB/sessions") == *"--model $want "* ]] || fail "expected fixer $want: $(cat "$STUB/sessions")"
+  out=$(<"$T/$CASE/run.out")
+  [[ $out != *"is not in force"* ]] || fail "unexpected fallback for $d: $out"
+  out=$(loop snapshot --fresh) || fail "snapshot failed for fixer $want"
+  [ "$(jq -r '.selfheals.stepModels["fix.fixer"]' <<<"$out")" = "$want" ] || fail "Board default differs from fixer $want"
 }
 
-# Bug it catches: the fix's three steps ran `claude` with the pack's models whatever the owner set; a step that reads
-# only took a builder's model, or one that changes files a reviewer's; a write step on OpenCode could write out of its
-# worktree, or the judge on Codex could write.
+# Bug it catches: the fix's three steps ran `claude` with the pack's models whatever the owner set; a write step on
+# OpenCode could write out of its worktree, or the judge on Codex could write.
 t_healsfixclis() {
   local out rc
   hfc_setup
-  # control heals: the fixer takes a model the pack allows the builder, the judge one it allows the reviewer.
-  out=$(loop control heals fix.fixer gpt-6.1-sol 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"gpt-6.1-sol is not one of the models"*"claude-haiku-5-5"* ]] || fail "fix.fixer took a model the pack allows the reviewer alone (exit $rc): $out"
-  out=$(loop control heals fix.judge claude-haiku-5-5 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"claude-haiku-5-5 is not one of the models"*"gpt-6.1-sol"* ]] || fail "fix.judge took a model the pack allows the builder alone (exit $rc): $out"
-  loop control heals fix.second claude-sonnet-5-5 high > /dev/null && [ "$(loop control | jq -c .heals)" = '{"fix":{"second":{"model":"claude-sonnet-5-5","effort":"high"}}}' ] \
-    && loop control heals fix.second default > /dev/null && [ "$(loop control | jq -c .heals)" = null ] \
-    || fail "control heals fix.second did not save {model, effort}, or default did not take it off: $(loop control 2>&1 | jq -c .heals)"
+  # control heals: every step takes any CLI's model (#3917: no separate builder/reviewer lists).
+  loop control heals fix.fixer gpt-6.1-sol > /dev/null && [ "$(loop control | jq -c .heals.fix.fixer)" = '{"cli":"codex","model":"gpt-6.1-sol","effort":null}' ] \
+    || fail "fix.fixer refused a Codex model: $(loop control 2>&1 | jq -c .heals.fix.fixer)"
+  loop control heals fix.judge claude-haiku-5-5 > /dev/null && [ "$(loop control | jq -c .heals.fix.judge)" = '{"cli":"claude","model":"claude-haiku-5-5","effort":null}' ] \
+    || fail "fix.judge refused a Claude model: $(loop control 2>&1 | jq -c .heals.fix.judge)"
+  loop control heals fix.second claude-sonnet-5-5 high > /dev/null && [ "$(loop control | jq -c .heals.fix.second)" = '{"cli":"claude","model":"claude-sonnet-5-5","effort":"high"}' ] \
+    && loop control heals fix.second default > /dev/null && [ "$(loop control | jq -c .heals.fix.second)" = null ] \
+    || fail "control heals fix.second did not save {cli, model, effort}, or default did not take it off: $(loop control 2>&1 | jq -c .heals.fix.second)"
   # The fixer on OpenCode, the judge on Codex, the second model absent: each step on its CLI, and the larger model is
   # claude-opus-5-6.
   loop control heals fix.fixer opencode:prov/mod-1 > /dev/null && loop control heals fix.judge gpt-6.1-sol > /dev/null || fail "the settings were not saved"
@@ -184,11 +177,11 @@ t_healsfixclis() {
   hfc_run
   [ "$(jq -r .models.second "$ST/healsfix.json")" = claude-sonnet-5-5 ] && [ "$(grep -c -- '--model claude-' "$STUB/sessions")" = 1 ] && grep -q -- '--model claude-sonnet-5-5 ' "$STUB/sessions" \
     || fail "the second model was not the pack's claude-sonnet-5-5: $(cat "$STUB/sessions" 2>&1) $(hfc_why)"
-  # A pack's model that no list of models.allowed holds for its step starts no run, and the reason names it.
+  # A pack's model with no resolvable CLI starts no run, and the reason names it.
   tune '.heals.fix.second = "nope-1"'
   out=$(loop heals fix 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"heals.fix.second is nope-1, which the pack's models.allowed does not list for the builder"*"no fix started"* ]] \
-    || fail "a pack's heals.fix.second in no list was not refused (exit $rc): $out"
+  [ "$rc" = 2 ] && [[ $out == *"cannot tell which CLI runs heals.fix.second (nope-1)"*"name its CLI"*"no fix started"* ]] \
+    || fail "a pack's heals.fix.second with no CLI was not refused (exit $rc): $out"
 }
 
 # Bug it catches: the fix record kept only each step's model, so after `control heals fix.second <model> high` the
@@ -210,7 +203,7 @@ t_healsfixefforts() {
 # write session could write in /tmp, where the run keeps its other worktrees and files.
 t_healsfixretry() {
   hfc_setup
-  tune '.models.allowed["codex-builder"] = ["gpt-6.1-sol"]'
+  : # codex models come from catalogue
   loop control heals fix.fixer opencode:prov/mod-1 > /dev/null && loop control heals fix.judge gpt-6.1-sol > /dev/null \
     && loop control heals fix.second gpt-6.1-sol > /dev/null || fail "the settings were not saved"
   hfc_entry; : > "$STUB/oc-blank"

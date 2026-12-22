@@ -1070,9 +1070,9 @@ the first Claude model in that list and uses it for the run. This leaves your se
 
 Each step runs on the CLI of its model, at the effort that its `control heals` setting gives. With no such effort, it
 runs at medium effort on Claude and Codex. OpenCode runs with no variant and Antigravity uses the model's own effort.
-The pack's `fixer` and `second` must be models that `models.allowed` lists for the builder, and its `judge` a model
-that it lists for the reviewer. A model in the `claude` list of `models.allowed` is also taken, and runs on claude. When a model is in no such
-list, `heals fix` does not start and names it.
+The pack's `fixer`, `judge` and `second` can be any well-formed model of any installed CLI (resolved by the model
+catalogue or prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). When a model has no resolvable CLI, `heals fix` does
+not start and names it.
 
 A run lands the passed changes of its judge and of its second model on the branches `heals-fix/<run id>/judge` and
 `heals-fix/<run id>/second`. When a landing passes, Conveyor removes its branch. When a landing fails, the branch stays,
@@ -1367,10 +1367,8 @@ its own pick. Fix cards that have no issue get no pick. Code puts the card in a 
   the label `documentation`, or when each path that it names is a Markdown file or a file under `docs/`. Else code.
 
 The group is the two words, for example "small docs". The choice is the builder the card uses.
-When you set the builder of a card (`conveyor.sh control card <issue> builder <model>`), the choice is your setting,
-and the pick says that you chose it. If the builder's lists in `models.allowed` (`claude`, `opencode` and
-`codex-builder`) no longer have the model of your setting, the card does not use your setting, and the pick says
-`auto`. A model that only a reviewer's list, such as `claude-reviewer`, still has counts as no longer allowed. Each step line of the card from then on, up to its end, has a `pick` field:
+When you set the builder of a card (`conveyor.sh control card <issue> builder [<cli>] <model>`), the choice is your
+setting, and the pick says `owner`. Each step line of the card from then on, up to its end, has a `pick` field:
 `group`, `choice` (model and effort), `by` (`owner` or `auto`) and `mode`. A retry or restart keeps the group.
 
 - **Off**: Conveyor records no pick, and asks the judge nothing.
@@ -1388,17 +1386,16 @@ Conveyor then fits each choice to the pack:
 - For a seat with a pick list, a model that the list does not name changes to the model of the list that is
   nearest in price. When the price of a model is not known, it changes to the project's model for the seat, if the
   list names it, else to the first model of the list.
-- For a seat with no pick list, a model that `models.allowed` does not list for the seat changes to the project's
-  model for the seat. When the pack does not allow that model either, it changes to the first model that the pack
-  allows. The judge can give the seat any effort that the model takes (see the list below).
+- For a seat with no pick list, the judge can give the seat any model of the catalogue for any installed CLI, at any
+  effort that the model takes (see the list below).
 - An effort outside the range of the model changes to the nearest end of the range.
 
-The pick list changes only the judge's choice. `models.allowed` stays the list for the settings that you set by hand,
-the model menus and Pick for me.
+The pick list changes only the judge's choice. It does not restrict the settings that you set by hand, the model menus
+or Pick for me.
 
 Set a pick list in `.conveyor/project.json` as `pick.<builder|reviewer|judge>`: an object with a key for each model,
-and `{"min": "<effort>", "max": "<effort>"}` as its value. Each model must be one that `models.allowed` lists for the
-seat. Each effort must be one that the model's CLI takes: Claude takes `low`, `medium`, `high`, `xhigh` and `max`, and
+and `{"min": "<effort>", "max": "<effort>"}` as its value. Each model must resolve to a CLI (from the catalogue or by
+prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). Each effort must be one that the model's CLI takes: Claude takes `low`, `medium`, `high`, `xhigh` and `max`, and
 Codex takes `minimal`, `low`, `medium`, `high` and `xhigh`. An Antigravity model takes the efforts that `agy models`
 lists for it: `agy models` lists `gemini-4-neon-low` to `gemini-4-neon-xhigh`, so `gemini-4-neon-high` takes no
 `max`. A model that `agy models` lists no efforts for takes each effort that `agy` takes. You can leave out `min` or `max`: then the range has no
@@ -1406,12 +1403,12 @@ limit on that side. For example, `"builder": {"claude-opus-5-6": {"min": "medium
 of Sonnet 5.6 at `low` to Opus 5.6 at `medium`.
 
 On the Board's Rules tab, the **Pick settings** row shows each seat on its own lines, with its pick list or **All
-models, any effort**. Each model that `models.allowed` lists for the seat has a checkbox. Select the models that the
+models, any effort**. Each model of the catalogue has a checkbox. Select the models that the
 judge can give the seat. For each selected model, choose the lowest and the highest effort, or **Any** for no limit.
 Then click **Save** for the seat. When you clear all the checkboxes of a seat and click **Save**, Conveyor removes its
 list. `conveyor.sh pick models <builder|reviewer|judge> <model>[=<min>-<max>]...` and `conveyor.sh pick models
 <seat> clear` do the same, for example `pick models builder claude-opus-5-6=medium-high claude-sonnet-5-6=-low`.
-Conveyor refuses a model that the seat does not allow, an effort that the model does not take, and a lowest
+Conveyor refuses a model with no resolvable CLI, an effort that the model does not take, and a lowest
 effort that comes after the highest effort. Then the pack does not change.
 
 The `pick` field of the card has `asked`: the three seats as Conveyor fitted them, and the judge's model. Each seat
@@ -1439,8 +1436,8 @@ The Cost panel shows the picked cards in a table with one row for each group and
 
 A judge replay tells you how a different judge would rule on the findings that your judge already ruled on. It runs
 only when you start it. Start it from the Cost panel on the Board, or with
-`conveyor.sh pick replay judge <model> [<effort>] [--last <n>]`. The model must be one that the pack allows the
-judge. With no effort, the effort is medium.
+`conveyor.sh pick replay judge <model> [<effort>] [--last <n>]`. Any well-formed model of an installed CLI works,
+naming its CLI if needed. With no effort, the effort is medium.
 
 The replay takes the newest review lines, in the card records and the retried lines, where the judge accepted,
 declined or ruled OUTSIDE findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
@@ -2117,9 +2114,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   P2 or P3, or May decline as a rare case on the Rules tab). P0 and P1 stay off even if selected. A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
-- the light judge (`conveyor.sh control judge light <model> [effort]`): a model that judges a review in place of the
+- the light judge (`conveyor.sh control judge light [<cli>] <model> [effort]`): a model that judges a review in place of the
   judge (the project's judge, a picked judge or a judge set with `control card`) when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any other
-  review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review.
+  review goes to the judge. The model can be any model of any installed CLI (name its CLI if it is not in the
+  catalogue and does not start with `claude-`, `gpt-`, `opencode:` or `gemini-`).
   `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review,
 - where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
   issue](#who-opened-an-issue)),
@@ -2270,11 +2268,13 @@ Each other value of a new project starts on Conveyor's default values (`conveyor
 With the default push rule, Conveyor lands each card and pushes when you press "Push landed" on the Board, or on its
 own once you turn push on in the Rules tab.
 Only the keys it leaves out take those defaults. `default` sets a value back: for example `conveyor.sh control cap off`
-or `conveyor.sh control model default`. For a seat, the default is the pack's first model for it (`models.allowed`, or with no list set the models that the CLIs report: [Models](#models)).
+or `conveyor.sh control model default`. For a seat, the default is the first model of the catalogue in that seat's CLI
+order ([Models](#models)).
 
-A model set with its CLI runs as set, whether the pack's `models.allowed` lists it or not. A model set without a CLI
-must be one that `models.allowed` lists for the seat, or, for a Codex reviewer or judge, one that Codex reports (not when the pack's `models.allowed` has no `codex` list or an empty one); if it is not, the seat runs on its default. A seat whose
-CLI is not installed does not start, and `conveyor.sh doctor` names it.
+Every project can use every installed CLI and model. A model set with its CLI runs as set. A model set without a CLI
+runs on the CLI whose catalogue lists it, else by prefix (`claude-` for Claude, `gpt-` for Codex, `opencode:` for
+OpenCode, `gemini-` for Antigravity). Any other name is refused and asks you to name its CLI. A seat whose CLI is not
+installed does not start, and `conveyor.sh doctor` names it.
 
 Models can run on a second route: an API proxy, or the provider's own API with your own key. `claudeProxy` in the
 host file, or the pack's `models.claudeProxy`, sets the route for Claude. `codexProxy` in the host file sets the
@@ -2694,16 +2694,16 @@ Models sets the rule, as does `conveyor.sh control rules serena=build,fix,testfi
 An issue can have its own builder, reviewer and judge, before it is picked or while its card is on the belt. Each one
 is a model and an effort. A seat you do not set uses the project's.
 
-- `conveyor.sh control card <issue> builder|reviewer|judge <model> [effort]` sets one seat. The model must be one
-  that `models.allowed` lists for that seat: the builder's models for the builder, the review's models for the reviewer
-  and the judge. The review's models also include the Codex models that Codex reports, when `models.allowed` is not set or
-  its `codex` list has a model in it. Conveyor refuses any other model and names the allowed ones. The effort is one that the
-  model's CLI takes. With no effort, an OpenCode builder runs with no variant. Any other seat uses the project's
-  effort, or `medium` (no effort on Antigravity) when the model's CLI does not take that effort.
+- `conveyor.sh control card <issue> builder|reviewer|judge [<cli>] <model> [effort]` sets one seat. Every project can
+  use every installed CLI and model. The record saves `cli` alongside `model` (older records without `cli` are resolved
+  from the catalogue or by prefix: `claude-`, `gpt-`, `opencode:`, `gemini-`). A model that no catalogue has and that
+  has no known prefix is refused until you name its CLI. The effort is one that the model's CLI takes. With no effort,
+  an OpenCode builder runs with no variant. Any other seat uses the project's effort, or `medium` (no effort on
+  Antigravity) when the model's CLI does not take that effort.
 - `conveyor.sh control card <issue> <seat> clear` clears one seat. `conveyor.sh control card <issue> clear` clears
   all three.
 - `conveyor.sh control card <issue> pick` asks the project's judge one time to choose the three seats for the issue.
-  The judge gets the issue's text, its size and areas, the allowed models and their prices. It answers with a model,
+  The judge gets the issue's text, its size and areas, the catalogue models and their prices. It answers with a model,
   an effort (none for a model whose CLI takes none) and one line of reason for each seat. This changes nothing. To use the choice, set the seats.
 
 The control record keeps these settings by issue number, so a retry of the card keeps them. The card's build, fix
@@ -2723,53 +2723,35 @@ The host asks each CLI for its models:
 - OpenCode: `opencode models`, one `<provider>/<model>` a line.
 - Antigravity: `agy models`, one model a line.
 - Claude Code has no command and no file that lists the models your account can use (its `--model` takes an alias
-  such as `opus`, or a full name). For Claude, the Board offers the pack's list, or the list that comes with Conveyor
-  when you set none, and a field for any other name.
+  such as `opus`, or a full name). For Claude, the Board offers the built-in list that comes with Conveyor, and
+  `Other…` for any other name.
 
-The Board's model menus offer the models that the CLI reports and then the models of the pack's `models.allowed` for
-that CLI, each one time, then Other…. The pack's list adds models to the CLI's list. It does not replace it.
+Every project uses one model catalogue per installed CLI, the same for every seat: the models that the CLI reports,
+then the built-in models for that CLI, each once, then `Other…`. Models stay with their CLI. A Claude menu shows only
+Claude models, a Codex menu only Codex models, an OpenCode menu only OpenCode models, and an Antigravity menu only
+Antigravity models.
 
 `conveyor.sh clis` reads the lists again and prints them. The Board does not offer a CLI that is not installed. A seat
 set to a CLI that the host no longer has is marked on the Board, and the loop starts no card on it. Dispatch checks
 all seven effective seats (`builder`, `reviewer`, `fix`, `testFix`, `judge`, `judgeLight`, and `tests`), and a card's
 own dispatch checks its per-card overrides, including local validation of API proxy and subscription-fallback routes
-(with no paid probes). `conveyor.sh doctor` checks per-card overrides too. When `models.allowed` lists a CLI that is
-not installed and no effective seat uses it, `conveyor.sh doctor` and the preflight check emit a warning instead of
-failing (once per change in the loop log).
+(with no paid probes). `conveyor.sh doctor` checks per-card overrides too.
 
-Set `models.allowed` in the pack to add models to the CLIs' lists, for example a model that the CLI does not report
-yet. The models that Codex reports are added after the pack's `models.allowed.codex`, so a seat can run them too, and
-the pack's first model stays the seat's default. An empty `models.allowed.codex` gets no Codex models, so the
-reviewer stays on Claude. When you do not set `models.allowed` (setup does not), the project
-uses the models that the CLIs report: Codex's from its models cache, and for Claude the list that comes with Conveyor.
-When Codex is installed but gives no list, the built-in Codex models stay.
-
-`conveyor.sh doctor` shows a `warning:` line for each model that the pack's `models.allowed` lists for Codex or
-OpenCode and that the CLI does not report, as a seat set to it may not start. A Codex family name, such as `sol`,
-gets no warning when Codex has a model of that family. Doctor also shows a `warning:` line for each model that the
-CLI reports and the pack leaves out. Doctor does not compare the lists for Codex when `models.allowed.codex` is empty
-or not set, for OpenCode when the pack lists no OpenCode model, or for a CLI that gives no model list.
+When a CLI's report is stale or missing, Conveyor offers the built-in models for that CLI. An older pack that still
+keeps the legacy `allowed` key under `models` stays valid, and Conveyor ignores that key.
 
 On the first run, Conveyor reads the default models from `control-defaults.json` in the engine's `lib` folder.
-If a list has models but omits the default, Conveyor names the change and uses the first model in that list for the run.
-The builder uses `claude`, the reviewer uses `codex` and the judge uses `claude-reviewer`. The saved names stay the same.
+When you clear a seat, Conveyor picks the first model of the catalogue in that seat's CLI order, with the judge
+skipping the reviewer's CLI:
 
-You can set a model outside the pack's `models.allowed`. When you clear a seat, Conveyor looks for a model
-in these lists, in order, with the judge skipping the reviewer's CLI:
+- for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`), `codex` and `antigravity`,
+- for the reviewer and the judge: `codex`, `claude`, `opencode` and `antigravity`.
 
-- for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`), `codex-builder`
-  (`models.allowed["codex-builder"]`) and `antigravity`,
-- for the reviewer and the judge: `codex`, `claude-reviewer`, `opencode` and `antigravity`.
-
-A model of `models.allowed.antigravity` is an `agy` model name, as `agy models` lists it. An issue's own seats
-([Settings for one card](#settings-for-one-card)) can use these models too.
-If you omit `models.allowed`, Conveyor offers four Antigravity models by default:
+An issue's own seats ([Settings for one card](#settings-for-one-card)) can use any installed CLI and model too.
+Conveyor ships four Antigravity models as built-in defaults:
 `gemini-4-neon-low`, `gemini-4-neon-medium`, `gemini-4-neon-high` and `gemini-4-neon-xhigh`.
 
-A model that a seat runs, or that the project's model list has, can have no price. The model list is
-`models.allowed` when you set it, with the Codex models that Codex reports added to its `codex` list when that list has a model in it. When you do not, it is Conveyor's built-in models, with the Codex models that Codex
-reports in place of the built-in Codex ones, and with no Codex models when Codex is not installed. When Codex is
-installed but gives no list, the built-in Codex ones stay. The Rules tab shows such a
+A model that a seat runs, or that the catalogue offers, can have no price. The Rules tab shows such a
 model under Model prices with the chip "No price": a seat's model in its seat's tile, another in the fold of the
 models not in use. A model that the card sessions of the last 30 days used, and that no price prices, shows under
 "Also ran in the last 30 days" with "No price". A model that only the research lane's sessions used is not listed,

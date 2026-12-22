@@ -22,8 +22,8 @@
     const set = { cli: inForce ? inForce.cli : '', model: inForce ? inForce.model : '', effort: inForce && inForce.effort ? inForce.effort : '' };
     const v = S.tmodel.get(repo) || Object.assign({ other: false }, set);
     const of = v.cli ? obj(clis[v.cli]) : null;
-    // An installed CLI offers its own models with the pack's models for it (testActions.allowed) after them, each
-    // once, as the Rules tab's roles do: the pack's list adds models to the CLI's; then Other… for a name typed in.
+    // An installed CLI offers its own models with the catalogue's models for it (testActions.models) after them, each
+    // once, as the Rules tab's roles do; then Other… for a name typed in.
     const listed = window.CT_SHELL.roleModels(ta(), v.cli, of);
     const typed = !!v.cli && (v.other || (v.model !== '' && !listed.includes(v.model)) || !listed.length);
     const unsaved = () => { const d = S.tmodel.get(repo); return !!d && (d.cli !== set.cli || d.model.trim() !== set.model || d.effort !== set.effort); };

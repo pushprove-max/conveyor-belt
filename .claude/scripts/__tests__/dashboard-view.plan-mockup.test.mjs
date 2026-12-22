@@ -122,7 +122,7 @@ test('switching source tabs or picking another issue while a start error note sh
     { number: 2, title: 'Second issue', body: 'Second body', labels: [] },
   ];
   const d = full();
-  d.panels.rules.data.modelSettings.builder.allowed.claude = [];
+  d.panels.rules.data.modelSettings.builder.models.claude = [];
   const w = v2({ query: '?tab=plan' }), origFetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([]) });
   w.fetch = (url, opt) => (url.startsWith('api/plans/issues?')

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The host's CLIs and the seats, as the snapshot reads them (lib/control.sh, lib/paths.sh): the host's report of the
-installed CLIs and their models (hostclis(), its due read and climodels()), the models.allowed in force
-(modelsallowed()), the seats (seat(), modelsettings(), inforce(), homes()), the Claude routes (routesnow()) and the
+installed CLIs and their models (hostclis(), its due read and climodels()), the model catalogue in force
+(modelcatalog()), the seats (seat(), modelsettings(), inforce(), homes()), the Claude routes (routesnow()) and the
 accounts the guard reads with their last usage readings (guardaccts(), guardread(), reading(), lastread())."""
 import json
 import os
@@ -11,6 +11,7 @@ import time
 import urllib.request
 
 from ..control import routes, seats
+from ..control.core import Refused
 from ..control.jq import Fails
 from ..views import enc
 from . import healthin, records
@@ -21,13 +22,13 @@ ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}")
 
 
 class Host:
-    """What the snapshot works out once of the host (HOST_K, MODELS_K, ROUTES_K, SEAT_K): the report, the models
-    allowed and the seats of the control record (those of the issue seatcard, SEATCARD, when it is given)."""
+    """What the snapshot works out once of the host (HOST_K, MODELS_K, ROUTES_K, SEAT_K): the report, the model
+    catalogue and the seats of the control record (those of the issue seatcard, SEATCARD, when it is given)."""
 
     def __init__(self, f, control, seatcard=""):
         self.f, self.control, self.seatcard = f, control, seatcard
         self.report = None
-        self.allowed = None
+        self.catalog = None
         self._seats = None
 
     def clisfile(self):
@@ -205,38 +206,33 @@ def _readnow(h, k, one, o, old):
     return found
 
 
-def modelsallowed(h):
-    """modelsallowed(): models.allowed in force as JSON text ("" when the pack does not read)."""
-    if h.allowed is None:
-        try:
-            p = h.f.text("models.allowed")
-        except PackError:
-            h.allowed = ""
-            return ""
+def modelcatalog(h):
+    """modelcatalog(): the per-CLI model catalogue in force as JSON text."""
+    if h.catalog is None:
         r = h.report if h.report is not None else hostclis(h)
         try:
-            h.allowed = seats.allowed(p, enc(r) if r is not None else "", h.f.models0)
+            h.catalog = seats.catalog(enc(r) if r is not None else "", h.f.models0)
         except (Fails, ValueError):
-            h.allowed = ""
-    return h.allowed
+            h.catalog = ""
+    return h.catalog
 
 
 def seat(h, name):
     """seat <name>: the seat of the control record ({model, effort, agent}), None with none."""
-    a = modelsallowed(h)
+    a = modelcatalog(h)
     if not a:
         return None
     if h._seats is None:
         try:
             h._seats = seats.seats(a, enc(h.control), h.seatcard, enc(h.f.efforts))
-        except (Fails, ValueError):
+        except (Fails, Refused, ValueError):
             h._seats = [None] * 5
     return h._seats[("builder", "reviewer", "judge", "fix", "testFix").index(name)]
 
 
 def modelsettings(h):
-    """modelsettings(): the seats' settings, None when models.allowed does not read."""
-    a = modelsallowed(h)
+    """modelsettings(): the seats' settings, None when the catalogue does not read."""
+    a = modelcatalog(h)
     if not a:
         return None
     try:
@@ -248,13 +244,13 @@ def modelsettings(h):
 
 def inforce(h):
     """inforce(): the builder's and the reviewer's model and effort now."""
-    a = modelsallowed(h)
+    a = modelcatalog(h)
     b = r = None
     if a:
-        al = loads(a)
+        cat = loads(a)
         try:
-            b = seats.seatnow(al, "builder", h.control)
-            r = seats.seatnow(al, "reviewer", h.control)
+            b = seats.seatnow(cat, "builder", h.control)
+            r = seats.seatnow(cat, "reviewer", h.control)
         except Fails:
             b = r = None
     return {"models": {"claude": (b or {}).get("model"), "codex": (r or {}).get("model")},
@@ -264,7 +260,7 @@ def inforce(h):
 def homes(h):
     """homes(): where each setting the Rules page shows comes from."""
     f, c = h.f, h.control if isinstance(h.control, dict) else {}
-    a = modelsallowed(h)
+    a = modelcatalog(h)
     try:
         v, s = f.packread()
     except PackError:
@@ -286,12 +282,11 @@ def homes(h):
     tun = t if isinstance(t := v.get("tunables"), dict) else {}
     for k, d in ((sp.get("tunables") or {}).get("properties") or {}).items():
         out.update(fv(f"tunables.{k}", tun.get(k), (d or {}).get("default")))
-    out.update(fv("models.allowed", (v.get("models") or {}).get("allowed"), None))
     out.update(fv("rulings.log", (v.get("rulings") or {}).get("log"), None))
     out.update(fv("checks", v.get("checks"), (sp.get("checks") or {}).get("default")))
-    al = loads(a) if a else None
-    b = seats.seatnow(al, "builder", h.control) if al else None
-    r = seats.seatnow(al, "reviewer", h.control) if al else None
+    cat = loads(a) if a else None
+    b = seats.seatnow(cat, "builder", h.control) if cat else None
+    r = seats.seatnow(cat, "reviewer", h.control) if cat else None
     sh = lambda k, x: {"value": x, "home": "control record" if (m.get(k) or {}).get("modelFrom") == "control" else "seed"}
     out["control.cap"] = {"value": c["cap"], "home": "control record"} if c.get("cap") is not None else {"value": f.cap0, "home": "seed"}
     out["control.model"] = sh("builder", b)

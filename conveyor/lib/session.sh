@@ -626,8 +626,8 @@ newtexts() { # <the name of a variable that holds a prompt>
   local -n fr=$1; local i
   for i in "${!SWAPOLD[@]}"; do fr=${fr//"${SWAPOLD[i]}"/"${SWAPNEW[i]}"}; done
 }
-# The builder program, the one seat() names for the model (its agent: the CLI the control record names, or the one the
-# pack's models.allowed lists the model under): OpenCode, Codex, Antigravity (agyrun(), lib/agy.sh: its guard hook in the worktree's .agents/hooks.json) or Claude Code. Run in the background (watch() follows it), so it
+# The builder program, the one seat() names for the model (its agent: the CLI the control record names, or resolved by
+# catalogue/prefix): OpenCode, Codex, Antigravity (agyrun(), lib/agy.sh: its guard hook in the worktree's .agents/hooks.json) or Claude Code. Run in the background (watch() follows it), so it
 # execs the program in its own subshell, which a stall's kill ends, behind the words session1 puts it on the cores left for card work with (KEEP).
 # Claude: bypass mode, as any other mode asks before a write under .claude/, and a headless session cannot answer, so a tooling card ended with no change; the card hooks (the settings file) still run in this mode. It has none of the tools that schedule, message or start other agents (BUILDNOTOOLS): a headless run with a wakeup pending waits for
 # it, even past its time limit. Nor has it NotebookEdit, which the settings file's edit guards (on Edit, Write and MultiEdit, reading file_path and the edit's text) do not see, so a notebook edit would pass them all. WebFetch and WebSearch stay open. Its one MCP server is Serena, when the rule Serena names the session's role (serenaargs(), lib/serena.sh: SERENA_A, SERENA_NO and SERENA_SAY); a Codex session gets the same Serena by the same rule, its search tools alone (its guard hook refuses every other MCP tool). When a card or issue dollar limit is on, the claude's own --max-budget-usd stops it at the dollars left under them (the smaller of the card's and the issue's left, of those that are on: USDLEFT, usdstop(), lib/records.sh), on a claude that takes the flag (CLAUDE_MB, claudedyn(), lib/control.sh).
@@ -707,7 +707,7 @@ claudeready() { # [<worktree>]
 session1() {
   local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' tc
   rm -f "$1.out.codex" "$1.out.noout" # this try's own CLI marks it below: a try before it on Codex says nothing of this one (`control model` in a wait)
-  s=${ASKSEAT:-$(seat "$role")} && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; } # ASKSEAT: the seat a build session that asked the owner ran on, which its answer resumes on (askowner(), lib/decision.sh)
+  s=${ASKSEAT:-$(seat "$role")} && jqget "$s" model model effort effort agent agent || { echo "no builder model could be resolved"; return 1; } # ASKSEAT: the seat a build session that asked the owner ran on, which its answer resumes on (askowner(), lib/decision.sh)
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
   f=$(seatwait "$role" "$s" "$1" "${3:-build}") || { echo "$f"; return 1; }
   # Every session, each fix round too, runs at the effort of its seat: OpenCode's as its model's variant (builder(): none when the seat has none); OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).

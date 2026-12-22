@@ -137,7 +137,7 @@ class TerminalForemanModels(unittest.TestCase):
             self.assertNotIn('--effort', argv)
 
     def test_foreman_model_validation_and_flags(self):
-        # Bug (#3861): POST /api/terms restricted Foreman to models.allowed instead of clis.json/MODELS0, dropped
+        # Bug (#3861): POST /api/terms restricted Foreman to a legacy pack list instead of clis.json/MODELS0, dropped
         # effort, or did not pass -m / model_reasoning_effort / --effort / -m p/m#e through main.launch + driver argv().
         log, jar = self._setup_model_repo()
         from pylib.foreman import antigravity as fm_agy
@@ -246,7 +246,7 @@ class TerminalForemanModels(unittest.TestCase):
 
     def test_unreadable_pack_still_serves_cli_models(self):
         # Bug (#3861): terminal model listing must come from clis.json / MODELS0 without reading project.json
-        # models.allowed, so an unreadable project.json does not break New terminal models or Foreman launch.
+        # legacy pack lists, so an unreadable project.json does not break New terminal models or Foreman launch.
         self._start_tmux_fixture()
         api = init_git_repo(os.path.join(dh.M, 'badpack-api'), 'git@github.com:org/badpack-api.git', with_conveyor=True)
         pack = os.path.join(api, '.conveyor', 'project.json')

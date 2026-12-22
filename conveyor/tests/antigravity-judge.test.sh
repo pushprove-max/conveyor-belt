@@ -46,7 +46,7 @@ SH
 
 agyfinishfx() {
   judging "[$(issue 7 2026-01-01)]"; agystub
-  tune '.models.allowed.antigravity = ["gem-1"]'
+  # no-op: antigravity models come from catalogue
   loop control judge antigravity gem-1 >/dev/null || fail "could not set the agy judge"
   printf '%s\n' '[P2] a.txt:2 wrong path' 'VERDICT: NO-GO' > "$STUB/review"
   echo finish > "$STUB/tool"

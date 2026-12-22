@@ -172,7 +172,7 @@ class Preset(unittest.TestCase):
         self.assertEqual((rc, self.record()["suiteMachine"]["box"]), (2, "hand-made"), err)
 
     def test_a_fix_seat_that_names_a_model_alone_is_held(self):
-        """Bug caught: a preset dropped a fix seat that names a model of the pack's models.allowed and no CLI (as
+        """Bug caught: a preset dropped a fix seat that names a model alone and no CLI (as
         `control` writes it), so the engine's fix model was lost on save and apply."""
         self.put({"conveyorPreset": 1, "presets": [{"id": "f", "name": "F", "version": 1, "set": {"fix": {"model": "m2", "effort": "high"}}}]}, self.mine)
         self.assertEqual(self.run_("apply", "f")[0], 0)

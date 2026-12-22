@@ -389,5 +389,5 @@ def testactions(f, r, acts):
     stops."""
     ms = r.get("modelSettings")
     return {"seat": alt(g(alt(r.get("control"), {}), "tests"), None), "limit": f.tun("testActionTimeout"), "actions": acts,
-            "allowed": alt(g(ms, "builder", "allowed") if isinstance(ms, dict) else None, None),
+            "models": alt(g(ms, "builder", "models") if isinstance(ms, dict) else None, None),
             "debug": {"max": f.tadebugmax, "limit": f.tadebuglimit, "places": f.tamax}}

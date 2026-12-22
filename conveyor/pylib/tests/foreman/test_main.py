@@ -736,7 +736,7 @@ class SubagentModel(unittest.TestCase):
             default = json.load(f)["defaults"]["foremanSubagent"]
         self.assertEqual(default, "claude-sonnet-5-6")
         for v, reply in ((..., (1, "")), (None, (0, json.dumps(
-                {"modelSettings": {"builder": {"allowed": {"claude": ["other", default]}}}})))):
+                {"modelSettings": {"builder": {"models": {"claude": ["other", default]}}}})))):
             with mock.patch.object(common, "ask", return_value=reply):
                 rc, err, fs, ls = self.setup(v)
             self.assertNotIn("is not in force", err)
@@ -745,7 +745,7 @@ class SubagentModel(unittest.TestCase):
 
     def test_stale_default(self):
         # A removed default used to reach both settings files and fail at launch.
-        snapshot = {"modelSettings": {"builder": {"allowed": {"claude": ["first", "second"]}}}}
+        snapshot = {"modelSettings": {"builder": {"models": {"claude": ["first", "second"]}}}}
         with mock.patch.object(common, "ask", return_value=(0, json.dumps(snapshot))):
             rc, err, fs, ls = self.setup(...)
         self.assertIn("is not in force; first is used", err)
@@ -754,7 +754,7 @@ class SubagentModel(unittest.TestCase):
 
     def test_custom_model(self):
         # Bug it catches: the host file's model ignored for the default one.
-        snapshot = {"modelSettings": {"builder": {"allowed": {"claude": ["other", "claude-haiku-5-5"]}}}}
+        snapshot = {"modelSettings": {"builder": {"models": {"claude": ["other", "claude-haiku-5-5"]}}}}
         with mock.patch.object(common, "ask", return_value=(0, json.dumps(snapshot))):
             rc, _, fs, ls = self.setup("claude-haiku-5-5")
         self.assertEqual((rc, fs["CLAUDE_CODE_SUBAGENT_MODEL"], ls["CLAUDE_CODE_SUBAGENT_MODEL"]),
@@ -763,7 +763,7 @@ class SubagentModel(unittest.TestCase):
     def test_missing_model_inherits_and_warns_only_with_readable_list(self):
         # A stale name reached Claude, but an offline setup must still keep a configured name.
         model = "old-model"
-        snapshot = {"modelSettings": {"builder": {"allowed": {"claude": ["other"]}}}}
+        snapshot = {"modelSettings": {"builder": {"models": {"claude": ["other"]}}}}
         key = "CLAUDE_CODE_SUBAGENT_MODEL"
         ctx = main.context
 
@@ -788,7 +788,7 @@ class SubagentModel(unittest.TestCase):
 
             # A host edit after inherit setup must not blame the project for rejecting a valid model.
             self.assertEqual(self.setup("inherit")[0], 0)
-            snapshot["modelSettings"]["builder"]["allowed"]["claude"].append(model)
+            snapshot["modelSettings"]["builder"]["models"]["claude"].append(model)
             ask.return_value = (0, json.dumps(snapshot))
             self.assertNotIn(model, ctx._start_parts(None)[0])
 

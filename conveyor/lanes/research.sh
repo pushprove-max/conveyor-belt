@@ -60,8 +60,11 @@ prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effo
   fi
   if [ -n "$want_model" ]; then
     model=$want_model
-  else
+  elif [ "$cli" = "$lane_cli" ]; then
     model=$(jq -er '.model' <<<"$lane") || return 1
+  else
+    echo "conveyor: --cli $cli requires --model (lanes.research.model is for $lane_cli)" >&2
+    return 1
   fi
   if [ -n "$want_effort" ]; then
     effort=$want_effort

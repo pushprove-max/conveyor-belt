@@ -289,25 +289,24 @@ t_planlivemockup() {
   jq -e '.[0] | .state == "running" and .live.run == 2 and .live.alive == false' <<<"$after" >/dev/null \
     || fail "a dead mockup runner still looked alive: $after"
 }
-# A plan used MODELS0 and refused a Codex model the pack allows, then quoted the stale list.
+# A plan accepts any well-formed Codex model (no pack list restricts it) and rejects an unsupported effort.
 t_planmodels() {
   local id out rc
   pl_setup
-  tune '.models.allowed.codex += ["gpt-plan-test"]'
-  id=$(loop plan start --cli codex --model gpt-plan-test --effort high "$STUB/pl-msg") || fail "the pack's Codex model was refused"
+  id=$(loop plan start --cli codex --model gpt-plan-test --effort high "$STUB/pl-msg") || fail "a well-formed Codex model was refused"
   # Only the separate runner records which model reached Codex.
   pl_wait "$id" 'done'
-  grep -q -- '-m gpt-plan-test ' "$STUB/pl-args" || fail "Codex did not get the pack's model"
-  out=$(loop plan start --cli codex --model gpt-unlisted --effort high "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"codex runs the models "*"gpt-plan-test"*", not gpt-unlisted; nothing started"* ]] \
-    || fail "the refusal did not name the Codex models in force (exit $rc): $out"
+  grep -q -- '-m gpt-plan-test ' "$STUB/pl-args" || fail "Codex did not get the requested model"
+  out=$(loop plan start --cli codex --model gpt-unlisted --effort max "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"gpt-unlisted takes the effort "*"not max; nothing started"* ]] \
+    || fail "the refusal did not reject max effort on Codex (exit $rc): $out"
 }
 
-# A failed list read must stop even a built-in Claude model before a plan is saved.
+# A failed host CLI read must stop even a built-in Claude model before a plan is saved.
 t_planmodelsread() {
   setup '[]'
   fx_in '. "$HERE/lib/planrun.sh" || exit 1
-    modelsallowed() { return 1; }
+    hostclis() { return 1; }
     planstart --cli claude --model claude-sonnet-5-5 --effort high - <<< "plan this"'
   [ "$RC" = 2 ] && grep -Fq "the models in force could not be read; nothing started" "$T/$CASE/run.out" \
     && ! compgen -G "$ST/plans/*/" > /dev/null || fail "plan start on a failed read (exit $RC): $(cat "$T/$CASE/run.out")"

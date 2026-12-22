@@ -209,17 +209,14 @@ The task's card uses the seats of the arm over the seats of your control record.
 When you save the same name again with other choices, you get a new ID. The earlier arm does not change, and
 `bench swe arms show` still shows it. A run keeps the ID of the arm that it used.
 
-You can choose only the models that the project allows. The builder, `fix` and `testFix` take the builder models of the `models.allowed`
-setting in `.conveyor/project.json`. The builder list includes `claude`, `codex-builder`, `opencode` and `antigravity`.
-The reviewer and judge use `codex`, `claude-reviewer`, `opencode` and `antigravity`. An agent arm takes the models
-of both lists for its CLI.
+Every project can choose any installed CLI and well-formed model for each seat (`claude`, `codex`, `opencode` and
+`antigravity`), or for an agent arm (`claude`, `codex` and `antigravity`).
 Conveyor chooses logins from the [models in force](configuration.md#models) for the container. The container installs
 Codex, so a Codex reviewer needs a login even if the host has no Codex. The effort must be one that
-the CLI takes. Conveyor does not save an arm with a choice that is not permitted, and it tells you why. A saved arm
-does not add a model to the project's models. `bench swe history` shows the permitted choices under `choices`, and
-`source` tells you if they come from the project or from the defaults. It shows each saved arm under `arms`, with its
-`revision` and its `spec`. Under `defaults` it shows the seats that a task's card uses for a seat that an arm does
-not set.
+the CLI takes. Conveyor does not save an arm with an invalid CLI, model name or effort, and it tells you why.
+`bench swe history` shows the catalogue choices under `choices`, with `source` set to `engine`. It shows each saved
+arm under `arms`, with its `revision` and its `spec`. Under `defaults` it shows the seats that a task's card uses for a
+seat that an arm does not set.
 
 ### Containers and logins
 

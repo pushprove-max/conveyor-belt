@@ -28,7 +28,7 @@
   // The name of model id m a label gives: "Haiku" for claude-haiku-5-5; another id as it is.
   const short = (m) => { const x = /^claude-([a-z]+)/i.exec(String(m || '')); return x ? x[1].charAt(0).toUpperCase() + x[1].slice(1).toLowerCase() : String(m || 'the model'); };
   // The model step key of project list x runs on (healsOf, parts/board-seats.js): the control record's heals
-  // (x.settings) while the pack allows it (x.seats), else the step's default (x.stepModels).
+  // (x.settings), else the step's default (x.stepModels).
   const modelOf = (x, key) => seats.healsOf(x && x.settings, x && x.stepModels, key, x && x.seats);
   // Whether each step of run g (check or fix) of list x is at its default (healsAtDefault, parts/board-seats.js).
   const atDefault = (x, g) => seats.healsAtDefault(x && x.settings, x && x.stepModels, g, x && x.seats);

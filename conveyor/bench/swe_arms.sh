@@ -47,17 +47,14 @@ swe_arm() { # <name | saved revision ID>: the arm's JSON, its keys sorted (a pre
   [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] && j=$(jq -cSe 'objects' "$SWE_ARMS/$1.json" 2>/dev/null) && jq -cS --arg n "$1" '.name = $n' <<<"$j"
 }
 SWE_ARMID='^arm-[0-9a-f]{12}$'
-# The choices a saved arm may make, as the Board's form offers them: the models the project allows each seat pool by
-# CLI (okmodels: the builder's pool for the builder, the reviewer's for the reviewer and the judge), the models an
-# agent arm may run on each CLI a container can sign in to (both pools' for that CLI), and each CLI's efforts.
-# source: "project" when the pack sets models.allowed, else "engine": the engine's defaults (modelsallowed()).
+# The choices a saved arm may make, as the Board's form offers them: the model catalogue by CLI for every seat pool
+# and for agent arms on each CLI a container can sign in to, and each CLI's efforts.
 swe_choices() {
-  local a s=project
-  packget models.allowed a 2>/dev/null || return 1; [ -n "$a" ] || s=engine
-  modelsallowed a || return 1
-  jq -c --arg s "$s" --argjson e "$EFFORTS" "$OKMODELS"'okmodels("builder") as $b | okmodels("reviewer") as $r
-    | {source: $s, builder: $b, reviewer: $r, efforts: $e,
-       agent: (reduce ("claude", "codex", "antigravity") as $k ({}; .[$k] = ($b[$k] + ($r[$k] - $b[$k]))))}' <<<"$a"
+  local a
+  modelcatalog a || return 1
+  jq -c --argjson e "$EFFORTS" '. as $c
+    | {source: "engine", builder: $c, reviewer: $c, efforts: $e,
+       agent: (reduce ("claude", "codex", "antigravity") as $k ({}; .[$k] = ($c[$k] // [])))}' <<<"$a"
 }
 # `bench swe arms save <name> <spec>`: checks a saved arm's choices against the project's (swe_choices) and keeps it as
 # a new revision, $SWE_DIR/arms/<id>.json, {id, name, at, spec}, never written again: saving under the same name makes
@@ -69,8 +66,7 @@ swe_choices() {
 #                                   true or false}, each optional
 #   {kind: "agent", recipe: <host agent arm>, cli: <claude | codex | antigravity>, model, effort}   effort optional, one of the
 #                                   CLI's; the recipe must take it (its effort field), and its run gets it as $SWE_EFFORT
-# A model the project does not allow that seat (or that CLI, for an agent) is refused, nothing kept: a saved arm cannot
-# add a model to the project's choices (swe_pack adds a host arm's seat models to the sandbox's list, never a saved one's).
+# A model whose CLI cannot be resolved or whose CLI does not take the effort is refused, nothing kept.
 swe_armsave() { # <name> <spec json>
   local s w id
   # One value, read whole: two objects would be two lines, which the jq calls below cannot take as one.
@@ -84,17 +80,16 @@ swe_armsave() { # <name> <spec json>
   fi
   printf '%s\n' "$id"
 }
-# Why the project's choices now (swe_choices) refuse a saved arm's name and spec; nothing when they take them. Read at
-# the save, and again at each check and run of a saved revision (swe_savedwhy): a model the project removed from
-# models.allowed since the save is refused there too.
+# Why a saved arm's name and spec are refused; nothing when they are taken.
 swe_armwhy() { # <name> <spec json, an object>
   local c s=$2 w r f
-  c=$(swe_choices) || { echo "the project's models.allowed cannot be read"; return; }
+  c=$(swe_choices) || { echo "the model catalogue cannot be read"; return; }
   w=$(jq -rn --arg n "$1" --argjson s "$s" --argjson c "$c" '
+    def badmodel($m): ($m | type) != "string" or ($m | test("^[A-Za-z0-9][\\]A-Za-z0-9._:/@\\[-]{0,191}$") | not);
     def seaterr($k; $v): (if $k == "model" then "builder" else $k end) as $w | (if $k | IN("model", "fix", "testFix") then $c.builder else $c.reviewer end) as $p
       | if ($v | type) != "object" or (($v | keys) - ["cli", "model", "effort"]) != [] then "the \($w) seat takes cli, model and effort only"
-        elif ($v.cli | type) != "string" or ($p | has($v.cli) | not) then "the \($w) seat cannot run on the CLI \($v.cli | tojson)"
-        elif ($v.model | type) != "string" or ($p[$v.cli] | index([$v.model])) == null then "the project does not allow \($v.model | tojson) on \($v.cli) for the \($w) seat"
+        elif ($v.cli | type) != "string" or ($c.efforts | has($v.cli) | not) then "the \($w) seat cannot run on the CLI \($v.cli | tojson)"
+        elif badmodel($v.model) then "\($v.model | tojson) is not a well-formed model name for the \($w) seat"
         elif $v.effort == null then empty
         elif ($k | IN("model", "fix", "testFix")) and $v.cli == "opencode" then "an OpenCode \($w) seat takes no effort"
         elif ($v.effort | type) != "string" or ($c.efforts[$v.cli] | index([$v.effort])) == null then "\($v.cli) takes no effort \($v.effort | tojson)"
@@ -116,7 +111,7 @@ swe_armwhy() { # <name> <spec json, an object>
         | if $x != [] then "an agent arm takes kind, recipe, cli, model and effort only, not \($x | join(", "))"
           elif ($s.recipe | type) != "string" or ($s.recipe | test("^[a-z0-9][a-z0-9-]*$") | not) then "the recipe must name an agent arm"
           elif ($c.agent | has($s.cli | tostring) | not) then "an agent arm runs on claude, codex or antigravity, not \($s.cli | tojson)"
-          elif ($s.model | type) != "string" or ($c.agent[$s.cli] | index([$s.model])) == null then "the project does not allow \($s.model | tojson) on \($s.cli)"
+          elif badmodel($s.model) then "\($s.model | tojson) is not a well-formed model name"
           elif ($s | has("effort")) and (($s.effort | type) != "string" or ($c.efforts[$s.cli] | index([$s.effort])) == null) then "\($s.cli) takes no effort \($s.effort | tojson)"
           else empty end
       else "kind must be conveyor or agent" end ] | first // empty')
@@ -236,7 +231,7 @@ swe_logins() { # <arm json>
   if [ "$(jq -r .kind <<<"$1")" = conveyor ]; then
     swe_root
     c=$(swe_ctl "$1" 2>/dev/null | jq -c .) && [ -n "$c" ] || c=null
-    modelsallowed a container || return 1
+    modelcatalog a container || return 1
     x=$(jq -r --argjson c "$c" --argjson s "$(jq -c 'if has("revision") then {} else .seats // {} end' <<<"$1")" "$SEATNOW$JUDGENOW$FIXSEAT"'
         reduce ($s[] | objects | select(.cli != null)) as $x (.; .[$x.cli] = ((.[$x.cli] // []) + [$x.model] | unique))
         | ([try seatnow("builder"; $c)] | first) as $b | ([try seatnow("reviewer"; $c)] | first) as $r
@@ -327,9 +322,8 @@ swe_filecmd() { # <task json>
   printf 'swe_pyfile() { local f=("$@"); set --; %sexport PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"; [ ! -d src ] || PYTHONPATH="$PWD/src:$PYTHONPATH"; local l=() x; if [ -f tests/runtests.py ]; then for x in "${f[@]}"; do case $x in tests/*/*.py) x=${x#tests/}; x=${x%%.py}; l+=("${x//\\//.}") ;; *) l=(); break ;; esac; done; fi; if [ "${#l[@]}" -gt 0 ]; then ./tests/runtests.py --settings=test_sqlite --parallel 1 "${l[@]}"; elif python3 -c "import pytest" > /dev/null 2>&1; then python3 -m pytest "${f[@]}"; else python3 "${f[@]}"; fi; }; swe_pyfile\n' "${e:+$e || return 1; }"
 }
 # The pack and control record of a conveyor arm's sandbox: the project's, with the task's test command run in the
-# container, the arm's seats (a host arm's models added to models.allowed; a saved arm's are the project's already,
-# swe_armsave), its review policy (policy: judgeOn, judgeAlways, rules.P0 to P3) over the record's, and no named
-# account: the container has one login of each. The project's per-issue seats (cards) are
+# container, the arm's seats, its review policy (policy: judgeOn, judgeAlways, rules.P0 to P3) over the record's, and no
+# named account: the container has one login of each. The project's per-issue seats (cards) are
 # left out: every task is issue 1 there, and a project's own cards["1"] must not change the arm's seats. The arm's
 # rules (its rules field): "engine" (the default), the engine version's core rules alone; "project", a copy of the
 # project's card rules (.conveyor/card-rules.md) and of each area rule file its pack's areas map, by path glob, to a
@@ -355,11 +349,10 @@ swe_pack() { # <task json> <sb> <engine's conveyor.sh> <arm json>
       done < <([ -z "$l" ] || printf '%s\n' "$l") ;;
     *) echo "the arm's rules are engine or project, not $m"; return 1 ;;
   esac
-  jq --arg t "$(jq -r .cmd <<<"$1")" --arg fc "$(swe_filecmd "$1")" --arg l "$sb/rulings.jsonl" --argjson s "$(jq -c 'if has("revision") then {} else .seats // {} end' <<<"$4")" --argjson ar "$ar" '{owner, labels: ((.labels // {}) + {nonProductAreas: []}), models, review, prices, privacy,
+  jq --arg t "$(jq -r .cmd <<<"$1")" --arg fc "$(swe_filecmd "$1")" --arg l "$sb/rulings.jsonl" --argjson ar "$ar" '{owner, labels: ((.labels // {}) + {nonProductAreas: []}), models: ((.models // {}) | del(.allowed)), review, prices, privacy,
     tunables: ((.tunables // {}) + {closeWait: 0}), rulings: {log: $l}, test: {command: $t, fileCommand: $fc, survey: false}, productPaths: [".conveyor-none/"], linkFromMain: [], checks: [],
     push: {env: {}}, remote: "origin", defaultBranch: "main"} | with_entries(select(.value != null))
-    | if $ar != {} then .areas = $ar else . end
-    | reduce ($s[] | objects | select(.cli != null)) as $x (.; .models.allowed[$x.cli] = ((.models.allowed[$x.cli] // []) + [$x.model] | unique))' \
+    | if $ar != {} then .areas = $ar else . end' \
     "$PACK" > "$d/project.json" || { echo "the project's pack could not be read to make the task's pack"; return 1; }
   # The container holds no host file, so the engine there keeps its state in the checkout's own conveyor/state.
   SWE_SST=$sb/$SWE_MAIN/conveyor/state

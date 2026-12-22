@@ -5,8 +5,8 @@
 # in (none passed: it says which it needs and writes nothing); test.full, the full test suite the Board's Push landed
 # runs, is the test command too (given no list, it runs whole), so a new install can push what it lands;
 # test.slowIssues is false (it files nothing: the test
-# rules, test.rules, replace it, and with no test.rules their switch is off and no rule is on); models.allowed is
-# not written, so the project follows the models the CLIs report (modelsallowed()); every other field is PACK0's, the default branch
+# rules, test.rules, replace it, and with no test.rules their switch is off and no rule is on); every project can use
+# every installed CLI and model from the catalogue (modelcatalog()); every other field is PACK0's, the default branch
 # origin's (never the checked-out branch, which may be a feature branch: when origin's cannot be read, nothing is
 # written). A pack already there is never rewritten: one that fails the check stops setup.
 # The plugin, when the pack names none: the plugin's releases, followed (plugin.follow), or with --pin the commit of
@@ -1921,37 +1921,6 @@ narrowwarn() {
     return 0
   done < <(git -C "$MAIN" -c core.quotePath=false ls-files 2>/dev/null | testpaths)
 }
-# Doctor's warnings where the pack's models.allowed and a CLI's report (hostclis()) differ, one model a line: a model
-# the pack lists for Codex (codex, codex-builder) or OpenCode (opencode, without its opencode: mark) that the CLI does
-# not report, and one the CLI reports that the pack leaves out. A Codex family name (sol) is a model Codex has when
-# it resolves, as a seat's does (codexmodel()), with that seat's route. Nothing when the pack sets no models.allowed
-# (the project then takes the models the CLIs report, modelsallowed()), for Codex when the pack's codex list has no
-# model (an empty codex list takes none of Codex's), for OpenCode when the pack lists none, or for a CLI whose report
-# has no list (null: Codex installed with no models cache that reads, say).
-modelswarn() {
-  local p h f r s='' fam='[]'
-  packget models.allowed p 2>/dev/null && [ -n "$p" ] && h=$(hostclis due 2>/dev/null) || return 0
-  # Codex's families are resolved only when its report has a list to warn against: with no list the answer is never
-  # used. Each answer, a failed one too, is kept in CODEXMODEL_V, so doctor's routes() does not resolve the role's family
-  # again (codexmodel() asks the proxy when Codex has one, and reads models_cache.json when there is none, when it does
-  # not answer or when its list has none of the family).
-  jq -e '.codex | arrays' <<<"$h" >/dev/null 2>&1 || s=none
-  [ "$s" = none ] || for s in codex:reviewer codex-builder:builder; do
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
-      # shellcheck disable=SC2034 # CODEXMODEL_V is read by routes() in lib/control.sh
-      if r=$(PROXY_ROLE=${s#*:} codexmodel "$f" 2>/dev/null); then CODEXMODEL_V[${s#*:}:$f]=0$'\037'$r
-        [ -z "$r" ] || fam=$(jq -c --arg f "$f" '. + [$f]' <<<"$fam")
-      else CODEXMODEL_V[${s#*:}:$f]=1$'\037'$r; fi
-    done < <(jq -r --arg k "${s%%:*}" '.[$k] // [] | arrays | .[] | strings | select(test("^[a-z]{2,}$"))' <<<"$p" 2>/dev/null)
-  done
-  jq -r --argjson h "$h" --argjson fam "$fam" '. as $p | [{c: "codex", n: "Codex", k: "codex", a: "", on: ($p.codex // [] | any(strings)), l: (($p.codex // []) + ($p["codex-builder"] // [])), x: $fam},
-      {c: "opencode", n: "OpenCode", k: "opencode", a: "opencode:", l: [($p.opencode // [])[] | strings | select(startswith("opencode:")) | ltrimstr("opencode:")]}][]
-    | (.l | map(strings)) as $l | select(if has("on") then .on else $l | length > 0 end) | ($h[.c] | arrays) as $r
-    | (($l - $r - (.x // []) | unique[]) as $m | "warning: the pack'"'"'s models.allowed lists \($m) for \(.n), which \(.n) does not report on this host, so a seat set to it may not start; fix: correct the name, or take it out of models.allowed"),
-      (($r - $l | unique[]) as $m | "warning: \(.n) reports \($m), which the pack'"'"'s models.allowed leaves out; a seat can run it, after the pack'"'"'s models in the list; fix: add \(.a)\($m) to models.allowed.\(.k) to put it in another place in the list, or leave it out")' <<<"$p" 2>/dev/null
-}
-
 # doctor's check of the judge and the reviewer in force, each on Claude: one question with no tools, as askmodel()
 # asks it for Pick for me and the split check, on the review's route and account (as cardpick() calls the judge).
 # On some machines such a call ends at once with an empty answer and exit 0; one that sends back an empty answer or an
@@ -2168,11 +2137,15 @@ doctor() {
     for p in $(progs); do
       # OpenCode's runs start only on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); a 1.x is refused.
       if [ "$p" = opencode ] && command -v opencode >/dev/null && ! v=$(ocmajor); then
-        no_build "OpenCode 2.x, for the OpenCode models: $v" "install a 2.x release (npm install -g @opencode/cli), or take its models out of models.allowed"
-      elif command -v "$p" >/dev/null; then ok "$p, for the default models the pack names for it"
-      elif [[ $used == *" $p "* ]]; then no_build "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
-        codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g @opencode/cli (OpenCode 2.x), then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"
-      else echo "warning: $p is listed in models.allowed, is not installed, and no effective seat uses it; install it or take its models out of models.allowed"; fi
+        if [[ $used == *" opencode "* ]]; then
+          no_build "OpenCode 2.x, for the seats set to it: $v" "install a 2.x release (npm install -g @opencode/cli), or use another CLI for your seats"
+        else
+          echo "warning: no seat runs on opencode now, so OpenCode 2.x is not needed yet: $v"
+        fi
+      elif command -v "$p" >/dev/null; then ok "$p is installed"
+      elif [[ $used == *" $p "* ]]; then no_build "$p, for the seats set to it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
+        codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g @opencode/cli (OpenCode 2.x), then opencode auth login for each provider its models name" ;; esac)), or move those seats to an installed CLI"
+      fi
     done
     # agy on PATH: every seat can run on antigravity (control model, reviewer, judge, judgeLight, fix, testFix or tests),
     # so its sign-in is checked (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on
@@ -2185,7 +2158,6 @@ doctor() {
       else echo "warning: no seat runs on antigravity now, so agy needs no sign-in yet: ${e#missing: }"; fi
     fi
     [ -z "$s" ] || agyglobal
-    modelswarn
     # All 7 effective seats (and per-card overrides): one whose CLI is not installed or whose local route is invalid
     # does not start (seatready), and the loop starts no card, so doctor names that seat.
     local _dr_pr

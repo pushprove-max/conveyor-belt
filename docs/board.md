@@ -1965,7 +1965,7 @@ asks both, the setup copies neither rule, and each shows this project's value or
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows its default, or the value that this project set. A rule that has the same value in both
 projects is set with no change. Never build labels are copied with the area prefix of this project. **Auto-pick models by card group**
-is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
+is copied with the model list of each seat, keeping only models in this host's catalogue. **Check the box** is
 off for a suite machine shown from the project until it is saved. Card account, Review
 account and Release suite runs on are copied only from a project on the same build machine. When the project is on
 another build machine, a line in the step says that these rules keep their defaults.
@@ -2224,10 +2224,9 @@ for the capability comparison table.
      judge** and **Fix: larger model**. Each row has a model menu and an effort menu. The first entry of the model menu
      is **Default** with the model that the step uses when you set none. A fix step uses the pack's model if set.
      Other steps use the defaults in `control-defaults.json` or the first Claude model in force
-     ([Self-heals fix](configuration.md#self-heals-fix)). The other entries are the models that the pack allows on
-     claude, codex, opencode or [Antigravity](rules.md). The menus show the reviewer's models for the two readers and the judge, which only read, and the
-     builder's models for the fixer and the larger model, which change files. The effort menu shows when a model is
-     picked. A change of a menu sends it at once (`conveyor.sh control heals <step> <model> [<effort>]`, or `default`,
+     ([Self-heals fix](configuration.md#self-heals-fix)). Each row has a CLI menu (Default, or any installed CLI),
+     a model menu for that CLI only, followed by **Other…**, and an effort menu. The effort menu shows when a model is
+     picked. A change sends it at once (`conveyor.sh control heals <step> [<cli>] <model> [<effort>]`, or `default`,
      [Commands](commands.md)). The setup does not ask these rows.
 3. **Belt & lanes**
    - **Belt concurrency**: **Cards at once**. It counts every card on the belt, in any step, a card that waits too. A
@@ -2563,8 +2562,8 @@ With Shadow or On, the row shows
 the three seats side by side under the setting (one under another on a narrow screen): **Builder**, **Reviewer** and
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click
-**Remove** to take a model off the list. The **Add a model** menu under the table lists the other models that the seat
-allows, antigravity models too. The effort menus of a model show the efforts of its CLI. For an antigravity model,
+**Remove** to take a model off the list. The **Add a model** menu under the table lists the other models from every
+installed CLI, antigravity models too. The effort menus of a model show the efforts of its CLI. For an antigravity model,
 they show only the efforts that `agy models` lists for that model, or each effort that `agy` takes if it lists none.
 A saved effort that the model does not take shows with "(not taken)" after it. **Save** sends it, and the seat is
 refused until you choose another effort. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
@@ -2934,7 +2933,8 @@ the Judge's seat, the box names the seat that the Judge chose.
 - **Edit** (**Settings** on cards in On the belt and Needs you) opens a group for each seat: the seat name, its model list, and an effort list labelled **Effort**.
   Pick **Project's** to use the project's seat. The effort list shows only once you pick another model. Until then
   the line says "the project's effort".
-  The lists show only the models that the pack allows the seat. **Save changes** (**Save** on cards in On the belt and Needs you) sends each changed seat
+  The CLI menu lists every installed CLI. When you pick a CLI, its model menu shows every model of that CLI and no
+  model of another CLI, then **Other…**. **Save changes** (**Save** on cards in On the belt and Needs you) sends each changed seat
   (`conveyor.sh control card`).
 - **Pick for me** asks the project's judge to choose the three seats for the issue. The card shows the judge's model,
   effort and reason for each seat. Nothing changes until you press **Apply**. **Discard** drops the choice.
@@ -4364,8 +4364,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the models, at the efforts, that a check uses now. Otherwise, with both readers at the default, it is an estimate for the default
   models. When a reader is set to another model on the Rules tab (**Self-heals**, under **Models & AI**), the ask says
   "no estimate for this model" until a check on that model is done. A reader set to its default model, at no effort
-  or at medium, counts as the default. A model that the pack no longer allows counts as not set, as the check then
-  uses the default. Click
+  or at medium, counts as the default. Click
   again to start the check. While a check runs, the button is **Stop check**: click it,
   then click it again. It stops only the check that the tab shows: when another check started since, it stops nothing
   and the note says why. A stopped check drops nothing and marks nothing. A model call of the check that fails is
@@ -4430,8 +4429,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   **Fixed, file unchanged**, **Still open** (how many Haiku and how many Sonnet called open, also the entries that
   left the list since or went to a batch card) and **Unsure**. Under
   them, the entries that the first and second readers read with their cost, and the cost for each entry. The engine's
-  default readers are set in `control-defaults.json` (falling back to another allowed Claude model when the pack omits
-  one): the texts name the models that this check ran on, also when you set other models since. A check
+  default readers are set in `control-defaults.json` (falling back to the first Claude model in the catalogue when the
+  default is missing): the texts name the models that this check ran on, also when you set other models since. A check
   that does not record its models names them "the first reader" and "the second reader".
 - **Fix comments with <fixer>** box: under the check's box, after a run started. It shows the state, main's commit
   ("main" and the commit) and the cost (so far, while it runs). While the run is on, or when it failed, four step

@@ -36,7 +36,7 @@ const PRICES = {
 };
 // A pack model with its rates cleared (only its provider left) that keeps an alias: the alias has no price.
 const CLEARED = { 'gpt-local': { provider: 'other', name: 'Local', aliases: ['gpt-daybreak-blue-latest'] } };
-const MS = { builder: { model: 'claude-opus-5-5', allowed: { codex: ['gpt-new-x', 'sol'] } } };
+const MS = { builder: { model: 'claude-opus-5-5', models: { codex: ['gpt-new-x', 'sol'] } } };
 const draft = (model) => ({ model, name: 'Blue', provider: 'openai', input: '1', output: '2', cacheRead: '0.1', cacheWrite: '' });
 
 // Bug it catches: Save model in Add model sent a save for an unpriced ID that a pack model (gpt-local) has as an

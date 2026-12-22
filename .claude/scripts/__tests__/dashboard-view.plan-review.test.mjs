@@ -31,8 +31,8 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
 async function page(plan, prices, edit) {
   const d = full();
   const { reviewer } = d.panels.rules.data.modelSettings;
-  reviewer.allowed.codex.push('gpt-6.3-astra');
-  reviewer.allowed.claude.push('claude-opus-5-5');
+  reviewer.models.codex.push('gpt-6.3-astra');
+  reviewer.models.claude.push('claude-opus-5-5');
   if (prices) d.panels.rules.data.prices = prices;
   if (edit) edit(d);
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
@@ -264,7 +264,7 @@ test('the review drawer locks Effort with tooltip on embedded-effort Antigravity
   const w = await page(plan, null, (d) => {
     const rev = d.panels.rules.data.modelSettings.reviewer;
     rev.clis.antigravity = { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] };
-    rev.allowed.antigravity = [];
+    rev.models.antigravity = [];
     rev.modelEfforts = {
       'gemini-4-neon-high': ['low', 'medium', 'high'],
       'gemini-4-neon-medium': ['low', 'medium', 'high'],

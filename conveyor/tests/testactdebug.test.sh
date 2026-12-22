@@ -73,8 +73,7 @@ cs=$(awk -F'\t' -v f="$1" '$1 == "fail" && $2 == f && $3 != "" { print $3 }' "$C
 [ -n "$cs" ] || cs=$(declare -F | sed -n 's/^declare -f t_//p')
 for c in $cs; do "t_$c" >> "$STUB/td-ran.${PWD##*/}"; done
 EOF
-  tune --arg c "bash $STUB/td-file" '.test.fileCommand = $c | .models.allowed.claude += ["m-debug", "sonnet"]
-    | .models.allowed.codex = ["x-debug1", "x-debug2"]'
+  tune --arg c "bash $STUB/td-file" '.test.fileCommand = $c'
   # stub: claude and codex as one debugger, so a case sees what each was given and did, and holds it running.
   cat > "$STUB/td-cli" <<'EOF'
 #!/usr/bin/env bash
@@ -113,9 +112,9 @@ EOF
 # TAMAX running actions (two others run here, so the second debugger waits as queued).
 t_tadebug() {
   tdsetup; local ids a b sha wt id out
-  # A stale Codex model used to start the whole round, including the valid first debugger.
-  tdrefused 'codex runs the models x-debug1, x-debug2, not m-debug; no session started' \
-    tests/x.test.sh one claude:m-debug:high codex:m-debug:medium
+  # An unsupported effort for Codex used to start the whole round, including the valid first debugger.
+  tdrefused 'codex takes the effort minimal, low, medium, high, xhigh, not max; no session started' \
+    tests/x.test.sh one claude:m-debug:high codex:m-debug:max
   sha=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$ST/testactions" || fail "the test actions' folder could not be made"
   for id in 0000000000r1 0000000000r2; do

@@ -108,8 +108,8 @@ t_guardhistory() {
      expired: [{}, [reading("second"; 99; 86400) + {resetsAt:($t - 3600 | todate)}, $both[0]], ["first",40]],
      replaced: [{}, [$both[], reading("second"; 55; 10)], ["second",55]]}' > "$STUB/history"
   fx_in '
-    c=$(ctl) && modelsallowed allowed || exit 1
-    printf "%s\n" "$c" "$allowed" "$EFFORTS" "$LIMIT_OLD" | jq -cs . > "$STUB/settings"
+    c=$(ctl) && modelcatalog catalog || exit 1
+    printf "%s\n" "$c" "$catalog" "$EFFORTS" "$LIMIT_OLD" | jq -cs . > "$STUB/settings"
     routesnow() { echo "$route"; }
     for name in $(jq -r "keys[]" "$STUB/history"); do
       dir=$STUB/$name
@@ -126,12 +126,12 @@ t_guardhistory() {
 from pathlib import Path
 from pylib.snapshot import hostcli
 root = Path(sys.argv[1])
-c, allowed, efforts, old = json.loads((root / "settings").read_text())
+c, catalog, efforts, old = json.loads((root / "settings").read_text())
 for name, (sub, rows, want) in json.loads((root / "history").read_text()).items():
     d = root / name
     f = types.SimpleNamespace(st=str(d), efforts=efforts, tun=lambda key: old)
     h = hostcli.Host(f, c)
-    h.allowed = json.dumps(allowed)
+    h.catalog = json.dumps(catalog)
     hostcli.routesnow = lambda f: {"subscription": sub}
     results = {k: json.loads((d / k).read_text() or "null") for k in ("store", "dry")}
     results["snapshot"] = hostcli.guardread(h, ask=False)

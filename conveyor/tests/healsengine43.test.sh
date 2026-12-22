@@ -99,3 +99,27 @@ t_h43ocinstall() {
   grep -qF 'is not on PATH: install OpenCode 2.x (npm install -g @opencode/cli) and sign in' "$T/$CASE/run.out" && grep -qx 'rc=1' "$T/$CASE/run.out" \
     || fail "opencodereview() with no opencode on PATH did not name @opencode/cli: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#3917 E4): a saved judgeLight model with no cli that cannot be resolved (legacy {"model":"sol"})
+# was silently dropped by seat judgeLight / judgelight(), letting judged() run the main judge with no message.
+t_h43lightunresolved() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo x > "$w/a.txt" && git -C "$w" add a.txt || exit 1
+    printf "%s\n" "[P2] a.txt:1 a small slip" "VERDICT: NO-GO" > "$w.review"
+    jq -c ".model = {cli:\"claude\",model:\"claude-opus-5-6\",effort:\"medium\"} | .reviewer = {cli:\"codex\",model:\"gpt-6.1-sol\",effort:\"medium\"} | .judge = {cli:\"claude\",model:\"claude-opus-5-6\",effort:\"medium\"} | .judgeLight = {model:\"sol\"} | .judgeOn = true" <<<"$CTL0" > "$CONTROL"
+    err=$(seat judgeLight 2>&1 >/dev/null); echo "seat_rc=$?:$(grep -qF "judgeLight names sol with no CLI" <<<"$err" && echo named || echo "$err")"
+    err=$(judgelight 2>&1 >/dev/null); echo "jl_rc=$?:$(grep -qF "judgeLight names sol with no CLI" <<<"$err" && echo named || echo "$err")"
+    out=$(clis 2>/dev/null); echo "clis_rc=$?:$(grep -qF "judgeLight names sol with no CLI" <<<"$out" && echo named || echo "$out")"
+    jq -c ".judgeOn = false" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
+    out=$(clis 2>/dev/null); echo "clis_off_rc=$?:out=[$out]"
+    jq -c ".judgeOn = true" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
+    judgecall() { echo "CALLED_MAIN" > "$T/$CASE/called"; return 1; }
+    res=$(judged c7 7 "$w" brief "{}")
+    jf=$(jq -r ".judge.failed // \"\"" <<<"$res")
+    echo "judged_called=$([ -e "$T/$CASE/called" ] && echo yes || echo no):$(grep -qF "judgeLight names sol with no CLI" <<<"$jf" && echo named || echo "$res")"'
+  [ "$RC" = 0 ] || fail "t_h43lightunresolved fx_in failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  for want in 'seat_rc=2:named' 'jl_rc=2:named' 'clis_rc=1:named' 'clis_off_rc=0:out=[]' 'judged_called=no:named'; do
+    grep -qxF "$want" "$T/$CASE/run.out" || fail "missing '$want' in: $(cat "$T/$CASE/run.out")"
+  done
+}

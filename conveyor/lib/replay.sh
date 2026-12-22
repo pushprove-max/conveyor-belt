@@ -133,20 +133,22 @@ replayusd() { # < <steps json array>
 # severity: P0 to P3 or none, recorded and replay: "accept", "decline" or "outside", reason: the replay judge's}], usd (the replay's calls), recordedUsd (the recorded judges of the same cases), calls:
 # each call's own usage, {card, issue, model, effort, sec, tokens, usage}, with failed (why) when it failed}. Before
 # it, on stderr, a table of the differ rows, tab-separated under a heading, when there is one. One replay runs at a time.
-replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
-  local model effort='' last=$REPLAY_LAST est='' x rc c s cs=() k d w f out ans skipped=0 brief before outside back fd
-  local use='usage: conveyor.sh pick replay judge <model> [<effort>] [--last <n>] [--estimate]'
+replay() { # judge [<cli>] <model> [<effort>] [--last <n>] [--estimate]
+  local cli='' model effort='' last=$REPLAY_LAST est='' x rc c s cs=() k d w f out ans skipped=0 brief before outside back fd
+  local use='usage: conveyor.sh pick replay judge [<cli>] <model> [<effort>] [--last <n>] [--estimate]'
   [ "${1:-}" = judge ] && [ -n "${2:-}" ] && [[ $2 != --* ]] || { echo "$use" >&2; return 2; }
-  model=$2; shift 2
+  shift
+  if [[ " $CLINAMES " == *" $1 "* ]] && [ -n "${2:-}" ] && [[ $2 != --* ]]; then cli=$1; shift; fi
+  model=$1; shift
   [ $# = 0 ] || [[ $1 == --* ]] || { effort=$1; shift; }
   while [ $# -gt 0 ]; do
     case $1 in --last) [[ ${2:-} =~ ^[1-9][0-9]{0,3}$ ]] || { echo "$use" >&2; return 2; }; last=$2; shift 2 ;; --estimate) est=1; shift ;; *) echo "$use" >&2; return 2 ;; esac
   done
-  x=$(cardok judge "$model" "$effort") || return 1
+  x=$(seatok judge "$model" "$effort" "$cli") || return 1
   [ -z "$x" ] || { echo "conveyor: $x; no replay ran" >&2; return 2; }
   c=$(ctl) || return 1
-  s=$(SEATCARD='' seat judge "$(jq -c --arg m "$model" --arg e "$effort" '.judge = ({model: $m} + if $e == "" then {} else {effort: $e} end)' <<<"$c")") && [ -n "$s" ] \
-    && jqget "$s" effort effort || { echo "conveyor: the pack gives the judge no seat on $model; no replay ran" >&2; return 1; }
+  s=$(SEATCARD='' seat judge "$(jq -c --arg c "$cli" --arg m "$model" --arg e "$effort" '.judge = ({model: $m} + (if $c == "" then {} else {cli: $c} end) + (if $e == "" then {} else {effort: $e} end))' <<<"$c")") && [ -n "$s" ] \
+    && jqget "$s" effort effort || { echo "conveyor: no judge seat could be resolved for $model; no replay ran" >&2; return 1; }
   # An estimate while a replay runs is refused too: the Board starts a run only after an estimate of it succeeds.
   exec {fd}>>"$REPLAYS.lock" && flock -n "$fd" || { echo "conveyor: a replay is running already; no replay ran" >&2; return 1; }
   mapfile -t cs < <(replaycases "$last")

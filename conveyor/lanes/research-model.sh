@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # research-model.sh -- sourced, never run: shared model and effort validation for lanes/research.sh and
-# lanes/research-ask (using OKMODELS, MODELS0, EFFORTS from lib/paths.sh and agyeffortsuffix() from lib/agy.sh).
+# lanes/research-ask (using MODELCAT, MODELS0, EFFORTS from lib/paths.sh and agyeffortsuffix() from lib/agy.sh).
 
 # Print the host's configured models for <cli> (clis.json, else MODELS0) as a JSON array, prefixing opencode entries.
 research_host_models() { # <cli>
@@ -28,24 +28,15 @@ research_agy_effort() { # <cli> <model> <want_effort> <effort>
   printf '%s\n' "$effort"
 }
 
-# Validate <model> against the models in force for <cli> under <mode>:
-#   create: okmodels("builder")[$cli] only
-#   exec:   okmodels("builder")[$cli] + host models (clis.json or MODELS0) when <want_model> is non-empty
-#   ask:    okmodels("builder")[$cli] + okmodels("reviewer")[$cli] + host models (clis.json or MODELS0)
-research_check_model() { # <create|exec|ask> <models> <cli> <model> <want_model>
-  local mode=$1 models=$2 cli=$3 model=$4 want_model=$5 host_models='[]' err
-  if { [ "$mode" = exec ] && [ -n "$want_model" ]; } || [ "$mode" = ask ]; then
-    host_models=$(research_host_models "$cli") || host_models='[]'
-  fi
-  err=$(jq -er --arg mode "$mode" --arg model "$model" --arg cli "$cli" --argjson host "$host_models" --argjson e "$EFFORTS" "$OKMODELS"'
-    (((okmodels("builder")[$cli] | arrays) + (if $mode == "ask" then (okmodels("reviewer")[$cli] | arrays) else [] end) + $host)
-      | reduce .[] as $x ([]; if index($x) then . else . + [$x] end)) as $all
-    | $all | if any(.[]; . == $model)
-        or ($cli == "antigravity" and ($model | agybase($e)) == $model and ($model | agyeffs($e; {antigravity: $all}) | length > 0))
-      then ""
-      else "\($model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$models") \
-    || { echo "conveyor: could not read the $cli models in force for the research lane" >&2; return 1; }
-  [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
+# Validate <model> shape for <cli> under <mode> (create, exec, ask). No list restricts which models a lane may run.
+research_check_model() { # <create|exec|ask> <catalogue> <cli> <model> <want_model>
+  local cli=$3 model=$4
+  case $cli in
+    opencode) [[ $model =~ ^opencode:[^/[:space:]]+/[^[:space:]]+$ ]] || { echo "conveyor: an OpenCode model is named opencode:<provider>/<model>, not $model" >&2; return 1; } ;;
+    antigravity) [[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { echo "conveyor: \"$model\" is not a valid antigravity model" >&2; return 1; } ;;
+    claude | codex) [[ $model =~ ^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$ ]] || { echo "conveyor: \"$model\" is not a well-formed model name" >&2; return 1; } ;;
+    *) echo "conveyor: unknown CLI $cli" >&2; return 1 ;;
+  esac
 }
 
 # Validate <effort> against EFFORTS[$cli]; return 2 on invalid effort.

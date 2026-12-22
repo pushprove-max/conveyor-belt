@@ -679,8 +679,8 @@ reply from the second build. A second NO-GO blocks the card. The reason of that
 block starts "the second session, told the reviewer's findings, made no change". When the reviewer answers NO-GO to a `DONE-OUTSIDE` line, or gives no clear verdict,
 the card is blocked, and the reason gives what the reviewer found.
 
-Before checking the reviewer's CLI, Conveyor looks up the reviewer's seat. If the pack's `models.allowed` lists no
-reviewer model, the review stops and the card blocks with `the pack's models.allowed lists no reviewer model`. If the
+Before checking the reviewer's CLI, Conveyor looks up the reviewer's seat. If no reviewer model can be resolved, the
+review stops and the card blocks with `no reviewer model could be resolved`. If the
 seat lookup fails with an error instead, or returns a seat that the engine cannot read, the review stops before the CLI
 check with a different reason that names the error: `the reviewer's seat could not be worked out: <error>` (or
 `the reviewer's seat could not be looked up: no temporary file for its errors`, or `the reviewer's seat is not one this

@@ -341,7 +341,7 @@
     return out;
   }
   // onbCopy of Pick settings: its switch (out, as onbCopy has it), and each seat's list of models (packPick.lists,
-  // pickShown()) as in the project p, with only the models this project's pack allows that seat, each bound kept when
+  // pickShown()) as in the project p, with each model from the catalogue, each bound kept when
   // that model's program here takes it: `pick models` refuses another. A seat whose list is the same here sends
   // nothing. A snapshot with no lists (an older engine) copies the switch alone.
   function onbCopyPick(out, p, d) {

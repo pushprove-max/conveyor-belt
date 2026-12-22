@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control record's seat actions in Python (part 2 of the port of lib/control.sh's control()): model, reviewer,
 judge and tests (the project's seats, and the judge's on, always, rare and light), card (one issue's own seats,
-checked as cardok() checks them, as are the light judge and heals) and heals (the Self-heals steps' models). Each changes the record as control() does, or is Refused with 2 and changes nothing.
+checked as seatok() checks them, as are the light judge and heals) and heals (the Self-heals steps' models). Each
+changes the record as control() does, or is Refused with 2 and changes nothing.
 
 What the record cannot tell is the caller's, given as keys (pylib/control/__init__.py): clinames (CLINAMES) and
-efforts (EFFORTS, lib/paths.sh), the engine's; clis, the host's report (hostclis(), lib/control.sh), for a seat set to
-a CLI; allowed, the models.allowed in force (modelsallowed()), for a card's seat set to a model.
+efforts (EFFORTS, lib/paths.sh), the engine's; clis, the host's report (hostclis(), lib/control.sh); catalog, the
+per-CLI model catalogue in force (modelcatalog()).
 
 The seats in force, as lib/control.sh works them out, each from the texts its caller gives (the questions seats,
-allowed and settings of pylib/control/__init__.py): seats() is seat()'s jq (SEATNOW, JUDGENOW, PERCARD and FIXSEAT,
-with PICKSEAT and PICKSEATS), allowed() is modelsallowed()'s and settings() is modelsettings()'s (SETTINGS). Each
-gives what that jq prints, and Fails where it fails.
+catalog and settings of pylib/control/__init__.py): seats() works out builder, reviewer, judge, fix and testFix,
+catalog() builds the model catalogue from the host's report and MODELS0, and settings() produces modelSettings.
+Each gives what the engine prints, and Fails where its input is invalid.
 """
 import json
 import re
@@ -23,6 +24,15 @@ MODEL = re.compile(r"[A-Za-z0-9][\]A-Za-z0-9._:/@\[-]{0,191}")
 KIND = re.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 LEVEL = re.compile("P[0-3]")
 SEATS = ("builder", "reviewer", "judge")
+CLIS = ("claude", "codex", "opencode", "antigravity")
+SEAT_ORDER = {
+    "builder": ("claude", "opencode", "codex", "antigravity"),
+    "reviewer": ("codex", "claude", "opencode", "antigravity"),
+    "judge": ("codex", "claude", "opencode", "antigravity"),
+}
+PREFIX_CLI = (("claude-", "claude"), ("gpt-", "codex"), ("opencode:", "opencode"), ("gemini-", "antigravity"))
+HEALSTEPS = {"check.first": "reviewer", "check.second": "reviewer", "fix.fixer": "builder", "fix.judge": "reviewer",
+             "fix.second": "builder"}
 
 
 def need(o, a, *keys):
@@ -33,78 +43,141 @@ def need(o, a, *keys):
     return [o[k] for k in keys]
 
 
-def strs(x):
-    """jq's `x // [] | map(strings)`: x's strings, x being a list or an object (its values), or null or false (none);
-    Refused (1) for any other, on which jq fails."""
-    if x is None or x is False:
-        return []
-    if isinstance(x, (list, dict)):
-        return [v for v in (x.values() if isinstance(x, dict) else x) if isinstance(v, str)]
-    raise Refused("conveyor: the models.allowed in force is not lists of models; nothing changed")
+def _norm_one(cli, raw):
+    """Normalize one raw model string for cli, or return None if invalid for that CLI."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    if cli == "opencode":
+        m = raw if raw.startswith("opencode:") else f"opencode:{raw}"
+        return m if re.search(r"^opencode:[^/\s]+/\S+$", m) else None
+    if cli == "antigravity":
+        return raw if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*", raw) else None
+    if cli == "codex" and raw.startswith("opencode:"):
+        return None
+    return raw
 
 
-def okmodels(a, s):
-    """OKMODELS' okmodels(s) (lib/paths.sh) of the models.allowed a: the pack's models for the seat s, by CLI."""
-    if a is not None and not isinstance(a, dict):
-        raise Refused("conveyor: the models.allowed in force is not a JSON object; nothing changed")
-    a = a or {}
-
-    def match(p, k):
-        return [m for m in strs(a.get(k)) if re.search(p, m)]
-
-    agy = match("^[A-Za-z0-9][A-Za-z0-9._:-]*$", "antigravity")
-    if s == "builder":
-        return {"claude": strs(a.get("claude")), "opencode": match("^opencode:[^/]+/.", "opencode"),
-                "codex": strs(a.get("codex-builder")), "antigravity": agy}
-    return {"codex": [m for m in strs(a.get("codex")) if not m.startswith("opencode:")],
-            "claude": [m for m in strs(a.get("claude-reviewer")) if not m.startswith("opencode:")],
-            "opencode": match(r"^opencode:[^/\s]+/\S+$", "opencode"), "antigravity": agy}
+def _norm_models(cli, items):
+    """Normalized, deduplicated model strings for one CLI from raw report/MODELS0 entries."""
+    out = []
+    for raw in items if isinstance(items, list) else ():
+        m = _norm_one(cli, raw)
+        if m is not None and m not in out:
+            out.append(m)
+    return out
 
 
-def allowedin(o, a):
-    """o's allowed (the models.allowed in force, as JSON text) read; Refused (2) when o has none, (1) when not JSON."""
-    text = need(o, a, "allowed")[0]
+def _as_catalog(cat):
+    """Validate that cat is a dict of {cli: [model, ...]}."""
+    if cat is not None and not isinstance(cat, dict):
+        raise Refused("conveyor: the model catalogue in force is not a JSON object; nothing changed")
+    out = {}
+    for k, v in (cat or {}).items():
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise Refused("conveyor: the model catalogue in force is not lists of models; nothing changed")
+        out[k] = v
+    return out
+
+
+def catalog(report, models0):
+    """The per-CLI model catalogue as JSON text: for each installed CLI in report (hostclis()), its reported models
+    followed by MODELS0's entries for that CLI, each once. When report is empty (no host report yet, e.g. container
+    login selection), MODELS0 is returned. "" when report is not a JSON object."""
+    m0 = load(models0)
+    if not isinstance(m0, dict):
+        raise Fails("MODELS0 is not an object")
+    h = load(report) if report else None
+    if h is None:
+        return dump({k: _norm_models(k, m0[k]) for k in CLIS if k in m0})
+    if not isinstance(h, dict):
+        return ""
+    out = {}
+    for k in CLIS:
+        if k not in h:
+            continue
+        rep = h[k] if isinstance(h[k], list) else []
+        base = m0.get(k) if isinstance(m0.get(k), list) else []
+        out[k] = _norm_models(k, [*rep, *base])
+    return dump(out)
+
+
+def resolve_cli(cat, model, cli=None):
+    """One shared CLI resolver: explicit cli first, then the CLI whose catalogue lists model, then prefix fallback
+    (claude- -> claude, gpt- -> codex, opencode: -> opencode, gemini- -> antigravity); None when unresolved."""
+    if isinstance(cli, str) and cli:
+        return cli
+    if not isinstance(model, str) or not model:
+        return None
+    c = _as_catalog(cat)
+    for k in CLIS:
+        if model in c.get(k, ()):
+            return k
+    for prefix, k in PREFIX_CLI:
+        if model.startswith(prefix):
+            return k
+    return None
+
+
+def catalogin(o, a):
+    """o's catalog (the model catalogue in force, as JSON text) read; Refused (2) when missing, (1) when not JSON."""
+    text = need(o, a, "catalog")[0]
     try:
         return json.loads(text)
     except ValueError as e:
-        raise Refused(f"conveyor: the models.allowed in force (allowed=) is not JSON: {e}; nothing changed") from e
+        raise Refused(f"conveyor: the model catalogue in force (catalog=) is not JSON: {e}; nothing changed") from e
 
 
-def cardok(a, efforts, s, m, f, kind=None):
-    """cardok(), lib/control.sh: why the seat s of one card is refused for the model m at the effort f ("": none),
-    given the models.allowed a and EFFORTS; "" when it is taken. kind, the okmodels() list s takes: by default builder
-    for the builder, else reviewer."""
-    kind = kind or ("builder" if s == "builder" else "reviewer")
-    ok = okmodels(a, kind)
-    g = next((k for k, v in ok.items() if m in v), None)
+def seatok(cat, efforts, s, m, f, cli=None, clis=None):
+    """Why seat s is refused for model m at effort f ("": none), optionally with explicit cli and host clis report;
+    "" when taken. Never refuses a model because a list lacks it."""
+    c = _as_catalog(cat)
+    if not isinstance(m, str) or not MODEL.fullmatch(m):
+        return f"{m} is not a well-formed model name"
+    if cli and cli not in CLIS:
+        return f"unknown CLI {cli} (use {', '.join(CLIS)})"
+    g = resolve_cli(c, m, cli)
     if g is None:
-        every = [x for v in ok.values() for x in v]
-        codex = "" if kind == "builder" else (", with the Codex models that Codex reports when it sets no list or its codex "
-                                           "list has a model in it,")
-        listed = "it lists none" if not every else "it allows " + ", ".join(every)
-        return f"{m} is not one of the models the pack's models.allowed{codex} lets the {s} run: {listed}"
+        return f"cannot tell which CLI runs {m}: name its CLI ({', '.join(CLIS)})"
+    if isinstance(clis, dict) and g not in clis:
+        name = "antigravity (agy)" if g == "antigravity" else g
+        return f"{name} is not installed on this host (not on PATH)"
     if f == "":
         return ""
-    takes = efforts.get(g)
-    if takes is None:
-        raise Refused(f"conveyor: the efforts (efforts=) name none for {g}; nothing changed")
+    takes = (modeleffs(m, g, efforts, clis if isinstance(clis, dict) else {}) if g in efforts else None) or []
     if f not in takes:
-        return f"{g} takes no effort {f} (it takes {', '.join(takes)})"
+        said = ", ".join(takes) if takes else "none: name the model alone"
+        who = g if takes in ([], efforts.get(g)) else m
+        return f"{who} takes no effort {f} (it takes {said})"
     return ""
 
 
+def _parse_model_args(args, names):
+    """Parse [<cli>] <model> [<effort>] from args (length 1..3): returns (cli_or_None, model, effort_or_empty) or None."""
+    if not 1 <= len(args) <= 3:
+        return None
+    if len(args) >= 2 and args[0] in names:
+        return args[0], args[1], (args[2] if len(args) == 3 else "")
+    if len(args) == 3:
+        return None
+    return None, args[0], (args[1] if len(args) == 2 else "")
+
+
 def judgelight(c, args, o):
-    """judge light <model> [effort]|default: the light judge (judgeLight), a model the pack's models.allowed (o's
-    allowed) lists for the review, at an effort its CLI takes, as cardok() checks a card's judge; default clears it."""
+    """judge light [<cli>] <model> [effort]|default: the light judge (judgeLight); default clears it."""
     if args[1:] == ["default"]:
         c["judgeLight"] = None
         return
-    if not 2 <= len(args) <= 3:
+    names, efforts = need(o, "judge", "clinames", "efforts")
+    parsed = _parse_model_args(args[1:], names)
+    if parsed is None:
         bad("judge", args)
-    why = cardok(allowedin(o, "judge"), need(o, "judge", "efforts")[0], "judge", args[1], args[2] if len(args) == 3 else "")
+    cli, model, effort = parsed
+    cat = catalogin(o, "judge")
+    why = seatok(cat, efforts, "judge", model, effort, cli=cli, clis=o.get("clis"))
     if why:
         raise Refused(f"conveyor: {why}; nothing changed", 2)
-    c["judgeLight"] = {"model": args[1], **({"effort": args[2]} if len(args) == 3 else {})}
+    g = resolve_cli(cat, model, cli)
+    c["judgeLight"] = {"cli": g, "model": model, **({"effort": effort} if effort else {})}
 
 
 def judgeway(c, args, o):
@@ -151,7 +224,6 @@ def seat(c, a, args, o):
     if g not in clis:
         name = "antigravity (agy)" if g == "antigravity" else g
         raise Refused(f"conveyor: {name} is not installed on this host (not on PATH); nothing changed", 2)
-    # The model's own efforts (modeleffs(): an Antigravity model's are those the host's report lists it with).
     takes = (modeleffs(args[1], g, efforts, clis) if g in efforts else None) or []
     if len(args) == 3 and args[2] not in takes:
         said = ", ".join(takes) if takes else "none: name the model alone"
@@ -160,32 +232,28 @@ def seat(c, a, args, o):
     c[k] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
 
 
-# The Self-heals steps `control heals` sets (healsmodel(), lib/healscheck.sh), each with the okmodels() list it takes:
-# a step that reads only takes a model the pack allows the reviewer, and one that changes files (the fix's fixer and
-# second model) a model it allows the builder.
-HEALSTEPS = {"check.first": "reviewer", "check.second": "reviewer", "fix.fixer": "builder", "fix.judge": "reviewer",
-             "fix.second": "builder"}
-
-
 def heals(c, a, args, o):
-    """heals <step> <model> [effort] | heals <step> default: the model of a Self-heals step (heals.check.first or
-    second, heals.fix.fixer, judge or second), a model the pack's models.allowed (o's allowed) lists for the step's
-    kind (HEALSTEPS), at an effort its CLI takes (cardok()); default takes it off."""
-    if not 2 <= len(args) <= 3 or args[0] not in HEALSTEPS or (args[1] == "default" and len(args) != 2):
+    """heals <step> [<cli>] <model> [effort] | heals <step> default: the model of a Self-heals step (heals.check.first
+    or second, heals.fix.fixer, judge or second); default takes it off."""
+    if len(args) < 2 or args[0] not in HEALSTEPS or (args[1] == "default" and len(args) != 2):
         bad(a, args)
-    ks = HEALSTEPS[args[0]]
     kind, step = args[0].split(".")
     h = dict(c.get("heals") or {})
     part = dict(h.get(kind) or {})
     if args[1] == "default":
         part.pop(step, None)
     else:
-        al = allowedin(o, a)
-        f = args[2] if len(args) == 3 else ""
-        why = cardok(al, need(o, a, "efforts")[0], f"Self-heals {args[0]} step", args[1], f, ks)
+        names, efforts = need(o, a, "clinames", "efforts")
+        parsed = _parse_model_args(args[1:], names)
+        if parsed is None:
+            bad(a, args)
+        cli, model, effort = parsed
+        cat = catalogin(o, a)
+        why = seatok(cat, efforts, f"Self-heals {args[0]} step", model, effort, cli=cli, clis=o.get("clis"))
         if why:
             raise Refused(f"conveyor: {why}; nothing changed", 2)
-        part[step] = {"model": args[1], "effort": f or None}
+        g = resolve_cli(cat, model, cli)
+        part[step] = {"cli": g, "model": model, "effort": effort or None}
     if part:
         h[kind] = part
     else:
@@ -197,9 +265,8 @@ def heals(c, a, args, o):
 
 
 def card(c, a, args, o):
-    """card <issue> clear, card <issue> <builder|reviewer|judge> clear, card <issue> <seat> <model> [effort]: one
-    issue's own seats, each a model the pack's models.allowed (o's allowed) lists for the seat, at an effort its CLI
-    takes (cardok()); clear takes one seat off, or all of them."""
+    """card <issue> clear, card <issue> <builder|reviewer|judge> clear, card <issue> <seat> [<cli>] <model> [effort]:
+    one issue's own seats, keeping cli alongside model; clear takes one seat off, or all of them."""
     if len(args) < 2 or not ISSUE.fullmatch(args[0]):
         bad(a, args)
     n, s = args[0], args[1]
@@ -208,7 +275,7 @@ def card(c, a, args, o):
         if len(args) != 2:
             bad(a, args)
         cards.pop(n, None)
-    elif s not in SEATS or not 3 <= len(args) <= 4 or (args[2] == "clear" and len(args) != 3):
+    elif s not in SEATS or len(args) < 3 or (args[2] == "clear" and len(args) != 3):
         bad(a, args)
     elif args[2] == "clear":
         if cards.get(n) is not None:
@@ -216,23 +283,26 @@ def card(c, a, args, o):
             if cards[n] == {}:
                 del cards[n]
     else:
-        why = cardok(allowedin(o, a), need(o, a, "efforts")[0], s, args[2], args[3] if len(args) == 4 else "")
+        names, efforts = need(o, a, "clinames", "efforts")
+        parsed = _parse_model_args(args[2:], names)
+        if parsed is None:
+            bad(a, args)
+        cli, model, effort = parsed
+        cat = catalogin(o, a)
+        why = seatok(cat, efforts, s, model, effort, cli=cli, clis=o.get("clis"))
         if why:
             raise Refused(f"conveyor: {why}; nothing changed", 2)
+        g = resolve_cli(cat, model, cli)
         one = cards.get(n) or {}
-        one[s] = {"model": args[2], **({"effort": args[3]} if len(args) == 4 else {})}
+        one[s] = {"cli": g, "model": model, **({"effort": effort} if effort else {})}
         cards[n] = one
     c["cards"] = cards
 
 
-def flat(ok):
-    """[okmodels(s)[][]]: every model of okmodels()'s answer, in its order."""
-    return [m for v in ok.values() for m in v]
-
-
-def of(ok, m):
-    """The first CLI of okmodels()'s answer ok that lists m; None with none."""
-    return next((k for k, v in ok.items() if index(v, m) is not None), None)
+def flat(cat, s):
+    """Every model of the catalogue cat in seat s's CLI order."""
+    c = _as_catalog(cat)
+    return [m for k in SEAT_ORDER.get(s, CLIS) for m in c.get(k, ())]
 
 
 def attempt(f):
@@ -244,7 +314,7 @@ def attempt(f):
 
 
 def ocmark(x):
-    """SEATNOW's ocmark: an OpenCode seat's model with its opencode: mark."""
+    """An OpenCode seat's model with its opencode: mark."""
     if x["agent"] == "opencode":
         if not isinstance(x["model"], str):
             raise Fails("startswith() requires string inputs")
@@ -253,58 +323,76 @@ def ocmark(x):
     return x
 
 
-def seatnow(a, s, c):
-    """SEATNOW's seatnow(s; c) of the models.allowed a: the seat s of the record c, {model, effort, agent}; None
-    when it has none (jq's empty)."""
-    ok = okmodels(a, s)
+def seatnow(cat, s, c):
+    """The seat s of the record c from catalogue cat, {model, effort, agent}; None when it has none."""
+    c_map = _as_catalog(cat)
     o = alt(dot(alt(c, {}), {"builder": "model", "reviewer": "reviewer"}[s]), {})
-    if not (dot(o, "model") is not None and (dot(o, "cli") is not None or index(flat(ok), dot(o, "model")) is not None)):
+    om = dot(o, "model")
+    oc = dot(o, "cli")
+    g = resolve_cli(c_map, om, oc) if isinstance(om, str) and om else None
+    # A seat with no explicit cli (e.g. control-defaults.json's reviewer gpt-6.1-sol) falls back to the
+    # catalogue order when its resolved CLI is absent from this host.
+    if g is not None and (oc is not None or g in c_map):
+        m = om
+    else:
         o = {}
-    m = alt(dot(o, "model"), first(flat(ok)))
-    x = ocmark({"model": m, "effort": alt(dot(o, "effort"), "medium"), "agent": alt(dot(o, "cli"), of(ok, m))})
+        m = first(flat(c_map, s))
+        g = resolve_cli(c_map, m) if m is not None else None
+    if m is None or g is None:
+        return None
+    x = ocmark({"model": m, "effort": alt(dot(o, "effort"), "medium"), "agent": g})
     if x["agent"] == "antigravity" or (s == "builder" and x["agent"] == "opencode"):
         x["effort"] = alt(dot(o, "effort"), "")
     return x if isinstance(x["model"], str) and isinstance(x["effort"], str) and x["agent"] is not None else None
 
 
-def judgenow(a, c, r):
-    """JUDGENOW's judgenow(c; r): the review's judge of the record c beside the reviewer's seat r; None with none."""
-    al = okmodels(a, "reviewer")
+def judgenow(cat, c, r):
+    """The review's judge of the record c beside the reviewer's seat r; None with none."""
+    c_map = _as_catalog(cat)
     if not isinstance(dot(r, "agent"), str):
         raise Fails("cannot delete a field of null")
-    ok = {k: v for k, v in al.items() if k != r["agent"]}
     o = alt(dot(alt(c, {}), "judge"), {})
-    g = None if dot(o, "model") is None else alt(dot(o, "cli"), of(al, o["model"]))
-    if g is not None:
-        return ocmark({"model": o["model"], "effort": alt(dot(o, "effort"), "" if g == "antigravity" else "medium"), "agent": g})
-    m = first(flat(ok))
+    om = dot(o, "model")
+    oc = dot(o, "cli")
+    if isinstance(om, str) and om:
+        g = resolve_cli(c_map, om, oc)
+        if g is not None and (oc is not None or g in c_map):
+            return ocmark({"model": om, "effort": alt(dot(o, "effort"), "" if g == "antigravity" else "medium"), "agent": g})
+    other = {k: v for k, v in c_map.items() if k != r["agent"]}
+    m = first(flat(other, "judge"))
     if m is None:
         return None
-    g = of(ok, m)
+    g = resolve_cli(other, m)
+    if g is None:
+        return None
     return {"model": m, "effort": "" if g == "antigravity" else "medium", "agent": g}
 
 
 def cardset(c, n):
-    """PERCARD's cardset(c; n): the seats the record c keeps for the issue n."""
+    """The seats the record c keeps for the issue n."""
     return alt(dot(alt(dot(alt(c, {}), "cards"), {}), n), {})
 
 
-def percard(a, c, n):
-    """PERCARD's percard(c; n): the record c with the issue n's own seats in place of the project's."""
+def percard(cat, c, n):
+    """The record c with the issue n's own seats in place of the project's (preserving cli when set)."""
+    c_map = _as_catalog(cat)
     p = cardset(c, n)
-    ok = {"builder": flat(okmodels(a, "builder")), "reviewer": flat(okmodels(a, "reviewer"))}
-    for k, f, s in (("builder", "model", "builder"), ("reviewer", "reviewer", "reviewer"), ("judge", "judge", "reviewer")):
-        m = dot(dot(p, k), "model")
-        if m is not None and index(ok[s], m) is not None:
-            ef = dot(p[k], "effort")
-            c = setpath(c, [f], {"model": m, "effort": dot(alt(dot(c, f), {}), "effort") if ef is None or ef is False else ef})
+    for k, f in (("builder", "model"), ("reviewer", "reviewer"), ("judge", "judge")):
+        seat_o = dot(p, k)
+        m = dot(seat_o, "model")
+        if isinstance(m, str) and m:
+            g = resolve_cli(c_map, m, dot(seat_o, "cli"))
+            if g is None:
+                raise Refused(f"conveyor: card #{n} {k} names {m} with no CLI, and cannot tell which CLI runs {m}: name its CLI ({', '.join(CLIS)})")
+            ef = dot(seat_o, "effort")
+            entry = {"cli": g, "model": m, "effort": dot(alt(dot(c, f), {}), "effort") if ef is None or ef is False else ef}
+            c = setpath(c, [f], entry)
     return c
 
 
 def cardfit(x, c, n, e, k):
-    """PERCARD's cardfit(c; n; e; k) of the seat x: medium (an Antigravity one "") for a card's seat k that took the
-    project's effort and whose CLI does not take it. A card's OpenCode builder takes none of the project's ("": no
-    variant): OpenCode's variants differ by model, so another model's effort may be one it refuses (issue 3066)."""
+    """medium (an Antigravity one "") for a card's seat k that took the project's effort and whose CLI does not take
+    it. A card's OpenCode builder takes none of the project's ("": no variant)."""
     o = dot(cardset(c, n), k)
     if x is None or dot(o, "model") is None or dot(o, "effort") is not None or x["effort"] is None \
             or (x["agent"] in ("antigravity", "opencode") and x["effort"] == ""):
@@ -316,77 +404,56 @@ def cardfit(x, c, n, e, k):
     return x
 
 
-def fixseat(a, c, k, b):
-    """FIXSEAT's fixseat(c; k; b): the record c's own seat k (fix or testFix), else the builder's b."""
+def fixseat(cat, c, k, b):
+    """The record c's own seat k (fix or testFix), else the builder's b."""
+    c_map = _as_catalog(cat)
     o = dot(alt(c, {}), k)
-    if o is not None and (dot(o, "cli") is not None or index(flat(okmodels(a, "builder")), dot(o, "model")) is not None):
-        return attempt(lambda: seatnow(a, "builder", {"model": o}))
+    m = dot(o, "model")
+    if isinstance(o, dict) and isinstance(m, str) and m:
+        g = resolve_cli(c_map, m, dot(o, "cli"))
+        if g is None:
+            raise Refused(f"conveyor: {k} names {m} with no CLI, and cannot tell which CLI runs {m}: name its CLI ({', '.join(CLIS)})")
+        return seatnow(c_map, "builder", {"model": {**o, "cli": g}})
     return b
 
 
-def picked(a, c, n, seats):
-    """seat()'s PICKSEAT and PICKSEATS: the record c with each (key, seat) of seats as the issue n's own seat key,
-    unless the owner set one whose model the pack allows that seat."""
+def picked(cat, c, n, seats):
+    """The record c with each (key, seat) of seats as the issue n's own seat key, unless the owner set one."""
+    c_map = _as_catalog(cat)
     for k, v in seats:
         x = getpath(c, ["cards", n, k])
-        own = x is not None and dot(x, "model") is not None \
-            and index(flat(okmodels(a, "builder" if k == "builder" else "reviewer")), x["model"]) is not None
+        own = isinstance(x, dict) and isinstance(dot(x, "model"), str) and bool(dot(x, "model")) \
+            and resolve_cli(c_map, x["model"], dot(x, "cli")) is not None
         c = setpath(c, ["cards", n, k], x if own else v)
     return c
 
 
-def seats(a, c, n, e, pick="", picks=""):
-    """seat()'s seats of the record c (text) for the issue n ("": the project's), given the texts of models.allowed
-    a, EFFORTS e, PICKSEAT pick and PICKSEATS picks: the builder's, reviewer's, judge's, fix's and testFix's, each
-    {model, effort, agent} or None."""
+def seats(cat, c, n, e, pick="", picks=""):
+    """seat()'s seats of the record c (text) for the issue n ("": the project's), given the texts of catalogue cat,
+    EFFORTS e, PICKSEAT pick and PICKSEATS picks: builder, reviewer, judge, fix and testFix."""
     text = c
-    a, c, e = load(a), load(c), load(e)
+    cat, c, e = load(cat), load(c), load(e)
     if pick and n:
-        c = picked(a, c, n, [("builder", load(pick))])
+        c = picked(cat, c, n, [("builder", load(pick))])
         text = dump(c)
     if picks and n:
         p = load(picks)
         if not isinstance(p, dict) and p != []:
             raise Fails("PICKSEATS is not an object")
-        c = picked(a, c, n, list(p.items()) if p else [])
+        c = picked(cat, c, n, list(p.items()) if p else [])
         text = dump(c)
-    # A record whose text has no key "<issue>" keeps no seats for the card: the project's.
     if f'"{n}":' not in text:
         n = ""
-    pc = percard(a, c, n)
-    b = cardfit(attempt(lambda: seatnow(a, "builder", pc)), c, n, e, "builder")
-    r = cardfit(attempt(lambda: seatnow(a, "reviewer", pc)), c, n, e, "reviewer")
-    rj = attempt(lambda: seatnow(a, "reviewer", c))
-    j = None if rj is None else cardfit(attempt(lambda: judgenow(a, pc, rj)), c, n, e, "judge")
-    return [b, r, j, fixseat(a, c, "fix", b), fixseat(a, c, "testFix", b)]
-
-
-def allowed(pack, report, models0):
-    """modelsallowed()'s answer, as jq -c prints it, from the texts of the pack's models.allowed ("": none), the host's
-    report (HOST_R; "": none) and MODELS0: "" when it prints nothing; Fails where its jq fails."""
-    h = load(report or "null")
-    if pack:
-        p = load(pack)
-        if h is not None and not isinstance(h, dict):
-            return ""
-        x = dot(h, "codex")
-        if isinstance(p, dict) and isinstance(x, list) and isinstance(p.get("codex"), list) and p["codex"]:
-            out = []
-            for m in p["codex"] + x:
-                if index(out, m) is None:
-                    out.append(m)
-            p = {**p, "codex": out}
-        return dump(p)
-    d, x = load(models0), dot(h, "codex")
-    if isinstance(x, list) and x:
-        d = {**d, "codex": x}
-    elif isinstance(h, dict) and "codex" not in h:
-        d = {**d, "codex": []}
-    return dump(d)
+    pc = percard(cat, c, n)
+    b = cardfit(attempt(lambda: seatnow(cat, "builder", pc)), c, n, e, "builder")
+    r = cardfit(attempt(lambda: seatnow(cat, "reviewer", pc)), c, n, e, "reviewer")
+    rj = attempt(lambda: seatnow(cat, "reviewer", c))
+    j = None if rj is None else cardfit(attempt(lambda: judgenow(cat, pc, rj)), c, n, e, "judge")
+    return [b, r, j, fixseat(cat, c, "fix", b), fixseat(cat, c, "testFix", b)]
 
 
 def missing(x, h):
-    """MISSING's missing(h) of the seat x: why its CLI cannot start on this host; None when it can."""
+    """Why seat x's CLI cannot start on this host; None when it can."""
     if x is None or x["agent"] is None:
         return None
     if not isinstance(h, dict):
@@ -397,8 +464,7 @@ def missing(x, h):
 
 
 def offer(s, e, h):
-    """SETTINGS' offer(s; h): each CLI of the host's report h with its models and the efforts it takes in seat s (jq's
-    with_entries reads an empty list as {})."""
+    """Each CLI of the host's report h with its models and the efforts it takes in seat s."""
     if h == []:
         return {}
     if not isinstance(h, dict):
@@ -407,15 +473,13 @@ def offer(s, e, h):
 
 
 def agylisted(h):
-    """The host's report h's antigravity list (jq's (h | objects | .antigravity) // [] | arrays); [] with none."""
+    """The host's report h's antigravity list; [] with none."""
     x = h.get("antigravity") if isinstance(h, dict) else None
     return x if isinstance(x, list) else []
 
 
 def modeleffs(m, g, e, h):
-    """OKMODELS' modeleffs(g; e; h) (lib/paths.sh) of the model m of the CLI g: an Antigravity model's efforts are those
-    the host's report h lists a slug for (its name with no effort at its end, then -<effort>); none listed, and a model
-    of another CLI, its CLI's EFFORTS (e)."""
+    """The efforts model m of CLI g takes from EFFORTS (e) and host report h."""
     if g != "antigravity":
         return dot(e, g)
     every = e["antigravity"]
@@ -423,56 +487,57 @@ def modeleffs(m, g, e, h):
     return [f for f in every if f"{s}-{f}" in listed] or every
 
 
-def byagy(ok, e, h):
-    """SETTINGS' byagy(ok): {<model>: its efforts (modeleffs)} for each Antigravity model of ok and of the report h,
-    each of the report's by its slug and by its name with no effort at its end. EFFORTS' antigravity list is read only
-    for a model, as the jq reads it: efforts with no antigravity key and no Antigravity model give {}."""
+def byagy(cat, e, h):
+    """{<model>: its efforts (modeleffs)} for each Antigravity model of cat and of the report h."""
     out, cut = {}, lambda: "-(" + "|".join(e["antigravity"]) + ")$"
-    for m in ok["antigravity"] + [y for x in agylisted(h) if isinstance(x, str) for y in (x, re.sub(cut(), "", x))]:
+    for m in list(cat.get("antigravity") or ()) + [y for x in agylisted(h) if isinstance(x, str) for y in (x, re.sub(cut(), "", x))]:
         out[m] = modeleffs(m, "antigravity", e, h)
     return out
 
 
-def bycli(ok):
-    """SETTINGS' bycli: okmodels()'s answer with each OpenCode model's opencode: mark left out."""
-    return {k: [re.sub("^opencode:", "", m, count=1) for m in v] for k, v in ok.items()}
+def bycli(cat):
+    """The catalogue with each OpenCode model's opencode: mark left out."""
+    return {k: [re.sub("^opencode:", "", m, count=1) for m in v] for k, v in cat.items()}
 
 
-def one(a, c, e, h, s, now):
-    """SETTINGS' one(s; k; now): the settings of the seat s (builder or reviewer), now being its seat in force."""
-    ok = okmodels(a, s)
+def one(cat, c, e, h, s, now):
+    """The settings of the seat s (builder or reviewer), now being its seat in force."""
+    c_map = _as_catalog(cat)
     o = alt(dot(alt(c, {}), {"builder": "model", "reviewer": "reviewer"}[s]), {})
-    put = dot(o, "model") is not None and (dot(o, "cli") is not None or index(flat(ok), dot(o, "model")) is not None)
+    om = dot(o, "model")
+    oc = dot(o, "cli")
+    g_o = resolve_cli(c_map, om, oc) if isinstance(om, str) and om else None
+    put = g_o is not None and (oc is not None or g_o in c_map)
     g = dot(now, "agent")
     return {"model": alt(dot(now, "model"), None), "effort": alt(dot(now, "effort"), None),
             "modelFrom": "control" if put else "seed", "effortFrom": "control" if put and dot(o, "effort") is not None else "seed",
-            "choices": flat(ok), "allowed": bycli(ok),
+            "choices": flat(c_map, s), "models": bycli(c_map),
             "efforts": dot(e, alt(g, {"builder": "claude", "reviewer": "codex"}[s])),
-            "agent": alt(g, None), "modelEfforts": byagy(ok, e, h), "clis": offer(s, e, h), "missing": missing(now, h)}
+            "agent": alt(g, None), "modelEfforts": byagy(c_map, e, h), "clis": offer(s, e, h), "missing": missing(now, h)}
 
 
-def judging(a, c, e, h, r):
-    """SETTINGS' judge: the settings of the review's judge beside the reviewer's seat r."""
-    al = okmodels(a, "reviewer")
-    j = judgenow(a, c, r)
+def judging(cat, c, e, h, r):
+    """The settings of the review's judge beside the reviewer's seat r."""
+    c_map = _as_catalog(cat)
+    j = judgenow(c_map, c, r)
     o = alt(dot(alt(c, {}), "judge"), {})
     put = j is not None and dot(o, "model") is not None and (dot(o, "cli") is None or same(o["cli"], j["agent"])) \
         and same(ocmark({"model": o["model"], "agent": j["agent"]})["model"], j["model"])
+    other = {k: v for k, v in c_map.items() if k != r["agent"]}
     return {**(j or {"model": None, "effort": None, "agent": None}),
             "modelFrom": "control" if put else "seed", "effortFrom": "control" if put and dot(o, "effort") is not None else "seed",
-            "choices": flat(al), "allowed": bycli(al), "efforts": [] if j is None else dot(e, j["agent"]),
-            "default": first([m for k, v in al.items() if k != r["agent"] for m in v]), "modelEfforts": byagy(al, e, h),
+            "choices": flat(c_map, "judge"), "models": bycli(c_map), "efforts": [] if j is None else dot(e, j["agent"]),
+            "default": first(flat(other, "judge")), "modelEfforts": byagy(c_map, e, h),
             "clis": offer("judge", e, h),
             "missing": missing(j, h)}
 
 
-def settings(a, c, e, h):
-    """modelsettings()'s answer (SETTINGS' settings(c; e; h)), as jq -c prints it, from the texts of models.allowed
-    a, the control record c, EFFORTS e and the host's report h: "" when a is none; Fails where its jq fails."""
+def settings(cat, c, e, h):
+    """modelsettings()'s answer as JSON text, from catalogue cat, control record c, EFFORTS e and host report h."""
     c, e, h = load(c), load(e), load(h)
-    if not a.strip():
+    if not cat.strip():
         return ""
-    a = load(a)
-    b, r = seatnow(a, "builder", c), seatnow(a, "reviewer", c)
-    return dump({"builder": one(a, c, e, h, "builder", b), "reviewer": one(a, c, e, h, "reviewer", r),
-                 "judge": None if r is None else judging(a, c, e, h, r)})
+    c_map = _as_catalog(load(cat))
+    b, r = seatnow(c_map, "builder", c), seatnow(c_map, "reviewer", c)
+    return dump({"builder": one(c_map, c, e, h, "builder", b), "reviewer": one(c_map, c, e, h, "reviewer", r),
+                 "judge": None if r is None else judging(c_map, c, e, h, r)})

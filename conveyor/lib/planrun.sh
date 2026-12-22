@@ -125,12 +125,9 @@ planrunusd() {
 }
 . "$HERE/lib/planrename.sh" || exit 1
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
-# here (hostclis(), MISSING); a Claude or Codex model in modelsallowed(); an OpenCode one opencode:<provider>/<model>; an
-# Antigravity one an agy slug listed by `agy models`; the effort one that model takes (modeleffs(): an Antigravity
-# model's are those the host's report lists it with, else EFFORTS), as `control <seat>` checks a seat: agy's list asked
-# afresh (climodels()), as a report not yet read lists no Antigravity model and lets each effort through, and not
-# written to the report, which is the belt's; a list that cannot be read or does not list the model refuses the plan
-# (bug: each effort went through).
+# here (hostclis(), MISSING); a well-formed model name (OpenCode: opencode:<provider>/<model>, Antigravity: agy slug
+# shape); the effort one that model takes (modeleffs(): an Antigravity model's are those the host's report lists it
+# with, else EFFORTS). No list restricts which models a plan may run on.
 # A Claude plan runs on an account free of the cards' guard, else on the cards' own while the guard lets them go on
 # (planacct()); PLANSHARED is set (1) for the cards' own, read by plango() for the start event.
 planseat() {
@@ -138,21 +135,16 @@ planseat() {
   [[ -n $1 && " $CLINAMES " == *" $1 "* ]] || { plandie "a plan runs on ${CLINAMES// /, }, not ${1:-no CLI}; nothing started"; return; }
   modelname "$2" || { plandie "\"$2\" is no model name; nothing started"; return; }
   case $1 in
-    claude | codex)
-      modelallowed "$1" "$2" x || { plandie "$x; nothing started"; return; } ;;
     opencode) [[ $2 =~ ^opencode:[^/[:space:]]+/[^[:space:]]+$ ]] || { plandie "an OpenCode model is named opencode:<provider>/<model>, not $2; nothing started"; return; } ;;
     antigravity) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { plandie "\"$2\" is no agy model; nothing started"; return; } ;;
   esac
-  hc=$(hostclis) || return 1
+  hc=$(hostclis) || { plandie "the models in force could not be read; nothing started"; return; }
   if [ "$1" = antigravity ]; then
-    x=$(climodels antigravity) || { plandie "agy's list of models could not be read, so the efforts $2 takes are not known; nothing started"; return; }
-    hc=$(jq -c --argjson l "$x" '.antigravity = $l' <<<"$hc") || return 1
-    jq -en --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$OKMODELS"'$m | agyhas($e; $h)' >/dev/null \
-      || { plandie "agy does not list model $2: start a new plan on a model \`agy models\` lists; nothing started"; return; }
+    x=$(climodels antigravity 2>/dev/null) && [ -n "$x" ] && hc=$(jq -c --argjson l "$x" '.antigravity = $l' <<<"$hc") || :
   fi
   x=$(jq -rn --argjson h "$hc" --arg c "$1" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
   [ -z "$x" ] || { plandie "$x; nothing started"; return; }
-  es=$(jq -cn --arg a "$1" --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$OKMODELS"'$m | modeleffs($a; $e; $h)') || return 1
+  es=$(jq -cn --arg a "$1" --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$MODELCAT"'$m | modeleffs($a; $e; $h)') || return 1
   jq -en --argjson e "$es" --arg x "$3" '$e | index($x)' > /dev/null || { plandie "$2 takes the effort $(jq -r 'join(", ")' <<<"$es"), not ${3:-none}; nothing started"; return; }
   PLANSHARED=''
   [ "$1" != claude ] || { x=$(planacct) || { plandie "$x; nothing started"; return; }; }

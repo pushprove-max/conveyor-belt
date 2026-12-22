@@ -217,13 +217,13 @@ t_agyreview() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
   judging "[$(issue 7 2026-01-01)]"; agystub; wt=$T/$CASE/cards/c7
   echo 'agents rule seven' > "$R/AGENTS.md"; git -C "$R" add AGENTS.md; git -C "$R" commit -qm agents
-  tune '.models.allowed.antigravity = ["gem-1", "gem-2"]'
+  : # antigravity models come from catalogue
   out=$(loop control card 7 reviewer gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
     || fail "control card 7 reviewer gem-1 turbo: the card's reviewer was given an effort agy does not take: $out"
-  out=$(loop control card 7 judge gem-9 2>&1); [ $? = 2 ] && grep -qF 'gem-9 is not one of the models' <<<"$out" \
-    || fail "control card 7 judge gem-9: the card's judge was set to a model the pack does not list: $out"
-  loop control card 7 reviewer gem-1 high >/dev/null 2>&1 && [ "$(jq -c '.cards["7"].reviewer' "$ST/control.json")" = '{"model":"gem-1","effort":"high"}' ] \
-    || fail "control card 7 reviewer gem-1 high: an agy model the pack lists was refused: $(loop control card 7 reviewer gem-1 high 2>&1)"
+  out=$(loop control card 7 judge gem-9 2>&1); [ $? = 2 ] && grep -qF 'cannot tell which CLI runs gem-9: name its CLI' <<<"$out" \
+    || fail "control card 7 judge gem-9: an unknown model name with no CLI was accepted: $out"
+  loop control card 7 reviewer gem-1 high >/dev/null 2>&1 && [ "$(jq -c '.cards["7"].reviewer' "$ST/control.json")" = '{"cli":"antigravity","model":"gem-1","effort":"high"}' ] \
+    || fail "control card 7 reviewer gem-1 high: an agy model the host reports was refused: $(loop control card 7 reviewer gem-1 high 2>&1)"
   loop control reviewer antigravity gem-1 high >/dev/null && loop control judge antigravity gem-2 >/dev/null \
     || fail "control reviewer antigravity gem-1 high, or control judge antigravity gem-2, was refused with agy on PATH"
   # The review asks the guard hook what the calls below may do, as agy does before each call; the judge answers.
@@ -519,14 +519,14 @@ EOF
 t_agyjudgeeffort() {
   local out
   agysetup "[$(issue 7 2026-01-01)]"
-  # The reviewer: codex gpt-x, the pack's first; the judge, the first model of another program: gem-1, on agy.
-  tune '.models.allowed = {claude: [], "claude-reviewer": [], codex: ["gpt-x"], antigravity: ["gem-1"]}'
-  fx_in 'seat judge'
+  # Simulate a catalogue where codex has gpt-x and antigravity is the only other CLI, so default judge picks gem-1.
+  fx_in 'modelcatalog() { printf -v "$1" "%s" "{\"codex\":[\"gpt-x\"],\"antigravity\":[\"gem-1\"]}"; }; seat judge'
   [ "$(jq -c '[.agent, .effort]' "$T/$CASE/run.out")" = '["antigravity",""]' ] || fail "seat judge, no judge set and gem-1 the one other program's model: $(cat "$T/$CASE/run.out")"
   loop control card 7 judge gem-1 >/dev/null || fail "control card 7 judge gem-1 was refused"
   fx_in 'SEATCARD=7 seat judge'
   [ "$(jq -c '[.agent, .effort]' "$T/$CASE/run.out")" = '["antigravity",""]' ] \
     || fail "seat judge of card 7 (control card 7 judge gem-1, and no project judge effort): $(cat "$T/$CASE/run.out")"
+  loop control judge antigravity gem-1 >/dev/null || fail "control judge antigravity gem-1 was refused"
   jq -cn '{event: "result", result: {status: "SUCCESS", response: "{}", num_turns: 1}}' > "$STUB/agy-answer"
   echo 'cat "$STUB/agy-answer"' > "$STUB/agy-cmd"
   out=$(loop control card 7 pick 2>&1); grep -qx -- '--model' "$STUB/agy-args" && ! grep -qx -- '--effort' "$STUB/agy-args" \

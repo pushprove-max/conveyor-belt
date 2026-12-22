@@ -341,7 +341,7 @@ BENCH_RUNS_MAX = 100  # the runs one Archive, Restore or Delete names
 BENCH_ARMID = re.compile(r'arm-[0-9a-f]{12}')  # a saved arm's revision ID, as bench swe arms save prints it
 # A Start's or a check's --settings and a saved arm's spec are each one JSON object sent as one argument, of at most
 # BENCH_JSON_MAX characters. Their fields are checked here as bench swe's swe_settings and swe_armsave check their shape;
-# the engine still checks what only the build machine knows (its CPUs and memory, the models the project allows).
+# the engine still checks what only the build machine knows (its CPUs and memory, its installed CLIs and efforts).
 BENCH_JSON_MAX = 4096
 BENCH_CPUS_MAX = 1024
 BENCH_MEMORY = re.compile(r'([1-9][0-9]{0,6})([mg])')
@@ -648,8 +648,8 @@ def kept_history(directory, inm=None, zipped=False):
 
 def pick_model_ok(x):
     """Whether x is one model of a seat's pick list as `conveyor.sh pick models` takes it: <model>, or
-    <model>=<min>-<max> with either bound empty (none on that side) or an effort word. The command checks that the seat
-    allows the model and that its program takes the efforts."""
+    <model>=<min>-<max> with either bound empty (none on that side) or an effort word. The command checks that its
+    program resolves and takes the efforts."""
     if not isinstance(x, str):
         return False
     m, eq, r = x.partition('=')

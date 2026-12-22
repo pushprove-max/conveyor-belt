@@ -625,7 +625,7 @@ def _tests_of(rec):
         tests_out = tests
     ta = g(rec, "snap", "testActions")
     ta_out = ({"limit": ta.get("limit"), "actions": ta.get("actions"),
-               "allowed": ta.get("allowed"), "debug": ta.get("debug")} if isinstance(ta, dict) else None)
+               "models": ta.get("models"), "debug": ta.get("debug")} if isinstance(ta, dict) else None)
     ctl = g(rec, "snap", "control")
     ms = g(rec, "snap", "modelSettings")
     clis = (g(ms, "judge", "clis") or g(ms, "reviewer", "clis")) if isinstance(ms, dict) else None

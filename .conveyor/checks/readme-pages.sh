@@ -154,8 +154,6 @@ testSlots
 "mode": "pause"
 claudeProxy
 models.claudeProxy
-models.allowed
-models.allowed["codex-builder"]
 auto.reserved
 review.proof
 review.wording
@@ -201,8 +199,6 @@ opencode:<provider>/<model>
 claude
 codex
 opencode
-codex-builder
-claude-reviewer
 mattpocock-skills
 flock
 gh

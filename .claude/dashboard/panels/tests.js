@@ -127,7 +127,7 @@
 // `conveyor.sh testrules guard|set`), and the log of what the rules filed and stopped.
 // Its part (dashboard.sh, tests): {repo (null: none is steered), tests (the snapshot's: settings, rules, files (each
 // with its optimize issues, each with its url, and removed), slower, edits, totals; null from a snapshot without it),
-// testActions ({limit, actions, allowed:
+// testActions ({limit, actions, models:
 // the pack's models by CLI, offered after a CLI's own}), control (the control record: its tests, the Tests model),
 // clis (the host's CLIs, {models: null when it lists none, efforts} each), flaky ([{case, count, issue, files, off}]), testMap
 // (conveyor/lib/testmap.sh mapboard(): state, as the map page shows it, with made, seconds, updated and notMapped; tool or toolWhy; suiteSec; build,

@@ -83,7 +83,7 @@ all of them at every turn (`clis`, `codexready`) and the card again at each sess
 ## What changed
 
 - `seat` works out the builder's, the reviewer's and the judge's seats in one `jq` run and keeps them, keyed on the
-  control record's and `models.allowed`'s text (`SEAT_K`, lib/control.sh); `judgeseat` asks it.
+  control record's and the model catalogue's text (`SEAT_K`, lib/control.sh); `judgeseat` asks it.
 - `hostclis` reads CLIS in one `jq` run, not three, and keeps the report, keyed on CLIS's text and the CLIs installed
   (`HOST_K`); whether it is due is bash's clock (`EPOCHSECONDS`), not a `jq` run.
 - `seatready` keeps why each seat cannot start while the host's report is the same (`READY_H`).

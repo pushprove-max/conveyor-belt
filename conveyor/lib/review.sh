@@ -116,7 +116,7 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
 review() { # <worktree> <brief> [instructions, in place of REVIEW]
   local model effort agent s e rc t ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
   newtexts ins; newtexts br # the new code's texts in place of the old code's, for a card that switched (newtexts(), lib/session.sh)
-  e=$(mktemp) || { echo "the reviewer's seat could not be looked up: no temporary file for its errors"; return 1; }; s=$(seat reviewer 2>"$e") || { s=$(tr -s '\n' ' ' < "$e"); rm -f "$e"; if [ -n "$s" ]; then echo "the reviewer's seat could not be worked out: ${s% }"; else echo "the pack's models.allowed lists no reviewer model"; fi; return 1; }; rm -f "$e"; jqget "$s" model model effort effort agent agent || { echo "the reviewer's seat is not one this engine reads: $s"; return 1; } # a failed lookup (seat()'s stderr, in $e) is named with its error, never taken for an empty seat
+  e=$(mktemp) || { echo "the reviewer's seat could not be looked up: no temporary file for its errors"; return 1; }; s=$(seat reviewer 2>"$e") || { s=$(tr -s '\n' ' ' < "$e"); rm -f "$e"; if [ -n "$s" ]; then echo "the reviewer's seat could not be worked out: ${s% }"; else echo "no reviewer model could be resolved"; fi; return 1; }; rm -f "$e"; jqget "$s" model model effort effort agent agent || { echo "the reviewer's seat is not one this engine reads: $s"; return 1; } # a failed lookup (seat()'s stderr, in $e) is named with its error, never taken for an empty seat
   rc=$(seatwait reviewer "$s" "$1" review) || { echo "$rc"; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
   rm -f "$1.review.new" "$1.spent" "$1.trust"
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
@@ -590,7 +590,7 @@ judgecall() { local jrc; : > "$1.live.judge" 2>/dev/null; judgecall1 "$@"; jrc=$
 judgecall1() { # <worktree> <instructions> <the brief and the findings>: judgecall()'s call
   # shellcheck disable=SC2034 # PROXY_ROLE is read by proxyroute() in lib/control.sh
   local s=${CALLSEAT:-} model effort agent d p rc sec s0 f='' roll run='' t='' js=() n=0 mid='' PROXY_ROLE=reviewer # the review's route (proxyroute())
-  [ -n "$s" ] || s=$(judgeseat) || { jq -cn '{failed: "the control record names no judge, and the pack allows the review no model of another family than the reviewer runs on"}'; return 1; }
+  [ -n "$s" ] || s=$(judgeseat) || { jq -cn '{failed: "the control record names no judge, and no installed CLI offers a model of another family than the reviewer runs on"}'; return 1; }
   jqget "$s" model model effort effort agent agent || model='' effort='' agent=''
   d=$(seatwait judge "$s" "$1" "${CALLSTEP:-review}") || { jq -cn --arg m "$model" --arg r "$d" '{model: $m, failed: $r}'; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
   rm -f "$1.stalled"; sec=$SECONDS s0=$SECONDS
@@ -897,7 +897,7 @@ judgecommit() { # <card> <issue> <worktree> <fields json>
   printf '%s\n' "$out"
 }
 # The review beside the worktree, judged: prints the review's fields, with judge (above) when the judge was asked.
-# The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
+# The judge is the light one (judgelight()) when the record sets one and lightok() holds, else the
 # judge seat (judgeseat()). With JUDGEHOLD=1, side effects wait in <worktree>.judge.hold for judgecommit().
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees>]]]
   local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
@@ -913,8 +913,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   if ! { judgemarks "$wt" "$ja" > "$wt.judge.marks" && jq -e 'length > 0' "$wt.judge.marks" > /dev/null; } 2>/dev/null; then
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
-    ! { light=$(judgelight) && lightok "$wt" || light=''
-      j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt "$rare")" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
+    ! { if ! light=$(judgelightfor "$wt"); then j=$light; false; else j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt "$rare")" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; fi; }; then stood=1
   # What it said of each finding: its last decision line, an accepted one with its reason and cost,
   # else the finding is accepted. Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its last decision line. A line for no finding of the

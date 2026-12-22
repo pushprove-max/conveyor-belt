@@ -110,29 +110,19 @@ EOF
   [[ $out == *"FAIL antigravity guard"* ]] || fail "missed the finish denial: $out"
 }
 
-# Bug: the Board's seat lists were the pack's models.allowed, so a CLI installed on the host was offered only when its
-# models were written into the pack, and one that was not installed was offered all the same. Here the report names
-# exactly the CLIs on PATH and the models each one lists (Codex's hidden one and OpenCode's line that is no model left
-# out; Claude Code, which lists none, with null, so the Board takes a typed name); each seat is offered them with the
-# efforts its CLI takes there (the OpenCode builder OpenCode's six too: bug, it was offered none), the judge the reviewer's CLI too; a CLI taken off PATH
-# is gone from the snapshot at once, though the report read before still names it; and the snapshot runs no CLI while
-# that report is younger than CLI_TTL (Codex, asked then, would list none: its catalog is gone).
-# Bug: a snapshot never read the CLIs' models, so on a host where the loop had never run (no host's report) the Board's
-# snapshot path, `conveyor.sh snapshot` over ssh with no `watch` feed, offered Codex and OpenCode with no models, and
-# kept offering a model list CLI_TTL old. Here the first snapshot reads them and keeps the report, and one taken once
-# that report is CLI_TTL old reads them again.
-# Bug: Claude Code lists no models, so the Builder's model was a text box while the Judge's was a list. Each seat is
-# given the pack's models.allowed by CLI (the judge's with the reviewer's Codex too), the list the Board offers then.
-# One case, one setup: as two cases (clislist, clisfresh) the file used 12.6 CPU s in a card's test step, over its 8.
+# Bug: the Board's seat lists came from a pack list instead of the installed CLIs and built-in MODELS0.
+# Here the report names the CLIs on PATH and the models each one lists (Claude Code, which lists none, with null);
+# each seat's `models` object holds the full catalogue by CLI (no `allowed` key), with reported models first then
+# built-in MODELS0; a CLI taken off PATH is gone from the snapshot at once; and a report CLI_TTL old is read again.
 t_clislist() {
   clisetup "[$(issue 7 2026-01-01)]"
   export PATH; PATH=$(on claude codex opencode)
   [ ! -e "$ST/clis.json" ] || fail "the case did not start with no host's report"
-  out=$(loop snapshot --fresh | jq -c --slurpfile p "$R/.conveyor/project.json" '.modelSettings | [.builder.clis, .reviewer.clis.opencode, .judge.clis],
-    [.builder.allowed.claude == $p[0].models.allowed.claude, (.builder.allowed.claude | length > 0), (.judge.allowed | has("codex"))]') || fail "snapshot exited non-zero"
+  out=$(loop snapshot --fresh | jq -c '.modelSettings | [.builder.clis, .reviewer.clis.opencode, .judge.clis],
+    [(.builder | has("allowed") | not), (.builder.models.claude | length > 0), (.builder.models.codex | index("gpt-a") == 0), (.judge.models | has("codex"))]') || fail "snapshot exited non-zero"
   [ "$(sed -n 1p <<<"$out")" = '[{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}},{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]},{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}}]' ] \
     || fail "a snapshot on a host with no report does not offer each seat the installed CLIs and the models they list (the judge the reviewer's Codex too): $out"
-  [ "$(sed -n 2p <<<"$out")" = '[true,true,true]' ] || fail "the seats are not given the pack's models by CLI, or the judge is not offered the reviewer's: $out"
+  [ "$(sed -n 2p <<<"$out")" = '[true,true,true,true]' ] || fail "the seats did not expose models by CLI without allowed: $out"
   [ "$(jq -c .clis.codex "$ST/clis.json" 2>/dev/null)" = '["gpt-a","gpt-b"]' ] || fail "the snapshot did not keep the host's report: $(cat "$ST/clis.json" 2>&1)"
   rm "$STUB/codex-models"
   out=$(PATH=$(on claude codex) loop snapshot --fresh | jq -c '[.modelSettings.builder.clis | keys, .codex.models] + [.modelSettings.judge.clis | keys]')
@@ -293,7 +283,7 @@ cliengine() { # <report json> <commands>
 # First setup used built-in seats, missing Codex's first model and choosing Codex even when absent.
 t_clisfirstseat() {
   cliengine '{"px":false,"clis":{"codex":["gpt-a","gpt-b"]}}' 'firstseat'
-  [ "$(cat "$STUB/eng.out")" = 'claude codex gpt-a' ] || fail "first setup chose the wrong reviewer: $(cat "$STUB/eng.out")"
+  [ "$(cat "$STUB/eng.out")" = 'claude claude codex gpt-a' ] || fail "first setup chose the wrong reviewer: $(cat "$STUB/eng.out")"
 }
 firstseat() {
   local PACK=$STUB/missing HOST=$STUB/routes
@@ -301,50 +291,62 @@ firstseat() {
   . "$HERE/lib/setup.sh"
   echo '{"claudeProxy":{},"codexProxy":{}}' > "$HOST"
   routeask || return 1
-  printf '%s ' "${rcli[reviewer]}"
+  # Bug caught (#3917 E1): default control record (gpt-6.1-sol, no cli) stayed on codex when codex was absent.
+  printf '%s %s ' "${rcli[reviewer]}" "$(seat reviewer "$CTL0" | jq -r .agent)"
   PATH=$(on claude codex)
   routeask || return 1
   echo "${rcli[reviewer]} $(seat reviewer null | jq -r .model)"
 }
 
-# A stale first-run reviewer silently fell through to another model. The judge could also switch CLIs.
+# Bug (#3917): a pack with a narrow legacy allowed list hid built-in Claude models or reported CLI models,
+# or refused unlisted models on control actions.
 t_clisdefaults() {
-  cliengine '{"clis":{"codex":["gpt-a","gpt-b"]}}' 'firstdefaults' || fail "first seats: $(cat "$STUB/eng.out")"
-  [ "$(cat "$STUB/eng.out")" = $'codex gpt-a\ngpt-b\nclaude build-a\nclaude judge-a\noriginal' ] \
-    || fail "wrong first seats or default: $(cat "$STUB/eng.out")"
-  [ "$(cat "$STUB/default.err")" = 'conveyor: the default model gpt-6.1-sol is not in force; gpt-a is used' ] \
-    || fail "wrong default warning: $(cat "$STUB/default.err")"
-  # The seat reader alone can pick both replacements silently.
-  local defaults=$SRC/lib/control-defaults.json
-  grep -Fxq "conveyor: the default model $(jq -r .model.model "$defaults") is not in force; build-a is used" "$STUB/other.err" \
-    || fail "missing builder warning: $(cat "$STUB/other.err")"
-  grep -Fxq "conveyor: the default model $(jq -r .judge.model "$defaults") is not in force; judge-a is used" "$STUB/other.err" \
-    || fail "missing judge warning: $(cat "$STUB/other.err")"
-}
-firstdefaults() {
-  local PACK=$STUB/project.json CONTROL=$STUB/control.json
-  PATH=$(on claude codex)
-  seat reviewer 2>"$STUB/default.err" | jq -er '.agent + " " + .model' || return 1
-  [ ! -e "$CONTROL" ] || return 1
-  defaultmodel codex gpt-b 2>>"$STUB/default.err"
-  printf '%s\n' "$CTL0" > "$CONTROL"
-  jq '.models.allowed = {claude:["build-a"],"claude-reviewer":["judge-a"],codex:["gpt-a"]}' "$R/.conveyor/project.json" > "$PACK"
-  { seat builder; seat judge; } 2>"$STUB/other.err" | jq -r '.agent + " " + .model'
-  echo '{' > "$PACK"
-  defaultmodel claude original 2>>"$STUB/default.err"
-  [ "$(<"$CONTROL")" = "$(jq -c 'del(.defaults)' "$CODE/lib/control-defaults.json")" ]
+  clisetup "[$(issue 7 2026-01-01)]"
+  export PATH; PATH=$(on claude codex opencode)
+  local agy=$CLIDIR/agy; mkdir -p "$agy"
+  # stub: Antigravity model lister for #3917 catalogue test.
+  printf '#!/usr/bin/env bash\n[ "$1" = models ] || exit 1\necho "gem-stub-1 Stub"\n' > "$agy/agy"; chmod +x "$agy/agy"
+  export PATH="$agy:$PATH"
+  tune '.models = {allowed: {claude: ["claude-old-only"]}}'
+  # Done-when #1: snapshot offers every built-in Claude model plus reported Codex, OpenCode and Antigravity models.
+  local m0; m0=$(sed -n "s/^MODELS0='\(.*\)'/\1/p" "$SRC/lib/paths.sh")
+  out=$(loop snapshot --fresh | jq -c --argjson m0 "$m0" '.modelSettings | [.builder, .reviewer, .judge] | map(
+    [(.models.claude == $m0.claude), (.models.codex | index("gpt-a") != null), (.models.opencode | index("prov/m-1") != null), (.models.antigravity | index("gem-stub-1") != null)])') || fail "snapshot failed"
+  [ "$out" = '[[true,true,true,true],[true,true,true,true],[true,true,true,true]]' ] || fail "legacy allowed list hid models: $out"
+  # Done-when #2: control actions accept models in no list and save cli.
+  loop control model claude claude-new-99 high >/dev/null || fail "control model refused unlisted"
+  loop control reviewer codex gpt-new-99 medium >/dev/null || fail "control reviewer refused unlisted"
+  loop control judge claude claude-judge-99 low >/dev/null || fail "control judge refused unlisted"
+  loop control tests codex gpt-tests-99 medium >/dev/null || fail "control tests refused unlisted"
+  loop control judge light claude-light-99 low >/dev/null || fail "control judge light refused unlisted"
+  loop control heals fix.fixer claude-heal-99 high >/dev/null || fail "control heals refused unlisted"
+  loop control card 7 builder claude-card-99 high >/dev/null || fail "control card refused unlisted"
+  [ "$(jq -r .model.model "$ST/control.json")" = claude-new-99 ] || fail "model not saved"
+  [ "$(jq -r .reviewer.model "$ST/control.json")" = gpt-new-99 ] || fail "reviewer not saved"
+  [ "$(jq -r .judge.model "$ST/control.json")" = claude-judge-99 ] || fail "judge not saved"
+  [ "$(jq -r .tests.model "$ST/control.json")" = gpt-tests-99 ] || fail "tests not saved"
+  [ "$(jq -r .judgeLight.model "$ST/control.json")" = claude-light-99 ] || fail "judgeLight not saved"
+  [ "$(jq -r .heals.fix.fixer.model "$ST/control.json")" = claude-heal-99 ] || fail "heals.fix.fixer not saved"
+  [ "$(jq -r '.cards["7"].builder.model' "$ST/control.json")" = claude-card-99 ] || fail "cards[7].builder not saved"
+  # Done-when #3: card's own unlisted seat is in force, not default.
+  SEATCARD=7 fx_in 'seat builder'; [ "$RC" = 0 ] && out=$(jq -r .model "$T/$CASE/run.out") || fail "seat builder failed"
+  [ "$out" = claude-card-99 ] || fail "card seat fell back to default: $out"
+  # Done-when #4: unknown name without CLI refused with "name its CLI", accepted with CLI.
+  out=$(loop control card 7 builder mystery-99 2>&1); [ $? = 2 ] && [[ $out == *"name its CLI"* ]] || fail "unknown name not refused asking for CLI: $out"
+  loop control card 7 builder codex mystery-99 >/dev/null || fail "unknown name with CLI refused"
+  # Done-when #5: uninstalled CLI and unsupported effort still refused.
+  out=$(PATH=$(on claude) loop control model codex gpt-new-99 medium 2>&1); [ $? = 2 ] || fail "uninstalled CLI not refused: $out"
+  out=$(loop control model claude claude-new-99 bogus 2>&1); [ $? = 2 ] || fail "unsupported effort not refused: $out"
 }
 
-# Neon must be selectable both with this project's pack and with no model list.
+# Neon must be selectable from MODELS0 when agy is installed and with no model list.
 t_clisneon() {
-  cliengine '{}' 'neonchoices' || fail "missing Neon choices: $(cat "$STUB/eng.out")"
-}
-neonchoices() {
-  local PACK choices
-  for PACK in "$SRC/../.conveyor/project.json" "$STUB/missing"; do
-    modelsallowed choices || return 1
-    jq -e '.antigravity == ["gemini-4-neon-" + ("low","medium","high","xhigh")]' <<<"$choices" || return 1
-  done
+  clisetup '[]'
+  local agy=$CLIDIR/agy; mkdir -p "$agy"
+  # stub: agy with no model list falls back to MODELS0.
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$agy/agy"; chmod +x "$agy/agy"
+  PATH="$agy:$(on claude)" fx_in 'modelcatalog choices && jq -e ".antigravity == [\"gemini-4-neon-low\",\"gemini-4-neon-medium\",\"gemini-4-neon-high\",\"gemini-4-neon-xhigh\"]" <<<"$choices"'
+  [ "$RC" = 0 ] || fail "missing Neon choices: $(cat "$T/$CASE/run.out")"
 }
 
 # A Claude-only host dropped the login for the Codex reviewer the container installs.
@@ -354,7 +356,7 @@ t_clisarm() {
 }
 firstarm() {
   local PACK=$STUB/project.json
-  jq 'del(.models.allowed)' "$R/.conveyor/project.json" > "$PACK" || return 1
+  jq 'del(.models)' "$R/.conveyor/project.json" > "$PACK" || return 1
   . "$HERE/bench/swe_arms.sh"
   swe_logins "$(cat "$HERE/bench/arms/conveyor.json")"
 }
@@ -488,11 +490,9 @@ t_clisjudgelight() {
 
 # Bugs caught: seat() only resolved 5 seats (missing judgeLight and tests); clis() skipped judge, judgeLight, tests
 # (failing to catch an uninstalled CLI before dispatch), or let a stale .cards override from another issue hold every
-# card in the loop; unused CLIs in models.allowed failed or repeated warnings on every loop turn instead of warning
-# once per change on stderr without failing dispatch (and must run no paid probes).
+# card in the loop; unused missing CLIs produce no legacy list warning.
 t_clisseats7() {
   clisetup "[$(issue 7 2026-01-01)]"
-  tune '.models.allowed = {claude: ["m"], "claude-reviewer": ["m"], codex: ["gpt-a"], opencode: ["opencode:prov/m-1"], antigravity: ["gem-1"]}'
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
   PATH=$(on claude codex) fx_in '
     # seat() resolves judgeLight and tests (OpenCode prefixing, Antigravity empty default effort).
@@ -517,7 +517,7 @@ t_clisseats7() {
     done
     # judgeOn: false skips judge and judgeLight.
     jq -c ".judge = {cli:\"opencode\",model:\"prov/m-1\",effort:null} | .judgeLight = {model:\"opencode:prov/m-1\"} | .judgeOn = false" <<<"$base" > "$CONTROL"
-    out=$(clis 2>"$T/$CASE/err"); echo "judgeoff:rc=$?:out=[$out]:err=$(grep -c "^warning: opencode is listed" "$T/$CASE/err")"
+    out=$(clis 2>"$T/$CASE/err"); echo "judgeoff:rc=$?:out=[$out]:err=$(grep -c "^warning: opencode" "$T/$CASE/err")"
     # A stale .cards override never holds the loop (SEATCARD unset), is checked for that card (SEATCARD=9),
     # and is still included by seatseffective cards (doctor).
     jq -c ".cards = {\"9\": {reviewer: {model: \"opencode:prov/m-1\"}}}" <<<"$base" > "$CONTROL"
@@ -525,26 +525,10 @@ t_clisseats7() {
     out=$(SEATCARD=9 clis 2>"$T/$CASE/err"); echo "card9_set:rc=$?:$(grep -qF "the reviewer is set to opencode prov/m-1" <<<"$out" && echo named || echo "$out")"
     SEATCARD=7 clis >/dev/null 2>"$T/$CASE/err"; echo "othercard:rc=$?"
     echo "doctor_cards=$(seatseffective "" cards | cut -f1 | grep -c "^card 9 reviewer$")"
-    # Unused missing CLIs in models.allowed warn on stderr only, exit 0, and populate no stdout (nocli).
     printf "%s\n" "$base" > "$CONTROL"
-    out=$(clis 2>"$T/$CASE/unused.err"); echo "unused:rc=$?:out=[$out]:w=$(grep -cE "^warning: (opencode|antigravity) is listed in models.allowed" "$T/$CASE/unused.err")"
+    out=$(clis 2>"$T/$CASE/unused.err"); echo "unused:rc=$?:out=[$out]:w=$(grep -c "^warning:" "$T/$CASE/unused.err")"
     echo "used=$(usedclis | tr "\n" ,)"
     echo "used_cards=$(usedclis "$(jq -c ".cards = {\"9\": {reviewer: {model: \"opencode:prov/m-1\"}}}" <<<"$base")" cards | tr "\n" ,)"
-    # Calling turnopen() twice emits the unused-CLI warning once, clears CLIS_WARN and wtold when unused CLIs are removed, and warns again if they return.
-    machineheld() { :; }; pushturn() { :; }; askjob() { :; }
-    serve="" nopack="" pusher="" htold="" wtold="" told="" lim="" base=5 cap=5 ttook=0 rtried=0 atried=0
-    : > "$T/$CASE/loop.err"
-    turnopen 2>>"$T/$CASE/loop.err"
-    turnopen 2>>"$T/$CASE/loop.err"
-    echo "loop_w=$(grep -cE "^warning: (opencode|antigravity) is listed in models.allowed" "$T/$CASE/loop.err")"
-    echo "loop_nocli=[$nocli]"
-    cp "$PACK" "$T/$CASE/pack.orig"
-    jq ".models.allowed = {claude: [\"m\"], \"claude-reviewer\": [\"m\"], codex: [\"gpt-a\"]}" "$PACK" > "$T/$CASE/pack.tmp" && mv "$T/$CASE/pack.tmp" "$PACK"
-    turnopen 2>>"$T/$CASE/loop.err"
-    echo "clear_warn=$([ -z "$CLIS_WARN" ] && [ -z "$wtold" ] && echo empty || echo "[$CLIS_WARN]|[$wtold]")"
-    mv "$T/$CASE/pack.orig" "$PACK"
-    turnopen 2>>"$T/$CASE/loop.err"
-    echo "rewarn_w=$(grep -cE "^warning: (opencode|antigravity) is listed in models.allowed" "$T/$CASE/loop.err")"
   '
   [ "$RC" = 0 ] || fail "t_clisseats7 fx_in failed (exit $RC): $(cat "$T/$CASE/run.out")"
   for want in \
@@ -553,8 +537,8 @@ t_clisseats7() {
     'ag={"model":"gem-1","effort":"","agent":"antigravity"}' \
     'fail:fix:rc=1:named' 'fail:testFix:rc=1:named' 'fail:judge:rc=1:named' \
     'fail:judgeLight:rc=1:named' 'fail:tests:rc=1:named' \
-    'judgeoff:rc=0:out=[]:err=1' 'stale_unset:rc=0:out=[]' 'card9_set:rc=1:named' 'othercard:rc=0' 'doctor_cards=1' \
-    'unused:rc=0:out=[]:w=2' 'loop_w=2' 'loop_nocli=[]' 'clear_warn=empty' 'rewarn_w=4' 'used=claude,codex,' 'used_cards=claude,codex,opencode,'; do
+    'judgeoff:rc=0:out=[]:err=0' 'stale_unset:rc=0:out=[]' 'card9_set:rc=1:named' 'othercard:rc=0' 'doctor_cards=1' \
+    'unused:rc=0:out=[]:w=0' 'used=claude,codex,' 'used_cards=claude,codex,opencode,'; do
     grep -qxF "$want" "$T/$CASE/run.out" || fail "missing '$want' in: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/unused.err" 2>/dev/null)"
   done
   [ ! -e "$STUB/opencode-ran" ] || fail "clis() ran OpenCode instead of warning only"

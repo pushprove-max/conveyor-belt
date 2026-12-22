@@ -16,7 +16,7 @@ const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.reso
 // The page at query with the snapshot d, each project's plan list from plans ({repo: [records]}; none: no plan).
 // A POST is answered 202 with a new plan's id.
 async function page(query, plans = {}, d = full(), talk) {
-  d.panels.rules.data.modelSettings.builder.allowed.codex.push('gpt-6.2-sol');
+  d.panels.rules.data.modelSettings.builder.models.codex.push('gpt-6.2-sol');
   const w = v2({ query }), fetch = w.fetch;
   w.plansReply = (url) => reply(plans[new URLSearchParams(url.split('?')[1]).get('repo')] || [])();
   if (talk) w.talkReply = () => ({ messages: talk });
@@ -1036,7 +1036,7 @@ test('empty-brief validation highlights #plan-brief and shows an inline error ne
 test('Planner locks Effort with tooltip on embedded-effort models, sends valid payload, and unlocks on suffix-free models', async () => {
   const d = full(), b = d.panels.rules.data.modelSettings.builder;
   b.clis.antigravity = { models: ['gemini-4-neon-high', 'gemini-4-neon-medium', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'] };
-  b.allowed.antigravity = [];
+  b.models.antigravity = [];
   b.modelEfforts = {
     'gemini-4-neon-high': ['low', 'medium', 'high'],
     'gemini-4-neon-medium': ['low', 'medium', 'high'],

@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let AREA, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
-    PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS, healsOf, healsChoices, seatMenus, seatEfforts;
+    PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, draftOf, draftPut, draftDrop, HEALS, healsOf, healsChoices, seatMenus, seatEfforts;
 
   // ---- the issues an action here moved (Queue, Hold, a label removed, and their Undo) ----
   // By project and issue: {repo, issue, action ('release', 'hold' or 'unlabel'), labels (those unlabel removes), out (sent,
@@ -547,19 +547,38 @@
       seg(sb, sOn, sOff), sbLine));
   }
   // Self-heals: the model and effort of each step of the Self-heals tab's two runs (HEALS, parts/board-seats.js), each a
-  // row of menus (seatMenus): first "Default: <model>", the model the step runs on when the record names none (the
-  // snapshot's healsModels), then the models the pack allows the step's seat. A change of a
-  // menu sends `control heals <key> <model> [<effort>]`, or `control heals <key> default`.
+  // row of menus (seatMenus): CLI (Default, or any installed CLI), model (only that CLI's models, then Other…) and effort.
+  // A change sends `control heals <key> [<cli>] <model> [<effort>]`, or `control heals <key> default`.
   function rulesHealsModels(el, d) {
     const h = S.ctx.h, ms = d.modelSettings, name = 'Self-heals', what = 'the models of Check which are fixed and Fix comments, on the Self-heals tab';
     if (!ms) { el.append(row('heals-models', name, what, h('span', 'board-from', 'The build machine names no models yet.'))); return; }
-    const box = h('div', 'board-seats-form rules-heals-models'), heals = (ctl() || {}).heals;
+    const box = h('div', 'board-seats-form rules-heals-models'), heals = (ctl() || {}).heals, repo = S.d.repo;
     HEALS.forEach(([key, label, seat]) => {
       const now = healsOf(heals, d.healsModels, key), dflt = healsOf(null, d.healsModels, key).model, s = ms[seat];
-      const v = { model: now.set ? now.model : '', effort: now.effort || '' };
-      box.append(seatMenus(h, { key, act: 'heals', name: label, aria: (w) => `${label} ${w}`, first: dflt ? `Default: ${S.ctx.modelName(dflt)}` : 'Default',
-        choices: healsChoices(s), modelName: S.ctx.modelName, efforts: (m) => seatEfforts(s, m), effortFirst: 'Default effort', same: 'the default effort', d: v,
-        change: () => send('heals', [key].concat(v.model ? [v.model].concat(v.effort ? [v.effort] : []) : ['default'])) }));
+      // Keep an incomplete pick (CLI selected with no model yet, or Other… text) in draft storage across redraws.
+      const dkey = `heals:${key}`, saved = draftOf(dkey);
+      const v = saved ? { cli: saved.cli || '', model: saved.model || '', effort: saved.effort || '', other: !!saved.other }
+        : { cli: now.set ? (now.cli || '') : '', model: now.set ? now.model : '', effort: now.effort || '', other: false };
+      const r = seatMenus(h, { key, act: 'heals', name: label, aria: (w) => `${label} ${w}`, first: dflt ? `Default: ${S.ctx.modelName(dflt)}` : 'Default',
+        s, choices: healsChoices(s), modelName: S.ctx.modelName, efforts: (m, c) => seatEfforts(s, m, c), effortFirst: 'Default effort', same: 'the default effort', d: v,
+        change: () => {
+          if (!v.cli && !v.model) {
+            draftDrop(dkey, repo);
+            if (now.set) send('heals', [key, 'default']);
+            else draw();
+          } else if (v.model) {
+            // Keep the pick only while the request is out; drop it whether the host saves, refuses, or fails.
+            const sent = { ...v };
+            draftPut(dkey, sent);
+            const clear = () => { if (!S.d || S.d.repo !== repo || draftOf(dkey) === sent) draftDrop(dkey, repo); draw(); };
+            Promise.resolve(send('heals', [key].concat(v.cli ? [v.cli] : [], [v.model], v.effort ? [v.effort] : []))).then(clear, clear);
+          } else {
+            draftPut(dkey, { ...v });
+          }
+        } });
+      const other = r.querySelector(`[data-act="heals-model-other-${key}"]`);
+      if (other) other.addEventListener('input', () => draftPut(dkey, { ...v }));
+      box.append(r);
     });
     el.append(row('heals-models', name, what, box));
   }
@@ -652,7 +671,7 @@
   }
   window.DASH_APP.part('rules-moves', function (shared) {
     ({ AREA, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
-      PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS, healsOf, healsChoices, seatMenus, seatEfforts } = shared);
+      PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, draftOf, draftPut, draftDrop, HEALS, healsOf, healsChoices, seatMenus, seatEfforts } = shared);
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,

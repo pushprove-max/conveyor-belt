@@ -15,7 +15,7 @@ t_sweagy() {
   ln -s "$SRC/bench/arms/antigravity.json" "$CONVEYOR_BENCH_ARMS/antigravity.json" || fail "no recipe"
   out=$(GEMINI_API_KEY='' loop bench swe arms check antigravity 2>&1)
   [[ $out == *GEMINI_API_KEY* ]] || fail "no missing-key diagnosis: $out"
-  tune '.models.allowed.antigravity = ["gem-1"]'
+  # no-op: antigravity models come from catalogue
   id=$(loop bench swe arms save Gem '{"kind":"agent","recipe":"antigravity","cli":"antigravity","model":"gem-1","effort":"high"}' 2>&1) || fail "save: $id"
   cat > "$STUB/agy-cmd" <<'EOF'
 [ "$1" != --version ] || exit 0

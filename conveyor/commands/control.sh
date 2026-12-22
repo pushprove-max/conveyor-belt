@@ -19,9 +19,14 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/slices.sh" || exit 1
-# A card's reviewer and judge seats, the light judge and Pick for me check models against the host's report (modelsallowed()), whose
-# only list a CLI gives is Codex's: Codex is read afresh first, so a model it took on since the last report is not refused.
-cardclis() { ! command -v codex >/dev/null || hostclis codex >/dev/null; }
+# A card's seats, the light judge, Self-heals steps and Pick for me refresh Codex and Antigravity lists first so a
+# model either CLI reports is shown in the catalogue.
+cardclis() {
+  local c
+  for c in codex antigravity; do
+    ! command -v "${CLIBIN[$c]:-$c}" >/dev/null || hostclis "$c" >/dev/null
+  done
+}
 shift; if [ "${1:-}" = depends ]; then shift; depends "$@"
 elif [ "${1:-}" = card ] && [ "${3:-}" = pick ]; then
   [ $# = 3 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control card <issue> pick" >&2; exit 2; }
@@ -34,18 +39,18 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   # An OpenCode builder, fix or test-fix seat, and a Self-heals step set to an OpenCode model, are checked by one
   # OpenCode run (up to 60 s) before the lock (occheck()).
   case ${1:-}:${2:-} in model:opencode | fix:opencode | test-fix:opencode) occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $? ;; esac
-  # A Self-heals step's OpenCode model that the pack's models.allowed does not list for the step's kind (a builder's
-  # for fix.fixer and fix.second, else a reviewer's: HEALSTEPS, pylib/control/seats.py) is not run: control() refuses
-  # it, naming the list.
-  hcma='' hckind=''
-  if [ "${1:-}" = heals ] && [[ ${3:-} == opencode:* ]] && modelsallowed hcma 2>/dev/null \
-    && hckind=$(ctlask healkind step="$2" 2>/dev/null) \
-    && jq -e --arg k "$hckind" --arg m "$3" "$OKMODELS"'okmodels($k).opencode | any(.[]; . == $m)' <<<"$hcma" > /dev/null 2>&1; then
-    occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $?
+  # A Self-heals step set to an OpenCode model is checked once before the lock (occheck()).
+  if [ "${1:-}" = heals ]; then
+    if [ "${3:-}" = opencode ] && [ -n "${4:-}" ]; then
+      occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:4}" || exit $?
+    elif [[ ${3:-} == opencode:* ]]; then
+      occheck "$(hostclis 2>/dev/null | jq -c '.opencode' 2>/dev/null)" "${@:3}" || exit $?
+    elif [ -n "${3:-}" ] && [ "${3:-}" != default ]; then
+      cardclis
+    fi
   fi
-  # A builder seat is not refreshed: its Codex list is codex-builder's (lib/paths.sh), which this refresh does not read.
-  case ${1:-}:${3:-}:${4:-} in card:reviewer:?* | card:judge:?*) [ "$4" = clear ] || cardclis ;; esac
-  case ${1:-}:${2:-}:${3:-} in judge:light:?*) [ "$3" = default ] || cardclis ;; esac # `judge light <model>` (judgeLight), checked as a card's judge is
+  case ${1:-}:${3:-}:${4:-} in card:builder:?* | card:reviewer:?* | card:judge:?*) [ "$4" = clear ] || cardclis ;; esac
+  case ${1:-}:${2:-}:${3:-} in judge:light:?*) [ "$3" = default ] || cardclis ;; esac # `judge light [<cli>] <model>` (judgeLight)
   # `hold` and `release` of card ids of cards with no GitHub issue, alone or with issue numbers (testcardact(),
   # lib/testcardact.sh). A list with an argument that is neither is refused before any card is changed, naming it, as is
   # a card id that is no waiting card (a main-red fix card's, a picked card's, a card not held, to release).

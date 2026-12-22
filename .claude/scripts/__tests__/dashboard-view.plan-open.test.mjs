@@ -137,7 +137,7 @@ test('All Plans keeps the decision count, Planner menus follow the roster and St
     assert.equal(menu(k).value, value);
   };
   choose('cli', 'claude');
-  assert.deepEqual(Array.from(menu('model').options, (o) => o.value), full().panels.rules.data.modelSettings.builder.allowed.claude);
+  assert.deepEqual(Array.from(menu('model').options, (o) => o.value), full().panels.rules.data.modelSettings.builder.models.claude);
   choose('model', 'claude-opus-5-5');
   assert.deepEqual(Array.from(menu('effort').options, (o) => o.value), full().panels.rules.data.modelSettings.builder.clis.claude.efforts);
   choose('effort', 'high');

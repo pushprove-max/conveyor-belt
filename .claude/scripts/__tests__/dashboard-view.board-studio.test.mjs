@@ -13,9 +13,9 @@ function studioData() {
   const d = full();
   const b = d.panels.board.data;
   b.modelSettings = {
-    builder: { model: 'claude-sonnet-4-5', effort: 'medium', choices: ['claude-sonnet-4-5', 'gpt-6.1-sol'], allowed: { claude: ['claude-sonnet-4-5'], codex: ['gpt-6.1-sol'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] }, codex: { efforts: ['medium', 'high'] } } },
-    reviewer: { model: 'claude-opus-4-6', effort: 'high', choices: ['claude-opus-4-6', 'claude-sonnet-4-5'], allowed: { claude: ['claude-opus-4-6', 'claude-sonnet-4-5'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] } } },
-    judge: { model: 'claude-sonnet-4-5', effort: 'medium', choices: ['claude-sonnet-4-5', 'claude-opus-4-6'], allowed: { claude: ['claude-sonnet-4-5', 'claude-opus-4-6'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] } } },
+    builder: { model: 'claude-sonnet-4-5', effort: 'medium', choices: ['claude-sonnet-4-5', 'gpt-6.1-sol'], models: { claude: ['claude-sonnet-4-5'], codex: ['gpt-6.1-sol'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] }, codex: { efforts: ['medium', 'high'] } } },
+    reviewer: { model: 'claude-opus-4-6', effort: 'high', choices: ['claude-opus-4-6', 'claude-sonnet-4-5'], models: { claude: ['claude-opus-4-6', 'claude-sonnet-4-5'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] } } },
+    judge: { model: 'claude-sonnet-4-5', effort: 'medium', choices: ['claude-sonnet-4-5', 'claude-opus-4-6'], models: { claude: ['claude-sonnet-4-5', 'claude-opus-4-6'] }, clis: { claude: { efforts: ['low', 'medium', 'high'] } } },
   };
   const open = clone(OPEN);
   open.issues = [
@@ -85,6 +85,9 @@ test('Issue Inspector: Edit, Save changes sends POST control card and reflects o
     assert.ok(box().querySelector(`[data-act="seat-effort-${seat}"]`), `${seat} effort selector shown`);
   }
 
+  const bc = box().querySelector('[data-act="seat-cli-builder"]');
+  bc.value = 'codex';
+  bc.dispatchEvent(new w.Event('change', { bubbles: true }));
   const bm = box().querySelector('[data-act="seat-model-builder"]');
   bm.value = 'gpt-6.1-sol';
   bm.dispatchEvent(new w.Event('change', { bubbles: true }));
@@ -92,7 +95,7 @@ test('Issue Inspector: Edit, Save changes sends POST control card and reflects o
   be.value = 'high';
   be.dispatchEvent(new w.Event('change', { bubbles: true }));
 
-  w.reply = record({ cards: { 20: { builder: { model: 'gpt-6.1-sol', effort: 'high' } } } }, T0 + 2000);
+  w.reply = record({ cards: { 20: { builder: { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' } } } }, T0 + 2000);
   const saveBtn = box().querySelector('[data-act="seats-save"]');
   assert.equal(saveBtn.textContent, 'Save changes');
   saveBtn.click();
@@ -100,9 +103,197 @@ test('Issue Inspector: Edit, Save changes sends POST control card and reflects o
 
   const post = w.posts.find((p) => p.url === 'control' && p.body.action === 'card');
   assert.ok(post, 'POST control card sent');
-  assert.deepEqual(post.body.args, ['20', 'builder', 'gpt-6.1-sol', 'high']);
+  assert.deepEqual(post.body.args, ['20', 'builder', 'codex', 'gpt-6.1-sol', 'high']);
   assert.match(box().textContent, /gpt-6\.1-sol.*high/, 'updated model seat reflected immediately from control reply');
   assert.match(box().textContent, /Custom models/, 'model heading reflects custom override');
+});
+
+// Bug it catches (#3917): a model menu mixed models across CLIs (showing gpt- under Claude or claude- under Codex)
+// or omitted built-in/reported models for the picked CLI or Other….
+test('Per-CLI model isolation across Rules seats, Self-heals steps, Tests page, and card Settings', async () => {
+  const claudeModels = ['claude-opus-5-6', 'claude-opus-5-5', 'claude-haiku-5-5'];
+  const codexModels = ['gpt-6.2-sol', 'gpt-6.1-sol'];
+  const cat = { claude: claudeModels, codex: codexModels, opencode: ['prov/m-1'] };
+  const clis = {
+    claude: { models: null, efforts: ['low', 'medium', 'high'] },
+    codex: { models: codexModels, efforts: ['low', 'medium', 'high'] },
+    opencode: { models: ['prov/m-1'], efforts: ['low', 'medium'] },
+  };
+  const ms = {
+    builder: { model: 'claude-opus-5-6', effort: 'medium', agent: 'claude', modelFrom: 'control', effortFrom: 'control', choices: [...claudeModels, ...codexModels], models: cat, clis, missing: null },
+    reviewer: { model: 'gpt-6.1-sol', effort: 'medium', agent: 'codex', modelFrom: 'control', effortFrom: 'control', choices: [...codexModels, ...claudeModels], models: cat, clis, missing: null },
+    judge: { model: 'claude-opus-5-5', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: [...codexModels, ...claudeModels], models: cat, clis, missing: null },
+  };
+  const checkMenu = (getCli, getModel, win) => {
+    const cli1 = getCli();
+    cli1.value = 'claude';
+    cli1.dispatchEvent(new win.Event('change', { bubbles: true }));
+    const m1 = getModel();
+    let vals = Array.from(m1.options, (o) => o.value).filter((v) => v && v !== '\u0000other' && v !== '*other');
+    for (const m of claudeModels) assert.ok(vals.includes(m), `claude menu includes ${m}: ${vals}`);
+    assert.ok(!vals.some((v) => v.startsWith('gpt-')), `claude menu has no gpt- model: ${vals}`);
+    assert.ok(Array.from(m1.options, (o) => o.textContent).includes('Other…'), 'claude menu includes Other…');
+
+    const cli2 = getCli();
+    cli2.value = 'codex';
+    cli2.dispatchEvent(new win.Event('change', { bubbles: true }));
+    const m2 = getModel();
+    vals = Array.from(m2.options, (o) => o.value).filter((v) => v && v !== '\u0000other' && v !== '*other');
+    for (const m of codexModels) assert.ok(vals.includes(m), `codex menu includes ${m}: ${vals}`);
+    assert.ok(!vals.some((v) => v.startsWith('claude-')), `codex menu has no claude- model: ${vals}`);
+    assert.ok(Array.from(m2.options, (o) => o.textContent).includes('Other…'), 'codex menu includes Other…');
+  };
+
+  // Rules tab: builder, reviewer, judge, and all five Self-heals steps.
+  const rw = v2({ list: ['rules'], query: '?tab=rules' });
+  const rd = full();
+  rd.panels.rules.data.modelSettings = clone(ms);
+  next(rw, rd);
+  await settle();
+  const rdoc = rw.document;
+  for (const k of ['builder', 'reviewer', 'judge']) {
+    checkMenu(() => rdoc.querySelector(`[data-act="${k}-cli"]`), () => rdoc.querySelector(`[data-act="${k}-model"]`), rw);
+  }
+  for (const step of ['check.first', 'check.second', 'fix.fixer', 'fix.judge', 'fix.second']) {
+    checkMenu(() => rdoc.querySelector(`[data-act="heals-cli-${step}"]`), () => rdoc.querySelector(`[data-act="heals-model-${step}"]`), rw);
+  }
+
+  // Tests page: Tests model menu (in Test settings).
+  const tw = v2({ list: ['tests', 'tests-settings'], query: '?tab=tests&view=settings' });
+  const td = full();
+  td.panels.tests.data.clis = clone(clis);
+  td.panels.tests.data.control = { tests: null };
+  td.panels.tests.data.testActions = { limit: 900, actions: [], models: clone(cat), debug: { max: 3, limit: 2700, places: 3 } };
+  next(tw, td);
+  await settle();
+  const tdoc = tw.document;
+  checkMenu(() => tdoc.querySelector('[data-act="tmodel-cli"]'), () => tdoc.querySelector('[data-act="tmodel-model"]'), tw);
+
+  // Card Settings: builder, reviewer, judge.
+  const bw = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const bd = studioData();
+  bd.panels.board.data.modelSettings = clone(ms);
+  next(bw, bd);
+  await settle();
+  const box = () => insp(bw);
+  box().querySelector('[data-act="seats"]').click();
+  await settle();
+  for (const k of ['builder', 'reviewer', 'judge']) {
+    checkMenu(() => box().querySelector(`[data-act="seat-cli-${k}"]`), () => box().querySelector(`[data-act="seat-model-${k}"]`), bw);
+  }
+});
+
+// Bug it catches (#3917 E6): saving card Settings with a CLI picked and no model cleared the card's saved seat.
+test('Issue Inspector: Save with CLI picked and no model refuses instead of clearing', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d = studioData();
+  d.panels.board.data.control.cards = { 20: { builder: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } };
+  next(w, d);
+  const box = () => insp(w);
+  box().querySelector('[data-act="seats"]').click();
+  await settle();
+  const bc = box().querySelector('[data-act="seat-cli-builder"]');
+  bc.value = 'codex';
+  bc.dispatchEvent(new w.Event('change', { bubbles: true }));
+  box().querySelector('[data-act="seats-save"]').click();
+  await settle();
+  assert.equal(w.posts.filter((p) => p.url === 'control' && p.body.action === 'card').length, 0, 'no clear POST sent');
+  assert.match(w.document.body.textContent, /Pick the model first/, 'refusal message shown');
+});
+
+// Bug it catches (#3917 E7): typing a model under Other… in card Settings left the effort menu hidden.
+test('Issue Inspector: typing a model under Other shows and fills the effort menu', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  const box = () => insp(w);
+  box().querySelector('[data-act="seats"]').click();
+  await settle();
+  const bc = box().querySelector('[data-act="seat-cli-builder"]');
+  bc.value = 'claude';
+  bc.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const bm = box().querySelector('[data-act="seat-model-builder"]');
+  bm.value = '\u0000other';
+  bm.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const other = box().querySelector('[data-act="seat-model-other-builder"]');
+  const effLabel = box().querySelector('[data-seat="builder"] .board-seat-effort');
+  assert.equal(effLabel.hidden, true, 'effort hidden while Other input is empty');
+  other.value = 'claude-new-99';
+  other.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(effLabel.hidden, false, 'effort shown once a model is typed under Other');
+  assert.ok(box().querySelector('[data-act="seat-effort-builder"]').options.length > 1, 'effort menu populated');
+});
+
+// Bug it catches (#3917 E8): a Self-heals row on the Rules tab lost a picked CLI (no model yet) and Other… text on redraw.
+test('Rules Self-heals row preserves incomplete CLI pick and Other text across snapshots', async () => {
+  const claudeModels = ['claude-opus-5-6', 'claude-haiku-5-5'];
+  const codexModels = ['gpt-6.1-sol'];
+  const cat = { claude: claudeModels, codex: codexModels };
+  const clis = {
+    claude: { models: null, efforts: ['low', 'medium', 'high'] },
+    codex: { models: codexModels, efforts: ['low', 'medium', 'high'] },
+  };
+  const ms = {
+    builder: { model: 'claude-opus-5-6', effort: 'medium', agent: 'claude', modelFrom: 'control', effortFrom: 'control', choices: [...claudeModels, ...codexModels], models: cat, clis, missing: null },
+    reviewer: { model: 'gpt-6.1-sol', effort: 'medium', agent: 'codex', modelFrom: 'control', effortFrom: 'control', choices: [...codexModels, ...claudeModels], models: cat, clis, missing: null },
+    judge: { model: 'claude-opus-5-6', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: [...codexModels, ...claudeModels], models: cat, clis, missing: null },
+  };
+  const w = v2({ list: ['rules'], query: '?tab=rules' });
+  const rd = full();
+  rd.panels.rules.data.modelSettings = clone(ms);
+  next(w, rd);
+  await settle();
+  const doc = w.document;
+  const c1 = doc.querySelector('[data-act="heals-cli-fix.fixer"]');
+  c1.value = 'codex';
+  c1.dispatchEvent(new w.Event('change', { bubbles: true }));
+  next(w, clone(rd));
+  await settle();
+  assert.equal(doc.querySelector('[data-act="heals-cli-fix.fixer"]').value, 'codex', 'CLI pick survives snapshot');
+  assert.equal(doc.querySelector('[data-act="heals-model-fix.fixer"]').hidden, false, 'model menu stays visible');
+  const m1 = doc.querySelector('[data-act="heals-model-fix.fixer"]');
+  m1.value = '\u0000other';
+  m1.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const o1 = doc.querySelector('[data-act="heals-model-other-fix.fixer"]');
+  o1.value = 'gpt-custom';
+  o1.dispatchEvent(new w.Event('input', { bubbles: true }));
+  next(w, clone(rd));
+  await settle();
+  assert.equal(doc.querySelector('[data-act="heals-model-other-fix.fixer"]').value, 'gpt-custom', 'Other text survives snapshot');
+});
+
+// Bug it catches (#3917 E14): a refused Self-heals pick stayed displayed in the row as a draft with no Save/Cancel.
+test('Rules Self-heals row reverts to saved value when the host refuses a pick', async () => {
+  const claudeModels = ['claude-opus-5-6', 'claude-haiku-5-5'];
+  const codexModels = ['gpt-6.1-sol'];
+  const cat = { claude: claudeModels, codex: codexModels };
+  const clis = {
+    claude: { models: null, efforts: ['low', 'medium', 'high'] },
+    codex: { models: codexModels, efforts: ['low', 'medium', 'high'] },
+  };
+  const ms = {
+    builder: { model: 'claude-opus-5-6', effort: 'medium', agent: 'claude', modelFrom: 'control', effortFrom: 'control', choices: [...claudeModels, ...codexModels], models: cat, clis, missing: null },
+    reviewer: { model: 'gpt-6.1-sol', effort: 'medium', agent: 'codex', modelFrom: 'control', effortFrom: 'control', choices: [...codexModels, ...claudeModels], models: cat, clis, missing: null },
+    judge: { model: 'claude-opus-5-6', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: [...codexModels, ...claudeModels], models: cat, clis, missing: null },
+  };
+  const w = v2({ list: ['rules'], query: '?tab=rules' });
+  const rd = full();
+  rd.panels.rules.data.modelSettings = clone(ms);
+  next(w, rd);
+  await settle();
+  const doc = w.document;
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('bad control action') };
+  const c1 = doc.querySelector('[data-act="heals-cli-fix.fixer"]');
+  c1.value = 'codex';
+  c1.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const m1 = doc.querySelector('[data-act="heals-model-fix.fixer"]');
+  m1.value = 'gpt-6.1-sol';
+  m1.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.equal(doc.querySelector('[data-act="heals-cli-fix.fixer"]').value, '', 'CLI reverted after 400 refusal');
+  assert.equal(doc.querySelector('[data-act="heals-model-fix.fixer"]').hidden, true, 'model menu hidden again at Default');
+  next(w, clone(rd));
+  await settle();
+  assert.equal(doc.querySelector('[data-act="heals-cli-fix.fixer"]').value, '', 'refused pick does not reappear on next snapshot');
 });
 
 // D13: Pick for me calls POST control card pick and displays recommendations with Apply and Discard.

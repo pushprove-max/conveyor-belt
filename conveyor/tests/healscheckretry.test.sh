@@ -45,7 +45,7 @@ hcr_write() { # <cli>
 # start of a second, which never finishes.
 hcr_clis() {
   local s
-  tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'
+  # no-op: opencode models come from catalogue
   printf 'h-%s OPEN: main still has it at a.sh:1\n' 1 2 3 > "$STUB/opencode-answer"
   # shellcheck disable=SC2016 # run by the stand-in codex
   s=$(printf '%s\n' '#!/usr/bin/env bash' '[ "${1:-}" != --version ] || { echo "codex-cli 0.130.0"; exit 0; }' '[ "${1:-}" = exec ] && [ "${2:-}" != --help ] || exit 1' \
@@ -217,23 +217,18 @@ t_healscheckocusage() {
 t_healscheckclis() {
   local out rc
   hcr_setup; hcr_clis
-  # control heals: a model the pack does not allow the reviewer, and an OpenCode effort its CLI does not take, are
-  # refused, naming the model and the list; a model is saved with its effort; default takes it off.
+  # control heals: a model name with no known CLI, and an OpenCode effort its CLI does not take, are refused;
+  # an unlisted OpenCode model is checked by occheck() directly; a model is saved with its cli and effort; default takes it off.
   out=$(loop control heals check.first nope-1 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"nope-1 is not one of the models"*"gpt-6.1-sol"* ]] || fail "a model the pack does not allow was not refused with the list (exit $rc): $out"
-  # Bug: an OpenCode model the pack does not allow was run by occheck() first, so one OpenCode does not know either
-  # (its stand-in says Invalid model reference) was refused with OpenCode's text, which names no list.
-  out=$(loop control heals check.first opencode:prov/no-such 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"opencode:prov/no-such is not one of the models"*"opencode:prov/mod-1"* ]] \
-    || fail "control heals check.first opencode:prov/no-such was not refused with the pack's list (exit $rc): $out"
+  [ "$rc" = 2 ] && [[ $out == *"cannot tell which CLI runs nope-1: name its CLI"* ]] || fail "a model name with no known CLI was not refused (exit $rc): $out"
   out=$(loop control heals check.second opencode:prov/mod-1 turbo 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"opencode takes no effort turbo"* ]] || fail "an OpenCode effort it does not take was not refused (exit $rc): $out"
   # An effort OpenCode takes but this model does not (Variant unavailable), refused as the builder seat refuses it.
   out=$(loop control heals check.second opencode:prov/mod-1 medium 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"prov/mod-1 has no effort medium on OpenCode"* ]] && [ "$(loop control | jq -c .heals)" = null ] \
     || fail "an effort the OpenCode model does not take was saved (exit $rc): $out / $(loop control 2>&1 | jq -c .heals)"
-  loop control heals check.first gpt-6.1-sol high > /dev/null && [ "$(loop control | jq -c .heals)" = '{"check":{"first":{"model":"gpt-6.1-sol","effort":"high"}}}' ] \
-    || fail "control heals check.first did not save {model, effort}: $(loop control 2>&1 | jq -c .heals)"
+  loop control heals check.first gpt-6.1-sol high > /dev/null && [ "$(loop control | jq -c .heals)" = '{"check":{"first":{"cli":"codex","model":"gpt-6.1-sol","effort":"high"}}}' ] \
+    || fail "control heals check.first did not save {cli, model, effort}: $(loop control 2>&1 | jq -c .heals)"
   loop control heals check.first default > /dev/null && [ "$(loop control | jq -c .heals)" = null ] || fail "default did not take the setting off: $(loop control 2>&1 | jq -c .heals)"
   # The first reader on Codex, the second on OpenCode: each CLI called with its model, read-only, and its verdicts read.
   loop control heals check.first gpt-6.1-sol > /dev/null && loop control heals check.second opencode:prov/mod-1 > /dev/null || fail "the settings were not saved"

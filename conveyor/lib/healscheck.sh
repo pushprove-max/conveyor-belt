@@ -30,27 +30,25 @@
 # first and second has haiku and sonnet in their place (steps[].name, by, models); the snapshot reads it as first and
 # second (checknames(), pylib/snapshot/heals.py).
 HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20
-# A Self-heals step's model, {agent, model, effort}. Its kind is the okmodels() list it takes: builder for a step that
-# changes files (fix.fixer, fix.second), else reviewer. The control record's heals.<kind>.<step> (`control heals`) when
-# the pack's models.allowed still lists its model for the step's kind, at its effort,
-# else medium (OpenCode and Antigravity: none); else, for a fix step, the pack's
-# heals.fix.<step>, on the CLI whose list of that kind holds it, or on claude when models.allowed.claude holds it, at
-# medium (OpenCode and Antigravity: none); else the default from control-defaults.json on claude at medium. Fails for a step it does not know,
-# and with 2, saying why, for a pack's heals.fix.<step> that no such list holds.
+# A Self-heals step's model, {agent, model, effort}. Uses the control record's heals.<kind>.<step> (`control heals`),
+# else for a fix step the pack's heals.fix.<step>, else the default from control-defaults.json on claude at medium.
+# Resolves the CLI via cli when saved, else catalogue/prefix (cliof()). Fails for an unknown step or with 2 when a
+# model has no resolvable CLI.
 healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.second>
   local c a p='' r w d
-  c=$(ctl 2>/dev/null) || c=null; modelsallowed a 2>/dev/null && [ -n "$a" ] || a='{}'
+  c=$(ctl 2>/dev/null) || c=null; modelcatalog a 2>/dev/null && [ -n "$a" ] || a='{}'
   [[ $1 != fix.* ]] || packget "heals.$1" p 2>/dev/null || { echo "conveyor: the project pack could not be read" >&2; return 1; }
   r=$(jq -ce --argjson c "$c" --arg s "$1" --arg p "$p" "$SEATNOW"'
     . as $a | ($s | split(".")) as [$k, $n] | (try $c.heals[$k][$n] catch null) as $o
-    | (if $s | IN("fix.fixer", "fix.second") then "builder" else "reviewer" end) as $kind | okmodels($kind) as $ok
-    | def cli($m): [$ok | to_entries[] | select(.value | index($m)) | .key] | first;
-      def run($g; $m; $e): {agent: $g, model: $m, effort: ($e // (if $g | IN("opencode", "antigravity") then "" else "medium" end))} | ocmark;
-      (if ($o | type) == "object" and ($o.model | type) == "string" then cli($o.model) else null end) as $g
-    | if $g != null then run($g; $o.model; $o.effort)
-      elif $p != "" then (cli($p) // (if ($a.claude // []) | index($p) then "claude" else null end)) as $h
+    | def run($g; $m; $e): {agent: $g, model: $m, effort: ($e // (if $g | IN("opencode", "antigravity") then "" else "medium" end))} | ocmark;
+      if ($o | type) == "object" and ($o.model | type) == "string" and $o.model != "" then
+        ($o.cli // ($a | cliof($o.model))) as $g
+        | if $g != null then run($g; $o.model; $o.effort)
+          else {why: "cannot tell which CLI runs \($o.model) for Self-heals \($s): name its CLI (claude, codex, opencode, antigravity)"} end
+      elif $p != "" then
+        ($a | cliof($p)) as $h
         | if $h != null then run($h; $p; null)
-          else {why: "heals.\($s) is \($p), which the pack'"'"'s models.allowed does not list for the \($kind) on claude, codex, opencode or antigravity (it lists \([$ok[][]] | join(", ") | if . == "" then "none" else . end))"} end
+          else {why: "cannot tell which CLI runs heals.\($s) (\($p)): name its CLI (claude, codex, opencode, antigravity)"} end
       else run("claude"; null; null) end' <<<"$a") || return 1
   if jq -e 'has("model") and .model == null' <<<"$r" > /dev/null; then
     d=$(healsdefault "$1" "$a") || return 1

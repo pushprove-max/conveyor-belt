@@ -49,14 +49,12 @@ ce_row() {
   ce_freshvis || fail "the fresh visibility fixture"
   case $1 in
     # A review's answer on each CLI is one verdict() reads, so a review that ends on exit 0 is one reviewed() takes.
-    claude) [ "$2" = model ] || { ctl_jq+=' | .reviewer.model = "claude-opus-5-5"'
+    claude) [ "$2" = model ] || { ctl_jq+=' | .reviewer |= (.cli = "claude" | .model = "claude-opus-5-5")'
       printf '%s\n' '{"type":"result","is_error":false,"result":"VERDICT: GO","usage":{"input_tokens":10,"output_tokens":5}}' > "$STUB/claude-usage"; } ;;
     codex) export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME"; echo 'VERDICT: GO' > "$STUB/codex-answer"
-      pack_jq+=' | .models.allowed["codex-builder"] = ["cx-1"] | .models.allowed.codex += ["cx-1"]'
-      ctl_jq+=' | .[$k].model = "cx-1"' ;;
+      ctl_jq+=' | .[$k] |= (.cli = "codex" | .model = "cx-1")' ;;
     opencode-v2) n=opencode; echo 'VERDICT: GO' > "$STUB/opencode-answer"; echo 'opencode v2.4.1' > "$STUB/opencode-version"
-      pack_jq+=' | .models.allowed.opencode = ["opencode:p/m"]'
-      ctl_jq+=' | .[$k].model = "opencode:p/m"' ;;
+      ctl_jq+=' | .[$k] |= (.cli = "opencode" | .model = "opencode:p/m")' ;;
     agy) ctl_jq+=' | .[$k] = {cli: "antigravity", model: "gem-1"}'
       ce_agy 'VERDICT: GO' 4 || fail "the agy stub" ;;
     *) fail "ce_row: no CLI $1 in the table" ;;

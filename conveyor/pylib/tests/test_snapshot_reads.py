@@ -762,7 +762,7 @@ for pct in '' '' 80 80 '' ''; do state "$1" "$pct" ''; done"""
             f.tun.return_value = 600
             c = {"guard": 80}
             h = hostcli.Host(f, c)
-            h.allowed = enc({"claude": ["claude-a"], "claude-reviewer": ["claude-a"]})
+            h.catalog = enc({"claude": ["claude-a"]})
             hostcli.records.append(d, "limit", enc({"time": hostcli.todate(NOW), "pct": 90}))
             self.assertEqual(hostcli.lastread(f, "")["pct"], 90)
             with self.subTest("subscription seats"):
@@ -775,9 +775,9 @@ for pct in '' '' 80 80 '' ''; do state "$1" "$pct" ''; done"""
     def test_guard_keeps_subscription_and_fallback_seats_but_excludes_judge_only(self):
         with tempfile.TemporaryDirectory() as d:
             f = mock.Mock(st=d, host=os.path.join(d, "host.json"), efforts=["medium"])
-            c = {"account": "a", "reviewAccount": "b"}
+            c = {"account": "a", "reviewAccount": "b", "reviewer": {"model": "claude-a"}}
             h = hostcli.Host(f, c)
-            h.allowed = enc({"claude": ["claude-a"], "claude-reviewer": ["claude-a"], "codex-builder": ["gpt-x"]})
+            h.catalog = enc({"claude": ["claude-a"], "codex": ["gpt-x"]})
             for role, route, want in (("reviewer", "subscription", ("review", "b")), ("builder", "fallback", ("build", "a"))):
                 f.text.return_value = enc({"baseUrl": "https://example.com", "roles": {role: route}})
                 self.assertEqual(hostcli.subaccts(h), [want], route)
@@ -786,7 +786,7 @@ for pct in '' '' 80 80 '' ''; do state "$1" "$pct" ''; done"""
             other = {"model": "gpt-x", "cli": "codex"}
             for seat in ("fix", "testFix", "judge"):
                 host = hostcli.Host(f, {**c, "model": other, "reviewer": other, seat: {"model": "claude-a"}})
-                host.allowed = h.allowed
+                host.catalog = h.catalog
                 self.assertEqual(hostcli.seat(host, seat)["agent"], "claude")
                 self.assertEqual(hostcli.subaccts(host), [] if seat == "judge" else [("fix", "a")], seat)
 

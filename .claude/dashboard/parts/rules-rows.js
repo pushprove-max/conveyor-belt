@@ -38,9 +38,8 @@
   // mark. This, cliModels and ownEfforts are the roster Start plan's seats share (parts/ct-shell-rules.js, index.html loads it first).
   const bare = (c, m) => window.CT_SHELL.bareModel(c, m);
   const opt = (sel, value, text, on) => { const o = S.ctx.h('option', null, text); o.value = value; o.selected = on; sel.append(o); };
-  // An installed CLI c (o: what it offers) offers its own models with the pack's models for it (s.allowed) after them,
-  // each once: the pack's list adds models to the CLI's and does not replace it; then Other… for a name typed in. One
-  // with neither list takes a typed name.
+  // An installed CLI c (o: what it offers) offers its own models with the catalogue's models for it (s.models) after
+  // them, each once; then Other… for a name typed in. One with neither list takes a typed name.
   const cliModels = (s, c, o) => window.CT_SHELL.roleModels(s, c, o);
   // The role key (name: its words) of modelCtl as one object M: the role in force (s, missing), what is picked here and
   // not yet saved (v, the draft, kept across redraws, tabs and reloads), and the CLI picked (cli, of) with its models.
@@ -54,14 +53,14 @@
     const d = draftOf(key) || now, v = keptDraft(d, d !== now && ownEfforts(s, d.cli, d.model.trim()));
     if (v !== d) draftPut(key, v);
     const cli = v.cli, of = cli && clis[cli] && typeof clis[cli] === 'object' ? clis[cli] : null;
-    const listed = cliModels(s, cli, of), allowed = of && !Array.isArray(of.models) ? listed : [];
-    return { name, key, action, s, missing, clis, setCli, setModel, setEffort, now, v, cli, of, listed, allowed, typed: typedModel(v, of, listed, allowed) };
+    const listed = cliModels(s, cli, of), fallback = of && !Array.isArray(of.models) ? listed : [];
+    return { name, key, action, s, missing, clis, setCli, setModel, setEffort, now, v, cli, of, listed, fallback, typed: typedModel(v, of, listed, fallback) };
   }
   // A kept draft's effort that its model no longer takes (own, an older model list) goes back to the default, as its menu shows, so Save never sends it.
   const keptDraft = (v, own) => (own && v.effort && !own.includes(v.effort) ? { ...v, effort: '' } : v);
   // Whether the model picked (v) is typed in: Other… picked, a model the CLI's list (listed) lacks, or a CLI (of) with
-  // no list of its own and none from the pack (allowed).
-  const typedModel = (v, of, listed, allowed) => !!of && (v.other || (v.model !== '' && !listed.includes(v.model)) || (!Array.isArray(of.models) && !allowed.length));
+  // no list of its own and none in the catalogue (fallback).
+  const typedModel = (v, of, listed, fallback) => !!of && (v.other || (v.model !== '' && !listed.includes(v.model)) || (!Array.isArray(of.models) && !fallback.length));
   // The role s as in force, and why the host cannot start it (missing, from the snapshot). A record the host answered
   // with since the snapshot says what is set here (as the Board's). A role the host took since the snapshot is one it
   // can start.
@@ -113,12 +112,12 @@
   }
   // The model menu of M's role, or its field when the CLI lists no model, and the field of Other… (field, or null). A list of over 50 models is a find field (parts/rules-modelfind.js): a pick there is as the menu's, a text typed as Other…'s. In the setup a text typed there is saved when the focus leaves the field and its rows (leave), not at its change: that came before a click on a row, whose redraw took the row out. A focus that leaves is no event the setup marks its row from (OB.rule, panels/rules.js), so leave marks it: the row saved is set, and Next does not send the preset's model over it.
   function modelPick(M) {
-    const h = S.ctx.h, { name, key, v, cli, of, listed, allowed, typed } = M, chosen = (m) => { const own = ownEfforts(M.s, cli, m); return { other: false, model: m, ...(own && !own.includes(v.effort) ? { effort: '' } : {}) }; };
+    const h = S.ctx.h, { name, key, v, cli, of, listed, fallback, typed } = M, chosen = (m) => { const own = ownEfforts(M.s, cli, m); return { other: false, model: m, ...(own && !own.includes(v.effort) ? { effort: '' } : {}) }; };
     let model, field = null;
     if (of && findsModel(listed)) {
       model = modelFind({ cli, listed, value: v.model, act: `${key}-model`, label: `${name} model`, pick: (m) => modelEdit(M, chosen(m), true), type: (t) => { modelEdit(M, { model: t, other: false }, false); M.refill(t.trim()); }, leave: () => { if (S.from !== ONB || !draftOf(M.key)) return; const r = model.closest('.rules-row'); OB.rule = r ? r.dataset.rule : null; try { modelSaveNow(M); } finally { OB.rule = null; } } });
-    } else if (of && !Array.isArray(of.models) && !allowed.length) {
-      model = h('input', 'field rules-field');  // This CLI lists no models and the pack none for it: its model is typed in.
+    } else if (of && !Array.isArray(of.models) && !fallback.length) {
+      model = h('input', 'field rules-field');  // This CLI lists no models and the catalogue none for it: its model is typed in.
       model.type = 'text'; model.value = v.model; model.placeholder = `a ${cli} model`;
       model.addEventListener('input', () => { modelEdit(M, { model: model.value }, false); M.refill(model.value.trim()); });
       typedSave(M, model);
@@ -598,10 +597,11 @@
       lists === null || pickAt === 'off' || pickAt === null ? null : pickSeats(lists, ms, effs)));
   }
   const rangeText = (g) => (g.min && g.max ? `${g.min} to ${g.max}` : g.min ? `${g.min} or higher` : g.max ? `${g.max} or lower` : 'any effort');
-  // The models the pack allows seat k (ms: the snapshot's modelSettings), each once, {id, efforts}: the efforts of its own program (effs; an OpenCode builder takes none), an Antigravity model's own when the seat names them (ownEfforts).
+  // The models of the catalogue for seat k (ms: modelSettings), each once, {id, efforts}: the efforts of its own program
+  // (effs; an OpenCode builder takes none), an Antigravity model's own when the seat names them (ownEfforts).
   function pickModels(k, ms, effs) {
-    const allowed = ms[k] && ms[k].allowed && typeof ms[k].allowed === 'object' ? ms[k].allowed : {}, models = [];
-    Object.keys(allowed).forEach((cli) => list(allowed[cli]).forEach((m) => {
+    const modelsByCli = ms[k] && ms[k].models && typeof ms[k].models === 'object' ? ms[k].models : {}, models = [];
+    Object.keys(modelsByCli).forEach((cli) => list(modelsByCli[cli]).forEach((m) => {
       const id = cli === 'opencode' ? `opencode:${m}` : m;
       if (typeof m === 'string' && m && !models.some((x) => x.id === id)) {
         models.push({ id, efforts: k === 'builder' && cli === 'opencode' ? [] : list(ownEfforts(ms[k], cli, m) || effs[cli]).filter((e) => typeof e === 'string' && e) });
@@ -872,8 +872,8 @@
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded } = shared);
-    // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
-    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
+    // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
+    // the models from the catalogue here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
     return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount, setCounts, guard5hChoices };
   });

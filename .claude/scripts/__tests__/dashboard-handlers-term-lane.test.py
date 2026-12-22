@@ -316,7 +316,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(models0_got['antigravity'], ['gemini-4-neon'])
         self.assertEqual(init_cap['efforts']['antigravity']['gemini-4-neon'], ['low', 'medium', 'high', 'xhigh'])
 
-        # clis.json drives models and efforts even when project.json models.allowed is narrower.
+        # clis.json drives models and efforts even when project.json has a narrower legacy list.
         dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
             'claude': None,
             'codex': ['cx-from-clis', 'cx-build'],
@@ -336,7 +336,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(cap['efforts']['antigravity']['gemini-plain'], ['low', 'medium', 'high', 'xhigh', 'max'])
 
     def test_repo_models_and_research_lane_cli_model_override(self):
-        # Bug (#3861): GET /api/terms returned models.allowed instead of clis.json/MODELS0 with folded Antigravity
+        # Bug (#3861): GET /api/terms returned the legacy pack list instead of clis.json/MODELS0 with folded Antigravity
         # models and per-model efforts, or POST /api/terms failed to resolve/validate effort flags for Research lane.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
@@ -422,7 +422,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(dh.get('/api/terms', jar).json()['researchModels'], {'api': 'gemini-4-neon'})
 
     def test_lane_fast_model_validation_and_flags(self):
-        # Bug (#3861): lane-fast used models.allowed instead of clis.json/MODELS0 and dropped effort flags.
+        # Bug (#3861): lane-fast used the legacy pack list instead of clis.json/MODELS0 and dropped effort flags.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
         fast_wt = add_worktree(api, os.path.join(dh.M, 'fast-wt'), 'fast-lane')

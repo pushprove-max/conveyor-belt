@@ -84,7 +84,7 @@ t_cliroutes() {
   setup '[]'; agystub
   schema_clis clis
   cli_rec_bins "$d"
-  tune '.models.allowed = {claude: ["cl-1"], "claude-reviewer": ["cl-1"], codex: ["cx-1"], "codex-builder": ["cx-1"], opencode: ["opencode:p/m"], antigravity: ["gem-1"]}'
+  # no-op: models come from catalogue
   echo '{}' > "$d/host.json"
   for cli in "${clis[@]}"; do
     local model=""
@@ -215,7 +215,7 @@ t_clihiddenauthor() {
   echo '{"candidates":[]}' > "$STUB/opencode-answer"
   printf '%s\n' 'echo '\''{"type":"result","is_error":false,"subtype":"success","result":"{\"candidates\":[]}","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}'\''' > "$STUB/build"
   printf '%s\n' 'echo '\''{"event":"result","result":{"status":"SUCCESS","response":"{\"candidates\":[]}","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}}'\''' > "$STUB/agy-cmd"
-  tune '.models.allowed = {claude: ["cl-1"], "claude-reviewer": ["cl-1"], codex: ["cx-1"], "codex-builder": ["cx-1"], opencode: ["opencode:p/m"], antigravity: ["gem-1"]}'
+  # no-op: models come from catalogue
   awt=$T/$CASE/cards/awt
   git -C "$R" worktree add -q --detach "$awt"
   mkdir -p "$d"

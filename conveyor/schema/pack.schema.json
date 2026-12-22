@@ -309,26 +309,16 @@
       "additionalProperties": false,
       "properties": {
         "allowed": {
-          "description": "Default models for the builder and the reviewer, by the program that runs them: the first for a seat is its default. They limit nothing the control record sets (a CLI installed on the host and a model it has registered: docs/configuration.md, Models). With none set, the project follows the models the CLIs report: Codex's from its models cache, Claude's the built-in list.",
+          "description": "Deprecated and ignored; kept only so older packs stay valid. Every project can use every installed CLI and model (docs/configuration.md, Models).",
           "type": "object",
-          "required": ["claude", "codex", "claude-reviewer"],
           "additionalProperties": false,
           "properties": {
             "claude": { "type": "array", "items": { "type": "string", "minLength": 1 } },
             "codex": { "type": "array", "items": { "type": "string", "minLength": 1 } },
             "claude-reviewer": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-            "codex-builder": {
-              "description": "Builder models Codex runs (conveyor/README.md, Codex builder), each a model name as models.allowed.codex names one.",
-              "type": "array", "items": { "type": "string", "minLength": 1 }
-            },
-            "antigravity": {
-              "description": "The Antigravity (agy) models the builder, the reviewer and the judge may run on, each a model slug as `agy models` lists it (a letter or a digit, then letters, digits, dots, colons, underscores and hyphens); a name of another shape is never offered or run.",
-              "type": "array", "items": { "type": "string", "minLength": 1 }
-            },
-            "opencode": {
-              "description": "The OpenCode models the builder (conveyor/README.md, OpenCode builder), the reviewer and the judge may run on, each opencode:<provider>/<model> (OpenCode's provider/model, as `opencode models` lists it); a name of another shape is never offered or run.",
-              "type": "array", "items": { "type": "string", "minLength": 1 }
-            }
+            "codex-builder": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "antigravity": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "opencode": { "type": "array", "items": { "type": "string", "minLength": 1 } }
           }
         },
         "claudeProxy": {
@@ -354,7 +344,7 @@
       }
     },
     "pick": {
-      "description": "The models the rule Pick settings may give each seat (docs/configuration.md, Pick settings), by model ID, each one of the models models.allowed lists for the seat, with its effort range {min, max} in its own program's efforts (either left out: no bound on that side). The judge's pick of another model is moved to the one here nearest in price, and an effort outside the range to the nearest end of it. A seat with no list may be given any model models.allowed lists for it, at any effort. Set on the Board (Rules, Pick settings) or with conveyor.sh pick models.",
+      "description": "The models the rule Pick settings may give each seat (docs/configuration.md, Pick settings), by model ID, each with its effort range {min, max} in its own program's efforts (either left out: no bound on that side). The judge's pick of another model is moved to the one here nearest in price, and an effort outside the range to the nearest end of it. A seat with no list may be given any model of the catalogue, at any effort. Set on the Board (Rules, Pick settings) or with conveyor.sh pick models.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -459,7 +449,7 @@
       "additionalProperties": false,
       "properties": {
         "fix": {
-          "description": "`conveyor.sh heals fix`, the fix of the open comment and doc cleanups: the default of its models (`conveyor.sh control heals fix.*` wins over them), each one models.allowed lists for its step on claude, codex or opencode (the fixer and second for the builder, the judge for the reviewer) or one of models.allowed.claude, and its cost estimate.",
+          "description": "`conveyor.sh heals fix`, the fix of the open comment and doc cleanups: the default of its models (`conveyor.sh control heals fix.*` wins over them) and its cost estimate.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
