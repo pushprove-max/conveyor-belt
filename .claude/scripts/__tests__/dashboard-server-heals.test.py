@@ -704,7 +704,7 @@ class BoardServer(unittest.TestCase):
                          (200, 200, 'gzip', idx.headers.get('ETag')))
         html_text = gzip.decompress(root.body).decode('utf-8')
         self.assertIn('<link rel="stylesheet" href="bundle/styles.css" data-fallback="ct-base.css,ct-panels.css,ct-board.css,ct-views.css,ct-floor.css,ct-shell.css">', html_text)
-        self.assertIn('<script src="bundle/core.js"></script>\n<script src="bundle/panels.js"></script>\n<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,head.js,panels/index.js,parts/ct-shell-rules.js,parts/ct-notify-rules.js,parts/ct-overlays.js,parts/ct-account.js,parts/ct-top.js,parts/ct-shell-term.js,parts/ct-notify.js,parts/ct-shell.js"></script>', html_text)
+        self.assertIn('<script src="bundle/core.js"></script>\n<script src="bundle/panels.js"></script>\n<script src="boot.js" data-bundles="1" data-init="focus.js,app.js,head.js,panels/index.js,parts/ct-shell-rules.js,parts/ct-notify-rules.js,parts/update-rules.js,parts/update-modal.js,parts/ct-overlays.js,parts/ct-account.js,parts/ct-top.js,parts/ct-shell-term.js,parts/ct-shell-update.js,parts/ct-shell-alerts.js,parts/ct-notify.js,parts/ct-shell.js"></script>', html_text)
         self.assertNotIn('<link rel="stylesheet" href="ct-base.css">', html_text)
         self.assertNotIn('<script src="app.js"></script>', html_text)
         self.assertEqual(dh.get('/', self.jar, headers=accept + [('If-None-Match', root.headers['ETag'])]).status, 304)
@@ -737,10 +737,10 @@ class BoardServer(unittest.TestCase):
             'ct-base.css', 'ct-panels.css', 'ct-board.css', 'ct-views.css', 'ct-floor.css', 'ct-shell.css')) + '\n')
         core_body = dh.get('/bundle/core.js', self.jar).text
         core_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', core_body, dh.ds.re.MULTILINE)]
-        self.assertEqual(core_order[:12], ['focus.js', 'app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js',
-                                           'parts/ct-notify-rules.js', 'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-top.js',
-                                           'parts/ct-shell-term.js', 'parts/ct-notify.js', 'parts/ct-shell.js'])
-        self.assertEqual(core_order[12:], dh.ds._parse_app_parts(dh.read(os.path.join(dh.VIEW, 'app.js'))))
+        self.assertEqual(core_order[:16], ['focus.js', 'app.js', 'head.js', 'panels/index.js', 'parts/ct-shell-rules.js', 'parts/ct-notify-rules.js',
+                                           'parts/update-rules.js', 'parts/update-modal.js', 'parts/ct-overlays.js', 'parts/ct-account.js', 'parts/ct-top.js',
+                                           'parts/ct-shell-term.js', 'parts/ct-shell-update.js', 'parts/ct-shell-alerts.js', 'parts/ct-notify.js', 'parts/ct-shell.js'])
+        self.assertEqual(core_order[16:], dh.ds._parse_app_parts(dh.read(os.path.join(dh.VIEW, 'app.js'))))
         self.assertIn('window.__DASH_CORE_OK = true;', core_body)
         panels_body = dh.get('/bundle/panels.js', self.jar).text
         panels_order = [m.group(1) for m in dh.ds.re.finditer(r'^// --- ([^\n]+) ---$', panels_body, dh.ds.re.MULTILINE)]
