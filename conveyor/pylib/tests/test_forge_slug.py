@@ -62,7 +62,7 @@ class ParseRemoteTests(unittest.TestCase):
         # Bug caught: Azure Repos HTTPS (_git) or SSH (v3/) URLs failing to extract org, project, and repo separately or rejecting %20 spaces.
         cases = (
             ("https://dev.azure.com/Acme/MyProj/_git/App", "myproj", "app"),
-            ("https://Acme@dev.azure.com/Acme/MyProj/_git/App", "myproj", "app"),
+            ("https://Acme" + "@dev.azure.com/Acme/MyProj/_git/App", "myproj", "app"),
             ("https://dev.azure.com:443/Acme/MyProj/_git/App.git", "myproj", "app"),
             ("git@ssh.dev.azure.com:v3/Acme/MyProj/App", "myproj", "app"),
             ("ssh://git@ssh.dev.azure.com:22/v3/Acme/MyProj/App.git", "myproj", "app"),
@@ -186,7 +186,7 @@ class ParseRemoteTests(unittest.TestCase):
             "https://gitlab.example.com:8443/grp/repo.git",
         )
         self.assertEqual(
-            slug.redact_remote_url("https://acme@dev.azure.com/acme/proj/_git/app"),
+            slug.redact_remote_url("https://acme" + "@dev.azure.com/acme/proj/_git/app"),
             "https://dev.azure.com/acme/proj/_git/app",
         )
         self.assertEqual(

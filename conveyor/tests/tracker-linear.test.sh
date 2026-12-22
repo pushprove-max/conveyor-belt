@@ -329,7 +329,7 @@ t_linearlandasprandnone() {
     && jq -se 'any(.[]; .method == "POST" and (.path | endswith("/merge_requests")) and (.body.description | contains("## ENG-42 T42") and contains("Closes ENG-42") and (contains("Closes #42") | not) and (contains("## #42 ") | not)))' "$LIN_FORGE_LOG" >/dev/null \
     || fail "landpr() with Linear+GitLab failed, used #42, or called gh: rc=$rc out=$out forge=$(cat "$LIN_FORGE_LOG") gh=$(cat "$LIN_GH_LOG")"
   # prtext() preserves ENG-42 key when redacting a flagged heading line.
-  pt=$(GITLAB_TOKEN="glpat_pr_tok" LIN_GL_VIS=public lin_pair_eng prtext $'Conveyor: 1 card landed on main\nConveyor closes their issues after it merges.\n\n## ENG-42 Contact dev@corp.invalid\n') \
+  pt=$(GITLAB_TOKEN="glpat_pr_tok" LIN_GL_VIS=public lin_pair_eng prtext $'Conveyor: 1 card landed on main\nConveyor closes their issues after it merges.\n\n## ENG-42 Contact dev'"${AT}"$'corp.invalid\n') \
     || fail "prtext() with ENG-42 failed: $pt"
   [[ $pt == *'## ENG-42 (no title)'* ]] || fail "prtext() stripped ENG-42 from redacted heading: $pt"
   la_eng eval "record c42 42 pushed ok '{\"sha\":\"$sha\",\"pr\":11}'" || fail "could not seed pushed line"

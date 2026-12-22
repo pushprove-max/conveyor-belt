@@ -641,7 +641,7 @@ cu_fixtures() { # <mode> <when> <windowUtc> <pin_json> <refused_json> <latest_ve
       running: {version: $v, commit: (if $c == "" then null else $c end), source: "install", machineCommit: (if $c == "" then null else $c end), defaultVersion: (if $c == "" then null else $c end), defaultVersionPath: "/x/default-version"},
       policy: {mode: $m, channel: "releases", when: $w, windowUtc: $win, checkMinutes: 30, keepVersions: 3, pin: $pin},
       pin: $pin,
-      launcher: {path: "/home/u/.local/bin/conveyor", state: "user-managed", target: null},
+      launcher: {path: "/home/dev/.local/bin/conveyor", state: "user-managed", target: null},
       cache: null,
       installed: [{commit: (if $c == "" then null else $c end), version: $v}],
       activity: {activeCards: 0, releaseRunning: false, releaseRepo: null},
