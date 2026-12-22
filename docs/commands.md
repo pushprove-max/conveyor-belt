@@ -1027,7 +1027,7 @@ Plans:
   `agy models` must give its list. The CLI must be installed on this host. If one of these is wrong, nothing starts
   and the command exits 2. `plan step`, `plan mockup` and `plan resume` check the plan's CLI, model and effort again
   in the same way before each turn. `--usd` sets the cap of
-  the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
+  the plan in dollars. Without it, the plan has a cap of 20 dollars. A relative message file is read from the folder
   that you run the command in.
 - `plan step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | ->` sends your next message and
   starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
