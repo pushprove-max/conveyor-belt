@@ -307,3 +307,36 @@ test('boardOfFeed reads the test map of a healthy record even when another proje
   assert.deepEqual(boardOfFeed(feed, 'bakery', '/w/bakery', 'lab').testMap, map)
   assert.equal(boardOfFeed(feed, 'oven', '/w/oven', 'lab').testMap, undefined, 'a failed record keeps no feed testMap')
 })
+
+const twoState = (ownHealth, otherHealth) => ({
+  now: NOW, limit: null, fast: { state: 'unread' }, research: { state: 'none' },
+  ...boardOf(parseFetch(`${fetchedOf({ ...SNAP, health: ownHealth })}oven\t${JSON.stringify({ ...SNAP, health: otherHealth })}\n`)),
+})
+const viewsOf = s => [['tableText', tableText(s, 160)], ['paneParts', text(paneParts(s, 160, 0, true).rest)]]
+test('two-project push lines name the session project and the other project for passed, failed and running pushes', () => {
+  // Bug (#3955): boardFrom() parses the session project with an empty repo so its cards show no project name, and
+  // pushLines() used `${p.repo}: ` without falling back to snap.own, drawing `: Push of ...` for the own project.
+  const passed = { pushLast: { time: ago(11), by: 'auto', started: true, sha: '234971ccfd11', ok: true, ahead: 0 } }
+  const failed = { pushLast: { time: ago(5), by: 'auto', started: true, sha: 'd2a0c5bd0c04', ok: false, check: 'lint', ahead: 1 } }
+  const running = { pushing: { since: ago(2), sha: 'abcdef012345', stage: 'hook', pid: 42, sec: 120, stale: false } }
+  for (const [kind, health, line] of [
+    ['passed', passed, /Push of 234971ccfd11 passed/],
+    ['failed', failed, /Push of d2a0c5bd0c04 failed/],
+    ['running', running, /push on abcdef012345:/],
+  ]) {
+    const s = twoState(health, health)
+    for (const [view, out] of viewsOf(s)) {
+      for (const repo of ['bookstore', 'oven']) {
+        assert.match(out, new RegExp(`${repo}: ${line.source}`), `${kind} ${view} missed ${repo}:\n${out}`)
+      }
+      assert.doesNotMatch(out, /(?:^|[✗✓\s]): [Pp]ush/m, `${kind} ${view} drew empty project prefix:\n${out}`)
+    }
+  }
+})
+test('a one-project push line shows no project name and no colon before Push', () => {
+  const s = state({ health: { pushLast: { time: ago(11), by: 'auto', started: true, sha: '234971ccfd11', ok: true, ahead: 0 } } })
+  for (const [view, out] of viewsOf(s)) {
+    assert.match(out, /✓ Push of 234971ccfd11 passed 11m ago/, `${view}:\n${out}`)
+    assert.doesNotMatch(out, /bookstore:|:\s*Push/, `${view}:\n${out}`)
+  }
+})

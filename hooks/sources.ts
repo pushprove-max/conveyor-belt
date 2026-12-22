@@ -1615,7 +1615,7 @@ const LAST_PUSH_MS = 3_600_000
 const PUSH_STAGE: Record<string, string> = { tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
   hook: 'pre-push hook running', push: 'push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'pushed, waiting for GitHub' }
 const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.running || p.last).flatMap((p): Line[] => {
-  const of = snap.loops.length > 1 ? `${p.repo}: ` : '', r = p.running, l = p.last
+  const name = p.repo || snap.own || '', of = snap.loops.length > 1 && name ? `${name}: ` : '', r = p.running, l = p.last
   const room = w - cols(lead) - 2
   const wrap = (parts: string[], c: string) => wrapParts(parts.flatMap(t => pieces(t, room)), w, lead, ' · ', { c })
   const log = (f: string) => (f ? [`Log: ${f}`] : [])
