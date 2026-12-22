@@ -337,7 +337,7 @@ test('a one-project push line shows no project name and no colon before Push', (
   const s = state({ health: { pushLast: { time: ago(11), by: 'auto', started: true, sha: '234971ccfd11', ok: true, ahead: 0 } } })
   for (const [view, out] of viewsOf(s)) {
     assert.match(out, /✓ Push of 234971ccfd11 passed 11m ago/, `${view}:\n${out}`)
-    assert.doesNotMatch(out, /bookstore:|:s*Push/, `${view}:\n${out}`)
+    assert.doesNotMatch(out, /bookstore:|:\s*Push/, `${view}:\n${out}`)
   }
 })
 
