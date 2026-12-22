@@ -262,3 +262,209 @@ t_researchfileeditrefreshfail() {
     || fail "combined refresh+log failure message lost a reason or contradicted what happened: $resp"
   grep -q '^issue edit 5 ' "$RF_GHLOG" || fail "gh issue edit did not run before combined failure: $(cat "$RF_GHLOG")"
 }
+
+# Shared ssh stub setup for remote research-file --release cases; records invocations under $RF_SSHLOG.
+rf_ssh_setup() {
+  local sshbin
+  rf_setup
+  sshbin=$STUB/rf-ssh-bin
+  RF_SSHLOG=$STUB/rf-ssh.log
+  RF_SSH_URL=$STUB/rf-ssh-url
+  RF_SSH_RC=$STUB/rf-ssh-rc
+  RF_SSH_OUT=$STUB/rf-ssh-out
+  RF_HOSTF=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "$sshbin"
+  export RF_SSHLOG RF_SSH_URL RF_SSH_RC RF_SSH_OUT
+  # stub: ssh simulates remote host_slug and control release without network access.
+  cat > "$sshbin/ssh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$RF_SSHLOG"
+cmd=${@: -1}
+if [[ $cmd == *'git remote get-url'* ]]; then
+  [ -f "$RF_SSH_URL" ] && cat "$RF_SSH_URL" || echo "https://github.com/example/alpha.git"
+  exit 0
+fi
+if [ -f "$RF_SSH_OUT" ]; then cat "$RF_SSH_OUT"; fi
+rc=$([ -f "$RF_SSH_RC" ] && cat "$RF_SSH_RC" || echo 0)
+exit "$rc"
+EOF
+  chmod +x "$sshbin/ssh"
+  RF_SSH_PATH=$sshbin:$RF_PATH
+  jq '.held = [5, 6, 7]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"
+}
+
+# Bug caught (#3933): research-file --release always ran control release against the local checkout instead of routing
+# through host.json's ssh target and matching remote record main, silently leaving issues held on the build host while
+# logging a release ruling.
+t_researchfileremoterelease() {
+  local resp
+  rf_ssh_setup
+  local -x PATH="$RF_SSH_PATH"
+
+  # 1. Remote release via stubbed ssh matches record by remote slug (even under a different record name), passes
+  #    BatchMode/ConnectTimeout and remote CONVEYOR_MAIN, returns remote output, leaves local control.json held, and logs ruling.
+  : > "$RF_SSHLOG"
+  echo "remote released #5 #6" > "$RF_SSH_OUT"
+  jq -cn '{ssh:"build.example.com", records:[{repo:"alpha-prod", main:"/remote/alpha"}]}' > "$RF_HOSTF"
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    bash "$SRC/lanes/research-file" --serve <<<'{"release":[5,6]}')
+  jq -e '.ok == true and .out == "remote released #5 #6"' <<<"$resp" >/dev/null \
+    || fail "remote release via ssh failed: $resp"
+  grep -qE '^-o BatchMode=yes -o ConnectTimeout=5 build\.example\.com .*CONVEYOR_MAIN=.*/remote/alpha.* control release 5 6$' "$RF_SSHLOG" \
+    || fail "ssh was not called with expected remote release command: $(cat "$RF_SSHLOG")"
+  jq -e '.held == [5, 6, 7]' "$ST/control.json" >/dev/null \
+    || fail "remote release mutated local control.json: $(cat "$ST/control.json")"
+  jq -e '.source == "lane-research" and .action == "release" and .issues == [5, 6]' "$RF_RL" >/dev/null \
+    || fail "remote release ruling missing: $(cat "$RF_RL")"
+
+  # 2. Remote release via CONVEYOR_FOREMAN_ASK seam passes remote repo, remote main, and command, leaving local untouched.
+  : > "$RF_ASKLOG"; : > "$RF_RL"
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    CONVEYOR_FOREMAN_ASK="printf '%s\t%s\t%s\n' \"\$CONVEYOR_REPO\" \"\$CONVEYOR_MAIN\" \"\$CONVEYOR_CMD\" >> \"$RF_ASKLOG\"; echo seam-ok" \
+    bash "$SRC/lanes/research-file" --serve <<<'{"release":[7]}')
+  jq -e '.ok == true and .out == "seam-ok"' <<<"$resp" >/dev/null \
+    || fail "remote release via ask seam failed: $resp"
+  grep -qxF $'alpha-prod\t/remote/alpha\tcontrol release 7' "$RF_ASKLOG" \
+    || fail "ask seam did not receive remote repo/main/cmd: $(cat "$RF_ASKLOG")"
+  jq -e '.held == [5, 6, 7]' "$ST/control.json" >/dev/null \
+    || fail "ask-seam remote release mutated local control.json"
+  jq -e '.source == "lane-research" and .action == "release" and .issues == [7]' "$RF_RL" >/dev/null \
+    || fail "ask-seam remote release ruling missing: $(cat "$RF_RL")"
+
+  # 3. Missing host.json still runs local release against the local checkout.
+  : > "$RF_SSHLOG"; : > "$RF_RL"
+  rm -f "$RF_HOSTF" "$RF_SSH_URL"
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    bash "$SRC/lanes/research-file" --serve <<<'{"release":[5]}')
+  jq -e '.ok == true' <<<"$resp" >/dev/null || fail "local release without host.json failed: $resp"
+  [ ! -s "$RF_SSHLOG" ] || fail "ssh ran with no host.json: $(cat "$RF_SSHLOG")"
+  jq -e '.held == [6, 7]' "$ST/control.json" >/dev/null || fail "local release without host.json wrong: $(cat "$ST/control.json")"
+  jq -e '.source == "lane-research" and .action == "release" and .issues == [5]' "$RF_RL" >/dev/null \
+    || fail "local release ruling missing: $(cat "$RF_RL")"
+}
+
+# Bug caught (#3933): research-file --release could fall back to local control.json or log a release ruling when the
+# remote control release fails, host.json is malformed or has an invalid ssh target, records is missing, or the remote
+# record points at a different repository owner.
+t_researchfileremotereleasebad() {
+  local resp
+  rf_ssh_setup
+  local -x PATH="$RF_SSH_PATH"
+
+  # 1. Remote control release failure returns ok false with remote output, leaves local held, and logs no ruling.
+  jq -cn '{ssh:"build.example.com", records:[{repo:"alpha-prod", main:"/remote/alpha"}]}' > "$RF_HOSTF"
+  echo "remote error: locked" > "$RF_SSH_OUT"
+  echo 1 > "$RF_SSH_RC"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_DIR=$RF_LD \
+    bash "$SRC/lanes/research-file" --release 5 2>&1) \
+    && fail "remote release failure unexpectedly succeeded: $resp"
+  [[ $resp == *'remote error: locked'* ]] || fail "remote failure output missing: $resp"
+  jq -e '.held == [5, 6, 7]' "$ST/control.json" >/dev/null || fail "failed remote release mutated local control.json"
+  [ ! -s "$RF_RL" ] || fail "failed remote release logged a ruling: $(cat "$RF_RL")"
+  rm -f "$RF_SSH_RC" "$RF_SSH_OUT"
+
+  # 2. Invalid ssh target fails before gh/ssh without falling back to local or logging a ruling.
+  : > "$RF_SSHLOG"; : > "$RF_GHLOG"
+  jq -cn '{ssh:"-oProxyCommand=bad", records:[{repo:"alpha", main:"/remote/alpha"}]}' > "$RF_HOSTF"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_DIR=$RF_LD \
+    bash "$SRC/lanes/research-file" --release 5 2>&1) \
+    && fail "invalid ssh target unexpectedly succeeded: $resp"
+  [[ $resp == *'ssh'* && $resp == *'host.json'* ]] || fail "invalid ssh error unclear: $resp"
+  [ ! -s "$RF_SSHLOG" ] || fail "ssh ran despite invalid ssh target: $(cat "$RF_SSHLOG")"
+  [ ! -s "$RF_GHLOG" ] || fail "gh ran despite invalid ssh target: $(cat "$RF_GHLOG")"
+  jq -e '.held == [5, 6, 7]' "$ST/control.json" >/dev/null || fail "invalid ssh mutated local control.json"
+  [ ! -s "$RF_RL" ] || fail "invalid ssh logged a ruling: $(cat "$RF_RL")"
+
+  # 3. Malformed host.json fails without falling back to local or logging a ruling.
+  : > "$RF_SSHLOG"
+  printf '{broken\n' > "$RF_HOSTF"
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    bash "$SRC/lanes/research-file" --serve <<<'{"release":[5]}')
+  jq -e '.ok == false and (.out | contains("host.json"))' <<<"$resp" >/dev/null \
+    || fail "malformed host.json was not refused: $resp"
+  [ ! -s "$RF_SSHLOG" ] || fail "ssh ran despite malformed host.json"
+  [ ! -s "$RF_RL" ] || fail "malformed host.json logged a ruling"
+
+  # 4. Remote host with no records key refuses rather than sending the local checkout path over ssh.
+  : > "$RF_SSHLOG"
+  jq -cn '{ssh:"build.example.com"}' > "$RF_HOSTF"
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    bash "$SRC/lanes/research-file" --serve <<<'{"release":[5]}')
+  jq -e '.ok == false and (.out | contains("no record"))' <<<"$resp" >/dev/null \
+    || fail "missing records key was not refused: $resp"
+  [ ! -s "$RF_SSHLOG" ] || fail "ssh ran despite missing records key: $(cat "$RF_SSHLOG")"
+  [ ! -s "$RF_RL" ] || fail "missing records key logged a ruling"
+
+  # 5. Record with same repo name but different owner on remote host is refused without calling control release.
+  : > "$RF_SSHLOG"
+  echo "https://github.com/other/alpha.git" > "$RF_SSH_URL"
+  jq -cn '{ssh:"build.example.com", records:[{repo:"alpha", main:"/remote/other"}]}' > "$RF_HOSTF"
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    bash "$SRC/lanes/research-file" --serve <<<'{"release":[5]}')
+  jq -e '.ok == false and (.out | contains("no record"))' <<<"$resp" >/dev/null \
+    || fail "wrong-owner remote record was not refused: $resp"
+  ! grep -q 'control release' "$RF_SSHLOG" || fail "control release ran for wrong-owner record: $(cat "$RF_SSHLOG")"
+  jq -e '.held == [5, 6, 7]' "$ST/control.json" >/dev/null || fail "wrong-owner record mutated local control.json"
+  [ ! -s "$RF_RL" ] || fail "wrong-owner record logged a ruling"
+}
+
+# Bug caught (#3933 E1): a remote control release stopped at the 45 s ask limit (exit 124/137), disconnected over ssh
+# (exit 255), or exiting non-zero with empty output printed an empty reason and falsely said "not released" when the
+# build host may still have released the issue.
+t_researchfileremotereleaseuncertain() {
+  local resp
+  rf_ssh_setup
+  local -x PATH="$RF_SSH_PATH"
+  rm -f "$RF_SSH_URL"
+  jq -cn '{ssh:"build.example.com", records:[{repo:"alpha-prod", main:"/remote/alpha"}]}' > "$RF_HOSTF"
+
+  # 1. Exit 124 with empty output (e.g. ask limit while waiting on lock): CLI omits "not released", names limit/host/issues.
+  : > "$RF_SSH_OUT"
+  echo 124 > "$RF_SSH_RC"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_DIR=$RF_LD \
+    bash "$SRC/lanes/research-file" --release 5 6 2>&1) \
+    && fail "remote release timeout unexpectedly succeeded: $resp"
+  [[ $resp != *'not released'* ]] || fail "timeout falsely said not released: $resp"
+  [[ $resp == *'45-second limit'* && $resp == *'exit 124'* && $resp == *'check #5 #6 on build.example.com before trying again'* ]] \
+    || fail "timeout message unclear: $resp"
+  jq -e '.held == [5, 6, 7]' "$ST/control.json" >/dev/null || fail "timeout mutated local control.json"
+  [ ! -s "$RF_RL" ] || fail "timeout logged a ruling: $(cat "$RF_RL")"
+
+  # 2. Serve protocol marks uncertain outcomes with unknown: true (not done: true).
+  resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
+    bash "$SRC/lanes/research-file" --serve <<<'{"release":[5]}')
+  jq -e '.ok == false and .unknown == true and (has("done") | not) and (.out | contains("45-second limit"))' <<<"$resp" >/dev/null \
+    || fail "serve timeout reply wrong: $resp"
+
+  # 3. Exit 137 with partial output keeps the partial output while still naming the limit and warning to check first.
+  echo "waiting for lock" > "$RF_SSH_OUT"
+  echo 137 > "$RF_SSH_RC"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_DIR=$RF_LD \
+    bash "$SRC/lanes/research-file" --release 5 2>&1) \
+    && fail "remote release SIGKILL unexpectedly succeeded: $resp"
+  [[ $resp != *'not released'* && $resp == *'45-second limit'* && $resp == *'exit 137'* \
+    && $resp == *'check #5 on build.example.com before trying again: waiting for lock'* ]] \
+    || fail "exit 137 message wrong: $resp"
+
+  # 4. Exit 255 with empty output reports lost ssh connection and warns to check the host before retrying.
+  : > "$RF_SSH_OUT"
+  echo 255 > "$RF_SSH_RC"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_DIR=$RF_LD \
+    bash "$SRC/lanes/research-file" --release 5 2>&1) \
+    && fail "remote release ssh disconnect unexpectedly succeeded: $resp"
+  [[ $resp != *'not released'* && $resp == *'lost its ssh connection'* && $resp == *'exit 255'* \
+    && $resp == *'check #5 on build.example.com before trying again'* ]] \
+    || fail "exit 255 message wrong: $resp"
+
+  # 5. Non-zero exit with whitespace-only output reports empty output and warns to check the host before retrying.
+  printf '  \n\t ' > "$RF_SSH_OUT"
+  echo 1 > "$RF_SSH_RC"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_DIR=$RF_LD \
+    bash "$SRC/lanes/research-file" --release 5 2>&1) \
+    && fail "remote release empty failure unexpectedly succeeded: $resp"
+  [[ $resp != *'not released'* && $resp == *'printed nothing (exit 1)'* \
+    && $resp == *'check #5 on build.example.com before trying again'* ]] \
+    || fail "empty exit 1 message wrong: $resp"
+  [ ! -s "$RF_RL" ] || fail "uncertain remote releases logged a ruling: $(cat "$RF_RL")"
+  rm -f "$RF_SSH_RC" "$RF_SSH_OUT"
+}

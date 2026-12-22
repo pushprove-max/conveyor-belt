@@ -14,15 +14,17 @@
 # new issues held first, the issue is held, then it starts them in the queue again; a record it cannot set held files nothing.
 # {edit, title?, body} edits an existing issue in the worktree's repository only (gh issue edit) through the filing
 # hooks, refusing empty bodies, bodies over 65,536 characters or missing/foreign issues, and logs to rulings.jsonl (source
-# lane-research). {release: [<n>...]} releases up to 20 issues in the worktree's record only (conveyor.sh control
-# release), refusing missing/foreign issues, and logs to rulings.jsonl (source lane-research). One filer of the lane
+# lane-research). {release: [<n>...]} releases up to 20 issues in the worktree's record only (through host.json's ssh target
+# and matching remote record when configured, else local conveyor.sh control release), refusing missing/foreign issues,
+# invalid host.json/ssh, or missing remote records, and logs to rulings.jsonl (source lane-research). One filer of the lane
 # files, edits or releases at a time (filing.lock in its folder), so none starts new issues in the queue again while
 # another is filing, and nor does the lane's own filed hook, which waits for its turn too (foreman/foreman.sh,
 # queue_again). A request {tell} is a message to the project's Foreman (research-file --tell): the filer puts it in the
 # Foreman's pending wakes (foreman/tell.sh), which the sandbox cannot write either.
 # A request {ask} asks another installed CLI/model for a read-only review outside the sandbox (lanes/research-ask
 # --serve-one), without holding filing.lock; it answers with a JSON line, {ok, rc, stdout, stderr}.
-# Other requests answer with a JSON line, {ok, out} (plus done: true when an edit or release ran before a later error).
+# Other requests answer with a JSON line, {ok, out} (plus done: true when an edit or release ran before a later error,
+# or unknown: true when a release stopped before its outcome was known).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -58,6 +60,54 @@ from pylib.foreman.common import repo_slug
 print(repo_slug(sys.argv[2]) or "")
 ' "${HERE%/lanes}" "$m" 2>/dev/null) || return 1
   [ -n "$s" ] && printf '%s\n' "$s"
+}
+release_target() { # <main> <slug> -> empty (local), "<host>\t<repo>\t<remote_main>" (remote), or exit 1 with error
+  python3 -IS -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman import common
+common.HOSTF = common.host_file()
+common.CONVEYOR_MAIN = sys.argv[2]
+slug = sys.argv[3]
+try:
+    host = common.host_ssh(strict=True)
+except FileNotFoundError:
+    if os.path.lexists(common.HOSTF):
+        print(f"could not read {common.HOSTF}", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
+except (OSError, ValueError) as e:
+    print(f"invalid host configuration in {common.HOSTF}: {e}", file=sys.stderr)
+    sys.exit(1)
+if not host:
+    sys.exit(0)
+recs = common.records(quiet=True, require_record=True)
+if recs is None:
+    print(f"the records of {common.HOSTF} are not understood", file=sys.stderr)
+    sys.exit(1)
+rec, unread = common.record_find(slug, recs)
+if rec is None:
+    if unread:
+        names = ", ".join(unread)
+        print(f"the main of {names} could not be read on {host} to match {slug}; check {common.HOSTF} and ssh", file=sys.stderr)
+    else:
+        print(f"no record in {common.HOSTF} matches {slug}", file=sys.stderr)
+    sys.exit(1)
+print(f"{host}\t{rec[0]}\t{rec[1]}")
+' "${HERE%/lanes}" "$1" "$2"
+}
+release_remote() { # <main> <host> <repo> <remote_main> <limit> <num>...
+  python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman import common
+common.HOSTF = common.host_file()
+common.CONVEYOR_MAIN = sys.argv[2]
+host, repo, remote_main, limit, *nums = sys.argv[3:]
+rc, out = common.ask(repo, remote_main, "control", "release", *nums, limit=int(limit), merge=True, host=host)
+sys.stdout.buffer.write(out.encode("utf-8", "surrogateescape"))
+sys.exit(rc)
+' "${HERE%/lanes}" "$@"
 }
 issue_url_ok() { # <url> <slug> <num>
   jq -en --arg u "$1" --arg s "$2" --arg n "$3" '
@@ -129,7 +179,7 @@ edit1() {
   fi
 }
 release1() {
-  local len nums_json nums=() n main slug err r rc ans
+  local len nums_json nums=() n main slug target host repo remote_main err r rc ans ids detail limit=45 unknown=false
   jq -e '.release | type == "array"' <<<"$1" >/dev/null 2>&1 \
     || { reply false "a release request needs a list of issue numbers"; return; }
   len=$(jq -r '.release | length' <<<"$1" 2>/dev/null) || { reply false "could not read release list"; return; }
@@ -142,16 +192,38 @@ release1() {
   mapfile -t nums < <(jq -r '.[]' <<<"$nums_json")
   main=$(main_dir) || { reply false "could not find the worktree's main checkout"; return; }
   slug=$(worktree_slug) || { reply false "could not determine the worktree's GitHub repository"; return; }
+  target=$(release_target "$main" "$slug" 2>&1) || { reply false "$target"; return; }
   for n in "${nums[@]}"; do
     err=$(check_issue_in_repo "$slug" "$n") || { reply false "$err"; return; }
   done
-  r=$(CONVEYOR_MAIN=$main bash "$HERE/../conveyor.sh" control release "${nums[@]}" 2>&1); rc=$?
+  if [ -z "$target" ]; then
+    r=$(CONVEYOR_MAIN=$main bash "$HERE/../conveyor.sh" control release "${nums[@]}" 2>&1); rc=$?
+  else
+    IFS=$'\t' read -r host repo remote_main <<<"$target"
+    r=$(release_remote "$main" "$host" "$repo" "$remote_main" "$limit" "${nums[@]}" 2>&1); rc=$?
+  fi
   if [ "$rc" = 0 ]; then
     ans="release $(printf '#%s, ' "${nums[@]}" | sed 's/, $//')"
     err=$(log_ruling release "$ans" "$nums_json" 2>&1 >/dev/null) || { reply false "released ${nums[*]}, but not logged in rulings.jsonl: $err" true; return; }
     reply true "$r"
   else
-    reply false "$r"
+    ids=$(printf '#%s ' "${nums[@]}"); ids=${ids% }
+    detail=$r
+    detail=${detail#"${detail%%[![:space:]]*}"}
+    detail=${detail%"${detail##*[![:space:]]}"}
+    if [ -n "$target" ]; then
+      case $rc in
+        124 | 137) r="control release for $ids on $host was stopped at its ${limit}-second limit (exit $rc); check $ids on $host before trying again${detail:+: $detail}"; unknown=true ;;
+        255) r="control release for $ids on $host lost its ssh connection (exit 255); check $ids on $host before trying again${detail:+: $detail}"; unknown=true ;;
+        *) [ -n "$detail" ] || { r="control release for $ids on $host printed nothing (exit $rc); check $ids on $host before trying again"; unknown=true; } ;;
+      esac
+    else
+      case $rc in
+        124 | 137) r="control release for $ids was stopped (exit $rc); check $ids before trying again${detail:+: $detail}"; unknown=true ;;
+        *) [ -n "$detail" ] || { r="control release for $ids printed nothing (exit $rc); check $ids before trying again"; unknown=true; } ;;
+      esac
+    fi
+    reply false "$r" false "$unknown"
   fi
 }
 # The filing hook is given the command as gh runs it, its title and body file in it, so it reads what the issue is about
@@ -191,7 +263,7 @@ ask1() {
     jq -cn '{ok: false, rc: 1, stdout: "", stderr: "research-ask: the ask broker gave no valid answer\n"}'
   fi
 }
-reply() { jq -cn --argjson ok "$1" --arg o "$2" --argjson d "${3:-false}" '{ok: $ok, out: $o} + (if $d then {done: true} else {} end)'; }
+reply() { jq -cn --argjson ok "$1" --arg o "$2" --argjson d "${3:-false}" --argjson u "${4:-false}" '{ok: $ok, out: $o} + (if $d then {done: true} else {} end) + (if $u then {unknown: true} else {} end)'; }
 
 # Direct filing/messaging for non-Claude Research lane sessions with no research-bash fd 7/6 pipe: verify we are inside
 # a detached Research lane worktree of a Conveyor project and run serve() with the shared research-filer directory
@@ -252,6 +324,6 @@ else
   esac
 fi
 if jq -e .ok <<<"$r" >/dev/null 2>&1; then jq -r .out <<<"$r"
-elif jq -e .done <<<"$r" >/dev/null 2>&1; then echo "research-file: $(jq -r .out <<<"$r")" >&2; exit 1
+elif jq -e '.done or .unknown' <<<"$r" >/dev/null 2>&1; then echo "research-file: $(jq -r .out <<<"$r")" >&2; exit 1
 else echo "research-file: $what: $(jq -r .out <<<"$r")" >&2; exit 1
 fi
