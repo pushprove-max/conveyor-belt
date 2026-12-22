@@ -494,3 +494,94 @@ t_dwretryjudgewhole() {
     [ "$(jq -r .finding "$SELFHEALS")" = "$out" ] || { echo "expected only untouched b.txt entry"; cat "$SELFHEALS"; exit 27; }'
   [ "$RC" = 0 ] || fail "t_dwretryjudgewhole failed (exit $RC): $(cat "$dir/run.out" 2>&1)"
 }
+
+# Bug (#3976): claudereview() sent sysrules() on stdin instead of --append-system-prompt, missing the shared prompt
+# cache across reviews; or dropped/reordered parts, skipped safeguards (unsupported CLI, oversize rules, drifted rules),
+# or failed to keep the split on proxyfallback() retry.
+t_claudereviewsys() {
+  setup '[]'
+  mkdir -p "$R/docs"
+  echo 'RF_RULE_MARK' > "$R/docs/rf.md"
+  echo 'AREA_ONLY_MARK' > "$R/.conveyor/area.md"
+  echo 'PACK_RULE_MARK' >> "$R/.conveyor/card-rules.md"
+  tune '.ruleFiles = ["docs/rf.md"] | .areas = {"area.txt": ".conveyor/area.md"} | .test.cardSpine = ["spine.test.sh"] | .pipelineFiles = ["core.sh"]'
+  fx_wt : area.txt x
+  echo 'import subprocess' > "$FXWT/run.py" && git -C "$FXWT" add run.py || fail "run.py stage failed"
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" || fail "c8 worktree failed"
+  echo 'AGENT_RULE_MARK' > "$FXWT/AGENTS.md" && git -C "$FXWT" add AGENTS.md || fail "AGENTS.md stage failed"
+  echo 'AGENT_RULE_MARK' > "$T/$CASE/cards/c8/AGENTS.md" && git -C "$T/$CASE/cards/c8" add AGENTS.md || fail "c8 AGENTS.md stage failed"
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-rev"}' \
+    '{"type":"result","session_id":"s-rev","is_error":false,"result":"USER-VISIBLE: no\nVERDICT: GO","usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":999,"output_tokens":5}}' > "$STUB/claude-usage"
+  cat > "$STUB/build" <<'EOF'
+k=0; [ ! -f "$STUB/seq" ] || k=$(<"$STUB/seq"); k=$((k + 1)); echo "$k" > "$STUB/seq"
+n=0; : > "$STUB/sys.$k"
+while [ $# -gt 1 ]; do
+  if [ "$1" = --append-system-prompt ]; then n=$((n + 1)); printf '%s' "$2" > "$STUB/sys.$k"; shift 2; continue; fi
+  shift
+done
+cp "$STUB/brief" "$STUB/in.$k"
+echo "$n" > "$STUB/cnt.$k"
+if [ -f "$STUB/fail1" ] && [ "$k" = 1 ]; then echo "not logged in" >&2; exit 1; fi
+EOF
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  fx_in 'die() { echo "$1" >&2; exit 1; }
+    i7="{\"number\":7,\"title\":\"area.txt\",\"body\":\"change\"}"
+    i8="{\"number\":8,\"title\":\"other.txt\",\"body\":\"other\"}"
+    r7=$(cardrules "$i7") && r8=$(cardrules "$i8") && sys=$(sysrules) || die "cardrules/sysrules failed"
+    b7=$(cardprompt c7 "hdr 7" "$r7" "brief 7") && b8=$(cardprompt c8 "hdr 8" "$r8" "brief 8") || die "cardprompt failed"
+    run_rev() { # <wt> <brief> <ins>
+      rm -f "$STUB/seq" "$STUB/sessions" "$STUB"/sys.* "$STUB"/in.* "$STUB"/cnt.*
+      REVIEW_TIMEOUT=60 claudereview "$1" "$2" "$3" m low >/dev/null || die "claudereview failed: $(cat "$1.err" 2>/dev/null)"
+    }
+    want_join() { # <wt> <brief> <ins> <k>
+      local p full
+      p=$(noshell "$1" "$2" "$3$SERENA_SAY" "$REVIEW_SAY") && rm -rf "$1.rv" || die "noshell failed"
+      full=$(rulesfirst "$1" "$p" "$2")
+      printf "%s\n" "$full" > "$T/$CASE/want"
+      if [ "$(<"$STUB/cnt.$4")" = 1 ]; then
+        { printf "%s\n\n" "$(<"$STUB/sys.$4")"; cat "$STUB/in.$4"; } > "$T/$CASE/got"
+      else
+        cat "$STUB/in.$4" > "$T/$CASE/got"
+      fi
+      cmp -s "$T/$CASE/got" "$T/$CASE/want" || die "joined system+stdin differs from rulesfirst ($4)"
+    }
+    secins=$REVIEW; trustreview secins "$FXWT"
+    [[ $secins == *"$SECURITYCHECK"* ]] || die "trustreview did not add SECURITYCHECK"
+    CONVEYOR_CLAUDEAPPEND=1
+    # D1 + D2: whole review, fix-only review, and security-check review.
+    for tag in whole fix sec; do
+      ins=$REVIEW; [ "$tag" != fix ] || ins=$FIXREVIEW; [ "$tag" != sec ] || ins=$secins
+      run_rev "$FXWT" "$b7" "$ins"
+      [ "$(<"$STUB/cnt.1")" = 1 ] || die "$tag: expected 1 --append-system-prompt, got $(<"$STUB/cnt.1")"
+      printf "%s" "$sys" > "$T/$CASE/syswant"
+      cmp -s "$STUB/sys.1" "$T/$CASE/syswant" || die "$tag: system prompt != sysrules()"
+      ! grep -qF "PACK_RULE_MARK" "$STUB/in.1" && ! grep -qF "RF_RULE_MARK" "$STUB/in.1" || die "$tag: sysrules leaked into stdin"
+      for m in AREA_ONLY_MARK core.sh AGENT_RULE_MARK "Conveyor card c7." "brief 7"; do
+        grep -qF "$m" "$STUB/in.1" || die "$tag: stdin missing $m"
+      done
+      [ "$tag" != sec ] || grep -qF "$SECURITYCHECK" "$STUB/in.1" || die "sec: stdin missing SECURITYCHECK"
+      want_join "$FXWT" "$b7" "$ins" 1
+      [ "$tag" != whole ] || cp "$STUB/sys.1" "$T/$CASE/c7.sys"
+    done
+    # D3: two reviews of different cards send byte-for-byte identical --append-system-prompt text.
+    run_rev "$CARDS/c8" "$b8" "$REVIEW"
+    [ "$(<"$STUB/cnt.1")" = 1 ] && cmp -s "$T/$CASE/c7.sys" "$STUB/sys.1" || die "c7 and c8 system prompts differ"
+    # D4a: CLI without --append-system-prompt sends whole prompt on stdin.
+    (unset CONVEYOR_CLAUDEAPPEND; run_rev "$FXWT" "$b7" "$REVIEW"; [ "$(<"$STUB/cnt.1")" = 0 ] && want_join "$FXWT" "$b7" "$REVIEW" 1) \
+      || die "unsupported CLI did not fall back to stdin"
+    # D4b: rules over SYSRULES_MAX send whole prompt on stdin.
+    (SYSRULES_MAX=100; run_rev "$FXWT" "$b7" "$REVIEW"; [ "$(<"$STUB/cnt.1")" = 0 ] && want_join "$FXWT" "$b7" "$REVIEW" 1) \
+      || die "oversize rules did not fall back to stdin"
+    # Drifted rules (starts with # Rules\n\n but not exact sysrules()) send whole prompt on stdin.
+    bdrift=${b7/PACK_RULE_MARK/DRIFTED_RULE_MARK}
+    run_rev "$FXWT" "$bdrift" "$REVIEW"
+    [ "$(<"$STUB/cnt.1")" = 0 ] && grep -qF "DRIFTED_RULE_MARK" "$STUB/in.1" || die "drifted rules did not fall back to stdin"
+    # proxyfallback() retry uses the same split on both attempts.
+    mkdir -p "$XDG_CONFIG_HOME/conveyor"
+    jq -n "{claudeProxy:{kind:\"proxy\",baseUrl:\"https://proxy.example.com\",roles:{reviewer:\"fallback\"}}}" > "$XDG_CONFIG_HOME/conveyor/host.json"
+    : > "$STUB/fail1"; PROXY_ROLE=reviewer run_rev "$FXWT" "$b7" "$REVIEW"; rm -f "$STUB/fail1"
+    [ "$(<"$STUB/seq")" = 2 ] && [ "$(<"$STUB/cnt.1")" = 1 ] && [ "$(<"$STUB/cnt.2")" = 1 ] \
+      && cmp -s "$STUB/sys.1" "$STUB/sys.2" && cmp -s "$STUB/in.1" "$STUB/in.2" \
+      || die "proxyfallback retry did not keep the same split: $(cat "$STUB/seq" 2>/dev/null) calls"'
+  [ "$RC" = 0 ] || fail "t_claudereviewsys failed (exit $RC): $(cat "$T/$CASE/run.out" 2>&1)"
+}

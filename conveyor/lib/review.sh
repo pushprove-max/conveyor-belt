@@ -330,15 +330,18 @@ reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # change review() was given (everything is staged before a review): any file it changed or added is undone, bar Serena's
 # .serena/ (git's exclude file names it). The staged change is put in a folder beside the worktree, given to it alone. Codex reads AGENTS.md by itself; this review is given the worktree's, once, in its prompt, so both review against the same rules.
 claudereview() { # <worktree> <brief> <instructions> <model> <effort>
-  local rc sec f s p d no='' kn=''
+  local rc sec f s p d pr no='' kn='' SYSRULES='' SYSPROMPT='' sa=()
   # The card's review account, else its builder's.
   d=$(acctenv "${RACCT:-$ACCT}") || { echo "$d"; return 1; }
   reviewtools; serenaargs "$1" review claude
   p=$(noshell "$1" "$2" "$3$SERENA_SAY" "$REVIEW_SAY") || { echo "$p"; return 1; }
+  pr=$(rulesfirst "$1" "$p" "$2")
+  syssplit "$pr" || { rm -rf "$1.rv"; return 1; }
+  [ -z "$SYSRULES" ] || sa=(--append-system-prompt "$SYSRULES")
   sec=$SECONDS # CLAUDE_DYN: set by reviewtools() (claudedyn(), lib/control.sh)
-  (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
+  (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" "${sa[@]}" \
     --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
-    <<<"$(rulesfirst "$1" "$p" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
+    <<<"$SYSPROMPT" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5" claude; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$SESSIONREAD" "$1.events" 2>/dev/null | tail -n 1)

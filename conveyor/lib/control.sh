@@ -1011,7 +1011,7 @@ cacheenv() {
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
 # CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
 # help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/askmodel.sh):
-# CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
+# CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds and Claude reviews: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
 # kept and exported as CONVEYOR_CLAUDEDYN is). It also says, in CONVEYOR_CLAUDEHEADLESS
 # (five digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
 # --no-chrome, --permission-prompts, --max-budget-usd and --restricted: the array CLAUDE_HL holds each of the first two it
