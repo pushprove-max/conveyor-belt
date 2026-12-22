@@ -187,8 +187,13 @@ local and remote sessions, the rail header shows each label separated by a comma
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
-  reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on the
-  terminal to start a text selection, drag to extend it, and tap **Copy** in the touch bar to copy it.
+  reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on a word
+  to select it (wrapped rows count as one word) and show two drag handles and a **Copy** button above or below the
+  selection. Drag either handle, or keep dragging in the same hold touch, to change the selection; the **Copy** button
+  hides while you drag and returns when you lift your finger. Tap **Copy** beside the selection to copy it and clear
+  the selection (if the clipboard refuses, a notice says so and the selection stays). Tap elsewhere on the terminal to
+  clear the selection without sending input. Changing sessions, resizing, opening a modal, **Find**, **History**, or
+  ending the session also clears it. The **Copy** key in the touch bar copies the same selection.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.

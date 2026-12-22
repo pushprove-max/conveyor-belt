@@ -143,6 +143,7 @@
 
   async function openExitedSession(ctx, entry) {
     closeEntryWs(entry);
+    window.DASH_TERM_UI.clearEntryTouchSelection(entry);
     entry.status = 'exited';
     entry.programStatus = null;
     const bannerWasHidden = ctx.els.bannerDisc.hidden;
@@ -179,6 +180,7 @@
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
     const session = state.sessions.find((s) => s.id === entry.id);
     if (!session) {
+      window.DASH_TERM_UI.clearEntryTouchSelection(entry);
       entry.status = 'ended';
       actions.renderChrome();
       return;

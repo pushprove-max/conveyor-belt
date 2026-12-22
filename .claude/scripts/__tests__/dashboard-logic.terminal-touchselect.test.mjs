@@ -1,0 +1,722 @@
+// SPDX-License-Identifier: Apache-2.0
+// Unit and jsdom tests for touch word selection, drag handles, and Copy button (terminal-touchselect.js, #3947).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
+
+const TERM_OSC52_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-osc52.js', import.meta.url), 'utf8');
+const TERM_SEARCH_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-search.js', import.meta.url), 'utf8');
+const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8');
+const CT_TERM_SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
+const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
+const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
+const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
+const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
+const TERMINAL_WS_SRC = readFileSync(new URL('../../dashboard/terminal-ws.js', import.meta.url), 'utf8');
+const ESC = '\u001b';
+const CELL_W = 8;
+const CELL_H = 16;
+const RECT_LEFT = 10;
+const RECT_TOP = 20;
+
+const plain = (x) => (x && typeof x === 'object' ? JSON.parse(JSON.stringify(x)) : x);
+
+function makeBuffer(rows, cols, viewportY = 0) {
+  const lines = rows.map((r) => {
+    const text = typeof r === 'string' ? r : r.text;
+    const isWrapped = typeof r === 'string' ? false : Boolean(r.isWrapped);
+    const wideCols = (typeof r === 'object' && r.wideCols) ? new Set(r.wideCols) : new Set();
+    return {
+      isWrapped,
+      getCell(c) {
+        if (c < 0 || c >= cols) return undefined;
+        if (wideCols.has(c)) return { getChars: () => '', getWidth: () => 0 };
+        const ch = c < text.length ? text[c] : '';
+        return { getChars: () => ch, getWidth: () => (ch ? 1 : 1) };
+      },
+      translateToString(trimRight) {
+        return trimRight ? text.replace(/\s+$/, '') : text.padEnd(cols, ' ');
+      },
+    };
+  });
+  return {
+    viewportY,
+    length: lines.length,
+    getLine: (y) => lines[y],
+    rows,
+  };
+}
+
+function readBufferSelection(buffer, cols, col, row, length) {
+  if (!length || length <= 0) return '';
+  let idx = row * cols + col;
+  const endIdx = idx + length - 1;
+  const out = [];
+  let lineBuf = '';
+  while (idx <= endIdx) {
+    const r = Math.floor(idx / cols);
+    const c = idx % cols;
+    const line = buffer.getLine(r);
+    if (c === 0 && idx !== row * cols) {
+      if (line && line.isWrapped) {
+        // Wrapped continuation joins without newline.
+      } else {
+        out.push(lineBuf.replace(/\s+$/, ''));
+        lineBuf = '';
+      }
+    }
+    const cell = line && line.getCell(c);
+    const ch = cell ? cell.getChars() : '';
+    lineBuf += ch || ' ';
+    idx += 1;
+  }
+  out.push(lineBuf.replace(/\s+$/, ''));
+  return out.join('\n');
+}
+
+function cellXY(col, screenRow) {
+  return { x: RECT_LEFT + col * CELL_W + 2, y: RECT_TOP + screenRow * CELL_H + 2 };
+}
+
+function dispatchTouch(win, target, type, x, y, id = 1) {
+  const ev = new win.Event(type, { bubbles: true, cancelable: true });
+  ev.touches = type === 'touchend' || type === 'touchcancel' ? [] : [{ identifier: id, clientX: x, clientY: y }];
+  target.dispatchEvent(ev);
+  return ev;
+}
+
+function makeEnv({ rows = ['git status --short  '], cols = 20, termRows = 10, viewportY = 0, clipboardWrite = null, hostW = 660, hostH = 424 } = {}) {
+  const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>');
+  const { window } = dom;
+  const doc = window.document;
+  const clipboardWrites = [];
+  const notices = [];
+  const clipImpl = clipboardWrite || (async (text) => { clipboardWrites.push(text); });
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    get: () => ({ writeText: clipImpl }),
+  });
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  window.setTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  window.clearTimeout = (id) => { timers.delete(id); };
+
+  vm.runInNewContext(TERMINAL_UI_SRC, { window, document: doc, URL });
+  vm.runInNewContext(TERM_OSC52_SRC, { window, document: doc, URL });
+  vm.runInNewContext(TERM_SEARCH_SRC, { window, document: doc, URL });
+  vm.runInNewContext(STATUS_SRC, { window });
+  vm.runInNewContext(TERMINAL_PASTE_SRC, { window, document: doc, URL });
+  vm.runInNewContext(TERMINAL_TOUCHSELECT_SRC, { window, document: doc, URL });
+  vm.runInNewContext(CT_TERM_SRC, { window, document: doc, URL });
+
+  const host = doc.getElementById('host');
+  host.getBoundingClientRect = () => ({ left: 0, top: 0, width: hostW, height: hostH });
+  const terms = [];
+
+  class FakeTerminal {
+    constructor(opts) {
+      this.opts = opts;
+      this.options = { ...opts };
+      this.buffer = { active: makeBuffer(rows, cols, viewportY) };
+      this.modes = { mouseTrackingMode: 'none' };
+      this.scrollListeners = new Set();
+      this.renderListeners = new Set();
+      this.selectionListeners = new Set();
+      this.userInputListeners = new Set();
+      this.dataListeners = new Set();
+      this.scrollLinesCalls = [];
+      this.clearSelectionCalls = 0;
+      this.selections = [];
+      this.selState = null;
+      this.textareaFocusCalls = 0;
+      this._core = {
+        coreService: {
+          onUserInput: (cb) => {
+            this.userInputListeners.add(cb);
+            return { dispose: () => this.userInputListeners.delete(cb) };
+          },
+        },
+        _renderService: { dimensions: { css: { cell: { width: CELL_W, height: CELL_H } } } },
+      };
+      terms.push(this);
+    }
+    open(el) {
+      this.element = doc.createElement('div');
+      this.element.className = 'xterm';
+      this.screen = doc.createElement('div');
+      this.screen.className = 'xterm-screen';
+      this.screen.getBoundingClientRect = () => ({ left: RECT_LEFT, top: RECT_TOP, width: cols * CELL_W, height: termRows * CELL_H });
+      this.textarea = doc.createElement('textarea');
+      this.textarea.focus = () => { this.textareaFocusCalls += 1; };
+      this.element.append(this.screen, this.textarea);
+      el.appendChild(this.element);
+    }
+    onData(cb) { this.dataListeners.add(cb); return { dispose: () => this.dataListeners.delete(cb) }; }
+    onScroll(cb) { this.scrollListeners.add(cb); return { dispose: () => this.scrollListeners.delete(cb) }; }
+    onRender(cb) { this.renderListeners.add(cb); return { dispose: () => this.renderListeners.delete(cb) }; }
+    onSelectionChange(cb) { this.selectionListeners.add(cb); return { dispose: () => this.selectionListeners.delete(cb) }; }
+    emitScroll() { for (const cb of this.scrollListeners) cb(); }
+    emitRender() { for (const cb of this.renderListeners) cb(); }
+    select(col, row, length) {
+      this.selections.push({ col, row, length });
+      const endIdx = row * cols + col + length;
+      const endRow = endIdx > 0 && endIdx % cols === 0 ? Math.floor(endIdx / cols) - 1 : Math.floor(endIdx / cols);
+      const endX = endIdx > 0 && endIdx % cols === 0 ? cols : endIdx % cols;
+      this.selState = {
+        col, row, length,
+        pos: { start: { x: col, y: row }, end: { x: endX, y: endRow } },
+        text: readBufferSelection(this.buffer.active, cols, col, row, length),
+      };
+      for (const cb of this.selectionListeners) cb();
+    }
+    hasSelection() { return Boolean(this.selState); }
+    getSelection() { return this.selState ? this.selState.text : ''; }
+    getSelectionPosition() { return this.selState ? this.selState.pos : undefined; }
+    clearSelection() {
+      this.clearSelectionCalls += 1;
+      this.selState = null;
+      for (const cb of this.selectionListeners) cb();
+    }
+    scrollLines(n) { this.scrollLinesCalls.push(n); }
+    resize() {}
+    dispose() { this.disposed = true; }
+  }
+
+  function makeAdapter(extraDeps = {}) {
+    return window.CT_TERM.createTermAdapter({
+      win: window,
+      doc,
+      Terminal: FakeTerminal,
+      onNotice: (msg, sticky) => notices.push({ msg, sticky }),
+      ...extraDeps,
+    });
+  }
+
+  function fireTimers() {
+    const entries = [...timers.values()];
+    timers.clear();
+    for (const e of entries) e.fn();
+  }
+
+  function overlay() {
+    return {
+      layer: host.querySelector('.touch-sel-layer'),
+      startHandle: host.querySelector('.touch-sel-handle-start'),
+      endHandle: host.querySelector('.touch-sel-handle-end'),
+      copyBtn: host.querySelector('.touch-sel-copy'),
+    };
+  }
+
+  const flush = () => new Promise((r) => setImmediate(r));
+  return { window, doc, host, terms, timers, clipboardWrites, notices, makeAdapter, fireTimers, overlay, flush, cleanup: () => window.close() };
+}
+
+// Bug it catches (#3947): wordRangeAt, extendWordRange, swapHandleRange, or copyButtonPos miscomputed
+// wrapped words, space taps, wide-char continuations, handle swaps, or Copy button bounds.
+test('pure touch-select helpers handle words, wrapped rows, spaces, swaps, and Copy button placement', () => {
+  const window = {};
+  vm.runInNewContext(TERMINAL_TOUCHSELECT_SRC, { window });
+  const ts = window.DASH_TERM_TOUCHSELECT;
+
+  const buf = makeBuffer([
+    'git status --short  ',
+    { text: 'open /very/long/path', isWrapped: false },
+    { text: '/to/file.js next    ', isWrapped: true },
+    { text: 'ab  cd              ', isWrapped: false, wideCols: [1] },
+  ], 20);
+
+  // Word on single row.
+  assert.deepEqual(plain(ts.wordRangeAt(buf, 20, { row: 0, col: 6 })), { start: { row: 0, col: 4 }, end: { row: 0, col: 9 } });
+  // Tap on space selects that single cell.
+  assert.deepEqual(plain(ts.wordRangeAt(buf, 20, { row: 0, col: 3 })), { start: { row: 0, col: 3 }, end: { row: 0, col: 3 } });
+  // Wrapped path counts as one word.
+  assert.deepEqual(plain(ts.wordRangeAt(buf, 20, { row: 1, col: 10 })), { start: { row: 1, col: 5 }, end: { row: 2, col: 10 } });
+  // Wide-char continuation cell (width 0) is part of the word.
+  assert.deepEqual(plain(ts.wordRangeAt(buf, 20, { row: 3, col: 1 })), { start: { row: 3, col: 0 }, end: { row: 3, col: 1 } });
+
+  // Extending a word selection right, left, and inside the word.
+  assert.deepEqual(plain(ts.extendWordRange({ row: 0, col: 4 }, { row: 0, col: 9 }, { row: 0, col: 14 }, 20)), { start: { row: 0, col: 4 }, end: { row: 0, col: 14 } });
+  assert.deepEqual(plain(ts.extendWordRange({ row: 0, col: 4 }, { row: 0, col: 9 }, { row: 0, col: 1 }, 20)), { start: { row: 0, col: 1 }, end: { row: 0, col: 9 } });
+  assert.deepEqual(plain(ts.extendWordRange({ row: 0, col: 4 }, { row: 0, col: 9 }, { row: 0, col: 6 }, 20)), { start: { row: 0, col: 4 }, end: { row: 0, col: 9 } });
+
+  // Handle swap when start passes end.
+  const swapped = ts.swapHandleRange({ row: 0, col: 9 }, { row: 0, col: 14 }, 'start', 20);
+  assert.deepEqual({ start: plain(swapped.start), end: plain(swapped.end), dragging: swapped.dragging }, {
+    start: { row: 0, col: 9 }, end: { row: 0, col: 14 }, dragging: 'end',
+  });
+
+  // Copy button goes 8px above first row when there is room, else 8px below last row, clamped horizontally.
+  assert.deepEqual(plain(ts.copyButtonPos(300, 200, 54, 26, 60, 76, 100)), { left: 73, top: 26 });
+  assert.deepEqual(plain(ts.copyButtonPos(300, 200, 54, 26, 10, 26, 5)), { left: 0, top: 34 });
+  assert.deepEqual(plain(ts.copyButtonPos(300, 200, 54, 26, 10, 26, 295)), { left: 246, top: 34 });
+});
+
+// Bug it catches (#3947 D1, D2, D3, D4, D9): hold did not select word/wrapped path, handle drag did not
+// extend/swap or leaked mouse-tracking data, or mouse selection showed handles/button.
+test('hold selects word and wrapped path, handle drag extends/swaps silently under mouse tracking, and mouse selection shows no overlay', async () => {
+  const env = makeEnv({
+    rows: [
+      'git status --short  ',
+      { text: 'open /very/long/path', isWrapped: false },
+      { text: '/to/file.js done    ', isWrapped: true },
+    ],
+    cols: 20,
+    termRows: 10,
+  });
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 20, rows: 10 });
+    const term = env.terms[0];
+    term.modes.mouseTrackingMode = 'vt200';
+
+    // D9: mouse selection shows no handles and no Copy button.
+    term.select(0, 0, 3);
+    assert.equal(env.overlay().layer, null);
+    term.clearSelection();
+
+    // D1: hold on `status` selects `status`, shows two handles and Copy button without focusing textarea.
+    const pStatus = cellXY(6, 0);
+    dispatchTouch(env.window, term.element, 'touchstart', pStatus.x, pStatus.y);
+    env.fireTimers();
+    assert.equal(term.getSelection(), 'status');
+    const ov = env.overlay();
+    assert.equal(ov.layer.hidden, false);
+    assert.equal(ov.startHandle.hidden, false);
+    assert.equal(ov.endHandle.hidden, false);
+    assert.equal(ov.copyBtn.hidden, false);
+    assert.equal(ov.copyBtn.textContent, 'Copy');
+    assert.equal(term.textareaFocusCalls, 0);
+    const holdEnd = dispatchTouch(env.window, term.element, 'touchend', pStatus.x, pStatus.y);
+    // E1: hold without drag cancels touchend so follow-up synthetic mouse events cannot clear selection or focus textarea.
+    assert.equal(holdEnd.defaultPrevented, true);
+
+    // D3 & D4: drag end handle to col 17 extends selection, hides Copy while dragging, restores on lift, sends no input.
+    const pEnd = cellXY(17, 0);
+    const hDown = dispatchTouch(env.window, ov.endHandle, 'touchstart', pStatus.x, pStatus.y, 2);
+    assert.equal(hDown.defaultPrevented, true);
+    assert.equal(ov.copyBtn.hidden, true);
+    const hMove = dispatchTouch(env.window, ov.endHandle, 'touchmove', pEnd.x, pEnd.y, 2);
+    assert.equal(hMove.defaultPrevented, true);
+    assert.equal(term.getSelection(), 'status --short');
+    assert.equal(ov.copyBtn.hidden, true);
+    dispatchTouch(env.window, ov.endHandle, 'touchend', pEnd.x, pEnd.y, 2);
+    assert.equal(ov.copyBtn.hidden, false);
+    assert.deepEqual(inputs, []);
+
+    // D3: drag start handle past end handle (to col 19) swaps ends and selects between them (cols 17..19).
+    const pPast = cellXY(19, 0);
+    dispatchTouch(env.window, ov.startHandle, 'touchstart', pStatus.x, pStatus.y, 3);
+    dispatchTouch(env.window, ov.startHandle, 'touchmove', pPast.x, pPast.y, 3);
+    dispatchTouch(env.window, ov.startHandle, 'touchend', pPast.x, pPast.y, 3);
+    assert.deepEqual(plain(term.getSelectionPosition().start), { x: 17, y: 0 });
+    assert.deepEqual(plain(term.getSelectionPosition().end), { x: 20, y: 0 });
+    assert.deepEqual(inputs, []);
+
+    // D2: hold on wrapped path selects the whole path across both rows.
+    const pWrap = cellXY(10, 1);
+    dispatchTouch(env.window, term.element, 'touchstart', pWrap.x, pWrap.y, 4);
+    env.fireTimers();
+    assert.equal(term.getSelection(), '/very/long/path/to/file.js');
+    dispatchTouch(env.window, term.element, 'touchend', pWrap.x, pWrap.y, 4);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3947 D5, D6, D7, D8): Copy did not write/clear or lost selection on refusal,
+// tap elsewhere did not clear silently, or resize/Find/History/modal/session-end left handles behind.
+test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing triggers behave as specified', async () => {
+  let refuse = false;
+  const env = makeEnv({
+    rows: ['git status --short  ', 'line two            '],
+    cols: 20,
+    termRows: 5,
+    clipboardWrite: async (text) => {
+      if (refuse) throw new Error('denied');
+      env.clipboardWrites.push(text);
+    },
+  });
+  try {
+    const adapter = env.makeAdapter();
+    const inputs = [];
+    adapter.onUserInput((d) => inputs.push(d));
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const holdStatus = () => {
+      const p = cellXY(6, 0);
+      dispatchTouch(env.window, term.element, 'touchstart', p.x, p.y);
+      env.fireTimers();
+      dispatchTouch(env.window, term.element, 'touchend', p.x, p.y);
+    };
+
+    // D6: clipboard refusal shows handleTouchCopy failure notice and keeps selection and handles.
+    refuse = true;
+    holdStatus();
+    const ov = env.overlay();
+    ov.copyBtn.dispatchEvent(new env.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    ov.copyBtn.click();
+    await env.flush();
+    assert.equal(env.notices.at(-1).msg, env.window.DASH_TERM_PASTE.COPY_FAIL_NOTICE);
+    assert.equal(env.notices.at(-1).sticky, true);
+    assert.equal(term.getSelection(), 'status');
+    assert.equal(ov.layer.hidden, false);
+    assert.equal(ov.startHandle.hidden, false);
+    assert.equal(ov.endHandle.hidden, false);
+    assert.equal(term.textareaFocusCalls, 0);
+
+    // D5: Copy button writes text, shows notice, and clears selection, handles, and button.
+    refuse = false;
+    ov.copyBtn.click();
+    await env.flush();
+    assert.deepEqual(env.clipboardWrites, ['status']);
+    assert.equal(env.notices.at(-1).msg, env.window.DASH_TERM_PASTE.COPY_OK_NOTICE);
+    assert.equal(env.notices.at(-1).sticky, false);
+    assert.equal(term.getSelection(), '');
+    assert.equal(ov.layer.hidden, true);
+
+    // D7: tap elsewhere clears selection and overlay and sends nothing to session.
+    holdStatus();
+    const pOther = cellXY(2, 1);
+    dispatchTouch(env.window, term.element, 'touchstart', pOther.x, pOther.y);
+    const tapEnd = dispatchTouch(env.window, term.element, 'touchend', pOther.x, pOther.y);
+    assert.equal(tapEnd.defaultPrevented, true);
+    assert.equal(term.getSelection(), '');
+    assert.equal(ov.layer.hidden, true);
+    assert.deepEqual(inputs, []);
+
+    // D8: resize clears selection and overlay.
+    holdStatus();
+    adapter.resize(24, 6);
+    assert.equal(term.getSelection(), '');
+    assert.equal(ov.layer.hidden, true);
+
+    // onScroll hides overlay when both ends leave visible rows, and keeps/moves it while visible.
+    holdStatus();
+    const initialTop = ov.startHandle.style.top;
+    term.buffer.active.viewportY = 0;
+    term.emitScroll();
+    assert.equal(ov.layer.hidden, false);
+    assert.equal(ov.startHandle.style.top, initialTop);
+    term.buffer.active.viewportY = 2;
+    term.emitScroll();
+    assert.equal(ov.layer.hidden, true);
+
+    // onRender removes overlay when xterm clears the selection.
+    term.buffer.active.viewportY = 0;
+    holdStatus();
+    assert.equal(ov.layer.hidden, false);
+    term.selState = null;
+    term.emitRender();
+    assert.equal(ov.layer.hidden, true);
+
+    // Find open, History open, modal (via syncTouchBar), session change (via resetTouch), and exited session clear touch selection.
+    vm.runInNewContext(TERMINAL_FIND_SRC, { window: env.window, document: env.doc });
+    vm.runInNewContext(TERMINAL_WS_SRC, { window: env.window, document: env.doc });
+    const makeBtn = () => {
+      const listeners = new Map();
+      return {
+        disabled: false,
+        hidden: false,
+        value: '',
+        classList: { toggle() {} },
+        setAttribute() {},
+        addEventListener(type, fn) { listeners.set(type, fn); },
+        click() { const fn = listeners.get('click'); if (fn) fn({ preventDefault() {}, stopPropagation() {} }); },
+      };
+    };
+    const btnFind = makeBtn();
+    const btnHistory = makeBtn();
+    const entry = { id: 's1', adapter, status: 'connected', ws: { readyState: 1, close() {} }, exitOutputLoaded: true };
+    const els = {
+      sendkeyMenu: { open: false, addEventListener() {} },
+      sendkeySummary: makeBtn(),
+      sendkeyList: Object.assign(makeBtn(), { querySelectorAll: () => [] }),
+      panes: makeBtn(),
+      touchBar: Object.assign(makeBtn(), { querySelectorAll: () => [] }),
+      btnFind,
+      findBar: { hidden: true },
+      findInput: makeBtn(),
+      btnFindCase: makeBtn(),
+      btnFindRegex: makeBtn(),
+      btnFindPrev: makeBtn(),
+      btnFindNext: makeBtn(),
+      btnFindClose: makeBtn(),
+      findStatus: { hidden: true, classList: { toggle() {} } },
+      btnHistory,
+      btnHistoryClose: makeBtn(),
+      btnHistoryMore: makeBtn(),
+      historyOv: { hidden: true },
+      historyTitle: {},
+      historySearch: makeBtn(),
+      historyNote: { hidden: true, open: false },
+      historyError: { hidden: true },
+      historyBody: { textContent: '', appendChild() {} },
+      btnSbarAttach: makeBtn(),
+      btnSbarDisconnect: makeBtn(),
+      btnSbarEnd: makeBtn(),
+      endClose: makeBtn(),
+      endCancel: makeBtn(),
+      endDisconnect: makeBtn(),
+      endConfirm: makeBtn(),
+      btnReconnect: makeBtn(),
+      btnUnlockReconnect: makeBtn(),
+      btnBannerNew: makeBtn(),
+      btnBannerEnd: makeBtn(),
+      btnBannerClose: makeBtn(),
+      btnSplit: makeBtn(),
+      bannerDisc: { hidden: true },
+      bannerDiscText: {},
+    };
+    const state = { unlocked: true, openModal: null, activeId: 's1', splitIds: null, sessions: [{ id: 's1' }], tabs: new Map([['s1', entry]]) };
+    const actions = {
+      setText() {}, setErr() {}, focusQuiet() {}, focusEntry() {}, renderChrome() {}, fitAndResize() {}, fitVisibleEntries() {},
+      syncPanesInert() {}, showNotice() {}, fetchJson: async () => ({ lines: [] }),
+      isPulseSheetOpen: () => false, canStartFreshForeman: () => false, isStartingFresh: () => false,
+    };
+    const termUi = env.window.DASH_TERM_UI.createTermUi({ els, state, actions });
+
+    // Session change (resetTouch).
+    holdStatus();
+    assert.equal(ov.layer.hidden, false);
+    termUi.resetTouch();
+    assert.equal(ov.layer.hidden, true);
+
+    // Modal open (syncTouchBar sees openModal via isInputBlocked).
+    holdStatus();
+    state.openModal = {};
+    termUi.syncTouchBar();
+    assert.equal(ov.layer.hidden, true);
+    state.openModal = null;
+
+    // Find open (btnFind click).
+    holdStatus();
+    assert.equal(ov.layer.hidden, false);
+    btnFind.click();
+    assert.equal(ov.layer.hidden, true);
+    btnFind.click(); // close Find
+
+    // History open (btnHistory click).
+    holdStatus();
+    assert.equal(ov.layer.hidden, false);
+    btnHistory.click();
+    assert.equal(ov.layer.hidden, true);
+    termUi.closeHistory(false);
+
+    // Session exit (openExitedSession).
+    const ctx = { els, state, ui: { historyOpen: false }, actions };
+    holdStatus();
+    assert.equal(ov.layer.hidden, false);
+    await env.window.DASH_TERM_WS.openExitedSession(ctx, entry);
+    assert.equal(ov.layer.hidden, true);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3947 D10): one-finger drag without a hold stopped scrolling after extracting touch selection.
+test('one-finger drag without hold still scrolls the terminal and shows no selection overlay', async () => {
+  const env = makeEnv({ rows: ['line 1', 'line 2', 'line 3'], cols: 20, termRows: 5 });
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const start = cellXY(2, 2);
+    dispatchTouch(env.window, term.element, 'touchstart', start.x, start.y);
+    const move = dispatchTouch(env.window, term.element, 'touchmove', start.x, start.y + 40);
+    assert.equal(move.defaultPrevented, true);
+    assert.ok(term.scrollLinesCalls.length > 0);
+    assert.equal(env.overlay().layer, null);
+    dispatchTouch(env.window, term.element, 'touchend', start.x, start.y + 40);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3947 E3): tapping the touch-bar Copy key when clipboard refuses and a notice shrinks rows cleared the selection.
+test('touch-bar Copy key keeps selection and handles when clipboard refuses and notice shrinks rows', async () => {
+  const env = makeEnv({
+    rows: ['git status --short  ', 'line two            '],
+    cols: 20,
+    termRows: 5,
+    clipboardWrite: async () => { throw new Error('denied'); },
+  });
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const p = cellXY(6, 0);
+    dispatchTouch(env.window, term.element, 'touchstart', p.x, p.y);
+    env.fireTimers();
+    dispatchTouch(env.window, term.element, 'touchend', p.x, p.y);
+    assert.equal(term.getSelection(), 'status');
+
+    const entry = { id: 's1', adapter, status: 'connected', ws: { readyState: 1 } };
+    const ctx = {
+      els: {},
+      state: { activeId: 's1', openModal: null, tabs: new Map([['s1', entry]]) },
+      ui: { historyOpen: false },
+      actions: {
+        isPulseSheetOpen: () => false,
+        showNotice: (msg, _id, sticky) => {
+          env.notices.push({ msg, sticky });
+          adapter.resize(20, 4); // Simulate syncNotice() -> fitVisibleEntries() losing 1 row.
+        },
+      },
+    };
+    await env.window.DASH_TERM_PASTE.handleTouchCopy(ctx);
+    const ov = env.overlay();
+    assert.equal(env.notices.at(-1).msg, env.window.DASH_TERM_PASTE.COPY_FAIL_NOTICE);
+    assert.equal(env.notices.at(-1).sticky, true);
+    assert.equal(term.getSelection(), 'status');
+    assert.equal(ov.layer.hidden, false);
+    assert.equal(ov.copyBtn.hidden, false);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3947 E4): second finger or lost touch during a hold drag left ts.dragging true and Copy hidden after lift.
+test('second finger and lost touch during hold drag restore Copy button without cancelling active handle drag', async () => {
+  const env = makeEnv({ rows: ['git status --short  ', 'line two            '], cols: 20, termRows: 5 });
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const pStatus = cellXY(6, 0);
+    const pRight = cellXY(12, 0);
+    const startHoldDrag = (id) => {
+      dispatchTouch(env.window, term.element, 'touchstart', pStatus.x, pStatus.y, id);
+      env.fireTimers();
+      dispatchTouch(env.window, term.element, 'touchmove', pRight.x, pRight.y, id);
+      assert.equal(env.overlay().copyBtn.hidden, true);
+    };
+
+    // Second finger touches terminal during hold drag, then both lift.
+    startHoldDrag(1);
+    const twoTouch = new env.window.Event('touchstart', { bubbles: true, cancelable: true });
+    twoTouch.touches = [
+      { identifier: 1, clientX: pRight.x, clientY: pRight.y },
+      { identifier: 2, clientX: pStatus.x, clientY: pStatus.y + 16 },
+    ];
+    term.element.dispatchEvent(twoTouch);
+    dispatchTouch(env.window, term.element, 'touchend', pRight.x, pRight.y, 1);
+    assert.equal(env.overlay().layer.hidden, false);
+    assert.equal(env.overlay().copyBtn.hidden, false);
+
+    // Lost touch id during hold drag touchmove.
+    startHoldDrag(3);
+    const lostMove = new env.window.Event('touchmove', { bubbles: true, cancelable: true });
+    lostMove.touches = [{ identifier: 99, clientX: pRight.x, clientY: pRight.y }];
+    term.element.dispatchEvent(lostMove);
+    assert.equal(env.overlay().layer.hidden, false);
+    assert.equal(env.overlay().copyBtn.hidden, false);
+
+    // Second finger on terminal during handle drag must keep the handle drag active.
+    const ov = env.overlay();
+    dispatchTouch(env.window, ov.endHandle, 'touchstart', pRight.x, pRight.y, 4);
+    assert.equal(ov.copyBtn.hidden, true);
+    dispatchTouch(env.window, term.element, 'touchstart', pStatus.x, pStatus.y + 16, 5);
+    assert.equal(ov.copyBtn.hidden, true);
+    const pEnd = cellXY(17, 0);
+    dispatchTouch(env.window, ov.endHandle, 'touchmove', pEnd.x, pEnd.y, 4);
+    assert.equal(term.getSelection(), 'status --short');
+    dispatchTouch(env.window, ov.endHandle, 'touchend', pEnd.x, pEnd.y, 4);
+    assert.equal(ov.copyBtn.hidden, false);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3947 E5): scrollback trim shifting selection rows during a handle or hold drag left fixed anchors on old rows.
+test('scrollback trim shifts handle and hold drag anchors and stops drag when selection is trimmed off', async () => {
+  const rows = [
+    'drop one            ',
+    'drop two            ',
+    'git status --short  ',
+    'next line here      ',
+    'tail line here      ',
+  ];
+  const env = makeEnv({ rows, cols: 20, termRows: 5 });
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const trimTop = (count) => {
+      rows.splice(0, count);
+      term.buffer.active = makeBuffer(rows, 20, 0);
+      if (term.selState) {
+        const s = term.selState;
+        const nextStartY = s.pos.start.y - count;
+        const nextEndY = s.pos.end.y - count;
+        if (nextEndY < 0) {
+          term.selState = null;
+        } else {
+          const clampedStartY = Math.max(0, nextStartY);
+          s.row = clampedStartY;
+          s.pos = { start: { x: s.pos.start.x, y: clampedStartY }, end: { x: s.pos.end.x, y: nextEndY } };
+          s.text = readBufferSelection(term.buffer.active, 20, s.col, s.row, s.length);
+        }
+      }
+    };
+
+    // Handle drag: trim 1 row before onRender fires, then drag end handle further on the shifted row.
+    const pStatus = cellXY(6, 2);
+    dispatchTouch(env.window, term.element, 'touchstart', pStatus.x, pStatus.y, 1);
+    env.fireTimers();
+    dispatchTouch(env.window, term.element, 'touchend', pStatus.x, pStatus.y, 1);
+    assert.equal(term.getSelection(), 'status');
+
+    const ov = env.overlay();
+    dispatchTouch(env.window, ov.endHandle, 'touchstart', pStatus.x, pStatus.y, 2);
+    trimTop(1); // `git status --short` moves from row 2 to row 1; no onRender fired yet.
+    const pShort = cellXY(17, 1);
+    dispatchTouch(env.window, ov.endHandle, 'touchmove', pShort.x, pShort.y, 2);
+    assert.equal(term.getSelection(), 'status --short');
+    dispatchTouch(env.window, ov.endHandle, 'touchend', pShort.x, pShort.y, 2);
+
+    // Same-touch hold drag: trim 1 row with onRender, then continue dragging on the shifted row.
+    const pWord = cellXY(6, 1);
+    dispatchTouch(env.window, term.element, 'touchstart', pWord.x, pWord.y, 3);
+    env.fireTimers();
+    assert.equal(term.getSelection(), 'status');
+    trimTop(1); // `git status --short` moves from row 1 to row 0.
+    term.emitRender();
+    const pAfter = cellXY(17, 0);
+    dispatchTouch(env.window, term.element, 'touchmove', pAfter.x, pAfter.y, 3);
+    assert.equal(term.getSelection(), 'status --short');
+
+    // Selection trimmed completely off clears overlay and stops hold drag cleanly.
+    trimTop(1);
+    dispatchTouch(env.window, term.element, 'touchmove', pAfter.x, pAfter.y, 3);
+    assert.equal(ov.layer.hidden, true);
+    assert.equal(term.getSelection(), '');
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3947 E6): `.touch-sel-copy` had equal specificity before `.btn`, so normal button size overrode it.
+test('terminal.css keeps .btn.touch-sel-copy more specific than .btn for small Copy button sizing', () => {
+  // Stylesheet rule check: jsdom does not compute layout/cascade precedence against external terminal.css sizes reliably.
+  const css = readFileSync(new URL('../../dashboard/terminal.css', import.meta.url), 'utf8');
+  const m = css.match(/\.btn\.touch-sel-copy\s*\{([^}]*)\}/);
+  assert.ok(m, 'expected .btn.touch-sel-copy rule to out-specific .btn');
+  assert.match(m[1], /min-height:\s*26px/);
+  assert.match(m[1], /padding:\s*3px 10px/);
+  assert.match(m[1], /font-size:\s*11\.5px/);
+});

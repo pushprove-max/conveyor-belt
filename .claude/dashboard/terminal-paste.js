@@ -6,6 +6,8 @@
   const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
   const CLIPBOARD_READ_UNAVAILABLE = 'Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.';
   const CLIPBOARD_EMPTY = 'The clipboard has no text or image to paste.';
+  const COPY_OK_NOTICE = 'Copied selected text.';
+  const COPY_FAIL_NOTICE = 'Clipboard write is unavailable. Allow clipboard access and try again.';
 
   function normalizeImageType(raw) {
     if (typeof raw !== 'string') return '';
@@ -115,10 +117,16 @@
     const copied = await writeClipboardText(text);
     if (ui.isInputBlocked(ctx) || state.activeId !== targetId) return;
     if (!copied) {
-      actions.showNotice('Clipboard write is unavailable. Allow clipboard access and try again.', null, true);
+      const liveEntry = ui.activeEntryOf(state);
+      const show = () => actions.showNotice(COPY_FAIL_NOTICE, null, true);
+      if (liveEntry && liveEntry.adapter && typeof liveEntry.adapter.preserveTouchSelection === 'function') {
+        liveEntry.adapter.preserveTouchSelection(show);
+      } else {
+        show();
+      }
       return;
     }
-    actions.showNotice('Copied selected text.');
+    actions.showNotice(COPY_OK_NOTICE);
   }
 
   async function readClipboardItem(items) {
@@ -212,6 +220,8 @@
 
   window.DASH_TERM_PASTE = Object.freeze({
     IMAGE_TYPES,
+    COPY_OK_NOTICE,
+    COPY_FAIL_NOTICE,
     normalizeImageType,
     findClipboardImageItem,
     uploadAndPasteImage,

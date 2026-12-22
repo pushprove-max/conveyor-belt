@@ -13,6 +13,7 @@ const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
+const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
@@ -72,6 +73,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   vm.runInNewContext(TERM_OSC52_SRC, { window, document: doc, URL });
   vm.runInNewContext(TERM_SEARCH_SRC, { window, document: doc, URL });
   vm.runInNewContext(STATUS_SRC, { window });
+  vm.runInNewContext(TERMINAL_TOUCHSELECT_SRC, { window, document: doc, URL });
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
   const host = doc.getElementById('host');
@@ -188,8 +190,8 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     }
     hasSelection() { return this.selectionActive; }
     getSelection() { return this.selectedText; }
-    clearSelection() { this.clearSelectionCalls += 1; this.selectedText = ''; this.selections = []; }
-    select(col, row, length) { this.selections.push({ col, row, length }); }
+    clearSelection() { this.clearSelectionCalls += 1; this.selectionActive = false; this.selectedText = ''; this.selections = []; }
+    select(col, row, length) { this.selectionActive = length > 0; this.selections.push({ col, row, length }); }
     scrollLines(n) { this.scrollLinesCalls.push(n); }
     write(chunk, cb) {
       this.writes.push(chunk.slice());
@@ -333,6 +335,7 @@ function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
   } catch (err) {
     window.close();
@@ -1867,6 +1870,7 @@ test('CT_TERM integrates real vendored @xterm/addon-search for live match, regex
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
     await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
@@ -2004,6 +2008,7 @@ test('real vendored addon-image.js mounts through CT_TERM with size reports disa
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
     let mountedTerm = null;
     let imageInstance = null;
@@ -2268,6 +2273,7 @@ test('real vendored xterm.js loads, activates, and disposes vendored addon-ligat
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
     const joinerCalls = [];
     const deregisterCalls = [];
