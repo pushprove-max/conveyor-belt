@@ -376,6 +376,21 @@ t_plancontrolrules() {
   [ "$RC" = 0 ] || fail "Board card rules: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: cards editing the terminal page, its ct-term parts or its server modules got no terminal area rule.
+t_boardterminalrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the terminal area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/board-terminal.md") && [ -n "$expected" ] || exit 1
+    for path in .claude/dashboard/terminal.js .claude/dashboard/terminal-chrome.js .claude/dashboard/terminal-ui.js \
+      .claude/dashboard/parts/ct-term.js .claude/dashboard/parts/ct-term-status.js \
+      .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_ws.py; do
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive board-terminal.md"; exit 1; }
+    done'
+  [ "$RC" = 0 ] || fail "Board terminal card rules: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: cardrulestail() (lib/prompts.sh) matched a glob cut after its leading folders to a path that names no
 # file there, so an issue that quotes a log's tests/test_b.py got the area rule of conveyor/tests/*, though main has no
 # conveyor/tests/test_b.py. A path that names a file under the cut folders (panels/board.js) still gets its rule.
