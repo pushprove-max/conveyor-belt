@@ -367,7 +367,7 @@ t_planfilerepo() {
     && pf_journal '.state = "stopped" | .created = (.created | fromdateiso8601 + 30 | todate) | .issues |= map(.state = (if .at == 1 then "ambiguous" else "unfiled" end))
       | .batchDigest = "'"$(p_sha256 < "$o/batch.json")"'"' > "$o/journal.json" \
     && jq -c '.issues[0].title = "Plan stepper draft"' "$ST/plans/$PFID/filing/batch.json" > "$p/batch.json" \
-    && pf_journal '.state = "done" | .issues |= map(. + {state: "filed", number: (.at + 100095), url: "https://github.com/x/y/issues/\(.at + 100095)"})
+    && pf_journal '.state = "done" | .issues |= map(. + {state: "filed", ready: true, number: (.at + 100095), url: "https://github.com/x/y/issues/\(.at + 100095)"})
       | .batchDigest = "'"$(p_sha256 < "$p/batch.json")"'"' > "$p/journal.json" \
     && jq -c '(.[0].createdAt | fromdateiso8601) as $c | . + [.[0] + {number: 100095, createdAt: ($c + 60 | todate)}, .[0] + {number: 100096, createdAt: ($c + 10 | todate)}]' "$STUB/issues.json" > "$T/$CASE/i" \
     && mv -f "$T/$CASE/i" "$STUB/issues.json" || fail "the other plans' filings could not be written"

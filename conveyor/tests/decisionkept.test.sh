@@ -10,6 +10,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/askfiling.sh" # DKFILE, dkfollow, dkanswer: a question with a FILE: option
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 
 DKASK='{"question": "Which line goes in a.txt?", "options": ["Put one in a.txt", "Put two in a.txt", "Put three in a.txt"]}'
 # DKWHY: the block reason askowner() gives, which dkask sets once it has the card id the reason names.
@@ -518,7 +519,7 @@ t_answerkeepfile() {
   [[ $out == *"Fix the long line."* && $out != *"The owner chose option 3"* ]] \
     || fail "the entry of $DKC holds the chosen option although its filing failed: $out"
   jq -cn --arg c "$DKC" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: nothing filed"}' >> "$ST/cards.jsonl"
-  out=$(loop retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
+  out=$(loopstdb retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
   # Same as t_decidekept: keep pick's stderr in pick.err so cut reads only the picked card id from stdout.
   fx_in 'locked pick "" "" "[]" 2> "$T/$CASE/pick.err"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/pick.err" 2>/dev/null)"

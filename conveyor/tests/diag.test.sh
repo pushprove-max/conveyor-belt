@@ -110,7 +110,8 @@ t_diagissue() {
     diagrec "$x" 2026-11-30T09:03:00Z landed ok
   } | gzip -c > "$ST/archive/cards-2026-11.jsonl.gz"
   out=$(loop diag "$x" 2>&1) || fail "diag $x failed: $out"
-  grep -qxF "card: $x issue #5 state landed base 0123456789ab 0s" <<<"$out" \
+  # Zero-token build/review lines with no model price at $0 (#3892), as the live card above does.
+  grep -qxF "card: $x issue #5 state landed base 0123456789ab 0s \$0" <<<"$out" \
     && grep -qxF '  done-when: the builder says 1 of 1 met, the review holds 1' <<<"$out" \
     || fail "diag of archived card $x did not print the picked line's base and its Done-when check: $out"
 }

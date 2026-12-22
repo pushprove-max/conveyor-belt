@@ -331,7 +331,7 @@ laneturn() { # <urgent> [<lanes>]
   fi
   fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-$(asknone)}; cardrun() { echo "started: $2"; }; pushmid() { :; }
     ONLY='"${TURNONLY:-}"' asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
-    declare -A mine=('"$m"'); turnpick; wait'
+    declare -A mine=('"$m"'); stdb pickindex retried rewrite; turnpick; wait'
   kill "$a" $b 2>/dev/null
 }
 # Bugs it catches: the turn gave the lanes its cards hold to its pick below the cap and to nothing else. The urgent

@@ -165,6 +165,7 @@ t_h22realfile() {
   mkdir -p "$R/conveyor/tests" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" \
     || fail "the one-file runner could not be copied into main"
   for f in "$SRC"/*; do case ${f##*/} in tests | foreman | bench | unit | state) continue ;; esac; cp -R "$f" "$R/conveyor/" && fs+=("conveyor/${f##*/}") || fail "$f could not be copied"; done
+  mkdir -p "$R/conveyor/foreman" && cp "$SRC/foreman/lanefast.sh" "$R/conveyor/foreman/" && fs+=("conveyor/foreman/lanefast.sh") || fail "lanefast.sh could not be copied"
   for f in lib.sh wait.sh zygcall.sh zygote.sh casemarks.sh ckpt.sh stubs cardorigin.test.sh; do
     cp -R "$SRC/tests/$f" "$R/conveyor/tests/" && fs+=("conveyor/tests/$f") || fail "$f could not be copied"
   done
