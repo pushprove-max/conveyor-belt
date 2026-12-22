@@ -391,9 +391,12 @@ Setup uses each of these patterns that matches a tracked file. A Jest or Vitest 
 setup uses the default patterns. Then it adds patterns for files that look like tests and that those patterns miss.
 
 Setup shows each pattern that it found, how many tracked files it matches, and where setup found it. Then it asks if
-it can write them in the pack as `tests.patterns` (`--test-patterns yes|no`). With `no`, setup does not write `tests.patterns`. Setup
-does not ask when your pack already sets `tests.patterns`, or when it found no pattern of your runner's config and the
-default patterns miss no file that looks like a test.
+it can write them in the pack as `tests.patterns` (`--test-patterns yes|no`). With `no`, setup does not write `tests.patterns`.
+When your pack has no `tests.patterns`, setup does not ask when it found no pattern of your runner's config and the
+default patterns miss no file that looks like a test. When your pack already sets `tests.patterns`, setup asks only if
+those patterns match no tracked file or miss a test file that your test command runs. It keeps each existing pattern
+that matches a tracked file, adds patterns it finds for the missed files, and names any pattern with no tracked file
+that it would remove.
 
 Setup also finds the test runner that your test command starts. For `npm test` and the other package scripts, it
 reads the script in `package.json`. For node --test, vitest, jest, mocha, pytest and rspec, it asks if it can set
@@ -655,8 +658,8 @@ When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, r
 judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
 
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
-then `conveyor.sh doctor`. Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
+`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
+then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it includes `--claude-key` and `--codex-key` when a key is missing, and skips live route probes (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`). Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
 
 To sign in to GitHub or an AI CLI (this works outside a Git checkout without creating a state folder), run
 `conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. It runs that CLI's native interactive login with

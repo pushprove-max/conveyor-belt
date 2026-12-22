@@ -34,9 +34,10 @@ researchdefault() {
 # project is in the host file, where its create writes the lane's folder. PACK0's lanes.research is the research
 # lane's model and effort, which its create needs; yes writes it into a pack that has none.
 # The question "Set the pack's tests.patterns?": answered by --test-patterns yes|no, and asked (exit 2, nothing written)
-# while the pack sets no tests.patterns and the test command's runner config names test files, or the default misses
-# tracked files that read as tests (testoffer()), naming each glob, how many tracked files it matches and where it was
-# read; yes writes them as the pack's tests.patterns.
+# while the pack sets no tests.patterns and the test command's runner config names test files or the default misses
+# tracked files that read as tests (testoffer()), or while the pack sets tests.patterns and testcheck() fails. For an
+# existing list, matching globs are kept, offered globs for missed files are added, and dead globs are named for
+# removal; yes writes the resulting list as the pack's tests.patterns.
 # The question "Run a short list of core tests on each card (the Card Spine), and every test at a release?":
 # answered by --spine yes|no|later, and asked (exit 2, nothing written) on every run while the pack sets no
 # test.cardSpine and a tracked file is a test file; on yes, the first list setup proposes (spinepropose(),
@@ -102,8 +103,7 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # linkFromMain; --worktree-setup <command> writes worktree.setup, the install run in each card worktree, which a
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
-LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
-SETUP_USAGE='setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--questions --json] [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -220,9 +220,10 @@ _origin_is_local_dir() {
   case $path in /*) ;; *) path=$MAIN/$path ;; esac
   [ -d "$path" ]
 }
+. "${BASH_SOURCE[0]%/*}/setupquestions.sh" || return 1
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active=''
-  local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_route_mode=''
+  local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
   # no project question.
@@ -239,6 +240,8 @@ setup() { # as SETUP_USAGE
   # Any argument or non-TTY stream keeps scripted behavior and exact exit codes (including exit 2).
   [ $# = 0 ] && [ -t 0 ] && [ -t 1 ] && interactive=1
   while [ $# -gt 0 ]; do
+    [ "$1" != --questions ] || { qmode=1; shift; continue; }
+    [ "$1" != --json ] || { qjson=1; shift; continue; }
     [ "$1" != --board-only ] || { bo=1; shift; continue; }
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
@@ -275,7 +278,18 @@ setup() { # as SETUP_USAGE
       --claude-proxy) pxarg[claude]=${2-}; [ -n "${pxarg[claude]}" ] || { set -- x; break; } ;;
       --codex-proxy) pxarg[codex]=${2-}; [ -n "${pxarg[codex]}" ] || { set -- x; break; } ;;
       --claude-proxy-key) pkarg[claude]=${2-}; [ -n "${pkarg[claude]}" ] || { set -- x; break; } ;;
-      --codex-proxy-key) pkarg[codex]=${2-}; [ -n "${pkarg[codex]}" ] || { set -- x; break; } ;; *) set -- x; break ;; esac
+      --codex-proxy-key) pkarg[codex]=${2-}; [ -n "${pkarg[codex]}" ] || { set -- x; break; } ;;
+      *)
+        _sq_spec=$(setup_q_flag_spec "$1"); _sq_rc=$?
+        if [ "$_sq_rc" = 2 ]; then return 1
+        elif [ "$_sq_rc" = 0 ]; then
+          IFS=$'\t' read -r _sq_k _sq_cs <<<"$_sq_spec"
+          if [ $# -lt 2 ] || [ -z "${2-}" ]; then set -- x; break; fi
+          if [ "$_sq_k" = choice ] && ! jq -e --arg v "$2" 'index($v) != null' <<<"$_sq_cs" >/dev/null; then set -- x; break; fi
+          _sq_extra_ans[$1]=$2
+        else
+          set -- x; break
+        fi ;; esac
     [ $# -ge 2 ] || { set -- x; break; }; shift 2
   done
   # --lint-files names the files of --lint's command only: given alone, it is a wrong call.
@@ -284,6 +298,8 @@ setup() { # as SETUP_USAGE
   { [ -n "$sz" ] && [ "$sz" != no ]; } || [ $((${#szf[@]} + ${#szs[@]})) = 0 ] || set -- x
   # --spine-files is the list of --spine yes: given with no yes, it is a wrong call.
   [ "$sp" = yes ] || [ ${#spf[@]} = 0 ] || set -- x
+  # --questions requires --json, and --json is only valid with --questions.
+  [ "$qmode" = "$qjson" ] || set -- x
   [ $# = 0 ] || { echo "usage: conveyor.sh $SETUP_USAGE" >&2; return 2; }
   [ -z "$alone" ] || { { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { [ -z "$lns" ] || leanset "$lns"; } && { [ -z "$aa" ] || autoallow "$aa"; }; return; }
   if [ -n "$tf" ]; then
@@ -294,157 +310,25 @@ setup() { # as SETUP_USAGE
   if [ -n "$bo" ]; then
     fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} mts=${mts:-no}
   fi
-  if [ -n "$interactive" ] && [ ! -e "$PACK" ]; then
-    echo "conveyor: interactive setup for $MAIN"
-    setup_ask_text owner "Owner name (whose yes a visible change needs)" required || return 1
-    setup_ask_list prods "Product path prefixes (comma-separated, e.g. src/)" required || return 1
-    setup_ask_text test "Test command (runs a change's tests)" required || return 1
+  if [ -n "$qmode" ]; then
+    if [ -z "$bo" ]; then _sq_route_mode=1; routeask nomodel || return; fi
+    setup_q_run json early route late project
+    return
   fi
-  [ -z "$lc" ] || [ ${#lfs[@]} -gt 0 ] || need+=("--lint-files <a git pathspec of the files the lint command reads> (one for each)")
-  [ -z "$sz" ] || [ "$sz" = no ] || [ ${#szf[@]} -gt 0 ] || need+=("--size-files <a git pathspec of the files that the size limit reads> (one for each)")
-  # The two lanes are asked on every run, before anything is changed: there is no saved answer.
-  if [ -z "$fl" ]; then
-    if [ -n "$interactive" ]; then setup_ask_choice fl "Make a fast lane (your own worktree for changes made by hand)?" no yes no || return 1
-    else need+=("--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>"); fi
-  fi
-  if [ -z "$rl" ]; then
-    if [ -n "$interactive" ]; then setup_ask_choice rl "Make a research lane (a read-only sandboxed worktree)?" no yes no || return 1
-    else need+=("--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>"); fi
-  fi
-  # Asked only while Claude Code and the Conveyor plugin are present and Matt Pocock's skills are missing.
-  if [ -z "$mts" ] && claudepresent && conveyorplugin && ! mpsinstalled; then
-    if [ -n "$interactive" ]; then setup_ask_choice mts "Install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them." yes yes no || return 1
-    else need+=("--matt-skills <yes or no: install Matt Pocock's skills (mattpocock-skills)? /conveyor-belt:plan needs them>"); fi
-  fi
-  # So are the two roles' routes, while a CLI with none set has a second route (skipped in --board-only and interactive TTY mode so setup makes no model calls).
+  # Both terminal modes (interactive prompts and exit-2 `setup needs:`) read from SETUP_QUESTIONS (lib/setupquestions.sh).
   if [ -n "$interactive" ]; then
+    if [ ! -e "$PACK" ]; then
+      echo "conveyor: interactive setup for $MAIN"
+      setup_q_run interactive project || return 1
+    fi
+    setup_q_run interactive early || return 1
     echo "conveyor: skipping live route checks in interactive setup (no model calls)"
-  elif [ -z "$bo" ]; then
-    routeask || return
-  fi
-  # The dependency folders, while the pack neither links nor installs them.
-  [ ! -e "$PACK" ] || packget linkFromMain lf worktree.setup wsx || return 1
-  if [ -z "$bo" ] && [ -z "$wsx" ] && [ "$(jq 'length' <<<"${lf:-[]}")" = 0 ]; then
-    mapfile -t dds < <(depdirs "$MAIN")
-    if [ ${#dds[@]} -gt 0 ] && [ -z "$lk$ws" ]; then
-      lks=$(git -C "$MAIN" ls-files -z | tr '\0' '\n' | grep -xE "(.*/)?($(IFS='|'; echo "${LOCKFILES[*]//./\\.}"))" | head -n 5 | paste -sd, - | sed 's/,/, /g')
-      w="link the dependency folders of the main checkout ($(printf '%s, ' "${dds[@]}" | sed 's/, $//')) into each card's worktree (the pack's linkFromMain)?"
-      w+=" Linking is not safe when a card may change $([ -n "$lks" ] && echo "a lockfile ($lks)" || echo "what they hold"): its tests would run on main's packages."
-      if [ -n "$interactive" ]; then
-        setup_ask_link lk ws "$w Choose install to set worktree.setup instead." || return 1
-      else
-        w+=" Then pass --worktree-setup with the command that installs them in each card's worktree, such as npm ci, in place of --link"
-        need+=("--link <yes or no: $w>")
-      fi
-    fi
-  fi
-  # The project's test files, when the pack sets no tests.patterns and the runner's config names them or the default
-  # misses files that read as tests (testoffer()): asked, as the lanes are, naming each glob, how many tracked files
-  # it matches and where it was read; yes writes them.
-  if [ "$tpa" != no ] && ! jq -e '.tests.patterns' "$PACK" >/dev/null 2>&1; then
-    x=$test; [ ! -e "$PACK" ] || packget test.command x 2>/dev/null || x=''
-    [ -z "$x" ] || tp=$(testoffer "$x") || tp=''
-    if [ -n "$tp" ] && [ -z "$tpa" ]; then
-      tn=$(testcount "$(jq -c 'map(.p)' <<<"$tp")") || return 1
-      if jq -e 'any(.[]; .from == "default")' <<<"$tp" >/dev/null; then
-        n=$(testcount "$(jq -c '.properties.tests.properties.patterns.default' "$SCHEMA")") || return 1
-        w="the default test-file patterns miss $((tn - n)) tracked files that read as tests"
-      else w="the test command and its runner's config name the project's test files"; fi
-      w+="; set the pack's tests.patterns to $(jq -r 'map(.p + " (\(.n) tracked file" + (if .n == 1 then "" else "s" end)
-        + (if .from == "default" then "" elif .from == "names" then ", by the names of tracked files" else ", from \(.from)" end) + ")") | join(", ")' <<<"$tp")"
-      if [ -n "$interactive" ]; then
-        setup_ask_choice tpa "$w, which match $tn tracked files?" yes yes no || return 1
-      else
-        need+=("--test-patterns <yes or no: $w, which match $tn tracked files?>")
-      fi
-    fi
-  fi
-  # The command a card runs each of its test files alone with, while the pack sets no test.fileCommand and the test
-  # command runs a runner listguess() knows that takes test files as arguments: asked, naming the runner; yes writes
-  # the test command as it. A runner of packages or test targets (go test, cargo test) runs no one file so: not asked.
-  if [ "$tla" != no ] && ! jq -e '.test.fileCommand | strings | select(. != "")' "$PACK" >/dev/null 2>&1; then
-    x=$test; [ ! -e "$PACK" ] || packget test.command x 2>/dev/null || x=''
-    [ -z "$x" ] || tl=$(listguess "$x") || tl=''
-    [ "${tl%% *}" = args ] || tl=''
-    if [ -n "$tl" ] && [ -z "$tla" ]; then
-      w="the test command runs ${tl#* }, which takes test files as arguments; set the pack's test.fileCommand to the test command, so a card runs each of its test files alone through it?"
-      if [ -n "$interactive" ]; then
-        setup_ask_choice tla "$w" yes yes no || return 1
-      else
-        need+=("--file-command <yes or no: $w>")
-      fi
-    fi
-  fi
-  # The Card Spine (docs/configuration.md, The Card Spine), while the pack sets none (test.cardSpine unset or []) and a
-  # tracked file is a test file by the patterns this run leaves in the pack: asked, as the lanes are, on every run, as
-  # no answer is saved. On yes, the first list spinepropose() (lib/spine.sh) gives is asked as --spine-files, which the
-  # owner confirms or edits; setupspine() writes it. spp is that proposal, empty when the question is not asked.
-  if [ -z "$bo" ] && ! jq -e '.test.cardSpine | arrays | length > 0' "$PACK" >/dev/null 2>&1; then
-    x=$(jq -c '.tests.patterns // empty' "$PACK" 2>/dev/null) || x=''
-    [ "$tpa" != yes ] || [ -z "$tp" ] || x=$(jq -c 'map(.p)' <<<"$tp") || return 1
-    [ -n "$x" ] || x=$(jq -c '.properties.tests.properties.patterns.default' "$SCHEMA") || return 1
-    # With no pack yet, the runners are those of --test, which the pack setup writes runs.
-    w=''; [ -e "$PACK" ] || w=$test
-    spp=$(spinepropose "$x" "$w") || return 1
-    if [ -n "$spp" ] && [ -z "$sp" ]; then
-      if [ -n "$interactive" ]; then
-        setup_ask_choice sp "Run a short list of core tests on each card (the Card Spine), and every test at a release?" later yes no later || return 1
-      else
-        need+=("--spine <yes, no or later: Run a short list of core tests on each card (the Card Spine), and every test at a release?>")
-      fi
-    fi
-    if [ -n "$spp" ] && [ "$sp" = yes ] && [ ${#spf[@]} = 0 ]; then
-      if [ -n "$interactive" ]; then
-        setup_ask_spine spf "$spp" || return 1
-      else
-        case ${spp%%$'\n'*} in
-          runs) w="the $(($(wc -l <<<"$spp") - 1)) fastest test files with a failure on record: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
-          git) w="the $(($(wc -l <<<"$spp") - 1)) test files changed most often in git in the last 90 days: $(sed 1d <<<"$spp" | paste -sd, - | sed 's/,/, /g')" ;;
-          *) w="no list, as no test file has a failure on record or a change in git in the last 90 days" ;;
-        esac
-        # With no list there is none to confirm: the owner types the files (bug: "confirm" added none, and setup asked again).
-        if [ "${spp%%$'\n'*}" = none ]; then w+="; type the list"; else w+="; confirm the list or edit it"; fi
-        need+=("--spine-files <a test file of the Card Spine> (one for each; setup proposes $w)")
-      fi
-    fi
-  fi
-  # The test map, while the pack sets no test.map and there is none (lib/testmap.sh): asked, naming the coverage tool
-  # and what the run may cost (mapcost()); a project whose language has no tool the map knows is told so.
-  if [ "$tma" != no ] && ! jq -e '.test.map' "$PACK" >/dev/null 2>&1 && [ ! -s "$(mappath)" ]; then
-    if tmt=$(maptool "$(maplang "$MAIN")" "$MAIN"); then
-      if [ -z "$tma" ]; then
-        w="run the whole suite once with $tmt to make the test map (which test files cover which source files), so a card runs only the tests that cover its change? $(mapcost)"
-        if [ -n "$interactive" ]; then
-          setup_ask_choice tma "$w" no yes no || return 1
-        else
-          need+=("--test-map <yes or no: $w>")
-        fi
-      fi
-    else tmw=$tmt; tmt=''; fi
-  fi
-  # The ready lint entries, while the pack has no lint field: asked once for all that are offered, naming each tool
-  # and its config; the pyproject.toml that holds ruff's config is asked of apart, for lint.policy. lro is the offer,
-  # [] when no tool's config is there; empty when the pack has a lint field, and nothing is asked.
-  if [ -z "$bo" ] && ! jq -e '.lint' "$PACK" >/dev/null 2>&1; then
-    lro=$(lintready "$MAIN") || return 1
-    if [ "$lro" != '[]' ] && [ "$lra" != no ]; then
-      if [ -z "$lra" ]; then
-        w="write the ready lint entries, $(jq -r 'map("\(.tool) (for \(.entry.triggers | join(", ")))") | join(", ")' <<<"$lro"), in the pack's lint.commands? Each reads the files only, adds no rule, and is skipped while its tool is not installed"
-        if [ -n "$interactive" ]; then
-          setup_ask_choice lra "$w" yes yes no || return 1
-        else
-          need+=("--lint-ready <yes or no: $w>")
-        fi
-      fi
-      if [ "$lra" != no ] && [ -z "$lsa" ] && jq -e 'any(.[]; .shared != [])' <<<"$lro" >/dev/null; then
-        w="pyproject.toml holds ruff's config: put it in the pack's lint.policy, so that a card that changes it stops for your yes?"
-        if [ -n "$interactive" ]; then
-          setup_ask_choice lsa "$w" yes yes no || return 1
-        else
-          need+=("--lint-shared <yes or no: $w>")
-        fi
-      fi
-    fi
+    setup_q_run interactive late || return 1
+  else
+    setup_q_run need early || return 1
+    if [ -z "$bo" ]; then _sq_route_mode=1; routeask || return; setup_q_run need route || return 1; fi
+    setup_q_run need late || return 1
+    setup_q_run need project || return 1
   fi
   # Before anything outside the checkout is changed (the survey issue, the labels): a pathspec git refuses stops the run here,
   # so a run the owner corrects files nothing twice. A pack that has a size entry already gets none (setupsize()).
@@ -458,9 +342,6 @@ setup() { # as SETUP_USAGE
     [ ${#need[@]} = 0 ] || { printf 'conveyor: setup needs:%s\n' "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
     packget plugin.commit p plugin.follow f || return 1
   else
-    [ -n "$owner" ] || need+=("--owner <whose yes a visible change needs>")
-    [ ${#prods[@]} -gt 0 ] || need+=("--product <a path prefix of product code> (one for each)")
-    [ -n "$test" ] || need+=("--test <the command that runs a change's tests>")
     [ -n "$sv" ] || sv=no
     [ ${#need[@]} = 0 ] || { printf 'conveyor: %s has no pack; setup needs:%s\n' "$MAIN" "$(printf ' %s;' "${need[@]}")" >&2; return 2; }
     p='' f=''
@@ -1540,11 +1421,12 @@ testguess() { # <patterns>
         elif $b | test("(Test|Tests|Spec)\\.[^.]+$") then "*" + ($b | capture("(?<w>Test|Tests|Spec)\\.[^.]+$").w) + $e
         else empty end] | unique[]'
 }
-# What setup offers for a pack with no tests.patterns of its own (setup()): the globs the test command runs
-# (runnerglobs()) that match a tracked file or, with none, the default; then testguess()'s globs of the files those
-# miss. A JSON list of {p: <glob>, from: <where it was read>, n: <the tracked files it matches>}, from "default" for
-# the default's and "names" for testguess()'s; nothing when no runner glob matches a file and testguess() finds none.
-testoffer() { # <test command>
+# What setup offers for tests.patterns (setup(), and merged with matching existing globs when testcheck() fails):
+# the globs the test command runs (runnerglobs()) that match a tracked file or, with none, the default; then
+# testguess()'s globs of the files those miss. A JSON list of {p: <glob>, from: <where it was read>, n: <the tracked
+# files it matches>}, from "default" for the default's and "names" for testguess()'s; nothing when no runner glob
+# matches a file and testguess() finds none (or, with `default`, when neither defaults nor testguess() match a file).
+testoffer() { # <test command> [default]
   local d r o g=() cnt
   # cnt: each glob of the list given its count of the tracked files (the program's input lines) it matches.
   cnt="$GLOBRX"'[inputs] as $fs | def cnt: map(.n = ((.p | globrx) as $x | [$fs[] | select(test($x))] | length));'
@@ -1553,7 +1435,12 @@ testoffer() { # <test command>
     && o=$(git -C "$MAIN" -c core.quotePath=false ls-files | jq -cRn --argjson r "$r" --argjson d "$d" "$cnt"'$r | cnt | map(select(.n > 0))
       | if . == [] then $d | map({p: ., from: "default"}) | cnt else . end') \
     && mapfile -t g < <(testguess "$(jq -c 'map(.p)' <<<"$o")") || return 1
-  [ ${#g[@]} != 0 ] || jq -e 'any(.[]; .from != "default")' <<<"$o" >/dev/null || return 0
+  if [ "${2:-}" = default ]; then
+    o=$(jq -c 'map(select(.n > 0))' <<<"$o") || return 1
+    [ "$o" != '[]' ] || [ ${#g[@]} != 0 ] || return 0
+  else
+    [ ${#g[@]} != 0 ] || jq -e 'any(.[]; .from != "default")' <<<"$o" >/dev/null || return 0
+  fi
   git -C "$MAIN" -c core.quotePath=false ls-files | jq -cRn --argjson o "$o" "$cnt"'$o + ($ARGS.positional | map({p: ., from: "names"}) | cnt)' --args "${g[@]}"
 }
 # How a test command takes test files, and the runner it runs, as one line `<mode> <runner>` (testrunner(), in main;
@@ -1685,8 +1572,18 @@ keyfileask() { # <variable> <key file> <option>
 # (proxy, api, or empty for its own login only), with its proxy in pxu. A key file that is not there, not the user's
 # own or readable by others, or an answer of settings with no key there, stops setup (exit 1), for an API key or a
 # proxy's.
-routeask() {
-  local c a r o t u k s cs=() asked='' record=''
+# Records a route question in _sq_route_need (and optional dynamic choices) for SETUP_QUESTIONS when called from
+# setup(), or appends directly to need when routeask() is called standalone.
+route_need_add() { # <flag> <need text> [choices json]
+  if [ -n "${_sq_route_mode:-}" ]; then
+    _sq_route_need[$1]=$2
+    [ -z "${3:-}" ] || _sq_route_choices[$1]=$3
+  else
+    need+=("$2")
+  fi
+}
+routeask() { # [nomodel]
+  local c a r o t u k s cs=() asked='' record='' nomodel=${1:-}
   local -A off=() pxok=() desc=()
   [ -e "$PACK" ] || record=null
   for r in builder reviewer; do
@@ -1699,7 +1596,7 @@ routeask() {
     else command -v codex >/dev/null && ! jq -e '.codexProxy | objects' "$HOST" >/dev/null 2>&1 || continue; fi
     k=${APIKEY[$c]}; a=${keyarg[$c]:-}
     if [ -z "$a" ]; then routekey "{\"keyEnv\": \"$k\"}"; akf[$c]=''
-      [ -n "$KEY_V" ] || { asked=1; need+=("--$c-key <none, settings or the path of a key file that only you can read (mode 600): where your ${APINAME[$c]} API key is kept, for a route through the ${APINAME[$c]} API (none: you use no API key; settings: the $k in the env of $CLAUDE_SETTINGS); now $KEY_FROM, and none is in this shell>"); continue; }
+      [ -n "$KEY_V" ] || { asked=1; route_need_add "--$c-key" "--$c-key <none, settings or the path of a key file that only you can read (mode 600): where your ${APINAME[$c]} API key is kept, for a route through the ${APINAME[$c]} API (none: you use no API key; settings: the $k in the env of $CLAUDE_SETTINGS); now $KEY_FROM, and none is in this shell>"; continue; }
     elif [ "$a" = none ]; then KEY_V=''; akf[$c]=none
     elif [ "$a" = settings ]; then routekey "{\"keyEnv\": \"$k\"}" service
       [ -n "$KEY_V" ] || { echo "conveyor: --$c-key settings: $KEY_FROM; add it there, or answer the path of a key file" >&2; return 1; }
@@ -1710,8 +1607,8 @@ routeask() {
     fi
     ak[$c]=$KEY_V; cs+=("$c")
   done
-  # A key question unanswered: the routes are checked once it is.
-  [ -z "$asked" ] || return 0
+  # A key question unanswered (or nomodel mode): stop before any routecall/findproxy/apicheck call.
+  [ -z "$nomodel" ] && [ -z "$asked" ] || return 0
   for c in "${cs[@]}"; do
     t=$([ $c = claude ] && echo Claude || echo Codex)
     lg[$c]=$(routecall $c ""); s="$t: its own login ${lg[$c]}"; pxok[$c]=''
@@ -1749,7 +1646,7 @@ routeask() {
     u=$([ $r = builder ] && echo "$br" || echo "$rr")
     # The CLI's own login is its only route: nothing to ask.
     [ -n "$u" ] || [ "${off[$c]}" != subscription ] || { u=subscription; if [ $r = builder ]; then br=$u; else rr=$u; fi; }
-    if [ -z "$u" ]; then asked=1; need+=("--$r-route <${off[$c]}, for $([ $r = builder ] && echo "builds, fixes and rebases" || echo reviews), which run on $c: ${desc[$c]}>")
+    if [ -z "$u" ]; then asked=1; route_need_add "--$r-route" "--$r-route <${off[$c]}, for $([ $r = builder ] && echo "builds, fixes and rebases" || echo reviews), which run on $c: ${desc[$c]}>" "$(jq -cn --arg s "${off[$c]}" '$s | split(", ")')"
     elif [[ ", ${off[$c]}, " != *", $u, "* ]]; then echo "conveyor: --$r-route $u is not offered for the $r, which runs on $c (the routes offered: ${off[$c]}): ${desc[$c]}" >&2; return 2; fi
   done
   [ -z "$asked" ] || return 0
@@ -1767,21 +1664,21 @@ routeask() {
     elif [ -n "$a" ]; then kd[$c]=${a# }
     elif [ -n "$o" ]; then
       if [ "$u" = ' proxy api' ]; then
-        [ -n "$fr" ] && kd[$c]=$fr || need+=("--fallback-route <proxy or api: the second route a role that takes the fallback goes to when its login fails, for $c: ${desc[$c]}>")
+        [ -n "$fr" ] && kd[$c]=$fr || route_need_add "--fallback-route" "--fallback-route <proxy or api: the second route a role that takes the fallback goes to when its login fails, for $c: ${desc[$c]}>"
       else kd[$c]=${u# }; fi
     else kd[$c]=''; fi
     # Which proxy, when more than one works.
     if [ "${kd[$c]:-}" = proxy ]; then
       read -ra s <<<"${pxok[$c]}"
       if [ ${#s[@]} = 1 ]; then pxu[$c]=${s[0]}
-      elif [ -z "${pxarg[$c]:-}" ]; then need+=("--$c-proxy <$(printf '%s or ' "${s[@]}" | sed 's/ or $//'): the local API proxy $c goes through: ${desc[$c]}>")
+      elif [ -z "${pxarg[$c]:-}" ]; then route_need_add "--$c-proxy" "--$c-proxy <$(printf '%s or ' "${s[@]}" | sed 's/ or $//'): the local API proxy $c goes through: ${desc[$c]}>"
       elif [[ " ${pxok[$c]}" == *" ${pxarg[$c]} "* ]]; then pxu[$c]=${pxarg[$c]}
       else echo "conveyor: --$c-proxy ${pxarg[$c]} is not a local API proxy that works for $c (those that do: ${pxok[$c]% })" >&2; return 2; fi
     fi
     [ "${kd[$c]:-}" != api ] || [ -n "${akf[$c]}" ] \
-      || need+=("--$c-key <settings, the ${APIKEY[$c]} in the env of $CLAUDE_SETTINGS ($( [ -n "$(jq -r --arg k "${APIKEY[$c]}" '.env[$k] // empty' "$CLAUDE_SETTINGS" 2>/dev/null)" ] && echo "it is there" || echo "it is not there now")), or the path of a key file that only you can read (mode 600): where the ${APINAME[$c]} API key is kept, so the service's sessions can read it>")
+      || route_need_add "--$c-key" "--$c-key <settings, the ${APIKEY[$c]} in the env of $CLAUDE_SETTINGS ($( [ -n "$(jq -r --arg k "${APIKEY[$c]}" '.env[$k] // empty' "$CLAUDE_SETTINGS" 2>/dev/null)" ] && echo "it is there" || echo "it is not there now")), or the path of a key file that only you can read (mode 600): where the ${APINAME[$c]} API key is kept, so the service's sessions can read it>"
     [ "${kd[$c]:-}" != proxy ] || [ -n "${pkf[$c]}" ] || [ -z "${pk[$c]}" ] \
-      || need+=("--$c-proxy-key <settings, the ${PROXYKEY[$c]} in the env of $CLAUDE_SETTINGS, or the path of a key file that only you can read (mode 600): where the local API proxy's key is kept, so the service's sessions can read it; now it is only in this shell>")
+      || route_need_add "--$c-proxy-key" "--$c-proxy-key <settings, the ${PROXYKEY[$c]} in the env of $CLAUDE_SETTINGS, or the path of a key file that only you can read (mode 600): where the local API proxy's key is kept, so the service's sessions can read it; now it is only in this shell>"
   done
   return 0
 }
