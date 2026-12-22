@@ -69,31 +69,19 @@ def _ints(val):
     return {int(n) for n in val if not isinstance(n, bool) and (isinstance(n, int) or (isinstance(n, float) and n.is_integer()))}
 
 
-def _issue_nums(rows):
+def _issue_nums(rows, keep=None):
     if not isinstance(rows, list):
         return set()
     return {
         x['issue'] for x in rows
         if isinstance(x, dict) and isinstance(x.get('issue'), int) and not isinstance(x.get('issue'), bool) and x['issue'] > 0
+        and (keep is None or keep(x))
     }
 
 
-def _add_open_held(held_rows, queue_held, other):
-    """Classify open.held rows: those with an approve reason enter queue_held as not held (preserving any queue.holding
-    value); the rest outside queue_held go into other."""
-    if not isinstance(held_rows, list):
-        return
-    for h in held_rows:
-        if not isinstance(h, dict):
-            continue
-        n = h.get('issue')
-        if not (isinstance(n, int) and not isinstance(n, bool) and n > 0):
-            continue
-        rs = h.get('reasons')
-        if isinstance(rs, list) and any(isinstance(r, dict) and r.get('kind') == 'approve' for r in rs):
-            queue_held.setdefault(n, False)
-        elif n not in queue_held:
-            other.add(n)
+def _is_approve(row):
+    rs = row.get('reasons')
+    return isinstance(rs, list) and any(isinstance(r, dict) and r.get('kind') == 'approve' for r in rs)
 
 
 def _baseline(snap):
@@ -118,7 +106,10 @@ def _baseline(snap):
     op = snap.get('open')
     if isinstance(op, dict):
         other.update(_issue_nums(op.get('umbrellas')))
-        _add_open_held(op.get('held'), queue_held, other)
+        held = op.get('held')
+        for n in _issue_nums(held, _is_approve):
+            queue_held.setdefault(n, False)
+        other.update(_issue_nums(held) - queue_held.keys())
     return queue_held, other
 
 

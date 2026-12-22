@@ -308,6 +308,34 @@ class TestIssuesNow(unittest.TestCase):
             'issue': 10, 'title': 'issue 10', 'priority': 'P1', 'areas': [], 'held': True, 'now': False,
         }])
 
+    def test_odd_open_held_rows_and_blocked_before_approve(self):
+        # Bug caught: open.held duplicated _issue_nums() row validation instead of reusing it, and inserting non-approve
+        # rows before checking all approve rows put an issue into both other and queue_held so a hold emitted no line.
+        self.write_issues([issue(1, labels=['P1']), issue(7, labels=['P1']), issue(10, labels=['P1']), issue(11, labels=['P1'])])
+        snap = snapshot(holding=[11])
+        # Set open.held directly because snapshot() wraps non-dict items as {'issue': item}.
+        snap['open']['held'] = [
+            'not-a-dict',
+            {'issue': True, 'reasons': [{'kind': 'approve'}]},
+            {'issue': 0, 'reasons': [{'kind': 'approve'}]},
+            {'issue': '7', 'reasons': [{'kind': 'approve'}]},
+            {'issue': 1, 'reasons': [{'kind': 'card', 'step': 'blocked', 'card': 'c1'}]},
+            {'issue': 7, 'reasons': [{'kind': 'card', 'step': 'blocked', 'card': 'c7'}]},
+            {'issue': 10, 'reasons': [{'kind': 'card', 'step': 'blocked', 'card': 'c10'}]},
+            {'issue': 10, 'reasons': [{'kind': 'approve'}]},
+            {'issue': 11, 'reasons': [{'kind': 'approve'}]},
+        ]
+        self.tracker.note_snapshot(snap)
+        self.assertEqual(self.tracker.baseline, ({10: False, 11: True}, {1, 7}))
+
+        self.write_control({'held': [1, 7, 10, 11]})
+        self.assertEqual(self.tracker.changed(), [{
+            'issue': 10, 'title': 'issue 10', 'priority': 'P1', 'areas': [], 'held': True, 'now': False,
+        }])
+
+        self.tracker.note_snapshot({'open': {'held': 'bad'}})
+        self.assertEqual(self.tracker.baseline, ({}, set()))
+
 
 if __name__ == '__main__':
     unittest.main()
