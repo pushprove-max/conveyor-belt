@@ -889,6 +889,7 @@
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,
       desiredInputMode: (entryId) => desiredInputMode(ctx, entryId),
+      shouldFocusAfterTouchKey: () => shouldFocusAfterTouchKey(ctx),
       resetTouch: () => resetTouch(ctx),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),

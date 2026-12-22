@@ -211,7 +211,8 @@ local and remote sessions, the rail header shows each label separated by a comma
 - **Copy attach command** in the status bar copies a shell-safe `env -u TMUX tmux -N -S '<socket>' attach-session -t '=<session>'`
   command for a local session, or an `ssh -tt` attach command for a remote build-host session. Run it in Ghostty, iTerm,
   Orca or SSH to share the same live session while `/terminal` stays open. If clipboard write is unavailable, the
-  notice bar displays the command.
+  notice bar displays the command. Select **Dismiss notice** (**×**) on the notice bar to clear a notice, such as a
+  clipboard error or a failed action. Terminal status, Foreman list and build host errors stay visible.
 - Each terminal tab and rail row has a **×** button that opens **Disconnect** and **End session** for that single
   session. **Disconnect** closes this browser link and leaves the session running in `conveyor-term`. **End session**
   stops the process and deletes the tmux session.

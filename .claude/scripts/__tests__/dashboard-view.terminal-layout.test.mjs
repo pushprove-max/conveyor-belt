@@ -917,3 +917,173 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     page.close();
   }
 });
+
+const NOTICE_TEST_SESSION = { id: 's-clip', kind: 'shell-local', repo: 'api', label: 'api shell' };
+const NOTICE_CLIP_ERR = 'Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.';
+
+function bootNoticePage(width, extraTerms = {}) {
+  return bootTerminalPage({
+    width,
+    clipboard: { readText: async () => { throw new Error('denied'); } },
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [NOTICE_TEST_SESSION], targets: [], ...extraTerms });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-s-clip', sessionId: 's-clip', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+}
+
+// Bug it catches (#3932): sticky clipboard error notices in #term-notice had no dismiss button, so they stayed
+// pinned until page reload; on touch viewports, dismissing must not pop the soft keyboard by focusing the terminal.
+test('dismiss button clears sticky clipboard notice and refits terminal on touch without focusing', async () => {
+  const page = await bootNoticePage(390);
+  try {
+    const { doc, sockets, adapters } = page;
+    const notice = doc.getElementById('term-notice');
+    const noticeText = doc.getElementById('term-notice-text');
+    const dismissBtn = doc.getElementById('btn-notice-dismiss');
+    assert.ok(noticeText, 'expected #term-notice-text inside #term-notice');
+    assert.ok(dismissBtn, 'expected #btn-notice-dismiss inside #term-notice');
+    assert.equal(dismissBtn.getAttribute('aria-label'), 'Dismiss notice');
+    assert.equal(notice.hidden, true);
+    assert.equal(dismissBtn.hidden, true);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-clip"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(dismissBtn.hidden, false);
+    assert.equal(notice.textContent, NOTICE_CLIP_ERR);
+    assert.equal(noticeText.textContent, NOTICE_CLIP_ERR);
+
+    const fitsBeforeDismiss = adapters[0].fitCalls;
+    const focusBeforeDismiss = adapters[0].focusCalls;
+    dismissBtn.click();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(dismissBtn.hidden, true);
+    assert.equal(notice.textContent, '');
+    assert.equal(noticeText.textContent, '');
+    assert.ok(adapters[0].fitCalls > fitsBeforeDismiss, 'dismissing notice banner must refit active terminal');
+    assert.equal(adapters[0].focusCalls, focusBeforeDismiss, 'dismissing notice must not focus terminal on touch');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3932, E1): dismissing a notice on desktop hid the clicked button and dropped keyboard focus
+// instead of returning it to the active terminal.
+test('dismiss button returns focus to active terminal on desktop', async () => {
+  const page = await bootNoticePage(1200);
+  try {
+    const { w, doc, sockets, adapters } = page;
+    const notice = doc.getElementById('term-notice');
+    const dismissBtn = doc.getElementById('btn-notice-dismiss');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-clip"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    adapters[0].onPasteShortcut(new w.KeyboardEvent('keydown', { key: 'v', ctrlKey: true, shiftKey: true, cancelable: true }));
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, NOTICE_CLIP_ERR);
+    assert.equal(dismissBtn.hidden, false);
+
+    const fitsBeforeDismiss = adapters[0].fitCalls;
+    const focusBeforeDismiss = adapters[0].focusCalls;
+    dismissBtn.click();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(dismissBtn.hidden, true);
+    assert.ok(adapters[0].fitCalls > fitsBeforeDismiss, 'dismissing notice banner must refit active terminal');
+    assert.equal(adapters[0].focusCalls, focusBeforeDismiss + 1, 'dismissing notice must return focus to terminal on desktop');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3932): lasting hostError banners must not show the dismiss button and must reappear
+// when a sticky notice shown on top of them is dismissed.
+test('dismiss button stays hidden for lasting hostError and reveals it after dismissing a notice', async () => {
+  const hostErr = 'build host unreachable';
+  const page = await bootNoticePage(390, { hostError: hostErr });
+  try {
+    const { doc, sockets } = page;
+    const notice = doc.getElementById('term-notice');
+    const dismissBtn = doc.getElementById('btn-notice-dismiss');
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+    assert.equal(dismissBtn.hidden, true);
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-clip"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, NOTICE_CLIP_ERR);
+    assert.equal(dismissBtn.hidden, false);
+
+    dismissBtn.click();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, hostErr);
+    assert.equal(dismissBtn.hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3932, E4): dismissing a notice on desktop when no terminal tab is open hid the focused
+// dismiss button and dropped keyboard focus instead of falling back to the visible new-terminal button.
+test('dismiss button falls back to empty-state New button on desktop when no terminal is open', async () => {
+  const page = await bootTerminalPage({
+    width: 1200,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions: [], targets: [] });
+      }
+      if (target === '/api/terms/lock' && method === 'POST') {
+        return jsonResp('lock failed', 500);
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+  });
+  try {
+    const { doc } = page;
+    const notice = doc.getElementById('term-notice');
+    const dismissBtn = doc.getElementById('btn-notice-dismiss');
+    const emptyNew = doc.getElementById('btn-empty-new');
+
+    doc.getElementById('btn-lock-toggle').click();
+    await settle();
+    await settle();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, 'lock failed');
+    assert.equal(dismissBtn.hidden, false);
+
+    dismissBtn.focus();
+    assert.equal(doc.activeElement, dismissBtn);
+    dismissBtn.click();
+    await settle();
+    assert.equal(notice.hidden, true);
+    assert.equal(dismissBtn.hidden, true);
+    assert.equal(doc.activeElement, emptyNew, 'dismissing notice with no open terminal must focus fallback New button');
+  } finally {
+    page.close();
+  }
+});

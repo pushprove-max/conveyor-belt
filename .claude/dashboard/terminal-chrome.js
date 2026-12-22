@@ -697,7 +697,8 @@
     const { els, state, actions } = ctx;
     const msg = state.noticeText || state.loadError || state.foremenError || state.hostError || '';
     const wasHidden = els.notice.hidden;
-    actions.setText(els.notice, msg);
+    actions.setText(els.noticeText || els.notice, msg);
+    if (els.btnNoticeDismiss) els.btnNoticeDismiss.hidden = !state.noticeText;
     els.notice.hidden = !msg;
     if (wasHidden !== els.notice.hidden) actions.fitVisibleEntries();
   }
@@ -873,6 +874,8 @@
       srailList: byId('srail-list'),
       panes: byId('panes'),
       notice: byId('term-notice'),
+      noticeText: byId('term-notice-text'),
+      btnNoticeDismiss: byId('btn-notice-dismiss'),
       empty: byId('term-empty'),
       emptyTitle: byId('empty-title'),
       emptyText: byId('empty-text'),

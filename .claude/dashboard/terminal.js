@@ -854,6 +854,13 @@
     els.formTakeover.addEventListener('submit', (ev) => termModals.handleTakeoverSubmit(ev));
   }
 
+  function handleNoticeDismissClick() {
+    showNotice('');
+    if (termUi && termUi.shouldFocusAfterTouchKey() && !state.openModal && !termUi.isHistoryOpen()) {
+      restoreTermFocus(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
+    }
+  }
+
   function wireEvents() {
     els.btnRail.addEventListener('click', toggleRail);
     els.btnRailHide.addEventListener('click', toggleRail);
@@ -866,6 +873,7 @@
     els.btnLock.addEventListener('click', handleLockClick);
     els.btnPolicy.addEventListener('click', () => termModals.openPolicy());
     els.emptyPolicy.addEventListener('click', () => termModals.openPolicy());
+    els.btnNoticeDismiss.addEventListener('click', handleNoticeDismissClick);
     wireModalEvents();
     document.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('resize', () => {
