@@ -582,7 +582,8 @@
     }) || null;
   }
   // The actions of a setting whose Undo the engine checks (as UNDOACTS, lib/control.sh, and UNDO_ACTIONS,
-  // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
+  // dashboard_server_base.py, except the Board does not send heals undoes yet), and the steps of them among a
+  // change's steps, each [action, args], as its Undo sends them.
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
   const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',

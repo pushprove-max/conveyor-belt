@@ -234,10 +234,16 @@ def setup_script(keys, script):
 
 # A Rules Undo of a setting also carries undoes: the steps of settings of the change it undoes, each [action, args]
 # (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
-# lib/control.sh; UNDO_CHECKED, panels/rules.js), each step one the route takes (control_ok); never with setup: true.
+# lib/control.sh), each step one the route takes (control_ok); never with setup: true. The Board's UNDO_CHECKED
+# (panels/rules.js) matches this list except it does not send heals undoes yet.
 UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-                          'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits',
+                          'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits',
                           'pick-models'})
+
+
+def _undo_target_ok(action, args, _control):
+    """Whether (action, args) is a setting action Undo may carry: `heals` only for step-model calls, not batch/harm/drop/fixed/keep/docs."""
+    return action in UNDO_ACTIONS and (action != 'heals' or (isinstance(args, list) and len(args) >= 2 and args[0] in _control.HEALS_STEPS))
 
 
 def undoes_ok(body):
@@ -246,9 +252,11 @@ def undoes_ok(body):
         return True
     import dashboard_server_control as _control
     u = body['undoes']
-    return body['action'] in UNDO_ACTIONS and 'setup' not in body and isinstance(u, list) and 1 <= len(u) <= 100 and all(
-        isinstance(x, list) and len(x) == 2 and x[0] in UNDO_ACTIONS and _control.control_ok({'action': x[0], 'args': x[1], 'repo': body['repo']})
-        for x in u)
+    return (_undo_target_ok(body['action'], body['args'], _control) and 'setup' not in body
+            and isinstance(u, list) and 1 <= len(u) <= 100 and all(
+                isinstance(x, list) and len(x) == 2 and _undo_target_ok(x[0], x[1], _control)
+                and _control.control_ok({'action': x[0], 'args': x[1], 'repo': body['repo']})
+                for x in u))
 
 
 def undoes_script(undoes, script):
