@@ -329,7 +329,7 @@ laneturn() { # <urgent> [<lanes>]
     sleep 60 & b=$! # sleep: a live process stands in for cC, as for cA
     m+=" ['$b']='cC 8'"
   fi
-  fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-$(asknone)}; cardrun() { echo "started: $2"; }
+  fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-$(asknone)}; cardrun() { echo "started: $2"; }; pushmid() { :; }
     ONLY='"${TURNONLY:-}"' asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=('"$m"'); turnpick; wait'
   kill "$a" $b 2>/dev/null

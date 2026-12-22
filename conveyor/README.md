@@ -357,7 +357,9 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   whereas stopping the machine service (`conveyor.sh machine`) signals the whole process tree including the upkeep job's
   children and can interrupt an in-flight filing. A restart on new code and the end of a `run` wait for the job to end.
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
-  the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
+  the free slots. It also starts an owed push between its picks: before each pick in `turnpicks`, after a pick for cards
+  with no GitHub issue, and after the same-file check returns. Each mid-turn check uses the same rules as `turnopen` and
+  leaves the held-turn count in `PUSHWAIT` unchanged when no push starts. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the

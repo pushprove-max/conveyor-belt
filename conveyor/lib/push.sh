@@ -1202,7 +1202,7 @@ pushfillturn() {
   return 1
 }
 pushturn() {
-  local why=''
+  local why='' pstarted=''
   if [ -z "$pusher" ] && [ -z "$nopack" ] && owed=$(owed 2>/dev/null); then
     batchheld=''
     if [ -n "$new" ]; then why='the loop restarts on new code first, and the new loop starts the push'
@@ -1216,12 +1216,21 @@ pushturn() {
       tried=$owed; triedat=$SECONDS; triedwhy=''; fillat=''; read -r c n _ <<<"$owed"
       if checkheld; then
         if pushfillturn && ! owed=$(owed 2>/dev/null); then :; else why="its last push failed its check on main's commit; no push starts until main moves"; fi
-      else rm -f "$PUSHLOOP"; push "$c" "$n" & pusher=$!; fi
+      else rm -f "$PUSHLOOP"; push "$c" "$n" & pusher=$!; pstarted=1; fi
     fi
   elif [ -z "$pusher" ] && [ -z "$nopack" ]; then
     pushfillturn || :
   fi
-  pushheld "$why"
+  [ "${1:-}" = mid ] && [ -z "$pstarted" ] || pushheld "$why"
+}
+# Between the steps of the loop's picks (turnpicks(), lib/pick.sh; turnpick(), lib/run.sh), starts an owed push once
+# any running push has ended, using pushturn()'s own rules. Keeps run()'s c and n local so a pick in progress keeps
+# its values. Passes mid so a call that starts no push leaves PUSHWAIT, heldsha and heldn to turnopen()'s turn count.
+pushmid() {
+  local c n
+  pushended
+  [ -z "$pusher" ] || return 0
+  pushturn mid
 }
 # Whether the landing of a push block's fix card, or of a landed fix card of a failed release waiting to restart
 # ($CARDS/release/run.json: failed release-prep or release, ended, restarted null, waitStopped null, with non-empty fixes
@@ -1275,11 +1284,12 @@ pushfixowed() {
 # run whose landings were fewer than pushbatchwhen, or came before its time, turned for ever, as no turn starts that
 # push; that run exits 1, saying the rule holds the push. Sets owed, for run().
 pushdecided() { [ -n "$nopack" ] || ! owed=$(owed) || [ "$owed" = "$tried" ] || [ "$owed" = "${batchheld:-}" ]; }
-# The loop's word on its push at each turn, for health() (lib/views.sh), kept between turns in the loop shell's
-# heldsha and heldn (globals: a restart's exec starts them again):
-# PUSHWAIT holds {pid, at: the turn's time, sha: the owed commit that no push started (owed), held: <why>, turns: the
-# turns in a row that held that commit}, sha and held null and turns 0 when no push waits. Health reads at too: a
-# loop whose turn has not ended (a step of the turn that does not return) writes no new at, and starts no push.
+# The loop's word on its push at each turn (and when pushmid() starts a push between picks), for health() (lib/views.sh),
+# kept between turns in the loop shell's heldsha and heldn (globals: a restart's exec starts them again):
+# PUSHWAIT holds {pid, at: the time of that write, sha: the owed commit that no push started (owed), held: <why>,
+# turns: the turns in a row that held that commit}, sha and held null and turns 0 when no push waits. Health reads at
+# too: a loop stuck in a step that does not return (and so neither turns nor passes pushmid()) writes no new at and
+# starts no push.
 pushheld() { # <why, or "" when no push is held>
   local s=''
   [ -z "$1" ] || s=${owed##* }

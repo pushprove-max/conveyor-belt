@@ -728,7 +728,7 @@ drypick() { # <open issues file> <state folder>
 turnpicks() {
   local -I building
   local r s k f inuse woke='' PLANONLY='' NOWCTL='' OVLTURN=open OVLN='' OVLCARDS='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
-  turnpicked; r=$?; s=$r
+  pushmid; turnpicked; r=$?; s=$r
   while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ -z "$woke" ] && [ -n "$PICKTURN" ] && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
     # A card can end during overlap. Recount cards and slots together before the next pick.
     [ "$r" != 0 ] || { cardsbusy; RUNNING=$inuse; turnsay; }
@@ -739,7 +739,7 @@ turnpicks() {
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { woke=1 PLANONLY=1; }
     [ -z "$woke" ] || [ -z "$f" ] || NOWCTL=$(jq -c --argjson n "$(nowof "$f")" '.now = $n' <<<"${ctl:-null}" 2>/dev/null) || NOWCTL=''
     [ -z "$NOWCTL" ] || ! jq -e --argjson n "$(nowof "$NOWCTL")" '[.[]?.number] as $h | any($n[] | numbers; IN($h[]) | not)' <<<"${issues:-[]}" > /dev/null 2>&1 || { TURNEND=wake; break; }
-    turnpicked; r=$?; case $r in 0) [ "$s" = 2 ] || s=0 ;; 2) s=2 ;; esac
+    pushmid; turnpicked; r=$?; case $r in 0) [ "$s" = 2 ] || s=0 ;; 2) s=2 ;; esac
   done
   case $r in 1) TURNEND=${woke:+wake}; TURNEND=${TURNEND:-${TURNWHY:-none}} ;; 2) TURNEND=stale ;; esac; [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
 }

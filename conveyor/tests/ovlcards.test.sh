@@ -27,7 +27,7 @@ ovlcsetup() { # <answer>
 # 3 leaves one free slot; cardrun() stubbed, as the card's run is not under test), with <between> run between them in
 # the turn's shell.
 ovlcturns() { # <between> [<building>]
-  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $1"; }
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $1"; }; pushmid() { :; }
     asking=1 urgent= red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 1: $?"; '"$1"'
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 2: $?"; wait'

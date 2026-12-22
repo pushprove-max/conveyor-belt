@@ -41,7 +41,7 @@ t_h28heldjudged() {
     "CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' control hold 21 > /dev/null 2>&1" 'echo NONE' > "$STUB/judge"
   export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; pushmid() { :; }
     asking=1 urgent= red= building=1 cap=2 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
     waits= picked=; turnpick; echo "turnpick $? waits=$waits"; wait'
   unset CONVEYOR_OVERLAP_CMD

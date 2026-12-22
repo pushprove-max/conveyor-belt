@@ -260,7 +260,7 @@ t_mainredholdnoloop() {
 # turn with room below the cap) starts it with <picks left> in run()'s `left`; the real cardrun(), card() only says.
 redpickmark() { # <picks left>
   setup "[$(issue 7 2026-01-01)]"
-  fx_in 'mkdir -p "$CARDS"; card() { echo "loopfix=${LOOPFIX:-none}"; }
+  fx_in 'mkdir -p "$CARDS"; card() { echo "loopfix=${LOOPFIX:-none}"; }; pushmid() { :; }
     asking=1 urgent="" red="" building=0 cap=3 left='"$1"' pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=(); turnpick; wait'
   # The marks the cards were started with: run.out also holds the loop log (the release limit's reason, rellimit()).

@@ -33,7 +33,7 @@ ppgh() { # <what the read does> [<test: a bash test of the gh call's arguments> 
 ppturn() { # <commands> [<before>]
   local lim; lim=$(loadlimit 20)
   fx_in 'mkfifo "$STUB/ingh" "$STUB/go"; exec {ing}<> "$STUB/ingh"
-    cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    cardrun() { echo "$2" >> "$T/$CASE/started"; }; pushmid() { :; }
     asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
     '"${2:-}"'

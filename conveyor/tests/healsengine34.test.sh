@@ -90,7 +90,7 @@ t_h34ordertimeout() {
   printf '%s\n' 'cat > /dev/null' "$ctl order 8 6 7 > /dev/null || exit 1" 'exit 124' > "$STUB/judge"
   export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; pushmid() { :; }
     asking=1 urgent= red= building=0 cap=2 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
     waits= picked=; turnpick; wait'
   unset CONVEYOR_OVERLAP_CMD
@@ -112,7 +112,7 @@ t_h34ordermoved() {
     "$ctl hold 8 > /dev/null && CONVEYOR_NOW=1764470700 $ctl release 8 > /dev/null && $ctl order 8 6 7 > /dev/null || exit 1" 'echo NONE' > "$STUB/judge"
   export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; pushmid() { :; }
     asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
     waits= picked=; turnpick; echo "turnpick $? waits=$waits"; wait'
   unset CONVEYOR_OVERLAP_CMD
