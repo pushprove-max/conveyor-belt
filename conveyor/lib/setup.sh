@@ -204,21 +204,15 @@ setup_ask_spine() { # <array var> <proposal>
 }
 # True when git remote `origin` in $MAIN points to a directory on this machine (path or file:// URL).
 _origin_is_local_dir() {
-  local url path before_colon
+  local url
   url=$(git -C "$MAIN" remote get-url -- origin 2>/dev/null) || return 1
   [ -n "$url" ] || return 1
-  case $url in
-    file://*)
-      path=${url#file://}
-      case $path in localhost/*) path=${path#localhost} ;; esac ;;
-    *://*) return 1 ;;
-    *:*)
-      before_colon=${url%%:*}
-      case $before_colon in */*) path=$url ;; *) return 1 ;; esac ;;
-    *) path=$url ;;
-  esac
-  case $path in /*) ;; *) path=$MAIN/$path ;; esac
-  [ -d "$path" ]
+  python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib import local_checkout
+sys.exit(0 if local_checkout.is_local_dir_remote(sys.argv[2], sys.argv[3]) else 1)
+' "$HERE" "$url" "$MAIN"
 }
 . "${BASH_SOURCE[0]%/*}/setupquestions.sh" || return 1
 setup() { # as SETUP_USAGE

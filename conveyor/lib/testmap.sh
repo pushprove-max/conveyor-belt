@@ -72,9 +72,17 @@ maptool() { # <language> <dir>
     node) command -v node >/dev/null && echo 'V8 coverage' || { echo 'node is not installed'; return 1; } ;;
     python) command -v coverage >/dev/null && echo 'coverage.py' || { echo 'coverage.py (the coverage command) is not installed'; return 1; } ;;
     go) command -v go >/dev/null && echo 'go test -coverprofile' || { echo 'go is not installed'; return 1; } ;;
-    rust) cargo llvm-cov --version >/dev/null 2>&1 && echo 'cargo llvm-cov' || { echo 'cargo-llvm-cov is not installed'; return 1; } ;;
-    ruby) (cd "$2" && if [ -e Gemfile ]; then bundle exec ruby -e 'require "simplecov"'; else ruby -e 'require "simplecov"'; fi) >/dev/null 2>&1 \
-      && echo SimpleCov || { echo 'SimpleCov is not installed'; return 1; } ;;
+    rust) if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then (cd / && cargo llvm-cov --version) >/dev/null 2>&1; else cargo llvm-cov --version >/dev/null 2>&1; fi \
+      && echo 'cargo llvm-cov' || { echo 'cargo-llvm-cov is not installed'; return 1; } ;;
+    ruby) if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ] && [ -e "$2/Gemfile" ]; then
+        echo 'SimpleCov is not checked before setup (Gemfile present)'; return 1
+      elif [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+        (cd / && ruby -e 'require "simplecov"') >/dev/null 2>&1 \
+          && echo SimpleCov || { echo 'SimpleCov is not installed'; return 1; }
+      else
+        (cd "$2" && if [ -e Gemfile ]; then bundle exec ruby -e 'require "simplecov"'; else ruby -e 'require "simplecov"'; fi) >/dev/null 2>&1 \
+          && echo SimpleCov || { echo 'SimpleCov is not installed'; return 1; }
+      fi ;;
     *) echo 'its language has no coverage tool the test map knows (Node, Python, Go, Rust or Ruby)'; return 1 ;;
   esac
 }

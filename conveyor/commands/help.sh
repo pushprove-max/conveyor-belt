@@ -109,6 +109,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [self-update]='Manage update policy, version pins, and cached checks'
     [install-service]='Install Conveyor as a background service'
     [tracker]='Detect remotes, inspect capabilities, test config, or manage tracker auth'
+    [project]='Inspect a local folder or repository URL before setup'
   )
 }
 
@@ -147,7 +148,7 @@ help_summary() {
   help_print_group 'Board & diagnostics' \
     board check cards health status snapshot history diag clis state-dir product pushable why work perf bench shots
   help_print_group 'Setup & login' \
-    help version completion login setup doctor install take self-update install-service tracker
+    help version completion login setup doctor install take self-update install-service tracker project
   local -a extra=()
   for name in "${HELP_ORDER[@]}"; do
     [ -n "${HELP_SEEN[$name]+x}" ] || extra+=("$name")

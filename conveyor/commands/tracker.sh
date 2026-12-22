@@ -13,16 +13,8 @@ tracker_usage() {
   echo "       conveyor.sh tracker auth remove <ref>" >&2
 }
 
-tracker_pymod() {
-  local mod=$1
-  shift
-  command -v python3 >/dev/null 2>&1 || { echo "conveyor: python3 is required for tracker" >&2; exit 1; }
-  # Strip '' (cwd) before importing anything else, as PYMOD (lib/records.sh) does,
-  # so modules planted in the caller's folder never shadow stdlib or pylib.
-  PYTHONPATH="$HERE" python3 -S -c 'import sys
-if sys.path[:1] == [""]: del sys.path[0]
-import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)' "$mod" "$@"
-}
+# shellcheck source=../lib/pymod.sh
+. "$HERE/lib/pymod.sh"
 
 shift
 case ${1:-} in
@@ -30,10 +22,10 @@ case ${1:-} in
     tracker_usage 2>&1
     exit 0 ;;
   auth)
-    tracker_pymod pylib.tracker.auth "$@"
+    pymod_run tracker pylib.tracker.auth "$@"
     exit ;;
   detect|capabilities|test)
-    tracker_pymod pylib.tracker.cli "$@"
+    pymod_run tracker pylib.tracker.cli "$@"
     exit ;;
   *)
     tracker_usage

@@ -193,6 +193,23 @@ class ParseRemoteTests(unittest.TestCase):
             slug.redact_remote_url("git@github.com:acme/alpha.git"),
             "git@github.com:acme/alpha.git",
         )
+        self.assertEqual(
+            slug.redact_remote_url("ssh://deploy:ssh-secret@gitlab.example.com:2222/grp/repo.git"),
+            "ssh://deploy@gitlab.example.com:2222/grp/repo.git",
+        )
+        self.assertEqual(
+            slug.redact_remote_url("ssh://git@github.com/acme/alpha.git"),
+            "ssh://git@github.com/acme/alpha.git",
+        )
+        # Bug caught: token-only origin URLs from git stderr or malformed IPv6 URLs with credentials failing or leaking.
+        self.assertEqual(
+            slug.redact_remote_url("https://ghp_secret@github.com"),
+            "https://github.com",
+        )
+        self.assertEqual(
+            slug.redact_remote_url("https://user:s3cret@[::1/acme/app.git"),
+            "https://[::1/acme/app.git",
+        )
 
 
 if __name__ == "__main__":

@@ -101,7 +101,8 @@ setup_q_eval_link() {
   [ -z "$bo" ] && [ -z "$wsx" ] && [ "$(jq 'length' <<<"${lf:-[]}")" = 0 ] || return 0
   if [ -z "${_sq_dds_done:-}" ]; then
     _sq_dds_done=1
-    mapfile -t dds < <(depdirs "$MAIN")
+    # CONVEYOR_DEPDIRS_ROOT lets `project inspect` scan ignored dependency dirs in the source folder without pointing $MAIN at it.
+    mapfile -t dds < <(depdirs "${CONVEYOR_DEPDIRS_ROOT:-$MAIN}")
   fi
   [ ${#dds[@]} -gt 0 ] || return 0
   lks=$(git -C "$MAIN" ls-files -z | tr '\0' '\n' | grep -xE "(.*/)?($(IFS='|'; echo "${LOCKFILES[*]//./\\.}"))" | awk 'NR <= 5' | paste -sd, - | sed 's/,/, /g')
