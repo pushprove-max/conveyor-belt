@@ -71,10 +71,48 @@ req_need_node() {
   [ -n "$p" ] && [ -r "$p" ] && jq -e '(.lanes.research.cli? == "codex" or .lanes.research.cli? == "antigravity")' "$p" >/dev/null 2>&1 && return 0
   return 1
 }
-# The requirements, in the order they are installed. AI CLIs are optional globally; tmux and node are conditional;
+# True when the active project uses GitHub as its tracker or forge, or when no project pack is known yet.
+# Must stay bash 3.2-safe and fail safe to requiring gh when jq/git/python3 or the remote URL is unavailable.
+req_need_gh() {
+  local main p tt fg rem url prov root
+  main=${MAIN:-${CONVEYOR_MAIN:-}}
+  p=${PACK:-}
+  [ -n "$p" ] || [ -z "$main" ] || p=$main/.conveyor/project.json
+  if [ -z "$p" ]; then
+    main=$PWD
+    p=$main/.conveyor/project.json
+  fi
+  [ -n "$p" ] && [ -r "$p" ] || return 0
+  type -P jq >/dev/null || return 0
+  tt=$(jq -r 'if type == "object" then (.tracker.type? // "github") else "github" end' "$p" 2>/dev/null) || return 0
+  case $tt in
+    ''|github) return 0 ;;
+    local) return 1 ;;
+    gitlab|azure-devops|linear) ;;
+    *) return 0 ;;
+  esac
+  fg=$(jq -r 'if type == "object" then (.tracker.forge? // "") else "" end' "$p" 2>/dev/null) || return 0
+  [ "$fg" != none ] || return 1
+  if [ "$tt" = gitlab ] || [ "$tt" = azure-devops ]; then
+    return 1
+  fi
+  # Linear pairs with the git remote unless tracker.forge is "none": reuse parse_remote() to test for GitHub.
+  rem=$(jq -r 'if type == "object" then (.remote? // "origin") else "origin" end' "$p" 2>/dev/null) || rem=origin
+  [ -n "$rem" ] || rem=origin
+  [ -n "$main" ] || main=${p%/.conveyor/project.json}
+  [ -n "$main" ] && [ -d "$main" ] || return 0
+  type -P git >/dev/null && type -P python3 >/dev/null || return 0
+  url=$(git -C "$main" remote get-url -- "$rem" 2>/dev/null) || return 0
+  [ -n "$url" ] || return 0
+  root=$(cd "$REQ_HERE/.." 2>/dev/null && pwd -P) || return 0
+  prov=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from pylib.forge.slug import parse_remote; s = parse_remote(sys.argv[2]); print(s.provider if s is not None else "none")' "$root" "$url" 2>/dev/null) || return 0
+  [ "$prov" = github ]
+}
+# The requirements, in the order they are installed. AI CLIs are optional globally; gh, tmux and node are conditional;
 # the GNU tools are macOS's only.
 req_names() {
-  echo bash jq git flock python3 gh openssl
+  if req_need_gh; then echo bash jq git flock python3 gh openssl
+  else echo bash jq git flock python3 openssl; fi
   ! req_need_tmux || echo tmux
   ! req_need_node || echo node
   [ "$(uname -s)" != Darwin ] || echo coreutils findutils gnu-sed grep

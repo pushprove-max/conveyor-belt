@@ -103,7 +103,7 @@ mpsinstalled() { jq -e --arg p "$MPS" '.plugins[$p] | type == "array" and length
 # project whose cards may change a lockfile needs in place of links to main's folders. Once the pack has either, the
 # question is not asked and a rerun changes neither.
 LOCKFILES=(package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml bun.lockb poetry.lock uv.lock Pipfile.lock Gemfile.lock Cargo.lock composer.lock Podfile.lock)
-SETUP_USAGE='setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
+SETUP_USAGE='setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--test-progress yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--serena yes|no] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]'
 BOARDONLY_HOLD='Board-only setup: seats are not configured yet; configure seats and run conveyor.sh control resume'
 BOARDONLY_HOLD_PREFIX='Board-only setup:'
 # Prints the signin reason and exits 0 when $CONTROL holds a valid explicit Board-only hold.
@@ -202,8 +202,26 @@ setup_ask_spine() { # <array var> <proposal>
     setup_ask_list "$_sa_name" "Card Spine test files (comma-separated)" required || return 1
   fi
 }
+# True when git remote `origin` in $MAIN points to a directory on this machine (path or file:// URL).
+_origin_is_local_dir() {
+  local url path before_colon
+  url=$(git -C "$MAIN" remote get-url -- origin 2>/dev/null) || return 1
+  [ -n "$url" ] || return 1
+  case $url in
+    file://*)
+      path=${url#file://}
+      case $path in localhost/*) path=${path#localhost} ;; esac ;;
+    *://*) return 1 ;;
+    *:*)
+      before_colon=${url%%:*}
+      case $before_colon in */*) path=$url ;; *) return 1 ;; esac ;;
+    *) path=$url ;;
+  esac
+  case $path in /*) ;; *) path=$MAIN/$path ;; esac
+  [ -d "$path" ]
+}
 setup() { # as SETUP_USAGE
-  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive=''
+  local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' lf='' wsx='' dds=() lks tp='' tpa='' tn tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=(); local clis=()
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   # --lean-settings or --auto-allow given alone changes only that machine setting: the undo the setup page names asks
@@ -225,6 +243,7 @@ setup() { # as SETUP_USAGE
     [ "$1" != --foreman ] || { fm=1; shift; continue; }
     [ "$1" != --pin ] || { pin=1; shift; continue; }
     case $1 in --owner) owner=${2-} ;; --product) prods+=("${2-}") ;; --test) test=${2-} ;;
+      --tracker-file) tf=${2-}; [ -n "$tf" ] || { set -- x; break; } ;;
       --survey) sv=${2-}; [[ $sv == yes || $sv == no ]] || { set -- x; break; } ;;
       --spine) sp=${2-}; [[ $sp =~ ^(yes|no|later)$ ]] || { set -- x; break; } ;;
       --spine-files) spf+=("${2-}"); [ -n "${2-}" ] || { set -- x; break; } ;;
@@ -267,6 +286,11 @@ setup() { # as SETUP_USAGE
   [ "$sp" = yes ] || [ ${#spf[@]} = 0 ] || set -- x
   [ $# = 0 ] || { echo "usage: conveyor.sh $SETUP_USAGE" >&2; return 2; }
   [ -z "$alone" ] || { { declare -F leanset >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && { [ -z "$lns" ] || leanset "$lns"; } && { [ -z "$aa" ] || autoallow "$aa"; }; return; }
+  if [ -n "$tf" ]; then
+    [ -r "$tf" ] && [ ! -d "$tf" ] || { echo "conveyor: --tracker-file $tf cannot be read" >&2; return 1; }
+    tjson=$(jq -ce 'objects' "$tf" 2>/dev/null) \
+      || { echo "conveyor: --tracker-file $tf must hold a JSON object" >&2; return 1; }
+  fi
   if [ -n "$bo" ]; then
     fl=${fl:-no} rl=${rl:-no} sp=${sp:-no} tpa=${tpa:-no} tla=${tla:-no} tma=${tma:-no} lra=${lra:-no} lsa=${lsa:-no} mts=${mts:-no}
   fi
@@ -451,10 +475,39 @@ setup() { # as SETUP_USAGE
       || b=$(timeout 60 git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" {sub("^refs/heads/", "", $2); print $2}')
     [ -n "$b" ] || { echo "conveyor: origin's default branch could not be read; add the remote origin (git remote add origin <url>), then run setup again" >&2; return 1; }
     x=$(researchdefault) || return 1
-    mkdir -p "$(dirname "$PACK")" && jq -n --argjson research "$x" --arg o "$owner" --arg t "$test" --arg b "$b" "$PACK0"' + {owner: {name: $o}, productPaths: $ARGS.positional,
-        test: {command: $t, full: $t, slowIssues: false}, defaultBranch: $b}' --args "${prods[@]}" > "$PACK.new" \
+    tr=${tjson:-'{}'}
+    if _origin_is_local_dir; then
+      if [ -n "$tjson" ]; then tr=$(jq -c '. + {forge: "none"}' <<<"$tr") || return 1
+      else tr='{"type":"local","storage":"state","forge":"none"}'; fi
+    fi
+    mkdir -p "$(dirname "$PACK")" && jq -n --argjson research "$x" --arg o "$owner" --arg t "$test" --arg b "$b" --argjson tr "$tr" "$PACK0"' + {owner: {name: $o}, productPaths: $ARGS.positional,
+        test: {command: $t, full: $t, slowIssues: false}, defaultBranch: $b} + (if $tr == {} then {} else {tracker: $tr} end)' --args "${prods[@]}" > "$PACK.new" \
       && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" || { rm -f "$PACK.new"; return 1; }
     echo "conveyor: wrote the pack $PACK"
+  elif [ -n "$tjson" ]; then
+    tr=$tjson
+    if _origin_is_local_dir; then
+      tr=$(jq -c '. + {forge: "none"}' <<<"$tr") || return 1
+    fi
+    if jq -e 'has("tracker")' "$PACK" >/dev/null 2>&1; then
+      jq -en --argjson tr "$tr" --slurpfile pk "$PACK" '$pk[0].tracker == $tr' >/dev/null 2>&1 \
+        || { echo "conveyor: $PACK already has a tracker block that differs from $tf" >&2; return 1; }
+    else
+      old_tt=$(jq -r '.tracker.type? // "github"' "$PACK" 2>/dev/null) || old_tt=github
+      new_tt=$(jq -r '.type // "github"' <<<"$tr") || return 1
+      if [ "$old_tt" != "$new_tt" ]; then
+        if [ -s "$STATE" ] || [ -s "${STATE%/*}/state.db" ]; then
+          active=$(stdb ask lines cards | skipunknown | jq -rs "$CARDPROCJQ"'[opencards | .[0].card] | join(", ")') \
+            || { echo "conveyor: could not check active cards before switching tracker" >&2; return 1; }
+          [ -z "$active" ] || { echo "conveyor: cannot switch issue tracker while card(s) are running: $active" >&2; return 1; }
+        fi
+        tswitched=1
+      fi
+      jq --argjson tr "$tr" '.tracker = $tr' "$PACK" > "$PACK.new" \
+        && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" \
+        || { rm -f "$PACK.new"; return 1; }
+      echo "conveyor: wrote the pack's tracker from $tf"
+    fi
   fi
   if [ -z "$p$f" ] && [ -n "$pin" ]; then
     p=$pin
@@ -473,7 +526,7 @@ setup() { # as SETUP_USAGE
   if [ -n "$f" ]; then take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
   else install "$p" && default_version_set "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
-  heldstart "$([ -n "$bo" ] && echo board-only || :)" || return 1
+  heldstart "$([ -n "$bo" ] && echo board-only || :)" ${tswitched:+switch} || return 1
   # With the control record there: Serena installed and the rule Serena set on --serena yes (serenasetup(), lib/serena.sh).
   serenasetup "$se" || return 1
   # The machine's lean settings on --lean-settings yes|no (leanset(), lib/lean.sh): a settings file it cannot change
@@ -548,11 +601,24 @@ setup() { # as SETUP_USAGE
   fi
   boardvenv_sync "$BOARD_REQ" force || return 1
   packget labels l && l=$(jq -r '[.built, .followup, .type] + .priorities + .nonProductAreas | unique[]' <<<"$l") || return 1
-  have=$(timeout 60 gh label list --limit 10000 --json name --jq '.[].name') \
-    || { echo "conveyor: the repo's labels could not be read (conveyor.sh doctor says why)" >&2; return 1; }
-  while IFS= read -r n; do
-    [ -z "$n" ] || grep -qixF -- "$n" <<<"$have" || { gh_write label create -- "$n" >/dev/null && have+=$'\n'$n && echo "conveyor: created the label $n"; } || return 1
-  done <<<"$l"
+  if [ "$(_tracker_type)" = github ]; then
+    have=$(timeout 60 gh label list --limit 10000 --json name --jq '.[].name') \
+      || { echo "conveyor: the repo's labels could not be read (conveyor.sh doctor says why)" >&2; return 1; }
+    while IFS= read -r n; do
+      [ -z "$n" ] || grep -qixF -- "$n" <<<"$have" || { gh_write label create -- "$n" >/dev/null && have+=$'\n'$n && echo "conveyor: created the label $n"; } || return 1
+    done <<<"$l"
+  elif [ "$(_tracker_cap create_label)" = false ]; then
+    echo "conveyor: skipping label creation: $(_tracker_type) does not support creating labels"
+  else
+    have=$(TRACKER_TIMEOUT=60 tracker_call list_labels) && have=$(jq -r 'arrays | .[] | .name | strings' <<<"$have") \
+      || { echo "conveyor: the tracker's labels could not be read (conveyor.sh doctor says why)" >&2; return 1; }
+    while IFS= read -r n; do
+      if [ -n "$n" ] && ! grep -qixF -- "$n" <<<"$have"; then
+        tracker_write create_label "$(jq -cn --arg name "$n" '{name: $name}')" >/dev/null \
+          && have+=$'\n'$n && echo "conveyor: created the label $n" || return 1
+      fi
+    done <<<"$l"
+  fi
   if [ -n "$sv" ]; then
     [ "$sv" = no ] || { names && firstsurvey; } || return 1
     jq --argjson a "$([ "$sv" = yes ] && echo true || echo false)" '.test.firstSurvey = $a' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
@@ -609,17 +675,41 @@ setup() { # as SETUP_USAGE
 # offered before it is there. A record already there, with the owner's later `start queue` and releases, is never
 # changed. No lock: no loop serves the project yet, and the record is written whole beside its place and moved in.
 # A hold time left beside it (CONTROL.heldat, ctlstamp()) goes first: the record's own file time then dates its lists.
-heldstart() { # [board-only]
-  local top open new bo=''
-  [ "${1-}" != board-only ] || bo=1
-  [ ! -s "$CONTROL" ] || return 0
-  top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
-    && open=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null | jq -ce 'map(.number | numbers) | unique') \
-    && new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \
-      '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = $open
-       | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$CTL0") \
+# Apply a tracker switch to an existing control record under CONTROL.lock so concurrent writers are never lost.
+heldswitch() { # <top> <open-json> <bo>
+  local top=$1 open=$2 bo=$3 c new
+  c=$(ctl) || return 1
+  new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \
+    '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = ((.held + $open) | unique)
+     | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$c") \
+    && [ -n "$new" ] \
+    && ctlput "$c" "$new" "setup tracker-switch"
+}
+heldstart() { # [board-only] [switch]
+  local top open raw new bo='' sw='' a
+  for a; do
+    case $a in
+      board-only) bo=1 ;;
+      switch) sw=1 ;;
+    esac
+  done
+  if [ -s "$CONTROL" ] && [ -z "$sw" ]; then return 0; fi
+  top=$(newestissue) \
+    && { if [ "$(_tracker_type)" = github ]; then raw=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null)
+         else raw=$(TRACKER_TIMEOUT=60 tracker_openissues 2>/dev/null); fi; } \
+    && open=$(jq -ce 'map(.number | numbers) | unique' <<<"$raw") \
+    || { echo "conveyor: the control record $CONTROL could not be written with the open issues held (the tracker's issue list, or the folder); run setup again" >&2; return 1; }
+  if [ -s "$CONTROL" ]; then
+    ctllocked heldswitch "$top" "$open" "$bo" \
+      || { echo "conveyor: the control record $CONTROL could not be updated with the new tracker's open issues held; run setup again" >&2; return 1; }
+    echo "conveyor: updated the control record $CONTROL after tracker switch: new issues start held; $(heldline "$(jq length <<<"$open")")"
+    return 0
+  fi
+  new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \
+    '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = $open
+     | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$CTL0") \
     && [ -n "$new" ] && mkdir -p "${CONTROL%/*}" && rm -f "$CONTROL.heldat" && printf '%s\n' "$new" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL" \
-    || { rm -f "$CONTROL.new"; echo "conveyor: the control record $CONTROL could not be written with the open issues held (gh issue list, or the folder); run setup again" >&2; return 1; }
+    || { rm -f "$CONTROL.new"; echo "conveyor: the control record $CONTROL could not be written with the open issues held (the tracker's issue list, or the folder); run setup again" >&2; return 1; }
   if [ -n "$bo" ]; then
     echo "conveyor: wrote the control record $CONTROL: Board-only hold (no seats configured); new issues start held; $(heldline "$(jq length <<<"$open")")"
   else
@@ -1997,8 +2087,10 @@ doctor() {
   }
   [ -z "$t" ] || printf '%s\n' "$t"
   if req_guards; then req_pulse || :; else bad=1; build_bad=1; fi
-  if ! command -v gh >/dev/null; then : # named by req_report
-  elif timeout 20 gh auth status >/dev/null 2>&1; then ok "gh, signed in"; else no "gh signed in" "run /conveyor-belt:setup, which starts gh auth login"; fi
+  if req_need_gh; then
+    if ! command -v gh >/dev/null; then : # named by req_report
+    elif timeout 20 gh auth status >/dev/null 2>&1; then ok "gh, signed in"; else no "gh signed in" "run /conveyor-belt:setup, which starts gh auth login"; fi
+  fi
   if [ -n "$build_held" ]; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (Board-only hold; seats are not configured yet)"
   elif ! claudepresent; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (skipped: Claude Code is not installed)"
   elif ! conveyorplugin; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (skipped: the $AUNAME plugin is not active or installed)"
@@ -2116,7 +2208,10 @@ doctor() {
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"
-  elif c=$(ctl 2>/dev/null) && e=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null | jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length'); then
+  elif c=$(ctl 2>/dev/null) \
+    && { if [ "$(_tracker_type)" = github ]; then e=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null)
+         else e=$(TRACKER_TIMEOUT=60 tracker_openissues 2>/dev/null); fi; } \
+    && e=$(jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length' <<<"$e"); then
     ok "$(heldline "$e")"
   fi
   [ -z "$build_held" ] || ok "Board-only hold is active ($bo_hold)"
@@ -2229,10 +2324,14 @@ doctor() {
       (.test.rules.list | arrays | .[] | objects | select(.measure == "budget") | "the test rule \(.name // "")")] | join(", ")' "$PACK" 2>/dev/null) || t=''
   [ -z "$t" ] || echo "note: no test file has a CPU budget, so the pack's budget settings are ignored: $t; take them out of $PACK"
   narrowwarn
-  if packok && [ "$(privmode)" = public ]; then
-    if t=$(termsfile); then ok "the terms file $t"
-    elif termsnamed; then no_build "a readable terms file (the host file $HOST names one, or does not read, and the repository is public on GitHub)" "make the file it names readable, or take \"terms\" out of $HOST"
-    else ok "no terms file (it is optional): the privacy check runs with no word list"; fi
+  if packok; then
+    t=$(_tracker_type)
+    if [ "$t" = github ]; then p=$(privmode); e="on GitHub"; else p=$(_tracker_vis); e="on $t"; fi
+    if [ "$p" = public ]; then
+      if t=$(termsfile); then ok "the terms file $t"
+      elif termsnamed; then no_build "a readable terms file (the host file $HOST names one, or does not read, and the repository is public $e)" "make the file it names readable, or take \"terms\" out of $HOST"
+      else ok "no terms file (it is optional): the privacy check runs with no word list"; fi
+    fi
   fi
   doctordeps || { bad=1; build_bad=1; }
   doctormerge || { bad=1; build_bad=1; }

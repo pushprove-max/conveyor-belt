@@ -286,7 +286,7 @@ presetboxesls() {
   printf '%s\n' "$SH_BOXES"
 }
 presetnewestgh() {
-  timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers' \
+  newestissue \
     || { echo "conveyor: cannot read the newest issue number, which New issues start in needs; nothing changed" >&2; return 1; }
 }
 # The new record, checked as control checks one (ctlcheck(), testrulesbad(), presetreviewsbad()), written once

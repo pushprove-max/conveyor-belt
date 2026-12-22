@@ -49,6 +49,9 @@ doctordone() {
 }
 doctormake() ( # <folder>: the sample, set up with its pin, made as a case whose folder is <folder>
   CASE=${1#"$T/"}; sample; X=$D/conveyor/conveyor.sh; trap - EXIT # sample's trap would make the pin's read-only files writable
+  # Declare a GitHub remote so setup builds a GitHub project fixture rather than defaulting a folder origin to local.
+  git -C "$S" remote set-url origin https://github.com/example/sample.git && git -C "$S" update-ref refs/remotes/origin/trunk HEAD \
+    && git -C "$S" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk || fail "the sample github remote was not set"
   cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --spine no --survey no --pin >/dev/null || fail "setup exited non-zero"
   # No case reads doctor's line of the Board reading the project, whose run (dashboard.sh --check) took about 2.5 s of
   # each doctor: with no such file in the code repo's .claude, doctor says "not checked" in its place. That .claude is

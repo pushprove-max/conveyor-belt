@@ -2036,6 +2036,18 @@ occheck() { # <the host's OpenCode models, a JSON list, or null> <model> [effort
     echo "conveyor: ${2#opencode:} has no effort $3 on OpenCode. Pick another effort, or Default effort." >&2; return 2
   fi
 }
+# Highest issue number in the active tracker (0 when there are none); fails if the list cannot be read.
+newestissue() {
+  local raw tt=github
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" = github ]; then
+    raw=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null) \
+      && jq -e '.[0].number // 0 | numbers' <<<"$raw"
+  else
+    raw=$(TRACKER_TIMEOUT=60 tracker_call list_issues '{"state":"all"}' 2>/dev/null) \
+      && jq -e 'arrays | map(.number | numbers) | max // 0' <<<"$raw"
+  fi
+}
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. With no action, prints the record as it now stands; an action prints one line,
 # `conveyor: control <action> <arguments>: saved` (ctlsaid()). A bad action or argument changes nothing: exit 2.
@@ -2223,7 +2235,7 @@ control() { # [action [arguments]]
     # the open issues cannot be read, nothing changes.
     filing) [ $# = 1 ] && [[ $1 =~ ^(on|off)$ ]] || { bad; return; }
       if [ "$1" = on ] && [ "$(jq -r .filing <<<"$c")" = null ]; then
-        top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
+        top=$(newestissue) \
           || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
       elif [ "$1" = off ] && [ "$(jq -r .filing <<<"$c")" != null ]; then
         names && open=$(openissues number 2>/dev/null | jq -ce 'arrays') || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
@@ -2454,7 +2466,7 @@ control() { # [action [arguments]]
       else
         { [ $# = 1 ] && [[ $1 =~ ^(queue|held)$ ]]; } || [ "$*" = "queue filed" ] || { bad; return; }
         if [ "$(jq -r .start <<<"$c")" != "$1" ]; then
-          top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
+          top=$(newestissue) \
             || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
         fi
         [ $# = 1 ] || { [ "$(jq -r .start <<<"$c")" = "$1" ] && [ "$(jq -r .filing <<<"$c")" = null ]; } \

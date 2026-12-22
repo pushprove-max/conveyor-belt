@@ -25,6 +25,7 @@ ISSUE_42 = {
     "project": {"id": "proj-1", "name": "Core", "slugId": "core"},
     "projectMilestone": None, "cycle": None, "parent": None,
 }
+ISSUES = json.loads(os.environ["LIN_ISSUES_JSON"]) if os.environ.get("LIN_ISSUES_JSON") else [ISSUE_42]
 
 def conn(nodes):
     return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
@@ -73,7 +74,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if "states(" in q:
             return self._reply(200, {"data": {"team": {"states": conn(STATES)}}})
         if "issues(" in q:
-            return self._reply(200, {"data": {"team": {"issues": conn([ISSUE_42])}}})
+            flt = (v.get("filter") or {}).get("state") or {}
+            types = ((flt.get("type") or {}).get("in")) or []
+            rows = [i for i in ISSUES if i["state"]["type"] in types] if types else ISSUES
+            return self._reply(200, {"data": {"team": {"issues": conn(rows)}}})
+        if "issueLabelCreate" in q:
+            inp = v.get("input") or {}
+            lbl = {"id": f"lb-{len(LABELS) + 1}", "name": inp.get("name", ""), "color": inp.get("color"), "description": inp.get("description") or ""}
+            LABELS.append(lbl)
+            return self._reply(200, {"data": {"issueLabelCreate": {"success": True, "issueLabel": lbl}}})
         if "history(" in q:
             return self._reply(200, {"data": {"issue": {"history": conn([{"id": "h1", "createdAt": "2026-12-20T01:00:00Z", "actor": {"displayName": "owner"}, "fromState": STATES[1], "toState": STATES[0], "addedLabels": [{"id": "lb-b", "name": "benefit-approved"}], "removedLabels": []}])}}})
         if "children(" in q:

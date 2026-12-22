@@ -418,6 +418,9 @@ t_claudereadydoctor() {
 t_setupboardonlymode() {
   local X b=$T/$CASE/nocli cleanpath log=$T/$CASE/cli.log ctl0
   doctor_sample
+  # Declare a GitHub remote so setup reads $G/issues rather than defaulting a folder origin to the local tracker.
+  git -C "$S" remote set-url origin https://github.com/example/sample.git && git -C "$S" update-ref refs/remotes/origin/trunk HEAD \
+    && git -C "$S" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk || fail "could not set github remote"
   mkdir -p "$b"
   : > "$log"
   cleanpath=$(without claude codex opencode agy) || fail "without clis failed"
