@@ -890,6 +890,7 @@
       },
       onFit: fitVisibleEntries,
       isKeyboardOpen: () => Boolean(termUi && termUi.isKeyboardOpen()),
+      isExternalInputFocused: () => window.DASH_TERM_UI.isEditableOutsidePanes({ els }, document.activeElement),
       onKeyboardDismissed: () => { if (termUi) termUi.handleKeyboardDismissed(); },
     });
     termChrome.watchTheme();

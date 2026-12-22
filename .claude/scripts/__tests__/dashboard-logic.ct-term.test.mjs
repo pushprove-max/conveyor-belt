@@ -2453,8 +2453,10 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     });
 
     const panes = doc.createElement('main');
+    const paneHost = doc.createElement('div');
     const findBar = doc.createElement('div');
-    panes.appendChild(host);
+    paneHost.appendChild(host);
+    panes.appendChild(paneHost);
     panes.appendChild(findBar);
     doc.body.appendChild(panes);
 
@@ -2465,7 +2467,7 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     const ws = { readyState: 1 };
     const entry = { id: 's-paste', ws, adapter: null };
     const ctx = {
-      els: { panes, findBar },
+      els: { panes, paneHost, findBar },
       state: { activeId: 's-paste', openModal: null, sessions: [{ id: 's-paste' }], tabs: new Map([['s-paste', entry]]) },
       ui: { historyOpen: false },
       actions: { isPulseSheetOpen: () => false, showNotice: () => {} },

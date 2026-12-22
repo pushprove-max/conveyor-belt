@@ -31,24 +31,54 @@
     return { innerW, innerH, vvH, height: Math.round(vvH), safeTop };
   }
 
-  function applyVvState(opts, state, m) {
-    const { win, targetEl, heightVar, topVar, pinClass, onKeyboardDismissed, isKeyboardOpen } = opts;
-    const kbdOpen = Boolean(isKeyboardOpen && isKeyboardOpen());
+  function updateVvTracking(state, m, kbdOpen, extFocused, prevVvH, fullH) {
     if (!kbdOpen) {
-      state.lastWidth = m.innerW;
-      state.baseHeight = Math.max(m.innerH, m.vvH);
+      if (state.lastWidth !== m.innerW) {
+        state.lastWidth = m.innerW;
+        state.baseHeight = extFocused ? null : fullH;
+      } else if (!extFocused) {
+        state.baseHeight = fullH;
+      } else if (state.baseHeight !== null && fullH !== state.baseHeight) {
+        // While an external input has focus, a shrink may be either its soft keyboard or split screen;
+        // clearing baseHeight lets recovery use minKbdHeight in both cases.
+        state.baseHeight = fullH > state.baseHeight ? fullH : null;
+      }
       state.shrunkForKeyboard = false;
       state.minKbdHeight = null;
-    } else if (state.lastWidth !== m.innerW) {
+      return;
+    }
+    if (state.lastWidth !== m.innerW) {
       state.lastWidth = m.innerW;
       state.baseHeight = null;
       state.shrunkForKeyboard = false;
       state.minKbdHeight = m.vvH;
-    } else if (state.baseHeight !== null) {
-      if (state.baseHeight - m.vvH >= KEYBOARD_SHRINK_MIN_PX) state.shrunkForKeyboard = true;
-    } else if (m.vvH < state.minKbdHeight) {
-      state.minKbdHeight = m.vvH;
+      return;
     }
+    const lowH = prevVvH !== null ? Math.min(prevVvH, m.vvH) : m.vvH;
+    if (state.baseHeight !== null) {
+      if (state.baseHeight - lowH >= KEYBOARD_SHRINK_MIN_PX) state.shrunkForKeyboard = true;
+    } else if (state.minKbdHeight === null || lowH < state.minKbdHeight) {
+      state.minKbdHeight = lowH;
+    }
+  }
+
+  function applyVvState(opts, state, m) {
+    const {
+      win,
+      targetEl,
+      heightVar,
+      topVar,
+      pinClass,
+      onKeyboardDismissed,
+      isKeyboardOpen,
+      isExternalInputFocused,
+    } = opts;
+    const kbdOpen = Boolean(isKeyboardOpen && isKeyboardOpen());
+    const fullH = Math.max(m.innerH, m.vvH);
+    const prevVvH = state.lastVvH;
+    state.lastVvH = m.vvH;
+    const extFocused = !kbdOpen && Boolean(isExternalInputFocused && isExternalInputFocused());
+    updateVvTracking(state, m, kbdOpen, extFocused, prevVvH, fullH);
     if (m.vvH < m.innerH - 1 || m.safeTop > 0) {
       targetEl.style.setProperty(heightVar, `${m.height}px`);
       targetEl.style.setProperty(topVar, `${m.safeTop}px`);
@@ -67,7 +97,7 @@
     if (recovered) {
       state.shrunkForKeyboard = false;
       state.minKbdHeight = null;
-      state.baseHeight = Math.max(m.innerH, m.vvH);
+      state.baseHeight = fullH;
       if (typeof onKeyboardDismissed === 'function') onKeyboardDismissed();
     }
   }
@@ -76,7 +106,7 @@
     const { win, targetEl, heightVar, topVar, pinClass, onHeightChange } = opts;
     const vv = win && win.visualViewport;
     if (!vv || !targetEl) return { sync: () => {}, dispose: () => {} };
-    const vvState = { shrunkForKeyboard: false, lastHeight: null, lastWidth: null, baseHeight: null, minKbdHeight: null, pinned: false };
+    const vvState = { shrunkForKeyboard: false, lastHeight: null, lastVvH: null, lastWidth: null, baseHeight: null, minKbdHeight: null, pinned: false };
 
     const sync = (notifyHeight = true) => {
       const m = readVvMetrics(win, vv);
@@ -100,6 +130,7 @@
         vv.removeEventListener('scroll', onVvEvent);
         vvState.shrunkForKeyboard = false;
         vvState.lastHeight = null;
+        vvState.lastVvH = null;
         vvState.lastWidth = null;
         vvState.baseHeight = null;
         vvState.minKbdHeight = null;
@@ -112,7 +143,7 @@
   }
 
   function watchTerminalViewport(opts) {
-    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, onKeyboardDismissed } = opts;
+    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = opts;
     const vvWatcher = embedded
       ? { sync: () => {}, dispose: () => {} }
       : watchVisualViewport({
@@ -123,6 +154,7 @@
         pinClass: 'vv-pin',
         onHeightChange: onFit,
         isKeyboardOpen,
+        isExternalInputFocused,
         onKeyboardDismissed,
       });
 
