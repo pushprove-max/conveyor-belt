@@ -31,6 +31,9 @@ test('effortDefault: the seeded effort only for a CLI the host runs at it', () =
   assert.equal(api.effortDefault(seed, 'reviewer', 'antigravity'), 'Default effort');
   assert.equal(api.effortDefault(seed, 'builder', 'codex'), 'Default effort (medium)');
   assert.equal(api.effortDefault(seed, 'reviewer', 'opencode'), 'Default effort (medium)', 'an OpenCode reviewer takes the seeded effort');
+  assert.equal(api.effortDefault(seed, 'heals-check-first', 'opencode'), 'Default effort', 'a Self-heals step on opencode has no seeded effort');
+  assert.equal(api.effortDefault(seed, 'heals-fix-fixer', 'antigravity'), 'Default effort', 'a Self-heals step on antigravity has no seeded effort');
+  assert.equal(api.effortDefault(seed, 'heals-check-first', 'codex'), 'Default effort (medium)', 'a Self-heals step on codex keeps the seeded effort');
   assert.equal(api.effortDefault({ effortFrom: 'control', effort: 'high' }, 'builder', 'claude'), 'Default effort');
 });
 

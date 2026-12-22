@@ -485,8 +485,9 @@ Cards:
   `control heals fix.fixer|fix.judge|fix.second [<cli>] <model> [<effort>]` sets the model of a step of `heals fix` in the
   same way. `control heals
   fix.fixer default` takes the setting off, and the step runs on the pack's `heals.fix.fixer` again, or on its default
-  model when the pack sets none. On the Board, the **Self-heals** rows of the Rules tab (**Models & AI**) send
-  `control heals` for each of the five steps ([Board](board.md)).
+  model when the pack sets none. On the Board, the five **Self-heals** rows of the Rules tab (**Models & AI**) send
+  `control heals` for each step when you click **Save**, and **Undo** restores the previous step setting
+  ([Board](board.md)).
   `control model|reviewer|judge|tests|fix|test-fix <cli> <model> [effort]` sets a seat on claude, codex, opencode or antigravity.
   When `opencode` is on PATH, an OpenCode builder, fix or test-fix seat set with an effort, or with no effort when the
   host's OpenCode list does not include the model, runs one OpenCode check first. An effort or model that OpenCode

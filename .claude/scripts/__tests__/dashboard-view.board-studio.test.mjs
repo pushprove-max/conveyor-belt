@@ -154,8 +154,8 @@ test('Per-CLI model isolation across Rules seats, Self-heals steps, Tests page, 
   for (const k of ['builder', 'reviewer', 'judge']) {
     checkMenu(() => rdoc.querySelector(`[data-act="${k}-cli"]`), () => rdoc.querySelector(`[data-act="${k}-model"]`), rw);
   }
-  for (const step of ['check.first', 'check.second', 'fix.fixer', 'fix.judge', 'fix.second']) {
-    checkMenu(() => rdoc.querySelector(`[data-act="heals-cli-${step}"]`), () => rdoc.querySelector(`[data-act="heals-model-${step}"]`), rw);
+  for (const step of ['heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second']) {
+    checkMenu(() => rdoc.querySelector(`[data-act="${step}-cli"]`), () => rdoc.querySelector(`[data-act="${step}-model"]`), rw);
   }
 
   // Tests page: Tests model menu (in Test settings).
@@ -243,26 +243,26 @@ test('Rules Self-heals row preserves incomplete CLI pick and Other text across s
   next(w, rd);
   await settle();
   const doc = w.document;
-  const c1 = doc.querySelector('[data-act="heals-cli-fix.fixer"]');
+  const c1 = doc.querySelector('[data-act="heals-fix-fixer-cli"]');
   c1.value = 'codex';
   c1.dispatchEvent(new w.Event('change', { bubbles: true }));
   next(w, clone(rd));
   await settle();
-  assert.equal(doc.querySelector('[data-act="heals-cli-fix.fixer"]').value, 'codex', 'CLI pick survives snapshot');
-  assert.equal(doc.querySelector('[data-act="heals-model-fix.fixer"]').hidden, false, 'model menu stays visible');
-  const m1 = doc.querySelector('[data-act="heals-model-fix.fixer"]');
-  m1.value = '\u0000other';
+  assert.equal(doc.querySelector('[data-act="heals-fix-fixer-cli"]').value, 'codex', 'CLI pick survives snapshot');
+  assert.equal(doc.querySelector('[data-act="heals-fix-fixer-model"]').disabled, false, 'model menu stays enabled');
+  const m1 = doc.querySelector('[data-act="heals-fix-fixer-model"]');
+  m1.value = '*other';
   m1.dispatchEvent(new w.Event('change', { bubbles: true }));
-  const o1 = doc.querySelector('[data-act="heals-model-other-fix.fixer"]');
+  const o1 = doc.querySelector('[data-act="heals-fix-fixer-model-other"]');
   o1.value = 'gpt-custom';
   o1.dispatchEvent(new w.Event('input', { bubbles: true }));
   next(w, clone(rd));
   await settle();
-  assert.equal(doc.querySelector('[data-act="heals-model-other-fix.fixer"]').value, 'gpt-custom', 'Other text survives snapshot');
+  assert.equal(doc.querySelector('[data-act="heals-fix-fixer-model-other"]').value, 'gpt-custom', 'Other text survives snapshot');
 });
 
-// Bug it catches (#3917 E14): a refused Self-heals pick stayed displayed in the row as a draft with no Save/Cancel.
-test('Rules Self-heals row reverts to saved value when the host refuses a pick', async () => {
+// Bug it catches: a refused Self-heals Save reverted neither the optimistic state nor kept the draft with the refusal in the row.
+test('Rules Self-heals row reverts optimistic state and shows refusal when Save is refused', async () => {
   const claudeModels = ['claude-opus-5-6', 'claude-haiku-5-5'];
   const codexModels = ['gpt-6.1-sol'];
   const cat = { claude: claudeModels, codex: codexModels };
@@ -282,18 +282,21 @@ test('Rules Self-heals row reverts to saved value when the host refuses a pick',
   await settle();
   const doc = w.document;
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('bad control action') };
-  const c1 = doc.querySelector('[data-act="heals-cli-fix.fixer"]');
+  const c1 = doc.querySelector('[data-act="heals-fix-fixer-cli"]');
   c1.value = 'codex';
   c1.dispatchEvent(new w.Event('change', { bubbles: true }));
-  const m1 = doc.querySelector('[data-act="heals-model-fix.fixer"]');
+  const m1 = doc.querySelector('[data-act="heals-fix-fixer-model"]');
   m1.value = 'gpt-6.1-sol';
   m1.dispatchEvent(new w.Event('change', { bubbles: true }));
+  doc.querySelector('[data-act="heals-fix-fixer-save"]').click();
+  await settle(); await settle();
+  const row = doc.querySelector('.rules-row[data-rule="heals-fix-fixer"]');
+  assert.match(row.querySelector('.rules-refused').textContent, /bad control action/, 'refusal shown in row');
+  assert.equal(row.querySelector('[data-act="heals-fix-fixer-save"]').hidden, false, 'draft stays Unsaved after refusal');
+  doc.querySelector('[data-act="heals-fix-fixer-cancel"]').click();
   await settle();
-  assert.equal(doc.querySelector('[data-act="heals-cli-fix.fixer"]').value, '', 'CLI reverted after 400 refusal');
-  assert.equal(doc.querySelector('[data-act="heals-model-fix.fixer"]').hidden, true, 'model menu hidden again at Default');
-  next(w, clone(rd));
-  await settle();
-  assert.equal(doc.querySelector('[data-act="heals-cli-fix.fixer"]').value, '', 'refused pick does not reappear on next snapshot');
+  assert.equal(doc.querySelector('[data-act="heals-fix-fixer-cli"]').value, '', 'Cancel restores Default after refusal');
+  assert.equal(doc.querySelector('[data-act="heals-fix-fixer-model"]').disabled, true, 'model menu disabled again at Default');
 });
 
 // D13: Pick for me calls POST control card pick and displays recommendations with Apply and Discard.

@@ -1054,9 +1054,11 @@ filed before keeps its entries.
 ## Self-heals fix
 
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
-`conveyor.sh control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets a model in the control record, and
-that setting wins over the pack. The rows **Fix: fixer**, **Fix: judge** and **Fix: larger model** of **Self-heals**
-on the Rules tab set it too. **Default** shows the model the step will use ([Board](board.md)).
+`conveyor.sh control heals fix.fixer|fix.judge|fix.second [<cli>] <model> [<effort>]` sets a model in the control
+record, and that setting wins over the pack. The five **Self-heals** rows on the Rules tab (**Models & AI**) set
+**Check: first reader**, **Check: second reader**, **Fix: fixer**, **Fix: judge** and **Fix: larger model** with CLI,
+model and effort menus; click **Save** to save a row, **Cancel** to discard edits, or **Undo** to restore the previous
+step setting. **Default** shows the model the step will use ([Board](board.md)).
 
 For both check readers and each fix step the pack leaves unset, Conveyor reads `defaults.heals` in
 `control-defaults.json`. If the default is absent from the Claude models in force, Conveyor names

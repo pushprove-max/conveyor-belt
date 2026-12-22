@@ -85,6 +85,19 @@ test('healsOf keeps any saved Antigravity fixer and cli instead of dropping to d
   assert.deepEqual({ ...seats.healsOf(heals, DEFAULTS, 'fix.fixer') }, { cli: 'antigravity', model: 'gem-1', effort: null, set: true });
 });
 
+// Bug it catches: healsOf returned bare model names when cli was explicitly 'opencode', mismatching ocmark() and
+// opencode:-prefixed defaults/estimates (or double-prefixed already-prefixed models).
+test('healsOf normalizes explicit opencode cli models with opencode: without double-prefixing', () => {
+  const bare = { check: { second: { cli: 'opencode', model: 'openrouter/deepseek/deepseek-v4.1-flash-1017', effort: 'high' } } };
+  assert.deepEqual({ ...seats.healsOf(bare, DEFAULTS, 'check.second') },
+    { cli: 'opencode', model: 'opencode:openrouter/deepseek/deepseek-v4.1-flash-1017', effort: 'high', set: true });
+  assert.equal(seats.healsAtDefault(bare, DEFAULTS, 'check'), false);
+  const prefixed = { fix: { fixer: { cli: 'opencode', model: 'opencode:openrouter/vendor/m', effort: null } } };
+  assert.deepEqual({ ...seats.healsOf(prefixed, { ...DEFAULTS, 'fix.fixer': 'opencode:openrouter/vendor/m' }, 'fix.fixer') },
+    { cli: 'opencode', model: 'opencode:openrouter/vendor/m', effort: null, set: true });
+  assert.equal(seats.healsAtDefault(prefixed, { ...DEFAULTS, 'fix.fixer': 'opencode:openrouter/vendor/m' }, 'fix'), true);
+});
+
 // Bug it catches (#3917): healsOf dropped a saved fixer not in a legacy list instead of keeping it.
 test('healsOf: a saved model not in a legacy list is kept and never dropped to the default', () => {
   const ms = { builder: { choices: ['claude-haiku-5-5'], models: { claude: ['claude-haiku-5-5'] } }, reviewer: { choices: [], models: {} } };

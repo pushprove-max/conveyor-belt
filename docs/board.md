@@ -2227,14 +2227,17 @@ for the capability comparison table.
      the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
      is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
    - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
-     comments**, one row for each step: **Check: first reader**, **Check: second reader**, **Fix: fixer**, **Fix:
-     judge** and **Fix: larger model**. Each row has a model menu and an effort menu. The first entry of the model menu
-     is **Default** with the model that the step uses when you set none. A fix step uses the pack's model if set.
-     Other steps use the defaults in `control-defaults.json` or the first Claude model in force
-     ([Self-heals fix](configuration.md#self-heals-fix)). Each row has a CLI menu (Default, or any installed CLI),
-     a model menu for that CLI only, followed by **Other…**, and an effort menu. The effort menu shows when a model is
-     picked. A change sends it at once (`conveyor.sh control heals <step> [<cli>] <model> [<effort>]`, or `default`,
-     [Commands](commands.md)). The setup does not ask these rows.
+     comments**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
+     fixer**, **Fix: judge** and **Fix: larger model**. Search rules matches each step row on its own. Each row uses
+     the same CLI, model and effort menus as **Builder**, **Reviewer** and **Judge**: a CLI menu (**Default** with the
+     step's default model, or any installed CLI), a model menu for that CLI only (a search field when a CLI lists more
+     than 50 models, and **Other…** for a custom model name), and an effort menu (with Antigravity per-model efforts).
+     A fix step's default uses the pack's model if set; other steps use the defaults in `control-defaults.json` or the
+     first Claude model in force ([Self-heals fix](configuration.md#self-heals-fix)). Changing a menu marks the row
+     **Unsaved** and sends nothing until you click **Save** (`conveyor.sh control heals <step> [<cli>] <model>
+     [<effort>]`, or `default`, [Commands](commands.md)). **Cancel** discards the draft and restores the saved menus.
+     **Undo** restores the previous step setting with conflict checking. If the build machine names no models yet, each
+     row says so. The setup does not ask these rows.
 3. **Belt & lanes**
    - **Belt concurrency**: **Cards at once**. It counts every card on the belt, in any step, a card that waits too. A
      card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit tests. The

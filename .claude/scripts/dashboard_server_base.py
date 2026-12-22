@@ -235,7 +235,7 @@ def setup_script(keys, script):
 # A Rules Undo of a setting also carries undoes: the steps of settings of the change it undoes, each [action, args]
 # (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
 # lib/control.sh), each step one the route takes (control_ok); never with setup: true. The Board's UNDO_CHECKED
-# (panels/rules.js) matches this list except it does not send heals undoes yet.
+# (panels/rules.js) matches this list.
 UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
                           'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits',
                           'pick-models'})

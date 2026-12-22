@@ -7,34 +7,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { deliver, settle, full, cases, $ } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { runEngine } from './dashboard-view.chain-helpers.mjs';
 
 const test = cases(import.meta.url);
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 // The engine in folder $1, by act $2: setup (a main with the engine's test pack, the stand-in CLIs of pl_setup, then
 // `plan start` and optionally a step, rename or draft), or route (the request from the page).
 // The waits are pl_wait's, a poll of the plan's record: a plan's run is a process of its own
 // that outlives the command that started it, and its end is seen only in that record; no event of it can be read.
-const ENGINE = `set -u
-T=$1 act=$2; shift 2
-SRC=$ROOT/conveyor CASE=case
-export XDG_DATA_HOME=\${XDG_DATA_HOME:-$HOME/.local/share}
-export XDG_CONFIG_HOME=$T/cfg XDG_STATE_HOME=$T/state HOME=$T R=$T/main STUB=$T/stub GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com PATH=$STUB:$PATH
+const ENGINE = `act=$1; shift
+CASE=case
 fail() { printf 'plan chain: %s\\n' "$*" >&2; exit 1; }
-loop() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards bash "$SRC/conveyor.sh" "$@"; }
-setup() {
-  mkdir -p "$STUB" "$R/.conveyor" && git init -q -b main "$R" && git -C "$R" commit -q --allow-empty -m init \\
-    && cp "$SRC/lib/test-pack.json" "$R/.conveyor/project.json" || fail "main could not be made"
-}
-. "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
 . "$SRC/tests/wait.sh" && . "$SRC/tests/helpers/plan.sh" || exit 1
 route() { python3 "$ROOT/.claude/scripts/__tests__/plan_route.py" "$@"; }
 case $act in
   start|setup|rename|draft) mkdir -p "$T/$CASE"
+    setup_main || fail "main could not be made"
     pl_setup; ST=$(loop state-dir) || fail "no state folder"
     id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
     pl_wait "$id" done
@@ -72,11 +61,7 @@ EOF
   route) route "$@" ;;
   *) fail "no act $act" ;;
 esac`;
-// The engine's env: this process's, with no CONVEYOR_ setting of a run that may be around this test, but the read
-// tracer's (lib/fileeach.sh): with it the engine's reads, as of conveyor/jq/plandecision.jq, stay in this file's kept pass.
-const KEEP = new Set(['CONVEYOR_DEPS_OUT', 'CONVEYOR_DEPS_ROOT']);
-const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CONVEYOR_') || KEEP.has(k)));
-const engine = (dir, ...args) => spawnSync('bash', ['-c', ENGINE, 'bash', dir, ...args], { env: { ...ENV, ROOT }, encoding: 'utf8', timeout: 120000 });
+const engine = (dir, ...args) => runEngine(ENGINE, dir, args);
 function route(dir, url, body) {
   const r = engine(dir, 'route', url, ...(body ? [body] : []));
   assert.equal(r.status, 0, url + ': ' + r.stderr);

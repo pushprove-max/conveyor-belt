@@ -6,7 +6,7 @@
 // of their own; with search text, every rule that matches, by group (index()). One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg). The
 // rows, each in the group and part SETS gives it: the Reviews part's Most and Least reviews per card, Minor findings end the reviews, Why the last 50 cards stopped reviewing; the Card seats part's Builder, then Build prompt (Full or Lean) and Fix session (Resume or Fresh) (parts/rules-suite.js), then Reviewer (Builder and Reviewer: CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
 // judge always accepts, with the kinds the review prompt names to pick from), Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
-// found: parts/rules-suite.js), the Self-heals part's one row of five (the model and effort of each step of Check which are fixed and Fix comments: parts/rules-moves.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
+// found: parts/rules-suite.js), the Self-heals part's five rows (the model and effort of each step of Check which are fixed and Fix comments: parts/rules-moves.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
 // 999; a note when it is above the machine's test slots, which it runs at; "needs a newer Conveyor" for a record without it), Release suite mode (the record's suiteMode: One by one or In parallel,
 // what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This machine, a Namespace Devbox or a Linux
 // box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Run tests in the Test step only (the
@@ -109,13 +109,16 @@
   const batchSize = (r) => { const n = r && typeof r === 'object' ? r.batchsize : null; return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 10; };
   // The fixed choices of Batch card size, on the Rules tab and in the Presets editor, and the words of each.
   const BATCH_SIZES = [1, 3, 5, 10], batchEntries = (n) => plural(n, 'entry', 'entries');
+  // The seat-menus part (parts/board-seats.js, no state) owns HEALS, the single list of Self-heals steps and row keys.
+  const seatMenus = window.DASH_APP.use('seat-menus');
+  const HEALS_KEYS = seatMenus.HEALS.map((x) => x[3]);
   // The seven groups of the Rules panel, the setup's steps (rules-setup.js) and the Presets editor (rules-presets.js), in
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
     ['queue', 'Queue & intake', 'Choose which issues enter the belt and where they start.', [['filter', 'Issue filtering', 'build', 'never', 'dep-guard', 'followupdepth'],
       ['start', 'Where new issues start', 'start', 'start-collaborator', 'start-outside', 'flakyheld'], ['split', 'Large issue splitting', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars']]],
     ['models', 'Models & AI', 'Three roles work on each card: Builder, Reviewer and Judge.', [['reviews', 'Reviews', 'reviewsmax', 'reviewsmin', 'minorstop', 'reviewstops'], ['seats', 'Card seats', 'builder', 'build-prompt', 'fix-session', 'reviewer', 'judge', 'judge-always'],
-      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', 'heals-models']]],
+      ['routing', 'Automatic model routing', 'pick'], ['accounts', 'Accounts & code search', 'account', 'review-account', 'serena'], ['healsmodels', 'Self-heals', ...HEALS_KEYS]]],
     ['belt', 'Belt & lanes', 'How many cards run at the same time, and on which cores.', [['concurrency', 'Belt concurrency', 'cap', 'lanes', 'quiet'], ['host', 'Host resources', 'cores']]],
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['mutation', 'Mutation testing', 'mutation'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
@@ -136,6 +139,7 @@
   const LAST_KEY = 'conveyor-board-rules-last';  // the last change made here, in this browser
   const DRAFT_KEY = 'conveyor-board-rules-drafts';  // the roles picked here and not yet saved, by project, in this browser
   const ROLES = ['builder', 'reviewer', 'judge'];
+  const DRAFT_KEYS = ROLES.concat(HEALS_KEYS);
   const OTHER = '*other';  // the model list's Other…: a name it does not list, typed in (no model starts with *: MODEL)
   // The part, and the ids of the panels drawn from it (PANELS): Rules is the part's own id.
   const PART = 'rules';
@@ -267,6 +271,15 @@
       if (!s) return [action, ['default']];
       return typeof s.cli === 'string' && typeof s.model === 'string' ? [action, [s.cli, s.model].concat(typeof s.effort === 'string' && s.effort ? [s.effort] : [])] : null;
     }
+    if (action === 'heals') {
+      const stepKey = a[0];
+      if (typeof stepKey !== 'string' || !shared.HEALS.some(([x]) => x === stepKey)) return null;
+      const [g, k] = stepKey.split('.'), grp = c.heals && typeof c.heals === 'object' ? c.heals[g] : null;
+      const s = grp && typeof grp === 'object' && grp[k] && typeof grp[k] === 'object' ? grp[k] : null;
+      if (!s || typeof s.model !== 'string' || !s.model) return ['heals', [stepKey, 'default']];
+      const eff = typeof s.effort === 'string' && s.effort ? [s.effort] : [];
+      return typeof s.cli === 'string' && s.cli ? ['heals', [stepKey, s.cli, s.model, ...eff]] : ['heals', [stepKey, s.model, ...eff]];
+    }
     if (action === 'account') return ['account', typeof c.account === 'string' && c.account ? [c.account] : []];
     if (action === 'review-account') return ['review-account', typeof c.reviewAccount === 'string' && c.reviewAccount ? [c.reviewAccount] : []];
     if (action === 'start') return a[0] === 'collaborator' ? ['start', ['collaborator', c.startCollaborator === 'queue' ? 'queue' : 'held']] : ['start', [c.start === 'held' ? 'held' : 'queue']];
@@ -285,7 +298,7 @@
     if (all && typeof all === 'object' && !Array.isArray(all)) {
       Object.keys(all).forEach((repo) => {
         const one = all[repo] && typeof all[repo] === 'object' ? all[repo] : {};
-        ROLES.forEach((k) => {
+        DRAFT_KEYS.forEach((k) => {
           const d = one[k];
           if (d && typeof d === 'object' && ['cli', 'model', 'effort'].every((f) => typeof d[f] === 'string')) {
             (S.drafts[repo] = S.drafts[repo] || {})[k] = { cli: d.cli, model: d.model, effort: d.effort, other: d.other === true };
@@ -517,7 +530,7 @@
   // has one (its undo puts back the value it replaced; one setting's undo is itself the next last change, with its own).
   function head() {
     const p = S.ctx.h('div', 'rules-top');
-    p.append(S.ctx.h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer and Judge models when you press Save.'), lastLine());
+    p.append(S.ctx.h('span', null, 'The Board saves a rule when you change it. It saves the Builder, Reviewer, Judge and Self-heals models when you press Save.'), lastLine());
     return p;
   }
   // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
@@ -582,12 +595,11 @@
     }) || null;
   }
   // The actions of a setting whose Undo the engine checks (as UNDOACTS, lib/control.sh, and UNDO_ACTIONS,
-  // dashboard_server_base.py, except the Board does not send heals undoes yet), and the steps of them among a
-  // change's steps, each [action, args], as its Undo sends them.
+  // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
   const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-    'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models']);
+    'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models']);
   const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
   const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);
   // Last change here of project repo loses its Undo when it is still the change of time at, whose Undo the engine refused
@@ -756,7 +768,7 @@
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, serenaArg, quietOk, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
-  Object.assign(shared, window.DASH_APP.use('rules-prices', shared), window.DASH_APP.use('seat-menus'));  // seat-menus: of parts/board-seats.js, with no state
+  Object.assign(shared, window.DASH_APP.use('rules-prices', shared), seatMenus);
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
   Object.assign(shared, suite, window.DASH_APP.use('rules-spine', shared));

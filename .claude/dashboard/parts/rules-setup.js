@@ -17,7 +17,7 @@
   // The steps as [name, its rules], from SETS, in its order.
   const onbGroups = () => SETS.map(([, name, , parts]) => [name, parts.flatMap((x) => x.slice(2))]);
   // Each key of control-defaults.json that no Rules tab row sets (a row's data-keys: ROWKEYS, rules-moves.js), with why it is not asked;
-  // and the rows not asked: cores and heals-models (Self-heals). The pack's own setup
+  // and the rows not asked: cores and the five Self-heals rows. The pack's own setup
   // answers stay with /conveyor-belt:setup.
   const NOT_ASKED = {
     mode: 'the loop\'s state: run, pause or stop',
@@ -44,7 +44,11 @@
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
     defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',
-    'heals-models': 'each Self-heals step starts on its default model',
+    'heals-check-first': 'each Self-heals step starts on its default model',
+    'heals-check-second': 'each Self-heals step starts on its default model',
+    'heals-fix-fixer': 'each Self-heals step starts on its default model',
+    'heals-fix-judge': 'each Self-heals step starts on its default model',
+    'heals-fix-second': 'each Self-heals step starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);

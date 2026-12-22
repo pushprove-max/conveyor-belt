@@ -9,13 +9,19 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-let api = null, part = null, S = null, setupPart = null, setup = null;
+let api = null, part = null, S = null, setupPart = null, setup = null, seatMenusPart = null;
 const said = [], sent = [];
 // What rules.js calls at its load that is not under test (the other parts, the page): any call or field gives the same.
 const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : any), apply: () => any, construct: () => any });
 const DASH_APP = new Proxy({}, {
-  get: (t, k) => (k === 'part' ? (name, fn) => { if (name === 'rules-prices') part = fn; if (name === 'rules-setup') setupPart = fn; }
+  get: (t, k) => (k === 'part' ? (name, fn) => {
+    if (name === 'rules-prices') part = fn;
+    if (name === 'rules-setup') setupPart = fn;
+    if (name === 'seat-menus') seatMenusPart = fn;
+  }
     : k === 'use' ? (name, shared) => {
+      // The real seat-menus part (parts/board-seats.js, no state) supplies HEALS when rules.js loads.
+      if (name === 'seat-menus') return seatMenusPart();
       // The Setup box's copy (parts/rules-setup.js), with the models each seat allows as its pickModels: every model.
       if (name === 'rules-setup') setup = setupPart({ ...shared, pickModels: (k, ms) => Object.keys(ms).map((id) => ({ id, efforts: [] })) });
       if (name !== 'rules-prices') return {};
@@ -25,6 +31,7 @@ const DASH_APP = new Proxy({}, {
     } : any),
 });
 const load = (f) => vm.runInNewContext(readFileSync(new URL(f, import.meta.url), 'utf8'), { window: { DASH_APP } });
+load('../../dashboard/parts/board-seats.js');
 load('../../dashboard/parts/rules-prices.js');
 load('../../dashboard/parts/rules-setup.js');
 load('../../dashboard/panels/rules.js');

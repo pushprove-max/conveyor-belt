@@ -8,7 +8,7 @@
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
-    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded;
+    fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
   // content placed() updates never serves stale text, and dropped on an in-place effort menu refill.
   let findCache = new WeakMap();
@@ -22,9 +22,10 @@
   // pick that leaves a whole role, or a model typed in and left, is saved at once.
   // A role the host cannot start (s.missing: its CLI gone) says so; a judge on the reviewer's CLI says it is of the
   // reviewer's family.
-  function modelCtl(name, key, s) {
+  // opts: optional { action: 'heals', step, defaults } for the five Self-heals step rows (rulesHealsModels).
+  function modelCtl(name, key, s, opts = null) {
     const h = S.ctx.h, box = h('span', 'rules-model');
-    const M = modelState(name, key, s);
+    const M = modelState(name, key, s, opts);
     const pick = cliPick(M), { model, field } = modelPick(M), effort = effortPick(M);
     modelButtons(M);
     modelMark(M);
@@ -41,11 +42,12 @@
   // An installed CLI c (o: what it offers) offers its own models with the catalogue's models for it (s.models) after
   // them, each once; then Other… for a name typed in. One with neither list takes a typed name.
   const cliModels = (s, c, o) => window.CT_SHELL.roleModels(s, c, o);
+  const modelTarget = (key, opts) => ({ action: (opts && opts.action) || (key === 'builder' ? 'model' : key), step: (opts && opts.step) || null });
   // The role key (name: its words) of modelCtl as one object M: the role in force (s, missing), what is picked here and
   // not yet saved (v, the draft, kept across redraws, tabs and reloads), and the CLI picked (cli, of) with its models.
-  function modelState(name, key, s0) {
-    const action = key === 'builder' ? 'model' : key;
-    const { s, missing } = roleInForce(key, action, s0);
+  function modelState(name, key, s0, opts = null) {
+    const { action, step } = modelTarget(key, opts);
+    const { s, missing } = roleInForce(key, action, s0, opts);
     const clis = s.clis && typeof s.clis === 'object' ? s.clis : {};
     const setCli = s.modelFrom === 'control' && s.agent ? s.agent : '';
     const setModel = setCli ? bare(setCli, s.model) || '' : '', setEffort = setModel && s.effortFrom === 'control' && s.effort ? s.effort : '';
@@ -54,17 +56,37 @@
     if (v !== d) draftPut(key, v);
     const cli = v.cli, of = cli && clis[cli] && typeof clis[cli] === 'object' ? clis[cli] : null;
     const listed = cliModels(s, cli, of), fallback = of && !Array.isArray(of.models) ? listed : [];
-    return { name, key, action, s, missing, clis, setCli, setModel, setEffort, now, v, cli, of, listed, fallback, typed: typedModel(v, of, listed, fallback) };
+    return { name, key, action, step, s, missing, clis, setCli, setModel, setEffort, now, v, cli, of, listed, fallback, typed: typedModel(v, of, listed, fallback) };
   }
   // A kept draft's effort that its model no longer takes (own, an older model list) goes back to the default, as its menu shows, so Save never sends it.
   const keptDraft = (v, own) => (own && v.effort && !own.includes(v.effort) ? { ...v, effort: '' } : v);
   // Whether the model picked (v) is typed in: Other… picked, a model the CLI's list (listed) lacks, or a CLI (of) with
   // no list of its own and none in the catalogue (fallback).
   const typedModel = (v, of, listed, fallback) => !!of && (v.other || (v.model !== '' && !listed.includes(v.model)) || (!Array.isArray(of.models) && !fallback.length));
+  // Effort and source for a Self-heals step (healsmodel(), conveyor/lib/healscheck.sh): opencode and antigravity run
+  // with no default effort; claude and codex default to medium.
+  const healsEffort = (cur, cli) => (cur.set && cur.effort ? { effort: cur.effort, effortFrom: 'control' }
+    : { effort: cli === 'opencode' || cli === 'antigravity' ? null : 'medium', effortFrom: 'seed' });
+  // Synthesizes a Self-heals step's in-force seat object from its backing modelSettings seat (s0), ctl().heals, and
+  // d.healsModels (opts.defaults). Legacy cli-less entries resolve via cliOf(); an uninstalled saved cli reports missing.
+  function healsRole(s0, opts) {
+    const heals = S.ctl ? S.ctl.heals : (S.d.control || {}).heals;
+    const cur = healsOf(heals, opts.defaults, opts.step), dflt = healsOf(null, opts.defaults, opts.step).model;
+    const clis = s0 && s0.clis && typeof s0.clis === 'object' ? s0.clis : {};
+    const cli = cur.set ? (cur.cli || cliOf(s0, cur.model) || '') : '';
+    const effCli = cli || cliOf(s0, dflt) || '';
+    const missing = cur.set && cli && !ownKey(clis, cli) ? `${cli} is not installed` : null;
+    const s = Object.assign({}, s0, {
+      agent: cli, model: cur.set ? cur.model : (dflt || null), modelFrom: cur.set ? 'control' : 'seed',
+      ...healsEffort(cur, effCli), default: dflt || null, missing,
+    });
+    return { s, missing };
+  }
   // The role s as in force, and why the host cannot start it (missing, from the snapshot). A record the host answered
   // with since the snapshot says what is set here (as the Board's). A role the host took since the snapshot is one it
   // can start.
-  function roleInForce(key, action, s) {
+  function roleInForce(key, action, s, opts = null) {
+    if (opts && opts.step) return healsRole(s, opts);
     let missing = typeof s.missing === 'string' && s.missing ? s.missing : null;
     if (S.ctl && ownKey(S.ctl, action)) {
       if (!same(S.ctl[action], (S.d.control || {})[action])) missing = null;
@@ -148,8 +170,8 @@
   const ownEfforts = (s, cli, m) => window.CT_SHELL.ownEfforts(s, cli, m);
   // The words of the Default effort option of role key's seat s with the CLI cli picked: the seeded effort it runs at,
   // or none for a CLI the host runs with no effort at default (seatnow(), conveyor/pylib/control/seats.py: an
-  // Antigravity seat, an OpenCode builder).
-  const effortDefault = (s, key, cli) => `Default effort${s.effortFrom === 'seed' && s.effort && cli !== 'antigravity' && !(key === 'builder' && cli === 'opencode') ? ` (${s.effort})` : ''}`;
+  // Antigravity seat, an OpenCode builder; healsmodel(), conveyor/lib/healscheck.sh: a Self-heals step on opencode or antigravity).
+  const effortDefault = (s, key, cli) => `Default effort${s.effortFrom === 'seed' && s.effort && cli !== 'antigravity' && !((key === 'builder' || key.startsWith('heals-')) && cli === 'opencode') ? ` (${s.effort})` : ''}`;
   function effortPick(M) {
     const { name, key, s, v, cli, of } = M, effort = S.ctx.h('select', 'field board-select');
     effort.dataset.act = `${key}-effort`; effort.setAttribute('aria-label', `${name} effort`);
@@ -161,13 +183,14 @@
   }
   // Save sends M's role whole, as one action.
   function modelSaveNow(M) {
-    const { name, key, action } = M;
+    const { name, key, action, step } = M;
     const d = draftOf(key);
     if (!d) return;
     const m = d.model.trim();
     if (d.cli && !m) { say(`Pick the ${name}'s model first.`); return; }
     if (d.cli && !MODEL.test(m)) { say('A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.'); return; }
-    const args = d.cli ? [d.cli, m].concat(d.effort ? [d.effort] : []) : ['default'];
+    const tail = d.cli ? [d.cli, m].concat(d.effort ? [d.effort] : []) : ['default'];
+    const args = step ? [step, ...tail] : tail;
     // Refused, the draft stays, still unsaved, with the host's refusal in the row. Saved, the line shows in this
     // panel (where), not the one clicked or typed in while the host answered.
     const repo = S.d.repo, where = S.from;
@@ -176,7 +199,7 @@
       draftDrop(key, repo);
       if (repo !== S.d.repo) return;
       draw();
-      say(`Saved: ${key} now ${d.cli ? `${m} · ${d.effort || 'default effort'}` : 'the default'}`, null, where);
+      say(`Saved: ${step ? name : key} now ${d.cli ? `${m} · ${d.effort || 'default effort'}` : 'the default'}`, null, where);
     });
   }
   // Save and Cancel of M's role, which show only while it is unsaved (with its Unsaved mark, flag), and the model in force (was), added
@@ -234,7 +257,7 @@
     }
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesQuiet(el, r); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
-    rulesAccounts(el, c); rulesSerena(el, r); rulesHealsModels(el, d); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
+    rulesAccounts(el, c); rulesSerena(el, r); rulesHealsModels(el, d, modelCtl); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
     rulesPick(el, d, r); rulesReviews(el, r, c); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
   }
@@ -871,7 +894,7 @@
       num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
-      relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded } = shared);
+      relength, rulesSuite, rulesMode, rulesNightly, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf } = shared);
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies
     // the models from the catalogue here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault,
     // setCount and setCounts: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
