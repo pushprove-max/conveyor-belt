@@ -186,7 +186,7 @@ t_redfixarchived() {
   mkdir -p "$T/$CASE/cards/c7"
   jq -cn '{reds: [{sha: "0000000000000000000000000000000000000000", cases: [{case: "c.test: three", file: "c.test", by: "c3", files: [], last: ""}], card: "cold"},
     {sha: "2222222222222222222222222222222222222222", cases: [{case: "b.test: two", file: "b.test", by: "c7", files: [], last: ""}], card: null}]}' > "$ST/mainred.json"
-  fx_in 'cd "$R" || exit 8; mkdir -p "${ENDED%/*}" && { line cold 0 picked ok "{\"mainRed\": \"0000000000000000000000000000000000000000\"}"; line cold 0 landed ok; } > "$ENDED" || exit 8
+  fx_in 'cd "$R" || exit 8; mkdir -p "${ENDED%/*}" && { line cold 0 picked ok "{\"mainRed\": \"0000000000000000000000000000000000000000\"}"; line cold 0 landed ok; } > "$ENDED" && stdb pickindex ended rewrite || exit 8
     cardrun() { echo "started: issue $2"; }
     asking=1 urgent="" building=1 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     mainwait "$CARDS/c7" '"$s"' "b.test: two" & p=$!; declare -A mine=([$p]="c7 7")
@@ -278,8 +278,8 @@ t_redtestsretried() {
     . "$HERE/lib/testcardact.sh" && testcardact hold "$cb" > /dev/null || echo "hold failed"
     echo "held: $(jq -r ".cards[0] | .card == \"$cb\" and .held == true" "$TACARDS") [$(redtests $'"'"'c7\nc8'"'"')]"
     testcardact release "$cb" > /dev/null || echo "release failed"
-    [ ! -e "$ENDED" ] && mkdir -p "$(dirname "$ENDED")" && line "$cb" 0 blocked blocked "{\"reason\":\"build: it failed\"}" > "$ENDED" || exit 8
-    echo "archived: [$(redtests $'"'"'c7\nc8'"'"')]"; rm -f "$ENDED"
+    [ ! -e "$ENDED" ] && mkdir -p "$(dirname "$ENDED")" && line "$cb" 0 blocked blocked "{\"reason\":\"build: it failed\"}" > "$ENDED" && stdb pickindex ended rewrite || exit 8
+    echo "archived: [$(redtests $'"'"'c7\nc8'"'"')]"; rm -f "$ENDED" && stdb pickindex ended rewrite || exit 8
     turnpick; kill "$p7" "$p8"; wait'
   # Bugs the held and archived lines catch: redtests() ignored .held for an entry whose card is still set (a retried
   # card the owner then held), or read no ended list (the retried card's lines archived), and gave the slot beyond the
