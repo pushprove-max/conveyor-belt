@@ -54,21 +54,26 @@
     const list = b.map((x) => ({ ...x, pos: `@${x.at}`, role: b.length === 1 ? 'Issue' : x.at === 1 ? 'Parent' : 'Child' }));
     return { list, error: '', refused: false, missingMockup: null };
   }
+  const filingIssueOk = (x, i) => obj(x) && x.at === i + 1 && ISSUE.includes(x.state) && typeof x.title === 'string'
+    && (x.url === null || typeof x.url === 'string') && (x.number === null || Number.isInteger(x.number))
+    && typeof x.ready === 'boolean' && (x.attached === null || typeof x.attached === 'boolean') && typeof x.ui === 'boolean' && typeof x.mockup === 'boolean';
+  const filingQueueOk = (f) => (f.queue === undefined || typeof f.queue === 'boolean')
+    && (f.queued === undefined || f.queued === null || typeof f.queued === 'string');
+  const filingOk = (f, n) => obj(f) && JOURNAL.includes(f.state) && (f.reason === null || typeof f.reason === 'string')
+    && typeof f.running === 'boolean' && filingQueueOk(f)
+    && (f.digest === undefined || (typeof f.digest === 'string' && /^[a-f0-9]{64}$/.test(f.digest)))
+    && (f.repo === undefined || typeof f.repo === 'string')
+    && Array.isArray(f.issues) && f.issues.length === n && f.issues.every(filingIssueOk)
+    && f.issues.filter((j) => j.state === 'ambiguous').length <= 1;
   // The filing journal of plan record p for its batch of n issues: {state, reason, repo, digest, ended, issues by at}, null with none,
   // or error when it is of another shape. ended: its state is filing, but its command no longer runs.
   function filingOf(p, n) {
     const f = obj(p) ? p.filing : null;
     if (f === null || f === undefined) return { filing: null, error: '' };
-    const issue = (x, i) => obj(x) && x.at === i + 1 && ISSUE.includes(x.state) && typeof x.title === 'string'
-      && (x.url === null || typeof x.url === 'string') && (x.number === null || Number.isInteger(x.number))
-      && typeof x.ready === 'boolean' && (x.attached === null || typeof x.attached === 'boolean') && typeof x.ui === 'boolean' && typeof x.mockup === 'boolean';
-    if (!obj(f) || !JOURNAL.includes(f.state) || !(f.reason === null || typeof f.reason === 'string') || typeof f.running !== 'boolean'
-      || (f.digest !== undefined && (typeof f.digest !== 'string' || !/^[a-f0-9]{64}$/.test(f.digest)))
-      || (f.repo !== undefined && typeof f.repo !== 'string')
-      || !Array.isArray(f.issues) || f.issues.length !== n || !f.issues.every(issue) || f.issues.filter((j) => j.state === 'ambiguous').length > 1) {
+    if (!filingOk(f, n)) {
       return { filing: null, error: 'The plan list gave a filing journal of a shape the Board does not read, or not of this batch, so its states are not shown.' };
     }
-    return { filing: { ...f, reason: f.reason || '', ended: f.state === 'filing' && !f.running }, error: '' };
+    return { filing: { ...f, reason: f.reason || '', queue: f.queue === true, queued: f.queued ?? null, ended: f.state === 'filing' && !f.running }, error: '' };
   }
   // Whether Approve visible changes (rules.visible) is on or off in Rules part data d; null when unread or unknown.
   const visibleRuleOf = (d) => (typeof obj(obj(d?.control)?.rules)?.visible === 'boolean' ? d.control.rules.visible : null);
@@ -91,6 +96,8 @@
   }
   const HELD_TIP = 'Filed on GitHub in held state so Conveyor does not start building until you release it in Queue.';
   const HELD_FILE_TIP = 'Creates GitHub issues in held state so Conveyor does not start building until you release them in Queue.';
+  const QUEUE_FILE_TIP = 'Creates the GitHub issues and releases them, so Conveyor starts to build them when a slot is free.';
+  const NO_RELEASE_WHY = 'You need permission to release an issue to file and queue.';
   const DEP_TIP = 'Depends on lines replace @k with the GitHub issue number once @k is filed.';
   const DEP_REF = /^Depends on:.*[:,\s]@\d+\b/i;
   const hasDepRefs = (body) => typeof body === 'string' && window.PLAN_MD.unfencedLines(body).some((line) => DEP_REF.test(line));
@@ -120,23 +127,35 @@
     missing: { text: 'No Benefit line', tone: 'bad', title: 'The issue is missing a Benefit line. Preflight requires one before filing.' },
     ok: { text: 'Benefit stated', tone: 'ok', title: 'The issue states its user or operator benefit.' },
   };
-  // Each state of issue x apart, a {text, tone, title} each: Created, Held, Attachment, Visible change, Benefit and
-  // Mockup registration, from the journal's issue j (none before a filing), yes (your yes to its wording) and
-  // visibleRule (rules.visible, or null when unread). Only ready
-  // (the filing held it, its built label off) says an issue is held: a filed one may not be held yet (one recorded by
-  // --found, or whose hold failed), so while ready is false its hold is not confirmed.
-  function issueBadgeCopy(x, j, yes, visibleRule) {
+  function releaseState(x, j, filing, multi) {
+    if (!(j?.state === 'filed' && j.ready && filing?.queue && filing?.queued)) return null;
+    if (multi && j.at === 1) return 'parent';
+    if (x?.benefit !== 'ok') return 'benefit-hold';
+    return 'queued';
+  }
+  // Each state of issue x apart, a {text, tone, title} each: Created, Held (or Queued / Held as the parent after a
+  // queued filing releases), Attachment, Visible change, Benefit and Mockup registration, from the journal's issue j
+  // (none before a filing), yes (your yes to its wording), visibleRule (rules.visible, or null when unread) and
+  // opts ({filing, multi}). Only ready (the filing held it, its built label off) says an issue is held or queued.
+  function issueBadgeCopy(x, j, yes, visibleRule, opts = {}) {
     const filed = j?.state === 'filed';
     const created = !j || j.state === 'pending'
       ? { text: 'Not created yet', tone: null, title: 'No GitHub issue has been created for this task yet.' }
       : filed
         ? { text: `Created #${j.number}`, tone: 'ok', title: `Filed on GitHub as issue #${j.number}.` }
         : CREATED_BADGE[j.state];
-    const held = filed
-      ? (j.ready
-        ? { text: 'Held', tone: 'ok', title: 'Held on GitHub so Conveyor waits until you release it in Queue.' }
-        : { text: 'Hold not confirmed yet', tone: 'warn', title: 'Issue was filed, but Conveyor has not confirmed its held state yet.' })
-      : { text: 'Held once created', tone: null, title: HELD_TIP };
+    const rel = releaseState(x, j, opts.filing, opts.multi);
+    const held = rel === 'queued'
+      ? { text: 'Queued', tone: 'ok', title: 'Released so Conveyor starts to build it when a slot is free.' }
+      : rel === 'parent'
+        ? { text: 'Held as the parent', tone: null, title: 'Held as the parent issue until its children land. Queue the children instead.' }
+        : rel === 'benefit-hold'
+          ? { text: 'Held', tone: 'warn', title: 'Left held because this issue states no live benefit. Release it in Queue when ready.' }
+          : filed
+            ? (j.ready
+              ? { text: 'Held', tone: 'ok', title: 'Held on GitHub so Conveyor waits until you release it in Queue.' }
+              : { text: 'Hold not confirmed yet', tone: 'warn', title: 'Issue was filed, but Conveyor has not confirmed its held state yet.' })
+            : { text: 'Held once created', tone: null, title: HELD_TIP };
     const v = visibleNeed(x, yes, visibleRule);
     const visible = VISIBLE_BADGE[v.need];
     const benefit = BENEFIT_BADGE[x.benefit];
@@ -219,22 +238,27 @@
       title: 'Preflight checked batch format, Benefit lines, mockup references, and dependencies. No GitHub issues were created.' };
   }
   // Whether File may be armed on plan p now, why not, and its button's words.
-  function gate(p, st, answer) {
+  function gate(p, st, answer, noRelease = false) {
     const b = batchOf(p), { list, error, refused } = b, { filing, error: journalError } = filingOf(p, list.length);
     const label = counted(b, (n) => n === 1 ? 'File 1 held issue' : `File ${n} held issues`, 'File held issues');
-    const no = (why) => ({ ok: false, why, label });
+    const queueLabel = counted(b, (n) => n === 1 ? 'File and queue 1 issue' : `File and queue ${n} issues`, 'File and queue issues');
+    const queueWhy = noRelease ? NO_RELEASE_WHY : '';
+    const no = (why) => ({ ok: false, why, label, queueLabel, queueWhy });
     if (refused) return no(REFUSED);
     if (journalError) return no(journalError);
     if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
     const multiDeps = batchHasDepRefs(list);
-    if (filing || answer?.resolution) return continueGate(filing, answer, no, multiDeps);
+    if (filing || answer?.resolution) {
+      const c = continueGate(filing, answer, no, multiDeps);
+      return c.ok ? { ...c, queueLabel, queueWhy } : c;
+    }
     const check = (why) => ({ ...no(why), preflight: true });
-    if (!st.pre || st.pre.rev !== p.planRev) return check(`${list.length === 1 ? label : 'File Held Issues'} runs Preflight on rev ${p.planRev} first.`);
+    if (!st.pre || st.pre.rev !== p.planRev) return check(`${label} runs Preflight on rev ${p.planRev} first.`);
     if (st.pre.key !== preKey(p)) return check(CHANGED);
     if (!st.pre.ok) return check('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => ['ask', 'changed'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${issueRef(ask.at, multiDeps)} first.`);
-    return { ok: true, why: '', label, count: list.length === 1 ? '1 standalone issue' : `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
+    return { ok: true, why: '', label, queueLabel, queueWhy, count: list.length === 1 ? '1 standalone issue' : `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
   }
   // What to do after a filing that stopped or whose command ended, a line each; none for a journal that did neither.
   function recovery(p, filing, multiDeps = batchHasDepRefs(batchOf(p).list)) {
@@ -252,9 +276,12 @@
     return out;
   }
   // A journal issue as one line of the receipt.
-  function record(j, multiDeps) {
+  function record(j, multiDeps, filing, x, multi) {
     const said = { filed: `filed ${j.url || `#${j.number}`}`, ambiguous: 'ambiguous: may be on GitHub', unfiled: 'not filed', pending: 'pending' }[j.state];
-    const more = j.state !== 'filed' ? [] : [j.ready ? 'held' : 'hold not confirmed yet', j.attached === null ? '' : j.attached ? 'attached to parent' : 'not attached yet',
+    const rel = releaseState(x, j, filing, multi);
+    const heldWord = rel === 'queued' ? 'queued' : rel === 'parent' ? 'held as the parent'
+      : rel === 'benefit-hold' ? 'held for no live benefit' : j.ready ? 'held' : 'hold not confirmed yet';
+    const more = j.state !== 'filed' ? [] : [heldWord, j.attached === null ? '' : j.attached ? 'attached to parent' : 'not attached yet',
       j.ui ? (j.mockup ? 'mockup registered' : 'mockup not registered yet') : ''].filter(Boolean);
     return [issueRef(j.at, multiDeps), [said].concat(more).join(' · ')];
   }
@@ -387,8 +414,8 @@
     }
     return card;
   }
-  function issueEl(h, ctx, x, j, st, api, raw, multi, multiDeps, visibleRule) {
-    const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
+  function issueEl(h, ctx, x, j, st, api, raw, multi, multiDeps, visibleRule, filing) {
+    const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule, { filing, multi }), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
     const id = issueChipOf(x, multiDeps), idChip = ctx.chip(id.text, 'info');
     if (id.title) idChip.title = id.title;
@@ -425,7 +452,9 @@
   function resolveEl(h, ctx, api, filing, x, multiDeps) {
     const { repo, digest } = filing, row = h('div', 'plan-bar-row'), ref = issueRef(x.at, multiDeps);
     const answer = { journalSha: digest, at: x.at };
+    const queueBlocked = Boolean(filing?.queue && !filing?.queued && api.noRelease);
     function match() {
+      if (queueBlocked) return;
       const box = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
       const label = h('label', 'plan-name', 'Issue link'), input = h('input', 'field'), error = h('div', 'why-block');
       input.type = 'url';
@@ -449,9 +478,11 @@
       else box.open = true;
       ctx.focusQuiet(input);
     }
-    row.append(api.button(h, 'Found issue', 'btn', 'plan-found', api.busy, match),
-      api.button(h, 'Checked · no issue', 'btn btn-primary', 'plan-absent', api.busy, () =>
-        api.resolve({ ...answer, resolution: 'absent' }, `You checked GitHub and found no ${ref}. Create it now. Finish the remaining work.`)));
+    const found = api.button(h, 'Found issue', 'btn', 'plan-found', api.busy || queueBlocked, match);
+    const absent = api.button(h, 'Checked · no issue', 'btn btn-primary', 'plan-absent', api.busy || queueBlocked, () =>
+      api.resolve({ ...answer, resolution: 'absent' }, `You checked GitHub and found no ${ref}. Create it now. Finish the remaining work.`));
+    if (queueBlocked) found.title = absent.title = NO_RELEASE_WHY;
+    row.append(found, absent);
     return row;
   }
   // The filing journal of plan p: what to do next, then an issue a line.
@@ -467,7 +498,21 @@
       r.append(fill(ctx, h('strong'), `Check the title and body in ${filing.repo} before you continue.`),
         fill(ctx, h('span'), x.title), mdBody(h, x.body), resolveEl(h, ctx, api, filing, x, multiDeps));
     }
-    filing.issues.forEach((j) => { const [at, said] = record(j, multiDeps), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
+    const multi = list.length > 1;
+    if (filing.queue && filing.queued) {
+      let queuedCount = 0;
+      const bheld = [];
+      filing.issues.forEach((j) => {
+        const rel = releaseState(list[j.at - 1], j, filing, multi);
+        if (rel === 'queued') queuedCount += 1;
+        else if (rel === 'benefit-hold') bheld.push(`${issueRef(j.at, multiDeps)} (#${j.number})`);
+      });
+      const summary = bheld.length
+        ? `${queuedCount ? `${queuedCount} queued` : 'No issue queued'}; held for no live benefit: ${bheld.join(', ')}.`
+        : queuedCount ? `${queuedCount} ${queuedCount === 1 ? 'issue' : 'issues'} queued.` : '';
+      if (summary) r.append(fill(ctx, h('span', 'why-line plan-file-step'), summary));
+    }
+    filing.issues.forEach((j) => { const [at, said] = record(j, multiDeps, filing, list[j.at - 1], multi), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
     return r;
   }
   // What a redraw of root must keep of the issues drawn in it: the preview's scroll and each open Markdown body, by
@@ -694,11 +739,28 @@
     if (ps.passed) return g.why ? `${g.why} ${ps.summary}.` : ps.summary;
     return g.why;
   }
-  function fileBtnEl(h, api, list, g, filing) {
-    const label = filing || list.length === 1 ? g.label : 'File Held Issues';
-    const btn = api.button(h, label, 'btn btn-ok', 'plan-file', api.busy || !(g.ok || g.preflight), () => api.file(g.preflight));
-    btn.title = filing ? (g.why || 'Continue filing the remaining held issues on GitHub.')
-      : g.ok || g.preflight ? HELD_FILE_TIP : `${g.why} ${HELD_FILE_TIP}`;
+  function fileBtnEl(h, api, g, filing, noRelease) {
+    const label = g.label;
+    const queueBlocked = Boolean(filing?.queue && !filing?.queued && noRelease);
+    const continueTip = filing?.queue && !filing?.queued
+      ? (filing.issues.length > 1
+        ? 'Continue filing; the parent stays held and eligible children are released after filing.'
+        : 'Continue filing; the issue is released after filing when live benefit is stated.')
+      : 'Continue filing the remaining held issues on GitHub.';
+    const btn = api.button(h, label, 'btn btn-ok', 'plan-file', api.busy || queueBlocked || !(g.ok || g.preflight), () => api.file(g.preflight));
+    btn.title = queueBlocked ? g.queueWhy
+      : filing ? (g.why || continueTip)
+        : g.ok || g.preflight ? HELD_FILE_TIP : `${g.why} ${HELD_FILE_TIP}`;
+    return btn;
+  }
+  function fileQueueBtnEl(h, api, g, filing, noRelease) {
+    const running = Boolean(filing && filing.state === 'filing' && !filing.ended);
+    if (filing && !running) return null;
+    const disabled = Boolean(api.busy || running || noRelease || !(g.ok || g.preflight));
+    const btn = api.button(h, g.queueLabel, 'btn', 'plan-file-queue', disabled, () => api.file(g.preflight, true));
+    btn.title = noRelease ? `${NO_RELEASE_WHY} ${QUEUE_FILE_TIP}`
+      : running ? (g.why || QUEUE_FILE_TIP)
+        : g.ok || g.preflight ? QUEUE_FILE_TIP : `${g.why} ${QUEUE_FILE_TIP}`;
     return btn;
   }
   const COPY_MS = 2000;
@@ -798,7 +860,9 @@
     if (!draft.primary) {
       if (ps.state === 'failed') actions.append(ctx.chip(ps.pill, ps.tone));
       actions.append(preflightBtn(h, api, ps, 'plan-preflight', api.busy || !(list.length || refused) || Boolean(filing)));
-      actions.append(fileBtnEl(h, api, list, g, filing));
+      actions.append(fileBtnEl(h, api, g, filing, Boolean(api.noRelease)));
+      const qBtn = fileQueueBtnEl(h, api, g, filing, Boolean(api.noRelease));
+      if (qBtn) actions.append(qBtn);
     }
     return { actions, review };
   }
@@ -837,7 +901,7 @@
   function el(h, ctx, api) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
-    const g = gate(p, st), result = currentPreflight(p, st.pre), ps = preflightSummary(p, b, result, st.yes, Boolean(st.running));
+    const g = gate(p, st, undefined, Boolean(api.noRelease)), result = currentPreflight(p, st.pre), ps = preflightSummary(p, b, result, st.yes, Boolean(st.running));
     const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
     const read = list.length ? readSource(api, st, list.length) : null;
@@ -860,7 +924,7 @@
     if (filing) box.append(receiptEl(h, ctx, api, filing, list, multiDeps));
     if (list.length) {
       section.append(planSource(h, ctx, api, read));
-      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1], list.length > 1, multiDeps, visibleRule)));
+      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1], list.length > 1, multiDeps, visibleRule, filing)));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
     if (showControls(versionsOf(p).list, b)) {
       const details = h('details');

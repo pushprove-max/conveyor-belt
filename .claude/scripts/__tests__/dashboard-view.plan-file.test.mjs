@@ -344,13 +344,13 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   assert.match($(w, '.plan-confirm').textContent, /Replace the body of GitHub issue #3334/);
   $(w, '#plan-confirm').click();
   await settle(); await settle();
-  press('File Held Issues');
+  press('File 3 held issues');
   await settle(); await settle();
   assert.equal($(w, '#plan-confirm'), null);
   assert.match($(w, '.plan-file-pre').textContent, /Approve the visible change of Issue 2 first/);
   assert.ok($(w, '#plan-file').disabled);
   $(w, '#plan-file-yes-2').click();
-  press('File Held Issues');
+  press('File 3 held issues');
   assert.match($(w, '.plan-confirm').textContent, /writes to GitHub/);
   $(w, '#plan-confirm').click();
   await settle();
@@ -1261,4 +1261,145 @@ test('running review round banner shows live activity, isolates planner liveEven
   advance(w, 2000);
   await settle(); await settle();
   assert.equal($(w, '.run-banner .plan-activity-empty')?.textContent, 'Waiting for reviewer activity…');
+});
+
+// Bug it catches (#3926, D5): Plan page lacked the File and queue button beside the held button, omitted queue: true,
+// failed to disable the queue button with the reason when the user may not release, left buttons enabled while filing
+// runs, or kept the queue button on already-filed plans.
+test('Plan shows File and queue button with counts, sends queue: true, disables without release right or while running, and hides once filed', async () => {
+  const tip = 'Creates the GitHub issues and releases them, so Conveyor starts to build them when a slot is free.';
+  const w = await page({ ...PLAN, batchFresh: true });
+  const rowBtns = [...w.document.querySelectorAll('.plan-doc-head button')];
+  const held = $(w, '#plan-file');
+  const queue = $(w, '#plan-file-queue');
+  assert.ok(held && queue, 'both filing buttons render');
+  assert.equal(rowBtns.at(-2), held, 'held button sits before queue button at the end of the action row');
+  assert.equal(rowBtns.at(-1), queue, 'queue button sits at the end of the action row');
+  assert.equal(held.textContent, 'File 3 held issues');
+  assert.equal(queue.textContent, 'File and queue 3 issues');
+  assert.equal(queue.className, 'btn');
+  assert.equal(queue.title, tip);
+
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  $(w, '#plan-file-yes-2').click();
+  $(w, '#plan-file-queue').click();
+  assert.match($(w, '.plan-confirm h2').textContent, /File and queue 3 issues/);
+  assert.doesNotMatch($(w, '.plan-confirm').textContent, /All stay held/);
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.deepEqual(w.planPosts, [
+    { url: `api/plans/${ID}/preflight`, body: { repo: 'sample', rev: 3 } },
+    { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 3, queue: true } },
+  ]);
+
+  // Single-issue count wording.
+  const single = await page({ ...PLAN, batchFresh: true, batch: [item(1, 'Solo', B1)] });
+  assert.equal($(single, '#plan-file').textContent, 'File 1 held issue');
+  assert.equal($(single, '#plan-file-queue').textContent, 'File and queue 1 issue');
+
+  // Person who may file (X-Plan-Access: write) but may not release (X-Plan-Release: read).
+  const noRel = v2({ query: '?tab=plan' }), origFetch = noRel.fetch;
+  noRel.plansReply = () => ({ ok: true, status: 200,
+    headers: new noRel.Headers({ 'X-Plan-Access': 'write', 'X-Plan-Release': 'read' }),
+    json: () => Promise.resolve([{ ...PLAN, batchFresh: true }]) });
+  noRel.fetch = (url, opt) => (!opt || !/^api\/plans\//.test(url) ? origFetch(url, opt)
+    : Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('OK') }));
+  deliver(noRel, full());
+  await settle(); await settle();
+  $(noRel, '.saved-card .btn-primary').click();
+  $(noRel, '#plan-document').click();
+  await settle();
+  assert.equal($(noRel, '#plan-file').disabled, false);
+  assert.equal($(noRel, '#plan-file-queue').disabled, true);
+  assert.match($(noRel, '#plan-file-queue').title, /permission to release/i);
+
+  // While filing runs, both buttons are disabled.
+  const issues = PLAN.batch.map((x) => issue(x.at, x.title));
+  const running = await page({ ...PLAN, filing: { state: 'filing', reason: null, running: true, queue: true, queued: null, issues } });
+  assert.equal($(running, '#plan-file').disabled, true);
+  assert.equal($(running, '#plan-file-queue').disabled, true);
+
+  // Already-filed plans show no queue button.
+  const filed = issues.map((x, i) => ({ ...x, state: 'filed', number: 201 + i, url: `https://github.com/o/r/issues/${201 + i}`, ready: true, attached: i === 0 ? null : true, mockup: i === 1 }));
+  const done = await page({ ...PLAN, filing: { state: 'done', reason: null, running: false, queue: false, queued: null, issues: filed } });
+  assert.equal($(done, '#plan-file-queue'), null);
+});
+
+// Bug it catches (#3926, D6): after a queued filing releases, child badges stayed "Held" instead of "Queued" (tone ok),
+// parent did not say "Held as the parent", benefit-held child showed "Queued", or the receipt omitted "queued"/held note.
+test('Plan queued filing shows Queued on released children, Held as the parent on parent, and queued receipt naming benefit hold', async () => {
+  const issues = PLAN.batch.map((x, i) => issue(x.at, x.title, {
+    state: 'filed', number: 201 + i, url: `https://github.com/o/r/issues/${201 + i}`,
+    ready: true, attached: i === 0 ? null : true, mockup: i === 1,
+  }));
+  const w = await page({ ...PLAN, filing: { state: 'done', reason: null, running: false, queue: true, queued: '2026-12-21T23:00:00Z', issues } });
+  const badge = (at) => $(w, `.plan-file-issue[data-at="${at}"] [data-state="held"]`);
+  assert.equal(badge(1).textContent, 'Held as the parent');
+  assert.equal(badge(2).textContent, 'Queued');
+  assert.ok(badge(2).classList.contains('chip-ok'), 'Queued badge has tone ok');
+  assert.equal(badge(3).textContent, 'Held');
+  assert.ok(badge(3).classList.contains('chip-warn'), 'Benefit-held issue stays Held with warn tone');
+
+  const receipt = $(w, '.plan-file-receipt').textContent;
+  assert.match(receipt, /1 queued; held for no live benefit: Issue 3 \(#203\)/);
+  assert.match($(w, '.plan-file-record[data-at="1"]').textContent, /held as the parent/);
+  assert.match($(w, '.plan-file-record[data-at="2"]').textContent, /queued/);
+  assert.match($(w, '.plan-file-record[data-at="3"]').textContent, /held for no live benefit/);
+  assert.equal($(w, '#plan-file-queue'), null);
+});
+
+// Bug it catches (#3926, E1): Found issue and Checked · no issue omitted queue: true when resuming a stopped queued
+// filing, so the confirmation claimed "All stay held." and the server skipped the release-right check and ruling log.
+test('Plan recovery buttons keep queue: true on a stopped queued filing and disable without release right', async () => {
+  const sha = 'a'.repeat(64);
+  const issues = PLAN.batch.map((x) => issue(x.at, x.title));
+  Object.assign(issues[0], { state: 'filed', number: 201, url: 'https://github.com/o/r/issues/201', ready: true });
+  Object.assign(issues[1], { state: 'ambiguous' });
+  const stopped = { ...PLAN, filing: { state: 'stopped', reason: 'timeout', running: false,
+    repo: 'https://github.com/o/r', digest: sha, queue: true, queued: null, issues } };
+  const w = await page(stopped);
+  $(w, '#plan-absent').click();
+  assert.doesNotMatch($(w, '.plan-confirm').textContent, /All stay held/);
+  assert.match($(w, '.plan-confirm').textContent, /parent stays held; eligible children are released/i);
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.deepEqual(w.planPosts, [
+    { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 3, journalSha: sha, at: 2, resolution: 'absent', queue: true } },
+  ]);
+
+  const w2 = await page(stopped);
+  $(w2, '#plan-found').click();
+  const input = $(w2, 'dialog.plan-confirm input');
+  input.value = 'https://github.com/o/r/issues/202';
+  $(w2, '#plan-check-link').click();
+  assert.doesNotMatch($(w2, '.plan-confirm').textContent, /All stay held/);
+  $(w2, '#plan-confirm').click();
+  await settle();
+  assert.deepEqual(w2.planPosts, [
+    { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 3, journalSha: sha, at: 2, resolution: 'found', url: 'https://github.com/o/r/issues/202', queue: true } },
+  ]);
+
+  const noRel = v2({ query: '?tab=plan' }), origFetch = noRel.fetch;
+  noRel.plansReply = () => ({ ok: true, status: 200,
+    headers: new noRel.Headers({ 'X-Plan-Access': 'write', 'X-Plan-Release': 'read' }),
+    json: () => Promise.resolve([stopped]) });
+  noRel.fetch = (url, opt) => (!opt || !/^api\/plans\//.test(url) ? origFetch(url, opt)
+    : Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('OK') }));
+  deliver(noRel, full());
+  await settle(); await settle();
+  $(noRel, '.saved-card .btn-primary').click();
+  $(noRel, '#plan-document').click();
+  await settle();
+  assert.equal($(noRel, '#plan-found').disabled, true);
+  assert.equal($(noRel, '#plan-absent').disabled, true);
+  assert.match($(noRel, '#plan-found').title, /permission to release/i);
+  assert.match($(noRel, '#plan-absent').title, /permission to release/i);
+
+  // Bug it catches (#3926, E5): Continue filing tooltip said "held issues" on a stopped queued filing.
+  const noAmbig = { ...stopped, filing: { ...stopped.filing, issues: [issues[0], issue(2, 'Second'), issue(3, 'Third')] } };
+  const wTip = await page(noAmbig);
+  assert.equal($(wTip, '#plan-file').textContent, 'Continue filing');
+  assert.doesNotMatch($(wTip, '#plan-file').title, /held issues/i);
+  assert.match($(wTip, '#plan-file').title, /eligible children are released/i);
 });

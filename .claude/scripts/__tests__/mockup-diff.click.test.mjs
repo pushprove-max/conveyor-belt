@@ -196,14 +196,20 @@ test("a snapshot's plan/mockup serves each version's own source to a source read
     fs.writeFileSync(snap, JSON.stringify({ panels: {}, api: { 'api/plans': plans, 'plan/mockup': { [a]: '<button>Save</button>', [b]: '<button>Send</button>' } } }));
     const { text, api } = snapshotOf(snap);
     // The page reads data.js as the Board does (app-feed.js removes the script in its load handler), then each version.
+    // Also checks E4 (#3926): api/plans must include X-Plan-Access: write and X-Plan-Release: write so the queue button is enabled.
     fs.writeFileSync(path.join(dir, 'page.html'), `<script>
       const s = document.createElement('script'); s.src = 'data.js';
-      s.onload = () => { s.remove(); window.got = Promise.all(['${a}&source=1', '${b}&source=1', '${c}&source=1', '${a}'].map((q) => fetch('plan/mockup?id=p1&sha256=' + q)
-        .then((r) => (r.ok ? r.text() : String(r.status))))); };
+      s.onload = () => {
+        s.remove();
+        window.got = Promise.all(['${a}&source=1', '${b}&source=1', '${c}&source=1', '${a}'].map((q) => fetch('plan/mockup?id=p1&sha256=' + q)
+          .then((r) => (r.ok ? r.text() : String(r.status)))));
+        window.planHeaders = fetch('api/plans').then((r) => [r.headers.get('X-Plan-Access'), r.headers.get('X-Plan-Release')]);
+      };
       document.head.appendChild(s);</script>`);
     const dom = await load(path.join(dir, 'page.html'), text, 5000, api);
     try {
       assert.deepEqual([...await dom.window.got], ['<button>Save</button>', '<button>Send</button>', '404', '404']);
+      assert.deepEqual([...await dom.window.planHeaders], ['write', 'write']);
     } finally { dom.window.close(); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

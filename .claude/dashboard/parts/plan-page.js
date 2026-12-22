@@ -29,6 +29,7 @@
         if (!Array.isArray(list) || list.some((p) => !p || typeof p.id !== 'string' || !p.id)) throw new Error('Invalid plan list');
         const prevList = r.list;
         r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
+        r.noRelease = res.headers?.get('X-Plan-Release') !== 'write';
         r.list = list;
         r.failed = null;
         const dr = draftOf(repo);
@@ -616,6 +617,38 @@
       role: roleOf('reviewer'), review: (body) => send(api.repo, { act: 'review', id: api.plan.id, body }) }));
     return drawer;
   }
+  function docWork(h, ctx, plan, r, stop, seat, dr, busy) {
+    const { repo } = view;
+    const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
+    const file = window.PLAN_FILE.el(h, ctx, { ...api, d: view.d, noRelease: Boolean(r.noRelease), revise, preflight, approve: approveVisible, stop,
+      openDecision: (id) => {
+        window.PLAN_DEC.stateOf(dr, plan.id).active = id;
+        screen('work', plan.id, 2);
+        ctx.focusInto(document.getElementById('plan-question'));
+      },
+      review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
+      update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
+      resolve: (body, label) => {
+        const wantsQueue = Boolean(plan.filing?.queue && !plan.filing?.queued);
+        if (wantsQueue && readOf(repo).noRelease) return;
+        armOn('file', plan, label, wantsQueue ? { ...body, queue: true } : body);
+      },
+      file: async (check, queue = false) => {
+        if (check) {
+          const latest = await preflight();
+          if (!latest || view?.repo !== repo || planOf(repo) !== latest || !isDocStage(dr.sections[plan.id])
+            || latest.filing || inFlight(latest) || !window.PLAN_FILE.gate(latest, window.PLAN_FILE.stateOf(dr, plan.id)).ok) return;
+        }
+        const wantsQueue = queue || Boolean(plan.filing?.queue && !plan.filing?.queued);
+        if (wantsQueue && readOf(repo).noRelease) return;
+        const label = plan.filing ? 'Finish the remaining work. Keep each issue already filed.'
+          : wantsQueue ? `File and queue the issues of plan ${plan.id}` : `File the held issues of plan ${plan.id}`;
+        armOn('file', plan, label, wantsQueue ? { queue: true } : {});
+      } });
+    const body = [file];
+    if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
+    return body;
+  }
   function work(h, ctx, plan, r, stop, seat) {
     const dr = draftOf(view.repo), right = h('div', 'onboard-work');
     if (!plan) {
@@ -625,27 +658,7 @@
     const busy = dr.busy || inFlight(plan) || Boolean(r.failed || r.readOnly || view?.missingHost);
     let body;
     if (isDocStage(dr.sections[plan.id])) {
-      const { repo } = view;
-      const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
-      const file = window.PLAN_FILE.el(h, ctx, { ...api, d: view.d, revise, preflight, approve: approveVisible, stop,
-        openDecision: (id) => {
-          window.PLAN_DEC.stateOf(dr, plan.id).active = id;
-          screen('work', plan.id, 2);
-          ctx.focusInto(document.getElementById('plan-question'));
-        },
-        review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
-        update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
-        resolve: (body, label) => armOn('file', plan, label, body),
-        file: async (check) => {
-          if (check) {
-            const latest = await preflight();
-            if (!latest || view?.repo !== repo || planOf(repo) !== latest || !isDocStage(dr.sections[plan.id])
-              || latest.filing || inFlight(latest) || !window.PLAN_FILE.gate(latest, window.PLAN_FILE.stateOf(dr, plan.id)).ok) return;
-          }
-          armOn('file', plan, plan.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${plan.id}`);
-        } });
-      body = [file];
-      if (dr.reviewOpen) body.push(reviewDrawer(h, ctx, api));
+      body = docWork(h, ctx, plan, r, stop, seat, dr, busy);
     } else {
       readTalk(view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { plan, seat, dr, button, busy, workspace: view.el, talk: dr.talk[plan.id]?.messages,
@@ -683,8 +696,9 @@
     if (dr.armed && !CT().planArmedLive(dr.armed, ar.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(ar.list, dr.armed.id)}). Arm it again.`);
     if (dr.armed?.act === 'file') {
       const plan = planOf(view.repo);
-      const gate = plan && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), dr.armed.body);
+      const gate = plan && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), dr.armed.body, Boolean(r.noRelease));
       if (!gate?.ok) drop(`File is no longer armed: ${gate?.why || 'No plan open.'}`);
+      else if (dr.armed.body?.queue === true && r.noRelease) drop(`File and queue is no longer armed: ${gate.queueWhy}`);
     }
   }
   function listFormEl(h, ctx, repo, dr, r, seat) {
@@ -804,7 +818,7 @@
   }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
     window.PLAN_FILE?.visibleRuleOf ? window.PLAN_FILE.visibleRuleOf(d) : null] : null);
-  const readSnap = (r) => [Array.isArray(r.list), r.failed || null, Boolean(r.readOnly), Boolean(r.failed && r.busy)];
+  const readSnap = (r) => [Array.isArray(r.list), r.failed || null, Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy)];
   const draftSnap = (dr, current, active) => ({
     open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
     seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),

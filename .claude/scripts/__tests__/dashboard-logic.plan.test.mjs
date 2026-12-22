@@ -1577,3 +1577,43 @@ test('planActivityItems formats review seat lens/role, planActivitySummary handl
   const startPlan = { id: revPlan.id, live: { ...revLive, kind: 'start' } };
   assert.notEqual(liveSigOf(startPlan, drSameRun), liveSigOf(startPlan, drEmpty), 'planner runs still reflect liveEvents');
 });
+
+// Bug it catches (#3926): filingOf rejected legacy journals without queue/queued or accepted malformed queue/queued,
+// gate omitted queueLabel/queueWhy, and issueBadgeCopy did not distinguish Queued, Held as the parent, and benefit hold.
+test('plan file queue fields: filingOf defaults/validates queue and queued, gate exposes queueLabel/queueWhy, and issueBadgeCopy classifies release states', () => {
+  const issue = (at, more) => ({ at, title: `T${at}`, state: 'filed', url: `https://github.com/o/r/issues/${100 + at}`,
+    number: 100 + at, ready: true, attached: at === 1 ? null : true, ui: false, mockup: false, ...more });
+  const batch = [
+    { at: 1, pos: '@1', role: 'Parent', title: 'P', body: 'B', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' },
+    { at: 2, pos: '@2', role: 'Child', title: 'C1', body: 'B', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' },
+    { at: 3, pos: '@3', role: 'Child', title: 'C2', body: 'B', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'hold' },
+  ];
+  const issues = [issue(1), issue(2), issue(3)];
+  const legacy = PF.filingOf({ filing: { state: 'done', reason: null, running: false, issues } }, 3);
+  assert.equal(legacy.error, '');
+  assert.equal(legacy.filing.queue, false);
+  assert.equal(legacy.filing.queued, null);
+
+  for (const bad of [{ queue: 'yes' }, { queue: 1 }, { queued: 123 }]) {
+    const r = PF.filingOf({ filing: { state: 'done', reason: null, running: false, issues, ...bad } }, 3);
+    assert.ok(r.error, `expected error for ${JSON.stringify(bad)}`);
+  }
+
+  const queued = { state: 'done', reason: null, running: false, queue: true, queued: '2026-12-21T23:00:00Z', issues };
+  assert.equal(PF.issueBadgeCopy(batch[0], issues[0], undefined, null, { filing: queued, multi: true }).held.text, 'Held as the parent');
+  assert.equal(PF.issueBadgeCopy(batch[1], issues[1], undefined, null, { filing: queued, multi: true }).held.text, 'Queued');
+  assert.equal(PF.issueBadgeCopy(batch[1], issues[1], undefined, null, { filing: queued, multi: true }).held.tone, 'ok');
+  assert.equal(PF.issueBadgeCopy(batch[2], issues[2], undefined, null, { filing: queued, multi: true }).held.text, 'Held');
+  assert.equal(PF.issueBadgeCopy(batch[2], issues[2], undefined, null, { filing: queued, multi: true }).held.tone, 'warn');
+  // Single issue with benefit ok becomes Queued.
+  assert.equal(PF.issueBadgeCopy(batch[0], issues[0], undefined, null, { filing: queued, multi: false }).held.text, 'Queued');
+  // Unreleased journal (queued: null) keeps Held.
+  assert.equal(PF.issueBadgeCopy(batch[1], issues[1], undefined, null, { filing: { ...queued, queued: null }, multi: true }).held.text, 'Held');
+
+  const p = { id: '0123456789ab', planRev: 1, batch, filing: null };
+  const g = PF.gate(p, { pre: { rev: 1, key: PF.preKey(p), ok: true }, yes: {} }, undefined, true);
+  assert.equal(g.queueLabel, 'File and queue 3 issues');
+  assert.match(g.queueWhy, /permission to release/i);
+  const single = { ...p, batch: [batch[0]] };
+  assert.equal(PF.gate(single, { pre: null, yes: {} }, undefined, false).queueLabel, 'File and queue 1 issue');
+});

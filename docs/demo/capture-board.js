@@ -64,7 +64,7 @@ function serve(req, res) {
   }
   // Plan workspace mock API routes (parts/plan-*.js): list, draft, talk, reference screenshots, open issues and mockup source.
   if (req.method === 'GET' && url.pathname === '/api/plans') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Plan-Access': 'write' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Plan-Access': 'write', 'X-Plan-Release': 'write' });
     res.end(JSON.stringify(plansFixture()));
     return;
   }

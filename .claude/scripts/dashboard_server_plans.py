@@ -18,7 +18,7 @@
 #   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
 #                                                        a run number or a review round (`--round <round>`)
 #   POST /api/plans/<id>/preflight {repo, rev}           `plan preflight --rev <rev>`: each check of a filing, nothing filed
-#   POST /api/plans/<id>/file {repo, rev}                recovery adds journalSha, at, resolution and a found issue's url
+#   POST /api/plans/<id>/file {repo, rev[, queue]}       recovery adds journalSha, at, resolution and a found issue's url
 #   POST /api/plans/<id>/review {repo, rev, seats[, judge]}  `plan review --rev <rev>`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
 #   POST /api/plans/<id>/review {repo, rev, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
@@ -86,7 +86,7 @@ PLAN_CHANGES = ('archive', 'unarchive', 'purge', 'update-issue')
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'shots'}), 'step': ({'repo', 'rev', 'message'}, {'seat'}),
              'resume': ({'repo', 'rev'}, {'seat'}), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
              'draft': ({'repo', 'rev'}, {'message', 'seat'}), 'preflight': ({'repo', 'rev'}, set()),
-             'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url'}),
+             'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url', 'queue'}),
              'review': ({'repo', 'rev', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
              'rename': ({'repo', 'rev', 'name'}, {'description'}),
@@ -153,8 +153,15 @@ def plan_edit_ok(body):
                     for s in [body['markdown'], *(v for x in issues for v in x.values())]))
 
 
+def can_release(user):
+    """Whether user may release an issue on the Board, matching POST /control release (admin or member)."""
+    return bool(user) and _auth.role_of(_auth.read_store(), user) in ('admin', 'member')
+
+
 def plan_file_ok(body):
-    if len(body) == 2:  # plan_keys_ok already checked repo and rev
+    if 'queue' in body and body['queue'] is not True:
+        return False
+    if not (set(body) - {'repo', 'rev', 'queue'}):  # plan_keys_ok already checked repo and rev
         return True
     sha, at, url = body.get('journalSha'), body.get('at'), body.get('url')
     if not (isinstance(sha, str) and PLAN_SHA.fullmatch(sha) and type(at) is int and 1 <= at <= 40):
@@ -240,9 +247,13 @@ def plan_start_ok(body):
 
 def plan_rev_args(act, body):
     rev = f'--rev {int(body["rev"])}'
-    if act == 'file' and 'resolution' in body:
-        answer = f'--found {shlex.quote(body["url"])}' if body['resolution'] == 'found' else '--not-filed'
-        return f'{rev} --journal-sha {body["journalSha"]} --at {body["at"]} {answer}'
+    if act == 'file':
+        if 'resolution' in body:
+            answer = f'--found {shlex.quote(body["url"])}' if body['resolution'] == 'found' else '--not-filed'
+            rev = f'{rev} --journal-sha {body["journalSha"]} --at {body["at"]} {answer}'
+        if body.get('queue') is True:
+            rev += ' --queue'
+        return rev
     return rev + (' -' if act in ('edit', 'rename', 'copy') else '')
 
 
@@ -334,6 +345,15 @@ def plan_review_script(conv, plan, body, main):
             f'[ -z "$n" ] || {{ rm -f "$e"; echo "conveyor: plan "{q(plan)}": review round $n started"; exit 0; }}; '
             '[ "$a" = 0 ] || { wait "$k"; r=$?; cat "$e" >&2; rm -f "$e"; exit "$r"; }; sleep 0.2; done; '
             f'rm -f "$e"; echo "conveyor: plan "{q(plan)}": the review has no round after {PLAN_REVIEW_WAIT // 5} s; it may start yet" >&2; exit 1')
+
+
+def plan_file_queue_script(conv, main, plan):
+    """Print 'queued' when plan's filing journal exists with queue true and queued null."""
+    p = shlex.quote(plan)
+    return (f'{_base.portable_path(main)}'
+            f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
+            f'j="$d/plans/"{p}"/filing/journal.json"; [ ! -f "$j" ] || '
+            'jq -r \'if .queue == true and (.queued == null) then "queued" else "" end\' "$j"')
 
 
 def plan_dir_script(conv, plan):
@@ -819,7 +839,9 @@ class Plans:
             plans = json.loads(text)
         except ValueError:
             return self.reply(502, 'the host gave no draft' if draft else 'the host gave no list of plans')
-        return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if _auth.is_admin(user) else 'read'})
+        return self.json_reply(200, plans, {'Cache-Control': 'no-store',
+                                            'X-Plan-Access': 'write' if _auth.is_admin(user) else 'read',
+                                            'X-Plan-Release': 'write' if can_release(user) else 'read'})
 
     def plan_preview(self):
         user = self.authed()
@@ -904,7 +926,22 @@ class Plans:
             return self.reply(403, 'only an admin starts, stops or files a plan')
         if shot:
             body['shotId'] = shot
+        if act == 'file' and body.get('queue') is True and not can_release(user):
+            return self.reply(403, 'you do not have permission to release an issue')
         return self.plan_act(act, plan, body, user)
+
+    def plan_file_queued(self, rec, plan, body, user):
+        """Whether a plan-file call queues issues, or None once a refusal or host error was sent."""
+        if body.get('queue') is True:
+            return True
+        check = self.plan_host(rec[0], rec[1], plan_file_queue_script(rec[2], rec[3], plan), PLAN_READ_LIMIT)
+        if check is None:
+            return None
+        queued = check.stdout.strip() == 'queued'
+        if queued and not can_release(user):
+            self.reply(403, 'you do not have permission to release an issue')
+            return None
+        return queued
 
     def plan_act(self, act, plan, body, user):
         """The checked act run on the host: a launch's (a start's, a step's, a draft's or a resume's) 202 {plan, run,
@@ -912,6 +949,9 @@ class Plans:
         with the host's answer."""
         rec = self.plan_record(body['repo'])
         if rec is None:
+            return None
+        queued_filing = self.plan_file_queued(rec, plan, body, user) if act == 'file' else False
+        if queued_filing is None:
             return None
         print(f'dashboard: plan {act} {plan or "new"} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
         given = body.get('message', body.get('reason', body.get('name')))
@@ -926,10 +966,19 @@ class Plans:
         if act == 'copy' and not PLAN_ID.fullmatch(run.stdout.strip()):
             return self.reply(502, 'the host gave no copy id')
         if act in PLAN_ANSWERS:
-            return self.reply(200, run.stdout.strip() or 'done')
+            return self.plan_answer(act, plan, body, user, run.stdout.strip() or 'done', queued=queued_filing)
         if act == 'review':
             return self.reply(202, run.stdout.strip() or 'started')
         got = run.stdout.split()
         if len(got) != 2 or not PLAN_ID.fullmatch(got[0]) or not got[1].isdigit():
             return self.reply(502, 'the host gave no plan id and run')
         return self.json_reply(202, {'plan': got[0], 'run': int(got[1]), 'runId': f'{got[0]}.{got[1]}'})
+
+    def plan_answer(self, act, plan, body, user, out, queued=False):
+        if act == 'file' and (queued or body.get('queue') is True):
+            said = (out.splitlines() or ['done'])[-1]
+            try:
+                _control.log_ruling(f'Board plan: file {plan} --queue', said, user)
+            except OSError:
+                return self.reply(500, f'{said}; ruling NOT logged')
+        return self.reply(200, out)

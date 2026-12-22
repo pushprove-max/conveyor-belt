@@ -165,7 +165,14 @@
     const unsent = unsentText(a.unsent);
     if (unsent) detail.append(fill('div', 'why-block', unsent));
     if (a.act === 'resume') detail.append(h('span', null, 'Run the unanswered turn again. This costs money.'));
-    if (file) detail.append(fill('div', 'why-block', `Project ${repo} · ${file.count}. All stay held. This writes to GitHub.`));
+    if (file) {
+      const after = a.body?.queue === true
+        ? (plan?.batch?.length > 1
+          ? 'The parent stays held; eligible children are released after filing.'
+          : 'Released after filing when live benefit is stated.')
+        : 'All stay held.';
+      detail.append(fill('div', 'why-block', `Project ${repo} · ${file.count}. ${after} This writes to GitHub.`));
+    }
     else if (a.act !== 'update-issue') {
       const seat = a.reseat || plan;
       if (plan && !a.choices && api.seatWords(seat)) detail.append(h('span', null, api.seatWords(seat)));
@@ -177,7 +184,7 @@
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
-    const titles = { draft: a.title || 'Draft issues', file: file?.label, 'update-issue': 'Update GitHub Issue',
+    const titles = { draft: a.title || 'Draft issues', file: a.body?.queue === true && !plan?.filing ? file?.queueLabel : file?.label, 'update-issue': 'Update GitHub Issue',
       start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');

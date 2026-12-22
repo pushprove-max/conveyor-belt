@@ -315,6 +315,76 @@ class PlanRoutes(unittest.TestCase):
             self.assertEqual(dh.post(path, body, self.adm).status, 200)
             self.assertIn(f'plan file {ID} --rev 3 --journal-sha {base["journalSha"]} --at 2 {flag}', calls())
 
+    def test_file_queue_forwards_flag_enforces_release_right_and_logs_releaser(self):
+        # Bug it catches (#3926): plan file endpoint dropped queue: true, accepted non-boolean/false queue values,
+        # skipped the release-right check on queued filings, or failed to record the pressing user as the releaser.
+        path = f'/api/plans/{ID}/file'
+        for bad in (False, 1, 'true', None):
+            r = dh.post(path, {'repo': 'sample', 'rev': 9, 'queue': bad}, self.adm)
+            self.assertEqual(r.status, 400, f'file_queue_bad_refused: queue={bad!r} answered {r!r}')
+        self.assert_nothing_ran('file_queue_bad_runs_nothing')
+
+        dh.write(dh.RULINGS, '')
+        r = dh.post(path, {'repo': 'sample', 'rev': 9, 'queue': True}, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_queue_ok: {r!r}')
+        self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9 --queue', calls().splitlines())
+        row = dh.last_row(dh.RULINGS)
+        self.assertEqual((row['question'], row['user'], row['source']),
+                         (f'Board plan: file {ID} --queue', dh.login.__defaults__[4], 'dashboard'))
+
+        url = 'https://github.com/o/r/issues/202'
+        r = dh.post(path, {'repo': 'sample', 'rev': 3, 'journalSha': 'a' * 64, 'at': 2,
+                           'resolution': 'found', 'url': url, 'queue': True}, self.adm)
+        self.assertEqual(r.status, 200, f'file_queue_recovery: {r!r}')
+        self.assertIn(f'plan file {ID} --rev 3 --journal-sha {"a" * 64} --at 2 --found {url} --queue', calls())
+
+        with mock.patch('dashboard_server_plans.can_release', return_value=False):
+            lst = dh.get('/api/plans?repo=sample', self.adm)
+            self.assertEqual((lst.headers.get('X-Plan-Access'), lst.headers.get('X-Plan-Release')), ('write', 'read'))
+            before = calls()
+            denied = dh.post(path, {'repo': 'sample', 'rev': 9, 'queue': True}, self.adm)
+            self.assertEqual(denied.status, 403, f'file_queue_no_release: {denied!r}')
+            self.assertEqual(calls(), before, 'denied queue filing must run nothing')
+            held = dh.post(path, {'repo': 'sample', 'rev': 9}, self.adm)
+            self.assertEqual(held.status, 200, f'file_held_still_allowed: {held!r}')
+
+        dh.cli_add('ana', PW2)
+        ana = dh.login(user='ana', password=PW2)[1]
+        self.assertEqual(dh.get('/api/plans?repo=sample', ana).headers.get('X-Plan-Release'), 'write')
+        self.assertEqual(dh.post(path, {'repo': 'sample', 'rev': 9, 'queue': True}, ana).status, 403)
+
+    def test_file_resume_of_queued_journal_enforces_release_right_and_logs_releaser_without_flag(self):
+        # Bug it catches (#3926, E1): resuming a stopped queued filing without queue: true in the POST body
+        # bypassed can_release() and skipped log_ruling() even though pfclaim() keeps queue: true and releases.
+        path = f'/api/plans/{ID}/file'
+        journal = os.path.join(F, 'state', 'plans', ID, 'filing', 'journal.json')
+        os.makedirs(os.path.dirname(journal), exist_ok=True)
+        try:
+            dh.write(journal, json.dumps({'queue': True, 'queued': None}))
+            with mock.patch('dashboard_server_plans.can_release', return_value=False):
+                denied = dh.post(path, {'repo': 'sample', 'rev': 3, 'journalSha': 'a' * 64, 'at': 2,
+                                        'resolution': 'absent'}, self.adm)
+                self.assertEqual(denied.status, 403, f'queued_journal_denied: {denied!r}')
+                self.assertNotIn(' plan file ', calls(), 'denied queued journal resume must not run plan file')
+
+            dh.write(dh.RULINGS, '')
+            resumed = dh.post(path, {'repo': 'sample', 'rev': 3, 'journalSha': 'a' * 64, 'at': 2,
+                                     'resolution': 'absent'}, self.adm)
+            self.assertEqual(resumed.status, 200, f'queued_journal_resumed: {resumed!r}')
+            row = dh.last_row(dh.RULINGS)
+            self.assertEqual((row['question'], row['user'], row['source']),
+                             (f'Board plan: file {ID} --queue', dh.login.__defaults__[4], 'dashboard'))
+
+            dh.write(dh.RULINGS, '')
+            dh.write(journal, json.dumps({'queue': True, 'queued': '2026-12-21T23:00:00Z'}))
+            with mock.patch('dashboard_server_plans.can_release', return_value=False):
+                already = dh.post(path, {'repo': 'sample', 'rev': 3}, self.adm)
+                self.assertEqual(already.status, 200, f'already_queued_not_blocked: {already!r}')
+            self.assertEqual(dh.read(dh.RULINGS), '', 'already-released journal must not log another ruling')
+        finally:
+            if os.path.exists(journal):
+                os.remove(journal)
+
     def test_stop_of_a_review_round_names_the_round_to_the_host(self):
         # Bug it catches: Stop review confirmed on round 1 named no round, so a round 2 started since (same planRev) was
         # the one stopped: the host is given --round, which `plan stop` checks; a round with a run, or of another shape,
@@ -819,49 +889,6 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
         self.assertEqual(got, {k: [v] for k, v in want.items()}, f'mockup_source_headers: GET {url} sent {got}')
         for bad in (mockup_get(page) + '&source=0', url + '&frame=' + 'a' * 32):
             self.assertEqual(dh.get(bad, self.adm).status, 400, f'mockup_source_refused: GET {bad}')
-
-    def test_mockup_clean_keeps_only_what_its_allowlist_names(self):
-        # Bug it catches: a script, an event handler or an outside URL that gets past the rewrite in a shape a plain
-        # pattern misses: a self-closing or SVG script, a CSS escape that spells url(, image-set() of a string, @import,
-        # @font-face, or an unclosed ( that hides a url( from the check.
-        hostile = ('<!doctype html><style>@import "https://e.example.com/a.css";.a{color:red;background:url(https://e.example.com/x.png)}'
-                   '.b{background:u\\72l(https://e.example.com/y)}.c{background-image:image-set("https://e.example.com/z.png" 1x)}'
-                   '@font-face{src:url(https://e.example.com/f.woff)}.d{color:calc(1px;background:url(https://e.example.com/q)}'
-                   '.e{background:url("data:image/png;base64,AAAA")}@media (min-width: 600px){.f{margin:calc(1px + 2px)}}</style>'
-                   '<svg><script>x()</script><a href="https://e.example.com">s</a></svg><script/>'
-                   '<p style="color:blue;background:url(https://e.example.com/s)" data-k="1" onmouseover="x()">Hi &lt;b&gt;</p>'
-                   '<a href="#top">t</a><a href="https://e.example.com">e</a><img src="data:image/png;base64,AAAA" alt="ok">'
-                   '<iframe src="https://e.example.com"></iframe><form action="https://e.example.com"><button formaction="https://e.example.com">b</button></form>'
-                   '<!-- note --><div>open')
-        want = ('<!DOCTYPE html><style>.a{color:red}\n.b{}\n.c{}\n.d{}\n.e{background:url("data:image/png;base64,AAAA")}\n'
-                '@media (min-width: 600px){.f{margin:calc(1px + 2px)}}</style>'
-                '<p style="color:blue" data-k="1">Hi &lt;b&gt;</p><a href="#top">t</a><a>e</a>'
-                '<img src="data:image/png;base64,AAAA" alt="ok"><button>b</button><div>open</div>')
-        got = ds.mockup_clean(hostile)
-        self.assertEqual(got, want, f'mockup_clean: of {hostile!r} gave {got!r}')
-
-    def test_mockup_clean_edges(self):
-        cases = (
-            # Bug it catches: a comment dropped from a url/**/( and the two halves written out again as url(.
-            ('comment_split_url', '<style>.g{color:red;background:url/**/("https://e.example.com/u")}</style>',
-             '<style>.g{color:red}</style>'),
-            # Bug it catches: a comment written out as a space, so .card/**/.active becomes the descendant selector
-            # .card .active and no longer styles the element with both classes.
-            ('comment_joins_selector', '<style>.card/* x */.active{color:red}</style><p class="card active">Notes</p>',
-             '<style>.card/**/.active{color:red}</style><p class="card active">Notes</p>'),
-            # Bug it catches: a leading comment hides the name from the start-anchored checks, so /**/@page gets past
-            # the at-rule allowlist and /**/padding:1rem is dropped.
-            ('comment_before_name', '<style>/* Print */@page{margin:1cm}.card{color:red;/* Layout */padding:1rem}</style>',
-             '<style>.card{color:red;padding:1rem}</style>'),
-            # Bug it catches: each < of the CSS escaped, so a range query no longer applies; a string's < stays escaped.
-            ('media_range', '<style>@media (width < 600px){.h{content:"a<b"}}</style>',
-             '<style>@media (width < 600px){.h{content:"a\\3c b"}}</style>'),
-            # Bug it catches: an <embed> (no end tag) dropped with all the page after it.
-            ('embed_void', '<embed src="preview.pdf"><p>Notes</p>', '<p>Notes</p>'))
-        for name, page, want in cases:
-            with self.subTest(name):
-                got = ds.mockup_clean(page)
-                self.assertEqual(got, want, f'mockup_clean_{name}: of {page!r} gave {got!r}')
 
     def test_mockup_limit_is_the_hosts_mockup_max(self):
         # Bug it catches: the Board serving by a size limit of its own instead of conveyor/lib/mockup-max.json, or

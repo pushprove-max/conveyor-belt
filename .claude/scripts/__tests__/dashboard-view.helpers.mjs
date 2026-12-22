@@ -532,7 +532,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       assert.equal(opt, undefined, 'the plans are read with a plain GET');
       (w.plansAsks = w.plansAsks || []).push(url);
       const reply = w.plansReply ? w.plansReply(url) : { ok: true, status: 200, json: () => Promise.resolve([]) };
-      return Promise.resolve(reply).then((res) => res.headers ? res : { ...res, headers: new w.Headers({ 'X-Plan-Access': 'write' }) });
+      return Promise.resolve(reply).then((res) => res.headers ? res : { ...res, headers: new w.Headers({ 'X-Plan-Access': 'write', 'X-Plan-Release': 'write' }) });
     }
     // A plan run's log after its cursor (GET api/plans/<id>/log?repo=…&cursor=…, a planner turn's answer in Plan's chat):
     // w.logReply is the server's JSON ({events, cursor, more}); with none, no event. w.logAsks lists the addresses asked.

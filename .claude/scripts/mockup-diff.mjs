@@ -316,7 +316,10 @@ function served(file, data, opts, at, api = {}) {
       }
       const body = one ? api[k] : plain ? api[k][sha] : JSON.stringify(api[k]);
       const headers = new Headers({ 'Content-Type': plain ? 'text/plain; charset=utf-8' : 'application/json' });
-      if (k === 'api/plans') headers.set('X-Plan-Access', 'write');
+      if (k === 'api/plans') {
+        headers.set('X-Plan-Access', 'write');
+        headers.set('X-Plan-Release', 'write');
+      }
       return Promise.resolve({ ok: true, status: 200, url: u.href, headers, json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
     };
     new win.MutationObserver((recs) => {

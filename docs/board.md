@@ -1403,8 +1403,13 @@ After you change the draft, run the review again before you decide on another fi
 
 For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue**.
 For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
-Click **File Held Issues** for that batch.
-Point to the filing button, the revision chip or an issue badge (**Held once created**, **No visible change (as the issue says)**, **No approval needed**, **Visible change not stated**, **Mockup attached**) to read what each means.
+Click **File N held issues** for that batch.
+Beside the held filing button, at the end of the action row, the unfilled button **File and queue 1 issue** (or **File and queue N issues**, counting the parent) creates the GitHub issues and releases them so Conveyor builds them when a slot is free.
+For a parent with children, the parent stays held as **Held as the parent** and each child with a live benefit is released as **Queued**.
+While filing runs, both buttons are disabled. If you do not have permission to release an issue, the queue button is disabled with the reason.
+A plan that is already filed shows no queue button; release its held issues from **Queue**.
+Point to the filing button, the queue button, the revision chip or an issue badge (**Held once created**, **Queued**, **Held as the parent**, **No visible change (as the issue says)**, **No approval needed**, **Visible change not stated**, **Mockup attached**) to read what each means.
+Once released, the receipt line says **queued** and names any issue left held for no live benefit.
 Each issue card has one **Issue body (as filed)** disclosure that shows formatted Markdown.
 A second **Draft source Markdown (differs from filed body)** disclosure appears only when the saved draft differs from the filed body beyond whitespace and the `Plan:` footer.
 When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.
@@ -1417,7 +1422,7 @@ When preflight passes, the button turns green as **✓ Preflight passed** and sh
 If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
 click **Approve wording** for each change you agree with. Then click the filing button again.
 Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
-Conveyor keeps the issues on hold until you release them in Queue. If filing stops, check the receipts and click **Continue filing**.
+**File N held issues** keeps the issues on hold until you release them in Queue; **File and queue N issues** releases each eligible issue after filing. If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
