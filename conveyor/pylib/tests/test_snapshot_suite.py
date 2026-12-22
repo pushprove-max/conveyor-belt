@@ -29,12 +29,15 @@ jqv = importlib.import_module("pylib.snapshot.jqv")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 suite = importlib.import_module("pylib.snapshot.suite")
 bench = importlib.import_module("pylib.snapshot.bench")
+hostcli = importlib.import_module("pylib.snapshot.hostcli")
 enc = jqv.enc
 
 NOW = snapfix.NOW
 DEAD = 2 ** 22 + 7
 PACK = snapfix.PACK
 FIELDS = ("survey", "suitePlan", "suiteNow", "patternScan", "serena", "bench")
+# Expected bench.soloKey when no builder seat is set in control.json and Claude is installed.
+DEFAULT_SOLO_KEY = f"solo-{json.loads(snapfix.source('lib/control-defaults.json'))['model']['model']}"
 
 
 def write(path, text):
@@ -199,7 +202,8 @@ FULL = {
                      {"id": "p5", "status": "filed", "baselinePerWeek": 1, "afterPerWeek": 0}],
         "tracked": [{"id": "p2", "landedSha": "{s1}", "before": None, "after": None, "outcome": None, "estimate": {"baselinePerWeek": 2, "afterPerWeek": 0.5}}]},
     "serena": {"installed": True, "path": "{serena}", "version": "serena 1.2.3"},
-    "bench": {"live": {"state": "stopped", "pid": DEAD, "current": None, "active": None, "run": "r1"}, "soloKey": "solo-claude-opus-5-5",
+    # soloKey uses control-defaults.json's builder model once clinames=claude marks Claude installed.
+    "bench": {"live": {"state": "stopped", "pid": DEAD, "current": None, "active": None, "run": "r1"}, "soloKey": DEFAULT_SOLO_KEY,
               "versions": [{"name": "main", "commit": "{main}"}, {"name": "v1.10.0", "commit": "{v1.10.0}"}, {"name": "v1.2.0", "commit": "{v1.2.0}"}],
               "expected": {"x": 1}}}
 
@@ -233,17 +237,25 @@ class Same(unittest.TestCase):
             if gone:
                 src = gone
                 stale(st, src)
+            # When full or a board is present, stub claude on PATH with clinames=claude so the snapshot checks that the
+            # builder seat reaches bench.soloKey.
+            use_bin = full or board is not None
+            if use_bin:
+                # stub: claude executable on PATH so hostclis() reports Claude installed without calling a real CLI.
+                write(os.path.join(d, "bin", "claude"), "#!/bin/sh\nexit 0\n")
+                os.chmod(os.path.join(d, "bin", "claude"), 0o755)
             os.makedirs(os.path.join(d, "shm"))
-            # PATH: the stub serena first (full), and no folder of a serena of this machine; the tmpfs folder of
-            # testtmpfs() in d.
+            # PATH: d/bin first (stub serena when full, stub claude when use_bin), and no folder of a serena of this
+            # machine; the tmpfs folder of testtmpfs() in d.
             path = [p for p in os.environ.get("PATH", "").split(":") if p and not os.path.exists(os.path.join(p, "serena"))]
-            env = {"PATH": ":".join(([f"{d}/bin"] if full else []) + path), "CONVEYOR_TEST_SHM": os.path.join(d, "shm")}
+            env = {"PATH": ":".join(([f"{d}/bin"] if use_bin else []) + path), "CONVEYOR_TEST_SHM": os.path.join(d, "shm")}
+            args = [a if a != "clinames=" else "clinames=claude" for a in snapfix.snapargs(main, d, LIMITS)] if use_bin else snapfix.snapargs(main, d, LIMITS)
             pout, perr = io.StringIO(), io.StringIO()
             with mock.patch.dict(os.environ, env), mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(pout), \
                     contextlib.redirect_stderr(perr):
                 # With no bench source, one that is not there: never this checkout's origin, which differs from one
                 # machine to another.
-                rc = assemble.run(st, [*snapfix.snapargs(main, d, LIMITS), f"benchsource={src or os.path.join(d, 'nosource')}"])
+                rc = assemble.run(st, [*args, f"benchsource={src or os.path.join(d, 'nosource')}"])
             self.assertEqual(rc, 0, perr.getvalue()[-2000:])
             r = jqv.loads(pout.getvalue())
             py = {"survey": r["tests"]["settings"]["survey"], "suitePlan": r["tests"]["suitePlan"], "suiteNow": r["tests"]["suiteNow"],
@@ -374,7 +386,7 @@ class Same(unittest.TestCase):
         the snapshot gave board.json's versions, which `bench swe versions` wrote from another source (a fork), so the
         Board listed the fork's releases. versions must be null then, the rest of board.json kept."""
         fork = {"live": None, "versions": [{"name": "v9.9.9", "commit": "f0"}], "max": 3}
-        want = {"live": None, "versions": None, "max": 3, "soloKey": "solo-claude-opus-5-5"}
+        want = {"live": None, "versions": None, "max": 3, "soloKey": DEFAULT_SOLO_KEY}
         py, kept = self.compare(False, {**BARE, "bench": want}, board=fork)
         self.assertEqual(py["bench"], want)
         self.assertIsNone(kept["versions"])
@@ -414,6 +426,19 @@ class Same(unittest.TestCase):
                   json.dumps({"key": f"{url} 2026-11-10T12", "versions": [{"name": "main", "commit": c2}, {"name": "v1.0.0", "commit": c1}]}))
             f = types.SimpleNamespace(st=st, code=repo, main=repo, o={}, clock=lambda: NOW)
             self.assertEqual(bench.versionsnow(f), [{"name": "main", "commit": c2}, {"name": "v1.1.0", "commit": c2}, {"name": "v1.0.0", "commit": c1}])
+
+    def test_solokey_tracks_installed_claude_builder(self):
+        """Bug caught: solokey() either leaked MODELS0 when Claude is absent from the host report (after seats.catalog()
+        dropped uninstalled CLIs), or failed to use the Claude builder model when Claude is installed."""
+        f = types.SimpleNamespace(models0='{"claude":["claude-opus-5-5"]}', efforts=json.loads(snapfix.efforts()))
+        for report, control, want in (
+            ({}, {}, "solo-default"),
+            ({"claude": None}, {}, "solo-claude-opus-5-5"),
+            ({"claude": None, "codex": ["gpt-x"]}, {"model": {"cli": "codex", "model": "gpt-x"}}, "solo-default"),
+        ):
+            h = hostcli.Host(f, control)
+            h.report = report
+            self.assertEqual(bench.solokey(h), want, (report, control))
 
 
 if __name__ == "__main__":
