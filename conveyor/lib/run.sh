@@ -400,6 +400,12 @@ turnopen() {
     planctl_prev=$ctl planrel_prev=$relsig
   fi
   guardtell "$binding" "$guardrow"
+  local swline
+  swarn=''; [ -n "$nopack" ] || [ -z "$ctl" ] || swarn=$(seatwarns "$ctl")
+  if [ "$swarn" != "${stold:-}" ]; then
+    stold=$swarn
+    while IFS= read -r swline; do [ -z "$swline" ] || echo "conveyor: warning: $swline" >&2; done <<<"$swarn"
+  fi
 }
 # The loop's own cards that ended, or stuck, since the last turn, in run()'s own variables (mine, took, kids), then the
 # other open cards whose process is gone (revive()), and with the control record at stop, the loop's own cards. A card
@@ -826,7 +832,7 @@ run() { # [max-cards] [serve]
   local inhibitor='' inhibitfailed=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards='' runseen='' swept=''
-  local dayspend='' blockrun='[]' bhold='' mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''
+  local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''
   local others=0 othercards='' # the turn's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick()), and their ids (loop.json's others)
   local inuse hb rev tst PICKJQ=$STATE.pickjq # the machine's count of the turn (turncount()), and its cards in review and in their test step (rev, tst: turnsay()); the turn's pick status (turnpicks()), 0 too when the rule Harm batches filed a card; PICKJQ: left by a pick whose program did not compile (turnbroke())
   # The loop's own cards in progress: pid -> "card issue"; took: those it adopted at its start -> the commit they run;

@@ -2171,6 +2171,9 @@ doctor() {
           "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
       fi
     done < <(seatseffective "" cards)
+    local sw
+    sw=$(seatwarns)
+    while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"
     routes || { bad=1; build_bad=1; }
     askcheck || { bad=1; build_bad=1; }
     doctorclaude

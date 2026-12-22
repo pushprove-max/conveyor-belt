@@ -150,3 +150,47 @@ t_h43lightunresolved() {
   ! grep -qF "judgeLight names sol" <<<"$doc_off" && ! grep -qF "judgeLight names sol" "$T/$CASE/docoff.err" \
     || fail "doctor reported unresolved judgeLight when judgeOn is false: $doc_off $(cat "$T/$CASE/docoff.err")"
 }
+
+# Bug caught (#3937): a builder or reviewer in the control record with a model and no CLI that is in no catalogue
+# and has no known prefix ({"model":"some-model"}) fell back to the default seat silently in seatnow(), with no
+# warning from the loop or doctor.
+t_h43unknownmodel() {
+  local doc
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'jq -c ".model = null | .reviewer = {cli:\"codex\",model:\"gpt-6.1-sol\",effort:\"medium\"} | .judge = {cli:\"claude\",model:\"claude-opus-5-6\",effort:\"medium\"}" <<<"$CTL0" > "$CONTROL"
+    def_b=$(seat builder)
+    modelcatalog cat
+    jq -c ".model = {model:\"some-model\"}" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
+    got_b=$(seat builder)
+    got_jq=$(jq -c --argjson c "$(cat "$CONTROL")" "${SEATNOW}seatnow(\"builder\"; \$c)" <<<"$cat")
+    echo "py_default=$([ "$got_b" = "$def_b" ] && echo yes || echo "$got_b!=$def_b")"
+    echo "jq_default=$([ "$got_jq" = "$def_b" ] && echo yes || echo "$got_jq!=$def_b")"
+    out=$(clis 2>"$T/$CASE/clis.err"); echo "clis_rc=$?:out=[$out]"
+    nopack="" pusher="" FOLLOW="" serve="" lim="" base=6 cap=6 htold="" told="" stold="" ttook=0 rtried=0 atried=0 mhold=""
+    pushturn() { :; }; askjob() { :; }; machineheld() { :; }; codexready() { :; }; guardread() { echo "{}"; }; guardtell() { :; }; fullreap() { :; }; relpaused() { :; }; names() { :; }
+    turnopen 2>"$T/$CASE/t1.err"
+    echo "t1=$(grep -cF "some-model" "$T/$CASE/t1.err" || :):$(grep -qF "builder" "$T/$CASE/t1.err" && grep -qF "name its CLI" "$T/$CASE/t1.err" && echo named || echo bad)"
+    turnopen 2>"$T/$CASE/t2.err"
+    echo "t2=$(grep -cF "some-model" "$T/$CASE/t2.err" || :)"
+    jq -c ".model = null | .reviewer = {model:\"other-model\"}" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
+    turnopen 2>"$T/$CASE/t3.err"
+    echo "t3=$(grep -cF "other-model" "$T/$CASE/t3.err" || :):$(grep -qF "reviewer" "$T/$CASE/t3.err" && grep -qF "name its CLI" "$T/$CASE/t3.err" && echo named || echo bad)"
+    jq -c ".model = {cli:\"claude\",model:\"some-model\"} | .reviewer = {model:\"gpt-6.1-sol\"}" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
+    turnopen 2>"$T/$CASE/t4.err"
+    echo "t4=$(grep -cF "warning:" "$T/$CASE/t4.err" || :)"
+    # Restore builder {"model":"some-model"} for the doctor check below, and check known-prefix gpt-6.1-sol warns nothing.
+    jq -c ".model = {model:\"some-model\"} | .reviewer = {model:\"gpt-6.1-sol\"}" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"'
+  [ "$RC" = 0 ] || fail "t_h43unknownmodel fx_in failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  for want in 'py_default=yes' 'jq_default=yes' 'clis_rc=0:out=[]' 't1=1:named' 't2=0' 't3=1:named' 't4=0'; do
+    grep -qxF "$want" "$T/$CASE/run.out" || fail "missing '$want' in: $(cat "$T/$CASE/run.out") / t1=$(cat "$T/$CASE/t1.err" 2>/dev/null) / t2=$(cat "$T/$CASE/t2.err" 2>/dev/null) / t3=$(cat "$T/$CASE/t3.err" 2>/dev/null) / t4=$(cat "$T/$CASE/t4.err" 2>/dev/null)"
+  done
+  doc=$(cd "$R" && loop doctor 2>"$T/$CASE/doc.err") || :
+  [ "$(grep -cF 'some-model' <<<"$doc" || :)" = 1 ] \
+    && grep -qF 'warning: builder names some-model' <<<"$doc" \
+    && grep -qF 'name its CLI' <<<"$doc" \
+    && ! grep -qF 'missing: builder names some-model' <<<"$doc" \
+    || fail "doctor did not print one warning naming builder and some-model: $doc / err: $(cat "$T/$CASE/doc.err")"
+  ! grep -qF 'warning: reviewer names gpt-6.1-sol' <<<"$doc" \
+    || fail "doctor warned for known-prefix gpt-6.1-sol: $doc"
+}

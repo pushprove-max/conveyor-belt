@@ -943,6 +943,21 @@ seatseffective() { # [control record] [cards]
 usedclis() { # [control record] [cards]
   seatseffective "${1:-}" "${2:-}" | cut -f3 | jq -r '.agent | strings' 2>/dev/null | sort -u
 }
+# Warnings for builder or reviewer seats in control record $1 (default: read via ctlread) whose model has no CLI
+# and cannot be resolved from the model catalogue or by prefix (cliof()). Prints one line per seat, naming the
+# seat and model and telling the owner to name its CLI; prints nothing when all resolve or have a CLI.
+seatwarns() { # [control record]
+  local c=${1:-} a CTL_V
+  [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else return 0; fi; }
+  modelcatalog a 2>/dev/null || return 0
+  jq -r --argjson c "$c" --arg clinames "${CLINAMES// /, }" "$MODELCAT"'
+    [["builder", "model"], ["reviewer", "reviewer"]][] as [$s, $k]
+    | ($c | objects | .[$k] | objects) as $o
+    | select(($o.model | type) == "string" and $o.model != "" and $o.cli == null)
+    | select(cliof($o.model) == null)
+    | "\($s) names \($o.model) with no CLI, and cannot tell which CLI runs \($o.model): name its CLI (\($clinames)); running on the default seat"
+  ' <<<"$a" 2>/dev/null || return 0
+}
 # The preflight of plan section 6: all 7 effective seats (builder, reviewer, fix, testFix, judge, judgeLight, tests;
 # when SEATCARD is set, seat() applies that card's .cards overrides) can start on this host with valid local routes
 # (seatready), so the loop starts no card on a missing CLI or broken route. Unrelated .cards entries are skipped so a

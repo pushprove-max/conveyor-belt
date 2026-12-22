@@ -2294,8 +2294,10 @@ order ([Models](#models)).
 
 Every project can use every installed CLI and model. A model set with its CLI runs as set. A model set without a CLI
 runs on the CLI whose catalogue lists it, else by prefix (`claude-` for Claude, `gpt-` for Codex, `opencode:` for
-OpenCode, `gemini-` for Antigravity). Any other name is refused and asks you to name its CLI. A seat whose CLI is not
-installed does not start, and `conveyor.sh doctor` names it.
+OpenCode, `gemini-` for Antigravity). Any other name is refused and asks you to name its CLI. If a builder or reviewer
+in the control record already has such a name with no CLI, it runs on the default seat. The loop and
+`conveyor.sh doctor` print a warning that names the seat and model and asks you to name its CLI. The loop prints it
+once, then only when it changes. A seat whose CLI is not installed does not start, and `conveyor.sh doctor` names it.
 
 Models can run on a second route: an API proxy, or the provider's own API with your own key. `claudeProxy` in the
 host file, or the pack's `models.claudeProxy`, sets the route for Claude. `codexProxy` in the host file sets the
