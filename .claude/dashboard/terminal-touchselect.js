@@ -189,7 +189,7 @@
     const startVis = ts.start.row >= visTop && ts.start.row <= visBot;
     const endVis = ts.end.row >= visTop && ts.end.row <= visBot;
     if (!startVis && !endVis) {
-      clearOverlayState(ts);
+      hideOverlay(ts);
       return;
     }
     ensureOverlay(ts, state.doc, container);
@@ -297,6 +297,83 @@
     if (typeof state.onNotice === 'function') state.onNotice(text, Boolean(sticky));
   }
 
+  function shiftCell(cell, dRow) {
+    if (!cell) return null;
+    const row = cell.row + dRow;
+    return row < 0 ? { row: 0, col: 0 } : { row, col: cell.col };
+  }
+
+  function snapshotSelection(ts, term) {
+    const active = term && term.buffer && term.buffer.active;
+    const meta = active && typeof active.length === 'number'
+      && typeof active.baseY === 'number' && typeof active.cursorY === 'number'
+      ? { length: active.length, baseY: active.baseY, cursorY: active.cursorY }
+      : null;
+    return {
+      meta,
+      start: shiftCell(ts.start, 0),
+      end: shiftCell(ts.end, 0),
+      wordStart: shiftCell(ts.wordStart, 0),
+      wordEnd: shiftCell(ts.wordEnd, 0),
+      dragFixed: shiftCell(ts.dragFixed, 0),
+    };
+  }
+
+  function countResizeTrim(prevMeta, nextActive, prevRows, nextRows) {
+    if (!prevMeta || !nextActive || typeof nextActive.length !== 'number' || !(prevRows > nextRows)) return 0;
+    const dRows = prevRows - nextRows;
+    const pops = Math.max(0, Math.min(
+      dRows,
+      prevMeta.length - (prevMeta.baseY + prevMeta.cursorY + 1),
+      prevMeta.length - (nextRows + prevMeta.baseY),
+    ));
+    return Math.max(0, prevMeta.length - nextActive.length - pops);
+  }
+
+  function restoreAfterResize(ts, state, term, clearAll, saved, prevRows) {
+    const nextActive = term && term.buffer && term.buffer.active;
+    const trimmed = countResizeTrim(saved.meta, nextActive, prevRows, state.rows);
+    const endRow = saved.end.row - trimmed;
+    if (endRow < 0 || (nextActive && typeof nextActive.length === 'number' && endRow >= nextActive.length)) {
+      clearAll();
+      return false;
+    }
+    const nextStart = shiftCell(saved.start, -trimmed);
+    const nextEnd = { row: endRow, col: saved.end.col };
+    ts.wordStart = shiftCell(saved.wordStart, -trimmed);
+    ts.wordEnd = shiftCell(saved.wordEnd, -trimmed);
+    ts.dragFixed = shiftCell(saved.dragFixed, -trimmed);
+    if (trimmed > 0 || (typeof term.hasSelection === 'function' && !term.hasSelection())) {
+      applySelection(ts, state, term, nextStart, nextEnd);
+    } else {
+      ts.start = nextStart;
+      ts.end = nextEnd;
+    }
+    return true;
+  }
+
+  function resizeWithSelection(ts, state, term, el, helpers, clearAll, colsChanged, prevRows, runResize) {
+    if (!ts.active || !ts.preservingForNotice || colsChanged) {
+      runResize();
+      if (ts.active) clearAll();
+      return;
+    }
+    if (!syncFromTerm(ts, state, term)) { runResize(); return; }
+    if (!ts.start || !ts.end) { runResize(); clearAll(); return; }
+    const saved = snapshotSelection(ts, term);
+    const prevInSelect = ts.inSelect;
+    ts.inSelect = true;
+    try {
+      runResize();
+    } finally {
+      ts.inSelect = prevInSelect;
+    }
+    if (state.disposed || !ts.active) return;
+    if (restoreAfterResize(ts, state, term, clearAll, saved, prevRows)) {
+      positionOverlay(ts, state, term, el, helpers);
+    }
+  }
+
   function preserveSelection(ts, fn) {
     const prev = ts.preservingForNotice;
     ts.preservingForNotice = true;
@@ -342,13 +419,9 @@
   function shiftAnchors(ts, prevEnd, nextPos) {
     const dRow = prevEnd ? nextPos.end.row - prevEnd.row : 0;
     if (dRow === 0) return;
-    const shift = (cell) => {
-      const row = cell.row + dRow;
-      return row < 0 ? { row: 0, col: 0 } : { row, col: cell.col };
-    };
-    if (ts.dragFixed) ts.dragFixed = shift(ts.dragFixed);
-    if (ts.wordStart) ts.wordStart = shift(ts.wordStart);
-    if (ts.wordEnd) ts.wordEnd = shift(ts.wordEnd);
+    if (ts.dragFixed) ts.dragFixed = shiftCell(ts.dragFixed, dRow);
+    if (ts.wordStart) ts.wordStart = shiftCell(ts.wordStart, dRow);
+    if (ts.wordEnd) ts.wordEnd = shiftCell(ts.wordEnd, dRow);
   }
 
   function syncFromTerm(ts, state, term) {
@@ -544,10 +617,8 @@
     return {
       clear: clearAll,
       preserve: (fn) => preserveSelection(ts, fn),
-      onResize(colsChanged) {
-        if (!ts.active) return;
-        if (ts.preservingForNotice && !colsChanged) { positionOverlay(ts, state, term, el, helpers); return; }
-        clearAll();
+      resize(colsChanged, prevRows, runResize) {
+        resizeWithSelection(ts, state, term, el, helpers, clearAll, colsChanged, prevRows, runResize);
       },
       dispose() {
         clearOverlayState(ts);

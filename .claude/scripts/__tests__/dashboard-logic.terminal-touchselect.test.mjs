@@ -124,6 +124,8 @@ function makeEnv({ rows = ['git status --short  '], cols = 20, termRows = 10, vi
     constructor(opts) {
       this.opts = opts;
       this.options = { ...opts };
+      this.cols = opts.cols || cols;
+      this.rows = opts.rows || termRows;
       this.buffer = { active: makeBuffer(rows, cols, viewportY) };
       this.modes = { mouseTrackingMode: 'none' };
       this.scrollListeners = new Set();
@@ -185,7 +187,16 @@ function makeEnv({ rows = ['git status --short  '], cols = 20, termRows = 10, vi
       for (const cb of this.selectionListeners) cb();
     }
     scrollLines(n) { this.scrollLinesCalls.push(n); }
-    resize() {}
+    resize(nextCols, nextRows) {
+      const rowsChanged = nextRows !== this.rows;
+      this.cols = nextCols;
+      this.rows = nextRows;
+      // Match vendored xterm.js SelectionService: clear selection whenever rows change.
+      if (rowsChanged && this.selState) {
+        this.selState = null;
+        for (const cb of this.selectionListeners) cb();
+      }
+    }
     dispose() { this.disposed = true; }
   }
 
@@ -347,7 +358,13 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
     },
   });
   try {
-    const adapter = env.makeAdapter();
+    let adapter;
+    adapter = env.makeAdapter({
+      onNotice: (msg, sticky) => {
+        env.notices.push({ msg, sticky });
+        if (sticky) adapter.resize(20, 4); // Simulate syncNotice() -> fitVisibleEntries() losing 1 row.
+      },
+    });
     const inputs = [];
     adapter.onUserInput((d) => inputs.push(d));
     await adapter.mount(env.host, { cols: 20, rows: 5 });
@@ -704,6 +721,55 @@ test('scrollback trim shifts handle and hold drag anchors and stops drag when se
     dispatchTouch(env.window, term.element, 'touchmove', pAfter.x, pAfter.y, 3);
     assert.equal(ov.layer.hidden, true);
     assert.equal(term.getSelection(), '');
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#0 F2): scrolling both ends of a touch selection off screen dropped ts.active while leaving
+// xterm's selection set, so switching sessions, Find, History, or a modal failed to clear the highlight.
+test('scrolling selection off screen keeps it clearable by session change and restores overlay on scroll back', async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => (i === 0 ? 'git status --short  ' : `line ${i} output      `));
+  const env = makeEnv({ rows, cols: 20, termRows: 5 });
+  try {
+    const adapter = env.makeAdapter();
+    await adapter.mount(env.host, { cols: 20, rows: 5 });
+    const term = env.terms[0];
+    const holdAndScrollOff = () => {
+      term.buffer.active.viewportY = 0;
+      term.emitScroll();
+      const p = cellXY(6, 0);
+      dispatchTouch(env.window, term.element, 'touchstart', p.x, p.y);
+      env.fireTimers();
+      dispatchTouch(env.window, term.element, 'touchend', p.x, p.y);
+      const ov = env.overlay();
+      assert.equal(term.getSelection(), 'status');
+      assert.equal(ov.layer.hidden, false);
+      term.buffer.active.viewportY = 6;
+      term.emitScroll();
+      assert.equal(ov.layer.hidden, true);
+      return ov;
+    };
+
+    // Scrolling back while nothing cleared it restores the overlay and selection.
+    const ov = holdAndScrollOff();
+    term.buffer.active.viewportY = 0;
+    term.emitScroll();
+    assert.equal(term.getSelection(), 'status');
+    assert.equal(ov.layer.hidden, false);
+    adapter.clearTouchSelection();
+
+    // After scrolling off, session change (and Find, History, modal) still calls clearAll() -> term.clearSelection().
+    holdAndScrollOff();
+    const prevClears = term.clearSelectionCalls;
+    assert.equal(adapter.clearTouchSelection(), true);
+    assert.equal(term.clearSelectionCalls, prevClears + 1);
+    assert.equal(term.getSelection(), '');
+    term.buffer.active.viewportY = 0;
+    term.emitScroll();
+    assert.equal(term.getSelection(), '');
+    assert.equal(ov.layer.hidden, true);
     adapter.dispose();
   } finally {
     env.cleanup();

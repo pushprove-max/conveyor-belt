@@ -2560,3 +2560,67 @@ test('installCustomKeys passes Ctrl+V through when onPasteShortcut is omitted', 
     env.cleanup();
   }
 });
+
+// Bug it catches (#0 F1): vendored xterm.js SelectionService clears selection when rows change inside
+// state.term.resize(), so preserveTouchSelection must keep the selection and overlay across row shrinks.
+test('real vendored xterm.js keeps touch selection and overlay when preserveTouchSelection shrinks rows', async () => {
+  const env = makeRealXtermEnv();
+  const { window, doc, host } = env;
+  try {
+    let mountedTerm = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(options) {
+        super(options);
+        mountedTerm = this;
+      }
+    }
+    const holdTimers = [];
+    const origSetTimeout = window.setTimeout;
+    const origClearTimeout = window.clearTimeout;
+    host.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 160 });
+
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc, Terminal: SpyTerminal });
+    await adapter.mount(host, { cols: 20, rows: 5 });
+    const screen = host.querySelector('.xterm-screen');
+    screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 160, height: 80 });
+
+    await new Promise((resolve) => { adapter.write('git status --short\r\nline two\r\n', resolve); });
+    window.setTimeout = (fn, ms) => {
+      if (ms === window.DASH_TERM_TOUCHSELECT.TOUCH_HOLD_MS) {
+        holdTimers.push(fn);
+        return holdTimers.length;
+      }
+      return origSetTimeout.call(window, fn, ms);
+    };
+    window.clearTimeout = (id) => {
+      if (typeof id === 'number' && id >= 1 && id <= holdTimers.length) {
+        holdTimers[id - 1] = null;
+        return;
+      }
+      origClearTimeout.call(window, id);
+    };
+    const evStart = new window.Event('touchstart', { bubbles: true, cancelable: true });
+    evStart.touches = [{ identifier: 1, clientX: 6 * 8 + 2, clientY: 2 }];
+    mountedTerm.element.dispatchEvent(evStart);
+    for (const fn of holdTimers.splice(0)) if (fn) fn();
+    window.setTimeout = origSetTimeout;
+    window.clearTimeout = origClearTimeout;
+    const evEnd = new window.Event('touchend', { bubbles: true, cancelable: true });
+    evEnd.touches = [];
+    mountedTerm.element.dispatchEvent(evEnd);
+    assert.equal(mountedTerm.getSelection(), 'status');
+
+    adapter.preserveTouchSelection(() => {
+      adapter.resize(20, 4);
+    });
+    const layer = host.querySelector('.touch-sel-layer');
+    assert.equal(mountedTerm.getSelection(), 'status');
+    assert.equal(layer.hidden, false);
+    assert.equal(host.querySelector('.touch-sel-handle-start').hidden, false);
+    assert.equal(host.querySelector('.touch-sel-copy').hidden, false);
+
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});

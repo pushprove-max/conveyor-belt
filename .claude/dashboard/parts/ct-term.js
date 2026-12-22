@@ -708,10 +708,14 @@
     const dims = clampDims(cols, rows, state.cols, state.rows);
     const colsChanged = dims.cols !== state.cols;
     const sizeChanged = colsChanged || dims.rows !== state.rows;
+    const prevRows = state.rows;
     state.cols = dims.cols;
     state.rows = dims.rows;
-    state.term.resize(dims.cols, dims.rows);
-    if (sizeChanged && state.touchSelect) state.touchSelect.onResize(colsChanged);
+    if (sizeChanged && state.touchSelect) {
+      state.touchSelect.resize(colsChanged, prevRows, () => state.term.resize(dims.cols, dims.rows));
+    } else {
+      state.term.resize(dims.cols, dims.rows);
+    }
     return dims;
   }
 
