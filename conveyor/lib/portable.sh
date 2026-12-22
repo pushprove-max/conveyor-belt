@@ -609,3 +609,28 @@ p_commit_order() { # <target> <running> <versions_dir> [<plugin_root>] [<fetch_s
   done
   echo unknown-order
 }
+
+# Reads self-update-history.jsonl and prints "failed-before" or "cancelled-before" when the last completed entry for
+# <target_commit> was an automatic attempt that ended failed or cancelled. Prints nothing when absent, cleared by a
+# manual attempt or done entry, or for another target. Returns 1 on a symlink, non-regular file, or invalid JSONL.
+p_auto_hist_skip() { # <history_file> <target_commit>
+  local f=$1 tc=$2
+  [[ $tc =~ ^[0-9a-f]{40}$ ]] || return 0
+  [ ! -L "$f" ] || { echo "$f must not be a symlink" >&2; return 1; }
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] || { echo "$f must be a regular file" >&2; return 1; }
+  jq -rs --arg tc "$tc" '
+    to_entries
+    | map(
+        if (.value | type) != "object" then error("line \(.key + 1): history entry must be an object")
+        elif (.value.auto != null) and (.value.auto | type) != "boolean" then error("line \(.key + 1): history auto must be a boolean")
+        else .value end
+      )
+    | map(select(.target? | (type == "object") and .commit == $tc))
+    | last // null
+    | if . == null or .auto != true then ""
+      elif .state == "failed" then "failed-before"
+      elif .state == "idle" and .error == "cancelled" then "cancelled-before"
+      else "" end
+  ' "$f"
+}

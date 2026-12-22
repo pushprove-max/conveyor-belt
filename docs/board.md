@@ -1784,7 +1784,9 @@ The Board records each successful action in the ruling log.
   `updates.mode` in `host.json` is `auto` (the default setting), `updates.pin` is `null`, no update worker holds
   `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, the target is not
   an ancestor of the running commit and the commit order can be read (fetching the target into `mirror.git` first when
-  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), `updates.when` allows it
+  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), the last automatic attempt
+  for that target in `self-update-history.jsonl` did not end `failed` (`failed-before`) or `cancelled`
+  (`cancelled-before`, or `history-invalid` when the file is unreadable or a symlink), `updates.when` allows it
   (`idle`, or the UTC time is inside `updates.windowUtc`), and no project in `host.json` has a running card, release
   run, card waiting for a machine slot, or ready released issue or queued card (otherwise `self-update apply --auto`
   stops with state `idle` and reason `belt-busy`, writes no restart marker, and never enters the waiting drain). Outside

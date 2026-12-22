@@ -234,7 +234,7 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
 # A Board whose code is not in that checkout (one the plugin installed for a project: $BOARD is the install's) leaves
 # the checkout alone: no fetch, no move, no restart. Its update.json record has head, error, ahead and moved null and
 # install (board_install, dashboard_panels.sh); update_installed() then runs self-update check --json, writes
-# $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, skip/refused guards,
+# $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, skip/refused/history guards,
 # quiet-window timing, and an unlocked self-update.lock allow (backing off failed auto-checks for UPDATE_FAIL_BACKOFF seconds).
 UPDATE_FAIL_BACKOFF=3600
 # in_update_window <windowUtc> <epoch> -- 0 when <epoch>'s UTC HH:MM lies inside half-open [start, end), handling
@@ -294,10 +294,10 @@ _update_plugin_src() {
     . "$HERE/lib/install.sh" && releaserepo
   ) 2>/dev/null
 }
-# update_auto_skip <check_ok> <in_backoff> <status_ok> <status_json> <target_ver> <target_commit> <now> <dismissed_ok> <skipped>
+# update_auto_skip <check_ok> <in_backoff> <status_ok> <status_json> <target_ver> <target_commit> <now> <dismissed_ok> <skipped> <history_ok> <history_skip>
 # Prints a short skip reason when auto-apply must not run, or prints nothing when all guards allow apply --auto.
 update_auto_skip() {
-  local check_ok=$1 in_backoff=$2 status_ok=$3 sjson=$4 tver=$5 tcommit=$6 now=$7 d_ok=$8 skipped=$9
+  local check_ok=$1 in_backoff=$2 status_ok=$3 sjson=$4 tver=$5 tcommit=$6 now=$7 d_ok=$8 skipped=$9 h_ok=${10} hist_skip=${11}
   local mode pin_set when win run_commit vers=${XDG_DATA_HOME:-${HOME:-}/.local/share}/conveyor/versions root=${BOARD:+${BOARD%/*}} order='' src=''
   [ "$in_backoff" = 0 ] || { echo backoff; return 0; }
   [ "$check_ok" = 1 ] || { echo check-failed; return 0; }
@@ -316,6 +316,8 @@ update_auto_skip() {
   if jq -e --arg tc "$tcommit" 'any(.projects[]?; (.refused | objects) and .refused.commit == $tc)' <<<"$sjson" >/dev/null 2>&1; then
     echo refused; return 0
   fi
+  [ "$h_ok" = 1 ] || { echo history-invalid; return 0; }
+  [ -z "$hist_skip" ] || { echo "$hist_skip"; return 0; }
   if [ "$when" = window ]; then
     in_update_window "$win" "$now" || { echo outside-window; return 0; }
   elif [ "$when" != idle ]; then
@@ -382,7 +384,7 @@ _conveyor_update_payload() {
 update_installed() {
   local inst=$1 conv=${BOARD%/*}/conveyor/conveyor.sh mach=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/machine now fail_at='' in_backoff=0 backoff_until=''
   local errf s_out='' s_rc=0 s_ok=0 sjson='{}' c_out='' c_rc=0 c_ok=0 cjson='null' c_err='' prev_check='null'
-  local tver='' tcommit='' skipped='' d_ok=1 skip_reason='' auto_applied=false apply_out='' apply_rc=0 errs=() err_txt='' _e=''
+  local tver='' tcommit='' skipped='' d_ok=1 h_ok=1 hist_skip='' skip_reason='' auto_applied=false apply_out='' apply_rc=0 errs=() err_txt='' _e=''
   now=$(date +%s)
   fail_at=$(cat "$CACHE/conveyor-update-failed-at" 2>/dev/null) || fail_at=''
   if [[ $fail_at =~ ^[0-9]+$ ]] && [ "$fail_at" -le "$now" ] && [ $((now - fail_at)) -lt "$UPDATE_FAIL_BACKOFF" ]; then
@@ -433,7 +435,11 @@ update_installed() {
     skipped=$(read_update_dismissed "$OUT/update-dismissed.json" 2>"$errf") || {
       d_ok=0; errs+=("$(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)"); skipped=''
     }
-    skip_reason=$(update_auto_skip "$c_ok" "$in_backoff" "$s_ok" "$sjson" "$tver" "$tcommit" "$now" "$d_ok" "$skipped")
+    : > "$errf"
+    hist_skip=$(p_auto_hist_skip "$mach/self-update-history.jsonl" "$tcommit" 2>"$errf") || {
+      h_ok=0; errs+=("self-update history invalid: $(tr '\n\t' '  ' <"$errf" | tr -s ' ' | cut -c1-200)"); hist_skip=''
+    }
+    skip_reason=$(update_auto_skip "$c_ok" "$in_backoff" "$s_ok" "$sjson" "$tver" "$tcommit" "$now" "$d_ok" "$skipped" "$h_ok" "$hist_skip")
     if [ -z "$skip_reason" ] && _update_worker_running "$mach/self-update.lock"; then
       skip_reason=in-progress
     fi

@@ -37,7 +37,7 @@ _su_commit_ver() { # <commit>
   printf '%s\n' "$v"
 }
 
-_su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver> <target_commit> <auto_pin> <reason> <busy_json> <error> <started_at> <completed_at>
+_su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver> <target_commit> <auto_pin> <reason> <busy_json> <error> <started_at> <completed_at> [auto]
   local now
   now=$(_su_now_utc)
   jq -cn \
@@ -45,6 +45,7 @@ _su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver
     --arg fv "$4" --arg fc "$5" --arg tv "$6" --arg tc "$7" \
     --argjson ap "$8" --arg r "$9" --argjson busy "${10}" \
     --arg err "${11}" --arg sa "${12}" --arg ua "$now" --arg ca "${13}" \
+    --argjson au "${14:-false}" \
     '{
       state: $st,
       kind: $k,
@@ -52,6 +53,7 @@ _su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver
       from: {version: (if $fv != "" then $fv else null end), commit: (if $fc != "" then $fc else null end)},
       target: {version: (if $tv != "" then $tv else null end), commit: (if $tc != "" then $tc else null end)},
       autoPin: $ap,
+      auto: $au,
       reason: $r,
       busyCards: $busy,
       error: (if $err != "" then $err else null end),
@@ -90,12 +92,14 @@ _su_busy_json() { # <busy string from restartbusy()>
 }
 
 _su_write_phase() { # <state> <step> [busy_json] [error] [completed]
-  local st=$1 step=$2 busy=${3:-[]} err=${4:-} done_at='' js
+  local st=$1 step=$2 busy=${3:-[]} err=${4:-} done_at='' au=false js
   [ "${5:-}" != 1 ] || done_at=$(_su_now_utc)
+  [ "${SU_J_AUTO:-0}" != 1 ] || au=true
   js=$(_su_state_build "$st" "$SU_J_KIND" "$step" "$SU_J_FROM_VER" "$SU_J_FROM_SHA" \
-    "$SU_J_VER" "$SU_J_SHA" "$SU_J_AUTOPIN" "$SU_J_REASON" "$busy" "$err" "$SU_J_STARTED" "$done_at") || return 1
-  _su_state_write "$js" || return 1
+    "$SU_J_VER" "$SU_J_SHA" "$SU_J_AUTOPIN" "$SU_J_REASON" "$busy" "$err" "$SU_J_STARTED" "$done_at" "$au") || return 1
+  # Record history before publishing the terminal state so readers that observe completion also see the entry.
   [ "${5:-}" != 1 ] || _su_history_append "$js" || return 1
+  _su_state_write "$js" || return 1
 }
 
 # Writes idle/belt-busy to self-update.json without appending to history (busy polls must not crowd history or look
@@ -103,7 +107,7 @@ _su_write_phase() { # <state> <step> [busy_json] [error] [completed]
 _su_write_belt_busy() { # <step> <from_ver> <from_sha> <ver> <sha> <busy_json> [started_at]
   local step=$1 fv=$2 fc=$3 tv=$4 tc=$5 busy=$6 sa=${7:-} now js
   now=$(_su_now_utc)
-  js=$(_su_state_build idle update "$step" "$fv" "$fc" "$tv" "$tc" false belt-busy "$busy" "" "${sa:-$now}" "$now") || return 1
+  js=$(_su_state_build idle update "$step" "$fv" "$fc" "$tv" "$tc" false belt-busy "$busy" "" "${sa:-$now}" "$now" true) || return 1
   _su_state_write "$js"
 }
 
@@ -731,7 +735,7 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason> 
   from_sha=$(_su_running_commit)
   [ -z "$from_sha" ] || from_ver=$(_su_commit_ver "$from_sha")
   started=$(_su_now_utc)
-  init=$(_su_state_build staging "$kind" 1 "$from_ver" "$from_sha" "$ver" "$sha" "$ap" "$reason" '[]' '' "$started" '') || return 1
+  init=$(_su_state_build staging "$kind" 1 "$from_ver" "$from_sha" "$ver" "$sha" "$ap" "$reason" '[]' '' "$started" '' "$is_auto") || return 1
   _su_state_write "$init" || return 1
   job=$(mktemp "$MACH/self-update.job.XXXXXX") || return 1
   chmod 600 "$job" || { rm -f "$job"; return 1; }
@@ -750,7 +754,7 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason> 
 
 # `conveyor.sh self-update apply [--target <sha|tag>] [--now] [--auto]`
 selfupdate_apply() {
-  local target='' now=0 auto=0 pol chan='' ca='' sha='' ver='' run='' resolved='' order='' src='' busy='' brc=0 from_ver=''
+  local target='' now=0 auto=0 pol chan='' ca='' sha='' ver='' run='' resolved='' order='' hskip='' src='' busy='' brc=0 from_ver=''
   while [ $# -gt 0 ]; do
     case $1 in
       --target) [ $# -ge 2 ] || { echo "conveyor: --target requires a value" >&2; return 2; }; target=$2; shift 2 ;;
@@ -796,6 +800,14 @@ selfupdate_apply() {
     fi
     if [ -n "$order" ]; then
       echo "conveyor: auto-update skipped ($order) for $ver (${sha:0:7})"
+      return 0
+    fi
+    hskip=$(p_auto_hist_skip "$SU_HIST" "$sha" 2>&1) || {
+      echo "conveyor: auto-update could not read $SU_HIST: ${hskip:-invalid history}" >&2
+      return 1
+    }
+    if [ -n "$hskip" ]; then
+      echo "conveyor: auto-update skipped ($hskip) for $ver (${sha:0:7})"
       return 0
     fi
     busy=$(_su_belt_busy) || brc=$?
@@ -885,7 +897,7 @@ selfupdate_cancel() {
     if [ "$cur_st" = draining ]; then
       if [ ! -f "$SU_LOCK" ] || ( flock -n 9 ) 9<"$SU_LOCK" 2>/dev/null; then
         js=$(jq -c --arg now "$(_su_now_utc)" '.state = "idle" | .busyCards = [] | .error = "cancelled" | .updatedAt = $now | .completedAt = $now' "$SU_STATE" 2>/dev/null) \
-          && _su_state_write "$js" || :
+          && _su_history_append "$js" && _su_state_write "$js" || :
       fi
     fi
   fi

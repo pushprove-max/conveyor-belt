@@ -1848,6 +1848,14 @@ issue or queued card is ready in any project, the update stops with state `idle`
 restart marker. The next update pass checks again. A manual `self-update apply` drains as before. A card that becomes
 ready during the short restart waits only for `RESTART_LIMIT`.
 
+An automatic update does not repeat a target commit whose last automatic attempt ended `failed` or `cancelled`. Before
+it starts an apply, the Board's update pass and `self-update apply --auto` read `self-update-history.jsonl` in
+`~/.config/conveyor/machine/`. If the last entry for the target commit is an automatic attempt with state `failed`,
+automatic update skips it with the reason `failed-before`. If it is an automatic attempt with state `idle` and error
+`cancelled`, automatic update skips it with the reason `cancelled-before`. If `self-update-history.jsonl` is a symlink
+or cannot be read, automatic update skips it with the reason `history-invalid`. A new target commit or a manual
+`self-update apply` clears the skip for that target, and the Board's update row shows the skip reason.
+
 When a loop turn starts no card because the machine holds back new cards, the loop prints the refusal reason from
 `room.json` once until the reason changes. This covers the machine cap, the host pause, another project's turn, an
 unread host file, a machine lock timeout, and a restart marker. For a restart marker, the loop prints the reason once

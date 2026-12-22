@@ -4285,10 +4285,12 @@ Subcommands:
   and accepts `--limit` from `1` to `50`.
 - `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. `--now` skips waiting
   for cards when no release run is active. `--auto` returns `0` with no change when `updates.pin` is set, `updates.mode`
-  is not `auto`, the machine already runs the target, the target is an ancestor of the running commit (`older`), or the
-  commit order cannot be read (`unknown-order`). When any project in `host.json` has a running card, a release run, a
-  card waiting for a machine slot, or a ready released issue or queued card, `--auto` writes state `idle` and reason
-  `belt-busy` with no restart marker, returns `0`, and never enters the waiting drain.
+  is not `auto`, the machine already runs the target, the target is an ancestor of the running commit
+  (`older`), the commit order cannot be read (`unknown-order`), or the last automatic attempt for that target in
+  `self-update-history.jsonl` ended `failed` (`failed-before`) or `cancelled` (`cancelled-before`). When
+  `self-update-history.jsonl` is a symlink or cannot be read, `--auto` exits `1`. When any project in `host.json` has a
+  running card, a release run, a card waiting for a machine slot, or a ready released issue or queued card, `--auto`
+  writes state `idle` and reason `belt-busy` with no restart marker, returns `0`, and never enters the waiting drain.
 - `self-update rollback [<tag|sha>] [--now] [--reason <text>]`: switches to the given target or the previous taken
   local install and sets `updates.pin` automatically so auto-update stays paused.
 - `self-update cancel`: requests cancellation during `staging` or `precheck`, or cancels a waiting drain. It refuses
