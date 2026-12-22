@@ -277,3 +277,21 @@ t_relffbehind() {
     && jq -e '(.moved // false) == false' "$run" > /dev/null \
     || fail "release did not fast-forward cleanly to $m: $(cat "$run"); $out"
 }
+
+# Issue 3939. Bugs it catches: (1) idlerule() did not leave out whole lines from whole-<issue> cards (which have no end
+# step), so Merge PR idle never merged the landing pull request; (2) an open card with only a picked line and no end step
+# must still hold the merge alongside that whole line.
+t_idlemergewhole() {
+  local out
+  setup '[]'; la_prstub; tune '.push.landAs = "pr" | .push.prMerge = "idle"'
+  la_land 1; la_eng push c1 1 > /dev/null 2>&1 || fail "push of c1 failed: $(tail -n 1 "$ST/cards.jsonl")"
+  la_rec eval 'l=$(line whole-10 10 whole none "{\"reason\":\"\",\"followups\":[]}" &&
+    line c2 2 picked ok "{\"title\":\"Open\"}") && locked append "$l"' || fail "could not seed whole-10 and open c2"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed while c2 was picked: $out"
+  [ "$(la_prst 7)" = OPEN ] && ! grep -q '^pr merge' "$STUB/pr-calls" \
+    || fail "idlemerge merged #7 while card c2 had only a picked line: $(cat "$STUB/pr-calls")"
+  la_rec eval 'l=$(line c2 2 closed ok "{}") && locked append "$l"' || fail "could not close c2"
+  out=$(la_eng eval 'cd "$R" && idlemerge' 2>&1) || fail "idlemerge failed with only ended cards and whole-10: $out"
+  [ "$(la_prst 7)" = MERGED ] && grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" \
+    || fail "idlemerge did not merge #7 when only ended cards and whole-10 were in the records: $(cat "$STUB/pr-calls"); $out"
+}
