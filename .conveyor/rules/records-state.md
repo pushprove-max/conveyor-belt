@@ -10,5 +10,8 @@ Core: yes
   as `conveyor/pylib/tables.py` does. When it fails, report the failure.
 - Take the lock before you read the state you change. Never read first and lock later. Test a second writer that
   acts between the read and the write, through the real caller.
+- A plan may read outside the lock only when its commit checks each value it rests on again under the lock. A value
+  that changed makes the commit pass over that candidate or plan again. Test changing the value between the plan and
+  the commit, through the real caller.
 - A cursor or time-ordered scan orders and resumes on (time, id), not time alone. Retries keep all inputs. Test two
   cards of one second across a page limit.
