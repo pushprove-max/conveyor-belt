@@ -46,8 +46,9 @@
     const meta = h('p', 'row-meta');
     meta.append(S.ctx.issueLink({ name: typeof x.kind === 'string' && x.kind ? x.kind : x.card }), S.ctx.tag(S.d.repo), ...(x.cardKind === 'followup' ? [S.ctx.chip('Follow-up', 'info')] : []),
       ...[laneWait(x.cardKind)].filter(Boolean).map((t) => S.ctx.chip(t, 'quiet')));
-    // While Select is on, its box in place of Start now (parts/board-select.js).
-    li.append(...selBox(li, sel, String(x.card)), t, meta, ...[sel ? null : startOn(x)].filter(Boolean));
+    const head = h('div', 'row-main bcard-top bcard-top-wrap');
+    head.append(...selBox(li, sel, String(x.card)), t);
+    li.append(head, meta, ...[startOn(x)].filter(Boolean));
     return li;
   }
   // Filter cards like issues, with the card id in place of the issue number.

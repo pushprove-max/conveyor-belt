@@ -138,7 +138,7 @@ test('glide() batches all card geometry reads before any style writes across one
   }
 });
 
-// Bug it catches: batching glide() or precomputing card places breaks card DOM order, keyboard focus, Select mode
+// Bug it catches: batching glide() or precomputing card places breaks card DOM order, keyboard focus, row
 // checkboxes/bar, open Held folds, or scroll position across live queue reorders.
 test('live queue reorders keep card movement, focus, selection, open folds and scroll position', () => {
   const w = v2({ query: '?tab=overview&view=board', rects: true }), data = full();
@@ -170,8 +170,7 @@ test('live queue reorders keep card movement, focus, selection, open folds and s
   assert.equal(body.scrollTop, 120, 'scroll position stays unchanged');
   advance(w, 280);
 
-  // Turn Select on, check #20 and #22, focus #20's checkbox, and reorder again.
-  body.querySelector('[data-act="select-queue"]').click();
+  // Check #20 and #22 using the always-on checkboxes, focus #20's checkbox, and reorder again.
   body.querySelector('.bcard[data-issue="20"] [data-act="select-row"]').click();
   body.querySelector('.bcard[data-issue="22"] [data-act="select-row"]').click();
   const box20 = body.querySelector('.bcard[data-issue="20"] [data-act="select-row"]');
@@ -181,11 +180,11 @@ test('live queue reorders keep card movement, focus, selection, open folds and s
   second.panels.board.data.queue = [c21, c22, c20, c76];
   next(w, second);
 
-  assert.deepEqual(queueIds(), ['21', '22', '20', '76'], 'Queue reflects second live reorder under Select');
+  assert.deepEqual(queueIds(), ['21', '22', '20', '76'], 'Queue reflects second live reorder with rows checked');
   assert.equal(w.document.activeElement, body.querySelector('.bcard[data-issue="20"] [data-act="select-row"]'), 'focus stays on the selected card checkbox');
   assert.equal(body.querySelector('.bcard[data-issue="20"]').classList.contains('sel-on'), true, '#20 stays selected');
   assert.equal(body.querySelector('.bcard[data-issue="22"]').classList.contains('sel-on'), true, '#22 stays selected');
   assert.equal(body.querySelector('.bcard[data-issue="21"]').classList.contains('sel-on'), false, '#21 stays unselected');
   assert.match(w.document.querySelector('.board-selbar').textContent, /2 selected/, 'selection bar keeps the count');
-  assert.equal(body.scrollTop, 120, 'scroll position stays unchanged across Select reorder');
+  assert.equal(body.scrollTop, 120, 'scroll position stays unchanged across reorder with rows checked');
 });

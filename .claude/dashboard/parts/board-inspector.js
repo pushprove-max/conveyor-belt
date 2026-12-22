@@ -174,7 +174,7 @@
     const head = h('div', 'board-insp-sec-head');
     head.append(h('h4', 'board-label', `Models · ${label === 'Project models' ? 'Project defaults' : label}`));
     sec.append(head);
-    seats(sec, item, P, false, { editLabel: 'Edit', saveLabel: 'Save changes' });
+    seats(sec, item, P, { editLabel: 'Edit', saveLabel: 'Save changes' });
     return sec;
   }
 
@@ -213,8 +213,8 @@
     if (col === 'held') {
       body.append(holdGuidance(item));
       sliceList(body, item);
-      heldWhy(body, item, false);
-      changeView(body, item, false);
+      heldWhy(body, item);
+      changeView(body, item);
       return;
     }
     const qtags = S.ctx.h('div', 'board-tags');

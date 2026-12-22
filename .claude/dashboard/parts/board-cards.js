@@ -350,12 +350,11 @@
     }
   }
   // What a card held by more than the owner offers: removing the label that holds it (confirmed once), or why it is not
-  // queued from here. bare: no button (Select is on).
-  function heldWhy(card, item, bare) {
+  // queued from here.
+  function heldWhy(card, item) {
     const h = S.ctx.h, t = `#${item.issue}`, labels = labelsOf(item);
     if (S.unlabeled.has(item.issue)) { unlabeledNotice(card); return; }
     if (unlabelable(item)) {
-      if (bare) return;
       const what = `${labels.length === 1 ? 'the label' : 'the labels'} ${labels.join(', ')}`;
       const armed = S.armed === `unlabel:${item.issue}`;
       const b = button(armed ? `Click again: remove ${what} from ${t} on GitHub` : `Remove ${what} and queue it`, armed ? 'board-danger' : 'btn-quiet', 'unlabel',
@@ -379,8 +378,8 @@
   }
   // ---- a card's own builder, reviewer and judge: parts/board-seats.js (projectOf, seats, seatsNote) ----
 
-  // Compact Queue Studio list row: checkbox (when Select is on), #N, clean priority badge, title, concise status/hold
-  // tags (Split · N parts, no ICONS.quiet minus-bar glyph), and model summary. Full details live in parts/board-inspector.js.
+  // Compact Queue Studio list row: always-on checkbox, #N, clean priority badge, title, concise status/hold tags
+  // (Split · N parts, no ICONS.quiet minus-bar glyph), and model summary. Full details live in parts/board-inspector.js.
   function card(col, item) {
     const h = S.ctx.h, ctx = S.ctx, el = h('li', 'bcard'), sel = selKey(item);
     el.dataset.col = col; el.dataset.issue = String(item.issue);
@@ -391,7 +390,7 @@
     if (item.priority) head.append(metaChip(item.priority, item.priority === 'P0' || item.priority === 'P1' ? 'warn' : 'quiet'));
     head.append(h('span', 'board-title', item.title || 'untitled'));
     el.append(head);
-    waitingCard(el, col, item, !!sel);
+    waitingCard(el, col, item);
     return el;
   }
   // The tag of a queued row of a kind whose lanes all hold a card while lending is off (the snapshot's queue.laneBusy,
@@ -485,8 +484,8 @@
   // forms). issueLink opens the inline drawer for a local project's #N issue, else links to its issue address or renders
   // plain text; any other r is its text.
   const refOf = (url) => (r) => { const x = S.ctx.text.issueRef(url, r); return x ? S.ctx.issueLink(x.url || x.name ? x : { ...x, repo: S.d.repo }) : String(r); };
-  // Compact row body in Held or Queue (card). bare: Select is on (no drag/keys/move buttons).
-  function waitingCard(el, col, item, bare) {
+  // Compact row body in Held or Queue (card). Row drag, arrow keys and phone move buttons stay active with checkboxes.
+  function waitingCard(el, col, item) {
     const h = S.ctx.h, tags = cardTags(col, item);
     tags.classList.add('bcard-meta');
     const isSplit = Boolean(splitHold(item) || slicesOf(item).length);
@@ -498,27 +497,24 @@
     if (tags.firstChild) el.append(tags);
     if (col === 'held' && S.unlabeled.has(item.issue)) unlabeledNotice(el);
     statusNotices(el, item, 'released');
-    if (!bare) moves(el, item, col);
+    moves(el, item, col);
   }
   // A card the pick held again after someone changed its text since your release (the snapshot's open.held changed:
   // {by, before, now}, lib/snapshot.sh): Show the change shows the text you said yes to and the text now, side by side,
-  // or one above the other on a narrow screen. The issues
-  // whose change is open stay so across redraws, and in Select (bare: the comparison open, with no button).
+  // or one above the other on a narrow screen. The issues whose change is open stay so across redraws.
   const changeOpen = new Set();
-  function changeView(el, item, bare) {
+  function changeView(el, item) {
     const h = S.ctx.h, c = item.changed;
     if (!c || typeof c !== 'object' || typeof c.by !== 'string' || !c.by) return;
     const open = changeOpen.has(item.issue);
-    if (!bare) {
-      const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes and the text now`,
-        () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
-      b.setAttribute('aria-expanded', String(open));
-      // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
-      // for dragging; nothing stands in for this button, so it shows at every width.
-      const acts = h('div', 'board-acts');
-      acts.append(b);
-      el.append(acts);
-    }
+    const b = button(open ? 'Hide the change' : 'Show the change', 'btn-quiet', 'show-change', `#${item.issue}: the text at your yes and the text now`,
+      () => { if (changeOpen.has(item.issue)) changeOpen.delete(item.issue); else changeOpen.add(item.issue); draw(); });
+    b.setAttribute('aria-expanded', String(open));
+    // Its own row, not the card's .board-moves: the stylesheet shows those only at phone width, where they stand in
+    // for dragging; nothing stands in for this button, so it shows at every width.
+    const acts = h('div', 'board-acts');
+    acts.append(b);
+    el.append(acts);
     if (!open) return;
     const before = typeof c.before === 'string' ? c.before : 'Not kept: the text at your yes was not saved', now = typeof c.now === 'string' ? c.now : '';
     const box = h('div', 'rules-change');
@@ -530,8 +526,6 @@
       const side = (label, text) => { const p = h('div', 'rules-change-side'); p.append(h('p', 'reason', label), S.ctx.textRows(text, 'seen', 'Copy the text')); return p; };
       box.append(side('At your yes', before), side('Now', now));
     }
-    // In Select a press on the row checks it (board-select.js listen()), so the bare comparison has no Copy buttons.
-    if (bare) box.querySelectorAll('.output-acts').forEach((x) => x.remove());
     el.append(box);
   }
   // ---- a card's own lines on the rows of On the belt, Needs you and Landed today ----

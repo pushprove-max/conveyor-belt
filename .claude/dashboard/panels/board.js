@@ -182,7 +182,9 @@
       acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
         k < seq.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
         button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
-      li.append(...selBox(li, sel, id), h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'), ...(sel ? [] : [acts]));  // Select on: its box, no button (parts/board-select.js)
+      const head = h('div', 'row-main bcard-top bcard-top-wrap');
+      head.append(...selBox(li, sel, id), h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'));
+      li.append(head, acts);
       return [id, li];
     }));
     const placed = seq.map((n) => pins.get(n) || drawn.get(n)); return xs.length ? placed.concat(rows.slice(top)) : placed;
@@ -616,7 +618,7 @@
     const head = h('h3', 'board-head', title);
     head.id = `board-col-${key}`;
     const count = h('span', 'panel-count');
-    head.append(count, headButton(key));  // Select (parts/board-select.js)
+    head.append(count);
     // On a phone (ct-floor.css) Held is its heading and count until tapped open; wider, the button is not shown and the
     // column is always open.
     if (key === 'held') {
@@ -753,14 +755,14 @@
     listPane.addEventListener('click', (e) => {
       if (!e.target || !e.target.closest) return;
       const row = e.target.closest('.bcard');
-      if (!row || !row.dataset.issue || row.hasAttribute('data-sel')) return;
-      if (e.target.closest('a, button, input, select, summary, [data-sel]')) return;
+      if (!row || !row.dataset.issue) return;
+      if (e.target.closest('a, button, input, select, summary, .sel-box')) return;
       openInspector(inspIssue(row), row.dataset.col, row);
     });
     listPane.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       const row = e.target && e.target.closest ? e.target.closest('.bcard') : null;
-      if (!row || e.target !== row || !row.dataset.issue || row.hasAttribute('data-sel')) return;
+      if (!row || e.target !== row || !row.dataset.issue) return;
       e.preventDefault();
       openInspector(inspIssue(row), row.dataset.col, row);
     });
@@ -801,7 +803,7 @@
         // "Nothing queued", but not over a card with no GitHub issue to build next (soon); filtered, "no match" when no group shows.
         const fg = followGroups(fu), listed = (raw[k] || []).length + fu.soon.length;
         const none = () => (fg.length ? null : filtering() && listed ? unmatched('li', UNMATCHED[k]) : queueEmpty(raw.held));
-        more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()].filter(Boolean))); lock(list); }, PAGE, old);
+        more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()].filter(Boolean))); lock(list); selAll(col.querySelector('.board-head'), list.children); }, PAGE, old);
         rows(col.querySelector(':scope > .board-followups'), fg); one(col.querySelector('.board-head'), col.querySelector('.board-head > .chip'), queueChip(fu));
       }
       // The group of issues built and waiting for a deploy, under Queue: kept in place too, with Show more over it.
@@ -931,7 +933,7 @@
   ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts, chipParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, headButton, selKey, selBox, selAll, selDrawn,
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, selKey, selBox, selAll, selDrawn,
     ensureSelected, drawInspector, openInspector, closeDrawer } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).

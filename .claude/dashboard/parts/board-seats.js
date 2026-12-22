@@ -191,13 +191,11 @@
     if (bys.includes('judge')) return "Judge's pick";
     return 'Project models';
   }
-  // bare: the line alone, with no button or form (Select is on, parts/board-select.js).
   // opts: optional { editLabel, saveLabel } so the Issue Inspector can show Edit / Save changes.
-  function seats(el, item, P, bare, opts = {}) {
+  function seats(el, item, P, opts = {}) {
     const h = S.ctx.h, n = item.issue, own = ownSeats(n, P), t = `#${n}`, key = seatKey(P, n);
     const box = h('div', 'board-seats');
     const line = seatList(item, P);
-    if (bare) { box.append(line); el.append(box); return; }
     const open = S.seats && S.seats.issue === n && S.seats.repo === P.repo;
     const b = button(opts.editLabel || 'Settings', 'btn-quiet', 'seats', `The builder, reviewer and judge of ${t}`, () => {
       // base: the seats as the form opened, so Save sends only a seat changed in the form, not one that changed since

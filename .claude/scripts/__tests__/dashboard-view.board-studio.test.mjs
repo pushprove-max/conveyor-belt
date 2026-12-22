@@ -2,6 +2,7 @@
 // Queue Studio layout, compact rows, Issue Inspector controls, control reply reflection, narrow slide-over drawer,
 // and CT_OVERLAYS.focusQueuedCard() (slice 2 of #3908). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { cases, full, next, settle, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
@@ -542,4 +543,195 @@ test('Queue Studio filters: new snapshot refreshes counts in Status chip, open p
   assert.equal(pop.querySelector('[data-filter="count:queued"] .panel-count')?.textContent, '3');
   assert.equal($(w, '#sub-board .sub-count')?.textContent, '6');
   assert.ok(board.querySelector('select[data-act="barea"] option[value="area:new"]'), 'new snapshot area metadata refreshes');
+});
+
+// Bug it catches (D10): actionable rows hid checkboxes behind a Select mode toggle, row clicks fought with checkbox
+// clicks, or group Select all swept in nested follow-up rows or failed to show/hide the sticky .board-selbar.
+test('Queue Studio bulk select: always-on checkboxes without Select toggle and group Select all toggles .board-selbar', () => {
+  const d = studioData();
+  d.panels.board.data.cards = [
+    { card: 'c-pin-1', kind: 'followup', cardKind: 'followup', title: 'Pinned followup card', held: false },
+    { card: 'c-fu-2', kind: 'followup', cardKind: 'followup', title: 'Queued followup card', held: false },
+  ];
+  d.panels.board.data.control.order = ['c-pin-1'];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const board = shown(w, 'board');
+  assert.equal(board.querySelector('.board-sel, [data-act="select-queue"], [data-act="select-held"]'), null, 'no Select mode toggle rendered');
+  for (const id of [20, 21, 22, 76, 77, 78]) {
+    assert.ok(bcard(w, id).querySelector('.sel-box[role="checkbox"][aria-checked="false"]'), `row #${id} has always-on checkbox`);
+  }
+  assert.ok(board.querySelector('.board-pin[data-card="c-pin-1"] .sel-box[role="checkbox"]'), 'pinned card row has always-on checkbox');
+  assert.ok(board.querySelector('.queue-group [data-card="c-fu-2"] .sel-box[role="checkbox"]'), 'follow-up card row has always-on checkbox');
+  assert.equal(board.querySelector('.board-selbar'), null, 'bulk bar hidden when nothing checked');
+
+  // Row body click inspects #21 without checking it; checkbox click checks #77 without changing inspected issue.
+  bcard(w, 21).click();
+  assert.equal(insp(w).dataset.issue, '21');
+  assert.equal(bcard(w, 21).querySelector('.sel-box').getAttribute('aria-checked'), 'false');
+  bcard(w, 77).querySelector('.sel-box').click();
+  assert.equal(insp(w).dataset.issue, '21', 'checkbox click leaves inspected issue unchanged');
+  assert.equal(bcard(w, 77).querySelector('.sel-box').getAttribute('aria-checked'), 'true');
+  assert.match(board.querySelector('.board-selbar .sel-count').textContent, /1 selected/);
+
+  // Clear #77, then click Select all on Up Next (build order); verify queued issue rows toggle and bar appears.
+  board.querySelector('.board-selbar .sel-clear').click();
+  const queueAll = column(w, 'queue').querySelector(':scope > .board-head [data-act="select-all"]');
+  assert.equal(queueAll.textContent, 'Select all 4', 'Up Next Select all counts the 3 queued issues + 1 pinned card');
+  queueAll.click();
+  for (const id of [20, 21, 22]) {
+    assert.equal(bcard(w, id).querySelector('.sel-box').getAttribute('aria-checked'), 'true', `#${id} checked by Select all`);
+  }
+  assert.equal(board.querySelector('.board-pin[data-card="c-pin-1"] .sel-box').getAttribute('aria-checked'), 'true', 'pinned card checked by Select all');
+  assert.equal(board.querySelector('.queue-group [data-card="c-fu-2"] .sel-box').getAttribute('aria-checked'), 'false', 'Up Next Select all does not sweep in follow-up group');
+  assert.ok(board.querySelector('.board-selbox .board-selbar'), 'sticky bulk bar shown inside .board-selbox');
+  assert.equal(board.querySelector('.board-selbar .sel-count').textContent, '4 selected');
+  assert.equal(queueAll.textContent, 'Clear these 4');
+
+  // Clicking Clear these unchecks every row in the group and hides the bulk bar.
+  queueAll.click();
+  for (const id of [20, 21, 22]) {
+    assert.equal(bcard(w, id).querySelector('.sel-box').getAttribute('aria-checked'), 'false', `#${id} unchecked by Clear these`);
+  }
+  assert.equal(board.querySelector('.board-selbar'), null, 'bulk bar hides after Clear these');
+
+  // Held group Select all toggles only that group's rows without toggling the group fold.
+  // (With no control reply yet, lanesOf() puts both #77 and #78 in "you" while #76 stays in "split".)
+  const grp = column(w, 'held').querySelector('details[data-group="you"]');
+  const grpAll = grp.querySelector('[data-act="select-all"]');
+  assert.equal(grp.open, true);
+  grpAll.click();
+  assert.equal(grp.open, true, 'Select all inside summary does not collapse the group');
+  assert.equal(bcard(w, 77).querySelector('.sel-box').getAttribute('aria-checked'), 'true');
+  assert.equal(bcard(w, 78).querySelector('.sel-box').getAttribute('aria-checked'), 'true');
+  assert.equal(bcard(w, 76).querySelector('.sel-box').getAttribute('aria-checked'), 'false');
+  assert.equal(board.querySelector('.board-selbar .sel-count').textContent, '2 selected');
+});
+
+// Bug it catches (D18): Close issue in the bulk bar skipped the two-click arming guard or failed to POST
+// control close-issue for each checked GitHub issue (or tried to close a non-issue card).
+test('Queue Studio bulk select: two-click Close issue sends POST control close-issue for each checked issue', async () => {
+  const d = studioData();
+  d.panels.board.data.cards = [{ card: 'c-orphan-1', kind: 'followup', title: 'Orphan held card', held: true }];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const board = shown(w, 'board');
+  bcard(w, 20).querySelector('.sel-box').click();
+  bcard(w, 77).querySelector('.sel-box').click();
+  board.querySelector('.bcard[data-card="c-orphan-1"] .sel-box').click();
+
+  const closeBtn = () => board.querySelector('.board-selbar [data-act="sel-close"]');
+  closeBtn().click();
+  assert.equal(w.posts.length, 0, 'first click only arms Close issue');
+  assert.equal(closeBtn().dataset.armed, '', 'Close issue armed after first click');
+  assert.match(closeBtn().textContent, /Click again to close 2 issues/);
+
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('ok') };
+  closeBtn().click();
+  for (let i = 0; i < 6; i++) await settle();
+
+  assert.deepEqual(
+    w.posts.map((p) => p.body),
+    [
+      { action: 'close-issue', args: ['20'], repo: 'sample' },
+      { action: 'close-issue', args: ['77'], repo: 'sample' },
+    ],
+    'Close issue sends POST control close-issue once per checked GitHub issue and skips non-issue card',
+  );
+  assert.match(board.querySelector('.board-note').textContent, /Closed 2 issues: #20, #77.*Skipped 1: no GitHub issue \(c-orphan-1\)/);
+});
+
+// Bug it catches (D19): clicking Clear in the bulk bar left row checkboxes checked or kept .board-selbar visible.
+test('Queue Studio bulk select: Clear unchecks all checked rows and hides .board-selbar', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, studioData());
+  const board = shown(w, 'board');
+  bcard(w, 20).querySelector('.sel-box').click();
+  bcard(w, 76).querySelector('.sel-box').click();
+  assert.equal(board.querySelector('.board-selbar .sel-count').textContent, '2 selected');
+
+  board.querySelector('.board-selbar .sel-clear').click();
+  for (const id of [20, 76]) {
+    assert.equal(bcard(w, id).classList.contains('sel-on'), false, `#${id} sel-on cleared`);
+    assert.equal(bcard(w, id).querySelector('.sel-box').getAttribute('aria-checked'), 'false', `#${id} checkbox unchecked`);
+  }
+  assert.equal(board.querySelector('.board-selbar'), null, 'bulk bar hidden after Clear');
+});
+
+// Bug it catches (D20): delivering a fresh board snapshot replaced row DOM nodes or dropped the selected inspector
+// issue or checked checkboxes across in-place refresh.
+test('Queue Studio bulk select: snapshot refresh updates rows in place and keeps inspector selection and checks', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d1 = studioData();
+  next(w, d1);
+  const board = shown(w, 'board');
+  bcard(w, 77).click();
+  bcard(w, 20).querySelector('.sel-box').click();
+  bcard(w, 78).querySelector('.sel-box').click();
+  const row20 = bcard(w, 20), row77 = bcard(w, 77), row78 = bcard(w, 78);
+  assert.equal(insp(w).dataset.issue, '77');
+  assert.equal(board.querySelector('.board-selbar .sel-count').textContent, '2 selected');
+
+  const d2 = clone(d1);
+  const b2 = d2.panels.board.data;
+  b2.readAt = '2026-12-21T12:15:00Z';
+  b2.queue[0].title = 'Next up updated';
+  b2.held[1].title = 'Owner held updated';
+  b2.queue.push({ repo: 'sample', card: null, issue: 23, title: 'Fresh queued issue', url: `${P}/23`, priority: 'P2' });
+  b2.open.issues.push({ issue: 23, title: 'Fresh queued issue', url: `${P}/23`, priority: 'P2', labels: [], dependsOn: [] });
+  next(w, d2);
+
+  assert.equal(bcard(w, 20), row20, 'queued row #20 updated in place');
+  assert.equal(bcard(w, 77), row77, 'inspected held row #77 updated in place');
+  assert.equal(bcard(w, 78), row78, 'checked held row #78 updated in place');
+  assert.match(row20.textContent, /Next up updated/);
+  assert.match(row77.textContent, /Owner held updated/);
+  assert.ok(bcard(w, 23), 'newly arrived queued issue #23 rendered');
+  assert.equal(insp(w).dataset.issue, '77', 'selected inspector item preserved across snapshot update');
+  assert.match(insp(w).querySelector('.board-insp-title').textContent, /Owner held updated/);
+  assert.equal(bcard(w, 77).classList.contains('is-selected'), true);
+  assert.equal(bcard(w, 20).querySelector('.sel-box').getAttribute('aria-checked'), 'true', '#20 stayed checked');
+  assert.equal(bcard(w, 78).querySelector('.sel-box').getAttribute('aria-checked'), 'true', '#78 stayed checked');
+  assert.equal(bcard(w, 23).querySelector('.sel-box').getAttribute('aria-checked'), 'false', 'new row #23 starts unchecked');
+  assert.equal(board.querySelector('.board-selbar .sel-count').textContent, '2 selected');
+});
+
+// Bug it catches (E2, E3, E4): on phones .sel-box stayed 18px instead of 44px; non-issue rows placed .sel-box directly
+// before block <p> titles inside grid/block cards so the box sat alone on its own line; and non-issue card clicks do
+// not open the Issue Inspector.
+test('Queue Studio bulk select: non-issue row layout, no-op inspector click, and phone 44px checkbox target', () => {
+  const d = studioData();
+  d.panels.board.data.cards = [
+    { card: 'c-pin-1', kind: 'followup', cardKind: 'followup', title: 'Pinned followup card', held: false },
+    { card: 'c-fu-2', kind: 'followup', cardKind: 'followup', title: 'Queued followup card', held: false },
+    { card: 'c-orphan-1', kind: 'followup', title: 'Orphan held card', held: true },
+  ];
+  d.panels.board.data.control.order = ['c-pin-1'];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const board = shown(w, 'board');
+
+  // E3: each non-issue row wraps .sel-box and its title inside .bcard-top so the box sits beside the text.
+  for (const sel of ['.bcard[data-card="c-orphan-1"]', '.queue-group .row[data-card="c-fu-2"]', '.board-pin[data-card="c-pin-1"]']) {
+    const row = board.querySelector(sel);
+    const head = row && row.querySelector(':scope > .bcard-top');
+    assert.ok(head, `${sel} wraps checkbox and title in .bcard-top`);
+    assert.ok(head.querySelector('.sel-box[role="checkbox"]'), `${sel} places .sel-box inside .bcard-top`);
+    assert.ok(head.querySelector('.board-title'), `${sel} places .board-title inside .bcard-top`);
+  }
+
+  // E4: clicking a card with no GitHub issue leaves the inspected issue unchanged.
+  bcard(w, 21).click();
+  assert.equal(insp(w).dataset.issue, '21');
+  board.querySelector('.bcard[data-card="c-orphan-1"]').click();
+  assert.equal(insp(w).dataset.issue, '21', 'clicking an orphan card row body does not open it in the Issue Inspector');
+
+  // E2: stylesheet rule check because jsdom does not lay out @media (max-width: 700px) hit targets.
+  const floorCss = readFileSync(new URL('../../dashboard/ct-floor.css', import.meta.url), 'utf8');
+  const phoneStart = floorCss.indexOf('@media (max-width: 700px)');
+  assert.notEqual(phoneStart, -1, 'ct-floor.css has a phone media query');
+  const phoneBlock = floorCss.slice(phoneStart);
+  assert.match(phoneBlock, /:root\s+\.sel-box\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/);
+  assert.match(phoneBlock, /:root\s+\.sel-box::before\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px;/);
+  assert.match(phoneBlock, /:root\s+\.sel-box\[aria-checked="true"\]::before\s*\{[^}]*background:\s*var\(--accent\);/);
 });

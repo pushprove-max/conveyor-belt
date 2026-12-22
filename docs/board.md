@@ -762,7 +762,7 @@ Meta. Plan decision shortcuts (`Alt+1` to `Alt+8`, `ArrowLeft` and `ArrowRight`)
 while a modal, dialog or drawer is open. `⌘K` (or `Ctrl+K`) still opens the command palette from text fields and open
 overlays (unless a busy modal is running), and `Esc` closes an open modal, drawer or popover.
 
-The Queue column of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
+The **Up Next (build order)** section of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
 Conveyor never picks, each with how long it has waited. The group is closed until you click its heading.
 
@@ -2810,9 +2810,9 @@ to build it** in Held Back and a **Show the change** button in its **Issue Inspe
 your yes**) beside the text now (**Now**), each one row for each line, with **Copy the text**. On a phone, **At your
 yes** is above **Now**. In the Control Tower, the two texts show side by side as a diff: each line is
 beside its line, a changed line is marked, and the right side is **Now (edited by @login)**. Click it again (**Hide
-the change**) to close them. In **Select**, the two texts that you opened stay, with no button and no **Copy**. Read
+the change**) to close them. Read
 the new text, then
-use **Queue** to release the issue again.
+use **Release hold** in the **Issue Inspector** to release the issue again.
 
 **All open issues** on **Queue** (**All Open Issues**) has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
@@ -2876,29 +2876,27 @@ beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now"
 
 ### Select several issues
 
-Use **Select** to do one action for many issues with one press. The head of **Held Back** and the head of
-**Up Next (build order)** each have a **Select** button.
+Every actionable row in **Up Next (build order)** and **Held Back** has a checkbox on the left, with no Select mode
+to turn on first. Rows of cards with no GitHub issue and pinned card rows have checkboxes too.
 
-- Press **Select**. Select is then on for both lists. Each row gets a box, and the row's own buttons do not show.
-  The row's other lines stay. The button then reads **Done**.
-- Press a row to check it. Press it again to clear it. A row of a card with no GitHub issue, and a pinned card,
-  has a box too.
-- Each group heading has **Select all <n>**. It checks the rows of that group that show. When all of them are
-  checked, it reads **Clear these <n>** and clears them.
-- Press **Done** to end Select. Done clears the selection, and the rows show their own buttons again.
+- Click a row's checkbox, or focus the checkbox and press Space or Enter, to check or clear that row. Clicking the
+  row body of a GitHub issue opens it in the **Issue Inspector**; cards with no GitHub issue and pinned card rows
+  do not open in the Inspector. Drag, arrow-key moves, and row buttons keep working while rows are checked.
+- Each group heading and the **Up Next (build order)** heading show **Select all <n>**. Click it to check the rows
+  shown in that group. When all of them are checked, the button reads **Clear these <n>** and clears them.
 
-While you check one row or more, a bar stays at the foot of the screen. It shows "<n> selected", then **Start now**,
-**Release hold**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the buttons go on to a second line.
-A selection holds at most 50 issues. At 50, a press on one more row does nothing, and the bar says "50 is the most
-in one selection".
+When one or more rows are checked, a sticky bar stays at the bottom of the screen. It shows "<n> selected", then
+**Start now**, **Release hold**, **Hold**, **Depends on…**, **Close issue** and **Clear**. On a narrow screen, the
+buttons wrap onto a second line. A selection holds at most 50 rows. At 50, checking another row does nothing, and the
+bar says "50 is the most in one selection".
 
-**Start now**, **Release hold**, **Hold** and **Depends on…** do, for each selected issue, what the same button of
-the issue's row does. **Close issue** is on the bar only: a row has no such button. Each action acts on the issues one
-after the other, in the project that showed when you pressed it. **Start now** acts on the first press. **Depends on…** opens a field: type the issue numbers, then
-press **Add**. **Close issue** closes each selected GitHub issue with the comment "Closed from the Board by the
-owner.", and first stops the card of the issue if one waits or runs. It needs a second press: the first press makes
-it read "Click again to close <n> issues". This ends after 6 seconds, or when you press anything else. An action
-that does not apply to an issue skips it:
+**Start now**, **Release hold**, **Hold** and **Depends on…** run the same action as the **Issue Inspector** for each
+checked row. **Close issue** is on the bulk bar only. Each action runs on the checked rows one after the other, in
+the project shown when you pressed it. **Start now** acts on the first press. **Depends on…** opens a field: type the
+issue numbers, then press **Add**. **Close issue** closes each checked GitHub issue with the comment "Closed from the
+Board by the owner.", and first stops the card of the issue if one waits or runs. It needs a second press: the first
+press changes it to "Click again to close <n> issues". That armed state ends after 6 seconds, or when you press
+anything else. **Clear** unchecks all rows and hides the bar. An action that does not apply to a row skips it:
 
 - **Start now** skips the umbrella of a split and an issue that waits on another issue.
 - **Release hold** skips an issue that you do not hold.

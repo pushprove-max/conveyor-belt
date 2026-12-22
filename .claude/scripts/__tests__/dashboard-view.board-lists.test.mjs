@@ -86,8 +86,8 @@ test('Push & Checks: Show all shows every lane of a check run at once', () => {
   assert.equal(run().querySelector('[data-act="lanes-all"]'), null, 'Show all stays when every lane shows');
 });
 
-// Bug it catches: Show the change in the Issue Inspector must keep a held issue's open comparison across Select mode toggle.
-test('Board: Select keeps a held issue\'s open comparison in the Issue Inspector', () => {
+// Bug it catches: checking a held issue's always-on checkbox must keep its open Show the change comparison in the Issue Inspector.
+test('Board: checking a row keeps a held issue\'s open comparison in the Issue Inspector', () => {
   const d = full();
   d.panels.board.data.held[0].changed = { by: 'octocat', before: 'Split the stack', now: 'Split the PROD stack' };
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
@@ -95,8 +95,8 @@ test('Board: Select keeps a held issue\'s open comparison in the Issue Inspector
   const insp = () => shown(w, 'board').querySelector('.board-inspector');
   insp().querySelector('[data-act="show-change"]').click();
   assert.ok(insp().querySelector('.rules-change'), 'Show the change opens the comparison in the Issue Inspector');
-  column(w, 'held').querySelector('.board-sel').click();
-  assert.ok(insp().querySelector('.rules-change'), 'Select keeps the Issue Inspector comparison open');
+  bcard(w, 76).querySelector('.sel-box').click();
+  assert.ok(insp().querySelector('.rules-change'), 'checking the row keeps the Issue Inspector comparison open');
   assert.equal(bcard(w, 76).querySelector('[data-act="show-change"]'), null, 'list row draws no Show the change button');
 });
 

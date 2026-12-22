@@ -157,26 +157,26 @@
 .bcard.is-selected { border-color: var(--accent); background: var(--info-bg); }
 .bcard-top { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .bcard-top .board-title { flex: 1 1 auto; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bcard-top-wrap { align-items: flex-start; }
+.bcard-top-wrap .board-title { white-space: normal; }
 .bcard-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .board-seat-summary { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .bcard .chip { max-width: 100%; white-space: normal; }
 .bcard[draggable="true"] { cursor: grab; }
 .bcard.dragging { opacity: .4; }
 .bcard.enter { animation: rise var(--motion) var(--ease); }
-/* Select on the Queue page (parts/board-select.js): Select in each list's head, a box on each row, a checked row
-   outlined, "Select all" in a group's heading, and the bar at the foot of the screen, its buttons wrapping. */
-.board-head:has(> .board-sel) { flex-wrap: wrap; row-gap: var(--sp-1); }
-.board-head > .board-sel { margin-left: auto; text-transform: none; letter-spacing: 0; }
+/* Always-on bulk selection on the Queue page (parts/board-select.js): a checkbox on each actionable row, a checked row
+   outlined, "Select all" in each group heading, and the sticky bar at the foot of the screen, its buttons wrapping. */
 .board-head > .panel-count { margin-left: var(--sp-2); }
-[data-sel] { cursor: pointer; }
-.sel-box { display: inline-block; flex: none; width: 18px; height: 18px; border: 2px solid var(--muted); border-radius: 4px; vertical-align: middle; margin-right: var(--sp-2); }
+.sel-box { display: inline-block; flex: none; width: 18px; height: 18px; border: 2px solid var(--muted); border-radius: 4px; vertical-align: middle; margin-right: var(--sp-2); cursor: pointer; }
+.bcard-top .sel-box { margin-right: 0; }
 .sel-box[aria-checked="true"] { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--surface); }
 .sel-on { outline: 2px solid var(--accent); outline-offset: -2px; }
-.sel-all { margin-left: auto; margin-right: var(--sp-2); min-height: 28px; padding: 0 var(--sp-2); }
+.sel-all { margin-left: auto; margin-right: var(--sp-2); min-height: 28px; padding: 0 var(--sp-2); text-transform: none; letter-spacing: 0; }
 /* The box is sticky, not the bar: its parent is the panel, so it stays at the foot of the screen over the lists. */
 .board-selbox { position: sticky; bottom: 0; z-index: 2; }
 .board-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface-2); }
+  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
 .board-selbar .sel-count { font-weight: 700; margin-right: var(--sp-1); }
 .board-selbar .sel-clear { margin-left: auto; }
 .board-selbar .sel-max, .board-selbar .sel-deps { flex-basis: 100%; margin: 0; font-size: var(--fs-sm); color: var(--muted); }

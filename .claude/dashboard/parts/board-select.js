@@ -1,38 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
-// Select on the Queue page: a box on each row of Held and Queue, and a bar that does one action for each selected issue.
-// Part of panels/board.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it
-// before the panels. Select (the head of Held and of Queue) turns Select on for both lists: each issue's row, and
-// each row of a card with no GitHub issue, gets a box (role="checkbox") in place of its own buttons (card() of
-// parts/board-cards.js, the rows of parts/board-filters.js and parts/board-followups.js, the pinned card ids of
-// panels/board.js), and keeps its own lines; a press on the row
-// checks or clears it. Each group heading has "Select all <n>": the group's rows in view. Done ends Select and clears
-// the selection. While one row or more is checked, a bar at the foot shows the count, Start now, Release hold, Hold,
-// Depends on…, Close issue (on a second press, within ARM_MS) and Clear. Each action but Close issue sends, for each
-// selected row in turn, what the row's own button sends (send(), the one POST control); Close issue, which no row has,
-// sends the server's close-issue for each selected issue: an action that does not apply to a row skips it. The panel's line then says what was done, what
-// was skipped and why, and what failed with the build machine's reason. The rows done leave the selection; the
-// others stay. The selection is kept by project and issue (or card id) through each draw, and a row that left the
-// lists leaves it. At most MAX rows.
+// Select on the Queue page: an always-on checkbox on each actionable row of Held and Queue, and a sticky bar that does
+// one action for each selected issue. Part of panels/board.js, which asks for it by name (DASH_APP.use) and gives it
+// what it uses; boot.js loads it before the panels. Each issue's row, and each row of a card with no GitHub issue, has a
+// checkbox (role="checkbox") beside its own lines (card() of parts/board-cards.js, the rows of parts/board-filters.js
+// and parts/board-followups.js, the pinned card ids of panels/board.js). Pressing the checkbox checks or clears the row;
+// pressing a GitHub issue row body opens the Issue Inspector (cards with no GitHub issue and pinned card rows do not). Each group heading (and Up Next) has "Select all <n>": the group's
+// rows in view. While one row or more is checked, a sticky bar at the foot shows the count, Start now, Release hold,
+// Hold, Depends on…, Close issue (on a second press, within ARM_MS) and Clear. Each action but Close issue sends, for
+// each selected row in turn, what the row's own button sends (send(), the one POST control); Close issue, which no row
+// has, sends the server's close-issue for each selected issue: an action that does not apply to a row skips it. The
+// panel's line then says what was done, what was skipped and why, and what failed with the build machine's reason. The
+// rows done leave the selection; the others stay. The selection is kept by project and issue (or card id) through each
+// draw, and a row that left the lists leaves it. At most MAX rows.
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end). later:
   // the Board's shared names, read when called: rows (parts/board-rows.js), unshaped and heldCardsOf
   // (parts/board-filters.js), startable, movesOf, depend and depNumbers (parts/board-cards.js), followups and
   // pinIds (parts/board-followups.js) and guarded (parts/board-push.js) are of other parts.
-  let S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, elOf, PART, DEPENDS_MAX, later;
+  let S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, DEPENDS_MAX, later;
   const MAX = 50;
-  // on: Select is on; keys: the selected rows (keyOf); running: projects with a bar action out; dep: the bar's Depends
-  // on… field is open, with its text; heard: the page's press listener is set (selDrawn). Close issue's armed state is
-  // the Board's own (S.armed, set by guarded(): bar()).
-  const B = { on: false, keys: new Set(), running: new Set(), dep: false, depText: '', heard: false };
+  // keys: the selected rows (keyOf); running: projects with a bar action out; dep: the bar's Depends on… field is open,
+  // with its text; heard: the page's press listener is set (selDrawn). Close issue's armed state is the Board's own
+  // (S.armed, set by guarded(): bar()).
+  const B = { keys: new Set(), running: new Set(), dep: false, depText: '', heard: false };
   const running = () => (S.d ? B.running.has(S.d.repo) : B.running.size > 0);
   // How long the first press of Close issue waits for the second.
   const ARM_MS = 6000;
   // A row's key: the project and its issue number, or its card id for a card with no GitHub issue.
   const keyOf = (x) => `${S.d.repo}:${typeof x.card === 'string' && x.card && num(x.issue) === null ? x.card : x.issue}`;
-  // The key a row is drawn with while Select is on, else null (the row draws its own buttons).
-  const selKey = (x) => (B.on && S.d && x ? keyOf(x) : null);
-  // The box of row el (key: selKey), named for a reader: none when Select is off.
+  // The key a row is drawn with (always on when a project and row exist).
+  const selKey = (x) => (S.d && x ? keyOf(x) : null);
+  // The checkbox of row el (key: selKey), named for a reader.
   function selBox(el, key, name) {
     if (!key) return [];
     const on = B.keys.has(key), box = S.ctx.h('span', 'sel-box');
@@ -43,11 +42,14 @@
     return [box];
   }
   // "Select all <n>" in a group's heading (sum), before its count: n is the group's rows drawn (in view). It reads
-  // "Clear these <n>" when each of them is checked. None when Select is off or the group has no row with a box.
+  // "Clear these <n>" when each of them is checked. Updated in place or removed when the group has no row with a box.
   function selAll(sum, rows) {
     const ks = Array.from(rows).map((r) => r.dataset && r.dataset.sel).filter(Boolean);
-    if (!B.on || !ks.length) return;
-    const all = ks.every((k) => B.keys.has(k)), b = S.ctx.h('button', 'btn btn-quiet sel-all', `${all ? 'Clear these' : 'Select all'} ${ks.length}`);
+    const old = sum.querySelector ? sum.querySelector(':scope > .sel-all') : null;
+    if (!ks.length) { if (old) old.remove(); return; }
+    const all = ks.every((k) => B.keys.has(k)), label = `${all ? 'Clear these' : 'Select all'} ${ks.length}`;
+    if (old) { S.ctx.setText(old, label); return; }
+    const b = S.ctx.h('button', 'btn btn-quiet sel-all', label);
     b.type = 'button'; b.dataset.act = 'select-all';
     sum.insertBefore(b, sum.querySelector(':scope > .panel-count'));
   }
@@ -76,22 +78,17 @@
     else if (B.keys.size < MAX) B.keys.add(key);
     draw();
   }
-  // Select all of the group det: its rows drawn; all of them cleared when each is checked.
-  function flipAll(det) {
-    const ks = Array.from(det.querySelectorAll('[data-sel]')).map((r) => r.dataset.sel);
+  // Select all of the group box (<details> or section.board-col): its rows drawn; cleared when each is checked.
+  // For section.board-col (Up Next), scope to its direct .board-cards list so follow-up groups are not swept in.
+  function flipAll(box) {
+    if (!box) return;
+    const sel = box.matches && box.matches('.board-col') ? ':scope > .board-cards > [data-sel]' : '[data-sel]';
+    const ks = Array.from(box.querySelectorAll(sel)).map((r) => r.dataset.sel);
+    if (!ks.length) return;
     if (ks.every((k) => B.keys.has(k))) ks.forEach((k) => B.keys.delete(k));
     else ks.forEach((k) => { if (B.keys.size < MAX) B.keys.add(k); });
     draw();
   }
-  // Select and Done: Done ends Select and clears the selection. Each row of the lists is drawn anew: rows() would keep
-  // its node with the handlers of its first draw (a card's drag and arrow keys, set only when drawn with Select off).
-  function toggle() {
-    B.on = !B.on; B.keys.clear(); B.dep = false; B.depText = '';
-    const el = elOf(PART);
-    if (el) el.querySelectorAll('.board-col li.bcard, .board-col li.row, .board-col li.board-pin').forEach((r) => r.remove());
-    draw();
-  }
-  const headButton = (key) => button('Select', 'btn-quiet board-sel', `select-${key}`, 'Select issues to act on together', toggle);
   // Why action what does not apply to row r, or null: as the row's own buttons show (startable, movesOf).
   function skipOf(what, r, ns) {
     const x = r.x;
@@ -214,25 +211,27 @@
     }
     return bar;
   }
-  // A press on a row with a box checks or clears it, and Select all checks its group: by the Board's own node, as a
-  // row drawn again keeps its node (rows()) with the handlers of its first draw.
+  // A press on a row's checkbox checks or clears it (leaving GitHub issue row body clicks for the Issue Inspector), and Select all
+  // checks its group: delegated on .board so rows kept by rows() keep working across refreshes.
   function listen(board) {
     board.addEventListener('click', (e) => {
-      if (!B.on || !e.target.closest) return;
+      if (!e.target || !e.target.closest) return;
       const all = e.target.closest('[data-act="select-all"]');
-      if (all) { e.preventDefault(); flipAll(all.closest('details')); return; }
-      const row = e.target.closest('[data-sel]');
+      if (all) { e.preventDefault(); e.stopPropagation(); flipAll(all.closest('details, .board-col')); return; }
+      const box = e.target.closest('.sel-box');
+      if (!box) return;
+      const row = box.closest('[data-sel]');
       if (!row) return;
-      e.preventDefault(); flip(row.dataset.sel);
+      e.preventDefault(); e.stopPropagation(); flip(row.dataset.sel);
     });
     board.addEventListener('keydown', (e) => {
-      const box = B.on && e.target.closest ? e.target.closest('.sel-box') : null;
+      const box = e.target && e.target.closest ? e.target.closest('.sel-box') : null;
       if (!box || (e.key !== ' ' && e.key !== 'Enter')) return;
       e.preventDefault(); e.stopPropagation(); flip(box.closest('[data-sel]').dataset.sel);
     });
   }
-  // Each draw of the Board panel el (cards()): the rows that left the lists leave the selection, the heads' Select
-  // reads Done while Select is on, and the bar shows while a row is checked.
+  // Each draw of the Board panel el (cards()): drop rows that left the lists, and show the sticky bulk bar while 1+
+  // rows are checked.
   function selDrawn(el) {
     const board = el.querySelector('.board'), { m, whole } = listed(), mine = `${S.d.repo}:`;
     if (!board.selHeard) { board.selHeard = true; listen(board); }  // not a data-sel attribute: that marks a row
@@ -240,20 +239,15 @@
     if (!B.heard) { B.heard = true; ['pointerdown', 'click', 'contextmenu', 'keydown'].forEach((t) => document.addEventListener(t, otherPress, true)); }
     // Another project's rows, and each row no list has now: an issue only while GitHub listed the issues.
     Array.from(B.keys).forEach((k) => { if (!k.startsWith(mine) || (!m.has(k) && (whole || !/^#/.test(nameOfKey(k))))) B.keys.delete(k); });
-    el.querySelectorAll('.board-head > .board-sel').forEach((b) => {
-      S.ctx.setText(b, B.on ? 'Done' : 'Select');
-      b.classList.toggle('btn-primary', B.on); b.classList.toggle('btn-quiet', !B.on);
-      b.setAttribute('aria-pressed', String(B.on));
-    });
     // The bar's box is the sticky part (ct-board.css), in the panel after the lists: it stays at the foot of the screen
     // while the panel is in view. The bar on its own would stick only inside its box, which is as tall as the bar.
     let box = el.querySelector(':scope > .board-selbox');
     if (!box) { box = S.ctx.h('div', 'board-selbox'); board.after(box); }
-    later.rows(box, B.on && B.keys.size ? [bar()] : []);
+    later.rows(box, B.keys.size ? [bar()] : []);
   }
   window.DASH_APP.part('board-select', function (shared) {
-    ({ S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, elOf, PART, DEPENDS_MAX } = shared);
+    ({ S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, DEPENDS_MAX } = shared);
     later = shared;
-    return { selKey, selBox, selAll, headButton, selDrawn };
+    return { selKey, selBox, selAll, selDrawn };
   });
 })();

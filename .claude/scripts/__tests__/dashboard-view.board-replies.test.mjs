@@ -149,9 +149,8 @@ test('Board: switching projects after a completed batch does not leave the previ
   b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
   const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
   const p = panel(w, 'board');
-  act(p, 'select-queue').click();
-  bcard(w, 20).click();
-  bcard(w, 21).click();
+  bcard(w, 20).querySelector('.sel-box').click();
+  bcard(w, 21).querySelector('.sel-box').click();
   w.reply = record({ held: [76, 20, 21] });
   act(p, 'sel-hold').click();
   for (let i = 0; i < 6; i++) await settle();

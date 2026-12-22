@@ -51,8 +51,8 @@ function board(d, order) {
   shared.draw = () => sel.selDrawn(el);
   const sel = parts['board-select'](shared);
   shared.draw();
-  sel.headButton('queue').fn();  // Select on
-  const press = (key) => on.clicks.click({ target: { closest: (q) => (q === '[data-sel]' ? { dataset: { sel: key } } : null) }, preventDefault() {} });
+  // Simulate clicking a row's always-on checkbox (.sel-box) inside [data-sel].
+  const press = (key) => on.clicks.click({ target: { closest: (q) => (q === '.sel-box' ? { closest: (p) => (p === '[data-sel]' ? { dataset: { sel: key } } : null) } : null) }, preventDefault() {}, stopPropagation() {} });
   const barText = () => on.bar.map(textOf).join('');
   const act = (key) => on.bar[0].kids.find((k) => k.className && k.className.split(' ').includes(key)).fn;
   const btn = (key) => on.bar[0].kids.find((k) => k.className && k.className.split(' ').includes(key));
