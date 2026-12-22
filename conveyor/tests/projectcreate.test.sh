@@ -66,3 +66,76 @@ t_starterpython() {
     .gitignore README.md app.py test_app.py \
     -- env PYTHONNOUSERSITE=1 python3 -m unittest
 }
+
+# Bug caught: `project options --json` missed starters from conveyor/starters/, reported GitHub as signed in when
+# stand-in gh had no token, reported signed out when auth status failed while gh held a token, failed to report the
+# signed-in account name (from auth status or api user), or accepted calls without --json.
+t_projectoptions() {
+  local nogit=$T/$CASE/nogit bin=$T/$CASE/bin err=$T/$CASE/opts.err home=$T/$CASE/home cfg=$T/$CASE/cfg data=$T/$CASE/data
+  local out rc
+  mkdir -p "$nogit" "$bin" "$home" "$cfg" "$data"
+  # stub: simulates auth token plus signed-out, signed-in, failed auth status, and api user fallback modes.
+  cat > "$bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in
+  "auth token")
+    case "${STUB_GH_MODE:-out}" in
+      out) echo "no oauth token found for github.com" >&2; exit 1 ;;
+      in|api|status_fail) echo "stub-token"; exit 0 ;;
+      *) echo "unknown STUB_GH_MODE=$STUB_GH_MODE" >&2; exit 2 ;;
+    esac ;;
+  "auth status")
+    case "${STUB_GH_MODE:-out}" in
+      out) echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1 ;;
+      in)
+        printf 'github.com\n'
+        printf '  ✓ Logged in to github.com account octocat (keyring)\n'
+        printf '  - Active account: true\n'
+        exit 0 ;;
+      api) exit 0 ;;
+      status_fail) echo "dial tcp: lookup api.github.com: no such host" >&2; exit 1 ;;
+      *) echo "unknown STUB_GH_MODE=$STUB_GH_MODE" >&2; exit 2 ;;
+    esac ;;
+  "api user")
+    [ "${STUB_GH_MODE:-}" = api ] && { echo "fallbackuser"; exit 0; }
+    exit 1 ;;
+esac
+echo "unexpected stub gh call: $*" >&2
+exit 2
+EOF
+  chmod +x "$bin/gh" || fail "could not chmod gh stub"
+
+  run_opts() {
+    local mode=$1
+    shift
+    : > "$err"
+    rc=0
+    out=$(cd "$nogit" && env -u CONVEYOR_MAIN -u CONVEYOR_RERAN -u CONVEYOR_CARDRUN -u GH_HOST \
+      HOME="$home" XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$data" \
+      STUB_GH_MODE="$mode" PATH="$bin:$PATH" bash "$SRC/conveyor.sh" project options "$@" 2>"$err") || rc=$?
+  }
+
+  run_opts out --json
+  [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options signed-out failed: rc=$rc err=$(cat "$err") out=$out"
+  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: false, account: null}' \
+    <<<"$out" >/dev/null || fail "options signed-out JSON mismatch: $out"
+
+  run_opts in --json
+  [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options signed-in failed: rc=$rc err=$(cat "$err") out=$out"
+  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: true, account: "octocat"}' \
+    <<<"$out" >/dev/null || fail "options signed-in JSON mismatch: $out"
+
+  run_opts status_fail --json
+  [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options status_fail failed: rc=$rc err=$(cat "$err") out=$out"
+  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: true, account: null}' \
+    <<<"$out" >/dev/null || fail "options status_fail JSON mismatch: $out"
+
+  run_opts api --json
+  [ "$rc" = 0 ] && [ ! -s "$err" ] || fail "options api fallback failed: rc=$rc err=$(cat "$err") out=$out"
+  jq -e '.starters == ["node", "python"] and .github == {installed: true, signedIn: true, account: "fallbackuser"}' \
+    <<<"$out" >/dev/null || fail "options api fallback JSON mismatch: $out"
+
+  run_opts out
+  [ "$rc" = 2 ] && [ -z "$out" ] && grep -q -- '--json' "$err" \
+    || fail "options without --json should exit 2: rc=$rc out=$out err=$(cat "$err")"
+}

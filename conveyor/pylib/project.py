@@ -20,14 +20,18 @@ from collections.abc import Sequence
 from typing import Any
 
 from . import local_checkout, nofollow
+from .forge.base import ForgeError
+from .forge.github import exec_gh, resolve_host
 from .forge.slug import parse_remote, redact_remote_url
 from .tracker import auth as tracker_auth
 from .tracker import cli as tracker_cli
 from .tracker.base import TrackerError
+from .tracker.github import GitHubTracker
 from .tracker.linear_config import forge_pairing_check
 
 _USAGE = (
     "usage: conveyor.sh project inspect <folder | address> --json\n"
+    "       conveyor.sh project options --json\n"
     "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
     "       conveyor.sh project status <job id> --json\n"
     "       conveyor.sh project retry <job id> [--token-stdin]"
@@ -43,6 +47,10 @@ _CLONE_TIMEOUT = 60
 _GIT_TIMEOUT = 15
 _LS_REMOTE_TIMEOUT = 10
 _SETUP_TIMEOUT = 60
+_GH_STATUS_TIMEOUT = 15
+_GH_LOGGED_IN_RE = re.compile(r"Logged in to ([A-Za-z0-9.-]+) (?:account|as) ([A-Za-z0-9][A-Za-z0-9._-]*)")
+_GH_ACTIVE_RE = re.compile(r"Active account:\s*(true|false)\b", re.IGNORECASE)
+_GH_ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _DROP_SETUP_ENV = (
     "CONVEYOR_RERAN",
     "CONVEYOR_CARDRUN",
@@ -833,6 +841,103 @@ def _cmd_check_tracker(args: list[str]) -> int:
     return 0 if ok else 1
 
 
+def _parse_options_args(args: list[str]) -> None:
+    as_json = False
+    for arg in args:
+        if arg == "--json":
+            if as_json:
+                raise _UsageError("--json may be given only once")
+            as_json = True
+        elif arg.startswith("-"):
+            raise _UsageError(f"unknown option {arg!r}")
+        else:
+            raise _UsageError("unexpected extra argument")
+    if not as_json:
+        raise _UsageError("--json is required")
+
+
+def _list_starters() -> list[str]:
+    starters_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "starters")
+    if not os.path.isdir(starters_dir):
+        raise ProjectError(f"starters directory not found: {starters_dir}")
+    try:
+        entries = list(os.scandir(starters_dir))
+    except OSError as err:
+        raise ProjectError(f"cannot read starters directory {starters_dir}: {err}") from None
+    return sorted(
+        entry.name
+        for entry in entries
+        if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)
+    )
+
+
+def _parse_gh_auth_status(output: str, host: str) -> tuple[bool, bool, str | None]:
+    """Parse `gh auth status` output for `host`.
+
+    Returns `(saw_any_login, signed_in, account)`.
+    """
+    target_host = host.lower()
+    saw_any_login = False
+    matched: list[list[Any]] = []
+    in_target = False
+    for line in output.splitlines():
+        match = _GH_LOGGED_IN_RE.search(line)
+        if match:
+            saw_any_login = True
+            in_target = match.group(1).lower() == target_host
+            if in_target:
+                matched.append([match.group(2), None])
+        elif "Failed to log in to " in line:
+            in_target = False
+        elif in_target and (active_match := _GH_ACTIVE_RE.search(line)):
+            matched[-1][1] = active_match.group(1).lower() == "true"
+    if not saw_any_login:
+        return False, True, None
+    picked = next(
+        (a for want in (True, None) for a, active in matched if active is want),
+        None,
+    )
+    return (True, True, picked) if picked is not None else (True, False, None)
+
+
+def _github_options() -> dict[str, Any]:
+    if shutil.which("gh") is None:
+        return {"installed": False, "signedIn": False, "account": None}
+    try:
+        host = resolve_host()
+    except ValueError as err:
+        raise ProjectError(str(err)) from None
+    if not GitHubTracker(host=host, timeout=_GH_STATUS_TIMEOUT).auth_status()["ok"]:
+        return {"installed": True, "signedIn": False, "account": None}
+    account: str | None = None
+    try:
+        proc = exec_gh(["auth", "status"], host=host, timeout=_GH_STATUS_TIMEOUT)
+    except ForgeError:
+        proc = None
+    if proc is not None:
+        saw_any, _status_ok, account = _parse_gh_auth_status(f"{proc.stdout}\n{proc.stderr}", host)
+        if proc.returncode == 0 and not saw_any:
+            try:
+                user_proc = exec_gh(["api", "user", "--jq", ".login"], host=host, timeout=_GH_STATUS_TIMEOUT)
+            except ForgeError:
+                user_proc = None
+            if user_proc is not None and user_proc.returncode == 0:
+                lines = user_proc.stdout.strip().splitlines()
+                if len(lines) == 1 and _GH_ACCOUNT_RE.fullmatch(lines[0].strip()):
+                    account = lines[0].strip()
+    return {"installed": True, "signedIn": True, "account": account}
+
+
+def _cmd_options(args: list[str]) -> int:
+    _parse_options_args(args)
+    payload = {
+        "starters": _list_starters(),
+        "github": _github_options(),
+    }
+    sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return 0
+
+
 def _cmd_inspect(args: list[str]) -> int:
     target = _parse_inspect_args(args)
     payload = _inspect_target(target)
@@ -841,7 +946,7 @@ def _cmd_inspect(args: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for `conveyor.sh project inspect|add|status|retry`."""
+    """CLI entry point for `conveyor.sh project inspect|options|add|status|retry`."""
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         if not args or args in (["--help"], ["-h"]):
@@ -853,6 +958,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if sub == "inspect":
             return _cmd_inspect(rest)
+        if sub == "options":
+            return _cmd_options(rest)
         if sub == "_validate-add":
             return _cmd_validate_add(rest)
         if sub == "_check-tracker":

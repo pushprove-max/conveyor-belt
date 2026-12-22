@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from pylib import local_checkout, project
+from pylib.forge.base import ForgeError
 from pylib.tracker import linear_config
 
 
@@ -132,6 +133,131 @@ class ProjectUnitTests(unittest.TestCase):
                 rc = project._cmd_check_tracker(["--spec", spec])
             self.assertEqual(rc, 1)
             self.assertEqual([c["name"] for c in json.loads(out.getvalue())["checks"]], ["auth"])
+
+    def test_parse_options_args_requires_json_once(self):
+        # Bug caught: project options accepted missing/duplicate --json or unexpected args.
+        project._parse_options_args(["--json"])
+        for bad in ([], ["--json", "--json"], ["--bogus"], ["extra", "--json"]):
+            with self.subTest(bad=bad), self.assertRaises(project._UsageError):
+                project._parse_options_args(bad)
+
+    def test_parse_gh_auth_status_selects_active_account_for_host(self):
+        # Bug caught: auth status parser picked an inactive account, ignored stderr/legacy format, or matched wrong host.
+        multi = (
+            "github.com\n"
+            "  ✓ Logged in to github.com account inactiveuser (keyring)\n"
+            "  - Active account: false\n\n"
+            "  ✓ Logged in to github.com account activeuser (keyring)\n"
+            "  - Active account: true\n"
+        )
+        self.assertEqual(project._parse_gh_auth_status(multi, "github.com"), (True, True, "activeuser"))
+        self.assertEqual(project._parse_gh_auth_status(multi, "github.example.com"), (True, False, None))
+        legacy = "github.com\n  ✓ Logged in to github.com as olduser (/tmp/hosts.yml)\n"
+        self.assertEqual(project._parse_gh_auth_status(legacy, "github.com"), (True, True, "olduser"))
+        inactive_only = (
+            "github.com\n"
+            "  ✓ Logged in to github.com account onlyinactive (keyring)\n"
+            "  - Active account: false\n"
+        )
+        self.assertEqual(project._parse_gh_auth_status(inactive_only, "github.com"), (True, False, None))
+        self.assertEqual(project._parse_gh_auth_status("", "github.com"), (False, True, None))
+
+    def test_github_options_missing_and_timeout(self):
+        # Bug caught: missing gh reported installed=true, or auth status failure/timeout flipped a logged-in gh to signed out.
+        token_ok = subprocess.CompletedProcess(args=["gh", "auth", "token"], returncode=0, stdout="stub-token\n", stderr="")
+        token_empty = subprocess.CompletedProcess(args=["gh", "auth", "token"], returncode=0, stdout="  \n", stderr="")
+        token_out = subprocess.CompletedProcess(args=["gh", "auth", "token"], returncode=1, stdout="", stderr="no token")
+
+        def run_with(token_res, status_res=None):
+            calls = []
+
+            def fake_exec(args, **kwargs):
+                calls.append(tuple(args))
+                if args[:2] == ["auth", "token"]:
+                    if isinstance(token_res, Exception):
+                        raise token_res
+                    return token_res
+                if args[:2] == ["auth", "status"]:
+                    if isinstance(status_res, Exception):
+                        raise status_res
+                    return status_res
+                raise AssertionError(f"unexpected gh call: {args}")
+
+            with (
+                mock.patch("pylib.project.shutil.which", return_value="/usr/bin/gh"),
+                mock.patch("pylib.project.resolve_host", return_value="github.com"),
+                mock.patch("pylib.tracker.github.exec_gh", side_effect=fake_exec),
+                mock.patch("pylib.project.exec_gh", side_effect=fake_exec),
+            ):
+                return project._github_options(), calls
+
+        with mock.patch("pylib.project.shutil.which", return_value=None):
+            self.assertEqual(
+                project._github_options(),
+                {"installed": False, "signedIn": False, "account": None},
+            )
+
+        # Signed-out, empty, or timed-out `gh auth token` reads as signed out without calling auth status.
+        for bad_token in (token_out, token_empty, ForgeError("timed out")):
+            with self.subTest(bad_token=bad_token):
+                res, calls = run_with(bad_token)
+                self.assertEqual(res, {"installed": True, "signedIn": False, "account": None})
+                self.assertEqual(calls, [("auth", "token")])
+
+        # When `gh auth token` succeeds, auth status timeout keeps signedIn=True.
+        res, calls = run_with(token_ok, ForgeError("timed out"))
+        self.assertEqual(res, {"installed": True, "signedIn": True, "account": None})
+        self.assertEqual(calls, [("auth", "token"), ("auth", "status")])
+
+        # Failed auth status still parses account output, ignores failed blocks, and skips `gh api user`.
+        partial_fail = subprocess.CompletedProcess(
+            args=["gh", "auth", "status"],
+            returncode=1,
+            stdout="",
+            stderr=(
+                "github.com\n"
+                "  ✓ Logged in to github.com account okuser (keyring)\n"
+                "  - Active account: true\n\n"
+                "  X Failed to log in to github.com account baduser (keyring)\n"
+                "  - Active account: true\n"
+            ),
+        )
+        res, calls = run_with(token_ok, partial_fail)
+        self.assertEqual(res, {"installed": True, "signedIn": True, "account": "okuser"})
+        self.assertEqual(calls, [("auth", "token"), ("auth", "status")])
+
+        only_fail = subprocess.CompletedProcess(
+            args=["gh", "auth", "status"],
+            returncode=1,
+            stdout="",
+            stderr=(
+                "github.com\n"
+                "  X Failed to log in to github.com account baduser (keyring)\n"
+                "  - Active account: true\n"
+            ),
+        )
+        res, calls = run_with(token_ok, only_fail)
+        self.assertEqual(res, {"installed": True, "signedIn": True, "account": None})
+        self.assertEqual(calls, [("auth", "token"), ("auth", "status")])
+
+        stderr_proc = subprocess.CompletedProcess(
+            args=["gh", "auth", "status"],
+            returncode=0,
+            stdout="",
+            stderr="github.com\n  ✓ Logged in to github.com account erruser (keyring)\n",
+        )
+        res, calls = run_with(token_ok, stderr_proc)
+        self.assertEqual(res, {"installed": True, "signedIn": True, "account": "erruser"})
+        self.assertEqual(calls, [("auth", "token"), ("auth", "status")])
+
+    def test_list_starters_missing_dir_fails(self):
+        # Bug caught: missing starters directory silently returned an empty list instead of failing.
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch("pylib.project.__file__", os.path.join(tmp, "pylib", "project.py")),
+            self.assertRaises(project.ProjectError),
+        ):
+            project._list_starters()
 
 
 if __name__ == "__main__":
