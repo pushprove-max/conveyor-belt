@@ -163,3 +163,102 @@ t_machinepause() {
   [ "$(jq -c '[has("mode"), has("pauseUntil")]' "$host")" = '[false,false]' ] \
     || fail "machine resume did not clear mode and pauseUntil: $(cat "$host")"
 }
+
+# Bug it catches: control pause/resume/stop failed to patch existing snapshot.json before the next snapshot run
+# (updating mode, pauseUntil, health.state, health.reason, keeping held/order), dated snapshot.json at patch time
+# instead of +1 ms from build start (hiding newer records/control changes), or triggered a snapshot build.
+t_snapmodecontrol() {
+  local m0 m1 m2 m3
+  setup '[]'
+  jq -cn '{mode: "run", pauseUntil: null, guard: 98, held: [7], order: [3], signin: null}' > "$ST/control.json"
+  jq -cn '{control: {mode: "run", pauseUntil: null, guard: 98, held: [7], order: [3], signin: null}, health: {state: "running", reason: null, time: "2026-01-01T00:00:00Z", guard: null, diskFreeKb: 10000000}, cost: {todayExact: 0}}' > "$ST/snapshot.json"
+  touch -d '2026-01-01T00:00:00Z' "$ST/snapshot.json"
+  touch -d '2026-01-01T00:00:10Z' "$ST/cards.jsonl"
+  m0=$(p_filekey "$ST/snapshot.json")
+  CONVEYOR_NOW=1767225600 loop control pause --for 30m >/dev/null || fail "control pause --for 30m failed"
+  m1=$(p_filekey "$ST/snapshot.json")
+  [ "$m1" != "$m0" ] || fail "control pause did not move snapshot.json mtime: $m0 -> $m1"
+  [ "$(cut -d' ' -f2 <<<"$m1")" = '1767225600.001000000' ] \
+    || fail "control pause did not step snapshot.json mtime by +1 ms: $m0 -> $m1"
+  [ "$(jq -c '[.control.mode, .control.pauseUntil, .control.held, .control.order, .health.state, .health.reason]' "$ST/snapshot.json")" = '["pause","2026-01-01T00:30:00Z",[7],[3],"paused",null]' ] \
+    || fail "control pause patched wrong snapshot fields: $(cat "$ST/snapshot.json")"
+  # Newer records and control changes remain newer than the patched snapshot.json, and no build was triggered.
+  [ "$ST/cards.jsonl" -nt "$ST/snapshot.json" ] || fail "patched snapshot.json hid newer card records"
+  [ "$ST/control.json" -nt "$ST/snapshot.json" ] || fail "patched snapshot.json hid newer control.json"
+  [ ! -e "$ST/snapshot.json.times" ] || fail "control pause unexpectedly triggered a snapshot build"
+  CONVEYOR_NOW=1767225600 loop control resume >/dev/null || fail "control resume failed"
+  m2=$(p_filekey "$ST/snapshot.json")
+  [ "$m2" != "$m1" ] && [ "$(cut -d' ' -f2 <<<"$m2")" = '1767225600.002000000' ] \
+    || fail "control resume did not step snapshot.json mtime by +1 ms: $m1 -> $m2"
+  [ "$(jq -c '[.control.mode, .control.pauseUntil, .control.held, .control.order, .health.state, .health.reason]' "$ST/snapshot.json")" = '["run",null,[7],[3],"running",null]' ] \
+    || fail "control resume patched wrong snapshot fields: $(cat "$ST/snapshot.json")"
+  CONVEYOR_NOW=1767225600 loop control stop >/dev/null || fail "control stop failed"
+  m3=$(p_filekey "$ST/snapshot.json")
+  [ "$m3" != "$m2" ] && [ "$(cut -d' ' -f2 <<<"$m3")" = '1767225600.003000000' ] \
+    || fail "control stop did not step snapshot.json mtime by +1 ms: $m2 -> $m3"
+  [ "$(jq -c '[.control.mode, .control.pauseUntil, .control.held, .control.order, .health.state, .health.reason]' "$ST/snapshot.json")" = '["stop",null,[7],[3],"stopped",null]' ] \
+    || fail "control stop patched wrong snapshot fields: $(cat "$ST/snapshot.json")"
+}
+
+# Bug it catches: pauseexpire() via turnopen() failed to patch existing snapshot.json back to run/running with +1 ms
+# mtime stepping when a timed pause expired.
+t_snapmodeexpire() {
+  local setup_env='nopack=1 pusher="" FOLLOW="" serve="" lim="" base=6 cap=6 htold="" told="" ttook=0 rtried=0 atried=0 mhold=""; pushturn() { :; }; askjob() { :; }'
+  local m0 m1
+  setup '[]'
+  jq -cn '{mode: "pause", pauseUntil: "2026-01-01T01:00:00Z", guard: 98, held: [7], order: [3], signin: null}' > "$ST/control.json"
+  jq -cn '{control: {mode: "pause", pauseUntil: "2026-01-01T01:00:00Z", guard: 98, held: [7], order: [3], signin: null}, health: {state: "paused", reason: null, time: "2026-01-01T00:00:00Z", guard: null, diskFreeKb: 10000000}, cost: {todayExact: 0}}' > "$ST/snapshot.json"
+  touch -d '2026-01-01T00:00:00Z' "$ST/snapshot.json"
+  m0=$(p_filekey "$ST/snapshot.json")
+  CONVEYOR_NOW=1767229200 fx_in "$setup_env; turnopen 2>/dev/null"
+  [ "$RC" = 0 ] || fail "turnopen pauseexpire failed: rc=$RC"
+  m1=$(p_filekey "$ST/snapshot.json")
+  [ "$m1" != "$m0" ] && [ "$(cut -d' ' -f2 <<<"$m1")" = '1767225600.001000000' ] \
+    || fail "pauseexpire did not step snapshot.json mtime by +1 ms: $m0 -> $m1"
+  [ "$(jq -c '[.control.mode, .control.pauseUntil, .control.held, .control.order, .health.state, .health.reason]' "$ST/snapshot.json")" = '["run",null,[7],[3],"running",null]' ] \
+    || fail "pauseexpire patched wrong snapshot fields: $(cat "$ST/snapshot.json")"
+}
+
+# Bug it catches: a subsequent control pause over the same kept snapshot resurrected a cleared signin reason.
+t_snapmodesignin() {
+  setup '[]'
+  jq -cn '{mode: "pause", pauseUntil: null, guard: 98, held: [7], order: [3], signin: "auth failed"}' > "$ST/control.json"
+  jq -cn '{control: {mode: "pause", pauseUntil: null, guard: 98, held: [7], order: [3], signin: "auth failed"}, health: {state: "paused", reason: "auth failed", time: "2026-01-01T00:00:00Z", guard: null, diskFreeKb: 10000000}, cost: {todayExact: 0}}' > "$ST/snapshot.json"
+  touch -d '2026-01-01T00:00:00Z' "$ST/snapshot.json"
+  CONVEYOR_NOW=1767229200 loop control resume >/dev/null || fail "control resume after signin pause failed"
+  CONVEYOR_NOW=1767229200 loop control pause >/dev/null || fail "control pause after cleared signin failed"
+  [ "$(jq -c '[.control.mode, .health.state, .health.reason]' "$ST/snapshot.json")" = '["pause","paused",null]' ] \
+    || fail "control pause resurrected cleared signin reason: $(cat "$ST/snapshot.json")"
+}
+
+# Bug it catches: control resume failed or overwrote snapshot.json when snapshot.json was corrupt.
+t_snapmodecorrupt() {
+  setup '[]'
+  jq -cn '{mode: "pause", pauseUntil: null, guard: 98, held: [7], order: [3], signin: null}' > "$ST/control.json"
+  printf '{not json\n' > "$ST/snapshot.json"
+  CONVEYOR_NOW=1767229200 loop control resume >/dev/null || fail "control resume failed with corrupt snapshot.json"
+  [ "$(cat "$ST/snapshot.json")" = '{not json' ] || fail "control resume modified corrupt snapshot.json"
+}
+
+# Bug it catches: snapkeep() skipped snapmode "$n" under snapshot.json.pub.lock so a resume saved after snapbuild's
+# final control read (assemble.py:179) and before the rename was overwritten with the stale paused mode, or control
+# resume waited for/skipped patching while the build held snapshot.json.lock.
+t_snapmodepublish() {
+  local d=$T/$CASE evp at go sp
+  setup '[]'
+  jq -cn '{mode: "pause", pauseUntil: null, guard: 98, held: [7], order: [3], signin: null}' > "$ST/control.json"
+  jq -cn '{control: {mode: "pause", pauseUntil: null, guard: 98, held: [7], order: [3], signin: null}, health: {state: "paused", reason: null, time: "2026-01-01T00:00:00Z", guard: null, diskFreeKb: 10000000}, cost: {todayExact: 0}}' > "$ST/snapshot.json"
+  mkflock "$d/bin" && ev_open pubat && at=$evp && ev_pipe pubgo && go=$evp || fail "could not create publish race barriers"
+  ( PATH=$d/bin:$PATH FLOCK_FD=7 FLOCK_AT=$at FLOCK_OF=$ST/snapshot.json.pub.lock FLOCK_GO=$go \
+      loop snapshot --fresh > "$d/snap" 2> "$d/snap.err"
+    rc=$?; echo "$rc" > "$d/snap.rc"; ev_signal pubat; exit "$rc" ) & sp=$!
+  ev_wait pubat 50 || { printf 'go\n' 1<> "$go"; wait "$sp" 2>/dev/null || :; fail "snapshot did not reach pub.lock"; }
+  [ ! -e "$d/snap.rc" ] || fail "snapshot ended early (exit $(cat "$d/snap.rc")): $(cat "$d/snap.err")"
+  CONVEYOR_NOW=1767225600 loop control resume >/dev/null || { printf 'go\n' 1<> "$go"; wait "$sp" 2>/dev/null || :; fail "control resume failed during snapshot publish"; }
+  [ "$(jq -c '[.control.mode, .health.state, .health.reason]' "$ST/snapshot.json")" = '["run","running",null]' ] \
+    || { printf 'go\n' 1<> "$go"; wait "$sp" 2>/dev/null || :; fail "control resume did not patch snapshot.json while build held snapshot.json.lock: $(cat "$ST/snapshot.json")"; }
+  printf 'go\n' 1<> "$go"
+  wait "$sp" || fail "snapshot build failed: $(cat "$d/snap.err")"
+  [ "$(jq -c '[.control.mode, .health.state, .health.reason]' "$ST/snapshot.json")" = '["run","running",null]' ] \
+    || fail "snapkeep publish restored paused mode over resumed control.json: $(cat "$ST/snapshot.json")"
+}

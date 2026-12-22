@@ -487,8 +487,9 @@ def jsonlines(path):
     return out
 
 
-def writeatomic(path, text, mode=None):
-    """text written beside path and renamed over it, so a reader never reads half of it; False when it cannot be."""
+def writeatomic(path, text, mode=None, mtime_ns=None):
+    """text written beside path and renamed over it, so a reader never reads half of it; False when it cannot be.
+    With mtime_ns set, dates the new file at mtime_ns (ns) before renaming it into place."""
     tmp = f"{path}.{os.getpid()}"
     try:
         if mode is None:
@@ -503,6 +504,9 @@ def writeatomic(path, text, mode=None):
                 raise
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
+        if mtime_ns is not None:
+            st = os.stat(tmp)
+            os.utime(tmp, ns=(st.st_atime_ns, mtime_ns))
         os.replace(tmp, path)
         return True
     except OSError:

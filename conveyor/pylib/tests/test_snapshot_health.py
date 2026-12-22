@@ -429,6 +429,174 @@ class RefreshMode(unittest.TestCase):
         self.assertEqual(snap["health"]["state"], "running")
         self.assertIsNone(snap["health"]["reason"])
 
+    def _file_fixture(self, snap=None, ctl=None):
+        tmp = tempfile.mkdtemp(prefix="snap-mode-file.")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        kept = os.path.join(tmp, "snapshot.json")
+        ctl_path = os.path.join(tmp, "control.json")
+        defaults_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+                                     "lib", "control-defaults.json")
+        ctlfacts = {"lanekinds": ["issue", "followup"], "lanesmax": 100, "nowmax": 3,
+                    "cardidre": r"^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$"}
+        if snap is not None:
+            with open(kept, "w", encoding="utf-8") as fh:
+                json.dump(snap, fh)
+            os.utime(kept, (1700000000, 1700000000))
+        if ctl is not None:
+            with open(ctl_path, "w", encoding="utf-8") as fh:
+                json.dump(ctl, fh)
+        return tmp, kept, ctl_path, defaults_path, ctlfacts
+
+    @staticmethod
+    def _read(path):
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_refreshmode_file_updates_mode_moves_mtime_and_preserves_held(self):
+        """Bug caught: patching snapshot.json on a control mode change fails to replace the file atomically,
+        leaves mtime unchanged so live readers miss it, or overwrites held/order fields."""
+        snap = self._snap(
+            ctl={"mode": "run", "pauseUntil": None, "guard": 98, "held": [4, 9], "order": [7], "signin": None},
+            health_over={"state": "running", "reason": None, "time": "2026-11-10T12:00:00Z"},
+        )
+        _, kept, ctl_path, defaults_path, ctlfacts = self._file_fixture(
+            snap=snap,
+            ctl={"mode": "pause", "pauseUntil": "2026-11-10T14:00:00Z", "guard": 90, "held": [4, 99], "order": [1]},
+        )
+        before = os.stat(kept)
+        changed = healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts)
+        after = os.stat(kept)
+        self.assertTrue(changed)
+        self.assertNotEqual(after.st_ino, before.st_ino)
+        self.assertEqual(after.st_mtime_ns, before.st_mtime_ns + 1_000_000)
+        got = json.loads(self._read(kept))
+        self.assertEqual(got["control"]["mode"], "pause")
+        self.assertEqual(got["control"]["pauseUntil"], "2026-11-10T14:00:00Z")
+        self.assertEqual(got["control"]["guard"], 90)
+        self.assertEqual(got["control"]["held"], [4, 9])
+        self.assertEqual(got["control"]["order"], [7])
+        self.assertEqual(got["health"]["state"], "paused")
+        self.assertIsNone(got["health"]["reason"])
+        # Same-tick write steps mtime_ns by exactly +1 ms from the prior snapshot time, never jumping to wall clock.
+        with open(ctl_path, "w", encoding="utf-8") as fh:
+            json.dump({"mode": "run", "pauseUntil": None, "guard": 90}, fh)
+        now_ns = after.st_mtime_ns + 5_000_000_000
+        os.utime(kept, ns=(now_ns, now_ns))
+        os.utime(ctl_path, ns=(now_ns, now_ns))
+        self.assertTrue(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+        self.assertEqual(os.stat(kept).st_mtime_ns, now_ns + 1_000_000)
+
+    def test_pause_uses_live_signin_instead_of_stale_snapshot_signin(self):
+        """Bug caught: after control resume clears signin to null, a subsequent control pause before the next
+        snapshot build resurrected the snapshot's old control.signin as health.reason."""
+        f = self._facts()
+        snap = self._snap(
+            ctl={"mode": "pause", "pauseUntil": None, "guard": 98, "signin": "auth failed"},
+            health_over={"state": "paused", "reason": "auth failed"},
+        )
+        resumed = healthin.refreshmode(f, snap, {"mode": "run", "pauseUntil": None, "guard": 98, "signin": None})
+        self.assertEqual((resumed["health"]["state"], resumed["health"]["reason"]), ("running", None))
+        repaused = healthin.refreshmode(f, resumed, {"mode": "pause", "pauseUntil": None, "guard": 98, "signin": None})
+        self.assertEqual((repaused["health"]["state"], repaused["health"]["reason"]), ("paused", None))
+        new_fail = healthin.refreshmode(f, resumed, {"mode": "pause", "pauseUntil": None, "guard": 98, "signin": "re-auth"})
+        self.assertEqual((new_fail["health"]["state"], new_fail["health"]["reason"]), ("paused", "re-auth"))
+
+    def test_refreshmode_file_updates_under_build_lock_and_skips_unreadable(self):
+        """Bug caught: refreshmode_file skipped mode updates while snapshot.json.lock was held by a running build,
+        or failed/rewrote snapshot.json when control.json or snapshot.json was missing, empty, or corrupt."""
+        from .. import locks
+        snap = self._snap(health_over={"state": "running", "reason": None})
+        _, kept, ctl_path, defaults_path, ctlfacts = self._file_fixture(
+            snap=snap, ctl={"mode": "pause", "pauseUntil": None, "guard": 98},
+        )
+        stat_before = os.stat(kept)
+        # Held build lock: still patches snapshot.json immediately without waiting for the build to end.
+        with locks.held(kept + ".lock", wait=False):
+            self.assertTrue(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+        self.assertNotEqual(os.stat(kept).st_ino, stat_before.st_ino)
+        self.assertEqual(os.stat(kept).st_mtime_ns, stat_before.st_mtime_ns + 1_000_000)
+        self.assertEqual(json.loads(self._read(kept))["health"]["state"], "paused")
+        raw_before = self._read(kept)
+        # Missing, empty, or corrupt control.json leaves snapshot.json untouched.
+        os.remove(ctl_path)
+        self.assertFalse(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+        for bad in ("", "{not json"):
+            with open(ctl_path, "w", encoding="utf-8") as fh:
+                fh.write(bad)
+            self.assertFalse(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+        self.assertEqual(self._read(kept), raw_before)
+        # Corrupt or missing snapshot.json returns False without creating or overwriting it.
+        with open(ctl_path, "w", encoding="utf-8") as fh:
+            json.dump({"mode": "pause", "pauseUntil": None, "guard": 98}, fh)
+        with open(kept, "w", encoding="utf-8") as fh:
+            fh.write("{corrupt")
+        self.assertFalse(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+        self.assertEqual(self._read(kept), "{corrupt")
+        os.remove(kept)
+        self.assertFalse(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+        self.assertFalse(os.path.exists(kept))
+
+    def test_refreshmode_file_waits_for_pub_lock_and_patches_target(self):
+        """Bug caught: refreshmode_file raced with snapshot publishing instead of serializing on
+        snapshot.json.pub.lock, or shifted a staged target file's build-start mtime."""
+        import threading
+
+        from .. import locks
+        snap_pause = self._snap(
+            ctl={"mode": "pause", "pauseUntil": None, "guard": 98, "held": [4], "signin": None},
+            health_over={"state": "paused", "reason": None},
+        )
+        tmp, kept, ctl_path, defaults_path, ctlfacts = self._file_fixture(
+            snap=snap_pause, ctl={"mode": "run", "pauseUntil": None, "guard": 98},
+        )
+        staged = os.path.join(tmp, "snapshot.json.staged")
+        with open(staged, "w", encoding="utf-8") as fh:
+            json.dump(snap_pause, fh)
+        staged_ns = 1700000123_000_000_000
+        os.utime(staged, ns=(staged_ns, staged_ns))
+        # Direct target patch (as snapkeep() runs under pub.lock) updates mode and keeps mtime exact.
+        self.assertTrue(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts, target=staged))
+        self.assertEqual(os.stat(staged).st_mtime_ns, staged_ns)
+        self.assertEqual(json.loads(self._read(staged))["control"]["mode"], "run")
+        self.assertEqual(json.loads(self._read(kept))["control"]["mode"], "pause")
+        # While pub.lock is held, refreshmode_file waits until release and patches the newly published snapshot.
+        started = threading.Event()
+        result = []
+
+        def run():
+            started.set()
+            result.append(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+
+        with locks.held(kept + ".pub.lock", wait=False):
+            t = threading.Thread(target=run)
+            t.start()
+            self.assertTrue(started.wait(5))
+            # Publish a fresh snapshot still carrying mode=pause and clear/set live mode=run while holding pub.lock.
+            os.replace(staged, kept)
+            with open(kept, "w", encoding="utf-8") as fh:
+                json.dump(snap_pause, fh)
+            os.utime(kept, ns=(staged_ns, staged_ns))
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(result, [True])
+        self.assertEqual(json.loads(self._read(kept))["control"]["mode"], "run")
+        self.assertEqual(os.stat(kept).st_mtime_ns, staged_ns + 1_000_000)
+
+    def test_refreshmode_file_noop_when_unchanged(self):
+        """Bug caught: refreshmode_file rewrites snapshot.json and moves its mtime when mode, pauseUntil,
+        guard, health.state, and health.reason did not change."""
+        snap = self._snap(
+            ctl={"mode": "pause", "pauseUntil": None, "guard": 98, "signin": None},
+            health_over={"state": "paused", "reason": None},
+        )
+        _, kept, ctl_path, defaults_path, ctlfacts = self._file_fixture(
+            snap=snap, ctl={"mode": "pause", "pauseUntil": None, "guard": 98},
+        )
+        before = os.stat(kept)
+        self.assertFalse(healthin.refreshmode_file(self._facts(), kept, ctl_path, defaults_path, ctlfacts))
+        after = os.stat(kept)
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
 
 if __name__ == "__main__":
     unittest.main()

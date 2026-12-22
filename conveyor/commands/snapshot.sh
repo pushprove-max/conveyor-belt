@@ -423,7 +423,9 @@ snapkeep() {
   exec {e}> >(tee -- "$KEPT.err" | grep --line-buffered -v '^snaptimes ' >&2) && ep=$! || return 1
   { : > "$KEPT.at" && SNAPQUIET=$q SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
-    && p=${EPOCHREALTIME/[.,]/} && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT" && snaptime publish "$p"; } 4>&2 2>&"$e"; rc=$?
+    && p=${EPOCHREALTIME/[.,]/} \
+    && ( flock 7 && snapmode "$n" && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT" ) 7>>"$KEPT.pub.lock" \
+    && snaptime publish "$p"; } 4>&2 2>&"$e"; rc=$?
   exec {e}>&-; wait "$ep" 2>/dev/null || :
   # A count that could not be taken leaves the last one, now older than the kept snapshot: recordsnow takes none.
   [ "$rc" != 0 ] || printf '%s\n' "$g" > "$KEPT.gh" || :

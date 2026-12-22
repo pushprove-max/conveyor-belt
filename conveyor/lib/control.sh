@@ -2467,6 +2467,7 @@ control() { # [action [arguments]]
   if [[ $a =~ $CTLPY ]]; then new=$(ctlpy "$CONTROL" "$HOLDLOG" "$by" "$@") || return; else new=$(ctljq "$by" "$@") || return; fi
   # On disk, changed or not, as ctlput() syncs it (CTLSYNC).
   [ -z "${CTLSYNC:-}" ] || ! [[ $a =~ $CTLPY ]] || ctlsync || return 1
+  case $a in pause | resume | stop) snapmode ;; esac
   # A hold of a slice that a withdrawal held is no longer the withdrawal's (splitunnote()), but the withdrawal's own
   # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh), nor unblock's before its retry is taken
   # (CONVEYOR_HOLDBY=unblock: commands/unblock.sh takes the note away then). Bugs: an owner's hold of such a slice was
@@ -2643,6 +2644,18 @@ waketouch() {
   [ -n "${SAYS:-}" ] && [ -d "${SAYS%/*}" ] || return 0
   touch "${SAYS%.json}.wake" 2>/dev/null || :
 }
+# Patch existing snapshot.json (or, under snapkeep()'s $KEPT.pub.lock, a staged build file passed as $1) with the
+# live control mode fields under snapshot.json.pub.lock (refreshmode_file(), pylib/snapshot/healthin.py) so Pulse and
+# the Board reflect pause/resume/stop before the next snapshot build runs.
+# Skips quietly when STATE/target/CONTROL are missing, empty, or redirected (e.g. undodry()).
+snapmode() {
+  local st=${STATE%/*} target=${1:-}
+  [ -n "${STATE:-}" ] && [ "${CONTROL%/*}" = "$st" ] && [ -s "${target:-$st/snapshot.json}" ] && [ -s "$CONTROL" ] || return 0
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.healthin refreshmode \
+    "$st" "$MAIN" "${REPO:-}" "${HOST:-}" "${CONVEYOR_NOW:-}" \
+    "$CONTROL" "$CODE/lib/control-defaults.json" "$LANEKINDS" "$LANESMAX" "$NOWMAX" "$CARDIDRE" \
+    ${target:+"$target"} < /dev/null > /dev/null || :
+}
 # Under the lock: a timed pause whose pauseUntil has passed (and signin is null) transitions back to mode "run" and
 # clears pauseUntil atomically, printing the ended pauseUntil timestamp.
 pauseexpire() {
@@ -2654,6 +2667,7 @@ pauseexpire() {
     and (.pauseUntil | fromdate) <= ($t | fromdate)) | .pauseUntil' <<<"$c") || return 0
   [ -n "$pu" ] || return 0
   new=$(jq -c '.mode = "run" | .pauseUntil = null' <<<"$c") && ctlput "$c" "$new" "timed pause" || return 1
+  snapmode
   printf '%s\n' "$pu"
 }
 # Under the lock: a step whose session never began its work because its sign-in failed (nostart(): NOSTART_SIGNIN),

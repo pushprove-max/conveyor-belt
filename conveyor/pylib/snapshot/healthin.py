@@ -259,9 +259,9 @@ def statefirst(f, c, pct, free, spent):
     return "running"
 
 
-def _modereason(st, old_state, old_h, ctl, today):
+def _modereason(st, old_state, old_h, ctl, today, signin=None):
     if st == "paused":
-        return ctl.get("signin") or None
+        return signin or None
     if st == "paused by daily limit":
         return daywhy(ctl, today) or (old_h.get("reason") if old_state == "paused by daily limit" else None) or None
     if st == "paused by all-projects daily limit":
@@ -282,8 +282,9 @@ def _guardpct(h):
 
 def refreshmode(f, snap, live):
     """Apply live control mode, pauseUntil, and guard onto a finished snapshot without changing held, pinned, or other
-    control fields; recompute health.state and health.reason via statefirst() using only values in snap (plus
-    tunables.minFreeDiskGb via statefirst()). Returns snap unchanged when snap, live, control, or health cannot be
+    control fields; recompute health.state and health.reason via statefirst() from values in snap, using live signin
+    for a paused reason when present (falling back to snap control.signin), plus f.get (e.g. tunables.minFreeDiskGb)
+    and f.clockstr when health.time is missing. Returns snap unchanged when snap, live, control, or health cannot be
     read, or when health.state is control record unreadable."""
     if not isinstance(snap, dict) or not isinstance(live, dict):
         return snap
@@ -303,7 +304,60 @@ def refreshmode(f, snap, live):
             if prev == "paused by all-projects daily limit" or (prev == "paused by daily limit" and today is None):
                 st = prev
                 break
-    return {**snap, "control": ctl, "health": {**old_h, "state": st, "reason": _modereason(st, old_state, old_h, ctl, today)}}
+    signin = live["signin"] if "signin" in live else ctl.get("signin")
+    return {**snap, "control": ctl, "health": {**old_h, "state": st,
+                                                 "reason": _modereason(st, old_state, old_h, ctl, today, signin)}}
+
+
+def _same_mode(old, new):
+    """Whether the 5 fields refreshmode() updates match between old and new snapshots."""
+    oc, nc = old["control"], new["control"]
+    oh, nh = old["health"], new["health"]
+    return (all((k in oc) == (k in nc) and oc.get(k) == nc.get(k) for k in ("mode", "pauseUntil", "guard"))
+            and all((k in oh) == (k in nh) and oh.get(k) == nh.get(k) for k in ("state", "reason")))
+
+
+def refreshmode_file(f, kept, ctl_path, defaults_path, ctlfacts, target=None):
+    """Apply live control mode, pauseUntil, and guard onto snapshot.json (kept) under snapshot.json.pub.lock
+    (held only for the rename/refresh, never for a snapshot build, so a running build never blocks or drops a
+    mode change). When target is given (snapkeep() publishing a staged file while it already holds
+    snapshot.json.pub.lock), patches target in place preserving its mtime. For kept, steps mtime by +1 ms from
+    the prior file time so staleness checks keep the build-start time while the live feed sees a new file.
+    Returns True when updated; False (leaving the file unchanged) when missing, unreadable, or unchanged."""
+    from .. import locks
+    from . import control as readcontrol
+    from .jqv import enc
+
+    def _patch():
+        path = kept if target is None else target
+        try:
+            ctl_st = os.stat(ctl_path)
+        except OSError:
+            return False
+        if ctl_st.st_size <= 0:
+            return False
+        live = readcontrol(ctl_path, defaults_path, ctlfacts)
+        if not isinstance(live, dict):
+            return False
+        try:
+            old_st = os.stat(path)
+            with open(path, encoding="utf-8") as fh:
+                snap = loads(fh.read())
+        except (OSError, ValueError):
+            return False
+        updated = refreshmode(f, snap, live)
+        if updated is snap or _same_mode(snap, updated):
+            return False
+        mtime_ns = old_st.st_mtime_ns + (1_000_000 if target is None else 0)
+        return writeatomic(path, enc(updated) + "\n", mtime_ns=mtime_ns)
+
+    try:
+        if target is not None:
+            return _patch()
+        with locks.held(kept + ".pub.lock"):
+            return _patch()
+    except OSError:
+        return False
 
 
 def _ghlimit_until(f):
@@ -775,6 +829,16 @@ def _parse_own(s):
 
 
 def _cli(argv):
+    if len(argv) in (12, 13) and argv[0] == "refreshmode":
+        _, st, main, repo, host, now, ctl_path, defaults_path, lanekinds, lanesmax, nowmax, cardidre, *rest = argv
+        try:
+            ctlfacts = {"lanekinds": loads(lanekinds), "lanesmax": int(lanesmax), "nowmax": int(nowmax), "cardidre": cardidre}
+        except ValueError:
+            print("usage: pylib.snapshot.healthin refreshmode <state-dir> <main> <repo> <host> <now> <control> <defaults> <lanekinds> <lanesmax> <nowmax> <cardidre> [<target>]", file=sys.stderr)
+            return 2
+        f = Facts.for_project(st, main, repo, host, now, os.environ.get("PATH"))
+        refreshmode_file(f, os.path.join(st, "snapshot.json"), ctl_path, defaults_path, ctlfacts, rest[0] if rest else None)
+        return 0
     if len(argv) not in (7, 8) or argv[0] != "machinedaywhy":
         print("usage: pylib.snapshot.healthin machinedaywhy <state-dir> <main> <repo> <host> <now> <bash> [<own>]", file=sys.stderr)
         return 2

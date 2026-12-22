@@ -560,6 +560,10 @@ class InputAsks(Base):
                     except queue.Empty:
                         got = None
                     self.assertEqual(got, 'record', f'{what} written ({path}): run() asked {got!r} in 10 s, not a snapshot')
+                # Bug caught: run() ignored a replaced snapshot.json when self.owed was None, so a mode patch never streamed.
+                with open(os.path.join(self.state, 'snapshot.json'), 'w', encoding='utf-8') as f:
+                    f.write('{"control":{"mode":"pause"}}\n')
+                self.assertEqual(asked.get(timeout=10), 'control', 'replaced snapshot.json with owed=None did not ask control')
             finally:
                 done.set()
                 t.join(10)
