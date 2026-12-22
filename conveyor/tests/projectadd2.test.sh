@@ -362,6 +362,9 @@ while [ \$# -gt 0 ]; do
   shift
 done
 if [ "\${PA_FAIL_SDRUN:-0}" = 1 ]; then echo "stub systemd-run failed" >&2; exit 1; fi
+if [ "\${1:-}" = setsid ] && ! command -v setsid >/dev/null 2>&1; then
+  shift; [ "\${1:-}" != -w ] || shift
+fi
 "\$@"; rc=\$?
 printf '%s\n' "\$rc" > ${done_mark@Q}
 exit "\$rc"
@@ -381,4 +384,118 @@ EOF
     fail "E21: failing systemd-run unexpectedly succeeded"
   fi
   [ -z "$(find "$PA_JOBS" -maxdepth 1 -name '*.ack' 2>/dev/null)" ] || fail "E21: stray .ack file left after failed systemd-run launch"
+}
+
+# Bug caught: F1 systemd-run --user --scope kept worker in starter's session so SIGHUP on starter's group killed it.
+t_projectaddsystemdsession() {
+  command -v setsid >/dev/null 2>&1 || return 0
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST base=$CASE ans enter release id_file spid='' id wpid wsid wpgid ssid
+  trap 'pa_stop_pid "${spid:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
+  pa_fresh_sample "$base"
+  cat > "$PA_BIN/systemctl" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in "--user show-environment"*) exit 0 ;; esac
+exit 1
+EOF
+  chmod +x "$PA_BIN/systemctl" || fail "could not chmod systemctl stub"
+  cat > "$PA_BIN/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; break; fi
+  shift
+done
+exec "$@"
+EOF
+  chmod +x "$PA_BIN/systemd-run" || fail "could not chmod systemd-run stub"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  enter=$T/$CASE/sd.enter; release=$T/$CASE/sd.rel; id_file=$T/$CASE/sd.id
+  mkfifo "$enter" "$release" || fail "F1: could not create fifos"
+  # Run starter as its own session leader, matching ssh -t.
+  CONVEYOR_HOST_OS=Linux PA_BARRIER_ENTER="$enter" PA_BARRIER_RELEASE="$release" \
+    PATH="$PA_BIN:$PATH" setsid -w bash "$X" project add "$S" --answers "$ans" > "$id_file" &
+  spid=$!
+  [ "$(timeout "$(loadlimit 30)" cat "$enter" 2>/dev/null || :)" = entered ] || { kill -HUP -- "-$spid" 2>/dev/null || :; fail "F1: barrier did not fire"; }
+  WAIT_CEILING=10 wait_until '[ -s "$id_file" ]' || fail "F1: starter did not print job id"
+  id=$(cat "$id_file")
+  wpid=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json | jq -r '.workerPid')
+  [[ $wpid =~ ^[0-9]+$ ]] || fail "F1: missing workerPid"
+  read -r wsid wpgid < <(ps -o sid=,pgid= -p "$wpid")
+  ssid=$(ps -o sid= -p "$spid" 2>/dev/null | tr -d ' ' || printf '%s' "$spid")
+  kill -HUP -- "-$ssid" 2>/dev/null || :
+  wait "$spid" 2>/dev/null || :; spid=''
+  printf 'go\n' > "$release"
+  rm -f "$enter" "$release"
+  [ "$wsid" = "$wpid" ] && [ "$wpgid" = "$wpid" ] && [ "$wsid" != "$ssid" ] \
+    || fail "F1: worker stayed in starter session (worker=$wpid sid=$wsid pgid=$wpgid starter_sid=$ssid)"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "F1: worker did not finish after SIGHUP on starter group: $PA_ST"
+}
+
+# Bug caught: F4 project retry --token-stdin silently dropped a new token when credential was already done.
+t_projectaddretrytoken() {
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
+  local old_tok='pa_old_revoked_111' new_tok='pa_new_valid_222' ans id rc
+  trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
+  pa2_azdo_setup "$base" "$old_tok"
+  ans=$T/$CASE/answers.json
+  cat > "$T/$CASE/azrot.py" <<'PY'
+import base64, http.server, json, sys, urllib.parse
+port_file, old_tok, new_tok = sys.argv[1], sys.argv[2], sys.argv[3]
+hits = {"proj": 0, "wiql": 0}
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): return
+    def _send(self, code, data):
+        raw = json.dumps(data).encode("utf-8")
+        self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def _tok_ok(self, tok):
+        hdr = self.headers.get("Authorization", "")
+        return hdr in ("Basic " + base64.b64encode((":" + tok).encode()).decode(), "Bearer " + tok)
+    def do_GET(self):
+        p = urllib.parse.urlsplit(self.path).path
+        if p.endswith("/_apis/projects/myproj/teams"): self._send(200, {"value": []})
+        elif p.endswith("/_apis/projects/myproj"):
+            hits["proj"] += 1
+            if (hits["proj"] == 1 and self._tok_ok(old_tok)) or self._tok_ok(new_tok):
+                self._send(200, {"name": "myproj", "visibility": "private"})
+            else:
+                self._send(401, {"message": "token revoked"})
+        elif p.endswith("/_apis/wit/workitemtypes/Issue/states"): self._send(200, {"value": [{"name": "New"}, {"name": "Active"}, {"name": "Closed"}, {"name": "Removed"}]})
+        elif p.endswith("/_apis/wit/tags"): self._send(200, {"value": []})
+        else: self._send(404, {"message": p})
+    def do_POST(self):
+        p = urllib.parse.urlsplit(self.path).path
+        if p.endswith("/_apis/wit/wiql"):
+            hits["wiql"] += 1
+            if (hits["wiql"] == 1 and self._tok_ok(old_tok)) or self._tok_ok(new_tok):
+                self._send(200, {"workItems": []})
+            else:
+                self._send(401, {"message": "token revoked"})
+        elif self._tok_ok(new_tok): self._send(200, {"value": []})
+        else: self._send(401, {"message": "token revoked"})
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+with open(port_file, "w", encoding="utf-8") as f: f.write(str(srv.server_address[1]) + "\n")
+srv.serve_forever()
+PY
+  pa_stop_pid "$PA_SRV_PID"; PA_SRV_PID=''
+  rm -f "$T/$CASE/az.fifo" && mkfifo "$T/$CASE/az.fifo"
+  python3 "$T/$CASE/azrot.py" "$T/$CASE/az.fifo" "$old_tok" "$new_tok" </dev/null >/dev/null 2>&1 &
+  PA_SRV_PID=$!; PA_SRV_PORT=$(cat "$T/$CASE/az.fifo"); rm -f "$T/$CASE/az.fifo"
+  jq -n --arg h "http://127.0.0.1:$PA_SRV_PORT" '{
+    setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
+    tracker: {type:"azure-devops",host:$h,org:"acme",project:"myproj"},
+    authRef: {ref:"ado-rot",type:"azure-devops",method:"token",host:$h,org:"acme"}
+  }' > "$ans"
+  id=$(printf '%s\n' "$old_tok" | PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans" --token-stdin); rc=$?
+  [ "$rc" = 0 ] || fail "F4: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "credential") | .state == "done") and (.steps[] | select(.name == "setup") | .state == "failed")' <<<"$PA_ST" >/dev/null \
+    || fail "F4: expected setup failure after credential done: $PA_ST"
+  printf '%s\n' "$new_tok" | PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --token-stdin >/dev/null || fail "F4: retry --token-stdin failed"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "F4: retry --token-stdin did not save new token and finish: $PA_ST log=$(cat "$PA_JOBS/$id.log" 2>/dev/null || :)"
+  pa_assert_no_token_leak "$old_tok"
+  pa_assert_no_token_leak "$new_tok"
 }

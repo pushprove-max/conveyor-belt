@@ -304,3 +304,136 @@ t_projectaddcheckmore() {
   jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && jq -e --arg m "$T/$CASE/sample-2" 'any(.records[]; .repo == "sample-2" and .main == $m)' "$PA_HOST" >/dev/null \
     || fail "E7: URL targetDir basename not recorded when remote name taken: $(cat "$PA_HOST") state=$PA_ST"
 }
+
+# Bug caught: F2 clone failing after creating targetDir left partial files and broke project retry.
+t_projectaddcloneretry() {
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST dst ans fail_once id rc stage
+  pa_fresh_sample "$CASE"
+  dst=$T/$CASE/clone-retry-app
+  fail_once=$T/$CASE/fail-checkout-once
+  : > "$fail_once"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans" "$dst"
+  id=$(PA_FAIL_CHECKOUT_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "F2: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("checkout failed")))' <<<"$PA_ST" >/dev/null \
+    || fail "F2: expected checkout failure in clone: $PA_ST"
+  [ ! -e "$dst" ] || fail "F2: failed clone left partial files in targetDir $dst"
+  stage="$T/$CASE/.clone-retry-app.conveyor-clone-$id"
+  mkdir -p "$stage/.git" && printf 'stale\n' > "$stage/stale.txt"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "F2: project retry failed"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "F2: retry after checkout failure did not finish: $PA_ST"
+  [ -d "$dst/.git" ] && [ ! -e "$stage" ] || fail "F2: targetDir missing or staging folder left behind"
+  [ "$(cat "$T/$CASE/clone.count")" = 2 ] || fail "F2: expected 2 clone attempts, got $(cat "$T/$CASE/clone.count")"
+}
+
+# Bug caught: E1 cloning via a sibling temp dir and refusing symlinks broke empty targetDir in a read-only parent and symlinked empty dirs.
+t_projectaddcloneempty() {
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ro_parent dst real_empty link fail_once ans id rc
+  local base=$CASE
+  trap 'chmod u+w "$T/$base/ro-parent" 2>/dev/null || :' EXIT
+  pa_fresh_sample "$base"
+  ro_parent=$T/$CASE/ro-parent
+  dst=$ro_parent/app
+  mkdir -p "$dst" && chmod 555 "$ro_parent" || fail "E1: could not prepare read-only parent"
+  fail_once=$T/$CASE/fail-checkout-once
+  : > "$fail_once"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans" "$dst"
+  jq '.name = "ro-app"' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PA_FAIL_CHECKOUT_ONCE="$fail_once" CONVEYOR_CARDS="$T/$CASE/cards" PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E1 ro-parent: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("checkout failed")))' <<<"$PA_ST" >/dev/null \
+    || fail "E1 ro-parent: expected checkout failure: $PA_ST"
+  [ -d "$dst" ] && [ -z "$(ls -A "$dst/")" ] || fail "E1 ro-parent: existing empty targetDir was removed or left dirty"
+  CONVEYOR_CARDS="$T/$CASE/cards" PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E1 ro-parent: retry failed"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "E1 ro-parent: retry into existing empty targetDir failed: $PA_ST"
+  [ -d "$dst/.git" ] || fail "E1 ro-parent: cloned .git missing"
+  [ "$(cat "$T/$CASE/clone.count")" = 2 ] || fail "E1 ro-parent: expected 2 clone attempts, got $(cat "$T/$CASE/clone.count")"
+  chmod u+w "$ro_parent" || fail "E1: could not restore ro-parent mode"
+
+  real_empty=$T/$CASE/real-empty
+  link=$T/$CASE/link-app
+  mkdir -p "$real_empty" && ln -s "$real_empty" "$link" || fail "E1 link: could not prepare symlink"
+  pa_answers_github "$ans" "$link"
+  jq '.name = "link-app"' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E1 link: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "E1 link: clone into symlinked empty folder failed: $PA_ST"
+  [ -L "$link" ] && [ -d "$link/.git" ] || fail "E1 link: symlink was replaced or .git missing"
+}
+
+# Bug caught: F3 GitHub env and saved token authRef skipped contacting GitHub in the check step.
+t_projectaddghauthcheck() {
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ans id rc hits=$T/$CASE/gh.hits exp_env='ghp_expired_env_999' exp_tok='ghp_expired_saved_888'
+  pa_fresh_sample "$CASE"
+  # stub: enforce GH_TOKEN validity on gh repo view so expired env/saved tokens fail reach check.
+  cat > "$PA_BIN/gh" <<EOF
+#!/usr/bin/env bash
+REAL_GH=${G@Q}/gh
+case "\${1:-} \${2:-}" in
+  "auth token") echo "\${GH_TOKEN:-stub-gh-tok}"; exit 0 ;;
+  "repo view")
+    printf '%s\n' "\${GH_TOKEN:-}" >> ${hits@Q}
+    if [ "\${GH_TOKEN:-}" = ${exp_env@Q} ] || [ "\${GH_TOKEN:-}" = ${exp_tok@Q} ]; then
+      echo "HTTP 401: Bad credentials (\${GH_TOKEN})" >&2; exit 1
+    fi
+    echo '{"nameWithOwner":"example/sample","visibility":"PRIVATE","isPrivate":true}'; exit 0 ;;
+  "label list")
+    case " \$* " in *" --limit 1 "*) echo '[]'; exit 0 ;; esac ;;
+esac
+exec "\$REAL_GH" "\$@"
+EOF
+  chmod +x "$PA_BIN/gh" || fail "F3: could not chmod gh stub"
+  ans=$T/$CASE/answers.json
+  jq -n '{
+    setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
+    tracker: {type:"github",authRef:"gh-env"},
+    authRef: {ref:"gh-env",type:"github",method:"env",envVar:"PA_GH_PAT"}
+  }' > "$ans"
+  id=$(PA_GH_PAT="$exp_env" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "F3 env: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached"))) and (.steps[] | select(.name == "credential") | .state == "waiting") and (.steps[] | select(.name == "setup") | .state == "waiting")' <<<"$PA_ST" >/dev/null \
+    || fail "F3 env: expired GH_PAT passed check: $PA_ST"
+  grep -qxF "$exp_env" "$hits" || fail "F3 env: gh repo view was not called with PA_GH_PAT"
+  pa_assert_no_token_leak "$exp_env"
+
+  printf '%s\n' "$exp_tok" | PATH="$PA_BIN:$PATH" bash "$X" tracker auth set gh-tok --type github --method token --token-stdin >/dev/null || fail "F3 tok: could not save token"
+  jq -n '{
+    setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
+    tracker: {type:"github",authRef:"gh-tok"},
+    authRef: {ref:"gh-tok",type:"github",method:"token"}
+  }' > "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "F3 tok: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached"))) and (.steps[] | select(.name == "setup") | .state == "waiting")' <<<"$PA_ST" >/dev/null \
+    || fail "F3 tok: expired saved token passed check: $PA_ST"
+  grep -qxF "$exp_tok" "$hits" || fail "F3 tok: gh repo view was not called with saved token"
+  pa_assert_no_token_leak "$exp_tok"
+}
+
+# Bug caught: F5 failing git status --porcelain (e.g. corrupt .git/index) read as a clean folder in check.
+t_projectaddbadindex() {
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ans id rc
+  pa_fresh_sample "$CASE"
+  printf 'corrupt-index-bytes' > "$S/.git/index"
+  git -C "$S" rev-parse --show-toplevel >/dev/null || fail "F5: fixture rev-parse unexpectedly failed"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "F5: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("could not read git status")))' <<<"$PA_ST" >/dev/null \
+    || fail "F5: corrupt .git/index passed git status check: $PA_ST"
+  [ ! -e "$S/.conveyor/project.json" ] || fail "F5: pack created despite corrupt .git/index"
+}

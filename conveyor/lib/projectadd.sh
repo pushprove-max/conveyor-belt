@@ -36,21 +36,25 @@ _pa_now_utc() {
 _pa_state_path() { printf '%s/%s.state.json\n' "$PA_DIR" "$1"; }
 _pa_job_path() { printf '%s/%s.job.json\n' "$PA_DIR" "$1"; }
 _pa_log_path() { printf '%s/%s.log\n' "$PA_DIR" "$1"; }
+_pa_clone_marker_path() { printf '%s/%s.clone-dir\n' "$PA_DIR" "$1"; }
 
 _pa_valid_id() { # <job_id>
   [[ ${1:-} =~ $PA_ID_RE ]] || { echo "conveyor: project: invalid job id '${1:-}'" >&2; return 2; }
 }
 
-_pa_state_write() { # <job_id> <json>
-  local id=$1 js=$2 dst tmp=''
-  dst=$(_pa_state_path "$id")
+_pa_write_private() { # <dst> <text>
+  local dst=$1 text=$2 tmp=''
   mkdir -p "$PA_DIR" && chmod 700 "$PA_DIR" || return 1
   tmp=$(mktemp "$dst.XXXXXX") || return 1
-  if chmod 600 "$tmp" && printf '%s\n' "$js" > "$tmp" && mv -f "$tmp" "$dst"; then
+  if chmod 600 "$tmp" && printf '%s\n' "$text" > "$tmp" && mv -f "$tmp" "$dst"; then
     return 0
   fi
   rm -f "$tmp"
   return 1
+}
+
+_pa_state_write() { # <job_id> <json>
+  _pa_write_private "$(_pa_state_path "$1")" "$2"
 }
 
 _pa_state_step() { # <job_id> <step_name> <state> <last_line> <reason> [job_state] [completed:0|1]
@@ -147,7 +151,7 @@ _pa_launch_worker() { # <job_id> <ack_fifo> <has_tok:0|1>
   if _pa_use_systemd; then
     systemd-run --user --scope --quiet --collect \
       --description="Conveyor project add worker" \
-      -- "${cmd[@]}"
+      -- setsid -w "${cmd[@]}"
     return $?
   fi
   p_execsid "${cmd[@]}"
@@ -382,7 +386,17 @@ _pa_step_check() { # <spec_json>
     root=$(git -C "$source" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git repository: $source"; return 1; }
     root=$(p_realpath "$root") || root=$source
     [ "$dir" = "$root" ] || { echo "targetDir $dir does not match repository root $root"; return 1; }
-    [ -z "$(git -C "$root" status --porcelain 2>/dev/null)" ] || { echo "folder $root has uncommitted changes"; return 1; }
+    local st_out='' st_err='' st_err_f='' st_rc=0
+    st_err_f=$(mktemp "$PA_DIR/git-status.XXXXXX") || { echo "could not read git status of $root"; return 1; }
+    st_out=$(git -C "$root" status --porcelain 2>"$st_err_f") || st_rc=$?
+    st_err=$(<"$st_err_f")
+    rm -f "$st_err_f"
+    if [ "$st_rc" != 0 ]; then
+      st_err=${st_err//$'\n'/; }
+      echo "could not read git status of $root: $(_pa_redact "${st_err:-exit $st_rc}")"
+      return 1
+    fi
+    [ -z "$st_out" ] || { echo "folder $root has uncommitted changes"; return 1; }
     gn=$(git -C "$root" config user.name 2>/dev/null || :)
     ge=$(git -C "$root" config user.email 2>/dev/null || :)
   fi
@@ -393,16 +407,98 @@ _pa_step_check() { # <spec_json>
   echo "checks passed"
 }
 
+_pa_clear_dir_contents() { # <dir>
+  local dir=$1 entry
+  (
+    shopt -s dotglob nullglob
+    for entry in "$dir"/*; do
+      rm -rf -- "$entry" || exit 1
+    done
+  )
+}
+
+_pa_git_clone() { # <source> <dst>
+  GIT_TERMINAL_PROMPT=0 git -c core.fsmonitor=false \
+    -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always \
+    clone -- "$1" "$2" 2>&1
+}
+
+_pa_clone_marker_write() { # <job_id> <target_dir> <real_dir>
+  local js=''
+  js=$(jq -cn --arg d "$2" --arg r "$3" '{targetDir: $d, realDir: $r}') || return 1
+  _pa_write_private "$(_pa_clone_marker_path "$1")" "$js"
+}
+
+_pa_clone_marker_matches() { # <job_id> <target_dir> <real_dir>
+  local marker
+  marker=$(_pa_clone_marker_path "$1")
+  [ -r "$marker" ] || return 1
+  jq -e --arg d "$2" --arg r "$3" '
+    type == "object" and .targetDir == $d and .realDir == $r
+  ' "$marker" >/dev/null 2>&1
+}
+
 _pa_step_clone() { # <spec_json>
-  local spec=$1 source dir parent err=''
+  local spec=$1 source dir parent base tmp='' err='' contents='' real=''
   source=$(jq -r '.source' <<<"$spec")
   dir=$(jq -r '.targetDir' <<<"$spec")
+  base=${dir##*/}
   parent=${dir%/*}
-  [ -z "$parent" ] || mkdir -p "$parent" || { echo "could not create parent folder $parent"; return 1; }
-  if ! err=$(GIT_TERMINAL_PROMPT=0 git -c core.fsmonitor=false \
-      -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always \
-      clone -- "$source" "$dir" 2>&1); then
+  [ -n "$parent" ] || parent=/
+  [ -n "$base" ] && [ "$base" != "/" ] || { echo "invalid target folder $dir"; return 1; }
+  if [ -L "$dir" ] && [ ! -e "$dir" ]; then
+    echo "target folder $dir is a broken symlink"
+    return 1
+  fi
+  if [ -e "$dir" ]; then
+    [ -d "$dir" ] || { echo "target folder $dir exists and is not a directory"; return 1; }
+    real=$(p_realpath "$dir") || { echo "could not resolve target folder $dir"; return 1; }
+    contents=$(ls -A "$dir/" 2>/dev/null) || { echo "could not read target folder $dir"; return 1; }
+    if [ -n "${PA_W_ID:-}" ] && _pa_clone_marker_matches "$PA_W_ID" "$dir" "$real"; then
+      if [ -n "$contents" ]; then
+        _pa_clear_dir_contents "$dir" || { echo "could not clear partial clone folder $dir"; return 1; }
+      fi
+    else
+      [ -z "$contents" ] || { echo "target folder $dir is not empty"; return 1; }
+      if [ -n "${PA_W_ID:-}" ]; then
+        _pa_clone_marker_write "$PA_W_ID" "$dir" "$real" || { echo "could not record clone folder $dir"; return 1; }
+      fi
+    fi
+    if ! err=$(_pa_git_clone "$source" "$dir"); then
+      if _pa_clear_dir_contents "$dir"; then
+        [ -z "${PA_W_ID:-}" ] || rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
+      else
+        echo "could not clear partial clone folder $dir"
+      fi
+      echo "clone failed: $(_pa_redact "${err//$'\n'/; }")"
+      return 1
+    fi
+    echo "cloned into $dir"
+    return 0
+  fi
+  mkdir -p "$parent" || { echo "could not create parent folder $parent"; return 1; }
+  if [ -n "${PA_W_ID:-}" ]; then
+    tmp=$parent/.${base}.conveyor-clone-$PA_W_ID
+    if [ -e "$tmp" ] || [ -L "$tmp" ]; then
+      rm -rf -- "$tmp" || { echo "could not remove partial clone folder $tmp"; return 1; }
+    fi
+  else
+    tmp=$(mktemp -d "$parent/.${base}.conveyor-clone.XXXXXX") || { echo "could not create temporary clone folder in $parent"; return 1; }
+    rmdir -- "$tmp" || { echo "could not prepare temporary clone folder $tmp"; return 1; }
+  fi
+  if ! err=$(_pa_git_clone "$source" "$tmp"); then
+    rm -rf -- "$tmp" || echo "could not remove partial clone folder $tmp"
     echo "clone failed: $(_pa_redact "${err//$'\n'/; }")"
+    return 1
+  fi
+  if [ -e "$dir" ] || [ -L "$dir" ]; then
+    rm -rf -- "$tmp" || :
+    echo "target folder $dir already exists"
+    return 1
+  fi
+  if ! mv -- "$tmp" "$dir"; then
+    rm -rf -- "$tmp" || :
+    echo "could not move cloned folder into $dir"
     return 1
   fi
   echo "cloned into $dir"
@@ -526,7 +622,10 @@ _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
   if [ "$step" = credential ]; then
     PA_TOKEN=''
   fi
-  _pa_state_step "$id" "$step" "done" "$last" "" running 0
+  _pa_state_step "$id" "$step" "done" "$last" "" running 0 || return $?
+  if [ "$step" = clone ]; then
+    rm -f "$(_pa_clone_marker_path "$id")"
+  fi
 }
 
 _pa_worker_cleanup() {
@@ -734,9 +833,12 @@ project_retry() { # <job id> [--token-stdin]
       return 2
     fi
   fi
-  cur=$(jq -c --arg ua "$(_pa_now_utc)" '
+  cur=$(jq -c --arg ua "$(_pa_now_utc)" --argjson redo_cred "$has_tok" '
     .state = "running" | .workerPid = null | .workerStarted = null | .completedAt = null | .updatedAt = $ua
-    | .steps |= map(if .state == "done" then . else {name: .name, state: "waiting", lastLine: .lastLine, reason: null} end)
+    | .steps |= map(
+        if .state == "done" and ($redo_cred == 0 or .name != "credential") then .
+        else {name: .name, state: "waiting", lastLine: .lastLine, reason: null}
+        end)
   ' <<<"$prev") || { PA_TOKEN=''; return 1; }
   if ! _pa_claim_and_spawn "$id" "$has_tok" "$cur" "$prev"; then
     PA_TOKEN=''

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shared fixture, stub, and assertion helpers for projectadd.test.sh and projectadd2.test.sh.
+# Shared fixture, stub, and assertion helpers for projectadd.test.sh, projectadd2.test.sh, and projectadd3.test.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/doctor.sh"
 
 # Prepare an un-setup sample repo with a bare origin.git, default GitHub remote, and private job dirs.
@@ -31,44 +31,7 @@ case "\$*" in "--user show-environment"*) exit 1 ;; esac
 exec ${G@Q}/systemctl "\$@"
 EOF
   chmod +x "$PA_BIN/systemctl" || fail "could not chmod systemctl wrapper"
-  # stub: stand-in git intercepts remote clone URLs hermetically, counts clones, and optionally fails/blocks; also stubs ls-remote for release checks.
-  local real_git
-  real_git=$(command -v git)
-  cat > "$PA_BIN/git" <<EOF
-#!/usr/bin/env bash
-REAL_GIT=${real_git@Q}
-BARE=${T@Q}/${CASE@Q}/origin.git
-CLONE_URL=${PA_URL@Q}
-CLONE_CNT=${T@Q}/${CASE@Q}/clone.count
-if [ -n "\${PA_RELEASE_SHA:-}" ] && [ "\${1:-}" = ls-remote ]; then
-  printf '%s\trefs/tags/%s\n' "\$PA_RELEASE_SHA" "\${PA_RELEASE_TAG:-v1.0.0}"
-  exit 0
-fi
-if [ "\$1" = -c ] || [ "\$1" = -C ]; then
-  args=("\$@")
-  for ((i = 0; i < \${#args[@]}; i++)); do
-    if [ "\${args[i]}" = clone ]; then
-      url="\${args[\${#args[@]}-2]}"
-      dst="\${args[\${#args[@]}-1]}"
-      if [ "\$url" = "\$CLONE_URL" ]; then
-        c=0; [ ! -f "\$CLONE_CNT" ] || read -r c < "\$CLONE_CNT"
-        printf '%s\n' "\$((c + 1))" > "\$CLONE_CNT"
-        if [ -f "\${PA_FAIL_CLONE:-}" ]; then
-          echo "fatal: stub clone failure" >&2; exit 128
-        fi
-        "\$REAL_GIT" clone -q --no-hardlinks -- "\$BARE" "\$dst" || exit \$?
-        "\$REAL_GIT" -C "\$dst" remote set-url origin "\$url" || exit \$?
-        "\$REAL_GIT" -C "\$dst" update-ref refs/remotes/origin/trunk HEAD || exit \$?
-        "\$REAL_GIT" -C "\$dst" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk || exit \$?
-        exit 0
-      fi
-      break
-    fi
-  done
-fi
-exec "\$REAL_GIT" "\$@"
-EOF
-  chmod +x "$PA_BIN/git" || fail "could not chmod git stub"
+  pa_write_git_stub "$PA_BIN" "$T/$CASE/origin.git" "$PA_URL" "$T/$CASE/clone.count"
   # stub: wrap fake gh for tracker test (auth token, repo view, label list --limit 1) and let setup's label list fail once or pause on a FIFO barrier.
   cat > "$PA_BIN/gh" <<EOF
 #!/usr/bin/env bash
@@ -100,6 +63,58 @@ esac
 exec "\$REAL_GH" "\$@"
 EOF
   chmod +x "$PA_BIN/gh" || fail "could not chmod gh wrapper"
+}
+
+# stub: stand-in git intercepts remote clone URLs hermetically, counts clones, and optionally fails/blocks; also stubs ls-remote for release checks.
+pa_write_git_stub() { # <bin_dir> <bare_repo> <clone_url> <clone_count_file>
+  local bin_dir=$1 bare=$2 clone_url=$3 clone_cnt=$4 real_git
+  real_git=$(command -v git)
+  cat > "$bin_dir/git" <<EOF
+#!/usr/bin/env bash
+REAL_GIT=${real_git@Q}
+BARE=${bare@Q}
+CLONE_URL=${clone_url@Q}
+CLONE_CNT=${clone_cnt@Q}
+if [ -n "\${PA_RELEASE_SHA:-}" ] && [ "\${1:-}" = ls-remote ]; then
+  printf '%s\trefs/tags/%s\n' "\$PA_RELEASE_SHA" "\${PA_RELEASE_TAG:-v1.0.0}"
+  exit 0
+fi
+if [ "\$1" = -c ] || [ "\$1" = -C ]; then
+  args=("\$@")
+  for ((i = 0; i < \${#args[@]}; i++)); do
+    if [ "\${args[i]}" = clone ]; then
+      url="\${args[\${#args[@]}-2]}"
+      dst="\${args[\${#args[@]}-1]}"
+      if [ "\$url" = "\$CLONE_URL" ]; then
+        c=0; [ ! -f "\$CLONE_CNT" ] || read -r c < "\$CLONE_CNT"
+        printf '%s\n' "\$((c + 1))" > "\$CLONE_CNT"
+        if [ -f "\${PA_FAIL_CLONE:-}" ]; then
+          echo "fatal: stub clone failure" >&2; exit 128
+        fi
+        if [ -f "\${PA_FAIL_CHECKOUT_ONCE:-}" ]; then
+          rm -f "\$PA_FAIL_CHECKOUT_ONCE"
+          mkdir -p "\$dst/.git" && printf 'partial\n' > "\$dst/partial.txt"
+          echo "Clone succeeded, but checkout failed." >&2; exit 128
+        fi
+        if [ -n "\${PA_CLONE_BARRIER_ENTER:-}" ] && [ -p "\$PA_CLONE_BARRIER_ENTER" ]; then
+          mkdir -p "\$dst/.git" && printf 'partial\n' > "\$dst/partial.txt"
+          [ -z "\${PA_CLONE_BARRIER_PID:-}" ] || printf '%s\n' "\$\$" > "\$PA_CLONE_BARRIER_PID"
+          printf 'entered\n' > "\$PA_CLONE_BARRIER_ENTER"
+          IFS= read -r _ < "\$PA_CLONE_BARRIER_RELEASE" || :
+        fi
+        "\$REAL_GIT" clone -q --no-hardlinks -- "\$BARE" "\$dst" || exit \$?
+        "\$REAL_GIT" -C "\$dst" remote set-url origin "\$url" || exit \$?
+        "\$REAL_GIT" -C "\$dst" update-ref refs/remotes/origin/trunk HEAD || exit \$?
+        "\$REAL_GIT" -C "\$dst" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk || exit \$?
+        exit 0
+      fi
+      break
+    fi
+  done
+fi
+exec "\$REAL_GIT" "\$@"
+EOF
+  chmod +x "$bin_dir/git" || fail "could not chmod git stub"
 }
 
 pa_write_azdo_server() { # <script_path>
