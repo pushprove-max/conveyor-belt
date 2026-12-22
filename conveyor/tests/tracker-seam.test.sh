@@ -96,7 +96,7 @@ t_trackerwritegate() {
 
   # Public tracker refuses private term, email, and home path with exit 3, saves payload in <state>/privacy/, never posts.
   for bad in '{"number":7,"body":"from ZedSecret"}' \
-             '{"number":7,"body":"contact dev@corp.invalid"}' \
+             "{\"number\":7,\"body\":\"contact dev${AT}corp.invalid\"}" \
              "{\"number\":7,\"body\":\"reads ${H}/alice/secret.txt\"}"; do
     out=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" la_eng tracker_write comment_issue "$bad" 2>&1); rc=$?
     [ "$rc" = 3 ] && [ ! -e "$TS_DIR/calls.log" ] \
