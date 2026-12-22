@@ -841,10 +841,20 @@ characters, the card's own buttons keep the full text, while the ledger puts eac
 with no number so it fits its 500-character limit. If that makes two ledger options match, the ledger drops numbers
 from every option. If two options still match, it numbers only the matching options (unless a numbered form matches
 another option's text), or numbers every option when duplicates remain, and cuts any numbered option over 497
-characters to 500 characters ending in `…`. An option that ends with
-"(Recommended)" is its recommended option. With no such option, it has none, and
-`auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question with a recommended option when
-nothing reserves it and it does not go against your latest ruling on the same question. In `narrow` mode, it decides
+characters to 500 characters ending in `…`. An option that ends with "(Recommended)" is its recommended option. A build ends the option it would pick with
+` (Recommended)` (after any starting `WONT-FIX: ` or `FILE: `) and ends the question with one `Why:` line:
+
+```json
+{
+  "question": "Keep the old config key as an alias?\nWhy: avoids breaking existing projects until the next major release.",
+  "options": ["Keep the alias (Recommended)", "Remove it now"]
+}
+```
+
+When two options are equally good, the build marks none and says so in the `Why:` line. With no marked option, the
+question has none, and `auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)),
+it answers a question with a recommended option when it is not marked `ONE-WAY: `, nothing reserves it (no reserved
+word or profile item), and it does not go against your latest ruling on the same question. In `narrow` mode, it decides
 only when you gave that answer to the same question before. It logs the pick and sends that option to the card. It
 lists every other question once under "Waiting for the owner" in its log. An answer in the ledger goes to the card in the same way as a button. When the card
 no longer waits on the question, the decision closes.
