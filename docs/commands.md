@@ -1225,14 +1225,19 @@ Plans:
   starts, so a stop while the Judge runs keeps them. A Claude seat keeps no session of its CLI. A Codex seat keeps a
   session file while it runs so Conveyor can price it, and Conveyor removes that file once priced, before the next seat
   starts, so no other seat can read its work there.
-- `plan decide <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]` records
-  what you do with a finding of the last review, for example `F1`. `decline` needs a reason with some text, and the
-  decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
-  `reviews/exceptions.jsonl`. `accept` makes the review stale: change the plan, then review it again. With
+- `plan decide <id> <findings> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <counts>]]`
+  records what you do with one finding of the last review, for example `F1`, or up to 200 findings separated by commas
+  with no spaces, for example `F1,F2`. All findings in the call are saved together under the plan's lock; if any finding
+  is missing, duplicated or stale, nothing changes and the error names it. `decline` needs a reason with some text, and
+  the decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
+  `reviews/exceptions.jsonl`. `accept` marks the review stale with `staleBy: "accept"`: change the plan, then review it
+  again. The round still takes decisions on its findings until a decision, mockup or draft changes, which sets
+  `staleBy: "change"` and locks decisions. Changing the last accepted finding to `open`, `defer` or `decline` clears
+  `stale`, and changing the finding named in the stale reason updates it to a remaining accepted finding. With
   `--round <n>`, the command changes nothing when `n` is not the last review round, because each round numbers its
   findings from `F1` again. Each finding of a review has `decided`, the count of times `plan decide` recorded it. With
-  `--decided <k>`, the command changes nothing when that count is not `k`, for example when someone else recorded the
-  finding after you read the review.
+  `--decided <counts>`, pass one count per finding in the same order, separated by commas; the command changes nothing
+  when any finding's count does not match, for example when someone else recorded it after you read the review.
 - `plan gate <id>` exits 0 if you skip review. It exits 2 if the last completed round has an open P0 finding.
   Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
   failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,

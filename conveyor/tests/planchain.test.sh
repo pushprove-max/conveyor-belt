@@ -417,7 +417,7 @@ t_planchainaccepted() {
   export CONVEYOR_NOW=$((EPOCHSECONDS > last_ts ? EPOCHSECONDS : last_ts))
   trap 'trap - RETURN; if [ -n "$had_now" ]; then export CONVEYOR_NOW=$old_now; else unset CONVEYOR_NOW; fi' RETURN
   clock_advance 1 || fail "could not advance the clock before dispositions"
-  # The defer first: an accept makes the round stale, which takes no more dispositions (prvset()).
+  # An accept marks the round stale with staleBy "accept"; the round still takes more dispositions.
   loop plan decide "$PCID" F-2 defer --round 1 > /dev/null && loop plan decide "$PCID" F-1 accept --round 1 > /dev/null || fail "the dispositions could not be recorded"
   loop plan review "$PCID" --seat claude,claude-sonnet-5-5,high,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 \
     && [ -f "$ST/plans/$PCID/reviews/2/round.json" ] || fail "review round 2 did not run: $(cat "$T/$CASE/out")"
