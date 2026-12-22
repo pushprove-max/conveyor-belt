@@ -452,5 +452,17 @@
       ".conveyor/lint-traps.sh",
       ".conveyor/lint-py-traps.py"
     ]
+  },
+  "prices": {
+    "gemini-4-neon": {
+      "aliases": [
+        "gemini-pro-orchestrator-neon"
+      ]
+    },
+    "gemini-4-carbon": {
+      "aliases": [
+        "gemini-pro-orchestrator"
+      ]
+    }
   }
 }
