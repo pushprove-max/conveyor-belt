@@ -497,3 +497,100 @@ t_setuptrackerreqandctrl() {
     || fail "secret --tracker-file did not refuse cleanly: rc=$rc out=$out"
   CASE=$base
 }
+
+# Bug caught (F1): setup wrote tracker to the pack before heldstart(), so retrying after a failed tracker read
+# saw no switch and exited 0 with the new tracker's open issues unheld.
+t_setuptrackerswitchretry() {
+  # shellcheck disable=SC2034 # set by lin_mock_start and read by lin_mock_stop
+  local base=$CASE LIN_PID='' LIN_PORT='' LIN_URL='' LIN_PORT_FILE='' LIN_LOG='' tf out rc want
+  trap 'lin_mock_stop; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
+  st_fresh_sample "$base" "https://github.com/example/sample.git"
+  out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --spine no --survey no --pin 2>&1) \
+    || fail "baseline github setup failed: $out"
+  jq -c '.start = "held" | .startHeld = [{"from":500,"to":null}] | .held = []' "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" \
+    && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json" || fail "could not seed control.json"
+  LIN_ISSUES_JSON=$(st_lin_issues_json) lin_mock_start "$T/$CASE/linmock" "$T/$CASE/lin.log"
+  want=$(jq -cn --arg h "$LIN_URL" '{type:"linear",host:$h,team:"ENG",forge:"none",authRef:"lin-retry"}')
+  tf=$T/$CASE/tracker-retry.json
+  printf '%s\n' "$want" > "$tf"
+  # First run without saved authRef credential fails after writing the pack tracker block.
+  out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --tracker-file "$tf" --fast-lane no --research-lane no --spine no --survey no --pin 2>&1); rc=$?
+  [ "$rc" != 0 ] && jq -e --argjson w "$want" '.tracker == $w' "$S/.conveyor/project.json" >/dev/null \
+    || fail "first switch run did not fail after writing tracker: rc=$rc out=$out"
+  printf 'lin_tok_retry\n' | (cd "$S" && bash "$X" tracker auth set lin-retry --type linear --method token --host "$LIN_URL" --token-stdin) >/dev/null \
+    || fail "linear auth set failed"
+  # Retry with identical command must still complete the control switch and clear the pending marker.
+  out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --tracker-file "$tf" --fast-lane no --research-lane no --spine no --survey no --pin 2>&1); rc=$?
+  lin_mock_stop
+  [ "$rc" = 0 ] || fail "retry switch setup failed: rc=$rc out=$out"
+  jq -e '.start == "held" and .held == [6] and .startHeld == [{"from":12,"to":null}]' "$S/conveyor/state/control.json" >/dev/null \
+    || fail "retry switch left new tracker open issues unheld: $(cat "$S/conveyor/state/control.json")"
+  [ ! -e "$S/conveyor/state/control.json.tracker-switch" ] \
+    || fail "pending tracker-switch marker was not removed"
+}
+
+# Bug caught (F2): heldswitch() kept the old tracker's startSeen and released entries, so adopted() skipped
+# a newly opened issue (ENG-40) whose number matched an old startSeen entry above the new tracker's top issue.
+t_setuptrackerswitchclean() {
+  # shellcheck disable=SC2034 # set by lin_mock_start and read by lin_mock_stop
+  local base=$CASE LIN_PID='' LIN_PORT='' LIN_URL='' LIN_PORT_FILE='' LIN_LOG='' tf out rc want ctl_after ad
+  trap 'lin_mock_stop; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
+  st_fresh_sample "$base" "https://github.com/example/sample.git"
+  out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --spine no --survey no --pin 2>&1) \
+    || fail "baseline github setup failed: $out"
+  jq -c '.start = "held" | .startHeld = [{"from":500,"to":null}] | .held = [] | .startSeen = [40] | .released = {"40":"2026-12-01T00:00:00Z"}' \
+    "$S/conveyor/state/control.json" > "$S/conveyor/state/control.tmp" \
+    && mv "$S/conveyor/state/control.tmp" "$S/conveyor/state/control.json" || fail "could not seed control.json"
+  LIN_ISSUES_JSON=$(st_lin_issues_json) lin_mock_start "$T/$CASE/linmock" "$T/$CASE/lin.log"
+  want=$(jq -cn --arg h "$LIN_URL" '{type:"linear",host:$h,team:"ENG",forge:"none",authRef:"lin-clean"}')
+  tf=$T/$CASE/tracker-clean.json
+  printf '%s\n' "$want" > "$tf"
+  printf 'lin_tok_clean\n' | (cd "$S" && bash "$X" tracker auth set lin-clean --type linear --method token --host "$LIN_URL" --token-stdin) >/dev/null \
+    || fail "linear auth set failed"
+  out=$(cd "$S" && bash "$X" setup --owner Dana --product src/ --test t --tracker-file "$tf" --fast-lane no --research-lane no --spine no --survey no --pin 2>&1); rc=$?
+  lin_mock_stop
+  [ "$rc" = 0 ] || fail "linear switch setup failed: rc=$rc out=$out"
+  ctl_after=$(cat "$S/conveyor/state/control.json")
+  jq -e '.start == "held" and .held == [6] and .startHeld == [{"from":12,"to":null}] and .startSeen == [] and .released == {}' <<<"$ctl_after" >/dev/null \
+    || fail "heldswitch kept stale startSeen or released: $ctl_after"
+  ad=$(CONVEYOR_MAIN="$S" HERE="$SRC" CODE="$SRC" bash -c '. "$CODE/lib/portable.sh" && . "$CODE/lib/paths.sh" && . "$CODE/lib/prompts.sh" && . "$CODE/lib/control.sh" && FOLLOWUP=conveyor-followup && adopted "$1" '\''[{"number":6,"labels":[]},{"number":40,"labels":[]}]'\''' _ "$ctl_after") \
+    || fail "adopted() failed after switch"
+  jq -e '(.held | index(40) != null) and (.startSeen | index(40) != null)' <<<"$ad" >/dev/null \
+    || fail "adopted() skipped new issue ENG-40 after switch: $ad"
+}
+
+# Bug caught (F3): req_need_gh() ignored CONVEYOR_TRACKER_FILE when no pack existed yet (or had no tracker block),
+# and commands/setup.md did not pass it to requires.sh install or the req_need_gh sign-in check.
+t_setuptrackerreqfile() {
+  local repo=$T/$CASE/repo r=$SRC/lib/requires.sh sm=$SRC/../commands/setup.md
+  mkdir -p "$repo"
+  git init -q "$repo"
+  git -C "$repo" remote add origin https://github.com/acme/widget.git
+  printf '{"type":"local","storage":"state","forge":"none"}\n' > "$T/$CASE/local.json"
+  printf '{"type":"linear","team":"ENG","forge":"none"}\n' > "$T/$CASE/lin-none.json"
+  printf '{"type":"linear","team":"ENG"}\n' > "$T/$CASE/lin-gh.json"
+  printf '[]\n' > "$T/$CASE/bad.json"
+  ! env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/local.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "req_need_gh required gh for local tracker file with no pack"
+  ! env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/lin-none.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "req_need_gh required gh for linear forge=none tracker file with no pack"
+  env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/lin-gh.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "req_need_gh dropped gh for linear tracker file paired with GitHub remote"
+  env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/missing.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "req_need_gh did not fail safe for missing tracker file"
+  env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/bad.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "req_need_gh did not fail safe for non-object tracker file"
+  mkdir -p "$repo/.conveyor"
+  printf '{"owners":["acme"]}\n' > "$repo/.conveyor/project.json"
+  ! env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/local.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "req_need_gh ignored tracker file on pack with no tracker block"
+  printf '{"tracker":{"type":"github"}}\n' > "$repo/.conveyor/project.json"
+  env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/local.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "CONVEYOR_TRACKER_FILE overrode existing pack tracker block"
+  printf '[]\n' > "$repo/.conveyor/project.json"
+  env -u PACK CONVEYOR_MAIN="$repo" CONVEYOR_TRACKER_FILE="$T/$CASE/local.json" bash -c '. "$1" && req_need_gh' _ "$r" \
+    || fail "req_need_gh did not fail safe for corrupt pack"
+  # commands/setup.md is an instruction prompt, not executable code, so verify the text wires CONVEYOR_TRACKER_FILE.
+  grep -q 'CONVEYOR_TRACKER_FILE' "$sm" && [ "$(grep -c 'CONVEYOR_TRACKER_FILE' "$sm")" -ge 2 ] \
+    || fail "commands/setup.md does not pass CONVEYOR_TRACKER_FILE to both requires.sh install and req_need_gh"
+}

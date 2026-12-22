@@ -71,10 +71,10 @@ req_need_node() {
   [ -n "$p" ] && [ -r "$p" ] && jq -e '(.lanes.research.cli? == "codex" or .lanes.research.cli? == "antigravity")' "$p" >/dev/null 2>&1 && return 0
   return 1
 }
-# True when the active project uses GitHub as its tracker or forge, or when no project pack is known yet.
-# Must stay bash 3.2-safe and fail safe to requiring gh when jq/git/python3 or the remote URL is unavailable.
+# True when the active project (or CONVEYOR_TRACKER_FILE before a pack has a tracker block) uses GitHub as its tracker
+# or forge, or when no project pack or tracker file is known yet. Must stay bash 3.2-safe and fail safe to requiring gh.
 req_need_gh() {
-  local main p tt fg rem url prov root
+  local main p tf tt fg rem url prov root has_pk=0
   main=${MAIN:-${CONVEYOR_MAIN:-}}
   p=${PACK:-}
   [ -n "$p" ] || [ -z "$main" ] || p=$main/.conveyor/project.json
@@ -82,22 +82,44 @@ req_need_gh() {
     main=$PWD
     p=$main/.conveyor/project.json
   fi
-  [ -n "$p" ] && [ -r "$p" ] || return 0
+  tf=${CONVEYOR_TRACKER_FILE:-}
+  if [ -n "$p" ] && [ -r "$p" ]; then
+    has_pk=1
+  elif [ -z "$tf" ]; then
+    return 0
+  fi
   type -P jq >/dev/null || return 0
-  tt=$(jq -r 'if type == "object" then (.tracker.type? // "github") else "github" end' "$p" 2>/dev/null) || return 0
+  if [ "$has_pk" = 1 ]; then
+    jq -e 'type == "object"' "$p" >/dev/null 2>&1 || return 0
+  fi
+  # Read CONVEYOR_TRACKER_FILE when no pack exists yet or the pack has no tracker block (first setup or switch).
+  if [ "$has_pk" = 1 ] && jq -e 'has("tracker")' "$p" >/dev/null 2>&1; then
+    tt=$(jq -r '.tracker.type? // "github"' "$p" 2>/dev/null) || return 0
+    fg=$(jq -r '.tracker.forge? // ""' "$p" 2>/dev/null) || return 0
+  elif [ -n "$tf" ]; then
+    [ -r "$tf" ] && [ ! -d "$tf" ] || return 0
+    tt=$(jq -r 'if type == "object" then (.type? // "github") else error("not object") end' "$tf" 2>/dev/null) || return 0
+    fg=$(jq -r 'if type == "object" then (.forge? // "") else error("not object") end' "$tf" 2>/dev/null) || return 0
+  else
+    tt=$(jq -r '.tracker.type? // "github"' "$p" 2>/dev/null) || return 0
+    fg=$(jq -r '.tracker.forge? // ""' "$p" 2>/dev/null) || return 0
+  fi
   case $tt in
     ''|github) return 0 ;;
     local) return 1 ;;
     gitlab|azure-devops|linear) ;;
     *) return 0 ;;
   esac
-  fg=$(jq -r 'if type == "object" then (.tracker.forge? // "") else "" end' "$p" 2>/dev/null) || return 0
   [ "$fg" != none ] || return 1
   if [ "$tt" = gitlab ] || [ "$tt" = azure-devops ]; then
     return 1
   fi
   # Linear pairs with the git remote unless tracker.forge is "none": reuse parse_remote() to test for GitHub.
-  rem=$(jq -r 'if type == "object" then (.remote? // "origin") else "origin" end' "$p" 2>/dev/null) || rem=origin
+  if [ "$has_pk" = 1 ]; then
+    rem=$(jq -r '.remote? // "origin"' "$p" 2>/dev/null) || rem=origin
+  else
+    rem=origin
+  fi
   [ -n "$rem" ] || rem=origin
   [ -n "$main" ] || main=${p%/.conveyor/project.json}
   [ -n "$main" ] && [ -d "$main" ] || return 0

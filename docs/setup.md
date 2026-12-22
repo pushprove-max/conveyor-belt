@@ -28,8 +28,9 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   each imports. When terminal mode is `off`, setup, Board installs and `conveyor.sh doctor` do not require `wsproto` or
   `h11`, and `conveyor.sh doctor` reports them as `not checked:` instead of `missing:`.
 - The GitHub CLI, `gh`, signed in, only when the project uses GitHub as its tracker or forge (or when no project pack
-  is known yet). For non-GitHub projects with a non-GitHub forge, setup and `conveyor.sh doctor` skip `gh` and its
-  sign-in. When `gh` is required and not signed in, setup starts `gh auth login`. For tracker calls, other providers
+  or tracker file is known yet). For non-GitHub projects with a non-GitHub forge, setup and `conveyor.sh doctor` skip
+  `gh` and its sign-in. Before a pack has a `tracker` block, `/conveyor-belt:setup --tracker-file <file>` skips them
+  too. When `gh` is required and not signed in, setup starts `gh auth login`. For tracker calls, other providers
   use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps), `LINEAR_API_KEY` (Linear), or no tracker
   credentials (Local Markdown). See [Choosing an issue tracker](#choosing-an-issue-tracker).
 - The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded

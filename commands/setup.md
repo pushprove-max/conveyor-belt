@@ -65,7 +65,9 @@ command that installs the plugin. Do not run the install yourself.
 
 First install the requirements, then sign in, before step 1:
 
-- Run `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" install` and show its output. It installs each requirement
+- Run `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" install` (when `--tracker-file <file>` was given, prefix it
+  with `CONVEYOR_TRACKER_FILE=<file>`, quoted for the shell, so `gh` is skipped for a non-GitHub tracker) and show its
+  output. It installs each requirement
   that is missing or below its minimum version (docs/setup.md, Requirements), with Homebrew on macOS and the system's
   package manager on Linux. When it exits 3, sudo needs this user's password: ask the user for it with
   AskUserQuestion (they type it as their own answer). Make a private folder with `mktemp -d`, write the password as the
@@ -76,8 +78,9 @@ First install the requirements, then sign in, before step 1:
 - Sign in where a CLI is not signed in, each by the CLI's own login, run in the background with its output shown to
   the user as it comes (the address and code to open), waiting for it to end. Run each of these commands as
   `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" run <command>`, so it finds a CLI the install put in
-  Homebrew's folder: only when `bash -c '. "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" && req_need_gh'` succeeds (the
-  tracker or forge is GitHub, or no project pack is known yet) and `gh auth status` fails, run
+  Homebrew's folder: only when `bash -c '. "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" && req_need_gh'` succeeds
+  (when `--tracker-file <file>` was given, prefix it with `CONVEYOR_TRACKER_FILE=<file>`, quoted for the shell; the
+  tracker or forge is GitHub, or no project pack or tracker file is known yet) and `gh auth status` fails, run
   `gh auth login --hostname github.com --git-protocol https --web`; when `claude` is installed and `claude auth status`
   fails, run `claude auth login`; when `codex` is installed and `codex login status` fails, run `codex login`. When a
   login fails, show its output, say which CLI is not signed in, and go on.

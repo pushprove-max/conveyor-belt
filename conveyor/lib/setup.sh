@@ -504,8 +504,15 @@ setup() { # as SETUP_USAGE
         tswitched=1
       fi
       jq --argjson tr "$tr" '.tracker = $tr' "$PACK" > "$PACK.new" \
-        && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" \
+        && "$HERE/lib/pack.sh" check "$PACK.new" \
         || { rm -f "$PACK.new"; return 1; }
+      # Persist pending switch marker before replacing $PACK so a retry completes heldswitch() after any failure.
+      if [ -n "$tswitched" ] && [ -s "$CONTROL" ]; then
+        : > "$CONTROL.tracker-switch" \
+          || { rm -f "$PACK.new"; echo "conveyor: could not record pending tracker switch at $CONTROL.tracker-switch" >&2; return 1; }
+      fi
+      mv "$PACK.new" "$PACK" \
+        || { rm -f "$PACK.new" ${tswitched:+"$CONTROL.tracker-switch"}; return 1; }
       echo "conveyor: wrote the pack's tracker from $tf"
     fi
   fi
@@ -680,7 +687,7 @@ heldswitch() { # <top> <open-json> <bo>
   local top=$1 open=$2 bo=$3 c new
   c=$(ctl) || return 1
   new=$(jq -c --argjson top "$top" --argjson open "$open" --arg bo "$bo" --arg msg "$BOARDONLY_HOLD" \
-    '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = ((.held + $open) | unique)
+    '.start = "held" | .startHeld = [{from: $top, to: null}] | .held = ((.held + $open) | unique) | .startSeen = [] | .released = {}
      | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$c") \
     && [ -n "$new" ] \
     && ctlput "$c" "$new" "setup tracker-switch"
@@ -693,6 +700,7 @@ heldstart() { # [board-only] [switch]
       switch) sw=1 ;;
     esac
   done
+  if [ -e "$CONTROL.tracker-switch" ]; then sw=1; fi
   if [ -s "$CONTROL" ] && [ -z "$sw" ]; then return 0; fi
   top=$(newestissue) \
     && { if [ "$(_tracker_type)" = github ]; then raw=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null)
@@ -702,6 +710,8 @@ heldstart() { # [board-only] [switch]
   if [ -s "$CONTROL" ]; then
     ctllocked heldswitch "$top" "$open" "$bo" \
       || { echo "conveyor: the control record $CONTROL could not be updated with the new tracker's open issues held; run setup again" >&2; return 1; }
+    rm -f "$CONTROL.tracker-switch" \
+      || { echo "conveyor: could not remove pending tracker switch marker $CONTROL.tracker-switch" >&2; return 1; }
     echo "conveyor: updated the control record $CONTROL after tracker switch: new issues start held; $(heldline "$(jq length <<<"$open")")"
     return 0
   fi
@@ -710,6 +720,8 @@ heldstart() { # [board-only] [switch]
      | if $bo == "1" then .mode = "pause" | .signin = $msg | .model = null | .reviewer = null | .judge = null else . end' <<<"$CTL0") \
     && [ -n "$new" ] && mkdir -p "${CONTROL%/*}" && rm -f "$CONTROL.heldat" && printf '%s\n' "$new" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL" \
     || { rm -f "$CONTROL.new"; echo "conveyor: the control record $CONTROL could not be written with the open issues held (the tracker's issue list, or the folder); run setup again" >&2; return 1; }
+  rm -f "$CONTROL.tracker-switch" \
+    || { echo "conveyor: could not remove pending tracker switch marker $CONTROL.tracker-switch" >&2; return 1; }
   if [ -n "$bo" ]; then
     echo "conveyor: wrote the control record $CONTROL: Board-only hold (no seats configured); new issues start held; $(heldline "$(jq length <<<"$open")")"
   else
