@@ -33,6 +33,8 @@
 #   the engine's loop runs it on a new open decision; one pass at a time (decide.lock), so each is decided once.
 #   The whole text of a question the engine cut (<state folder>/auto/asked/<id>.txt) is checked for reserved items too;
 #   a blocked-card or nightly question that may be cut and has no such file waits for the owner.
+#   A question starting with `ONE-WAY: ` (or directly after `Card <card> (#<issue>) asks: `) always waits with reason
+#   "hard to undo", in both on and narrow, even when a past ruling matches.
 #   A blocked-card decision whose issue was already retried (answered with its recommended option) for the same block
 #   reason is left for the owner, not retried again. The owner's own "Retry keeping the work" counts; their "Fresh retry" does not.
 #   The Foreman's pass first sends the owner's rulings to the hosts (hostrulings), so the engine there reads the new ones.
@@ -178,10 +180,10 @@ case $2 in
 
 The owner is away and has handed you their open decisions. Pick what is best for the project's long-term health, not the fastest path.
 
-- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers each open decision that has a recommended option, that nothing reserves, that the owner's latest ruling on the same question does not answer otherwise and that is not a blocked card whose issue was already retried with its recommended step for the same block reason, logs it, and lists the rest under "## Waiting for the owner" in $log.
+- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers each open decision that has a recommended option, that nothing reserves, that is not marked \`ONE-WAY: \`, that the owner's latest ruling on the same question does not answer otherwise and that is not a blocked card whose issue was already retried with its recommended step for the same block reason, logs it, and lists the rest under "## Waiting for the owner" in $log.
 - A question a session sends you that is not in the ledger: decide it the same way. Log it first in $log under "## Decisions" as "### HH:MM <what>", then the bullets **Question**, **Picked**, **Why** (the reasoning and the long-term trade-off) and **Reversible**.
 - How the owner decides: $(way). Their recorded picks are in the ruling log ${RL:-(none named)}; read the ones on the same subject before you decide what the ledger does not hold.$p
-- Never decide; list under "## Waiting for the owner" instead: anything about $r; any irreversible step; anything against or reopening one of the owner's rulings; a blocked card whose issue was already retried with its recommended step for the same block reason; a question with no recommended option, or with two good ones.
+- Never decide; list under "## Waiting for the owner" instead: anything about $r; any irreversible step (start the question with \`ONE-WAY: \` when a wrong answer cannot be put right by a later change, for example a saved file format, a public name, data that is removed or a message that is sent); anything against or reopening one of the owner's rulings; a blocked card whose issue was already retried with its recommended step for the same block reason; a question with no recommended option, or with two good ones.
 - Do not ask the owner: the picker is refused while this is on. Keep "## Summary" in the log current.
 - When the owner next types to you, give a short account of what you decided and point at the log. This stays on until /conveyor-belt:auto off.
 EOF
@@ -191,9 +193,9 @@ EOF
 
 The owner is here. Decide only the formalities; ask them everything else as usual (the picker is allowed).
 
-- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers only an open decision whose recommended option the owner gave in their latest ruling on the same question (in ${RL:-the ruling log}) and that nothing reserves, logs it in $log, and leaves the rest for the owner.
+- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers only an open decision whose recommended option the owner gave in their latest ruling on the same question (in ${RL:-the ruling log}) and that nothing reserves or marks \`ONE-WAY: \`, logs it in $log, and leaves the rest for the owner.
 - Tell the owner each one in one line in your next reply: "Decided without asking: <what>, because <why>; say 'reverse <id>' to undo."
-- Never decide: anything about $r; any irreversible step; anything against or reopening one of the owner's rulings. When unsure, ask the owner.$p
+- Never decide: anything about $r; any irreversible step (start the question with \`ONE-WAY: \` when a wrong answer cannot be put right by a later change, for example a saved file format, a public name, data that is removed or a message that is sent); anything against or reopening one of the owner's rulings. When unsure, ask the owner.$p
 EOF
     fi ;;
   standing)
@@ -341,6 +343,8 @@ EOF
       # review-retry gives an issue back once, so no pass answers it with a second retry. Its header starts the question:
       # a block reason that quotes that text (a finding) is no such question.
       if [[ $id == blocked-* && $q =~ ^Card\ [^\ ]+\ \(#[0-9]+\)\ (.*)$ && ${BASH_REMATCH[1]} == "$RRAGAIN, its work kept in "* ]]; then hold "$id" "$q" "review-retry already gave this issue back once"; continue; fi
+      # A question marked hard to undo waits for the owner in auto on and narrow, even when a past ruling matches.
+      if [[ $q == "ONE-WAY: "* || $q =~ ^Card\ [^[:space:]]+\ \(#[0-9]+\)\ asks:\ ONE-WAY:\  ]]; then hold "$id" "$q" "hard to undo"; continue; fi
       # Reserved: a word or phrase of the pack's list, or an item of the owner's profile, as whole words (HELDIN,
       # lib/standing.sh), in the question, the recommended option or an option. A question the engine cut (lib/needsask.sh askcut) names only the items held when
       # it was put, so its whole text, kept in $AD/asked/<id>.txt, is read too: an item held since then is past the cut.

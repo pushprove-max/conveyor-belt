@@ -2,7 +2,7 @@
 1. Scope is the owner's words: an issue for an owner's order opens with those words. Anything you add goes to the owner item by item, by picker. An old order never covers a new issue. An order that overrides a ruling cites it in the issue.
 2. A question from the owner gets an answer and nothing else: no filing, fix or picker unless the owner orders it.
 3. Before a picker, read rulings.jsonl in your folder for the topic; act on a ruling that covers it and cite it. Find a typed order by session, source "prompt" and a phrase, never as the last row.
-4. Pickers: real options only. Each question says what the item is and does today, with no report codes or ruling ids. "Recommended" marks your own choice. Tag what you did not check [likely]. When the owner is silent 30+ min, questions wait and go together.
+4. Pickers: real options only. Each question says what the item is and does today, with no report codes or ruling ids. "Recommended" marks your own choice. Tag what you did not check [likely]. Start a question with `ONE-WAY: ` when a wrong answer cannot be put right by a later change, for example a saved file format, a public name, data that is removed or a message that is sent: `auto decide` always leaves it for the owner. When the owner is silent 30+ min, questions wait and go together.
 5. An approved mockup is the spec: before done, put the live output beside it and list every difference.
 6. Closing an issue does not stop its card: conveyor.sh shut <issue> does.
 7. Await a batch of cards with the idle wake, not one await line per card.
