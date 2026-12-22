@@ -14,6 +14,7 @@
   // tile of the old one's kind out of today's order.
   const NEST = ['details, summary, ul, ol, .board-push, .board-bar, .board-bar > .board-acts, .board-push > .board-ctl',
     '.board-push-list, .board-push-last, .board-checkrun, .board-checkrun > .board-ctl, .board-split, .fact-row',
+    '.board-sort-group, .board-smart-chip',
     '.board-inspector, .board-insp-body, .board-insp-section, .board-insp-deps, .board-insp-acts'].join(', ');
   // A row's key: the id its data gives it (a card's issue or id, a part, a project, an action, a failed case or a check
   // run's lane by its name), else its tag and class. Rows of one box with the same key (two reasons a button cannot

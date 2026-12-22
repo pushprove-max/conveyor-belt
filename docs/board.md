@@ -645,33 +645,22 @@ the note under **Pause all projects** say what the button does, at each width.
     for its issue to close is not counted. The head of **Up Next (build order)** shows a chip such as "3 follow-ups".
     It counts follow-up issues in Queue and follow-up cards that can start. Held cards stay in **Held**.
     Under Queue, one group lists the queued cards with no GitHub issue
-    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, two rows of count tiles
-    give the counts. A tile shows its number first, in bold, then its word. The first row counts the open issues:
-    **12** open first, then queued, held by you (an amber number), held by a label or skipped by a rule, landed, not
-    pushed (only when there are any, amber), landed, open for unmet items (only when there are any) and on the belt
-    (blue). A tile with a count of 0 is dim, so the counts
-    that need you stand out. The second row adds up the follow-up cards: **6** follow-up cards first, then **2** on
-    the belt, **2** queued (the cards with no GitHub issue to build next), **1** held (those cards that are held,
-    amber) and, when there are any, **1** follow-up issues queued. The row of open issues counts the follow-up issues in its queued figure too, but no card with no
-    GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
-    change these figures. With no follow-up card, the Board shows none of these chips, groups or the follow-up row.
-    In the first row, the tiles open, queued, held by you, held by a label or skipped by a rule and on the belt are filters. Press
-    one to show only the issues it counts: **queued** shows the queued issues in the Queue, **held by you** the
-    issues that only you hold, **held by a label or skipped by a rule** the held issues counted under that tile (an
-    issue that you and a label hold, or that waits on another issue, is here, while held issues counted under
-    **landed, not pushed**, **landed, open for unmet items** or **on the belt** are left out), and **on the belt** a
-    list of the open issues with
-    a card in work, with the step of each and **Show its card**. An issue held only by its split counts here while a part is queued or in work. An issue that is on the belt and still in the
-    queue shows under **on the belt** only. An issue that you release on the Board shows under **queued**, and an issue
-    that you hold shows under **held by you**, and the tiles and the line under them count it there, until the next
-    update says its count. On a phone, a press on a held tile opens **Held**. A column or group with no issue under the filter, the row of filters and
-    the search included, does not show, and the rows of parent issues do not show under a filter. A line under the tiles says the filter, such as "Showing 2 held by you", with **Show all**. Press the
-    pressed tile again, **open** or **Show all** to show all issues. The pressed tile has the look of a pressed
-    Self-heals tile; with no filter, **open** is pressed. A tile with a count of 0 cannot be pressed. The numbers on
-    the tiles always count all open issues, not the filtered list. The filter stays when the Board updates and
-    works together with the project shown and the row of filters. When an update cannot say how the open issues
-    split, no tile shows and no filter applies, and the pressed filter comes back with the next update that can. It ends when you leave **Held & Queued**, also
-    for **Umbrellas**, and the address does not keep it.
+    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Above the columns, one bar holds the
+    search box (**Search # or title…**), **Sort** (**Column order**, **Priority**, **Number**, **Time in column**) and
+    the direction toggle (`↑` or `↓`), over a row of filter chips: **Priority**, **Area**, **Label**, **Status** and
+    **? Why held**. **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
+    a menu for **All**, **Up Next**, **Held by you**, **Held by a label or skipped by a rule** and **On the belt** (plus
+    **Landed, not pushed** and **Landed, open for unmet items** when any exist). A bucket with a count of 0 is disabled.
+    Choosing **On the belt** lists the open issues with a card in work, each with its step and **Show its card**. An
+    issue held only by its split stays under **On the belt** while a part is queued or in work. An issue released on the
+    Board counts under **Up Next**, and one held on the Board counts under **Held by you**, until the next update says
+    otherwise. On a phone, choosing a held bucket opens **Held Back**. Empty columns and groups hide under a filter, and
+    parent rows hide too. A line below the chips names the active bucket, such as "Showing 2 held by you", with
+    **Show all**. The **Status** counts always reflect all open issues and stay across updates. The selected filter
+    clears when you leave **Held & Queued**. When an update cannot say how the open issues split, **Status** hides and a note explains why.
+    **? Why held** opens a popover that explains each hold reason and links to Rules. When follow-up cards exist, a row
+    under the chips adds them up: **6** follow-up cards, **2** on the belt, **2** queued, **1** held and, when present,
+    **1** follow-up issues queued.
   - **Time in column** sorts issues by when they entered the column. If you hold an issue and queue it again,
     its time in **Queue** starts when you queue it again. The Board keeps that time when you switch projects and come back.
   - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. **Inspect**
@@ -2785,7 +2774,7 @@ cannot read, such as "tools #0", shows as plain text. A wait that names no issue
 fresh issue list" while that issue files its follow-ups, is one chip. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
-skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held Back heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
+skips an issue shows its name as code. "Why an issue is held, and how to free it", in the **? Why held** popover above the columns, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
 With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.

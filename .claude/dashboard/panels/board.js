@@ -18,7 +18,7 @@
 // with why, one chip a reason: held by you (the control record), the label that holds it back, the rule that skips
 // it, a standing rule of the loop, an issue it waits on, a card of it, a parent not landed yet. The four an owner
 // changes have one name each, everywhere (issue 415): Held by you, Held by a label, Skipped by a rule (a standing rule
-// and "not picked" too) and Waiting on #N; "What these mean", under the Held heading, says where each is changed.
+// and "not picked" too) and Waiting on #N; "Why an issue is held, and how to free it", in the ? Why held popover, says where each is changed.
 // Held is grouped by
 // reason, with a count a group (filtered by the one row over the columns); a group opens and closes, and a long one
 // starts closed. A card held only by you is released as before. One held by a label is not queued by a drag: it
@@ -76,7 +76,7 @@
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(), casesOpen: new Set(),  // the parents whose row of parts is open; the full test runs (project:run) whose failed cases fold is open
-    merged: new Map(), count: null,  // the pull request a Merge GitHub took in each project (repo -> {number, at: its answer's time or null}), off the page (mergeCtl); the count pressed at the head (split())
+    merged: new Map(), count: null,  // the pull request a Merge GitHub took in each project (repo -> {number, at: its answer's time or null}), off the page (mergeCtl); the count pressed in the Status chip (statusChip())
     // out: the projects an action of this panel file is out for (send()); busy: one is out for the project on screen
     // (none drawn yet: for any), so its controls are off while another project's stay on.
     get busy() { return this.d ? this.out.has(this.d.repo) : this.out.size > 0; } };
@@ -597,18 +597,18 @@
     };
     return cx(PART).more('held', shown, paint, PAGE, was);
   }
-  // "Why an issue is held, and how to free it", under the Held heading: the four reasons an issue is not being built,
-  // each with where it is changed, then its help line: the rules that skip issues.
+  // "Why an issue is held, and how to free it", shown in the ? Why held popover: the four reasons an issue is not
+  // being built, each with where it is changed, then its help line: the rules that skip issues.
   function meanings() {
-    const h = S.ctx.h, det = h('details', 'board-meanings'), dl = h('dl', null);
-    det.append(h('summary', null, 'Why an issue is held, and how to free it'));
+    const h = S.ctx.h, box = h('div', 'board-meanings'), dl = h('dl', null);
+    box.append(h('h4', 'board-meanings-title', 'Why an issue is held, and how to free it'));
     const item = (term, ...said) => { const dd = h('dd', null); dd.append(...said); dl.append(h('dt', null, term), dd); };
     item('Held by you', 'You held it. Release it here: Release hold in the Issue Inspector, or drag it to Up Next (build order).');
     item('Held by a label', 'A label on the issue holds it. Remove the label here: "Remove the label and queue it" in the Issue Inspector.');
     item('Skipped by a rule', 'A rule skips it. Change the rule in ', rulesLink(), '.');
     item('Waiting on #N', 'It waits for that card. Conveyor picks it when that card closes. Follow the link to see that card.');
-    det.append(dl, h('p', 'board-from help-line', 'Rules that skip issues: Build issues and Never build, on the Rules page.'));
-    return det;
+    box.append(dl, h('p', 'board-from help-line', 'Rules that skip issues: Build issues and Never build, on the Rules page.'));
+    return box;
   }
   function column(key, title) {
     const h = S.ctx.h, col = h('section', 'board-col');
@@ -637,7 +637,7 @@
     const note = h('p', 'warn-note');
     note.hidden = true;
     col.append(head, note);
-    if (key === 'held') col.append(meanings(), h('div', 'board-groups'));
+    if (key === 'held') col.append(h('div', 'board-groups'));
     else {
       const list = h('ul', 'board-cards');
       list.setAttribute('aria-labelledby', head.id);
@@ -765,7 +765,7 @@
       openInspector(inspIssue(row), row.dataset.col, row);
     });
     board.append(listPane, inspPane);
-    const view = h('div', 'board-view'); view.append(h('div', 'board-viewbar'));
+    const view = h('div', 'board-view'); view.append(h('div', 'board-viewbar'), h('div', 'board-chipbar'));
     el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(PART), board,
       h('p', 'foot', 'Click an issue to inspect it. Drag a card between Held Back and Up Next, or, in Column order, onto a queued card to put it before that card. On a card, the arrow keys do the same.'));
   }
@@ -776,7 +776,8 @@
     const before = boxes(el, motion), fu = followups();
     ensureSelected(el);
     rows(el.querySelector('.board-viewbar'), viewParts());
-    rows(el.querySelector('.board-counts'), [split(), followSplit(fu)].filter(Boolean).concat(countLine()));
+    rows(el.querySelector('.board-chipbar'), chipParts());
+    rows(el.querySelector('.board-counts'), [splitNote(), followSplit(fu)].filter(Boolean).concat(countLine()));
     const pa = el.querySelector('.board-parents'), pf = parents(), count = countPressed();  // a count pressed (parts/board-push.js): no parent's row, no group built
     // But on Umbrellas (ct-shell.js names the view in view on the root), whose parents' rows are what it shows.
     pa.hidden = pf.hidden || (!!count && document.documentElement.dataset.ctSub !== 'umbrellas');
@@ -926,9 +927,9 @@
   // it uses from here and from the parts before it, and gives back what the others use.
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
-    draw, LONG, readOf };
+    draw, LONG, readOf, meanings };
   ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { pushTests, drawnWhenShown, mergeFree, agedMark, split, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
+  const { pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts, chipParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, headButton, selKey, selBox, selAll, selDrawn,
     ensureSelected, drawInspector, openInspector, closeDrawer } = shared;

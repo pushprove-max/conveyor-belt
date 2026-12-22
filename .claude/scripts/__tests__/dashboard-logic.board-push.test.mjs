@@ -161,10 +161,10 @@ test('counted: an issue moved between Held and Queue on the Board counts as the 
   assert.equal(counted('held', { issue: 9 }), false, 'an issue counted on the belt is no hold of the owner');
 });
 
-// Bug it catches (E1, E7, E8): the only held issue released into a Queue the snapshot counts 0 queued left the queued
-// tile disabled and its filter line said "Showing 0 queued" until the next snapshot; the only queued one held with 0
-// held by you likewise. split() draws each tile from tilesOf (its number, and disabled while not active), and
-// countLine() says countNow.
+// Bug it catches (E1, E7, E8): the only held issue released into a Queue the snapshot counts 0 queued left the Up Next
+// option disabled in the Status menu and its filter line said "Showing 0 queued" until the next snapshot; the only
+// queued one held with 0 held by you likewise. fillStatusPop() draws each menu row from tilesOf() (its label, count,
+// disabled state, and pressed state), and countLine() says countNow().
 test('tilesOf: a hold or a release on the Board moves its issue between the counts at once', () => {
   const S = { d: { open: { count: 2, split: { queued: 0, you: 1, labelOrRule: 0, belt: 1 }, issues: [{ issue: 76, countIn: 'you' }, { issue: 9, countIn: 'belt' }] } } };
   const { tilesOf, countNow } = parts['board-push']({ S, num, issues: list });

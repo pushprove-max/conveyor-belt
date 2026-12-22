@@ -32,9 +32,11 @@ test('Board: a count pressed on Umbrellas keeps the parents shown', async () => 
   const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
   $(w, '#subribbon [data-sub="umbrellas"]').click();
   await settle();
-  shown(w, 'board').querySelector('[data-filter="count:you"]').click();
-  assert.ok(shown(w, 'board').querySelector('[data-filter="count:you"][aria-pressed="true"]'), 'the count was not pressed, so this case shows nothing');
-  assert.equal(shown(w, 'board').querySelector('.board-parents').hidden, false, 'the parents hide on Umbrellas');
+  const board = shown(w, 'board');
+  board.querySelector('[data-filter="status-chip"]').click();
+  board.querySelector('[data-filter="count:you"]').click();
+  assert.match(board.querySelector('[data-filter="status-chip"]').textContent, /Status: Held by you/, 'the Status filter was not chosen, so this case shows nothing');
+  assert.equal(board.querySelector('.board-parents').hidden, false, 'the parents hide on Umbrellas');
 });
 
 // Bug it catches (review E4): the footer said a drop onto a queued card puts the dragged card first, but the drop

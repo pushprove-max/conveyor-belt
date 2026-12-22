@@ -54,7 +54,7 @@
   function textBox() {
     if (S.text) return S.text;
     const t = S.ctx.h('input', 'field board-select board-text');
-    t.type = 'search'; t.placeholder = 'Filter: #, title'; t.dataset.filter = 'text'; t.setAttribute('aria-label', 'Filter every column by number or title');
+    t.type = 'search'; t.placeholder = 'Search # or title…'; t.dataset.filter = 'text'; t.setAttribute('aria-label', 'Search every column by number or title');
     const was = S.ctx.kept('filter', 'board');
     if (typeof was === 'string') { S.filter.text = was; t.value = was; }
     t.addEventListener('input', () => { S.filter.text = t.value; S.ctx.keep('filter', 'board', t.value); draw(PART); });
@@ -68,25 +68,26 @@
     S.ctx.params({ bprio: '', barea: '', blabel: '' });
     draw();
   }
-  // The row's parts, in order: the text box, the choices, and + New issue on a Local Markdown project. The row
-  // (.board-viewbar) is board.js's, which puts these in it in place: the text box is never taken out of the page.
+  function makeSelect(act, name, opts, cur, cls) {
+    const h = S.ctx.h, s = h('select', cls || 'field board-select');
+    s.dataset.act = act; s.setAttribute('aria-label', name);
+    const all = cur && !opts.some(([o]) => o === cur) ? opts.concat([[cur, cur]]) : opts;
+    all.forEach(([value, text]) => { const o = h('option', null, text); o.value = value; o.selected = value === cur; s.append(o); });
+    s.addEventListener('change', () => { S.ctx.params({ [act]: s.value }); draw(); });
+    return s;
+  }
+  // Row 1 (.board-viewbar): unified search box, Sort dropdown + direction toggle, and + New issue on Local Markdown projects.
   function viewParts() {
-    const h = S.ctx.h, v = choice(), by = openBy(), p = pre();
-    const labels = Array.from(new Set(Array.from(by.values()).flatMap((x) => issues(x.labels)))).sort();
-    const areas = p === null ? [] : labels.filter((l) => l.startsWith(p));
-    const sel = (act, name, opts, cur) => {
-      const s = h('select', 'field board-select');
-      s.dataset.act = act; s.setAttribute('aria-label', name);
-      const all = cur && !opts.some(([o]) => o === cur) ? opts.concat([[cur, cur]]) : opts;
-      all.forEach(([value, text]) => { const o = h('option', null, text); o.value = value; o.selected = value === cur; s.append(o); });
-      s.addEventListener('change', () => { S.ctx.params({ [act]: s.value }); draw(); });
-      return s;
-    };
-    const out = [textBox(), sel('bprio', 'Filter every column by priority', [['', 'Any priority']].concat(PRIS.map((x) => [x, x])), v.pri),
-      sel('barea', 'Filter every column by area', [['', 'Any area']].concat(areas.map((a) => [a, a.slice(p.length).replace(/^[:/]/, '')])), v.area),
-      sel('blabel', 'Filter every column by label', [['', 'Any label']].concat(labels.map((l) => [l, l])), v.label),
-      sel('bsort', 'Sort every column by', SORTS, v.sort),
-      sel('bdir', 'Sort direction', [['asc', 'Ascending'], ['desc', 'Descending']], v.dir)];
+    const h = S.ctx.h, v = choice();
+    const sortGroup = h('div', 'board-sort-group');
+    sortGroup.dataset.filter = 'sort-group';
+    const dirLabel = v.dir === 'desc' ? 'Sort direction: descending (click for ascending)' : 'Sort direction: ascending (click for descending)';
+    const dirBtn = h('button', 'btn btn-quiet board-sort-dir', v.dir === 'desc' ? '↓' : '↑');
+    dirBtn.type = 'button'; dirBtn.dataset.act = 'bdir';
+    dirBtn.setAttribute('aria-label', dirLabel); dirBtn.title = dirLabel;
+    dirBtn.addEventListener('click', () => { S.ctx.params({ bdir: choice().dir === 'desc' ? 'asc' : 'desc' }); draw(); });
+    sortGroup.append(h('span', 'board-sort-label', 'Sort:'), makeSelect('bsort', 'Sort every column by', SORTS, v.sort, 'field board-select board-sort-select'), dirBtn);
+    const out = [textBox(), sortGroup];
     if (S.d && S.d.repo && window.DASH_LOCAL_ISSUES && window.DASH_LOCAL_ISSUES.isLocal(S.d.repo)) {
       const btn = h('button', 'btn btn-primary local-issue-new', '+ New issue');
       btn.type = 'button'; btn.dataset.act = 'local-issue-new';
@@ -94,6 +95,50 @@
       out.push(btn);
     }
     return out;
+  }
+  // Compact smart filter chip wrapping a native select so keyboard, mobile pickers, and change events stay native.
+  function chipSelect(act, name, opts, cur, display) {
+    const h = S.ctx.h, wrap = h('div', `board-smart-chip${cur ? ' is-active' : ''}`);
+    wrap.dataset.filter = `chip-${act}`;
+    wrap.append(h('span', 'board-chip-text', display), h('span', 'board-chip-caret', '▾'), makeSelect(act, name, opts, cur, 'board-chip-select'));
+    return wrap;
+  }
+  // Persistent "? Why held" trigger + popover node so CT_OVERLAYS.popover() keeps a stable element across live refreshes.
+  function whyHeldControl() {
+    if (S.whyWrap) return S.whyWrap;
+    const h = S.ctx.h, wrap = h('div', 'board-why-wrap');
+    wrap.dataset.act = 'why-wrap';
+    const btn = h('button', 'btn btn-quiet board-why-btn', '? Why held');
+    btn.type = 'button'; btn.dataset.act = 'why-held';
+    btn.setAttribute('aria-haspopup', 'dialog'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', 'board-why-pop');
+    const pop = h('div', 'board-why-pop');
+    pop.id = 'board-why-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Why an issue is held'); pop.hidden = true;
+    btn.addEventListener('click', () => {
+      if (window.CT_OVERLAYS && typeof window.CT_OVERLAYS.popover === 'function') {
+        window.CT_OVERLAYS.popover(btn, pop, () => pop.replaceChildren(later.meanings()));
+      } else {
+        const open = pop.hidden;
+        if (open) pop.replaceChildren(later.meanings());
+        pop.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+      }
+    });
+    wrap.append(btn, pop);
+    S.whyWrap = wrap;
+    return wrap;
+  }
+  // Row 2 (.board-chipbar): smart filter chips (Priority, Area, Label, Status) and right-aligned ? Why held guide trigger.
+  function chipParts() {
+    const v = choice(), by = openBy(), p = pre();
+    const labels = Array.from(new Set(Array.from(by.values()).flatMap((x) => issues(x.labels)))).sort();
+    const areas = p === null ? [] : labels.filter((l) => l.startsWith(p));
+    const areaName = (a) => (p !== null && a.startsWith(p) ? a.slice(p.length).replace(/^[:/]/, '') : a);
+    return [
+      chipSelect('bprio', 'Priority', [['', 'All']].concat(PRIS.map((x) => [x, x])), v.pri, v.pri ? `Priority: ${v.pri}` : 'Priority: All'),
+      chipSelect('barea', 'Area', [['', 'All']].concat(areas.map((a) => [a, areaName(a)])), v.area, v.area ? `Area: ${areaName(v.area)}` : 'Area'),
+      chipSelect('blabel', 'Label', [['', 'All']].concat(labels.map((l) => [l, l])), v.label, v.label ? `Label: ${v.label}` : 'Label'),
+      later.statusChip(),
+      whyHeldControl(),
+    ];
   }
   const EMPTY = { held: 'Drag a card here to hold it.' };
   const UNMATCHED = { held: 'No held card matches the filter', queue: 'Nothing queued matches the filter' };
@@ -210,7 +255,7 @@
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
-    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
+    return { filtering, sorted, shape, clearFilters, viewParts, chipParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
       groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

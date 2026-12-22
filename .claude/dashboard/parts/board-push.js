@@ -651,14 +651,19 @@
     return box;
   }
 
-  // How the open issues split: they add up to the open issues (landed, not pushed and landed, open for unmet items only
-  // when there are any). Each count but landed, not pushed and landed, open for unmet items is a button (the count tile's
-  // classes and parts, in its place): a press filters the page to the issues it counts (S.count, counted()), a second
-  // press or a press on open shows all again; open is pressed while no count filters. A count of 0 is not active (tilesOf). The
-  // numbers are the snapshot's with the holds and releases on the Board since (countNow), whatever the filter shows. With no split known no count filters (pressed()), and the
-  // count pressed comes back with the next split.
-  const COUNTS = [['count', 'open'], ['queued', 'queued'], ['you', 'held by you', 'warn'], ['labelOrRule', 'held by a label or skipped by a rule'], ['belt', 'on the belt', 'info']];
-  // On a phone Held is closed to its heading until opened (ct-floor.css): a press on a count of Held opens it, as its
+  // Open-issue split buckets for the Status smart filter chip (statusChip/syncStatusChip) and countLine():
+  // [key, chipLabel, lineWord]. Each bucket except landed, not pushed and landed, open for unmet items is selectable;
+  // pressing one filters the page to the issues it counts (S.count, counted()), pressing All or the active bucket shows
+  // all again. A bucket of 0 is disabled (tilesOf). Numbers reflect the snapshot plus holds and releases made on the
+  // Board since (countNow), regardless of other active filters. With no split known the chip hides and splitNote() says why.
+  const COUNTS = [
+    ['count', 'All', 'open'],
+    ['queued', 'Up Next', 'queued'],
+    ['you', 'Held by you', 'held by you'],
+    ['labelOrRule', 'Held by a label or skipped by a rule', 'held by a label or skipped by a rule'],
+    ['belt', 'On the belt', 'on the belt'],
+  ];
+  // On a phone Held is closed to its heading until opened (ct-floor.css): a press on a held bucket opens it, as its
   // Show button does, so the issues it counts show.
   const pickCount = (k) => {
     S.count = k; draw();
@@ -666,25 +671,85 @@
     if (fold) fold.click();
   };
   const pressed = () => (S.count && S.d.open && typeof S.d.open === 'object' && S.d.open.split ? S.count : null);
-  function split() {
-    const h = S.ctx.h, o = S.d.open, p = h('p', 'board-split');
-    p.dataset.figure = 'split';
-    // With no split, a line of text alone, its own row (rows(), parts/board-rows.js): the tiles of the next split are
-    // not put into it beside its text.
-    if (!o || typeof o !== 'object' || !o.split) { p.dataset.figure = 'split-none'; p.textContent = S.d.issuesError ? '' : 'The Board does not know how the open issues split: the host did not say.'; p.hidden = !p.textContent; return p; }
-    const count = S.ctx.text.count, raw = unshaped();
-    const [all, queued, you, labelOrRule, belt] = tilesOf(raw).map(({ k, word, kind, n, active }) => {
-      const t = count(n, word, kind), b = h('button', t.className);
-      b.type = 'button'; b.dataset.filter = `count:${k}`; b.append(...t.childNodes);
+  function splitNote() {
+    const o = S.d.open;
+    if (o && typeof o === 'object' && o.split) return null;
+    const p = S.ctx.h('p', 'board-split');
+    p.dataset.figure = 'split-none';
+    p.textContent = S.d.issuesError ? '' : 'The Board does not know how the open issues split: the host did not say.';
+    p.hidden = !p.textContent;
+    return p;
+  }
+  function fillStatusPop(pop, raw) {
+    const h = S.ctx.h, items = tilesOf(raw).map(({ k, label, n, active, pressed: isOn }) => {
+      const b = h('button', `board-status-item${isOn ? ' is-active' : ''}`);
+      b.type = 'button'; b.dataset.filter = `count:${k}`;
       b.disabled = !active;
-      b.setAttribute('aria-pressed', String(k === 'count' ? !S.count : S.count === k));
-      b.addEventListener('click', () => pickCount(k === 'count' || S.count === k ? null : k));
+      b.setAttribute('aria-pressed', String(isOn));
+      b.append(h('span', 'board-status-label', label), h('span', 'panel-count', String(num(n) ?? 0)));
+      b.addEventListener('click', () => {
+        if (window.CT_OVERLAYS && typeof window.CT_OVERLAYS.close === 'function') window.CT_OVERLAYS.close(true);
+        else { pop.hidden = true; S.statusBtn?.setAttribute('aria-expanded', 'false'); }
+        pickCount(k === 'count' || S.count === k ? null : k);
+      });
       return b;
     });
-    const landed = countNow('landed', raw), landedOpen = countNow('landedOpen', raw);
-    p.append(all, queued, you, labelOrRule, ...(landed > 0 ? [count(landed, 'landed, not pushed', 'warn')] : []),
-      ...(landedOpen > 0 ? [count(landedOpen, 'landed, open for unmet items')] : []), belt);
-    return p;
+    const extra = [['landed', 'Landed, not pushed'], ['landedOpen', 'Landed, open for unmet items']]
+      .map(([k, label]) => [label, countNow(k, raw)])
+      .filter(([, n]) => num(n) > 0)
+      .map(([label, n]) => {
+        const row = h('div', 'board-status-info');
+        row.append(h('span', 'board-status-label', label), h('span', 'panel-count', String(n)));
+        return row;
+      });
+    pop.replaceChildren(...items, ...extra);
+  }
+  function syncStatusChip() {
+    if (!S.statusWrap || !S.statusBtn || !S.statusPop) return;
+    const o = S.d && S.d.open;
+    if (!o || typeof o !== 'object' || !o.split) {
+      S.statusWrap.hidden = true;
+      if (!S.statusPop.hidden) {
+        if (window.CT_OVERLAYS && window.CT_OVERLAYS.shows?.(S.statusPop)) window.CT_OVERLAYS.close(false);
+        else { S.statusPop.hidden = true; S.statusBtn.setAttribute('aria-expanded', 'false'); }
+      }
+      return;
+    }
+    const raw = unshaped(), activeKey = pressed(), cur = COUNTS.find(([k]) => k === activeKey) || COUNTS[0];
+    const n = cur[0] === 'count' ? o.count : countNow(cur[0], raw);
+    S.statusWrap.hidden = false;
+    S.statusBtn.classList.toggle('is-active', Boolean(activeKey));
+    S.ctx.setText(S.statusText, `Status: ${cur[1]} (${num(n) ?? 0})`);
+    if (!S.statusPop.hidden) fillStatusPop(S.statusPop, raw);
+  }
+  // Persistent Status chip + popover nodes so CT_OVERLAYS.popover() keeps stable references across live refreshes.
+  function statusChip() {
+    if (!S.statusWrap) {
+      const h = S.ctx.h, wrap = h('div', 'board-status-wrap');
+      wrap.dataset.filter = 'status-wrap';
+      const btn = h('button', 'btn board-smart-chip board-status-chip');
+      btn.type = 'button'; btn.dataset.filter = 'status-chip';
+      btn.setAttribute('aria-haspopup', 'dialog'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', 'board-status-pop');
+      const text = h('span', 'board-chip-text', '');
+      btn.append(text, h('span', 'board-chip-caret', '▾'));
+      const pop = h('div', 'board-status-pop');
+      pop.id = 'board-status-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Filter by open issue status'); pop.hidden = true;
+      btn.addEventListener('click', () => {
+        if (!S.d?.open?.split) return;
+        const raw = unshaped();
+        if (window.CT_OVERLAYS && typeof window.CT_OVERLAYS.popover === 'function') {
+          window.CT_OVERLAYS.popover(btn, pop, () => fillStatusPop(pop, raw));
+        } else {
+          const open = pop.hidden;
+          if (open) fillStatusPop(pop, raw);
+          pop.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+        }
+      });
+      wrap.append(btn, pop);
+      S.statusWrap = wrap; S.statusBtn = btn; S.statusText = text; S.statusPop = pop;
+    }
+    syncStatusChip();
+    return S.statusWrap;
   }
   // The column of the page each count's issues are in: landed, not pushed and landed, open for unmet items are held too (they filter nothing).
   const COUNT_COL = new Map([['queued', 'queue'], ['you', 'held'], ['labelOrRule', 'held'], ['landed', 'held'], ['landedOpen', 'held'], ['belt', 'belt']]);
@@ -724,11 +789,10 @@
     }));
     return n + d;
   };
-  // The count tiles of split(), as data: {k, word, kind, n, active} each, n the open issues (k count) or countNow, a tile
-  // active (it can be pressed) while n is above 0.
-  const tilesOf = (raw) => COUNTS.map(([k, word, kind]) => {
+  // Status filter buckets for fillStatusPop(), as data: {k, label, n, active, pressed}.
+  const tilesOf = (raw) => COUNTS.map(([k, label]) => {
     const n = k === 'count' ? S.d.open.count : countNow(k, raw);
-    return { k, word, kind, n, active: num(n) > 0 };
+    return { k, label, n, active: num(n) > 0, pressed: k === 'count' ? !S.count : S.count === k };
   });
   // Whether the count pressed keeps x of column col (countOf): shape() asks it with the other filters. A card with no
   // GitHub issue is no open issue: no count keeps it. No count pressed keeps all.
@@ -745,7 +809,7 @@
     if (!c) return [];
     const h = S.ctx.h, p = h('p', 'board-from board-count-line');
     p.dataset.figure = 'count-line';
-    p.append(`Showing ${countNow(k, unshaped())} ${c[1]} `,button('Show all', 'btn-quiet', 'count-all', 'Show every open issue', () => pickCount(null)));
+    p.append(`Showing ${countNow(k, unshaped())} ${c[2]} `,button('Show all', 'btn-quiet', 'count-all', 'Show every open issue', () => pickCount(null)));
     if (k !== 'belt') return [p];
     const xs = shape('belt', issues(S.d.open.issues).filter((x) => x && countBy().get(x.issue) === 'belt'));
     if (!xs || !xs.length) return [p];
@@ -891,7 +955,7 @@
       new window.MutationObserver(() => { if (S.count && (root.dataset.ctDest !== 'queue' || root.dataset.ctSub !== 'board')) pickCount(null); })
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
-    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
+    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
       slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

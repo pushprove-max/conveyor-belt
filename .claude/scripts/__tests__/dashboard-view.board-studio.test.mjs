@@ -379,3 +379,167 @@ test('Issue Inspector: palette jump to another project or missing issue never op
   assert.equal(drawer().hidden, true, 'missing sample #999 does not open drawer on first queued issue');
   assert.equal(insp(w).dataset.issue, undefined, 'missing sample #999 clears selection instead of showing #20');
 });
+
+function filterData() {
+  const d = studioData();
+  const b = d.panels.board.data;
+  b.areaPrefix = 'area:';
+  const open = b.open;
+  open.count = 6;
+  open.split = { queued: 2, you: 1, labelOrRule: 2, landed: 0, belt: 1 };
+  open.issues = [
+    { issue: 3887, title: 'Linear GraphQL driver', url: `${P}/3887`, priority: 'P1', labels: ['area:tracker', 'enhancement'], countIn: 'queued', dependsOn: [] },
+    { issue: 3889, title: 'Multi-tracker config docs', url: `${P}/3889`, priority: 'P3', labels: ['area:docs', 'bug'], countIn: 'queued', dependsOn: [] },
+    { issue: 76, title: 'Split umbrella', url: `${P}/76`, priority: 'P3', labels: ['area:tracker'], countIn: 'labelOrRule', dependsOn: [] },
+    { issue: 77, title: 'Owner held', url: `${P}/77`, priority: 'P2', labels: ['area:ui'], countIn: 'you', dependsOn: [] },
+    { issue: 78, title: 'Label held', url: `${P}/78`, priority: 'P3', labels: ['area:docs', 'hold'], countIn: 'labelOrRule', dependsOn: [] },
+    { issue: 63, title: 'Building on belt', url: `${P}/63`, priority: 'P1', labels: ['area:tracker'], countIn: 'belt', dependsOn: [] },
+  ];
+  b.queue = [
+    { repo: 'sample', card: null, issue: 3889, title: 'Multi-tracker config docs', url: `${P}/3889`, priority: 'P3', labels: ['area:docs', 'bug'] },
+    { repo: 'sample', card: null, issue: 3887, title: 'Linear GraphQL driver', url: `${P}/3887`, priority: 'P1', labels: ['area:tracker', 'enhancement'] },
+  ];
+  b.held[0].labels = ['area:tracker'];
+  b.held[1].labels = ['area:ui'];
+  b.held[2].labels = ['area:docs', 'hold'];
+  b.waits = [];
+  b.skipped = [];
+  return d;
+}
+
+const visibleIssues = (w) => Array.from(shown(w, 'board').querySelectorAll('.bcard[data-issue]'), (el) => Number(el.dataset.issue));
+const setSelect = (w, act, value) => {
+  const s = shown(w, 'board').querySelector(`select[data-act="${act}"]`);
+  s.value = value;
+  s.dispatchEvent(new w.Event('change', { bubbles: true }));
+};
+
+// Bug it catches (D3): Search # or title… failed to match a leading # issue query across Up Next and Held Back.
+test('Queue Studio filters: typing #3889 into Search # or title… shows only matching rows', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  const box = shown(w, 'board').querySelector('input[data-filter="text"]');
+  assert.equal(box.placeholder, 'Search # or title…');
+  box.value = '#3889';
+  box.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(visibleIssues(w), [3889]);
+});
+
+// Bug it catches (D4): selecting Priority in Sort failed to reorder Up Next or write the bsort/bdir URL params.
+test('Queue Studio filters: selecting Priority in Sort reorders rows and updates bsort', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  assert.deepEqual(inCol(w, 'queue'), [3889, 3887]);
+  setSelect(w, 'bsort', 'priority');
+  assert.deepEqual(inCol(w, 'queue'), [3887, 3889]);
+  assert.equal(new URL(w.location.href).searchParams.get('bsort'), 'priority');
+  shown(w, 'board').querySelector('button[data-act="bdir"]').click();
+  assert.deepEqual(inCol(w, 'queue'), [3889, 3887]);
+  assert.equal(new URL(w.location.href).searchParams.get('bdir'), 'desc');
+});
+
+// Bug it catches (D5): selecting P3 in Priority failed to filter both columns or update the bprio URL param.
+test('Queue Studio filters: selecting P3 in Priority keeps only P3 issues and updates bprio', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  setSelect(w, 'bprio', 'P3');
+  assert.deepEqual(inCol(w, 'queue'), [3889]);
+  assert.deepEqual(inCol(w, 'held'), [76, 78]);
+  assert.equal(new URL(w.location.href).searchParams.get('bprio'), 'P3');
+  assert.match(shown(w, 'board').querySelector('[data-filter="chip-bprio"] .board-chip-text').textContent, /Priority: P3/);
+});
+
+// Bug it catches (D6): selecting an area in Area failed to filter rows by areaPrefix label or update barea.
+test('Queue Studio filters: selecting an area in Area keeps only matching issues', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  setSelect(w, 'barea', 'area:tracker');
+  assert.deepEqual(inCol(w, 'queue'), [3887]);
+  assert.deepEqual(inCol(w, 'held'), [76]);
+  assert.equal(new URL(w.location.href).searchParams.get('barea'), 'area:tracker');
+  assert.match(shown(w, 'board').querySelector('[data-filter="chip-barea"] .board-chip-text').textContent, /Area: tracker/);
+});
+
+// Bug it catches (D7): selecting enhancement in Label failed to filter rows to #3887 or update blabel.
+test('Queue Studio filters: selecting a label in Label keeps only matching issues', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  setSelect(w, 'blabel', 'enhancement');
+  assert.deepEqual(visibleIssues(w), [3887]);
+  assert.equal(new URL(w.location.href).searchParams.get('blabel'), 'enhancement');
+  assert.match(shown(w, 'board').querySelector('[data-filter="chip-blabel"] .board-chip-text').textContent, /Label: enhancement/);
+});
+
+// Bug it catches (D8): choosing On the belt from the Status chip popover failed to draw the inline belt list.
+test('Queue Studio filters: Status > On the belt shows active belt issues inline', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  const board = shown(w, 'board');
+  board.querySelector('[data-filter="status-chip"]').click();
+  board.querySelector('[data-filter="count:belt"]').click();
+  assert.match(board.querySelector('[data-filter="status-chip"]').textContent, /Status: On the belt \(1\)/);
+  assert.match(board.querySelector('.board-count-belt').textContent, /#63.*Building on belt/);
+});
+
+// Bug it catches (E2): choosing a held bucket in the Status popover called fold.click() before CT_OVERLAYS.close(true),
+// which triggered onOutside() -> close(false) and dropped focus to body instead of returning it to the Status chip.
+test('Queue Studio filters: choosing Held by you in Status returns focus to the Status chip', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  const board = shown(w, 'board');
+  const statusBtn = board.querySelector('[data-filter="status-chip"]');
+  statusBtn.click();
+  board.querySelector('[data-filter="count:you"]').click();
+  assert.equal(board.querySelector('#board-status-pop').hidden, true, 'Status popover closes after selection');
+  assert.equal(w.document.activeElement, statusBtn, 'focus returns to the Status chip');
+  assert.equal(column(w, 'held').classList.contains('open'), true, 'Held Back opens for the held bucket');
+});
+
+// Bug it catches (D9): ? Why held failed to open the popover with plain-English hold explanations and a Rules link.
+test('Queue Studio filters: ? Why held opens the hold guide popover with explanations and a Rules link', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, filterData());
+  const board = shown(w, 'board');
+  const btn = board.querySelector('[data-act="why-held"]');
+  btn.click();
+  const pop = board.querySelector('#board-why-pop');
+  assert.equal(pop.hidden, false);
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  assert.match(pop.textContent, /Held by you/);
+  assert.match(pop.textContent, /Held by a label/);
+  assert.match(pop.textContent, /Skipped by a rule/);
+  assert.match(pop.textContent, /Waiting on #N/);
+  assert.ok(pop.querySelector('a[href*="tab=rules"]'), 'Rules link is present inside the popover');
+  assert.equal(column(w, 'held').querySelector('.board-meanings'), null, 'old inline hold guide is gone from Held Back');
+});
+
+// Bug it catches (D21): delivering a new snapshot left stale split counts in the Status chip, open Status popover,
+// and Held & Queued sub-tab badge.
+test('Queue Studio filters: new snapshot refreshes counts in Status chip, open popover, and sub-tab badge', () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d1 = filterData();
+  next(w, d1);
+  const board = shown(w, 'board');
+  const statusBtn = board.querySelector('[data-filter="status-chip"]');
+  assert.match(statusBtn.textContent, /Status: All \(6\)/);
+  assert.equal($(w, '#sub-board .sub-count')?.textContent, '5');
+
+  statusBtn.click();
+  const pop = board.querySelector('#board-status-pop');
+  assert.equal(pop.hidden, false);
+
+  const d2 = clone(d1);
+  const b2 = d2.panels.board.data;
+  b2.readAt = '2026-12-21T12:10:00Z';
+  b2.queue.push({ repo: 'sample', card: null, issue: 3890, title: 'New queued', url: `${P}/3890`, priority: 'P2', labels: ['area:new'] });
+  b2.open.issues.push({ issue: 3890, title: 'New queued', url: `${P}/3890`, priority: 'P2', labels: ['area:new'], countIn: 'queued', dependsOn: [] });
+  b2.open.count = 7;
+  b2.open.split = { queued: 3, you: 1, labelOrRule: 2, landed: 0, belt: 1 };
+  next(w, d2);
+
+  assert.match(statusBtn.textContent, /Status: All \(7\)/);
+  assert.equal(pop.hidden, false, 'open Status popover stays open across live snapshot refresh');
+  assert.equal(pop.querySelector('[data-filter="count:queued"] .panel-count')?.textContent, '3');
+  assert.equal($(w, '#sub-board .sub-count')?.textContent, '6');
+  assert.ok(board.querySelector('select[data-act="barea"] option[value="area:new"]'), 'new snapshot area metadata refreshes');
+});

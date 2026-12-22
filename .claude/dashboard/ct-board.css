@@ -146,12 +146,12 @@
 /* Held's Show and Hide: on a phone only (the @media rule for phones). */
 .board-fold { display: none; margin-left: auto; min-height: 36px; padding: 0 var(--sp-2); background: none; border: 0; color: var(--accent);
   font: inherit; text-transform: none; letter-spacing: 0; cursor: pointer; }
-/* "What these mean" under the Held heading: closed, one small link; open, the four reasons and where each is changed. */
-.board-meanings { margin-bottom: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }
-.board-meanings > summary { cursor: pointer; }
+/* "Why an issue is held, and how to free it" popover content: the four reasons and where each is changed. */
+.board-meanings { font-size: var(--fs-xs); color: var(--muted); }
+.board-meanings-title { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 700; color: var(--text); }
 .board-meanings dl { margin: var(--sp-1) 0 0; }
 .board-meanings dt { font-weight: 700; color: var(--text); }
-.board-meanings dd { margin: 0 0 var(--sp-1); overflow-wrap: anywhere; }
+.board-meanings dd { margin: 0 0 var(--sp-2); overflow-wrap: anywhere; }
 .board-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .bcard { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); cursor: pointer; }
 .bcard.is-selected { border-color: var(--accent); background: var(--info-bg); }
@@ -712,8 +712,8 @@
 /* The bar of the files selected stays at the foot of the screen; the page leaves room under the table for it. */
 .tests-selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; flex-direction: column; gap: var(--sp-1); max-height: 70vh; overflow: auto;
   padding: var(--sp-2) var(--sp-3); background: var(--surface); border-top: 1px solid var(--border); box-shadow: var(--shadow); }
-/* A contained panel (.panel) would hold the bar in place of the screen: the panel that has the bar is not contained. */
-.panel:has(.plan-studio), .panel:has(.tests-selbar) { contain: none; }
+/* A contained panel (.panel) would hold fixed bars and anchored popovers inside the panel: drop containment there. */
+.panel:has(.plan-studio), .panel:has(.tests-selbar), .panel:has(.board-studio) { contain: none; }
 .tests-has-selbar { padding-bottom: 10rem; }
 
 /* Inline Local Markdown issue link, composer, and viewer drawer (parts/local-issues.js) */

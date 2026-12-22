@@ -42,6 +42,7 @@ test('Board: a split stays out of Held by you and has no release action', () => 
   assert.match(insp.textContent, /ca/);
   assert.match(insp.textContent, /cb/);
   const board = shown(w, 'board');
+  board.querySelector('[data-filter="status-chip"]').click();
   board.querySelector('[data-filter="count:belt"]').click();
   assert.match(board.querySelector('.board-count-belt').textContent, /Split into parts: waits for 2 parts/);
 });
@@ -64,7 +65,9 @@ test('Board: a count pressed on Held & Queued ends on Umbrellas, and the parents
   d.panels.board.data.open = clone(OPEN);
   d.panels.board.data.open.umbrellas = [{ issue: 40, title: 'The parent', url: `${P}/40`, parts: ['#21', '#22'], closed: [], all: 2, done: 0 }];
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
-  shown(w, 'board').querySelector('[data-filter="count:you"]').click();
+  const board = shown(w, 'board');
+  board.querySelector('[data-filter="status-chip"]').click();
+  board.querySelector('[data-filter="count:you"]').click();
   $(w, '#subribbon [data-sub="umbrellas"]').click();
   await settle();
   assert.equal(shown(w, 'board').querySelector('.board-parents').hidden, false, 'the parents stay hidden on Umbrellas');
@@ -132,6 +135,7 @@ test('Board: cards() computes lanes() once per draw pass and invalidates on cont
   assert.equal(ownColsRuns, 2, 'unshaped() runs once during cards() (plus once in footChanged())');
 
   // count:belt exercises countLine()'s belt list and Queue filter typing redraws PART; both reuse cached lanes()/unshaped().
+  board.querySelector('[data-filter="status-chip"]').click();
   board.querySelector('[data-filter="count:belt"]').click();
   assert.ok(board.querySelector('.board-count-belt'), 'countLine() drew the belt list');
   board.querySelector('[data-act="count-all"]').click();

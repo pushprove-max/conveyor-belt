@@ -333,11 +333,44 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .rules-issue .board-title { flex-basis: 12ch; }
 .rules-issue-list { list-style: none; margin: 0; padding: 0; }
 .rules-issue-acts { margin-bottom: var(--sp-2); }
-/* The Board's filters and sort for every column. */
-.board-viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
-.board-viewbar .field { min-height: 32px; font-size: var(--fs-sm); }
-/* The text filter is wide enough for its hint, and shrinks to the row on a phone. */
-.board-viewbar .board-text { flex: 0 1 22ch; min-width: 0; width: 22ch; }
+/* Queue Studio unified search/sort bar, smart filter chips, and anchored popovers. */
+.board-view { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.board-viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.board-viewbar .field { min-height: 28px; font-size: var(--fs-sm); }
+.board-viewbar .board-text { flex: 1 1 20ch; min-width: 0; border: 0; background: transparent; padding-inline: 2px; box-shadow: none; }
+.board-viewbar .board-text:focus { outline: none; box-shadow: none; }
+.board-viewbar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--info-bg); }
+.board-sort-group { display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: auto; }
+.board-sort-label { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); white-space: nowrap; }
+.board-sort-select { border: 0; background: transparent; padding: 2px var(--sp-1); font-size: var(--fs-xs); font-weight: 600; color: var(--text); min-height: 28px; }
+.board-viewbar .board-sort-dir { min-height: 28px; height: 28px; min-width: 24px; padding: 0 4px; border: 0; background: transparent; box-shadow: none; font-size: var(--fs-sm); line-height: 1; color: var(--muted); }
+.board-viewbar .board-sort-dir:hover { color: var(--text); background: var(--surface-2); }
+.board-chipbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.board-smart-chip, .board-chipbar .board-status-chip { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 28px; min-height: 28px; padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); box-shadow: none; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; }
+.board-smart-chip:hover, .board-chipbar .board-status-chip:hover { border-color: var(--accent); color: var(--text); }
+.board-smart-chip.is-active, .board-chipbar .board-status-chip.is-active { border-color: var(--accent); background: var(--info-bg); color: var(--accent); font-weight: 700; }
+.board-smart-chip:has(.board-chip-select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.board-chip-select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font-size: inherit; }
+.board-chip-caret { font-size: 10px; line-height: 1; opacity: .8; }
+.board-status-wrap, .board-why-wrap { position: relative; display: inline-flex; align-items: center; }
+.board-why-wrap { margin-left: auto; }
+.board-chipbar .board-why-btn { height: 28px; min-height: 28px; padding: 0 var(--sp-1); border: 0; background: transparent; box-shadow: none; font-size: var(--fs-xs); font-weight: 600; line-height: 1; color: var(--accent); white-space: nowrap; }
+.board-chipbar .board-why-btn:hover { background: var(--info-bg); }
+.board-status-pop, .board-why-pop { position: absolute; top: calc(100% + var(--sp-1)); z-index: 30; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow); }
+.board-status-pop { left: 0; display: flex; flex-direction: column; gap: 2px; min-width: 260px; max-width: min(360px, calc(100vw - 2 * var(--sp-4))); }
+.board-status-pop[hidden], .board-why-pop[hidden] { display: none; }
+.board-status-item, .board-status-info { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: 6px var(--sp-2); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--fs-xs); text-align: left; }
+.board-status-item { cursor: pointer; }
+.board-status-item:hover:not(:disabled) { background: var(--surface-2); }
+.board-status-item.is-active { border-color: var(--accent); background: var(--info-bg); color: var(--accent); font-weight: 700; }
+.board-status-item:disabled { opacity: .45; cursor: default; }
+.board-status-info { color: var(--warn); font-weight: 600; }
+.board-status-label { min-width: 0; overflow-wrap: anywhere; }
+.board-why-pop { right: 0; width: min(360px, calc(100vw - 2 * var(--sp-4))); }
+@media (max-width: 700px) {
+  .board-status-pop, .board-why-pop { position: fixed; left: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3); top: auto; width: auto; max-width: none; max-height: 70vh; overflow-y: auto; }
+  :root .board-smart-chip, :root .board-chipbar .board-status-chip, :root .board-chipbar .board-why-btn, :root .board-viewbar .board-sort-dir { height: auto; min-height: 44px; }
+}
 /* A column the filter emptied: its words, then Clear, in one line of text. */
 .board-unmatched .btn { min-height: 28px; padding-block: 0; }
 /* What stops the loop, in one line: who paused it and how to resume. */
