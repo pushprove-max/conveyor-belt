@@ -230,3 +230,38 @@ t_hcmockupmaxrefuse() {
       || fail "invalid mockup-max.json ($bad) gave exit $rc: $out"
   done
 }
+
+# Bug it catches: auto decide wrote a fixed Reversible line that claimed the Board can replace an answered decision and
+# implied --correct reverses any decision after the loop or a session already acted on it.
+t_hcreversible() {
+  hcauto
+  local log line c0=c20261201T000000-main-0 c7=c20261201T000000-main-7
+  log=$(jq -r '.log' "$ST/auto/mode.json") && [ -f "$log" ] || fail "auto on wrote no log"
+  hcblock blocked-c5 "Card c5 (#5) is blocked with its work kept: check stopped. What should the engine do with it?"
+  hcdec add "yes-$c0" "Card $c0 (#0) needs your yes on a visible change: button colour." 'Approve and retry' \
+    "conveyor engine: card $c0 held for your yes" --options '["Approve and retry","Leave it held"]' > /dev/null 2>&1 || fail "yes-$c0 could not be added"
+  hcdec add "ask-$c7" "Card $c7 (#7) asks: keep the old label?" '1. Keep' \
+    "conveyor engine: card $c7 asked at 2026-12-01T00:00:00Z" --options '["1. Keep","2. Rename"]' > /dev/null 2>&1 || fail "ask-$c7 could not be added"
+  hcdec add mainred-8 "Issue #8 was filed by the nightly whole test for a test that fails on main (x.test.sh), and the engine holds it. What should the engine do with it?" \
+    'Release it, first in the order' "conveyor engine: issue #8 held" --options '["Release it, first in the order","Leave it held"]' > /dev/null 2>&1 || fail "mainred-8 could not be added"
+  hcdec add ask-2026-12-22 "Keep the old wording?" 'Keep' AskUserQuestion --options '["Keep","Change"]' > /dev/null 2>&1 || fail "ask-2026-12-22 could not be added"
+  hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"
+  revline() {
+    awk -v p=" $1: " '/^### / { on = (index($0, p) > 0); next } on && /^- \*\*Reversible:\*\* / { print; exit }' "$log"
+  }
+  line=$(revline blocked-c5)
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer blocked-c5 <answer> --correct\`."* && $line == *"\`conveyor.sh shut 5\`"* && $line != *Board* ]] \
+    || fail "blocked-c5 Reversible line was wrong: $line"
+  line=$(revline "yes-$c0")
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer yes-$c0 <answer> --correct\`."* && $line == *"\`conveyor.sh shut $c0\`"* && $line != *Board* ]] \
+    || fail "yes-$c0 Reversible line was wrong: $line"
+  line=$(revline "ask-$c7")
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer ask-$c7 <answer> --correct\`."* && $line == *"\`conveyor.sh shut $c7\`"* && $line != *Board* ]] \
+    || fail "ask-$c7 Reversible line was wrong: $line"
+  line=$(revline mainred-8)
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer mainred-8 <answer> --correct\`."* && $line == *"\`conveyor.sh control hold 8\`"* && $line == *"\`conveyor.sh shut 8\`"* && $line != *Board* ]] \
+    || fail "mainred-8 Reversible line was wrong: $line"
+  line=$(revline ask-2026-12-22)
+  [[ $line == *"only the recorded answer, with \`decision.sh answer ask-2026-12-22 <answer> --correct\`. That does not undo what a session did on it."* && $line != *Board* && $line != *"conveyor.sh shut"* ]] \
+    || fail "ask-2026-12-22 Reversible line was wrong: $line"
+}

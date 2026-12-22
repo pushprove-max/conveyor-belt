@@ -1271,8 +1271,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
 - `/conveyor-belt:away`: the owner is away. The Foreman works by the owner's own away rules, the file that the host
   file names as `foreman.away`.
 - `/conveyor-belt:auto on | narrow | off`: the Foreman decides the owner's open decisions (the Board's ledger) for
-  them, by their recorded way of deciding. It logs each decision with its question, pick, reason and whether it can be
-  reversed, in `<state folder>/auto/<date>-<time>.md`. `on` decides every open decision that has a recommended option.
+  them, by their recorded way of deciding. It logs each decision with its question, pick, reason, and until when its
+  answer can be changed (and what stops the work after that), in `<state folder>/auto/<date>-<time>.md`. `on` decides every open decision that has a recommended option.
   `narrow` decides only formalities: an answer the owner already gave to the same question. It never decides what the
   pack's `auto.reserved` holds (the pack is the project's settings, `.conveyor/project.json`; by default production deploys, deletes, new feature flags, security and password
   settings, configured product values, and licence or consent questions). Those are listed under "Waiting for the

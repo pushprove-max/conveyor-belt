@@ -149,7 +149,7 @@ case $2 in
     { printf '# Decisions made for the owner (auto%s, from %s)\n\n' "$([ "$want" = full ] || echo ' narrow')" "$since"
       if [ "$want" = full ]; then echo 'The owner handed over their open decisions with /conveyor-belt:auto on.'
       else echo 'The owner turned on /conveyor-belt:auto narrow: only formalities (an answer they already gave to the same question) are decided without asking.'; fi
-      printf 'Each entry gives the question, the pick, why, and whether it can be reversed.\nNever decided for the owner: %s.\n\n' "$r"
+      printf 'Each entry gives the question, the pick, why, and until when the answer can be changed.\nNever decided for the owner: %s.\n\n' "$r"
       printf '## Summary\n\n(nothing yet)\n\n## Decisions\n\n## Waiting for the owner\n'
     } > "$log" && jq -n --arg s "$want" --arg t "$since" --arg l "$log" '{scope: $s, since: $t, log: $l}' > "$MODE.new" && mv "$MODE.new" "$MODE" \
       || die "the log $log or the mode $MODE could not be written"
@@ -333,8 +333,8 @@ EOF
       "$log" > "$log.new" && mv "$log.new" "$log" || die "the log $log could not be written"; }
     while IFS= read -r row; do
       # Split on the unit separator, not on a tab: read joins tabs in a row, so an empty field would move the rest.
-      IFS=$'\x1f' read -r id q def asked opts < <(jq -r 'def one: gsub("[\r\n\u001f]+"; " "); [.id, (.question | one), (.proposedDefault | one), .askedAt,
-        ((.options // []) | map(one) | join("; "))] | join("\u001f")' <<<"$row")
+      IFS=$'\x1f' read -r id q def asked opts src < <(jq -r 'def one: gsub("[\r\n\u001f]+"; " "); [.id, (.question | one), (.proposedDefault | one), .askedAt,
+        ((.options // []) | map(one) | join("; ")), ((.source // "") | one)] | join("\u001f")' <<<"$row")
       # kept: the decision's whole text is kept, read once here so the line hold() writes says what this pass read.
       kept=''; [[ $id =~ ^(blocked|mainred)-[A-Za-z0-9._-]+$ ]] && [ -s "$AD/asked/$id.txt" ] && kept=1
       # A card blocked by its review after review-retry gave its issue back once (RRAGAIN, lib/needsask.sh needsask) is the owner's:
@@ -390,8 +390,24 @@ EOF
         [ "$same" = true ] || { hold "$id" "$q" "narrow: not a formality, as the owner never gave this answer to this question"; continue; }
         why="the owner already gave this answer to the same question (ruling $rid)"
       fi
-      put "$(printf '### %s %s: %s\n- **Question:** %s%s\n- **Picked:** %s\n- **Why:** %s.\n- **Reversible:** yes: the owner replaces the answer on the Board, or with `decision.sh answer %s <answer> --correct`.\n' \
-        "$(date +%H:%M)" "$id" "${q:0:100}" "$q" "${opts:+ (options: $opts)}" "$def" "$why" "$id")"
+      rev="only the recorded answer, with \`decision.sh answer $id <answer> --correct\`. That does not undo what a session did on it."
+      case $id in
+        blocked-* | yes-*)
+          if [[ $q =~ ^Card\ ([^\ ]+)\ \(#([0-9]+)\)\  ]] && [ "${BASH_REMATCH[1]}" = "${id#*-}" ]; then
+            tgt=${BASH_REMATCH[2]}; [ "$tgt" != 0 ] || tgt=${id#*-}
+            rev="only until the loop takes the step, with \`decision.sh answer $id <answer> --correct\`. After that, stop the card with \`conveyor.sh shut $tgt\`; a change that landed needs a new issue."
+          fi ;;
+        ask-*)
+          if [[ $src == "conveyor engine: card ${id#ask-} asked at "* ]]; then
+            rev="only until the loop takes the step, with \`decision.sh answer $id <answer> --correct\`. After that, stop the card with \`conveyor.sh shut ${id#ask-}\`; a change that landed needs a new issue."
+          fi ;;
+        mainred-*)
+          if [[ ${id#mainred-} =~ ^[1-9][0-9]*$ ]]; then
+            rev="only until the loop takes the step, with \`decision.sh answer $id <answer> --correct\`. After that, \`conveyor.sh control hold ${id#mainred-}\` stops it if no card has picked it, else \`conveyor.sh shut ${id#mainred-}\`."
+          fi ;;
+      esac
+      put "$(printf '### %s %s: %s\n- **Question:** %s%s\n- **Picked:** %s\n- **Why:** %s.\n- **Reversible:** %s\n' \
+        "$(date +%H:%M)" "$id" "${q:0:100}" "$q" "${opts:+ (options: $opts)}" "$def" "$why" "$rev")"
       if e=$(CONVEYOR_MAIN=$MAIN bash "$DECISION" answer "$id" "$def" --asked-at "$asked" 2>&1 >/dev/null); then d=$((d + 1)); unhold "$id"; [ -z "$bk" ] || seen+=$'\n'$bk
       else put "- **Recorded:** no, so it still waits for the owner: ${e//$'\n'/ }"; hold "$id" "$q" "the answer could not be recorded"; fi
     done < <(jq -c '.[]' <<<"$open")
