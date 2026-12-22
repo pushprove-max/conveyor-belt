@@ -27,7 +27,7 @@ AGYSTEPS=$AGYUSE'[inputs | fromjson? // empty | objects | agydone | agyuse]
 agystopped() { # <worktree> <build|fix|rebase|review> <model> <effort> <seconds>
   local o=$1.out f u; case $2 in build | fix | rebase) ;; review) o=$1.events ;; *) return 1 ;; esac # a test step's .out is the build's, read already
   jq -Rne 'first(inputs | fromjson? | objects) | .event | strings' "$o" >/dev/null 2>&1 || return 1
-  f=$(jq -cRn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) || f=''
+  f=$(jq -cRn --arg m "$3" --arg e "$4" --argjson s "$5" --argjson agyb "$(agybaseof "$o")" "$AGYREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) || f=''
   [ -z "$f" ] || ! jq -e '.usage == null' <<<"$f" >/dev/null 2>&1 || ! u=$(jq -cRne "$AGYSTEPS" "$o" 2>/dev/null) || f=$(jq -c --argjson u "$u" 'del(.unread) + $u' <<<"$f")
   printf '%s\n' "$f"
 }

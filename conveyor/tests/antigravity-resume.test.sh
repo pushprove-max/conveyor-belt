@@ -65,3 +65,222 @@ t_agyresumeodd() {
   [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'empty=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none nousage=gone)" ] \
     || fail "fixresume(), fixlost(), resumeid() or claudelast() on odd agy records and outputs: $(cat "$T/$CASE/run.out")"
 }
+
+# Shared setup for resumed-usage cases: a stub agy that replays the events in $STUB/agy-out-<n> for run <n> (defaulting
+# model to gem-1 or the given model) and keeps --conversation's id when given.
+agyreplayfx() { # [model]
+  local m=${1:-gem-1}
+  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  jq -c --arg m "$m" '.model = {cli: "antigravity", model: $m}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  # stub: agy is not installed where the tests run, and a real one would call Google's API
+  cat > "$STUB/agy" <<SH
+#!/usr/bin/env bash
+[ "\$1" != models ] || { echo '$m                Test Model'; exit 0; }
+echo "\$*" >> "\$STUB/calls"; n=\$(wc -l < "\$STUB/calls"); cat > /dev/null
+cat "\$STUB/agy-out-\$n"
+[ ! -f "\$STUB/agy-rc-\$n" ] || exit "\$(<"\$STUB/agy-rc-\$n")"
+SH
+  chmod +x "$STUB/agy"; : > "$STUB/calls"
+}
+
+# Bug: a resumed agy fix's line held the whole conversation's result.usage instead of only the new session's tokens
+# (including an exclusive-shape delta where delta_input >= delta_read, which raw subtraction before agyuse misclassifies).
+t_agyresumetotal() {
+  agyreplayfx
+  cat > "$STUB/agy-out-1" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":800,"cache_read_tokens":5000,"output_tokens":10}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":800,"cache_read_tokens":5000,"output_tokens":10}}}
+EOF
+  cat > "$STUB/agy-out-2" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":500,"cache_read_tokens":100,"output_tokens":5}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":1300,"cache_read_tokens":5100,"output_tokens":15}}}
+EOF
+  fx_in 'session "$FXWT" brief build > "$T/$CASE/b" || exit 4; session "$FXWT" "fix brief" fix fix > "$T/$CASE/f" || exit 6'
+  [ "$RC" = 0 ] || fail "exclusive-shape build+fix failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  local b f
+  b=$(jq -c '[.tokens.claude, .usage, .resumedFix]' "$T/$CASE/b")
+  f=$(jq -c '[.tokens.claude, .usage, .resumedFix]' "$T/$CASE/f")
+  [ "$b" = '[810,{"input":800,"write":0,"write1h":0,"read":5000,"output":10},null]' ] || fail "build line wrong: $b"
+  [ "$f" = '[505,{"input":500,"write":0,"write1h":0,"read":100,"output":5},true]' ] || fail "resumed exclusive fix line kept prior conversation tokens or misclassified delta_input >= delta_read: $f"
+  # Inclusive shape (input_tokens >= cache_read_tokens): 1000/600/80 then 1600/900/120 -> delta 300/300/40.
+  cat > "$STUB/agy-out-3" <<'EOF'
+{"event":"init","conversation_id":"cv-2","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":1000,"cache_read_tokens":600,"output_tokens":80}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":1000,"cache_read_tokens":600,"output_tokens":80}}}
+EOF
+  cat > "$STUB/agy-out-4" <<'EOF'
+{"event":"init","conversation_id":"cv-2","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":600,"cache_read_tokens":300,"output_tokens":40}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":1600,"cache_read_tokens":900,"output_tokens":120}}}
+EOF
+  fx_in 'session "$FXWT" brief build > "$T/$CASE/b2" || exit 4; session "$FXWT" "fix brief" fix fix > "$T/$CASE/f2" || exit 6'
+  [ "$RC" = 0 ] || fail "inclusive-shape build+fix failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  f=$(jq -c '[.tokens.claude, .usage, .resumedFix]' "$T/$CASE/f2")
+  [ "$f" = '[340,{"input":300,"write":0,"write1h":0,"read":300,"output":40},true]' ] || fail "resumed inclusive fix line wrong: $f"
+}
+
+# Bug: resuming the same agy conversation twice lost the accumulated base, so the three lines together exceeded the last result's total.
+t_agyresumetwice() {
+  agyreplayfx
+  cat > "$STUB/agy-out-1" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":100,"cache_read_tokens":1000,"output_tokens":10}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":100,"cache_read_tokens":1000,"output_tokens":10}}}
+EOF
+  cat > "$STUB/agy-out-2" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":40,"cache_read_tokens":500,"output_tokens":7}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":140,"cache_read_tokens":1500,"output_tokens":17}}}
+EOF
+  cat > "$STUB/agy-out-3" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":25,"cache_read_tokens":300,"output_tokens":3}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":165,"cache_read_tokens":1800,"output_tokens":20}}}
+EOF
+  fx_in 'session "$FXWT" brief build > "$T/$CASE/l1" || exit 4
+    session "$FXWT" "fix 1" fix fix > "$T/$CASE/l2" || exit 5
+    session "$FXWT" "fix 2" fix fix > "$T/$CASE/l3" || exit 6'
+  [ "$RC" = 0 ] || fail "two resumed fixes failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  local sum
+  sum=$(jq -cs '{tok: (map(.tokens.claude) | add), input: (map(.usage.input) | add), write: (map(.usage.write) | add), write1h: (map(.usage.write1h) | add), read: (map(.usage.read) | add), output: (map(.usage.output) | add), each: map(.tokens.claude)}' "$T/$CASE/l1" "$T/$CASE/l2" "$T/$CASE/l3")
+  [ "$sum" = '{"tok":185,"input":165,"write":0,"write1h":0,"read":1800,"output":20,"each":[110,47,28]}' ] \
+    || fail "three lines of twice-resumed agy conversation do not equal last total (165/1800/20): $sum"
+}
+
+# Bug: a resumed agy session cut off before its result subtracted the base from its own steps, or failed to advance
+# agyTotal by base + steps for the next resume; also a build resumed after a 429 API refusal double-counted try 1.
+t_agyresumecutoff() {
+  agyreplayfx
+  cat > "$STUB/agy-out-1" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":100,"cache_read_tokens":500,"output_tokens":10}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":100,"cache_read_tokens":500,"output_tokens":10}}}
+EOF
+  cat > "$STUB/agy-out-2" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":30,"cache_read_tokens":200,"output_tokens":5}}}
+EOF
+  echo 124 > "$STUB/agy-rc-2"
+  cat > "$STUB/agy-out-3" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":20,"cache_read_tokens":100,"output_tokens":5}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":150,"cache_read_tokens":800,"output_tokens":20}}}
+EOF
+  fx_in 'session "$FXWT" brief build > "$T/$CASE/l1" || exit 4
+    session "$FXWT" "fix 1" fix fix > /dev/null 2>&1; cp "$FXWT.spent" "$T/$CASE/l2"; cp "$FXWT.claudelast" "$T/$CASE/cl2"
+    session "$FXWT" "fix 2" fix fix > "$T/$CASE/l3" || exit 6'
+  [ "$RC" = 0 ] || fail "cutoff + follow-up resume failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c '[.tokens.claude, .usage]' "$T/$CASE/l2")" = '[35,{"input":30,"write":0,"write1h":0,"read":200,"output":5}]' ] \
+    || fail "cut-off resumed fix did not keep its own steps' sum (30/200/5): $(cat "$T/$CASE/l2")"
+  [ "$(jq -c '.agyTotal' "$T/$CASE/cl2")" = '{"input":130,"write":0,"write1h":0,"read":700,"output":15}' ] \
+    || fail "claudelast() did not save base + steps (130/700/15) after cut-off resumed fix: $(cat "$T/$CASE/cl2")"
+  [ "$(jq -c '[.tokens.claude, .usage]' "$T/$CASE/l3")" = '[25,{"input":20,"write":0,"write1h":0,"read":100,"output":5}]' ] \
+    || fail "resume after cut-off session did not subtract base + steps: $(cat "$T/$CASE/l3")"
+  local sum
+  sum=$(jq -cs '{tok: (map(.tokens.claude) | add), input: (map(.usage.input) | add), read: (map(.usage.read) | add), output: (map(.usage.output) | add)}' "$T/$CASE/l1" "$T/$CASE/l2" "$T/$CASE/l3")
+  [ "$sum" = '{"tok":170,"input":150,"read":800,"output":20}' ] \
+    || fail "build + cut-off fix + final fix do not equal last total (150/800/20): $sum"
+  # API refusal resume (resumeid()): try 1 reports 100/500/10 on a 429, try 2 resumes cv-9 with total 140/700/18.
+  cat > "$STUB/agy-out-4" <<'EOF'
+{"event":"init","conversation_id":"cv-9","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"list_dir","usage":{"input_tokens":100,"cache_read_tokens":500,"output_tokens":10}}}
+{"event":"result","result":{"status":"ERROR","error":{"code":429,"message":"Resource has been exhausted"},"usage":{"input_tokens":100,"cache_read_tokens":500,"output_tokens":10}}}
+EOF
+  echo 1 > "$STUB/agy-rc-4"
+  cat > "$STUB/agy-out-5" <<'EOF'
+{"event":"init","conversation_id":"cv-9","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":40,"cache_read_tokens":200,"output_tokens":8}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":140,"cache_read_tokens":700,"output_tokens":18}}}
+EOF
+  fx_in 'rm -f "$FXWT.claudelast"; session "$FXWT" "build again" build > "$T/$CASE/api" || exit 7'
+  [ "$RC" = 0 ] || fail "API refusal resume failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c '[.resumed, .tokens.claude, .usage]' "$T/$CASE/api")" = '[1,158,{"input":140,"write":0,"write1h":0,"read":700,"output":18}]' ] \
+    || fail "API-resumed build double-counted try 1: $(cat "$T/$CASE/api")"
+}
+
+# Bug: AGYREAD subtracted a base for a different conversation id, for an output with no id, or produced negative usage
+# when a result was smaller than the base; agystopped() ignored .out.agybase on a stopped resumed session; or tidy()
+# left .out.agybase behind after a stopped card (clean()).
+t_agyresumebaseodd() {
+  local AGYREAD b='{"id":"cv-1","total":{"input":500,"write":0,"write1h":0,"read":1000,"output":50}}'
+  CODE=$SRC eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"; CODE=$SRC eval "$(grep '^AGYREAD=' "$SRC/lib/agy.sh")"
+  r() { jq -cRn --arg m gem-1 --arg e '' --argjson s 1 --argjson agyb "$1" "$AGYREAD" | jq -c '[.tokens.claude, .usage]'; }
+  local got
+  got=$(printf '%s\n' \
+    "diff=$(printf '%s\n' '{"event":"init","conversation_id":"cv-2"}' '{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":600,"cache_read_tokens":1200,"output_tokens":70}}}' | r "$b")" \
+    "nobase=$(printf '%s\n' '{"event":"init","conversation_id":"cv-1"}' '{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":600,"cache_read_tokens":1200,"output_tokens":70}}}' | r null)" \
+    "noid=$(r "$b" <<<'{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":600,"cache_read_tokens":1200,"output_tokens":70}}}')" \
+    "resdiff=$(printf '%s\n' '{"event":"init","conversation_id":"cv-1"}' '{"event":"result","result":{"conversation_id":"cv-2","status":"SUCCESS","usage":{"input_tokens":600,"cache_read_tokens":1200,"output_tokens":70}}}' | r "$b")" \
+    "clamp=$(printf '%s\n' '{"event":"init","conversation_id":"cv-1"}' '{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":200,"cache_read_tokens":800,"output_tokens":10}}}' | r "$b")")
+  [ "$got" = "$(printf '%s\n' \
+    'diff=[670,{"input":600,"write":0,"write1h":0,"read":1200,"output":70}]' \
+    'nobase=[670,{"input":600,"write":0,"write1h":0,"read":1200,"output":70}]' \
+    'noid=[670,{"input":600,"write":0,"write1h":0,"read":1200,"output":70}]' \
+    'resdiff=[670,{"input":600,"write":0,"write1h":0,"read":1200,"output":70}]' \
+    'clamp=[0,{"input":0,"write":0,"write1h":0,"read":0,"output":0}]')" ] \
+    || fail "AGYREAD base edge cases wrong: $got"
+  # Also verify agystopped() subtracts .out.agybase for a stopped resumed session.
+  local w=$T/$CASE/cards/c1-7
+  setup '[]'; mkdir -p "$w"
+  printf '%s\n' '{"event":"init","conversation_id":"cv-1","init":{"model":"gem-1"}}' \
+    '{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":600,"cache_read_tokens":1200,"output_tokens":70}}}' > "$w.out"
+  printf '%s\n' "$b" > "$w.out.agybase"
+  echo '{"model":"gem-1"}' > "$w.live"
+  jq -cn '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "fix"}' >> "$ST/cards.jsonl"
+  fx_in 'stopped c1-7 7'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "fix")' | jq -c '[.tokens.claude, .usage]')" = '[120,{"input":100,"write":0,"write1h":0,"read":200,"output":20}]' ] \
+    || fail "agystopped() did not subtract .out.agybase: $(st 'select(.step == "fix")')"
+  # Also verify agytotal() leaves the base unchanged when a result holds no whole usage, adds cut-off steps onto the
+  # base, recovers a result total over the base, and keeps the base when a result is smaller; and tidy() removes .out.agybase.
+  local atg
+  printf '%s\n' '{"event":"init","conversation_id":"cv-1"}' '{"event":"result","result":{"status":"ERROR"}}' > "$w.out"
+  fx_in 'agytotal "$T/$CASE/cards/c1-7.out" cv-1 '\''{"input":500,"write":0,"write1h":0,"read":1000,"output":50}'\'''
+  atg="nowhole=$(cat "$T/$CASE/run.out")"
+  printf '%s\n' '{"event":"init","conversation_id":"cv-1"}' '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":30,"cache_read_tokens":200,"output_tokens":5}}}' > "$w.out"
+  fx_in 'agytotal "$T/$CASE/cards/c1-7.out" cv-1 '\''{"input":100,"write":0,"write1h":0,"read":500,"output":10}'\'''
+  atg+=$'\n'"cutoff=$(cat "$T/$CASE/run.out")"
+  printf '%s\n' '{"event":"init","conversation_id":"cv-1"}' '{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":150,"cache_read_tokens":800,"output_tokens":20}}}' > "$w.out"
+  fx_in 'agytotal "$T/$CASE/cards/c1-7.out" cv-1 '\''{"input":130,"write":0,"write1h":0,"read":700,"output":15}'\'''
+  atg+=$'\n'"result=$(cat "$T/$CASE/run.out")"
+  fx_in 'agytotal "$T/$CASE/cards/c1-7.out" cv-1 '\''{"input":500,"write":0,"write1h":0,"read":1000,"output":50}'\'''
+  atg+=$'\n'"smaller=$(cat "$T/$CASE/run.out")"
+  [ "$atg" = "$(printf '%s\n' \
+    'nowhole={"input":500,"write":0,"write1h":0,"read":1000,"output":50}' \
+    'cutoff={"input":130,"write":0,"write1h":0,"read":700,"output":15}' \
+    'result={"input":150,"write":0,"write1h":0,"read":800,"output":20}' \
+    'smaller={"input":500,"write":0,"write1h":0,"read":1000,"output":50}')" ] \
+    || fail "agytotal() wrong: $atg"
+  printf '%s\n' "$b" > "$w.out.agybase"
+  fx_in 'tidy "$T/$CASE/cards/c1-7"'
+  [ ! -e "$w.out.agybase" ] || fail "tidy() left .out.agybase behind"
+}
+
+# Bug: after a resumed agy fix, usdstop() counted the first session's tokens twice and blocked the card under cardusd.
+t_agyresumeusdleft() {
+  # gemini-4-neon: $3/M input, $15/M output, $0.15/M cache read.
+  # Build: 500k in ($1.50) + 2M read ($0.30) + 20k out ($0.30) = $2.10.
+  # Fix delta: 100k in ($0.30) + 1M read ($0.15) + 10k out ($0.15) = $0.60. Total = $2.70.
+  # With cardusd=4: fix leaves $1.30 (allowed); double-counted it would be $4.80 (blocked).
+  agyreplayfx gemini-4-neon
+  jq -c '.rules.cardusd = 4' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  cat > "$STUB/agy-out-1" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gemini-4-neon"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":50000,"cache_read_tokens":60000,"output_tokens":1000}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":500000,"cache_read_tokens":2000000,"output_tokens":20000}}}
+EOF
+  cat > "$STUB/agy-out-2" <<'EOF'
+{"event":"init","conversation_id":"cv-1","init":{"model":"gemini-4-neon"}}
+{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"view_file","usage":{"input_tokens":50000,"cache_read_tokens":60000,"output_tokens":1000}}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":600000,"cache_read_tokens":3000000,"output_tokens":30000}}}
+EOF
+  fx_in 'repo=${R##*/}; c=${FXWT##*/}
+    b=$(session "$FXWT" brief build) || exit 4
+    jq -cn --arg c "$c" --arg r "$repo" --argjson b "$b" "{card:\$c,issue:7,step:\"build\",time:\"2026-12-22T00:00:00Z\",result:\"ok\",sha:\"\",reason:\"\",repo:\$r} + \$b" >> "$ST/cards.jsonl"
+    f=$(session "$FXWT" "fix brief" fix fix) || exit 5
+    jq -cn --arg c "$c" --arg r "$repo" --argjson f "$f" "{card:\$c,issue:7,step:\"fix\",time:\"2026-12-22T00:01:00Z\",result:\"ok\",sha:\"\",reason:\"\",repo:\$r} + \$f" >> "$ST/cards.jsonl"
+    SEATCARD=7 usdstop "$FXWT"; echo "rc=$? left=$USDLEFT"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 'rc=0 left=1.3' ] \
+    || fail "usdstop() after resumed agy fix did not leave \$1.30 of \$4 (double-counted first session): $(cat "$T/$CASE/run.out")"
+}

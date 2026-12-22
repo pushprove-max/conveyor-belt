@@ -18,7 +18,8 @@
 # gave it, BUILDNOTOOLS with SERENA_NO; the MCP config of its --mcp-config, null for none; and whether it ran through
 # the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()), route and sysRulesHash (cltools(), for fixresume()
 # and warmping()), and mu (the session's totals by model so far, CLMU, a
-# ping's too; left out when no result gave them; for clbase()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
+# ping's too; left out when no result gave them; for clbase()), and for an agy session agyTotal (the conversation's total
+# usage so far in AGYUSE's form, agytotal(), for agybase()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
 # or rebase session ends, and removed when a session on another agent ends, or when the output names no id (for an
 # OpenCode or agy session, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
 # session's file is kept while the record names it, for `codex exec resume`, and removed when the record goes or names
@@ -60,7 +61,7 @@ ISOTS='def ts: strings | capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9
 # The session's prompt cache was last written then, not when the CLI exited: its Stop hook may run long after.
 CLEND=$ISOTS'[inputs | fromjson? | objects | select(.type == "assistant" and .message.model? != "<synthetic>") | .timestamp | ts] | last | numbers | floor'
 claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>] [<tools: cltools() as the session started>] [<effort>]
-  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mu='' end=$EPOCHSECONDS e
+  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mu='' at='' oat='' end=$EPOCHSECONDS e
   case $2 in
     # A Claude session's tools and route as it started (<tools>, which session1() read before it started), for
     # warmping() and fixresume(): not cltools() now, as the owner may have changed the route while it ran; none when
@@ -82,7 +83,10 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
     antigravity) id=$(jq -rRn "$AGYCONVID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn "$AGYUSE"'[inputs | fromjson? | objects | agydone] | last
         | select(. != null) | agyuse | .input + .read' "$1.out" 2>/dev/null)
-      [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
+      if [[ $ctx =~ ^[0-9]+$ ]]; then
+        at=$(agyprev "$1" "$id") || at=''
+        at=$(agytotal "$1.out" "$id" "${at:-null}")
+      else id=''; fi ;;
     # A Codex thread with no context read (a try the API refused before a request ended) is on record too, ctx null,
     # so its session file stays for apitries()'s resume of a build; no fix resumes it (fixresume()).
     codex) id=$(cxthread "$1.out") && roll=$(cxroll "$id") && [ -n "$roll" ] \
@@ -98,15 +102,18 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
     oc=$(jq -r '.compacted' <<<"$old"); told=$(jq -r '.told | strings' <<<"$old")
     { [ "$cp" = true ] || [ "$oc" = true ]; } && cp=true || { [ "$oc" = false ] || cp=null; }
     [ -n "$mu" ] || mu=$(jq -c '.mu | objects' <<<"$old" 2>/dev/null) # a turn with no result: the totals the session had stay
+    oat=$(jq -c '.agyTotal | objects' <<<"$old" 2>/dev/null)
+    [ -z "$oat" ] || at=$(agymax "$at" "$oat")
   fi
   told=${told:+$told$'\n\n'}${6:-}
   # The session file of the session the record named before, unless it is this one's.
   [ -n "$old" ] || cxlastpurge "$1"
   [ -n "$id" ] \
     && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$end" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" --argjson mu "${mu:-null}" \
-      --arg eff "${9:-}" '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl
+      --argjson at "${at:-null}" --arg eff "${9:-}" '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl
         + (if $ag == "claude" and $eff != "" then {effort: $eff} else {} end)
-        + (if $mu == null then {} else {mu: $mu} end)' >"$1.claudelast.new" 2>/dev/null \
+        + (if $mu == null then {} else {mu: $mu} end)
+        + (if $at == null then {} else {agyTotal: $at} end)' >"$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast" "$1.claudelast.new" "$roll"; }
 }
 # The thread a Codex stream opens with (the thread_id of its first thread.started event): letters, digits and dashes,
@@ -155,6 +162,40 @@ clbase() { # <worktree> [<session id>]
 }
 # The totals the session of <output file> had before it resumed (<output file>.clbase, clbase()): one JSON object, else null.
 clbaseof() { jq -cen 'first(inputs | objects)' "$1.clbase" 2>/dev/null || echo null; } # <output file>
+# The prior agy conversation total saved in <worktree>.out.agybase when it names <id>; nothing otherwise.
+agyprev() { jq -cn --arg id "$2" 'first(inputs | objects | select(.id == $id) | .total | objects)' "$1.out.agybase" 2>/dev/null; } # <worktree> <conversation id>
+# The larger of two normalized agy totals (input + read + output).
+agymax() { # <total JSON or empty> <total JSON or empty>
+  jq -cn --argjson a "${1:-null}" --argjson b "${2:-null}" '[$a, $b | objects] | select(length > 0)
+    | max_by(((.input | numbers) // 0) + ((.read | numbers) // 0) + ((.output | numbers) // 0))' 2>/dev/null
+}
+# The conversation total an agy output <file> of conversation <id> brings it up to, in AGYUSE's normalized form, given
+# the prior total [prev] that <file> started from: prev plus the usage AGYREAD gives with agyb = {id, total: prev}.
+# AGYREAD subtracts prev from a whole result (clamping at 0), keeps a cut-off output's DONE steps whole, and leaves
+# usage out when a result has no whole usage; adding prev back yields the new total (never under prev) in each case.
+agytotal() { # <output file> <conversation id> [prev JSON object]
+  local p=${3:-null} b=null u
+  [ "$p" = null ] || [ -z "$p" ] || b=$(jq -cn --arg id "$2" --argjson t "$p" '{id: $id, total: $t}' 2>/dev/null) || b=null
+  u=$(jq -cRn --arg m '' --arg e '' --argjson s 0 --argjson agyb "$b" "$AGYREAD" "$1" 2>/dev/null | tail -n 1) || u=''
+  jq -cn --argjson p "${p:-null}" --argjson u "${u:-null}" "$AGYUSE"'[$p, $u.usage? | objects] | select(length > 0) | agysum' 2>/dev/null
+}
+# The conversation total the agy session <id> had before a try resumes it, as <worktree>.out.agybase ({id, total}), for
+# AGYREAD (its named argument agyb, agybaseof()), which takes it off the try's result usage: the larger of what
+# <worktree>.out brought <id> up to (agytotal(), starting only from the earlier <worktree>.out.agybase if it named <id>)
+# and the agyTotal of <worktree>.claudelast when it names <id>. Removed first, and none is written with no <id> or no total.
+agybase() { # <worktree> [<conversation id>]
+  local o='' r='' op='' m
+  if [ -n "${2:-}" ]; then
+    op=$(agyprev "$1" "$2") || op=''
+    [ "$(jq -rRn "$AGYCONVID" "$1.out" 2>/dev/null)" != "$2" ] || o=$(agytotal "$1.out" "$2" "${op:-null}")
+    r=$(jq -c --arg id "$2" 'objects | select(.id == $id) | .agyTotal | objects' "$1.claudelast" 2>/dev/null)
+  fi
+  rm -f "$1.out.agybase"; [ -n "${2:-}" ] || return 0
+  m=$(agymax "$o" "$r") && [ -n "$m" ] && jq -cn --arg id "$2" --argjson t "$m" '{id: $id, total: $t}' > "$1.out.agybase" 2>/dev/null
+  [ -s "$1.out.agybase" ] || rm -f "$1.out.agybase"; return 0
+}
+# The conversation total the agy session of <output file> had before it resumed (<output file>.agybase, agybase()): one JSON object, else null.
+agybaseof() { jq -cen 'first(inputs | objects)' "$1.agybase" 2>/dev/null || echo null; } # <output file>
 # The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
 # a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
 rollout() { # <events file>
