@@ -1032,7 +1032,7 @@ claudedyn() {
     CONVEYOR_CLAUDEHEADLESS=$hl
     export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS CONVEYOR_CLAUDEAPPEND
   fi
-  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh; CLAUDE_RESTRICT by claudebare(), lib/review.sh, lib/planexec.sh, lib/healscheck.sh and lib/testaction.sh
+  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by claudeargs(), lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh; CLAUDE_RESTRICT by claudebare(), lib/review.sh, lib/planexec.sh, lib/healscheck.sh and lib/testaction.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
   CLAUDE_HL=() CLAUDE_PP=() CLAUDE_MB=0 CLAUDE_RESTRICT=()
   [ "${CONVEYOR_CLAUDEHEADLESS:0:1}" != 1 ] || CLAUDE_HL+=(--disable-slash-commands)
@@ -1443,7 +1443,7 @@ codexsb() { # <sandbox mode: read-only or workspace-write> [sandbox: keep it eve
 # Codex's -c settings of the provider conveyor-proxy at <base URL> on the Responses API, in CODEX_PX, its env_key the
 # variable named when one is.
 codexpx() { # <base URL> [key variable]
-  # shellcheck disable=SC2034 # read by lib/pick.sh, lib/review.sh, lib/session.sh and lib/testaction.sh
+  # shellcheck disable=SC2034 # read by lib/askmodel.sh, lib/review.sh, lib/session.sh and lib/testaction.sh
   CODEX_PX=(-c "model_provider=\"$CODEXPROV\"" -c "model_providers.$CODEXPROV={name = \"$CODEXPROV\", base_url = $(jq -rn --arg b "$1" '$b | @json')$([ -z "${2:-}" ] || printf ', env_key = "%s"' "$2"), wire_api = \"responses\", stream_idle_timeout_ms = $CODEXIDLEMS}")
 }
 # One real call on <cli> (claude or codex), as a check session makes it: in an empty folder, under 120 s, with no

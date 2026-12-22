@@ -49,6 +49,7 @@ t_machinerestartlog() {
   # shellcheck disable=SC2016 # expanded inside serveeng
   local _run_turns='nojobs; asked() { cat "$STUB/issues.json"; }; pushdecided() { return 0; }; turnwait() { :; }
     runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 2 ]; }
+    # loop: run() drives turnpickstep() -> refusetell() across two real turns (turnpickstep() clears ROOMWHYF, roomwait() writes it, refusetell() writes RESTARTTOLD); a direct call cannot show it logs once across turns.
     run 1'
   # Two turns with the draining marker standing: reason in room.json, printed exactly once.
   out=$(serveeng "$SRC" "$_run_turns" 2>&1); rc=$?
@@ -69,14 +70,14 @@ t_machinerestartlog() {
     runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 1 ]; }
     jq -cn --argjson p "$SU_PID" --arg s "$SU_STARTED" '\''{pid:$p,started:$s,since:"2026-12-21T00:00:01Z"}'\'' > "$SU_RF.base" || exit 1
     cp "$SU_RF.base" "$SU_RF" || exit 1
-    ( turns=0; run 1 ) > "$SU_OUT/p.base" 2>&1 || exit 1
+    ( turns=0; run 1 ) > "$SU_OUT/p.base" 2>&1 || exit 1 # loop: run() drives the turnpickstep() -> refusetell() flow; direct calls cannot show a new marker logs once in a real turn
     jq -c ".go = true" "$SU_RF.base" > "$SU_RF" || exit 1
-    ( turns=0; run 1 ) > "$SU_OUT/p.go" 2>&1 || exit 1
+    ( turns=0; run 1 ) > "$SU_OUT/p.go" 2>&1 || exit 1 # loop: checks that run() does not log the same marker again when it moves to go:true
     jq -cn --argjson p "$SU_PID" --arg s "$SU_STARTED" '\''{pid:$p,started:$s,since:"2026-12-21T00:00:02Z"}'\'' > "$SU_RF" || exit 1
     jq ".mode = \"pause\"" "$SU_HOST" > "$SU_HOST.new" && mv -f "$SU_HOST.new" "$SU_HOST" || exit 1
-    ( turns=0; run 1 ) > "$SU_OUT/p.paused" 2>&1 || exit 1
+    ( turns=0; run 1 ) > "$SU_OUT/p.paused" 2>&1 || exit 1 # loop: checks that run() does not log the restart reason during host pause
     jq "del(.mode)" "$SU_HOST" > "$SU_HOST.new" && mv -f "$SU_HOST.new" "$SU_HOST" || exit 1
-    ( turns=0; run 1 ) > "$SU_OUT/p.unpaused" 2>&1 || exit 1' 2>&1) || fail "follow-up marker runs failed: $out"
+    ( turns=0; run 1 ) > "$SU_OUT/p.unpaused" 2>&1 || exit 1' 2>&1) || fail "follow-up marker runs failed: $out" # loop: verifies run() logs the second marker once after host pause clears
   # New marker (base then go:true) logs once without clearing restart-told manually.
   cnt=$(grep -cF "$why" "$d/p.base" || :)
   [ "$cnt" = 1 ] || fail "base marker did not log once (got $cnt): $(cat "$d/p.base")"

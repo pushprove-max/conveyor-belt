@@ -102,6 +102,7 @@ _su_start_drain() { # <dir> <job> <old-sha> <new-sha> [poll-sec]
   ' ) > "$mach/self-update.log" 2>&1 &
   # shellcheck disable=SC2034 # read by callers
   wpid=$!
+  # Polls the real worker until it enters draining with restart.json: a direct check cannot drive the live worker alongside cancel or run().
   wait_until "[ \"\$(jq -r '.state // \"\"' '$sf' 2>/dev/null)\" = draining ] && [ -s '$rf' ]" "cat '$sf' '$mach/self-update.log' 2>/dev/null" \
     || { kill "$wpid" 2>/dev/null || :; wait "$wpid" 2>/dev/null || :; return 1; }
 }
