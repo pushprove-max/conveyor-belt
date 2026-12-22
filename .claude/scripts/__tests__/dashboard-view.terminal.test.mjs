@@ -731,15 +731,23 @@ test('pasting a PNG image uploads to /api/terms/<id>/image and pastes the return
   }
 });
 
-// Bug it catches (#3835, D2): plain-text paste triggered an image POST or broke single-line/multiline text paste
-// when clipboardData.items contains a text/plain item.
+// Bug it catches (#3835, D2; #3945, D1): plain-text paste triggered an image POST, or touch Paste read the
+// clipboard twice (calling readText() after read()) instead of pasting text/plain from the single read() result.
 test('plain-text paste with clipboardData.items makes no image POST and keeps text paste behavior', async () => {
   const sessions = [{ id: 's-txt', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  let readCalls = 0;
+  let readTextCalls = 0;
   const page = await bootTerminalPage({
     url: 'https://localhost:8443/terminal',
     clipboard: {
-      read: async () => [{ types: ['text/plain'], getType: async () => new Blob(['hi'], { type: 'text/plain' }) }],
-      readText: async () => 'touch text',
+      read: async () => {
+        readCalls += 1;
+        return [{ types: ['text/plain'], getType: async (t) => (t === 'text/plain' ? new Blob(['touch text'], { type: 'text/plain' }) : null) }];
+      },
+      readText: async () => {
+        readTextCalls += 1;
+        throw new Error('readText must not be called when read exists');
+      },
     },
     fetchHandler: (url, opts) => {
       if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
@@ -778,12 +786,94 @@ test('plain-text paste with clipboardData.items makes no image POST and keeps te
     assert.equal(multiEv.defaultPrevented, true);
     assert.deepEqual(adapters[0].pasteCalls, [multiText]);
 
-    // Touch Paste falls back to readText() when clipboard.read() has no image type.
+    // Touch Paste pastes text/plain from the single read() answer without calling readText().
     doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
     await settle();
     await settle();
     assert.deepEqual(adapters[0].pasteCalls, [multiText, 'touch text']);
+    assert.equal(readCalls, 1);
+    assert.equal(readTextCalls, 0);
     assert.equal(calls.filter((c) => c.url.endsWith('/image')).length, 0);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3945, D3-D5): touch Paste fell back to readText() when read() rejected, silently ignored
+// empty clipboards or empty text/plain items, or broke readText() fallback when read is missing.
+test('touch Paste rejects without readText, notifies on empty clipboard or empty text, and uses readText when read is absent', async () => {
+  const sessions = [{ id: 's-clip', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+  let readTextCalls = 0;
+  let clip = {
+    read: async () => { throw new Error('denied'); },
+    readText: async () => {
+      readTextCalls += 1;
+      return 'should not run';
+    },
+  };
+  const page = await bootTerminalPage({
+    url: 'https://localhost:8443/terminal',
+    clipboard: clip,
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && opts.method === 'POST') {
+        return jsonResp({ ticket: 'tok-clip', sessionId: 's-clip', expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+    },
+  });
+  try {
+    const { doc, sockets, adapters, w } = page;
+    const setClip = (next) => {
+      clip = next;
+      Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: clip });
+    };
+    const clickPaste = async () => {
+      doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+      await settle();
+      await settle();
+    };
+    doc.querySelector('#srail-list .sitem').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const notice = doc.getElementById('term-notice');
+
+    // D4: read() rejects -> unavailable notice, readText() not called.
+    await clickPaste();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, 'Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+    assert.equal(readTextCalls, 0);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    // D5: no image and no text -> empty notice, readText() not called.
+    setClip({
+      read: async () => [],
+      readText: async () => { readTextCalls += 1; return 'should not run'; },
+    });
+    await clickPaste();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, 'The clipboard has no text or image to paste.');
+    assert.equal(readTextCalls, 0);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    // D5: empty text/plain -> empty notice, readText() not called.
+    setClip({
+      read: async () => [{ types: ['text/plain'], getType: async () => new Blob([''], { type: 'text/plain' }) }],
+      readText: async () => { readTextCalls += 1; return 'should not run'; },
+    });
+    await clickPaste();
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.textContent, 'The clipboard has no text or image to paste.');
+    assert.equal(readTextCalls, 0);
+    assert.deepEqual(adapters[0].pasteCalls, []);
+
+    // D3: no read method -> readText() pastes text.
+    setClip({ readText: async () => 'fallback text' });
+    await clickPaste();
+    assert.deepEqual(adapters[0].pasteCalls, ['fallback text']);
   } finally {
     page.close();
   }
@@ -5664,15 +5754,21 @@ test('Ctrl+V and Ctrl+Shift+V route through DASH_TERM_PASTE with platform, Find 
   const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
   let clipMode = 'text';
   let clipReads = 0;
+  let readTextCalls = 0;
   let platform = 'Linux x86_64';
   const page = await bootTerminalPage({
     url: 'https://localhost:8443/terminal',
     clipboard: {
       read: async () => {
         clipReads += 1;
-        return clipMode === 'image' ? [{ types: ['image/png'], getType: async () => pngBlob }] : [];
+        return clipMode === 'image'
+          ? [{ types: ['image/png'], getType: async () => pngBlob }]
+          : [{ types: ['text/plain'], getType: async () => new Blob(['pasted from clipboard'], { type: 'text/plain' }) }];
       },
-      readText: async () => 'pasted from clipboard',
+      readText: async () => {
+        readTextCalls += 1;
+        throw new Error('readText must not be called when read exists');
+      },
     },
     setup: (w) => {
       Object.defineProperty(w.navigator, 'platform', { configurable: true, get: () => platform });
@@ -5716,22 +5812,24 @@ test('Ctrl+V and Ctrl+Shift+V route through DASH_TERM_PASTE with platform, Find 
     assert.equal(clipReads, 0);
     assert.equal(sockets[0].sent.length, sentBefore);
 
-    // Ctrl+Shift+V prevents default and pastes image via upload endpoint; falls back to text when no image.
+    // Ctrl+Shift+V prevents default and pastes image via upload endpoint; reads text from the single read() when no image.
     clipMode = 'image';
     assert.deepEqual(makeKey(paneTarget, { ctrlKey: true, shiftKey: true, key: 'V' }), { ret: false, prevented: true });
     await settle();
     await settle();
     assert.equal(clipReads, 1);
+    assert.equal(readTextCalls, 0);
     assert.equal(calls.filter((c) => c.url === '/api/terms/s-kbd/image').length, 1);
     assert.deepEqual(adapter.pasteCalls, [`${savedPath} `]);
 
-    // macOS Ctrl+V prevents default and pastes clipboard text; Cmd+V passes through untouched.
+    // macOS Ctrl+V prevents default and pastes clipboard text from read(); Cmd+V passes through untouched.
     platform = 'MacIntel';
     clipMode = 'text';
     assert.deepEqual(makeKey(paneTarget, { ctrlKey: true }), { ret: false, prevented: true });
     await settle();
     await settle();
     assert.equal(clipReads, 2);
+    assert.equal(readTextCalls, 0);
     assert.deepEqual(adapter.pasteCalls, [`${savedPath} `, 'pasted from clipboard']);
     assert.deepEqual(makeKey(paneTarget, { metaKey: true }), { ret: true, prevented: false });
     assert.equal(clipReads, 2);

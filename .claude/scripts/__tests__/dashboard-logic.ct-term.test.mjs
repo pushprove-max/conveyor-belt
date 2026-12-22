@@ -2447,8 +2447,11 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     Object.defineProperty(window.navigator, 'clipboard', {
       configurable: true,
       get: () => ({
-        read: async () => { clipboardReads.push('read'); return []; },
-        readText: async () => { clipboardReads.push('readText'); return 'clip-text'; },
+        read: async () => {
+          clipboardReads.push('read');
+          return [{ types: ['text/plain'], getType: async () => new Blob(['clip-text'], { type: 'text/plain' }) }];
+        },
+        readText: async () => { clipboardReads.push('readText'); throw new Error('readText must not be called'); },
       }),
     });
 
@@ -2506,7 +2509,7 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     assert.equal(ctrlShiftV.defaultPrevented, true);
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(clipboardReads, ['read', 'readText']);
+    assert.deepEqual(clipboardReads, ['read']);
     assert.deepEqual(inputs, ['clip-text']);
     inputs.length = 0;
     clipboardReads.length = 0;
@@ -2517,7 +2520,7 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     assert.equal(macCtrlV.defaultPrevented, true);
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(clipboardReads, ['read', 'readText']);
+    assert.deepEqual(clipboardReads, ['read']);
     assert.deepEqual(inputs, ['clip-text']);
     inputs.length = 0;
     clipboardReads.length = 0;

@@ -203,7 +203,8 @@ local and remote sessions, the rail header shows each label separated by a comma
   connection status or **exited** badge shows.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps
+  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
+  or the image of the clipboard into the active terminal. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
   **Keyboard** to open the on-screen keyboard and focus the terminal. Both the **Terminal** tab and standalone
   `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
