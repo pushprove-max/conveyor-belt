@@ -797,6 +797,8 @@ test('index.html viewport meta, Terminal pin rules, and landscape safe-area casc
   assert.match(V2, /<meta\s+name="viewport"\s+content="[^"]*viewport-fit=cover[^"]*interactive-widget=resizes-content[^"]*">/);
   const sheet = read('ct-shell.css');
   assert.match(sheet, /\.ct\[data-ct-dest="terminal"\]\s+body\s*\{[^}]*height:\s*var\(--ct-term-vvh,\s*100dvh\);/);
+  // Bug it catches: the 100vh minimum height of ct-base.css overrode the smaller height, so the keys bar stayed behind the soft keyboard.
+  assert.match(sheet, /\.ct\[data-ct-dest="terminal"\]\s+body\s*\{[^}]*min-height:\s*0;/);
   const pinBlock = sheet.match(/\.ct\[data-ct-dest="terminal"\]\.term-vv-pin\s+body\s*\{([^}]*)\}/)?.[1] || '';
   assert.match(pinBlock, /position:\s*fixed;/);
   assert.match(pinBlock, /top:\s*var\(--ct-term-vv-top,\s*0px\);/);

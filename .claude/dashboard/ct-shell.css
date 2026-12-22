@@ -146,7 +146,9 @@ html[data-motion="off"] .spinner { animation: none; }
 .term-view { flex: 1; min-height: 0; width: 100%; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); background: var(--bg); }
 .term-view[hidden] { display: none; }
 .term-frame { display: block; width: 100%; height: 100%; border: 0; }
-.ct[data-ct-dest="terminal"] body { display: flex; flex-direction: column; height: 100vh; height: var(--ct-term-vvh, 100dvh); overflow: hidden; }
+/* min-height: 0: the 100vh minimum of every page (ct-base.css) would keep the body behind the soft keyboard and a phone
+   browser's toolbar, and the keys bar with it. */
+.ct[data-ct-dest="terminal"] body { display: flex; flex-direction: column; min-height: 0; height: 100vh; height: var(--ct-term-vvh, 100dvh); overflow: hidden; }
 .ct[data-ct-dest="terminal"].term-vv-pin body { position: fixed; top: var(--ct-term-vv-top, 0px); left: 0; right: 0; width: 100%; height: var(--ct-term-vvh, 100dvh); }
 .ct[data-ct-dest="terminal"] .topbar, .ct[data-ct-dest="terminal"] #alert-strip { flex-shrink: 0; }
 
