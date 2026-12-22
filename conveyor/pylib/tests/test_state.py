@@ -59,7 +59,7 @@ GOOD = [
     line("split", "split", split={"hash": "h", "mode": "on", "size": {"areas": 1, "chars": 2, "doneWhen": 3, "files": 4},
                                   "verdict": "split", "why": "w", "filed": [5], "cards": ["c"], "held": True, "labels": {"c": ["l"]},
                                   "slices": [{"title": "t", "covers": [1], "dependsOn": [], "doneWhen": ["d"]}],
-                                  "forced": True, "resumed": "c0", "answer": "a"}),
+                                  "forced": True, "resumed": "c0", "answer": "a", "first": {"why": "w0", "answer": "a0"}}),
     line("lint", "findings", lint={"asInstalled": True, "gate": "review", "commands": [
         {"findings": 1, "n": 1, "result": "findings", "run": "ruff", "sec": 0.5, "why": None,
          "reported": [{"file": "a.py", "line": 3, "text": "E1"}]}]}),
@@ -228,7 +228,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
               " -doneWhenHolds -doneWhenItems -excerpts -judge -judge.sec -misses -portDiff -proofLines -reused -rollout -route"
               " -sameClass -scope -spent -spent.usd -survived -trust -waits alsoUsed.stats=odd alsoUsed.usage=odd answers.first=odd"
               " judge.sec=odd judge=odd spent.usd=odd",
-    "split": "-split.answer -split.cards -split.filed -split.forced -split.held -split.labels -split.resumed -split.slices",
+    "split": "-split.answer -split.cards -split.filed -split.first -split.forced -split.held -split.labels -split.resumed -split.slices",
     "start": "-answerAt -before -handed -handed.to -plan -reloadSec -replaces.open -slices -waitFor",
     "test": "-before -brokeMain -carried -caseTotal -checks -clocks -clocks.a -coverage -ended -failures -failures.notRun"
             " -failures.ownLimit -failures.stopped -list -list.age -mainRun -partial -ran -ranCases -ranCases.a -ranWhole -refused"

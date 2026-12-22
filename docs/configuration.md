@@ -1198,7 +1198,7 @@ all of them, Conveyor keeps it whole and asks no model, except for the check of 
 `conveyor.sh split-limits` prints the four limits in force, and `conveyor.sh split-limits files=5` or `files=default`
 sets one ([Commands](commands.md#every-command-conveyorsh-takes)). The next check uses the new limit.
 
-When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab) one time. The judge gets the issue
+When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules tab). The judge gets the issue
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
 files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
 answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
@@ -1215,9 +1215,14 @@ The judge answers keep, or split into 2 to 6 slices:
 - Each slice is a complete change that works alone, never half a feature.
 - A slice that changes the same code as an earlier slice gets a `Depends on:` line for that slice.
 
-When the answer breaks one of these rules, or the call fails, Conveyor keeps the issue whole. The card's `split` line
-records the verdict, the slices and the reason, and always includes `tokens` (zero counts by default). When Conveyor
-asked the judge, the line also has the judge's model and the seconds of the call (`sec`). If the judge's program gave
+When the answer breaks one of these rules, or holds no JSON object, Conveyor asks the judge one more time. The second
+prompt keeps the first prompt and adds the reason and the first answer. Conveyor checks the second answer with the same
+rules and timeout. If the second answer breaks a rule too, or the call fails, Conveyor keeps the issue whole. Conveyor
+does not ask again when the first call fails or times out, or when the judge answers keep. The card's `split` line
+records the final verdict, the slices and the reason, and always includes `tokens` (zero counts by default). When
+Conveyor asked the judge twice, the line also has `first` with the first reason and answer, and `sec`, `tokens` and
+`usage` hold the sums of both calls. When Conveyor asked the judge, the line also has the judge's model and the seconds
+of the call (`sec`). If the judge's program gave
 usage, `tokens` holds those counts and the line also has the token split (`usage`). If the judge's program gave no usage,
 `tokens` keeps zero counts, `usage` is absent and the line has `unread` with the reason. The Board counts a priced call in the cost of the card, in the dollars of
 **Metrics** (under judge in the cost by step), and as a session of the judge's model.

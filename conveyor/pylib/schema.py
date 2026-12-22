@@ -373,6 +373,11 @@ class SplitSlice(Shape):
     doneWhen: Strs
     title: str
 
+class SplitFirst(Shape):
+    """The first invalid answer before the split judge was asked once more (splitask(), lib/slices.sh)."""
+    why: str
+    answer: str
+
 class Split(Shape):
     """A split line's check (splitcheck(), lib/slices.sh)."""
     hash: str
@@ -386,6 +391,7 @@ class Split(Shape):
     held: Annotated[bool, ALT] = ABSENT
     resumed: AStr = ABSENT
     answer: AStr = ABSENT
+    first: SplitFirst = ABSENT
     forced: Literal[True] = ABSENT
     labels: dict[str, Strs] = ABSENT
 

@@ -8,12 +8,13 @@
 # Code first: the issue's size (SPLITSIZE: the items of its Done when section, the file paths and area labels it names,
 # its characters) against the pack's split thresholds (split.doneWhen, split.files, split.areas, split.chars). An issue
 # under all of them is kept with no model call, unless a forced check (below) is made. One at or over one of them is given to the judge (the Rules tab's
-# Judge, the seat judgeseat() names), with no tools, once and SPLIT_TIMEOUT at most: its title and body with the owner's decisions (splitprompt()), its Done-when
+# Judge, the seat judgeseat() names), with no tools, up to twice and SPLIT_TIMEOUT at most for each call: its title and body with the owner's decisions (splitprompt()), its Done-when
 # items numbered D1, D2 and so on, and the files it names as they are on main (the first SPLIT_FILE characters of each,
 # SPLIT_FILES files at most). The judge answers keep, or split into 2 to 6 slices (SPLITASK), told to keep each to the pack's split.partFiles files (no file count is checked). An answer is used only
 # when it holds to the rules (SPLITREAD): each slice has a title, Done-when items of its own and the parent's items it
-# covers; every item of the parent is covered by exactly one slice; a slice depends only on slices before it. Any other
-# answer, or a call that fails, keeps the issue whole, and the line says why.
+# covers; every item of the parent is covered by exactly one slice; a slice depends only on slices before it. An answer
+# that breaks the rules (or holds no JSON object) is sent back once with the reason and its text (splitask()); a second
+# invalid answer, a keep or a call that fails keeps the issue whole, and the line says why.
 # A forced check (splitforce()): an issue with SPLIT_TRIES blocked cards or more, given back by `retry`, is given to the
 # judge whatever its hash line and its size say, with the block reason of its last two blocked cards in the prompt (and that
 # their work is gone, if `retry --fresh` dropped it after them), and its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
@@ -23,7 +24,8 @@
 # (under: under the thresholds; keep; split; invalid: an answer that broke the rules; failed: the call failed), why,
 # size, slices ({title, doneWhen, covers, dependsOn}, each slice's number from 1), filed (the issues filed, On only),
 # held (On only: whether they started held, as the issue was, or queued), resumed (the card whose plan this card
-# finished or ended: splitplan()), answer (the start of an answer that broke the rules)}, and model (the judge's) when
+# finished or ended: splitplan()), answer (the start of an answer that broke the rules), first ({why, answer} of the
+# first answer when the judge was asked twice)}, and model (the judge's) when
 # the judge was asked. Before the first slice is filed, the start line of the filing holds the plan: {split, cards
 # (whether the slices are cards with no GitHub issue)}. A card that stops after that and before its split line leaves
 # the plan unrecorded, and the pick holds its slices until each waits as it should (splitwait, upnext.jq). While the
@@ -213,6 +215,42 @@ splitcomment() { # <size json> <split json> <note> <owned json>
     + (([(.cards // (.filed | map("#\(.)"))) as $f | .slices | to_entries[] | .key as $k | .value.covers[] | {d: ., n: $f[$k]}] + [$ow[] | {d: ., n: "Conveyor-owned (verified by Conveyor'\''s Test and Push-check stages)"}]) | unique_by(.d) | sort_by(.d)
        | map("- D\(.d) (\($s.doneWhen[.d - 1] | .[0:160])): \(.n)") | join("\n"))' <<<"$2"
 }
+SPLITRETRY='Answer again with one JSON object. Correct that fault and keep what was right. A slice that covers no Done-when item of the issue is not allowed: put its work in the slice that needs it.'
+# Sums two splitcall() usage objects ($1: first, caller's use: second) into the caller's use, reusing jq/tryfold.jq's
+# add2() and addusage() so usage.cost is kept only when both calls report a cost.
+splituseadd() {
+  local defs
+  [ -n "$1" ] || return 0
+  [ -n "$use" ] || { use=$1; return 0; }
+  defs=${TRYFOLD:-$(<"${BASH_SOURCE[0]%/*}/../jq/tryfold.jq")}
+  use=$(jq -cn --argjson a "$1" --argjson b "$use" "$defs"'
+    ($b + (if ($a.model // "") != "" and ($b.model // "") == "" then {model: $a.model} else {} end))
+      | .sec = (($a.sec // 0) + ($b.sec // 0))
+      | if [$a.tokens, $b.tokens] | any(type == "object") then .tokens = add2($a.tokens; $b.tokens) else . end
+      | if [$a.usage, $b.usage] | any(type == "object") then addusage($a) else . end
+      | if ($a.unread? != null) and (.unread? == null) then .unread = $a.unread else . end')
+}
+# Reads one splitcall() answer ($ans) with SPLITREAD into the caller's v (invalid when no JSON object can be read).
+splitverdict() { # <size json> <owned json> <fullcmds json>
+  v=$(printf '%s' "$ans" | jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$1")" --argjson owned "$2" --argjson fullcmds "$3" "$SPLITREAD" 2>/dev/null)
+  [ -n "$v" ] || v=$(printf '%s' "${ans:0:2000}" | jq -Rsc '{verdict: "invalid", why: "the answer held no JSON object", answer: .}')
+}
+# Asks the split judge for <issue>, retrying once with the reason and first answer when SPLITREAD returns invalid
+# (including no JSON object). Sets the caller's v, model and use (summed across both calls when asked twice).
+splitask() { # <control json> <issue json> <size json> <force> <owned json> <fullcmds json>
+  local p p2 v1 m1 u1
+  if ! p=$(splitprompt "$2" "$3" "$4" "$6"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'; return 0; fi
+  if ! splitcall "$1" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}'); return 0; fi
+  splitverdict "$3" "$5" "$6"
+  [ "$(jq -r .verdict <<<"$v")" = invalid ] || return 0
+  v1=$v m1=$model u1=$use
+  p2="$p"$'\n\n# Your last answer broke a rule\n'"$(jq -r .why <<<"$v1")"$'\n\n'"${ans:0:6000}"$'\n\n'"$SPLITRETRY"
+  if ! splitcall "$1" "$p2"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
+  else splitverdict "$3" "$5" "$6"; fi
+  model=${model:-$m1}
+  splituseadd "$u1"
+  v=$(jq -c --rawfile f <(printf '%s' "$v1") '($f | fromjson) as $f | . + {first: {why: $f.why, answer: $f.answer}}' <<<"$v")
+}
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
   local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force='' fc='[]' ow='[]'
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
@@ -261,10 +299,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   elif [ -z "$force" ] && jq -e --argjson t "[$t1,$t2,$t3,$t4]" --argjson o "$ow" '((.doneWhen | length) - ($o | length)) < $t[0] and (.files | length) < $t[1] and .areas < $t[2] and .chars < $t[3]' <<<"$size" >/dev/null; then
     v=$(jq -c --argjson o "$ow" '{verdict: "under", why: "under the pack'\''s split thresholds: \((.doneWhen | length) - ($o | length)) Done-when items, \(.files | length) files, \(.areas) areas, \(.chars) characters"}' <<<"$size")
   else
-    if ! p=$(splitprompt "$issue" "$size" "$force" "$fc"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'
-    elif ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
-    else v=$(jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$size")" --argjson owned "$ow" --argjson fullcmds "$fc" "$SPLITREAD" <<<"$ans" 2>/dev/null)
-      [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
+    splitask "$c" "$issue" "$size" "$force" "$ow" "$fc"
   fi
   [ -n "$res" ] || split=$(jq -c --arg m "$rule" --arg h "$h" --rawfile s <(printf '%s' "$size") '($s | fromjson) as $s | {mode: $m, hash: $h, size: ($s | .doneWhen |= length | .files |= length)} + (if $f then {forced: true} else {} end) + .' --argjson f "$([ -n "$force" ] && echo true || echo false)" <<<"$v") || return 0
   [ -z "$gone" ] || split=$(jq -c --arg b "$old" --arg w "$gone" '. + {resumed: $b} | .why += $w' <<<"$split") || return 0

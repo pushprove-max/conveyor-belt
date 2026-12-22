@@ -469,3 +469,105 @@ t_splitfullsuite() {
     [[ $err == *"conveyor pack:"* ]] || { echo "splitprompt missing pack error: $err"; exit 9; }'
   [ "$RC" = 0 ] || fail "SPLITREAD/GROWREAD full-suite handling failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Sets up a stand-in judge that answers from $STUB/a1 on call 1 and $STUB/a2 on call 2 (more calls answer $STUB/a2),
+# recording each prompt in $STUB/p1, $STUB/p2, ... and the call count in $STUB/judged.
+splitseq() { # <rule> <answer1> <answer2>
+  slices "$1" "$2" "[$(big 7)]"
+  printf '%s' "$2" > "$STUB/a1"
+  printf '%s' "$3" > "$STUB/a2"
+  export CONVEYOR_SPLIT_CMD='echo x >> "$STUB/judged"; n=$(wc -l < "$STUB/judged" | tr -d " "); cat > "$STUB/p$n"; [ "$n" = 1 ] && cat "$STUB/a1" || cat "$STUB/a2"'
+}
+
+# Bug caught: splitcheck threw away a split whose slice had "covers": [] instead of asking the judge once more with the
+# reason and first answer, so a fixable invalid answer built the whole issue as one card.
+t_splitretryok() {
+  local bad='{"verdict":"split","why":"prep slice","slices":[{"title":"prep","doneWhen":["prep done"],"covers":[]},{"title":"rest","doneWhen":["rest done"],"covers":[1,2,3],"dependsOn":[1]}]}'
+  local why='a slice covers none of the Done-when items of the issue'
+  local ask='Answer again with one JSON object. Correct that fault and keep what was right. A slice that covers no Done-when item of the issue is not allowed: put its work in the slice that needs it.'
+  splitseq on "$bad" "$SPLIT2"
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 1 ] && [ "$(judged)" = 2 ] \
+    || fail "splitcheck did not retry invalid split and file slices (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -s length "$STUB/filed" 2>/dev/null)" = 2 ] \
+    || fail "expected 2 filed slices after valid second answer: $(cat "$STUB/filed" 2>&1)"
+  [[ $(<"$STUB/p2") == "$(<"$STUB/p1")"$'\n\n# Your last answer broke a rule\n'"$why"$'\n\n'"$bad"$'\n\n'"$ask" ]] \
+    || fail "second prompt did not carry first prompt, heading, reason, first answer and guidance: $(<"$STUB/p2")"
+  st 'select(.step == "split")' | jq -e --arg w "$why" --arg a "$bad" \
+    '.result == "split" and .split.verdict == "split" and .split.first == {why: $w, answer: $a}' >/dev/null \
+    || fail "split line missing valid verdict or first field: $(st 'select(.step == "split")')"
+}
+
+# Bug caught: a non-JSON answer in shadow mode was not retried once, and a long first answer was not cut at 6,000 chars
+# in the second prompt or 2,000 chars in split.first.answer.
+t_splitretryshadow() {
+  local raw; raw=$(printf 'x%.0s' {1..6100})
+  splitseq shadow "$raw" "$SPLIT2"
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 2 ] && [ ! -s "$STUB/filed" ] \
+    || fail "shadow splitcheck did not retry non-JSON answer without filing (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
+  [[ $(<"$STUB/p2") == *"${raw:0:6000}"* ]] && [[ $(<"$STUB/p2") != *"${raw:0:6001}"* ]] \
+    || fail "second prompt did not cut first answer at 6,000 characters"
+  st 'select(.step == "split")' | jq -e --arg a "${raw:0:2000}" \
+    '.result == "split" and .split.mode == "shadow" and .split.verdict == "split" and .split.first.why == "the answer held no JSON object" and .split.first.answer == $a' >/dev/null \
+    || fail "shadow split line did not record second verdict and truncated first answer: $(st 'select(.step == "split")')"
+}
+
+# Bug caught: when both answers are invalid, splitcheck must ask at most twice, keep the issue whole, and record the
+# second reason plus the first reason and answer in split.first.
+t_splitretrybothbad() {
+  local b1='{"verdict":"split","why":"one","slices":[{"title":"a","doneWhen":["x"],"covers":[]},{"title":"b","doneWhen":["y"],"covers":[1,2,3]}]}'
+  local b2='{"verdict":"split","why":"two","slices":[{"title":"only","doneWhen":["x"],"covers":[1,2,3]}]}'
+  splitseq on "$b1" "$b2"
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 2 ] && [ ! -s "$STUB/filed" ] \
+    || fail "both-invalid splitcheck did not stop at 2 calls and keep whole (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "split")' | jq -e --arg b1 "$b1" --arg b2 "$b2" \
+    '.result == "kept" and .split.verdict == "invalid" and .split.why == "1 slices, not 2 to 6" and .split.answer == $b2 and .split.first == {why: "a slice covers none of the Done-when items of the issue", answer: $b1}' >/dev/null \
+    || fail "both-invalid split line mismatch: $(st 'select(.step == "split")')"
+}
+
+# Bug caught: a keep verdict must not trigger a second judge call or add a first field.
+t_splitretrykeep() {
+  splitseq on '{"verdict":"keep","why":"coherent"}' "$SPLIT2"
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] \
+    || fail "keep verdict asked judge $(judged) times (exit $RC): $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "split")' | jq -e '.split.verdict == "keep" and (.split | has("first") | not)' >/dev/null \
+    || fail "keep split line should not have first: $(st 'select(.step == "split")')"
+}
+
+# Bug caught: a failed judge call must not trigger a second judge call or add a first field.
+t_splitretryfail() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  export CONVEYOR_SPLIT_CMD='echo x >> "$STUB/judged"; exit 1'
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] \
+    || fail "failed judge call asked judge $(judged) times (exit $RC): $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "split")' | jq -e '.split.verdict == "failed" and (.split | has("first") | not)' >/dev/null \
+    || fail "failed split line should not have first: $(st 'select(.step == "split")')"
+}
+
+# Bug caught: a retried split call dropped the first call's sec, tokens and usage instead of summing both calls.
+t_splitretrysum() {
+  slices shadow "$SPLIT2" "[$(big 7)]"
+  fx_in 'splitcall() {
+    local n=0; [ ! -f "$STUB/calls" ] || n=$(wc -l < "$STUB/calls" | tr -d " ")
+    echo x >> "$STUB/calls"
+    if [ "$n" = 0 ]; then
+      ans='\''{"verdict":"split","why":"bad","slices":[{"title":"p","doneWhen":["d"],"covers":[]},{"title":"q","doneWhen":["e"],"covers":[1,2,3]}]}'\''
+      model=m1
+      use='\''{"model":"m1","effort":"medium","sec":4,"tokens":{"claude":100,"codex":0},"usage":{"input":80,"write":10,"write1h":5,"read":20,"output":5},"cli":"claude"}'\''
+    else
+      ans=$(cat "$STUB/answer")
+      model=m1
+      use='\''{"model":"m1","effort":"medium","sec":7,"tokens":{"claude":150,"codex":0},"usage":{"input":120,"write":0,"write1h":10,"read":30,"output":20},"cli":"claude"}'\''
+    fi
+  }
+  read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/calls" | tr -d ' ')" = 2 ] \
+    || fail "sum case did not call splitcall twice (exit $RC): $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "split")' | jq -e \
+    '.sec == 11 and .tokens == {claude: 250, codex: 0} and .usage == {input: 200, write: 10, write1h: 15, read: 50, output: 25} and .model == "m1" and .cli == "claude" and .split.first.why == "a slice covers none of the Done-when items of the issue"' >/dev/null \
+    || fail "split line did not sum sec, tokens and usage across both calls: $(st 'select(.step == "split")')"
+}
