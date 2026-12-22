@@ -1399,7 +1399,19 @@ Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as formatted Markdown. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason "Dismissed in Plan". **Accept finding** records your acceptance and
-marks the finding **Accepted**.
+marks the finding **Accepted**. Accepting a finding marks the round stale, but the other open findings keep their
+checkboxes, **Accept finding** and **Dismiss** buttons until you change the plan, a decision, a mockup or a note.
+The drawer keeps its scroll position after an accept.
+
+Each open finding has a checkbox before its title. A bar stays at the top of the drawer while the findings scroll,
+with **Select all** (half-checked when only some are selected), the `<n> of <open> selected` count,
+**Accept selected (<n>)** (disabled at 0 selected) and **Accept all <open> open**. Both buttons send one request with
+no confirmation, and stay disabled while the request runs. Your selection lasts for that plan and round while the Plan
+page is open, across redraws, closing the drawer and plan list refreshes; decided findings leave the selection. If the
+host refuses the request, your selection stays and the drawer shows the error text. The bar is hidden when no finding
+is open or when the round takes no decision (running, stopped, failed, stale from a plan change, already decided or
+unread).
+
 Click **Close** or click outside the drawer to return to the draft. You can still close the drawer if the Board
 cannot confirm write access after a refresh. To address an accepted finding before filing, update the plan with
 **Revise plan** or **Edit draft**.

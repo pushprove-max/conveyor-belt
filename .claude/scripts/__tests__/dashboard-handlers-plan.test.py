@@ -675,6 +675,45 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual(r.status, 200, f'null_reason_200: POST decide {body} answered {r!r}')
         self.assertIn(f'plan decide {ID} F2 accept --round 1', calls(), f'null_reason_command: POST decide {body} ran {calls()!r}')
 
+    def test_a_batch_decision_validates_entries_and_runs_one_plan_decide(self):
+        # Bug it catches (#3949): POST /api/plans/<id>/decide rejected multi-finding `findings` arrays, allowed
+        # duplicate/malformed entries or mixing single and batch keys, or dropped per-finding decided counts.
+        batch = {'repo': 'sample', 'findings': [{'finding': 'F1', 'decided': 0}, {'finding': 'F3', 'decided': 2}], 'how': 'accept', 'round': 2}
+        r = dh.post(f'/api/plans/{ID}/decide', batch, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: finding F1,F3 of review round 1: accept'), f'batch_200: {r!r}')
+        self.assertIn(f'plan decide {ID} F1,F3 accept --round 2 --decided 0,2', calls(), f'batch_command: {calls()!r}')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        decline = {'repo': 'sample', 'findings': [{'finding': 'F1', 'decided': 1}, {'finding': 'F2', 'decided': 0}], 'how': 'decline', 'round': 2, 'reason': 'No need'}
+        r = dh.post(f'/api/plans/{ID}/decide', decline, self.adm)
+        self.assertEqual(r.status, 200, f'batch_decline_200: {r!r}')
+        self.assertIn(f'plan decide {ID} F1,F2 decline - --round 2 --decided 1,0', calls(), f'batch_decline_command: {calls()!r}')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'No need', 'batch_decline_stdin')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        many = {'repo': 'sample', 'findings': [{'finding': f'F{i}', 'decided': 0} for i in range(1, 201)], 'how': 'accept', 'round': 1}
+        r = dh.post(f'/api/plans/{ID}/decide', many, self.adm)
+        self.assertEqual(r.status, 200, f'batch_200_max: {r!r}')
+        self.assertIn(f'plan decide {ID} ' + ','.join(f'F{i}' for i in range(1, 201)) + ' accept --round 1 --decided ' + ','.join(['0'] * 200), calls())
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        bad = (
+            dict(batch, findings=[]),
+            dict(batch, findings=[{'finding': f'F{i}', 'decided': 0} for i in range(1, 202)]),
+            dict(batch, findings=[{'finding': 'F1', 'decided': 0}, {'finding': 'F1', 'decided': 1}]),
+            dict(batch, findings=[{'finding': 'F0', 'decided': 0}]),
+            dict(batch, findings=[{'finding': 'F1,F2', 'decided': 0}]),
+            dict(batch, findings=[{'finding': 'F1'}]),
+            dict(batch, findings=[{'finding': 'F1', 'decided': -1}]),
+            dict(batch, findings=[{'finding': 'F1', 'decided': True}]),
+            dict(batch, findings=[{'finding': 'F1', 'decided': 0, 'extra': 1}]),
+            dict(batch, finding='F1'),
+            dict(batch, decided=0),
+            {'repo': 'sample', 'how': 'accept', 'round': 1},
+            dict(batch, findings='F1'),
+        )
+        for body in bad:
+            r = dh.post(f'/api/plans/{ID}/decide', body, self.adm)
+            self.assertEqual(r.status, 400, f'bad_batch_refused: {body} answered {r!r}')
+        self.assert_nothing_ran('bad_batch_runs_nothing')
+
     def test_a_message_of_the_most_characters_of_4_bytes_each_is_taken(self):
         # Issue 3237 (B12). Bug it catches: the body limit, 4 bytes (then 6) for each character of a message, answered
         # 413 to a message the message check takes: 20000 characters out of the BMP, which Python's default json.dumps

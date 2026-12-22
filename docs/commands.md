@@ -1238,6 +1238,8 @@ Plans:
   findings from `F1` again. Each finding of a review has `decided`, the count of times `plan decide` recorded it. With
   `--decided <counts>`, pass one count per finding in the same order, separated by commas; the command changes nothing
   when any finding's count does not match, for example when someone else recorded it after you read the review.
+  For `POST /api/plans/<id>/decide`, pass either `finding` (with optional `decided`) or `findings` (1 to 200 unique
+  `{finding, decided}` objects), along with `repo`, `how`, `round` and `reason` for `decline`.
 - `plan gate <id>` exits 0 if you skip review. It exits 2 if the last completed round has an open P0 finding.
   Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
   failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
