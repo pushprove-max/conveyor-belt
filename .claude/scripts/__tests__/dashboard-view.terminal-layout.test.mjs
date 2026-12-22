@@ -2,7 +2,7 @@
 // jsdom tests for /terminal 2-pane horizontal Split layout (>= 1100px) and phone rail sheet +
 // sticky touch accessory bar (<= 700px) (#3714).
 import assert from 'node:assert/strict';
-import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, makeFakeVisualViewport, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, jsonResp, makeFakeTermAdapter, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1088,30 +1088,6 @@ test('dismiss button falls back to empty-state New button on desktop when no ter
   }
 });
 
-function makeFakeVisualViewport(w, { height = 844, offsetTop = 0, scale = 1 } = {}) {
-  const target = new w.EventTarget();
-  const counts = { resize: 0, scroll: 0, added: 0, removed: 0 };
-  const vv = {
-    height,
-    offsetTop,
-    scale,
-    addEventListener(type, fn, opts) {
-      counts.added += 1;
-      if (type === 'resize' || type === 'scroll') counts[type] += 1;
-      target.addEventListener(type, fn, opts);
-    },
-    removeEventListener(type, fn, opts) {
-      counts.removed += 1;
-      if (type === 'resize' || type === 'scroll') counts[type] -= 1;
-      target.removeEventListener(type, fn, opts);
-    },
-    emit(type) { target.dispatchEvent(new w.Event(type)); },
-    counts,
-  };
-  Object.defineProperty(w, 'visualViewport', { configurable: true, writable: true, value: vv });
-  return vv;
-}
-
 function bootVvPage({ width = 390, innerHeight = 844, embedded = false, vvOpts = {} } = {}) {
   let vv = null;
   const scrollCalls = [];
@@ -1422,6 +1398,120 @@ test('split-screen shrink at the same width updates baseHeight so Android Back d
     assert.equal(adapters[0].inputMode, 'text');
 
     setVvSize(w, vv, 390, 420);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 F1): while #find-input's soft keyboard was open on Android Chrome (resizes-content),
+// the !kbdOpen branch overwrote baseHeight with the shortened height (480), so tapping Keyboard and pressing
+// Back (844) never called handleKeyboardDismissed(), leaving Keyboard on and Esc focusing the editable textarea.
+test('Find soft keyboard shrink before Keyboard on does not block Android Back dismissal', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { w, doc, sockets, adapters, vv } = page;
+    const findBtn = doc.getElementById('btn-find');
+    const findInput = doc.getElementById('find-input');
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+    const escBtn = doc.querySelector('.touch-key[data-touch-key="Esc"]');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Tap Find -> #find-input gets focus and Android Chrome resizes-content shrinks 844 -> 480 while keyboardOpen is false.
+    findBtn.click();
+    assert.equal(doc.activeElement, findInput);
+    setVvSize(w, vv, 390, 480);
+
+    // Tap Keyboard (enabled because isInputBlocked() does not include Find), then press Back (480 -> 844).
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+    setVvSize(w, vv, 390, 844);
+
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+
+    // A following tap on Esc must not call focusEntry (which would reopen the soft keyboard).
+    const focusBeforeEsc = adapters[0].focusCalls;
+    escBtn.click();
+    assert.equal(adapters[0].focusCalls, focusBeforeEsc);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 F1, non-resizes-content): when innerHeight stayed 844 while #find-input shrank
+// visualViewport.height to 480 before Keyboard was tapped, shrunkForKeyboard stayed false on Back (480 -> 844).
+test('Find visualViewport-only shrink before Keyboard on still dismisses on Back', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { doc, sockets, adapters, vv } = page;
+    const findBtn = doc.getElementById('btn-find');
+    const findInput = doc.getElementById('find-input');
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    findBtn.click();
+    assert.equal(doc.activeElement, findInput);
+    vv.height = 480;
+    vv.emit('resize');
+
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    vv.height = 844;
+    vv.emit('resize');
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 F1, rotation): rotating while #find-input's soft keyboard is open saved the shortened
+// landscape height as baseHeight, so tapping Keyboard and pressing Back never called handleKeyboardDismissed().
+test('rotating with Find soft keyboard open before Keyboard on still dismisses on Back', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { w, doc, sockets, adapters, vv } = page;
+    const findBtn = doc.getElementById('btn-find');
+    const findInput = doc.getElementById('find-input');
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+    w.matchMedia = (q) => ({
+      matches: q === '(pointer: coarse)',
+      media: q,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    findBtn.click();
+    assert.equal(doc.activeElement, findInput);
+    setVvSize(w, vv, 390, 480);
+    setVvSize(w, vv, 844, 150);
+
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    setVvSize(w, vv, 844, 330);
     assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(kbdBtn.classList.contains('on'), false);
     assert.equal(adapters[0].inputMode, 'none');

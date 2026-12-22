@@ -163,3 +163,31 @@ t_undokeptcapedit() {
     && [ "$(rec)" = '[3,[[],[],["test"],["red"]]]' ] \
     || fail "control cap 3 keep edit '[null,null,[\"test\"],[\"red\"]]' from '[[],[]]' did not put back cap 3 and Card 4: $out; $(rec)"
 }
+
+# Bug it catches (#3923 D4): `heals` was absent from UNDOACTS, so CONVEYOR_UNDOES refused a `control heals` undo with
+# exit 1 instead of checking for intervening saves and refusing a stale undo with exit 3.
+t_undokeptheals() {
+  setup '[]'
+  local out rc
+  echo OK > "$STUB/opencode-answer"
+  hstep() { loop control | jq -c ".heals.check.$1"; }
+  loop control heals check.second opencode prov/mod-1 high > /dev/null || fail "initial heals save failed"
+  out=$(CONVEYOR_UNDOES='[["heals",["check.second","opencode","prov/mod-1","high"]]]' loop control heals check.second default 2>&1) \
+    && [ "$(hstep second)" = null ] \
+    || fail "fresh heals undo was refused or did not clear check.second: $out; $(hstep second)"
+  loop control heals check.second opencode prov/mod-1 high > /dev/null \
+    && loop control heals check.second codex gpt-6.1-sol medium > /dev/null || fail "setup of competing heals saves failed"
+  out=$(CONVEYOR_UNDOES='[["heals",["check.second","opencode","prov/mod-1","high"]]]' loop control heals check.second default 2>&1); rc=$?
+  [ "$rc" = 3 ] && [ "$(hstep second)" = '{"cli":"codex","model":"gpt-6.1-sol","effort":"medium"}' ] \
+    && [[ $out == *'another save changed this setting since the change this undoes'* ]] \
+    || fail "stale heals undo was not refused with exit 3 and nothing changed (rc=$rc): $out; $(hstep second)"
+  # A save to a sibling step does not block undoing check.second.
+  loop control heals check.first claude claude-haiku-5-5 low > /dev/null || fail "sibling heals save failed"
+  out=$(CONVEYOR_UNDOES='[["heals",["check.second","codex","gpt-6.1-sol","medium"]]]' loop control heals check.second default 2>&1) \
+    && [ "$(hstep second)" = null ] && [ "$(hstep first)" = '{"cli":"claude","model":"claude-haiku-5-5","effort":"low"}' ] \
+    || fail "heals undo was blocked by or dropped sibling check.first: $out; $(loop control | jq -c .heals)"
+  # Non-step heals arguments in CONVEYOR_UNDOES are refused without changing control.json.
+  out=$(CONVEYOR_UNDOES='[["heals",["batch","area:engine"]]]' loop control heals check.first default 2>&1); rc=$?
+  [ "$rc" = 3 ] && [ "$(hstep first)" = '{"cli":"claude","model":"claude-haiku-5-5","effort":"low"}' ] \
+    || fail "non-step heals undo was not refused (rc=$rc): $out; $(hstep first)"
+}

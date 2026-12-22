@@ -19,7 +19,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # model, or is priced at another one; stop blocks its card, or leaves its worktree or its issue out of the queue;
 # the snapshot leaves out the record, the queue, the held and skipped issues, the forecast or the models in force.
 # One case for each part (t_control, t_controlpick, t_controlread, t_controlmodel, t_controlstop), so they run side by
-# side; each starts from the seeded record (setup) with the pack's models and limit reading below. A case checks the
+# side; each starts from the seeded record (setup) with the limit reading below. A case checks the
 # record and the pick by direct calls (fx_in); only the facts no direct call shows run a real loop.
 controlsetup() { # <issues json>
   setup "$1"
@@ -33,9 +33,8 @@ t_control() {
   controlsetup "[$(issue 5 2026-01-01 P2),$(issue 6 2026-02-01 P1 area:billing),$(issue 8 2026-03-01 P2),$(issue 9 2026-04-01 P0)]"
   # The actions. No file: the record the engine reads (ctlread) is the defaults, the plugin project's own settings
   # (#593; bug: a new project started on one card at once, no guard, no judge and no seat set, or pushed every landing
-  # with nobody asked: push is off). Each seat names a model this pack does not list, so it runs on the seed: the first
-  # model the pack allows it, at medium. A pack allowing only Sonnet and Astra builds on them with no control command.
-  # A record with no seat or effort has the seed's. Bugs (issue 1894): a word other than on or off set the rule Docs
+  # with nobody asked: push is off). A record with no seat or effort has the seed: the first model of the
+  # catalogue in force for the seat, at medium. Bugs (issue 1894): a word other than on or off set the rule Docs
   # sweeps or Harm batches, or the refusal did not name it; a record written before the rule existed read as on, so the
   # loop filed cards nobody turned on.
   local w

@@ -143,6 +143,7 @@ testissue() { # <test file> <title> <body>
   jq -cn --arg t "$(clock)" --arg f "$1" --argjson n "$n" '{time: $t, event: "filed", file: $f, issue: $n}' >> "$TAFILED" \
     || echo "conveyor: #$n is filed, but its record could not be written: the row of $1 does not show it" >&2
   [ -z "$why" ] || tahold "$n" "$why"
+  waketouch
 }
 # A card with no GitHub issue (testissue() with rules.testissues false, #1330; a Foreman order, a review follow-up, a release
 # fix card or a split part with its rule false: cardnew(), followups(), splitcards()), a card of issue 0 as a main-red fix

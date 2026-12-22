@@ -70,7 +70,7 @@
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group (landedOpen: groupOf()).
   // approve: it waits for the owner's yes before its build, answered in Needs you.
   const KINDS = ['split', 'you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
-  const S = { d: null, ctl: null, kept: new Map(), at: new Map(), shown: new Set(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
+  const S = { d: null, ctl: null, kept: new Map(), at: new Map(), shown: new Set(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, issuesNow: null, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
     dep: null, depText: '', depSaid: new Map(), selected: null, idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
@@ -119,22 +119,20 @@
   // under several parts, and it is shown once. One a control answer moved between Held and Queue since the snapshot
   // came to its column when the host answered that move (S.moved; none when not known), even one moved back: not when
   // the snapshot saw it in a column, nor when a later answer moved another card.
-  function lanesOf({ d, ctl: c, ctlAt, moved }) {
+  function lanesOf({ d, ctl: c, ctlAt, moved, issuesNow: nowLine }) {
     if (!d.queue || !d.held) return { held: d.held ? d.held.map((x) => Object.assign({ reasons: [{ kind: 'you' }] }, x)) : null, queue: d.queue || null, waits: [] };
     const by = new Map();
     issues(d.open && d.open.held).concat(d.held, d.queue, issues(d.waits), issues(d.skipped)).forEach((x) => by.set(x.issue, Object.assign({}, by.get(x.issue), x)));
+    const own = new Set(issues(d.held).map((x) => x.issue).concat(issues((d.control || {}).held))), mine = c ? new Set(issues(c.held)) : new Set(own);
+    applyIssuesNow(d, by, mine, c, ctlAt, nowLine);
     const all = Array.from(by.values());
-    const own = new Set(issues(d.held).map((x) => x.issue).concat(issues((d.control || {}).held))), mine = c ? new Set(issues(c.held)) : own;
     all.forEach((x) => { x.reasons = reasonsOf(x, mine); });
     const free = all.filter((x) => !x.reasons.length);
     const waits = free.filter(waiting);
     const queued = new Set(d.queue.map((x) => x.issue));
-    const order = c ? issues(c.order) : [];
+    const order = issues((c || d.control || {}).order);
     const queue = free.filter((x) => !waiting(x) && queued.has(x.issue));
-    free.filter((x) => !waiting(x) && !queued.has(x.issue)).forEach((x) => {
-      const at = queue.findIndex((y) => !order.includes(y.issue) && ahead(x, y));
-      queue.splice(at < 0 ? queue.length : at, 0, x);
-    });
+    free.filter((x) => !waiting(x) && !queued.has(x.issue)).forEach((x) => insertQueued(queue, x, order, ahead));
     const pinned = order.map((n) => queue.find((x) => x.issue === n)).filter(Boolean);
     // A card the answer in force puts in another column than the snapshot's own record does, with no time a seen answer
     // gave it (one the page never drew before that answer: queued since its last drawing, or held from another tab),
@@ -148,10 +146,10 @@
   let movedVer = 0, lanesCache = null;
   function lanes(state = S) {
     if (state !== S) return lanesOf(state);
-    const { d, ctl: c, ctlAt, moved } = S;
-    if (lanesCache && lanesCache.d === d && lanesCache.ctl === c && lanesCache.ctlAt === ctlAt && lanesCache.moved === moved && lanesCache.movedVer === movedVer) return lanesCache.out;
+    const { d, ctl: c, ctlAt, moved, issuesNow: nowLine } = S;
+    if (lanesCache && lanesCache.d === d && lanesCache.ctl === c && lanesCache.ctlAt === ctlAt && lanesCache.moved === moved && lanesCache.movedVer === movedVer && lanesCache.issuesNow === nowLine) return lanesCache.out;
     const out = lanesOf(S);
-    lanesCache = { d, ctl: c, ctlAt, moved, movedVer, out };
+    lanesCache = { d, ctl: c, ctlAt, moved, movedVer, issuesNow: nowLine, out };
     return out;
   }
   // A pinned card id (`control order`) names a card with no GitHub issue, so it is in no lane: the Queue shows it as its
@@ -852,11 +850,11 @@
   };
   // Another project picked (render): the one shown is kept (S.kept) and the one picked takes back what was kept for it.
   const switchTo = (repo) => {
-    const k = S.kept.get(repo) || { ctl: null, ctlAt: null, floor: null, d: null, said: null };
+    const k = S.kept.get(repo) || { ctl: null, ctlAt: null, floor: null, d: null, said: null, issuesNow: null };
     S.kept.delete(repo);
-    S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, ctlHolds: S.ctlHolds, floor: S.floor, d: S.d, moved: S.moved,
+    S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, ctlHolds: S.ctlHolds, floor: S.floor, d: S.d, moved: S.moved, issuesNow: S.issuesNow,
       said: S.said && S.said.repo === S.d.repo ? S.said : null });
-    S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true; S.floor = k.floor;
+    S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true; S.floor = k.floor; S.issuesNow = k.issuesNow || null;
     S.moved = k.moved || new Map(); S.said = (S.said && S.said.repo === repo ? S.said : k.said) || null;
     S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.selected = null; S.seats = null; S.picks.clear();
     closeDrawer();
@@ -880,7 +878,7 @@
     }
   };
   // A part that differs from the one already held only in readAt (key: its text with no readAt) while nothing waits on that time (takePart).
-  const idleOn = (view, key) => Boolean(S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged.size || S.depSaid.size));
+  const idleOn = (view, key) => Boolean(S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged.size || S.depSaid.size || S.issuesNow));
   // A snapshot begun before the floor (the last answer's time) with no answer out (render).
   const turnedAway = (read) => S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor;
   // Updates S.d from part d without drawing DOM (shared by render() and folded() so cardFoot stays current while
@@ -908,6 +906,7 @@
     // readAt keeps a pin from such a read. Any other answer (a Hold, a Queue, an order) gives way to the first snapshot
     // begun at or after it, whatever mode either says: a pause or resume made on the build machine meanwhile shows at once.
     if (S.ctl && answerGone(d, read)) { if (S.ctlAt !== null) S.floor = S.ctlAt; S.ctl = null; S.ctlAt = null; S.moved.clear(); movedVer += 1; S.unlabeled.clear(); }
+    S.issuesNow = syncIssuesNow(S.issuesNow, d, read);
     S.d = d; S.turned = false;
     return { same: false, turned: false };
   }
@@ -934,7 +933,7 @@
   const { pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts, chipParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, selKey, selBox, selAll, selDrawn,
-    ensureSelected, drawInspector, openInspector, closeDrawer } = shared;
+    ensureSelected, drawInspector, openInspector, closeDrawer, syncIssuesNow, applyIssuesNow, insertQueued } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;
@@ -972,7 +971,7 @@
     // off (S.merged): one begun at or after the merge's answer that no longer lists it ends the hold.
     same(el, d, ctx) {
       const read = readOf(ctx.project(d), ctx);
-      if ((S.ctl || S.turned || S.merged.size) && read !== S.read) render(id)(el, d, ctx);
+      if ((S.ctl || S.turned || S.merged.size || S.issuesNow) && read !== S.read) render(id)(el, d, ctx);
     },
     // Each second, whether or not a new snapshot came: a running check run's elapsed time and its running lanes'
     // times count on (a snapshot equal to the last one is not drawn again).

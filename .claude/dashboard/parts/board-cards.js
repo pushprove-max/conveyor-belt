@@ -441,6 +441,7 @@
   // Compact tags of a list row in Held or Queue: follow-up, retry, and why it is held or what it waits on.
   function cardTags(col, item) {
     const ctx = S.ctx, tags = ctx.h('div', 'board-tags');
+    if (item.justAdded) tags.append(metaChip('just added', 'quiet'));
     if (item.followup) tags.append(ctx.chip('Follow-up', 'info'));
     if (item.retried) tags.append(metaChip('Retried', 'quiet'));
     if (col === 'held') chipsOf(item).forEach((t, i) => {

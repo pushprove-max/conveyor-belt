@@ -339,6 +339,15 @@ def _board_of(rec, host_name):
         "pushLast": g(s, "health", "pushLast"),
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
+        "streamLive": g(rec, "live") is True,
+        "issuesNow": (
+            g(rec, "issuesNow")
+            if g(rec, "live") is True
+            and isinstance(g(rec, "issuesNow"), dict)
+            and isinstance(g(rec, "issuesNow", "at"), str)
+            and isinstance(g(rec, "issuesNow", "issues"), list)
+            else None
+        ),
     }
 
 

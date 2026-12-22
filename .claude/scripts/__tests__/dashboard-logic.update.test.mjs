@@ -198,6 +198,41 @@ test('isAdmin fails closed and strips all mutating actions for non-admin members
   }
 });
 
+// Bug it catches (#3921): Board's update row showed "Auto-update scheduled" even when autoSkipReason was failed-before,
+// cancelled-before, or history-invalid, hiding why automatic updates stopped for the target.
+test('bannerOf and healthChecksOf display failed-before, cancelled-before, and history-invalid skip reasons', () => {
+  for (const reason of ['failed-before', 'cancelled-before', 'history-invalid']) {
+    const cu = baseCu({ autoSkipReason: reason });
+    const b = plain(R.bannerOf(cu, { me: ADMIN }));
+    assert.equal(b.visible, true);
+    assert.equal(b.chipLabel, 'Auto-update skipped');
+    assert.equal(b.chipTone, 'warn');
+    assert.match(b.text, new RegExp(`\`${reason}\``));
+    assert.ok(b.actions.some((a) => a.id === 'apply-idle'), `missing manual apply action for ${reason}`);
+    const rows = plain(R.healthChecksOf(cu, { me: ADMIN, checkedAgo: '1 min ago' }));
+    assert.match(rows[0].next, new RegExp(`\`${reason}\``));
+  }
+  // Bug it catches (#3921 E1): blocked banner and Health row showed only failed-before, dropping cancelled-before
+  // and history-invalid when a failed update or rollback coincided with an auto-update history skip.
+  for (const [reason, kind] of [['failed-before', 'update'], ['cancelled-before', 'rollback'], ['history-invalid', 'rollback']]) {
+    const failedBlocked = baseCu({
+      autoSkipReason: reason,
+      worker: { state: 'failed', kind, step: kind === 'rollback' ? 1 : 4, target: { version: '1.62.0', commit: SHA_NEW }, busyCards: [], error: 'servicecheck failed', completedAt: '2026-12-20T12:01:00Z' },
+    });
+    const bb = plain(R.bannerOf(failedBlocked, { me: ADMIN }));
+    assert.equal(bb.state, 'blocked');
+    assert.match(bb.text, new RegExp(`\`${reason}\``));
+    const hRows = plain(R.healthChecksOf(failedBlocked, { me: ADMIN, checkedAgo: '1 min ago' }));
+    assert.match(hRows[0].next, new RegExp(`\`${reason}\``));
+  }
+  const unknownSkipBlocked = baseCu({
+    autoSkipReason: 'toString',
+    worker: { state: 'failed', kind: 'update', step: 4, target: { version: '1.62.0', commit: SHA_NEW }, busyCards: [], error: 'servicecheck failed', completedAt: '2026-12-20T12:01:00Z' },
+  });
+  assert.doesNotMatch(plain(R.bannerOf(unknownSkipBlocked, { me: ADMIN })).text, /Auto-update skipped/);
+  assert.doesNotMatch(plain(R.healthChecksOf(unknownSkipBlocked, { me: ADMIN, checkedAgo: '1 min ago' }))[0].next, /Auto-update skipped/);
+});
+
 // Bug it catches: two-machine drift misclassifying normalized versions, 12-char commit prefixes, checkout mode, or commit-only mismatches.
 test('driftOf detects version and commit mismatch across SSH hosts without false positives', () => {
   const verDrift = plain(R.driftOf(baseCu({ host: { name: 'box', version: '1.61.0', commit: SHA_OLD }, board: { version: '1.60.0', commit: SHA_PIN }, drift: false })));

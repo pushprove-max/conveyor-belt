@@ -57,7 +57,7 @@ ocwarmbase() { # <folder>
     && jq '.tunables.apiPause = 0.02' "$FIXTURE.oc/project.json.tmpl" > "$1/project.json.tmpl"
 }
 
-# One issue, #7, its builder an OpenCode model the pack allows at no effort (no variant), its review a GO, and a stub `opencode`: it says its
+# One issue, #7, its builder an OpenCode model at no effort (no variant), its review a GO, and a stub `opencode`: it says its
 # version ($STUB/oc-version, else the 2.x line `opencode v2.4.4`), the options of `run --help` ($STUB/oc-help, else --standalone and
 # --archived) and its one model (`opencode models`), adds the arguments of `opencode session delete` (the engine's
 # cleanup, ocpurge()) to $STUB/oc-deleted and records nothing else for it; for a run, it keeps the prompt it was

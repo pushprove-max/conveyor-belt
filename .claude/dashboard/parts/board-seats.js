@@ -103,15 +103,23 @@
     return row;
   }
   // The five steps of the Self-heals buttons (`conveyor.sh control heals <key>`): [key, row name, the seat of
-  // modelSettings whose models it takes]. A step that only reads takes the reviewer's, one that changes files the builder's.
-  const HEALS = [['check.first', 'Check: first reader', 'reviewer'], ['check.second', 'Check: second reader', 'reviewer'],
-    ['fix.fixer', 'Fix: fixer', 'builder'], ['fix.judge', 'Fix: judge', 'reviewer'], ['fix.second', 'Fix: larger model', 'builder']];
-  const healsChoices = (s) => listOf(s && s.choices).filter((c) => typeof c === 'string' && cliOf(s, c));
+  // modelSettings whose models it takes, its Rules row key, its short description]. A step that only reads takes the
+  // reviewer's, one that changes files the builder's.
+  const HEALS = [
+    ['check.first', 'Check: first reader', 'reviewer', 'heals-check-first', 'First pass over open Self-heals entries.'],
+    ['check.second', 'Check: second reader', 'reviewer', 'heals-check-second', 'Verifies entries the first reader did not mark open.'],
+    ['fix.fixer', 'Fix: fixer', 'builder', 'heals-fix-fixer', 'Fixes comment and doc entries first.'],
+    ['fix.judge', 'Fix: judge', 'reviewer', 'heals-fix-judge', 'Grades each change made by the fixer.'],
+    ['fix.second', 'Fix: larger model', 'builder', 'heals-fix-second', 'Takes entries the fixer or judge did not pass.'],
+  ];
   // The model step key runs on: {cli, model, effort, set}. Never drops a saved model because of a list.
+  // Matches ocmark() in seats.py: an OpenCode entry with explicit cli gets the opencode: prefix when absent.
   function healsOf(heals, defaults, key) {
     const [g, k] = key.split('.'), grp = heals && typeof heals === 'object' ? heals[g] : null, o = grp && typeof grp === 'object' ? grp[k] : null;
     if (o && typeof o === 'object' && typeof o.model === 'string' && o.model) {
-      return { cli: typeof o.cli === 'string' && o.cli ? o.cli : null, model: o.model, effort: typeof o.effort === 'string' && o.effort ? o.effort : null, set: true };
+      const cli = typeof o.cli === 'string' && o.cli ? o.cli : null;
+      const model = cli === 'opencode' && !o.model.startsWith('opencode:') ? `opencode:${o.model}` : o.model;
+      return { cli, model, effort: typeof o.effort === 'string' && o.effort ? o.effort : null, set: true };
     }
     return { cli: null, model: defaults && typeof defaults === 'object' && typeof defaults[key] === 'string' ? defaults[key] : null, effort: null, set: false };
   }
@@ -121,7 +129,7 @@
     const x = healsOf(heals, defaults, key);
     return !key.startsWith(`${g}.`) || !x.set || (x.model === healsOf(null, defaults, key).model && (x.effort === null || x.effort === 'medium'));
   });
-  window.DASH_APP.part('seat-menus', () => ({ seatMenus, seatEfforts, cliOf, HEALS, healsChoices, healsOf, healsAtDefault }));
+  window.DASH_APP.part('seat-menus', () => ({ seatMenus, seatEfforts, cliOf, HEALS, healsOf, healsAtDefault }));
 
   // Settings: the card's (or queued issue's) builder, reviewer and judge, each its own (the control record's cards,
   // `conveyor.sh control card`) or the project's (modelSettings); one of its own is marked. Opened, each seat has a

@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let AREA, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
-    PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, draftOf, draftPut, draftDrop, HEALS, healsOf, healsChoices, seatMenus, seatEfforts;
+    PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS;
 
   // ---- the issues an action here moved (Queue, Hold, a label removed, and their Undo) ----
   // By project and issue: {repo, issue, action ('release', 'hold' or 'unlabel'), labels (those unlabel removes), out (sent,
@@ -87,6 +87,12 @@
   };
   // The rule Serena (rules.serena): the roles whose card sessions start with Serena, or off.
   const serenaWords = (o) => (o === 'off' ? 'Serena off' : `Serena in ${o.split(',').join(', ')} sessions`);
+  const HEALS_CLIS = new Set(['claude', 'codex', 'opencode', 'antigravity']);
+  const healsWords = (a) => {
+    if (a[1] === 'default') return `Self-heals ${a[0]}: the default model`;
+    if (a.length >= 3 && HEALS_CLIS.has(a[1])) return `Self-heals ${a[0]}: ${a[1]} ${a[2]}${a[3] ? ` at ${a[3]}` : ''}`;
+    return `Self-heals ${a[0]}: ${a.slice(1).join(' at ')}`;
+  };
   const WORDS = {
     rules: (a) => a.map((x) => { const [k, o] = x.split('='); return isArea(k) ? `${o === 'off' ? 'never build' : 'build'} ${k}`
       : k === 'serena' ? serenaWords(o) : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no GitHub issue ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${own(FLIP, k) && own(FLIP[k], o) ? FLIP[k][o] : o}`; }).join(', '),
@@ -127,7 +133,7 @@
     'pick-models': (a) => (a[1] === 'clear' ? `${a[0]}: all models, any effort` : `${a[0]}: ${a.slice(1).join(', ')}`),
     'split-limits': (a) => `split limit ${a.map((w) => w.replace('=', ': ')).join(', ')}`,
     standing: (a) => `${(STANDING.find(([k]) => k === a[0]) || [a[0], a[0]])[1]} without asking: ${a[1]}`,
-    heals: (a) => `Self-heals ${a[0]}: ${a[1] === 'default' ? 'the default model' : a.slice(1).join(' at ')}`,
+    heals: healsWords,
   };
   // A change in words, for the head.
   function words(action, args) {
@@ -159,6 +165,20 @@
   const text = (v) => (typeof v === 'string' ? v : '');
   const suiteDefault = (k) => text(S.d && S.d.suiteDefaults && S.d.suiteDefaults[k]);
   const limitGuess = (r, action, a) => { r[action] = a[0] === 'off' ? null : Number(a[0]); return [r, action]; };
+  function healsGuess(r, a) {
+    const stepKey = a[0], meta = Array.isArray(HEALS) ? HEALS.find(([k]) => k === stepKey) : null;
+    const rowKey = meta ? meta[3] : stepKey;
+    if (typeof stepKey !== 'string' || !stepKey.includes('.')) return [r, rowKey];
+    const [kind, step] = stepKey.split('.');
+    const h = r.heals && typeof r.heals === 'object' ? { ...r.heals } : {};
+    const part = h[kind] && typeof h[kind] === 'object' ? { ...h[kind] } : {};
+    if (a[1] === 'default') delete part[step];
+    else if (a.length >= 3 && HEALS_CLIS.has(a[1])) part[step] = { cli: a[1], model: a[2], effort: a[3] || null };
+    else part[step] = { model: a[1], effort: a[2] || null };
+    if (Object.keys(part).length) h[kind] = part; else delete h[kind];
+    if (Object.keys(h).length) r.heals = h; else delete r.heals;
+    return [r, rowKey];
+  }
   const GUESS = {
     rules: (r, action, a) => rulesGuess(r, a),
     cap: limitGuess,
@@ -192,6 +212,7 @@
     },
     model: seatGuess,
     reviewer: seatGuess,
+    heals: (r, action, a) => healsGuess(r, a),
     account: (r, action, a) => { r.account = a[0] || null; return [r, 'account']; },
     'review-account': (r, action, a) => { r.reviewAccount = a[0] || null; return [r, 'review-account']; },
     start: (r, action, a) => { if (a[0] === 'collaborator') { r.startCollaborator = a[1]; return [r, 'start-collaborator']; } r.start = a[0]; return [r, 'start']; },
@@ -384,6 +405,9 @@
     cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude', guard5h: 'guard usage claude five hour',
     'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', pushbatch: 'github tests',
     builder: 'claude codex opencode', reviewer: 'claude codex opencode', judge: 'claude codex opencode', account: 'claude login', 'review-account': 'claude login',
+    'heals-check-first': 'claude codex opencode antigravity self-heals', 'heals-check-second': 'claude codex opencode antigravity self-heals',
+    'heals-fix-fixer': 'claude codex opencode antigravity self-heals', 'heals-fix-judge': 'claude codex opencode antigravity self-heals',
+    'heals-fix-second': 'claude codex opencode antigravity self-heals',
     cap: 'parallel concurrency', quiet: 'schedule hours utc window pause overnight', flakyheld: 'flaky', testissues: 'github', foremanissues: 'github', followupissues: 'github', releaseissues: 'github', splitissues: 'github',
   };
   // One rule: its name and what it does, then its control.
@@ -546,41 +570,17 @@
     el.append(row('healbatch', sb, sbWhat(upTo),
       seg(sb, sOn, sOff), sbLine));
   }
-  // Self-heals: the model and effort of each step of the Self-heals tab's two runs (HEALS, parts/board-seats.js), each a
-  // row of menus (seatMenus): CLI (Default, or any installed CLI), model (only that CLI's models, then Other…) and effort.
-  // A change sends `control heals <key> [<cli>] <model> [<effort>]`, or `control heals <key> default`.
-  function rulesHealsModels(el, d) {
-    const h = S.ctx.h, ms = d.modelSettings, name = 'Self-heals', what = 'the models of Check which are fixed and Fix comments, on the Self-heals tab';
-    if (!ms) { el.append(row('heals-models', name, what, h('span', 'board-from', 'The build machine names no models yet.'))); return; }
-    const box = h('div', 'board-seats-form rules-heals-models'), heals = (ctl() || {}).heals, repo = S.d.repo;
-    HEALS.forEach(([key, label, seat]) => {
-      const now = healsOf(heals, d.healsModels, key), dflt = healsOf(null, d.healsModels, key).model, s = ms[seat];
-      // Keep an incomplete pick (CLI selected with no model yet, or Other… text) in draft storage across redraws.
-      const dkey = `heals:${key}`, saved = draftOf(dkey);
-      const v = saved ? { cli: saved.cli || '', model: saved.model || '', effort: saved.effort || '', other: !!saved.other }
-        : { cli: now.set ? (now.cli || '') : '', model: now.set ? now.model : '', effort: now.effort || '', other: false };
-      const r = seatMenus(h, { key, act: 'heals', name: label, aria: (w) => `${label} ${w}`, first: dflt ? `Default: ${S.ctx.modelName(dflt)}` : 'Default',
-        s, choices: healsChoices(s), modelName: S.ctx.modelName, efforts: (m, c) => seatEfforts(s, m, c), effortFirst: 'Default effort', same: 'the default effort', d: v,
-        change: () => {
-          if (!v.cli && !v.model) {
-            draftDrop(dkey, repo);
-            if (now.set) send('heals', [key, 'default']);
-            else draw();
-          } else if (v.model) {
-            // Keep the pick only while the request is out; drop it whether the host saves, refuses, or fails.
-            const sent = { ...v };
-            draftPut(dkey, sent);
-            const clear = () => { if (!S.d || S.d.repo !== repo || draftOf(dkey) === sent) draftDrop(dkey, repo); draw(); };
-            Promise.resolve(send('heals', [key].concat(v.cli ? [v.cli] : [], [v.model], v.effort ? [v.effort] : []))).then(clear, clear);
-          } else {
-            draftPut(dkey, { ...v });
-          }
-        } });
-      const other = r.querySelector(`[data-act="heals-model-other-${key}"]`);
-      if (other) other.addEventListener('input', () => draftPut(dkey, { ...v }));
-      box.append(r);
+  // Self-heals: five individual rule rows (HEALS, parts/board-seats.js) using modelCtl() (parts/rules-rows.js),
+  // matching Builder, Reviewer and Judge with CLI → Model → Effort menus, >50-model search, Other…, Antigravity
+  // per-model efforts, Unsaved / Save / Cancel / In force, and Undo.
+  function rulesHealsModels(el, d, modelCtl) {
+    const h = S.ctx.h, ms = d.modelSettings;
+    HEALS.forEach(([step, label, seat, rowKey, what]) => {
+      const s = ms && typeof ms === 'object' ? ms[seat] : null;
+      el.append(row(rowKey, label, what,
+        s ? modelCtl(label, rowKey, s, { action: 'heals', step, defaults: d.healsModels })
+          : h('span', 'board-from', 'The build machine names no models yet.')));
     });
-    el.append(row('heals-models', name, what, box));
   }
   // The dollar limits of a card, of an issue and of the project's day (the record's rules.cardusd, rules.issueusd and
   // rules.dayusd, 0 for off): Off and the row's presets, the limit in force when it is another (set with the command or
@@ -671,7 +671,7 @@
   }
   window.DASH_APP.part('rules-moves', function (shared) {
     ({ AREA, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
-      PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, draftOf, draftPut, draftDrop, HEALS, healsOf, healsChoices, seatMenus, seatEfforts } = shared);
+      PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS } = shared);
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptPhrase, keptWhat, guessed, tabLine, post, send, undoSkips,

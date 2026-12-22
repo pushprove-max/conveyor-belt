@@ -21,10 +21,17 @@ class Undo(unittest.TestCase):
         # elsewhere, Undo again sent 14 over the 60). The change it undoes goes to the engine's write as CONVEYOR_UNDOES,
         # which makes it again under the lock of that write (undokept(), lib/control.sh); its refusal (exit 3) answers 412.
         # The split limits, in the pack, go the same way. So do Auto-pick models by card group (pick-models), whose Undo
-        # the host took with no undoes and so wrote the old Reviewer list over a newer one.
+        # the host took with no undoes and so wrote the old Reviewer list over a newer one. So do `heals` step settings
+        # (#3923 D5), including CLI-explicit and default steps.
         for body, argv in (({**act('rules', 'healsdays=14'), 'undoes': [['rules', ['healsdays=45']]]}, 'control rules healsdays=14'),
                            ({**act('split-limits', 'files=6'), 'undoes': [['split-limits', ['files=8']]]}, 'split-limits files=6'),
-                           ({**act('pick-models', 'reviewer', 'clear'), 'undoes': [['pick-models', ['reviewer', 'gpt-6-sol']]]}, 'pick models reviewer clear')):
+                           ({**act('pick-models', 'reviewer', 'clear'), 'undoes': [['pick-models', ['reviewer', 'gpt-6-sol']]]}, 'pick models reviewer clear'),
+                           ({**act('heals', 'check.second', 'default'),
+                             'undoes': [['heals', ['check.second', 'opencode', 'openrouter/deepseek/deepseek-v4.1-flash-1017', 'high']]]},
+                            'control heals check.second default'),
+                           ({**act('heals', 'check.second', 'antigravity', 'gemini-2.5-pro', 'low'),
+                             'undoes': [['heals', ['check.second', 'default']]]},
+                            'control heals check.second antigravity gemini-2.5-pro low')):
             with self.subTest(body=body):
                 fresh_control()
                 out = dh.ctl(body, self.ct)
@@ -37,12 +44,30 @@ class Undo(unittest.TestCase):
                 self.assertEqual(out.status, 412, f'POST /control {body} over a newer save answered {out!r}')
 
     def test_undoes_of_another_shape_is_refused(self):
-        # Bug it catches: undoes the engine does not check (on an action that is no setting, with setup: true, or with a
-        # step the route would refuse) reaching the host, so the Undo would write unchecked or fail late.
+        # Bug it catches (#3923 D5): undoes the engine does not check (on an action that is no setting, including
+        # non-step heals batch/docs/harm/drop/fixed/keep, with setup: true, or with a step the route would refuse)
+        # reaching the host, so the Undo would write unchecked or fail late.
+        hid, docs = 'h671e9b63eaad', 'd0123456789ab'
         body = {**act('rules', 'healsdays=14'), 'undoes': [['rules', ['healsdays=45']]]}
+        heals_undo = [['heals', ['check.first', 'default']]]
         for bad in ({**act('hold', '5'), 'undoes': [['rules', ['healsdays=45']]]}, {**body, 'setup': True}, {**body, 'undoes': []},
                     {**body, 'undoes': [['hold', ['5']]]}, {**body, 'undoes': [['rules', 'healsdays=45']]}, {**body, 'undoes': [['rules']]},
-                    {**body, 'undoes': [['cap', ['x;y']]]}, {**body, 'undoes': {'rules': 1}}):
+                    {**body, 'undoes': [['cap', ['x;y']]]}, {**body, 'undoes': {'rules': 1}},
+                    {**act('heals', 'batch', 'area:board', hid), 'undoes': heals_undo},
+                    {**act('heals', 'docs', 'area:docs', docs), 'undoes': heals_undo},
+                    {**act('heals', 'harm', hid), 'undoes': heals_undo},
+                    {**act('heals', 'drop', hid), 'undoes': heals_undo},
+                    {**act('heals', 'fixed', hid), 'undoes': heals_undo},
+                    {**act('heals', 'keep', docs), 'undoes': heals_undo},
+                    {**body, 'undoes': [['heals', ['batch', 'area:board', hid]]]},
+                    {**body, 'undoes': [['heals', ['harm', hid]]]},
+                    {**body, 'undoes': [['heals', ['check.third', 'default']]]},
+                    {**body, 'undoes': [['heals', ['check.first']]]},
+                    {**body, 'undoes': [['heals', []]]},
+                    {**body, 'undoes': [['heals', 'check.first']]},
+                    {**body, 'undoes': [['heals', ['check.first', 'opencode', 'default']]]},
+                    {**body, 'undoes': [['heals', ['check.first', 'opencode', 'm', 'loud']]]},
+                    {**body, 'undoes': [['heals', ['check.first', 'opencode', 'm', 'high', 'extra']]]}):
             with self.subTest(body=bad):
                 fresh_control()
                 self.assertEqual((dh.ctl(bad, self.ct).status, calls()), (400, ''), f'POST /control {bad} ran: {calls()!r}')

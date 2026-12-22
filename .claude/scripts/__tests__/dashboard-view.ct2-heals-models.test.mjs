@@ -1,55 +1,261 @@
 // SPDX-License-Identifier: Apache-2.0
-// The models of the Self-heals tab's two runs (#3087): the Rules tab's Models & AI group draws a Self-heals part of
-// five rows with the seat menus of parts/board-seats.js (rulesHealsModels, parts/rules-moves.js), each showing the
-// model the control record's heals sets, and a change of a row sends `control heals <key> ...`. The Self-heals tab
-// names the chosen fixer on Fix comments and has no estimate for a model off its default (parts/heals-check.js,
-// parts/heals-fix.js).
+// The five Self-heals rows under Rules → Models & AI (rulesHealsModels, parts/rules-moves.js; modelCtl,
+// parts/rules-rows.js), their styled CLI/Model/Effort pickers, >50-model find field, Other…, Antigravity per-model
+// efforts, Unsaved/Save/Cancel drafts, Undo with undoes conflict checking, and the Self-heals tab reading CLI-explicit
+// control.heals entries (parts/board-seats.js healsOf/healsAtDefault, parts/heals-check.js, parts/heals-fix.js).
 // Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, settle, act, rulesP, cases, TA } from './dashboard-view.helpers.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { T0, full, deliver, next, settle, act, rulesP, cases, TA, clone } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { runEngine } from './dashboard-view.chain-helpers.mjs';
 
 const test = cases(import.meta.url);
+// Runs `conveyor.sh control` against a temp repo and stubs only the opencode CLI so the Chain test reads what the real
+// engine writes instead of a hand-written control.heals literal.
+const HEALS_CHAIN = `set -e
+setup_main
+# stub: opencode is the model CLI listed by hostclis() when control heals saves an OpenCode step.
+cat > "$STUB/opencode" <<'EOF'
+#!/usr/bin/env bash
+[ "\${1:-}" = models ] && printf '%s\n' openrouter/deepseek/deepseek-v4.1-flash-1017
+EOF
+chmod +x "$STUB/opencode"
+loop control heals check.second opencode openrouter/deepseek/deepseek-v4.1-flash-1017 high > /dev/null
+loop control`;
 // The snapshot's selfheals.stepModels: the model of each step that the control record leaves at its default.
 const DEFAULTS = { 'check.first': 'claude-haiku-5-5', 'check.second': 'claude-sonnet-5-5', 'fix.fixer': 'claude-haiku-5-5', 'fix.judge': 'claude-haiku-5-5', 'fix.second': 'claude-opus-5-5' };
-// The control record's heals: a Codex first reader at high effort and a fixer of the builder's models.
+// Legacy cli-less check.first and fix.fixer overrides.
 const HEALS = { check: { first: { model: 'gpt-6-astra', effort: 'high' } }, fix: { fixer: { model: 'claude-fable-5-2', effort: null } } };
+const ROW_KEYS = ['heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second'];
+const ROW_LABELS = ['Check: first reader', 'Check: second reader', 'Fix: fixer', 'Fix: judge', 'Fix: larger model'];
+const MANY_OC = Array.from({ length: 55 }, (_, i) => (i === 10 ? 'openrouter/deepseek/deepseek-v4.1-flash-1017' : `openrouter/vendor/m-${i}`));
 
-// Bug it catches: the Models page has no Self-heals rows, draws them in another order or name, shows a row set in the
-// control record as its default, or a change of a row sends nothing or another command than `control heals <its key>`.
-test('Rules, Models & AI: the Self-heals part draws the five steps with the chosen models, and a change sends control heals', async () => {
+const rowOf = (w, k) => rulesP(w).querySelector(`.rules-row[data-rule="${k}"]`);
+const groupOf = (w) => rulesP(w).querySelector('.rules-group[data-group="healsmodels"]');
+const controlPosts = (w) => w.posts.filter((p) => p.url === 'control').map((p) => p.body);
+
+// Bug it catches: Rules → Models & AI still renders one heals-models row with count 1 and unstyled seatMenus() selects,
+// drops or misorders a step row, fails to infer CLI for legacy cli-less entries, or Search rules fails to match a step.
+test('Rules, Models & AI: Self-heals card shows count 5 with five styled modelCtl rows and Search rules matches individual steps', async () => {
   const d = full();
   Object.assign(d.panels.rules.data, { healsModels: DEFAULTS });
-  d.panels.rules.data.control.heals = HEALS;
+  d.panels.rules.data.control.heals = clone(HEALS);
   const w = v2({ query: '?tab=rules&group=models' });
   deliver(w, d);
-  const row = () => rulesP(w).querySelector('.rules-row[data-rule="heals-models"]');
-  assert.ok(row(), 'the Models & AI group has no Self-heals row');
-  const seats = [...row().querySelectorAll('.board-seat-row')];
-  assert.deepEqual(seats.map((r) => [r.dataset.seat, r.querySelector('.board-label').textContent]), [['check.first', 'Check: first reader'],
-    ['check.second', 'Check: second reader'], ['fix.fixer', 'Fix: fixer'], ['fix.judge', 'Fix: judge'], ['fix.second', 'Fix: larger model']]);
-  const menu = (k, what) => act(row(), `heals-${what}-${k}`);
-  assert.deepEqual(['check.first', 'check.second', 'fix.fixer', 'fix.judge', 'fix.second'].map((k) => menu(k, 'model').value),
-    ['gpt-6-astra', '', 'claude-fable-5-2', '', '']);
-  assert.equal(menu('check.first', 'effort').value, 'high');
-  assert.match(menu('check.second', 'model').options[0].textContent, /^Default: .*sonnet/i);
-  // A step that only reads takes the reviewer's models; one that changes files the builder's.
-  assert.deepEqual([...menu('fix.judge', 'model').options].slice(1).map((o) => o.value), ['gpt-6.1-sol', 'gpt-6-astra']);
-  assert.deepEqual([...menu('fix.second', 'model').options].slice(1).map((o) => o.value), ['claude-fable-5-2', 'claude-opus-5-5']);
+  const grp = groupOf(w);
+  assert.ok(grp, 'the Models & AI group has a Self-heals card');
+  assert.equal(grp.querySelector('.rules-group-count').textContent, '5', 'Self-heals card count is 5');
+  assert.equal(rowOf(w, 'heals-models'), null, 'old single heals-models row is removed');
+  const rows = [...grp.querySelectorAll('.rules-row')];
+  assert.deepEqual(rows.map((r) => r.dataset.rule), ROW_KEYS);
+  assert.deepEqual(rows.map((r) => r.querySelector('.board-label').textContent), ROW_LABELS);
+  for (const k of ROW_KEYS) {
+    const r = rowOf(w, k);
+    for (const part of ['cli', 'model', 'effort']) {
+      const el = act(r, `${k}-${part}`);
+      assert.ok(el && el.classList.contains('field') && el.classList.contains('board-select'), `${k}-${part} is a styled .field.board-select`);
+    }
+  }
+  // Legacy cli-less check.first resolves to codex; fix.fixer resolves to claude; unset steps show Default (<model>).
+  assert.equal(act(rowOf(w, 'heals-check-first'), 'heals-check-first-cli').value, 'codex');
+  assert.equal(act(rowOf(w, 'heals-check-first'), 'heals-check-first-model').value, 'gpt-6-astra');
+  assert.equal(act(rowOf(w, 'heals-check-first'), 'heals-check-first-effort').value, 'high');
+  assert.equal(act(rowOf(w, 'heals-fix-fixer'), 'heals-fix-fixer-cli').value, 'claude');
+  assert.equal(act(rowOf(w, 'heals-fix-fixer'), 'heals-fix-fixer-model').value, 'claude-fable-5-2');
+  assert.match(act(rowOf(w, 'heals-check-second'), 'heals-check-second-cli').options[0].textContent, /^Default \(claude-sonnet-5-5\)$/);
+  // Search rules matches individual steps.
+  TA.type(act(rulesP(w), 'rules-find'), 'second reader');
+  await settle();
+  const visible = [...grp.querySelectorAll('.rules-row')].filter((r) => !r.hidden).map((r) => r.dataset.rule);
+  assert.deepEqual(visible, ['heals-check-second']);
+  assert.equal(grp.querySelector('.rules-group-count').textContent, '1');
+});
+
+// Bug it catches: Self-heals rows posted immediately without Unsaved/Save, omitted the CLI argument, failed to show the
+// >50-model find field, lacked Other… custom model entry, ignored Antigravity per-model effort filtering, or failed to
+// post `default` when reset to Default.
+test('Rules Self-heals rows: Unsaved draft sends no POST until Save, supports >50 find field, Other…, Antigravity efforts, and Default reset', async () => {
+  const d = full();
+  Object.assign(d.panels.rules.data, { healsModels: DEFAULTS });
+  d.panels.rules.data.control.heals = clone(HEALS);
+  for (const seat of ['builder', 'reviewer']) {
+    const s = d.panels.rules.data.modelSettings[seat];
+    s.clis.opencode = { models: MANY_OC, efforts: ['low', 'medium', 'high'] };
+    s.clis.antigravity = { models: ['gem-fast', 'gem-deep'], efforts: ['low', 'medium', 'high'] };
+    s.modelEfforts = { 'gem-fast': ['low', 'medium'], 'gem-deep': ['high'] };
+  }
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
   w.posts.splice(0);
-  TA.pick(menu('fix.judge', 'model'), 'gpt-6.1-sol');
+
+  // >50-model find field on opencode (check.second), and default effort shows no seeded effort on opencode.
+  const r2 = () => rowOf(w, 'heals-check-second');
+  TA.pick(act(r2(), 'heals-check-second-cli'), 'codex');
+  await settle();
+  assert.equal(act(r2(), 'heals-check-second-effort').options[0].textContent, 'Default effort (medium)', 'unset step on codex shows seeded medium effort');
+  assert.match(r2().querySelector('.rules-in-force').textContent, /Effortmedium/, 'unset step In force shows medium effort');
+  TA.pick(act(r2(), 'heals-check-second-cli'), 'opencode');
+  await settle();
+  assert.equal(act(r2(), 'heals-check-second-effort').options[0].textContent, 'Default effort', 'opencode shows no seeded effort');
+  assert.equal(r2().querySelector('select[data-act="heals-check-second-model"]'), null, 'over 50 models renders find field instead of select');
+  const find = act(r2(), 'heals-check-second-model-find');
+  TA.type(find, 'deepseek-v4.1');
+  r2().querySelector('.rules-price-linebtn[data-model="openrouter/deepseek/deepseek-v4.1-flash-1017"]').click();
+  await settle();
+  TA.pick(act(r2(), 'heals-check-second-effort'), 'high');
+  await settle();
+  assert.equal(act(r2(), 'heals-check-second-save').hidden, false, 'Save shows while Unsaved');
+  assert.equal(controlPosts(w).length, 0, 'no POST is sent while Unsaved');
+  act(r2(), 'heals-check-second-save').click();
   await settle(); await settle();
-  TA.pick(menu('check.first', 'model'), '');
+  assert.deepEqual(controlPosts(w), [{ action: 'heals', args: ['check.second', 'opencode', 'openrouter/deepseek/deepseek-v4.1-flash-1017', 'high'], repo: 'sample' }]);
+  assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Saved: Check: second reader now openrouter/deepseek/deepseek-v4.1-flash-1017 · high', 'Save line uses step name, not row key');
+  assert.equal(act(r2(), 'heals-check-second-save').hidden, true, 'Save hides after save');
+  assert.equal(act(r2(), 'heals-check-second-cancel').hidden, true, 'Cancel hides after save');
+
+  // Antigravity per-model effort filtering and reset on incompatible model switch (fix.judge).
+  w.posts.splice(0);
+  const rj = () => rowOf(w, 'heals-fix-judge');
+  TA.pick(act(rj(), 'heals-fix-judge-cli'), 'antigravity');
+  await settle();
+  assert.equal(act(rj(), 'heals-fix-judge-effort').options[0].textContent, 'Default effort', 'Antigravity shows no seeded effort');
+  TA.pick(act(rj(), 'heals-fix-judge-model'), 'gem-deep');
+  await settle();
+  assert.deepEqual([...act(rj(), 'heals-fix-judge-effort').options].map((o) => o.value), ['', 'high']);
+  TA.pick(act(rj(), 'heals-fix-judge-effort'), 'high');
+  await settle();
+  TA.pick(act(rj(), 'heals-fix-judge-model'), 'gem-fast');
+  await settle();
+  assert.deepEqual([...act(rj(), 'heals-fix-judge-effort').options].map((o) => o.value), ['', 'low', 'medium']);
+  assert.equal(act(rj(), 'heals-fix-judge-effort').value, '', 'incompatible Antigravity effort resets to Default effort');
+  TA.pick(act(rj(), 'heals-fix-judge-effort'), 'medium');
+  await settle();
+  assert.equal(controlPosts(w).length, 0, 'no POST before Save');
+  act(rj(), 'heals-fix-judge-save').click();
   await settle(); await settle();
-  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => p.body), [{ action: 'heals', args: ['fix.judge', 'gpt-6.1-sol'], repo: 'sample' },
-    { action: 'heals', args: ['check.first', 'default'], repo: 'sample' }]);
+  assert.deepEqual(controlPosts(w), [{ action: 'heals', args: ['fix.judge', 'antigravity', 'gem-fast', 'medium'], repo: 'sample' }]);
+
+  // Other… custom model name on codex (fix.second) and Default reset (check.first).
+  w.posts.splice(0);
+  const rs = () => rowOf(w, 'heals-fix-second');
+  TA.pick(act(rs(), 'heals-fix-second-cli'), 'codex');
+  await settle();
+  TA.pick(act(rs(), 'heals-fix-second-model'), '*other');
+  await settle();
+  TA.type(act(rs(), 'heals-fix-second-model-other'), 'gpt-custom-9');
+  act(rs(), 'heals-fix-second-save').click();
+  await settle(); await settle();
+  assert.deepEqual(controlPosts(w), [{ action: 'heals', args: ['fix.second', 'codex', 'gpt-custom-9'], repo: 'sample' }]);
+
+  w.posts.splice(0);
+  const r1 = () => rowOf(w, 'heals-check-first');
+  TA.pick(act(r1(), 'heals-check-first-cli'), '');
+  await settle();
+  assert.equal(controlPosts(w).length, 0, 'no POST before Save when clearing to Default');
+  act(r1(), 'heals-check-first-save').click();
+  await settle(); await settle();
+  assert.deepEqual(controlPosts(w), [{ action: 'heals', args: ['check.first', 'default'], repo: 'sample' }]);
+});
+
+// Bug it catches: Cancel posted to the host or left the draft CLI selected instead of restoring the in-force selects.
+test('Rules Self-heals row: Cancel discards the draft and restores in-force selects without posting', async () => {
+  const d = full();
+  Object.assign(d.panels.rules.data, { healsModels: DEFAULTS });
+  d.panels.rules.data.control.heals = clone(HEALS);
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
+  w.posts.splice(0);
+  const r1 = () => rowOf(w, 'heals-check-first');
+  TA.pick(act(r1(), 'heals-check-first-cli'), 'claude');
+  await settle();
+  assert.equal(act(r1(), 'heals-check-first-cancel').hidden, false);
+  act(r1(), 'heals-check-first-cancel').click();
+  await settle();
+  assert.equal(controlPosts(w).length, 0, 'Cancel sends no POST');
+  assert.equal(act(r1(), 'heals-check-first-cli').value, 'codex');
+  assert.equal(act(r1(), 'heals-check-first-model').value, 'gpt-6-astra');
+  assert.equal(act(r1(), 'heals-check-first-effort').value, 'high');
+  assert.equal(act(r1(), 'heals-check-first-save').hidden, true);
+  assert.equal(act(r1(), 'heals-check-first-cancel').hidden, true);
+});
+
+// Bug it catches: Undo sent no `undoes` check or dropped the prior CLI/model/effort (or `default` when previously unset).
+test('Rules Self-heals row: Undo sends the previous step setting with undoes and restores prior values', async () => {
+  const d = full();
+  Object.assign(d.panels.rules.data, { healsModels: DEFAULTS });
+  d.panels.rules.data.control.heals = { check: { first: { cli: 'codex', model: 'gpt-6-astra', effort: 'high' } } };
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
+  w.posts.splice(0);
+
+  // Changing an explicit-cli step and clicking Undo restores [step, cli, model, effort] with undoes.
+  const r1 = () => rowOf(w, 'heals-check-first');
+  TA.pick(act(r1(), 'heals-check-first-cli'), 'claude');
+  await settle();
+  TA.pick(act(r1(), 'heals-check-first-model'), 'claude-haiku-5-5');
+  await settle();
+  act(r1(), 'heals-check-first-save').click();
+  await settle(); await settle();
+  assert.deepEqual(controlPosts(w), [{ action: 'heals', args: ['check.first', 'claude', 'claude-haiku-5-5'], repo: 'sample' }]);
+  w.posts.splice(0);
+  act(rulesP(w).querySelector('.rules-last'), 'undo').click();
+  await settle(); await settle();
+  assert.deepEqual(controlPosts(w), [{
+    action: 'heals',
+    args: ['check.first', 'codex', 'gpt-6-astra', 'high'],
+    repo: 'sample',
+    undoes: [['heals', ['check.first', 'claude', 'claude-haiku-5-5']]],
+  }]);
+  assert.equal(act(r1(), 'heals-check-first-cli').value, 'codex');
+  assert.equal(act(r1(), 'heals-check-first-model').value, 'gpt-6-astra');
+  assert.equal(act(r1(), 'heals-check-first-effort').value, 'high');
+
+  // Changing a previously unset step and clicking Undo sends [step, 'default'] with undoes.
+  w.posts.splice(0);
+  const r2 = () => rowOf(w, 'heals-check-second');
+  TA.pick(act(r2(), 'heals-check-second-cli'), 'codex');
+  await settle();
+  TA.pick(act(r2(), 'heals-check-second-model'), 'gpt-6.1-sol');
+  await settle();
+  act(r2(), 'heals-check-second-save').click();
+  await settle(); await settle();
+  w.posts.splice(0);
+  act(rulesP(w).querySelector('.rules-last'), 'undo').click();
+  await settle(); await settle();
+  assert.deepEqual(controlPosts(w), [{
+    action: 'heals',
+    args: ['check.second', 'default'],
+    repo: 'sample',
+    undoes: [['heals', ['check.second', 'codex', 'gpt-6.1-sol']]],
+  }]);
+  assert.equal(act(r2(), 'heals-check-second-cli').value, '');
+});
+
+// Bug it catches: a saved CLI no longer installed on the host lacked a cannot start chip, or absent modelSettings collapsed
+// the five rows back into one message.
+test('Rules Self-heals rows: uninstalled CLI shows cannot start chip, and absent modelSettings renders five fallback rows', () => {
+  const d = full();
+  Object.assign(d.panels.rules.data, { healsModels: DEFAULTS });
+  d.panels.rules.data.control.heals = { check: { second: { cli: 'gonecli', model: 'm-1', effort: null } } };
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
+  assert.match(rowOf(w, 'heals-check-second').textContent, /cannot start: gonecli is not installed/);
+
+  const d2 = full();
+  delete d2.panels.rules.data.modelSettings;
+  next(w, d2);
+  for (const k of ROW_KEYS) {
+    assert.match(rowOf(w, k).textContent, /The build machine names no models yet\./, `${k} shows fallback text`);
+  }
 });
 
 // Bug it catches (#3098): the Rules parts keep the setup overlay's ctx (parts/app-feed.js drawOverlays) until the next
 // snapshot, and that ctx had no modelName, so a Board opened on the Belt tab threw "modelName is not a function" in the
-// Self-heals row when the reader went to Rules: the whole Rules panel showed "The Board could not draw Rules". The
-// snapshot sets no Self-heals model (no healsModels, no heals in the control record).
-test('Rules opened from the Belt tab, with no Self-heals model set, draws its rules and the Self-heals row', () => {
+// Self-heals row when the reader went to Rules. The snapshot sets no Self-heals model.
+test('Rules opened from the Belt tab, with no Self-heals model set, draws its rules and the five Self-heals rows', () => {
   const d = full();
   delete d.panels.rules.data.healsModels;
   delete d.panels.rules.data.control.heals;
@@ -57,23 +263,86 @@ test('Rules opened from the Belt tab, with no Self-heals model set, draws its ru
   deliver(w, d);
   shown(w, 'rules');
   assert.equal(rulesP(w).querySelector('.state-error'), null, `Rules draws no error block: ${rulesP(w).textContent.slice(0, 200)}`);
-  const row = rulesP(w).querySelector('.rules-row[data-rule="heals-models"]');
-  assert.ok(row, 'the Models & AI group has its Self-heals row');
-  assert.equal(row.querySelectorAll('.board-seat-row').length, 5, 'the row draws the menus of the five steps');
+  assert.equal(groupOf(w).querySelectorAll('.rules-row').length, 5, 'the card draws the five step rows');
   assert.ok(rulesP(w).querySelectorAll('.rules-tog').length > 0, 'Rules draws its rules\' toggles');
 });
 
-// Bug it catches: Fix comments still says Haiku with another fixer chosen, or a check or a fix run with a step off its
-// default asks at the price of the default models (ESTIMATE, HEALSFIXEST) before any run with that model is done.
-test('Self-heals: Fix comments names the chosen fixer, and both runs say no estimate for this model before a done run', async () => {
-  const d = full(), at = new Date(T0 - 86400000).toISOString();
-  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], check: null, fix: null,
-    fixable: { ids: ['h1'], estimate: 0.1 }, stepModels: DEFAULTS, settings: HEALS, docs: { areas: [], entries: [] }, dropped: [],
-    entries: [{ repo: 'sample', id: 'h1', area: 'area:board', effect: 'cleanup', why: 'w', time: at, finding: '[P3] src/a.js:4 the comment says x' }]}];
-  const w = v2({ query: '?tab=selfheals&view=tools' });
+// Bug it catches: healsRole() passed an empty cli for unset steps, so a fix step whose pack default runs on Antigravity
+// or OpenCode showed Default effort (medium) and Effort medium even though healsmodel() runs it with no effort.
+test('Rules Self-heals row: unset step with an Antigravity or OpenCode default shows no seeded medium effort', () => {
+  const d = full();
+  Object.assign(d.panels.rules.data, { healsModels: { ...DEFAULTS, 'fix.fixer': 'gemini-2.5-pro', 'fix.second': 'opencode:openrouter/vendor/m-0' } });
+  d.panels.rules.data.control.heals = {};
+  const w = v2({ query: '?tab=rules&group=models' });
   deliver(w, d);
-  const fix = () => w.document.querySelector('.sh-fixrun-btn'), chk = () => w.document.querySelector('.sh-check-btn');
-  assert.equal(fix().textContent, 'Fix comments with Fable');
+  for (const k of ['heals-fix-fixer', 'heals-fix-second']) {
+    assert.equal(act(rowOf(w, k), `${k}-effort`).options[0].textContent, 'Default effort', `${k} shows no seeded medium effort`);
+    assert.match(rowOf(w, k).querySelector('.rules-in-force').textContent, /Effortnot set/, `${k} In force shows not set`);
+  }
+  assert.equal(act(rowOf(w, 'heals-check-first'), 'heals-check-first-effort').options[0].textContent, 'Default effort (medium)', 'claude default keeps seeded medium effort');
+});
+
+// Chain test: runs the real `conveyor.sh control heals` command instead of writing a literal control.heals record.
+// Bug it catches: if `control heals` saved the step in a shape the Rules panel or healsOf() could not read, this fails.
+test('Chain: conveyor.sh control heals check.second opencode openrouter/deepseek/deepseek-v4.1-flash-1017 high renders in Rules and healsOf()', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heals-chain-'));
+  try {
+    const r = runEngine(HEALS_CHAIN, dir, [], { timeout: 60000 });
+    assert.equal(r.status, 0, `control heals failed: ${r.stderr || r.stdout}`);
+    const saved = JSON.parse(r.stdout);
+    const d = full();
+    Object.assign(d.panels.rules.data, { healsModels: DEFAULTS, control: saved });
+    for (const seat of ['builder', 'reviewer']) {
+      d.panels.rules.data.modelSettings[seat].clis.opencode = { models: MANY_OC, efforts: ['low', 'medium', 'high'] };
+    }
+    const w = v2({ query: '?tab=rules&group=models' });
+    deliver(w, d);
+    const r2 = rowOf(w, 'heals-check-second');
+    assert.equal(act(r2, 'heals-check-second-cli').value, 'opencode');
+    assert.equal(act(r2, 'heals-check-second-model-find').value, 'openrouter/deepseek/deepseek-v4.1-flash-1017');
+    assert.equal(act(r2, 'heals-check-second-effort').value, 'high');
+    const seats = w.DASH_APP.use('seat-menus');
+    assert.deepEqual({ ...seats.healsOf(saved.heals, DEFAULTS, 'check.second') },
+      { cli: 'opencode', model: 'opencode:openrouter/deepseek/deepseek-v4.1-flash-1017', effort: 'high', set: true });
+    assert.equal(seats.healsAtDefault(saved.heals, DEFAULTS, 'check'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+// Bug it catches: Fix comments still says Haiku with another fixer chosen, or a check or a fix run with a step off its
+// default (including an unlisted OpenCode model with explicit cli) asks at the default price before any run on it is done.
+test('Self-heals: Fix comments names the chosen fixer, and CLI-explicit unlisted OpenCode models read accurately in Rules and Self-heals', async () => {
+  const ocHeals = {
+    check: { second: { cli: 'opencode', model: 'openrouter/deepseek/deepseek-v4.1-flash-1017', effort: 'high' } },
+    fix: { fixer: { cli: 'opencode', model: 'openrouter/vendor/custom-fixer', effort: null } },
+  };
+  const d = full(), at = new Date(T0 - 86400000).toISOString();
+  Object.assign(d.panels.rules.data, { healsModels: DEFAULTS });
+  d.panels.rules.data.control.heals = ocHeals;
+  for (const seat of ['builder', 'reviewer']) {
+    d.panels.rules.data.modelSettings[seat].clis.opencode = { models: MANY_OC, efforts: ['low', 'medium', 'high'] };
+  }
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], check: null, fix: null,
+    fixable: { ids: ['h1'], estimate: 0.1 }, stepModels: DEFAULTS, settings: ocHeals, docs: { areas: [], entries: [] }, dropped: [],
+    entries: [{ repo: 'sample', id: 'h1', area: 'area:board', effect: 'cleanup', why: 'w', time: at, finding: '[P3] src/a.js:4 the comment says x' }] }];
+  const w = v2({ query: '?tab=rules&group=models' });
+  deliver(w, d);
+  // A saved opencode step with effort: null shows Default effort and In force Effort not set (matching healsmodel()).
+  const rf = rowOf(w, 'heals-fix-fixer');
+  assert.equal(act(rf, 'heals-fix-fixer-effort').options[0].textContent, 'Default effort');
+  assert.match(rf.querySelector('.rules-in-force').textContent, /Effortnot set/);
+  // healsOf() normalizes explicit opencode cli models with opencode:.
+  const seats = w.DASH_APP.use('seat-menus');
+  assert.deepEqual({ ...seats.healsOf(ocHeals, DEFAULTS, 'check.second') },
+    { cli: 'opencode', model: 'opencode:openrouter/deepseek/deepseek-v4.1-flash-1017', effort: 'high', set: true });
+  assert.equal(seats.healsAtDefault(ocHeals, DEFAULTS, 'check'), false);
+
+  // Switch to Self-heals tab and verify Fix comments label and both run estimates.
+  const w2 = v2({ query: '?tab=selfheals&view=tools' });
+  deliver(w2, d);
+  const fix = () => w2.document.querySelector('.sh-fixrun-btn'), chk = () => w2.document.querySelector('.sh-check-btn');
+  assert.equal(fix().textContent, 'Fix comments with opencode:openrouter/vendor/custom-fixer');
   chk().click();
   await settle();
   assert.equal(chk().textContent, 'Click again to check 1 entry (no estimate for this model)');

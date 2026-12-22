@@ -285,3 +285,68 @@ t_healscheckclaudeabsent() {
     && cmp -s "$T/$CASE/sh-before.jsonl" "$ST/selfheals.jsonl" \
     || fail "heals check with absent claude did not skip cleanly: $(cat "$ST/healscheck.json")"
 }
+
+# Bug it catches (#3923 D1-D3): CLI-explicit `control heals <step> <cli> <model> [effort]` did not refresh `hostclis <cli>`
+# before occheck()/lock, or failed to validate Antigravity per-model efforts, uninstalled CLIs, OpenCode variants/unlisted
+# models before the lock, and `healsmodel()` resolution without requiring models.allowed.
+t_healscheckcliexplicit() {
+  local out rc noagy
+  . "$SRC/tests/helpers/agy.sh"
+  hcr_setup; agystub
+  echo OK > "$STUB/opencode-answer"
+  # stub: opencode that lists prov/mod-1, records whether cards.jsonl is locked during run, and fails #medium and prov/no-such
+  cat > "$STUB/opencode" <<EOF && chmod +x "$STUB/opencode" || fail "no stand-in opencode"
+#!/usr/bin/env bash
+if [ "\${1:-}" = models ]; then echo 'prov/mod-1'; exit 0; fi
+if [ "\${1:-}" = run ]; then
+  echo "\$*" >> "$STUB/oc-calls"
+  if flock -n "$ST/cards.jsonl" true 2>/dev/null; then echo free > "$STUB/oc-lock"; else echo locked > "$STUB/oc-lock"; fi
+  case " \$* " in
+    *"#medium "*) echo '{"type":"error","error":{"message":"Variant unavailable for prov/mod-1: medium"}}'; exit 1 ;;
+    *" -m prov/no-such "*) echo '{"type":"error","error":{"message":"Invalid model reference: prov/no-such"}}'; exit 1 ;;
+  esac
+fi
+exec "$SRC/tests/stubs/opencode" "\$@"
+EOF
+  # D1: narrow legacy models.allowed does not block an unlisted OpenCode model with explicit CLI; ctlcheck and healsmodel pass.
+  tune '.models = {allowed: {claude: ["claude-old-only"]}}'
+  loop control heals check.second opencode openrouter/deepseek/deepseek-v4.1-flash-1017 high > /dev/null \
+    || fail "CLI-explicit opencode heals step was refused"
+  [ "$(loop control | jq -c .heals.check.second)" = '{"cli":"opencode","model":"openrouter/deepseek/deepseek-v4.1-flash-1017","effort":"high"}' ] \
+    || fail "heals.check.second did not store cli/model/effort: $(loop control | jq -c .heals.check.second)"
+  fx_in 'ctlcheck "$CONTROL" > /dev/null && . "$HERE/lib/healscheck.sh" && healsmodel check.second'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '{"agent":"opencode","model":"opencode:openrouter/deepseek/deepseek-v4.1-flash-1017","effort":"high"}' ] \
+    || fail "ctlcheck or healsmodel check.second failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  # D2: Antigravity per-model effort validation via modeleffs() and uninstalled CLI refusal with exit 2 and no write.
+  loop control heals check.first antigravity gem-2 high > /dev/null \
+    && [ "$(loop control | jq -c .heals.check.first)" = '{"cli":"antigravity","model":"gem-2","effort":"high"}' ] \
+    || fail "valid Antigravity effort was refused: $(loop control | jq -c .heals.check.first)"
+  cp "$ST/control.json" "$T/$CASE/ctl-before.json"
+  out=$(loop control heals check.first antigravity gem-2 low 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"gem-2 takes no effort low (it takes high)"* ]] \
+    && cmp -s "$T/$CASE/ctl-before.json" "$ST/control.json" \
+    || fail "unsupported Antigravity effort was not refused with exit 2 and no write (rc=$rc): $out"
+  noagy=$(. "$SRC/tests/helpers/doctor.sh" && without agy) || fail "without agy failed"
+  out=$(PATH=$noagy loop control heals check.first antigravity gem-1 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"antigravity (agy) is not installed"* ]] \
+    && cmp -s "$T/$CASE/ctl-before.json" "$ST/control.json" \
+    || fail "uninstalled Antigravity CLI was not refused with exit 2 and no write (rc=$rc): $out"
+  # D3: stale clis.json is refreshed for opencode before occheck(); listed model without effort skips opencode run.
+  rm -f "$STUB/oc-calls" "$STUB/oc-lock"
+  printf '%s\n' '{"at":9999999999,"clis":{"opencode":["prov/old"]},"seen":["opencode"]}' > "$ST/clis.json"
+  loop control heals check.second opencode prov/mod-1 > /dev/null \
+    || fail "listed OpenCode model without effort was refused"
+  [ ! -e "$STUB/oc-calls" ] \
+    || fail "listed OpenCode model without effort still ran occheck (or did not refresh hostclis opencode): $(cat "$STUB/oc-calls")"
+  # D3: effort given and unlisted model run occheck() before taking the records' lock and refuse with exit 2 and no write.
+  cp "$ST/control.json" "$T/$CASE/ctl-before.json"
+  out=$(loop control heals check.second opencode prov/mod-1 medium 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"prov/mod-1 has no effort medium on OpenCode"* ]] \
+    && [ "$(cat "$STUB/oc-lock" 2>/dev/null)" = free ] && cmp -s "$T/$CASE/ctl-before.json" "$ST/control.json" \
+    || fail "invalid OpenCode variant was not refused before lock (rc=$rc, lock=$(cat "$STUB/oc-lock" 2>/dev/null)): $out"
+  rm -f "$STUB/oc-calls" "$STUB/oc-lock"
+  out=$(loop control heals check.second opencode prov/no-such 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"OpenCode has no model prov/no-such"* ]] \
+    && [ "$(cat "$STUB/oc-lock" 2>/dev/null)" = free ] && cmp -s "$T/$CASE/ctl-before.json" "$ST/control.json" \
+    || fail "unlisted invalid OpenCode model was not refused before lock (rc=$rc, lock=$(cat "$STUB/oc-lock" 2>/dev/null)): $out"
+}

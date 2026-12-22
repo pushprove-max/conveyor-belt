@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { css, lookCss, cssAt, T0, STORE, iso, clone, panel, saved, settle, deliver, next, later, P, CARD_METRICS, full, act, moreText, cases,
   trackOf, openEvery } from './dashboard-view.helpers.mjs';
-import { v2, $, shown, coreOf, two } from './dashboard-view.ct2-helpers.mjs';
+import { v2, $, shown, coreOf, two, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Preferences (#customize, drawn by app.js's drawCustomize), opened from the top bar. Bug it catches: Preferences never
@@ -85,10 +85,10 @@ test('the stylesheet animates transform and opacity only; outside the name\'s be
 });
 
 test('a collapsing panel fades its body out, then the panels below slide up; opened again, the body is back', () => {
-  const w = v2({ rects: true });
-  deliver(w, full());
+  // Open live feed so #status stays Live and fold.click()'s drawAlerts() does not arm the 4 s Polling debounce timer
+  // (parts/ct-shell-alerts.js); only the timers the collapse sets count.
+  const w = live({ rects: true }, full());
   const fold = panel(w, 'board-loop').querySelector('.tool.collapse'), body = panel(w, 'board-loop').querySelector('.panel-body');
-  // The first draw also set the history's minute timer (app.js, HISTORY_MS): only the timers the collapse sets count.
   const before = w.timeouts.length;
   fold.click();
   assert.equal(fold.getAttribute('aria-expanded'), 'false', 'the control says collapsed at once');
@@ -97,7 +97,7 @@ test('a collapsing panel fades its body out, then the panels below slide up; ope
   assert.deepEqual(w.timeouts.slice(before).map((t) => t.ms), [140], 'the fade is timed, under 300 ms');
   assert.match(css, /\.panel-body\.folding \{ opacity: 0; transform: translateY\(-6px\);[^}]*transition: transform 140ms var\(--ease\), opacity 140ms var\(--ease\); \}/);
   // A refresh in the middle of the fade does not cut it short.
-  next(w, full());
+  snap(w, full());
   assert.equal(body.hidden, false);
   // jsdom lays nothing out, so the body's going moves no box here: the panel below (On the Belt) is given its new
   // place by hand.
@@ -672,22 +672,23 @@ for (const tab of ['overview', 'rules']) {
   });
 }
 
-// Bug it catches: at phone width Queue (Held & Queued) kept its two columns of cards, or hid the Hold, Release, Move up
-// and Move down buttons on its cards that take the place of dragging there; or showed them at desktop width; or index.html
-// lost the viewport line, so a phone drew the page at desktop width and applied no phone rule. The viewport check reads
-// the parsed head, not index.html's text, so a commented-out tag fails it.
+// Bug it catches: at phone width Queue (Held & Queued) kept its two-pane Queue Studio layout (list and Issue
+// Inspector), or hid the Hold, Release, Move up and Move down buttons on its cards that take the place of dragging
+// there; or showed them at desktop width; or index.html lost the viewport line, so a phone drew the page at desktop
+// width and applied no phone rule. The viewport check reads the parsed head, not index.html's text, so a
+// commented-out tag fails it.
 test('at 390px Queue is one list and its cards show their move buttons, which are off at 1440px', () => {
   const w = page(390, 'board');
   const viewport = w.document.head.querySelectorAll('meta[name="viewport"]');
   assert.equal(viewport.length, 1, 'the page head has one viewport tag');
-  assert.equal(viewport[0].getAttribute('content'), 'width=device-width, initial-scale=1');
+  assert.equal(viewport[0].getAttribute('content'), 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content');
   const style = w.document.head.lastElementChild, board = w.document.querySelector('#panel-board .board');
   const moves = board.querySelector('.board-moves');
   assert.ok(moves, 'a card on Queue has its move buttons');
   assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1fr)', 'one column at 390px');
   assert.equal(w.getComputedStyle(moves).display, 'flex', 'the move buttons show at 390px');
   style.textContent = cssAt(1440);
-  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))', 'two columns at 1440px');
+  assert.equal(w.getComputedStyle(board).gridTemplateColumns, 'minmax(0px, 1.15fr) minmax(300px, 1fr)', 'two-pane Queue Studio layout at 1440px');
   assert.equal(w.getComputedStyle(moves).display, 'none', 'the move buttons are off at 1440px');
 });
 

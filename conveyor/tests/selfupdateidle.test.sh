@@ -129,3 +129,133 @@ t_selfupdatemanualdrain() {
   rm -f "$ST/loop.json"
   chmod -R u+w "$V" 2>/dev/null || :
 }
+
+# Stubs systemctl/launchctl to fail restarts so real selfupdate_worker ends failed at step 4.
+_sui_fail_svc_stub() {
+  # stub: fail systemctl/launchctl restart so real selfupdate_worker ends failed at step 4.
+  printf '#!/usr/bin/env bash\ncase "$*" in *show-environment*) exit 0 ;; *) exit 1 ;; esac\n' > "$STUB/systemctl" && chmod +x "$STUB/systemctl"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/launchctl" && chmod +x "$STUB/launchctl"
+}
+
+# Bug caught (#3921): automatic self-update repeated a target commit after its last automatic attempt ended failed or
+# cancelled, and skipped a new target or failed open on corrupt history.
+t_selfupdateautonorepeat() {
+  local d=$T/$CASE SU_OLD SU_NEW SU_CANC SU_NEW2 host mach sf hist job out rc n_hist
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
+  sf=$mach/self-update.json; hist=$mach/self-update-history.jsonl
+  printf '#!/bin/sh\n# launcher v3\n' > "$D/bin/conveyor"
+  git -C "$D" add bin/conveyor && git -C "$D" commit -qm "launcher v3" && SU_CANC=$(git -C "$D" rev-parse HEAD) || fail "SU_CANC failed"
+  printf '#!/bin/sh\n# launcher v4\n' > "$D/bin/conveyor"
+  git -C "$D" add bin/conveyor && git -C "$D" commit -qm "launcher v4" && SU_NEW2=$(git -C "$D" rev-parse HEAD) || fail "SU_NEW2 failed"
+  git -C "$D" push -q origin main || fail "push failed"
+
+  # 1. Auto attempt for SU_NEW fails at service restart -> records auto:true, state:failed in history, then skips repeat.
+  _sui_fail_svc_stub
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" || fail "auto apply SU_NEW did not finish (rc=$rc): $out"
+  [ "$(jq -r '[.state, .auto, .target.commit] | join("|")' "$hist")" = "failed|true|$SU_NEW" ] \
+    || fail "failed auto attempt did not record auto:true in history: $(cat "$hist" 2>/dev/null)"
+  n_hist=$(wc -l < "$hist")
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(failed-before)'* ]] && [ "$(wc -l < "$hist")" = "$n_hist" ] \
+    || fail "failed auto target was not skipped with failed-before (rc=$rc): out=$out hist=$(cat "$hist")"
+
+  # 2. Cancelled auto attempt for SU_CANC records auto:true, state:idle, error:cancelled, then skips repeat.
+  job=$mach/self-update.job.cancel
+  : > "$mach/self-update.cancel"
+  jq -cn --arg s "$SU_CANC" --arg v "${SU_CANC:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,auto:true,by:"cli",reason:"",fromSha:$fs,fromVer:$fv,startedAt:"2026-12-21T00:00:00Z"}' > "$job"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update _worker "$job" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(tail -n 1 "$hist" | jq -r '[.state, .error, .auto, .target.commit] | join("|")')" = "idle|cancelled|true|$SU_CANC" ] \
+    || fail "cancelled auto worker did not record auto:true cancelled history (rc=$rc): out=$out hist=$(cat "$hist" 2>/dev/null)"
+  n_hist=$(wc -l < "$hist")
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_CANC" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(cancelled-before)'* ]] && [ "$(wc -l < "$hist")" = "$n_hist" ] \
+    || fail "cancelled auto target was not skipped with cancelled-before (rc=$rc): out=$out hist=$(cat "$hist")"
+
+  # 3. Corrupt history JSONL fails closed instead of running apply --auto for SU_NEW2.
+  cp "$hist" "$hist.ok"
+  printf '{broken\n' >> "$hist"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW2" --auto 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *'self-update-history.jsonl'* ]] \
+    || fail "corrupt history did not fail closed (rc=$rc): out=$out"
+  mv -f "$hist.ok" "$hist"
+
+  # 4. A new target commit (SU_NEW2) is not blocked by SU_NEW's failed-before or SU_CANC's cancelled-before entry.
+  _su_svc_stub "$d" "$host"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW2" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_NEW2" ] \
+    && [ "$(tail -n 1 "$hist" | jq -r '[.state, .auto, .target.commit] | join("|")')" = "done|true|$SU_NEW2" ] \
+    || fail "new target SU_NEW2 did not run (rc=$rc): out=$out sf=$(cat "$sf")"
+
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught (#3921): a manual apply for a target with failed-before did not clear the automatic skip for that target
+# (even when the manual attempt also ended failed).
+t_selfupdateautoclear() {
+  local d=$T/$CASE SU_OLD SU_NEW host mach sf hist out rc
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
+  sf=$mach/self-update.json; hist=$mach/self-update-history.jsonl
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
+    '{state:"failed",kind:"update",step:4,from:{version:$fv,commit:$fs},target:{version:$v,commit:$s},autoPin:false,auto:true,reason:"",busyCards:[],error:"restart failed",startedAt:"2026-12-21T00:00:00Z",updatedAt:"2026-12-21T00:00:00Z",completedAt:"2026-12-21T00:00:00Z"}' > "$hist"
+
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(failed-before)'* ]] \
+    || fail "seeded failed-before target was not skipped (rc=$rc): out=$out"
+
+  _sui_fail_svc_stub
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" || fail "manual apply SU_NEW did not run (rc=$rc): $out"
+  [ "$(tail -n 1 "$hist" | jq -r '[.state, .auto, .target.commit] | join("|")')" = "failed|false|$SU_NEW" ] \
+    || fail "manual apply did not append auto:false history: $(tail -n 1 "$hist")"
+
+  _su_svc_stub "$d" "$host"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *'(failed-before)'* ]] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_NEW" ] \
+    || fail "auto apply SU_NEW stayed skipped after manual apply (rc=$rc): out=$out sf=$(cat "$sf")"
+
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught (#3921 E2): cancelling a stale manual drain (state=draining, no lock held) via self-update cancel
+# must append the manual cancelled entry to history so it clears an earlier auto skip for that target.
+t_selfupdatecancelclear() {
+  local d=$T/$CASE SU_OLD SU_NEW host mach sf hist job out rc n_hist
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
+  sf=$mach/self-update.json; hist=$mach/self-update-history.jsonl
+
+  job=$mach/self-update.job.stale
+  : > "$mach/self-update.cancel"
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,auto:true,by:"cli",reason:"",fromSha:$fs,fromVer:$fv,startedAt:"2026-12-21T00:00:00Z"}' > "$job"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update _worker "$job" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(tail -n 1 "$hist" | jq -r '[.state, .error, .auto, .target.commit] | join("|")')" = "idle|cancelled|true|$SU_NEW" ] \
+    || fail "cancelled auto worker for SU_NEW did not record history (rc=$rc): out=$out hist=$(cat "$hist" 2>/dev/null)"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(cancelled-before)'* ]] \
+    || fail "SU_NEW was not skipped with cancelled-before before stale-drain cancel (rc=$rc): out=$out"
+
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --arg fs "$SU_OLD" --arg fv "${SU_OLD:0:7}" \
+    '{state:"draining",kind:"update",step:3,from:{version:$fv,commit:$fs},target:{version:$v,commit:$s},autoPin:false,auto:false,reason:"",busyCards:["1 card running"],error:null,startedAt:"2026-12-21T00:00:00Z",updatedAt:"2026-12-21T00:00:00Z",completedAt:null}' > "$sf"
+  jq -cn '{pid:999999,started:"",since:"2026-12-21T00:00:00Z"}' > "$mach/restart.json"
+  n_hist=$(wc -l < "$hist")
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update cancel 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ ! -e "$mach/restart.json" ] && [ "$(wc -l < "$hist")" = "$((n_hist + 1))" ] \
+    && [ "$(jq -r '[.state, .error, .auto, .target.commit] | join("|")' "$sf")" = "idle|cancelled|false|$SU_NEW" ] \
+    && [ "$(tail -n 1 "$hist" | jq -r '[.state, .error, .auto, .target.commit] | join("|")')" = "idle|cancelled|false|$SU_NEW" ] \
+    || fail "stale-drain self-update cancel did not append manual cancelled history (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) hist=$(cat "$hist" 2>/dev/null)"
+
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *'(cancelled-before)'* ]] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_NEW" ] \
+    && [ "$(tail -n 1 "$hist" | jq -r '[.state, .auto, .target.commit] | join("|")')" = "done|true|$SU_NEW" ] \
+    || fail "auto apply SU_NEW stayed skipped after stale-drain manual cancel (rc=$rc): out=$out sf=$(cat "$sf")"
+
+  chmod -R u+w "$V" 2>/dev/null || :
+}

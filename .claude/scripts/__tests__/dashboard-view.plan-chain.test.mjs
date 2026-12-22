@@ -7,30 +7,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { deliver, settle, full, cases, $ } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
+import { runEngine } from './dashboard-view.chain-helpers.mjs';
 
 const test = cases(import.meta.url);
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 // The engine in folder $1, by act $2: setup (a main with the engine's test pack, the stand-in CLIs of pl_setup, then
 // `plan start` and optionally a step, rename or draft), or route (the request from the page).
 // The waits are pl_wait's, a poll of the plan's record: a plan's run is a process of its own
 // that outlives the command that started it, and its end is seen only in that record; no event of it can be read.
-const ENGINE = `set -u
-T=$1 act=$2; shift 2
-SRC=$ROOT/conveyor CASE=case
-export XDG_DATA_HOME=\${XDG_DATA_HOME:-$HOME/.local/share}
-export XDG_CONFIG_HOME=$T/cfg XDG_STATE_HOME=$T/state HOME=$T R=$T/main STUB=$T/stub GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com PATH=$STUB:$PATH
+const ENGINE = `act=$1; shift
+CASE=case
 fail() { printf 'plan chain: %s\\n' "$*" >&2; exit 1; }
-loop() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards bash "$SRC/conveyor.sh" "$@"; }
-setup() {
-  mkdir -p "$STUB" "$R/.conveyor" && git init -q -b main "$R" && git -C "$R" commit -q --allow-empty -m init \\
-    && cp "$SRC/lib/test-pack.json" "$R/.conveyor/project.json" || fail "main could not be made"
-}
-. "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
+setup() { setup_main || fail "main could not be made"; }
 . "$SRC/tests/wait.sh" && . "$SRC/tests/helpers/plan.sh" || exit 1
 route() { python3 "$ROOT/.claude/scripts/__tests__/plan_route.py" "$@"; }
 case $act in
@@ -72,11 +61,7 @@ EOF
   route) route "$@" ;;
   *) fail "no act $act" ;;
 esac`;
-// The engine's env: this process's, with no CONVEYOR_ setting of a run that may be around this test, but the read
-// tracer's (lib/fileeach.sh): with it the engine's reads, as of conveyor/jq/plandecision.jq, stay in this file's kept pass.
-const KEEP = new Set(['CONVEYOR_DEPS_OUT', 'CONVEYOR_DEPS_ROOT']);
-const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('CONVEYOR_') || KEEP.has(k)));
-const engine = (dir, ...args) => spawnSync('bash', ['-c', ENGINE, 'bash', dir, ...args], { env: { ...ENV, ROOT }, encoding: 'utf8', timeout: 120000 });
+const engine = (dir, ...args) => runEngine(ENGINE, dir, args);
 function route(dir, url, body) {
   const r = engine(dir, 'route', url, ...(body ? [body] : []));
   assert.equal(r.status, 0, url + ': ' + r.stderr);
@@ -115,6 +100,8 @@ test('Load GitHub Issue loses open issue fields or All Plans keeps stale rows af
   try {
     const made = engine(dir, 'start');
     assert.equal(made.status, 0, made.stderr);
+    // Catches pl_setup_nohost calling an undefined setup() (prints setup: command not found to stderr).
+    assert.doesNotMatch(made.stderr, /command not found/, made.stderr);
     const { w, lists } = await board(dir);
     const { id } = lists.at(-1)[0];
     $(w, '#plan-src-issue').click();
@@ -215,7 +202,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     $(w, '.saved-card .btn-primary').click();
     await settle();
     // Truncation after the first cards or a shifted comparison column hides alternatives.
-    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card button'), (c) => c.dataset.opt), OPTIONS.map(o => o.id));
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card button.opt-pick'), (c) => c.dataset.opt), OPTIONS.map(o => o.id));
     for (const o of OPTIONS) assert.ok($(w, `#plan-opt-${o.id}`).closest('.opt-card').querySelector('iframe').srcdoc.includes(o.visualHtml), o.id);
     assert.deepEqual(Array.from(w.document.querySelectorAll('.cmp-table tbody tr'), row => Array.from(row.cells, cell => cell.textContent)), comparison);
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');

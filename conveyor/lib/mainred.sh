@@ -695,7 +695,7 @@ redpick() {
       && mv -f "$MAINRED.new" "$MAINRED" && rec=$(jq -c .reds "$MAINRED") || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
       jq -e --arg s "$s" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null || continue; }
     # The machine's yes (room()), as for any card: held back, the loop asks again at its next turn.
-    [ -z "${REDPROBE:-}" ] || { exec {lock}>&-; echo red; return 0; }; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
+    [ -z "${REDPROBE:-}" ] || { exec {lock}>&-; echo red; return 0; }; roomwait 0 || { exec {lock}>&-; echo wait; return 0; }
     # A card id is its second, its project and its issue: a card of issue 0 takes an id no card, retried line or entry of
     # the record of the cards with no GitHub issue holds (tcfree()), as a queued entry may hold a later second (tcadd()).
     # That record's lock is held from the id to the picked line that keeps it, so tcadd() gives no new entry the same id.

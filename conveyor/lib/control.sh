@@ -443,13 +443,14 @@ judgeseat() { seat judge; }
 # output when unset; prints an error and returns 2 when set to a model with no CLI that cannot be resolved.
 judgelight() { seat judgeLight "${1:-}"; }
 # The light judge seat for <worktree>, or empty when unset or lightok() does not hold.
-# When judgeLight is set to an unresolvable model with no CLI, prints {failed: <reason>} and returns 2.
+# When lightok() holds and judgeLight is set to an unresolvable model with no CLI, prints {failed: <reason>} and returns 2.
 judgelightfor() { # <worktree>
   local s rc=0 err
+  lightok "$1" || return 0
   s=$(judgelight 2>"$1.jl.err") || rc=$?
   err=$(cat "$1.jl.err" 2>/dev/null) || err=''; rm -f "$1.jl.err"
   if [ "$rc" -eq 2 ]; then jq -cn --arg r "${err#conveyor: }" '{failed: $r}'; return 2; fi
-  [ "$rc" = 0 ] && lightok "$1" && printf '%s\n' "$s"
+  [ "$rc" = 0 ] && printf '%s\n' "$s"
   return 0
 }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
@@ -891,9 +892,10 @@ seatlive() { # <role> <worktree> <step> <cli> <since>
 # Effective seats to validate (builder, reviewer, fix, testFix, judge, judgeLight, tests; with `cards` as $2 and
 # SEATCARD unset, .cards overrides too). Emits "<role>\t<proxy_role>\t<seat_json>" lines. Callers run this in a
 # subshell (process substitution or pipe) so SEATCARD and SEAT_* changes do not leak.
-# Used by both clis() and usedclis() so both share one definition of the effective seats.
+# Used by clis(), usedclis() and doctor() so all share one definition of the effective seats.
+# When judgeLight names a model with no CLI that cannot be resolved, emits {"failed": <reason>} as its seat JSON.
 seatseffective() { # [control record] [cards]
-  local c=${1:-} inc=${2:-} CTL_V r n k s judgeon
+  local c=${1:-} inc=${2:-} CTL_V r n k s sr judgeon
   [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
   judgeon=$(jq -r 'if type == "object" and .judgeOn == false then "0" else "1" end' <<<"$c" 2>/dev/null) || judgeon=1
   for r in builder reviewer; do
@@ -907,6 +909,18 @@ seatseffective() { # [control record] [cards]
   done
   if [ "$judgeon" = 1 ]; then
     for r in judge judgeLight; do
+      if [ "$r" = judgeLight ]; then
+        sr=0
+        s=$(seat "$r" "$c" 2>&1) || sr=$?
+        if [ "$sr" = 0 ]; then
+          [ -n "$s" ] && printf '%s\treviewer\t%s\n' "$r" "$s"
+        elif [ "$sr" = 2 ]; then
+          printf '%s\treviewer\t%s\n' "$r" "$(jq -cn --arg f "${s#conveyor: }" '{failed: $f}')"
+        elif [ -n "$s" ]; then
+          printf '%s\n' "$s" >&2
+        fi
+        continue
+      fi
       seat "$r" "$c" >/dev/null || continue
       printf '%s\treviewer\t%s\n' "$r" "${SEAT_V[$r]}"
     done
@@ -929,29 +943,43 @@ seatseffective() { # [control record] [cards]
 usedclis() { # [control record] [cards]
   seatseffective "${1:-}" "${2:-}" | cut -f3 | jq -r '.agent | strings' 2>/dev/null | sort -u
 }
+# Warnings for builder or reviewer seats in control record $1 (default: read via ctlread) whose model has no CLI
+# and cannot be resolved from the model catalogue or by prefix (cliof()). Prints one line per seat, naming the
+# seat and model and telling the owner to name its CLI; prints nothing when all resolve or have a CLI.
+seatwarns() { # [control record]
+  local c=${1:-} a CTL_V
+  [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else return 0; fi; }
+  modelcatalog a 2>/dev/null || return 0
+  jq -r --argjson c "$c" --arg clinames "${CLINAMES// /, }" "$MODELCAT"'
+    [["builder", "model"], ["reviewer", "reviewer"]][] as [$s, $k]
+    | ($c | objects | .[$k] | objects) as $o
+    | select(($o.model | type) == "string" and $o.model != "" and $o.cli == null)
+    | select(cliof($o.model) == null)
+    | "\($s) names \($o.model) with no CLI, and cannot tell which CLI runs \($o.model): name its CLI (\($clinames)); running on the default seat"
+  ' <<<"$a" 2>/dev/null || return 0
+}
 # The preflight of plan section 6: all 7 effective seats (builder, reviewer, fix, testFix, judge, judgeLight, tests;
 # when SEATCARD is set, seat() applies that card's .cards overrides) can start on this host with valid local routes
 # (seatready), so the loop starts no card on a missing CLI or broken route. Unrelated .cards entries are skipped so a
 # stale override from a landed issue never holds every card in the loop. Prints why not and fails; prints nothing on
 # stdout when all effective seats can start.
 clis() {
-  local c r pr s key rc=0 sr jon jl_err CTL_V
+  local c r pr s key rc=0 CTL_V
   local -A checked=()
   if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
-  jon=$(jq -r 'if type == "object" and .judgeOn == false then "0" else "1" end' <<<"$c" 2>/dev/null) || jon=1
   # Warm the project seats in the calling shell first (run.sh expects SEAT_V populated).
   for r in builder reviewer fix testFix judge judgeLight tests; do
-    if [ "$r" = judgeLight ] && [ "$jon" = 0 ]; then continue; fi
-    sr=0
     if [ "$r" = judgeLight ]; then
-      jl_err=$(seat "$r" "$c" 2>&1 >/dev/null) || sr=$?
-      [ "$sr" != 2 ] || { printf '%s\n' "${jl_err#conveyor: }"; rc=1; }
+      seat "$r" "$c" >/dev/null 2>/dev/null || :
     else
       seat "$r" "$c" >/dev/null || :
     fi
   done
   while IFS=$'\t' read -r r pr s; do
     [ -n "$r" ] && [ -n "$s" ] || continue
+    if [[ $s == '{"failed":'* ]]; then
+      jq -r '.failed' <<<"$s"; rc=1; continue
+    fi
     key=$pr$'\037'$s
     if [ -n "${checked[$key]+1}" ]; then
       [ "${checked[$key]}" = 0 ] || rc=1
@@ -1933,7 +1961,7 @@ setupkept() { # <c>
 # where the change made again leaves another, or when the change cannot be made again, the Undo is refused (exit 3).
 # Unset, or no action (a read, as the host's `control` after the Undo): no check. Steps of no shape it reads, an action
 # that is no setting of the Rules tab (as UNDO_ACTIONS, dashboard_server_base.py), are refused (exit 1).
-UNDOACTS='^(rules|cap|lanes|guard|guard-5h|atonce|suite-mode|fix-session|build-prompt|suite-machine|judge|model|reviewer|account|review-account|start|dep-guard|land-as|pr-merge|push-check|standing|split-limits|pick-models)$'
+UNDOACTS='^(rules|cap|lanes|guard|guard-5h|atonce|suite-mode|fix-session|build-prompt|suite-machine|judge|model|reviewer|heals|account|review-account|start|dep-guard|land-as|pr-merge|push-check|standing|split-limits|pick-models)$'
 undokept() { # [action [arguments]]: the Undo about to be made
   local d n i k='' f st=()
   [ -n "${UNDOES+x}" ] && [ -n "${1:-}" ] || return 0
@@ -2019,7 +2047,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2608,6 +2636,12 @@ wakeloop() {
     kill -URG "$e" 2>/dev/null && printf '%s\n' "$n" > "${SAYS%.json}.wake"
   ) 2>/dev/null 9>> "${SAYS%.json}.wake"
   return 0
+}
+# Touch the loop's wake file (loop.wake beside loop.json) so the live watch feed reads the open issue list at once,
+# whether or not a loop runs. Sends no URG signal and preserves any timestamp wakeloop() wrote.
+waketouch() {
+  [ -n "${SAYS:-}" ] && [ -d "${SAYS%/*}" ] || return 0
+  touch "${SAYS%.json}.wake" 2>/dev/null || :
 }
 # Under the lock: a timed pause whose pauseUntil has passed (and signin is null) transitions back to mode "run" and
 # clears pauseUntil atomically, printing the ended pauseUntil timestamp.

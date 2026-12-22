@@ -8,7 +8,7 @@
 .ct body { background: var(--bg); }
 
 /* ---- the Top Telemetry Strip (56px; a tablet and a phone: the @media rules at the end) ---- */
-.topbar { position: sticky; top: 0; z-index: 40; height: var(--ct-top-h); display: flex; align-items: center; gap: 10px; padding: 0 14px;
+.topbar { position: sticky; top: 0; z-index: 40; height: var(--ct-top-h); display: flex; align-items: center; gap: 10px; padding: 0 calc(14px + env(safe-area-inset-right)) 0 calc(14px + env(safe-area-inset-left));
   background: var(--surface); border-bottom: 1px solid var(--border); }
 .ct-brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 0 8px 0 6px; position: relative; z-index: 1;
   color: var(--text); text-decoration: none; }
@@ -79,7 +79,7 @@ html[data-motion="off"] .spinner { animation: none; }
 #btn-mobile-menu { display: none; }
 
 /* ---- the alert strip and the KPI ribbon ---- */
-.alert-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 16px; font-size: var(--fs-sm);
+.alert-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px calc(16px + env(safe-area-inset-right)) 7px calc(16px + env(safe-area-inset-left)); font-size: var(--fs-sm);
   border-bottom: 1px solid var(--warn); background: var(--warn-bg); color: var(--text); }
 .alert-strip[hidden] { display: none; }
 .alert-strip[data-tone="bad"] { border-bottom-color: var(--bad); background: var(--bad-bg); }
@@ -97,7 +97,7 @@ html[data-motion="off"] .spinner { animation: none; }
 .ct-feed { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .alert-strip .banner { margin: 0; padding: 0; background: none; }
 .alert-strip .note:empty { display: none; }
-.kpi-strip { display: flex; align-items: center; gap: 6px; padding: 6px 16px; overflow-x: auto; scrollbar-width: none;
+.kpi-strip { display: flex; align-items: center; gap: 6px; padding: 6px calc(16px + env(safe-area-inset-right)) 6px calc(16px + env(safe-area-inset-left)); overflow-x: auto; scrollbar-width: none;
   background: var(--surface); border-bottom: 1px solid var(--border); }
 .kpi-strip::-webkit-scrollbar { display: none; }
 .kpi-strip .stats { justify-content: flex-start; overflow: visible; }
@@ -109,7 +109,7 @@ html[data-motion="off"] .spinner { animation: none; }
 .kpi-strip-meta { margin-left: auto; display: flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 
 /* ---- the view ribbon and the steering bar ---- */
-.subribbon { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 16px;
+.subribbon { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 7px calc(16px + env(safe-area-inset-right)) 7px calc(16px + env(safe-area-inset-left));
   background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .subribbon[hidden] { display: none; }
 .sub-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
@@ -143,15 +143,16 @@ html[data-motion="off"] .spinner { animation: none; }
 .ct-dim { color: var(--muted); opacity: .7; }
 
 /* ---- embedded full-bleed Terminal view (parts/ct-shell.js) ---- */
-.term-view { flex: 1; min-height: 0; width: 100%; background: var(--bg); }
+.term-view { flex: 1; min-height: 0; width: 100%; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); background: var(--bg); }
 .term-view[hidden] { display: none; }
 .term-frame { display: block; width: 100%; height: 100%; border: 0; }
-.ct[data-ct-dest="terminal"] body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+.ct[data-ct-dest="terminal"] body { display: flex; flex-direction: column; height: 100vh; height: var(--ct-term-vvh, 100dvh); overflow: hidden; }
+.ct[data-ct-dest="terminal"].term-vv-pin body { position: fixed; top: var(--ct-term-vv-top, 0px); left: 0; right: 0; width: 100%; height: var(--ct-term-vvh, 100dvh); }
 .ct[data-ct-dest="terminal"] .topbar, .ct[data-ct-dest="terminal"] #alert-strip { flex-shrink: 0; }
 
 /* ---- the workspace: the panels in a fixed layout, one under the other ---- */
 .workspace { display: flex; position: relative; min-height: calc(100vh - var(--ct-top-h) - 42px); }
-.main-col { flex: 1; min-width: 0; container: panel-col / inline-size; display: flex; flex-direction: column; gap: var(--ct-gap); padding: 16px 18px 40px; }
+.main-col { flex: 1; min-width: 0; container: panel-col / inline-size; display: flex; flex-direction: column; gap: var(--ct-gap); padding: 16px calc(18px + env(safe-area-inset-right)) 40px calc(18px + env(safe-area-inset-left)); }
 /* Each panel takes the whole width, in the layout's order. */
 .ct .main-col > .grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; row-gap: var(--ct-gap); padding: 0; }
 .ct .main-col > .grid > .panel { grid-column: 1 / -1; min-height: 0; }
@@ -161,7 +162,7 @@ html[data-motion="off"] .spinner { animation: none; }
 /* The Needs you Action Dock (the mockup's M300-318, M977-989): 420px, Expand widens it (parts/ct-shell.js); wider
    inline modes clamp to calc(100vw - 560px) so .main-col keeps at least 560px above 1100px. */
 .action-dock { width: 420px; flex-shrink: 0; position: sticky; top: var(--ct-top-h); z-index: 38; max-height: calc(100vh - var(--ct-top-h));
-  display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); }
+  display: flex; flex-direction: column; padding-right: env(safe-area-inset-right); border-left: 1px solid var(--border); background: var(--surface); }
 .action-dock.expanded { width: min(1080px, calc(100vw - 560px)); }
 .needs-deck-canvas { width: 100%; max-width: 1080px; margin-inline: auto; overflow-y: auto; }
 .needs-deck-canvas .panel:has(.ops-item) { align-self: stretch; }
@@ -247,7 +248,7 @@ html[data-motion="off"] .spinner { animation: none; }
 html.b3-filling .action-dock { display: none; }
 
 /* ---- the popovers: Scope, Machine Pulse, Menu and Preferences ---- */
-.ct-pop { position: fixed; top: calc(var(--ct-top-h) + 6px); right: 12px; z-index: 60; width: min(410px, calc(100vw - 24px));
+.ct-pop { position: fixed; top: calc(var(--ct-top-h) + 6px); right: calc(12px + env(safe-area-inset-right)); z-index: 60; width: min(410px, calc(100vw - 24px));
   max-height: calc(100vh - var(--ct-top-h) - 24px); overflow-y: auto; padding: 0; background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow); }
 .ct-pop[hidden] { display: none; }
@@ -366,7 +367,7 @@ html.b3-filling .action-dock { display: none; }
 .modal-card { display: flex; flex-direction: column; overflow: hidden; width: min(640px, 96vw); max-height: 90vh; background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .modal-card.wide { width: min(940px, 96vw); }
-.drawer { display: flex; flex-direction: column; width: min(720px, 96vw); height: 100%; background: var(--surface); color: var(--text);
+.drawer { display: flex; flex-direction: column; width: min(720px, 96vw); height: 100%; padding-right: env(safe-area-inset-right); background: var(--surface); color: var(--text);
   border-left: 1px solid var(--border); box-shadow: var(--shadow); }
 .drawer.wide { width: min(920px, 96vw); }
 .drawer.needs-autopilot-drawer { width: min(440px, 100vw); font-size: 14px; line-height: 1.5; }
@@ -405,7 +406,7 @@ html.b3-filling .action-dock { display: none; }
 /* The drawer of an umbrella's part (parts/board-drawers.js): its chips in a row, then the card's title. */
 .board-drawer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .board-drawer-title { margin: 0; font-size: var(--fs-md); font-weight: 700; overflow-wrap: anywhere; }
-.toast-stack { position: fixed; right: 16px; bottom: 16px; z-index: 90; display: flex; flex-direction: column; gap: 8px; max-width: 440px; }
+.toast-stack { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: 16px; z-index: 90; display: flex; flex-direction: column; gap: 8px; max-width: 440px; }
 .toast { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 13px; border-radius: var(--radius-sm);
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow); font-size: var(--fs-sm); }
 .toast.ok { border-left: 3px solid var(--ok); }
@@ -535,7 +536,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 
 /* Compact desktop widths (<=1400px): tighten nav and pill spacing before collapsing utilities. */
 @media (max-width: 1400px) {
-  .topbar { gap: 8px; padding: 0 10px; }
+  .topbar { gap: 8px; padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(10px + env(safe-area-inset-left)); }
   .nav-btn { padding: 4px 8px; font-size: var(--fs-xs); gap: 4px; }
   .top-right { gap: 5px; }
   .inst-pill, .needs-pill { padding: 4px 8px; }
@@ -574,7 +575,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
 @media (max-width: 700px) {
   /* 8 + 36 (the pills) + 8 + 40 (the destinations' box) + 8 + 1 (the border) */
   .ct { --ct-top-h: calc(101px + env(safe-area-inset-top)); }
-  .topbar { flex-wrap: wrap; align-content: center; gap: 8px 6px; padding: calc(8px + env(safe-area-inset-top)) 10px 8px; }
+  .topbar { flex-wrap: wrap; align-content: center; gap: 8px 6px; padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 8px calc(10px + env(safe-area-inset-left)); }
   /* Row 1 never wraps: the pills' box counts 0px wide when the rows are made (only the destinations, at 100%, go to
      row 2), then takes the room the name leaves; on a narrow phone the machine state's word is cut, then its dot stays. */
   .top-right { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
@@ -586,7 +587,7 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   .nav-btn { min-height: 32px; }
   #btn-mobile-menu { width: 36px; padding: 0; justify-content: center; }
   #btn-mobile-menu .lbl { display: none; }
-  .main-col { padding: 12px 8px 32px; }
+  .main-col { padding: 12px calc(8px + env(safe-area-inset-right)) 32px calc(8px + env(safe-area-inset-left)); }
   /* The project picker (parts/ct-shell.js draws its name and arrow): in row 1 its name is cut first, down to 90px. */
   #pill-scope { min-width: 0; }
   .top-right #pill-scope { flex: 0 1 auto; min-width: 90px; }

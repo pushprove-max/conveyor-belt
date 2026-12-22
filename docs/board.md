@@ -203,7 +203,8 @@ local and remote sessions, the rail header shows each label separated by a comma
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
-  **Keyboard** to open the on-screen keyboard and focus the terminal, and select it again to close the keyboard. Opening
+  **Keyboard** to open the on-screen keyboard and focus the terminal. Both the **Terminal** tab and standalone
+  `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
   **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. Closing the system
   keyboard also turns **Keyboard** off so other buttons do not reopen it. On phones (700 pixels wide or
   less), the terminal also uses smaller text. At 420 pixels wide or less, the top bar wraps the tab strip onto a second
@@ -791,10 +792,14 @@ high". When the effort is not known, it shows the model alone. The head of the c
 measure **Cost so far** shows the card's dollars, and a count tile shows its tokens, for example **412k tokens**.
 Before Conveyor reads a token, the tile is not there.
 
-A new issue shows in Queue when the loop next asks GitHub for the open issues, before each pick. When the loop does not
-run, it shows when the Board's feed next asks GitHub. An issue that you release shows in Queue when the Board next reads
-Conveyor. A card that the loop picks shows on the belt at once, with its title, issue and step, and its issue leaves
-Queue. Until the next snapshot is made, it shows "new card: details come with the next snapshot" in place of its model, and it has no cost or track.
+A new issue shows in **Up Next** or **Held Back** within seconds of the feed reading it from GitHub or the local
+tracker, with its title and priority. An issue filed from the Board, `plan file` or `planissues` wakes the feed to read
+the open issues at once. Until a newer snapshot includes it, a new issue shows "just added" and sits at the end of its
+priority, after pinned items and follow-ups. An issue whose hold changes moves between **Up Next** and **Held Back** at
+once, without "just added". A snapshot whose build began after that update replaces it. An older snapshot keeps the row
+in place. When the feed is down or stale, the Board shows the snapshot alone, with its age. A card that the loop picks
+shows on the belt at once, with its title, issue and step, and its issue leaves Queue. Until the next snapshot is made,
+it shows "new card: details come with the next snapshot" in place of its model, and it has no cost or track.
 
 The Declined panel's heading has two buttons that dismiss lines for good. **Dismiss all shown (n)** dismisses the
 lines that the panel shows now. **Dismiss all (n)** dismisses every line that the panel counts, also the lines it does
@@ -1779,7 +1784,9 @@ The Board records each successful action in the ruling log.
   `updates.mode` in `host.json` is `auto` (the default setting), `updates.pin` is `null`, no update worker holds
   `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, the target is not
   an ancestor of the running commit and the commit order can be read (fetching the target into `mirror.git` first when
-  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), `updates.when` allows it
+  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), the last automatic attempt
+  for that target in `self-update-history.jsonl` did not end `failed` (`failed-before`) or `cancelled`
+  (`cancelled-before`, or `history-invalid` when the file is unreadable or a symlink), `updates.when` allows it
   (`idle`, or the UTC time is inside `updates.windowUtc`), and no project in `host.json` has a running card, release
   run, card waiting for a machine slot, or ready released issue or queued card (otherwise `self-update apply --auto`
   stops with state `idle` and reason `belt-busy`, writes no restart marker, and never enters the waiting drain). Outside
@@ -2220,14 +2227,19 @@ for the capability comparison table.
      the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
      is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
    - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
-     comments**, one row for each step: **Check: first reader**, **Check: second reader**, **Fix: fixer**, **Fix:
-     judge** and **Fix: larger model**. Each row has a model menu and an effort menu. The first entry of the model menu
-     is **Default** with the model that the step uses when you set none. A fix step uses the pack's model if set.
-     Other steps use the defaults in `control-defaults.json` or the first Claude model in force
-     ([Self-heals fix](configuration.md#self-heals-fix)). Each row has a CLI menu (Default, or any installed CLI),
-     a model menu for that CLI only, followed by **Other…**, and an effort menu. The effort menu shows when a model is
-     picked. A change sends it at once (`conveyor.sh control heals <step> [<cli>] <model> [<effort>]`, or `default`,
-     [Commands](commands.md)). The setup does not ask these rows.
+     comments**. The card lists five rows (count **5**): **Check: first reader**, **Check: second reader**, **Fix:
+     fixer**, **Fix: judge** and **Fix: larger model**. Search rules matches each step row on its own. Each row uses
+     the same CLI, model and effort menus as **Builder**, **Reviewer** and **Judge**. The CLI menu lists **Default**
+     (with the step's default model) and each installed CLI. When you pick **Default**, the model and effort menus stay
+     disabled (**Default model** and **Default effort**). When you pick a CLI, the model menu lists only that CLI's
+     models and **Other…** for a custom name. When a CLI lists more than 50 models, the model menu is a find field. The
+     effort menu lists the efforts for that CLI and model (for Antigravity, the efforts `agy models` lists for that
+     model). A fix step's default uses the pack's model if set. Other steps use the defaults in `control-defaults.json` or the
+     first Claude model in force ([Self-heals fix](configuration.md#self-heals-fix)). Changing a menu marks the row
+     **Unsaved** and sends nothing until you click **Save** (`conveyor.sh control heals <step> [<cli>] <model>
+     [<effort>]`, or `default`, [Commands](commands.md)). **Cancel** discards the draft and restores the saved menus.
+     **Undo** restores the previous step setting with conflict checking. If the build machine names no models yet, each
+     row says so. The setup does not ask these rows.
 3. **Belt & lanes**
    - **Belt concurrency**: **Cards at once**. It counts every card on the belt, in any step, a card that waits too. A
      card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit tests. The

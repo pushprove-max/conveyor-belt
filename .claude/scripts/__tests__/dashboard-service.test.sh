@@ -882,6 +882,42 @@ env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA
   && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"unknown-order"]' ] \
   || fail "unreachable target after fetch did not skip with unknown-order: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
 
+# 12. Bug it catches (#3921): update_installed() repeated automatic self-update targets whose last automatic entry in
+# self-update-history.jsonl ended failed or cancelled; new targets, manual entries, and legacy entries without .auto
+# must proceed, while corrupt or symlinked history fails closed with history-invalid.
+HIST=$CU/xdg/conveyor/machine/self-update-history.jsonl
+cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
+jq -cn --arg c "$CU_SHA_NEW" '{state:"failed",kind:"update",target:{commit:$c},auto:true,error:"boom"}' > "$HIST"
+cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"failed-before"]' ] \
+  || fail "failed-before history did not skip auto-apply: $(cat "$CU/out/conveyor-update.json")"
+jq -cn --arg c "$CU_SHA_NEW" '{state:"idle",kind:"update",target:{commit:$c},auto:true,error:"cancelled"}' > "$HIST"
+cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"cancelled-before"]' ] \
+  || fail "cancelled-before history did not skip auto-apply: $(cat "$CU/out/conveyor-update.json")"
+cu_fixtures auto idle 03:00-05:00 null null v1.2.0 "$CU_SHA_OTH"
+cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[true,null]' ] \
+  || fail "new target was blocked by prior target's history: $(cat "$CU/out/conveyor-update.json")"
+cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
+jq -cn --arg c "$CU_SHA_NEW" '{state:"failed",kind:"update",target:{commit:$c},auto:false,error:"manual"}' >> "$HIST"
+cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[true,null]' ] \
+  || fail "manual apply entry did not clear skip: $(cat "$CU/out/conveyor-update.json")"
+jq -cn --arg c "$CU_SHA_NEW" '{state:"failed",kind:"update",target:{commit:$c},error:"legacy"}' > "$HIST"
+cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
+  || fail "legacy history entry without auto field blocked auto-apply"
+printf '{}\n123\n' > "$HIST"
+cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason, ((.error // "") | contains("line 2"))]' "$CU/out/conveyor-update.json")" = '[false,"history-invalid",true]' ] \
+  || fail "non-object history line did not fail closed with line number: $(cat "$CU/out/conveyor-update.json")"
+printf '{"state":"done"}\n' > "$CU/hist-target.jsonl"
+rm -f "$HIST" && ln -s "$CU/hist-target.jsonl" "$HIST"
+cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"history-invalid"]' ] \
+  || fail "symlinked history did not fail closed: $(cat "$CU/out/conveyor-update.json")"
+rm -f "$HIST" "$CU/hist-target.jsonl"
+
 # Moved from dashboard.test.sh (--update, #3227): it brings forward only the checkout the Board's code is in. Bug: a
 # Board installed for a project (its code outside the project, CONVEYOR_MAIN the project) fast-forwarded the project's
 # main and said its unpushed commits were the Board's "Not updated". Keep installed-mode --update hermetic.

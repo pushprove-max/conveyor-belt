@@ -309,7 +309,7 @@ def control_ok(body):
             ids = (_base.HEALS_ID, _base.DOCS_ID) if v[0] in ('fixed', 'keep') else (_base.HEALS_ID,)
             return (n == 3 and _base.HEALS_ID.fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (_base.HEALS_HARM_MAX if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])
         if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or _base.LABEL.fullmatch(v[1]) is not None)):
-            return v[0] in HEALS_STEPS and seat_args_ok(v[1:], 'default')
+            return n >= 2 and v[0] in HEALS_STEPS and seat_args_ok(v[1:], 'default')
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
         rest = v[2:]
         entry = _base.DOCS_ID if v[0] == 'docs' else _base.HEALS_ID

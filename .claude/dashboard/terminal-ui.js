@@ -622,7 +622,7 @@
   }
 
   function isEditableOutsidePanes(ctx, target) {
-    if (!target || ctx.els.panes.contains(target)) return false;
+    if (!target || ctx.els.paneHost.contains(target)) return false;
     const tag = target.tagName ? target.tagName.toUpperCase() : '';
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
   }

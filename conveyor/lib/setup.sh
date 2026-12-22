@@ -2163,9 +2163,17 @@ doctor() {
     local _dr_pr
     while IFS=$'\t' read -r t _dr_pr c; do
       [ -n "$t" ] && [ -n "$c" ] || continue
-      e=$(seatready "$t" "$c" 2>/dev/null) || no_build "a $t that can start (${e%%: the $t does not start;*})" \
-        "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
+      if [[ $c == '{"failed":'* ]]; then
+        no_build "$(jq -r '.failed' <<<"$c")" \
+          "set judgeLight with a CLI (conveyor.sh control judge light <cli> <model>), or default"
+      else
+        e=$(seatready "$t" "$c" 2>/dev/null) || no_build "a $t that can start (${e%%: the $t does not start;*})" \
+          "install its CLI or fix its route, or set the $t to a CLI and model this host has (conveyor.sh control, or Rules on the Board)"
+      fi
     done < <(seatseffective "" cards)
+    local sw
+    sw=$(seatwarns)
+    while IFS= read -r e; do [ -z "$e" ] || echo "warning: $e"; done <<<"$sw"
     routes || { bad=1; build_bad=1; }
     askcheck || { bad=1; build_bad=1; }
     doctorclaude

@@ -11,6 +11,11 @@
   const APPLY_STATES = new Set(['staging', 'precheck', 'applying', 'verifying']);
   const BLOCKED_STATES = new Set(['blocked', 'failed']);
   const MUTATING_ACTS = new Set(['check', 'apply-idle', 'apply-now', 'cancel', 'retry', 'sync-board', 'unpin', 'hide']);
+  const AUTO_SKIP_TEXT = Object.freeze({
+    'failed-before': 'Auto-update skipped (`failed-before`): last automatic attempt failed. Apply manually or wait for a new target.',
+    'cancelled-before': 'Auto-update skipped (`cancelled-before`): last automatic attempt was cancelled. Apply manually or wait for a new target.',
+    'history-invalid': 'Auto-update skipped (`history-invalid`): `self-update-history.jsonl` could not be read.',
+  });
 
   const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
   const nonEmpty = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
@@ -343,13 +348,16 @@
     };
   }
 
-  function blockedMsg(tVer, ref, errText, runVer, drift) {
+  function blockedMsg(tVer, ref, errText, runVer, drift, skipReason) {
     let msg;
     if (ref && ref.repo) msg = `Conveyor \`${tVer}\` failed check on \`${ref.repo}\`.`;
     else if (errText) msg = `Conveyor \`${tVer}\` stopped: ${cleanReason(errText)}.`;
     else msg = `Conveyor \`${tVer}\` was blocked before restart.`;
     if (runVer) msg += ` Build host stayed on \`${runVer}\`.`;
     if (drift.drift && drift.board.version) msg += ` Board is on \`${drift.board.version}\` (mismatch).`;
+    if (skipReason && Object.prototype.hasOwnProperty.call(AUTO_SKIP_TEXT, skipReason)) {
+      msg += ` Auto-update skipped (\`${skipReason}\`).`;
+    }
     return msg;
   }
 
@@ -366,7 +374,7 @@
       chipLabel: 'Update blocked',
       chipTone: 'bad',
       spinner: false,
-      text: blockedMsg(tVer, ref, errText, s.run.version, s.drift),
+      text: blockedMsg(tVer, ref, errText, s.run.version, s.drift, s.cu.autoSkipReason),
       actions: filterActions([
         { id: 'details', label: 'View details', primary: true },
         ...(s.drift.drift ? [{ id: 'sync-board', label: syncLabel, primary: false }] : []),
@@ -390,14 +398,15 @@
   function scheduledBanner(s, state) {
     if (!s.lat || isSkippedTag(s.cu.skipped, s.lat) || isSkippedTag(s.snoozed, s.lat)) return null;
     const isAuto = state === 'scheduled';
-    const sched = isAuto ? scheduledTiming(s.pol, s.activeN) : ' Manual update required (mode: Notify only).';
+    const skipText = isAuto ? (AUTO_SKIP_TEXT[s.cu.autoSkipReason] || '') : '';
+    const sched = skipText ? ` ${skipText}` : (isAuto ? scheduledTiming(s.pol, s.activeN) : ' Manual update required (mode: Notify only).');
     const runPart = s.run.version ? `running \`${s.run.version}\`, ` : '';
     return {
       visible: true,
-      tone: 'info',
+      tone: skipText ? 'warn' : 'info',
       state,
-      chipLabel: isAuto ? 'Auto-update scheduled' : 'Update available',
-      chipTone: 'info',
+      chipLabel: skipText ? 'Auto-update skipped' : (isAuto ? 'Auto-update scheduled' : 'Update available'),
+      chipTone: skipText ? 'warn' : 'info',
       spinner: false,
       text: `Conveyor \`${s.lat.version}\` is out (${runPart}${channelLabel(s.pol.channel)}).${sched}`,
       actions: filterActions([
@@ -573,8 +582,20 @@
       : `Resolve the update error, then retry \`${tVer}\`.${stayed}`;
   }
 
-  function healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo) {
-    if (state === 'blocked') return healthBlockedNext(pin, ref, w, run, lat);
+  function healthAutoNext(pol, checkedPart, skipReason) {
+    if (pol.mode === 'auto' && AUTO_SKIP_TEXT[skipReason]) return `${AUTO_SKIP_TEXT[skipReason]} ${checkedPart}.`;
+    if (pol.mode !== 'auto') return `Auto-update is ${pol.mode}. ${checkedPart}.`;
+    const whenText = pol.when === 'window' && pol.windowUtc ? `${pol.windowUtc} UTC` : 'when idle';
+    return `Auto-update is auto (${whenText}). ${checkedPart}.`;
+  }
+
+  function healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo, skipReason) {
+    if (state === 'blocked') {
+      const base = healthBlockedNext(pin, ref, w, run, lat);
+      return skipReason && Object.prototype.hasOwnProperty.call(AUTO_SKIP_TEXT, skipReason)
+        ? `${base} Auto-update skipped (\`${skipReason}\`).`
+        : base;
+    }
     if (state === 'pinned' && pin) {
       const when = typeof pinAgo === 'string' && pinAgo ? ` (${pinAgo})` : '';
       return `Pinned${pin.by ? ` by ${pin.by}` : ''}${when}. Unpin to resume ${pol.mode}.`;
@@ -583,8 +604,7 @@
     if (state === 'applying' && w) return `Step ${w.step || 1} of 5 is running.`;
     if (state === 'off') return `${checkedPart}. Auto-update is off.`;
     if (state === 'uptodate') return `${checkedPart}. Auto-update is ${pol.mode}.`;
-    const whenText = pol.when === 'window' && pol.windowUtc ? `${pol.windowUtc} UTC` : 'when idle';
-    return pol.mode === 'auto' ? `Auto-update is auto (${whenText}). ${checkedPart}.` : `Auto-update is ${pol.mode}. ${checkedPart}.`;
+    return healthAutoNext(pol, checkedPart, skipReason);
   }
 
   const healthRow = (key, label, chip, text, opts = {}) => ({
@@ -662,7 +682,7 @@
     return healthRow('conveyor-version', 'Conveyor version', healthVerChip(state, pin, w),
       healthVerText(cu, state, pin, drift, run, lat, w, upd), {
         actions,
-        next: healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo),
+        next: healthVerNext(state, pin, pol, ref, w, run, lat, checkedPart, pinAgo, cu.autoSkipReason),
         output: outputText ? { tail: outputText, label: 'Show output' } : null,
         readonlyNote: admin ? null : 'Admin only',
       });

@@ -251,10 +251,80 @@
       return li;
     }), false);
   }
+  // ---- issuesNow live overlay (watch.py issuesNow lines, passed through dashboard_stream.py and boardOf) ----
+  const issuesNowOf = (d) => {
+    const line = d && d.issuesNow;
+    if (!line || typeof line !== 'object' || typeof line.at !== 'string' || !Array.isArray(line.issues)) return null;
+    const atMs = Date.parse(line.at);
+    return Number.isFinite(atMs) ? { at: line.at, atMs, issues: line.issues } : null;
+  };
+  // Reconcile S.issuesNow with incoming board part d (read at `read` ms or null).
+  function syncIssuesNow(cur, d, read) {
+    if (d && d.streamLive === false) return null;
+    const fresh = issuesNowOf(d);
+    if (fresh) {
+      if (read !== null && read > fresh.atMs) return cur && read <= cur.atMs ? cur : null;
+      return !cur || fresh.atMs >= cur.atMs ? fresh : cur;
+    }
+    return cur && (read === null || read <= cur.atMs) ? cur : null;
+  }
+  const prioRank = (p) => (/^P[0-3]$/.test(p) ? PRIS.indexOf(p) : PRIS.length);
+  // Apply an active issuesNow line to the snapshot's `by` map and `mine` set.
+  function applyIssuesNow(d, by, mine, c, ctlAt, nowLine) {
+    if (!nowLine || (d && d.streamLive === false)) return;
+    const ctlWins = Boolean(c && ctlAt !== null && ctlAt > nowLine.atMs);
+    // A newer raw control answer lacks unsaved start-rule holds (adopted()/heldnew()/filedheld()); keep a held
+    // issuesNow row held unless startSeen records the owner's release/say on it.
+    const seen = ctlWins ? new Set(issues(c.startSeen)) : null;
+    nowLine.issues.forEach((n) => {
+      if (!n || typeof n !== 'object' || num(n.issue) === null || n.issue <= 0) return;
+      const prev = by.get(n.issue);
+      if (prev) {
+        const next = Object.assign({}, prev);
+        if (typeof n.title === 'string') next.title = n.title;
+        if (typeof n.priority === 'string') next.priority = n.priority;
+        if (typeof n.now === 'boolean') next.now = n.now;
+        by.set(n.issue, next);
+      } else {
+        by.set(n.issue, {
+          repo: d.repo, card: null, issue: n.issue,
+          title: typeof n.title === 'string' ? n.title : '',
+          priority: typeof n.priority === 'string' ? n.priority : 'P3',
+          labels: issues(n.areas),
+          url: d.repoUrl ? `${d.repoUrl}/issues/${n.issue}` : null,
+          now: n.now === true,
+          justAdded: true,
+          reasons: n.held === true ? [{ kind: 'you', new: true }] : [],
+        });
+      }
+      if (typeof n.held === 'boolean') {
+        if (!ctlWins) {
+          if (n.held) mine.add(n.issue);
+          else mine.delete(n.issue);
+        } else if (n.held && !seen.has(n.issue)) {
+          mine.add(n.issue);
+        }
+      }
+    });
+  }
+  // Insert a queued row not in snapshot's d.queue into `queue`: pinned rows lead, then follow-ups before non-follow-ups
+  // (upnext.jq), and justAdded rows stand at the end of their priority within that group; others use `ahead`.
+  function insertQueued(queue, x, order, ahead) {
+    const xFu = x.followup ? 0 : 1;
+    const at = queue.findIndex((y) => {
+      if (order.includes(y.issue)) return false;
+      const yFu = y.followup ? 0 : 1;
+      if (xFu !== yFu) return xFu < yFu;
+      if (x.justAdded) return y.justAdded ? ahead(x, y) : prioRank(x.priority) < prioRank(y.priority);
+      if (y.justAdded && prioRank(x.priority) === prioRank(y.priority)) return true;
+      return ahead(x, y);
+    });
+    queue.splice(at < 0 ? queue.length : at, 0, x);
+  }
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
     return { filtering, sorted, shape, clearFilters, viewParts, chipParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
-      groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built };
+      groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built, syncIssuesNow, applyIssuesNow, insertQueued };
   });
 })();

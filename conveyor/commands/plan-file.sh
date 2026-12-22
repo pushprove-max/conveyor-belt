@@ -543,6 +543,7 @@ pffile() {
     pfrelease "$id" "$bens" || return
   fi
   pfjset "$id" '. + {state: "done", pid: null, pstart: null, reason: null}' || return 1
+  waketouch
   pfreport "$id"
   pfreceipt "$id" "$bens"
 }

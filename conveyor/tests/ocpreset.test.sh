@@ -12,7 +12,7 @@
 # Bug: `preset apply` wrote an OpenCode builder, fix or test-fix seat at an effort its model has no variant of
 # ("Variant unavailable"), with no check run, as `control model|fix|test-fix opencode` runs (occheck()); each card
 # then failed to start until a person changed the effort. The model and effort are the issue's own. fixbare is a fix
-# seat with no cli whose model the pack allows on OpenCode, which the engine runs on OpenCode (fixseat()) all the same.
+# seat with no cli whose model starts with opencode:, which the engine runs on OpenCode (fixseat()) all the same.
 t_ocpresetvariant() {
   local m=openrouter/deepseek/deepseek-v4.1-flash-1017 s k x out rc before
   ocsetup

@@ -924,7 +924,7 @@ idlenow() {
 # The rule, Land as and the card records of idlenow(), with no call to GitHub.
 idlerule() {
   [ "$(prmergerule 2>/dev/null)" = idle ] && [ "$(landas 2>/dev/null)" = pr ] || return 1
-  stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
+  stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)
     | all(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")))' > /dev/null
 }
 # No issue of IDLEOPEN or unheld no-issue card of TACARDS waits to be picked under the dry release limit (when

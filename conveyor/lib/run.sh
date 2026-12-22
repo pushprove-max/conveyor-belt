@@ -400,6 +400,12 @@ turnopen() {
     planctl_prev=$ctl planrel_prev=$relsig
   fi
   guardtell "$binding" "$guardrow"
+  local swline
+  swarn=''; [ -n "$nopack" ] || [ -z "$ctl" ] || swarn=$(seatwarns "$ctl")
+  if [ "$swarn" != "${stold:-}" ]; then
+    stold=$swarn
+    while IFS= read -r swline; do [ -z "$swline" ] || echo "conveyor: warning: $swline" >&2; done <<<"$swarn"
+  fi
 }
 # The loop's own cards that ended, or stuck, since the last turn, in run()'s own variables (mine, took, kids), then the
 # other open cards whose process is gone (revive()), and with the control record at stop, the loop's own cards. A card
@@ -514,15 +520,53 @@ cardsbusy() { # [wake: a card that waits for its seat's CLI or for room under th
   # The machine's count (inuse, room()): every card that builds, reviews, tests or lands, the waiting ones left out.
   inuse=$((running - idles)); [ "$inuse" -ge 0 ] || inuse=0
 }
+# Prints a turn's refusal reason from roomwait() (ROOMWHYF) to stderr once until it changes.
+# A restart marker is tracked per marker (RESTARTTOLD), so the same marker prints once even if another refusal
+# happens in between, and a new marker logs even with the same reason text.
+refusetell() {
+  local w='' p='' mk='' idle=${1:-}
+  [ ! -s "$ROOMWHYF" ] || w=$(<"$ROOMWHYF") || w=''
+  if [ -z "$w" ]; then
+    restarting >/dev/null || [ ! -e "$RESTARTTOLD" ] || rm -f "$RESTARTTOLD"
+    if [ "$idle" = 1 ] || [ "${TURNEND:-}" = empty ]; then
+      [ ! -e "$REFUSETOLD" ] || rm -f "$REFUSETOLD"
+    fi
+    return 0
+  fi
+  if [ "$w" = "$RESTARTWHY" ]; then
+    p=$(restarting) || { [ ! -e "$RESTARTTOLD" ] || rm -f "$RESTARTTOLD"; return 0; }
+    mk=$(jq -er --argjson p "$p" 'objects | select(.pid == $p and (.started | type) == "string" and (.since | type) == "string") | "\(.pid)\t\(.started)\t\(.since)"' "$RESTARTF" 2>/dev/null) || return 0
+    if [ "$(cat "$RESTARTTOLD" 2>/dev/null)" = "$mk" ]; then
+      if [ "$(cat "$REFUSETOLD" 2>/dev/null)" != "$w" ]; then
+        printf '%s\n' "$w" > "$REFUSETOLD.new" && mv -f "$REFUSETOLD.new" "$REFUSETOLD" \
+          || { rm -f "$REFUSETOLD.new"; echo "conveyor: $REFUSETOLD could not be written" >&2; }
+      fi
+      return 0
+    fi
+    if ! { printf '%s\n' "$mk" > "$RESTARTTOLD.new" && mv -f "$RESTARTTOLD.new" "$RESTARTTOLD"; }; then
+      rm -f "$RESTARTTOLD.new"
+      echo "conveyor: $RESTARTTOLD could not be written" >&2
+      return 0
+    fi
+  else
+    [ "$(cat "$REFUSETOLD" 2>/dev/null)" != "$w" ] || return 0
+  fi
+  if printf '%s\n' "$w" > "$REFUSETOLD.new" && mv -f "$REFUSETOLD.new" "$REFUSETOLD"; then
+    echo "conveyor: $w" >&2
+  else
+    rm -f "$REFUSETOLD.new"
+    echo "conveyor: $REFUSETOLD could not be written" >&2
+  fi
+}
 # A turn's picks, by run(): none when their inputs did not change (pickidle(), lib/turns.sh), else turnpicks()
 # (lib/pick.sh), whose status it returns (1 for none). Once they started a card, what the loop says of itself
 # (turnsay()), counted again whole (cardsbusy()): a card can end or start to wait during the picks (the same-file check
 # can take OVERLAP_TIMEOUT). Bug: only running and cards were counted again, and loop.json said the turn's old building
 # and waiting counts beside them.
 turnpickstep() {
-  local was=$started hb
-  rm -f "$PICKJQ"; if pickidle; then hb=1; else turnpicks; hb=$?; pickkept "$hb"; fi; turnbroke
-  [ "$started" = "$was" ] || { cardsbusy; turnsay; }
+  local was=$started hb idle=''
+  rm -f "$PICKJQ" "$ROOMWHYF"; if pickidle; then hb=1 idle=1; else turnpicks; hb=$?; pickkept "$hb"; fi; turnbroke
+  if [ "$started" = "$was" ]; then [ "$hb" != 1 ] || refusetell "$idle"; else rm -f "$ROOMWHYF" "$REFUSETOLD"; cardsbusy; turnsay; fi
   return "$hb"
 }
 turncount() {
@@ -788,7 +832,7 @@ run() { # [max-cards] [serve]
   local inhibitor='' inhibitfailed=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards='' runseen='' swept=''
-  local dayspend='' blockrun='[]' bhold='' mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''
+  local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''
   local others=0 othercards='' # the turn's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick()), and their ids (loop.json's others)
   local inuse hb rev tst PICKJQ=$STATE.pickjq # the machine's count of the turn (turncount()), and its cards in review and in their test step (rev, tst: turnsay()); the turn's pick status (turnpicks()), 0 too when the rule Harm batches filed a card; PICKJQ: left by a pick whose program did not compile (turnbroke())
   # The loop's own cards in progress: pid -> "card issue"; took: those it adopted at its start -> the commit they run;

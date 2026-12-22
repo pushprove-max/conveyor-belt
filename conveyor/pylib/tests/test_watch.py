@@ -672,5 +672,311 @@ class LivePrice(Base):
         self.assertEqual(costs({}), {'c1': (None, 0, 1), 'c2': (0.1, 0.1, 0)})
 
 
+class IssuesNowFeed(Base):
+    def _write_pack(self):
+        from pylib.tests import snapfix
+        os.makedirs(os.path.join(self.main, '.conveyor'), exist_ok=True)
+        with open(os.path.join(self.main, '.conveyor', 'project.json'), 'w', encoding='utf-8') as f:
+            json.dump(snapfix.PACK, f)
+
+    def _issue(self, num, title=None, labels=()):
+        return {
+            'number': num,
+            'title': f'issue {num}' if title is None else title,
+            'body': '',
+            'labels': [{'name': lb} for lb in labels],
+            'authorAssociation': 'OWNER',
+        }
+
+    @staticmethod
+    def _stoppable_githubs(s):
+        stop_gh = threading.Event()
+        real_wait = s.github_wake.wait
+
+        def run_gh():
+            try:
+                s.githubs()
+            except Stop:
+                pass
+
+        def wait_gh(timeout=None):
+            if stop_gh.is_set():
+                raise Stop
+            res = real_wait(timeout)
+            if stop_gh.is_set():
+                raise Stop
+            return res
+
+        return threading.Thread(target=run_gh, daemon=True), stop_gh, wait_gh
+
+    def test_issue_added_during_snapshot_build_emits_issuesNow_before_build_ends(self):
+        # D1. Bug it catches: a new issue added while a slow snapshot build runs waited until that build (and the next
+        # rebuild) finished before reaching the Board.
+        self._write_pack()
+        s = self.stream()
+        s.started = True
+        s.issues_now.note_snapshot({'queue': {'order': [{'issue': 1}], 'holding': [], 'waiting': [], 'skipped': []}, 'belt': []})
+        with open(os.path.join(s.github, 'issues'), 'w', encoding='utf-8') as f:
+            json.dump([self._issue(1)], f)
+
+        build_started = threading.Event()
+        release_build = threading.Event()
+        emitted = threading.Event()
+        added = threading.Event()
+        order = []
+
+        def slow_snapshot(*_):
+            build_started.set()
+            release_build.wait(10)
+            order.append('build-end')
+            res = snap('2026-12-21T00:00:02Z', 0)
+            res['queue'] = {'order': [{'issue': 1}], 'holding': [], 'waiting': [], 'skipped': []}
+            return subprocess.CompletedProcess(['snapshot'], 0, json.dumps(res), '')
+
+        def record_send(kind, **kw):
+            order.append((kind, kw))
+            if kind == 'issuesNow':
+                emitted.set()
+
+        self.send.side_effect = record_send
+        s.pending = 'record'
+        snap_t = threading.Thread(target=lambda: self._run_one_snap(s), daemon=True)
+        gh_t, stop_gh, wait_gh = self._stoppable_githubs(s)
+
+        def stub_read_github():
+            if not build_started.is_set() or added.is_set():
+                return False
+            added.set()
+            with open(os.path.join(s.github, 'issues'), 'w', encoding='utf-8') as f:
+                json.dump([self._issue(1), self._issue(42, title='Filed from plan', labels=['P1', 'area:board'])], f)
+            return True
+
+        with mock.patch.object(watch, 'run_snapshot', slow_snapshot), \
+                mock.patch.object(watch, 'GITHUB_EVERY', 600), \
+                mock.patch.object(s.github_wake, 'wait', wait_gh), \
+                mock.patch.object(s, 'read_github', stub_read_github):
+            snap_t.start()
+            self.assertTrue(build_started.wait(5), 'snapshot build never started')
+            gh_t.start()
+            s.github_wake.set()
+            try:
+                self.assertTrue(emitted.wait(5), 'issuesNow was not sent before the snapshot build ended')
+                self.assertNotIn('build-end', order, 'snapshot build ended before issuesNow was sent')
+            finally:
+                release_build.set()
+                stop_gh.set()
+                s.github_wake.set()
+                snap_t.join(5)
+                gh_t.join(5)
+        self.assertFalse(snap_t.is_alive(), 'snapshot thread did not stop')
+        self.assertFalse(gh_t.is_alive(), 'githubs thread did not stop')
+        issues_lines = [kw['issues'] for item in order if isinstance(item, tuple) and item[0] == 'issuesNow' for kw in (item[1],)]
+        self.assertEqual(issues_lines, [[{
+            'issue': 42,
+            'title': 'Filed from plan',
+            'priority': 'P1',
+            'areas': ['area:board'],
+            'held': False,
+            'now': False,
+        }]])
+
+    @staticmethod
+    def _run_one_snap(s):
+        try:
+            with mock.patch.object(s.cond, 'wait', side_effect=Stop):
+                s.snapshots()
+        except Stop:
+            pass
+
+    def test_control_release_emits_issuesNow_with_held_false(self):
+        # D2. Bug it catches: releasing a held issue in control.json waited for the next snapshot build instead of
+        # emitting issuesNow with held false right away.
+        self._write_pack()
+        s = self.stream()
+        s.snapshots = lambda: None
+        s.githubs = s.first_github.set
+        s.belt, s.models, s.started = {}, {}, True
+        s.issues_now.note_snapshot({'queue': {'order': [], 'holding': [{'issue': 7}], 'waiting': [], 'skipped': []}, 'belt': []})
+        with open(os.path.join(s.github, 'issues'), 'w', encoding='utf-8') as f:
+            json.dump([self._issue(7, title='Held item', labels=['P1'])], f)
+        ctl = os.path.join(self.state, 'control.json')
+        with open(ctl, 'w', encoding='utf-8') as f:
+            json.dump({'held': [7]}, f)
+
+        emitted = threading.Event()
+        polled = threading.Event()
+        got = []
+
+        def send(kind, **kw):
+            if kind == 'issuesNow':
+                got.append(kw['issues'])
+                emitted.set()
+
+        self.send.side_effect = send
+        done, check_loop = threading.Event(), s.check_loop
+
+        def check(ask_ps):
+            polled.set()
+            if done.is_set():
+                raise Stop
+            return check_loop(ask_ps)
+
+        def run():
+            try:
+                s.run()
+            except Stop:
+                pass
+
+        s.check_loop = check
+        t = threading.Thread(target=run, daemon=True)
+        with mock.patch.object(watch, 'REFRESH', 600), mock.patch.object(watch, 'IDLE_REFRESH', 600):
+            t.start()
+            try:
+                self.assertTrue(polled.wait(10), 'run() never completed its initial poll')
+                with open(ctl, 'w', encoding='utf-8') as f:
+                    json.dump({'held': []}, f)
+                self.assertTrue(emitted.wait(10), 'releasing #7 in control.json did not emit issuesNow')
+            finally:
+                done.set()
+                t.join(10)
+        self.assertFalse(t.is_alive(), 'run() did not stop')
+        self.assertEqual(got, [[{
+            'issue': 7,
+            'title': 'Held item',
+            'priority': 'P1',
+            'areas': [],
+            'held': False,
+            'now': False,
+        }]])
+
+    def test_loop_wake_triggers_immediate_github_read_without_snapshot_when_unchanged(self):
+        # Bug it catches: touching loop.wake after filing waited up to GITHUB_EVERY (60 s) for the next poll, or
+        # mistakenly asked for a snapshot build even when the issue list did not change.
+        s = self.stream()
+        s.snapshots = lambda: None
+        s.belt, s.models, s.started = {}, {}, True
+        reads = queue.Queue()
+        asked = []
+        s.ask = asked.append
+        done, check_loop = threading.Event(), s.check_loop
+        first = threading.Event()
+        polled = threading.Event()
+
+        def stub_read_github():
+            reads.put(time.monotonic())
+            first.set()
+            return False
+
+        def check(ask_ps):
+            polled.set()
+            if done.is_set():
+                raise Stop
+            return check_loop(ask_ps)
+
+        def run():
+            try:
+                s.run()
+            except Stop:
+                pass
+
+        s.read_github = stub_read_github
+        s.check_loop = check
+        t = threading.Thread(target=run, daemon=True)
+        with mock.patch.object(watch, 'GITHUB_EVERY', 600), \
+                mock.patch.object(watch, 'REFRESH', 600), \
+                mock.patch.object(watch, 'IDLE_REFRESH', 600):
+            t.start()
+            try:
+                self.assertTrue(first.wait(5), 'initial GitHub read never ran')
+                self.assertTrue(polled.wait(5), 'run() never completed its initial poll')
+                reads.get(timeout=5)
+                wake = os.path.join(self.state, 'loop.wake')
+                with open(wake, 'w', encoding='utf-8') as f:
+                    f.write('')
+                try:
+                    reads.get(timeout=5)
+                except queue.Empty:
+                    self.fail('touching loop.wake did not trigger an immediate GitHub read')
+                self.assertEqual(asked, [], f'unchanged GitHub read after loop.wake asked for a snapshot: {asked}')
+            finally:
+                done.set()
+                s.github_wake.set()
+                t.join(10)
+        self.assertFalse(t.is_alive(), 'run() did not stop')
+
+    def test_first_snapshot_emits_issuesNow_for_issue_filed_during_build(self):
+        # E3 (1). Bug caught: updating baseline in send_snapshot() without re-comparing left an issue filed during the
+        # first build (while baseline was None) invisible until the next whole snapshot build.
+        self._write_pack()
+        s = self.stream()
+        s.started = True
+        sent = []
+        self.send.side_effect = lambda kind, **kw: sent.append((kind, kw))
+
+        with open(os.path.join(s.github, 'issues'), 'w', encoding='utf-8') as f:
+            json.dump([self._issue(1, labels=['P1']), self._issue(42, title='Filed early', labels=['P1'])], f)
+        s.send_issues_now()
+        self.assertEqual(sent, [], 'no issuesNow before first baseline')
+
+        first = snap('2026-12-21T00:00:01Z', 0)
+        first['queue'] = {'order': [{'issue': 1}], 'holding': [], 'waiting': [], 'skipped': []}
+        s.send_snapshot('start', time.monotonic(), first)
+        self.assertEqual([k for k, _ in sent], ['snapshot', 'live', 'issuesNow'])
+        self.assertEqual([x['issue'] for x in sent[-1][1]['issues']], [42])
+
+    def test_snapshot_with_stale_hold_emits_issuesNow_with_held_false(self):
+        # E3 (2). Bug caught: holding #7, starting a build that reads that hold, releasing #7 before the build ends
+        # (emitting []), then landing the snapshot with #7 held left #7 stuck held with no held:false line.
+        self._write_pack()
+        s = self.stream()
+        s.started = True
+        sent = []
+        self.send.side_effect = lambda kind, **kw: sent.append((kind, kw))
+
+        ctl = os.path.join(self.state, 'control.json')
+        with open(os.path.join(s.github, 'issues'), 'w', encoding='utf-8') as f:
+            json.dump([self._issue(7, title='Toggled', labels=['P1'])], f)
+        with open(ctl, 'w', encoding='utf-8') as f:
+            json.dump({'held': []}, f)
+        queued = snap('2026-12-21T00:00:02Z', 0)
+        queued['queue'] = {'order': [{'issue': 7}], 'holding': [], 'waiting': [], 'skipped': []}
+        s.send_snapshot('record', time.monotonic(), queued)
+        sent.clear()
+
+        with open(ctl, 'w', encoding='utf-8') as f:
+            json.dump({'held': [7]}, f)
+        s.send_issues_now()
+        self.assertEqual([(k, [(x['issue'], x['held']) for x in kw['issues']]) for k, kw in sent],
+                         [('issuesNow', [(7, True)])])
+
+        build_started, release_build = threading.Event(), threading.Event()
+
+        def mid_hold_snapshot(*_):
+            build_started.set()
+            release_build.wait(10)
+            res = snap('2026-12-21T00:00:03Z', 0)
+            res['queue'] = {'order': [], 'holding': [{'issue': 7}], 'waiting': [], 'skipped': []}
+            return subprocess.CompletedProcess(['snapshot'], 0, json.dumps(res), '')
+
+        sent.clear()
+        s.pending = 'control'
+        snap_t = threading.Thread(target=lambda: self._run_one_snap(s), daemon=True)
+        with mock.patch.object(watch, 'run_snapshot', mid_hold_snapshot):
+            snap_t.start()
+            try:
+                self.assertTrue(build_started.wait(5), 'snapshot build never started')
+                with open(ctl, 'w', encoding='utf-8') as f:
+                    json.dump({'held': []}, f)
+                s.send_issues_now()
+                self.assertEqual([(k, kw['issues']) for k, kw in sent], [('issuesNow', [])])
+                sent.clear()
+            finally:
+                release_build.set()
+                snap_t.join(5)
+        self.assertFalse(snap_t.is_alive(), 'snapshot thread did not stop')
+        self.assertEqual([k for k, _ in sent], ['snapshot', 'live', 'issuesNow'])
+        self.assertEqual([(x['issue'], x['held']) for x in sent[-1][1]['issues']], [(7, False)])
+
+
 if __name__ == '__main__':
     unittest.main()

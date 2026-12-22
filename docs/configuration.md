@@ -1054,9 +1054,11 @@ filed before keeps its entries.
 ## Self-heals fix
 
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
-`conveyor.sh control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets a model in the control record, and
-that setting wins over the pack. The rows **Fix: fixer**, **Fix: judge** and **Fix: larger model** of **Self-heals**
-on the Rules tab set it too. **Default** shows the model the step will use ([Board](board.md)).
+`conveyor.sh control heals fix.fixer|fix.judge|fix.second [<cli>] <model> [<effort>]` sets a model in the control
+record, and that setting wins over the pack. The five **Self-heals** rows on the Rules tab (**Models & AI**) set
+**Check: first reader**, **Check: second reader**, **Fix: fixer**, **Fix: judge** and **Fix: larger model** with CLI,
+model and effort menus; click **Save** to save a row, **Cancel** to discard edits, or **Undo** to restore the previous
+step setting. **Default** shows the model the step will use ([Board](board.md)).
 
 For both check readers and each fix step the pack leaves unset, Conveyor reads `defaults.heals` in
 `control-defaults.json`. If the default is absent from the Claude models in force, Conveyor names
@@ -1441,8 +1443,8 @@ The Cost panel shows the picked cards in a table with one row for each group and
 
 A judge replay tells you how a different judge would rule on the findings that your judge already ruled on. It runs
 only when you start it. Start it from the Cost panel on the Board, or with
-`conveyor.sh pick replay judge <model> [<effort>] [--last <n>]`. Any well-formed model of an installed CLI works,
-naming its CLI if needed. With no effort, the effort is medium.
+`conveyor.sh pick replay judge [<cli>] <model> [<effort>] [--last <n>]`. Any well-formed model of an installed CLI works.
+Name its CLI before the model if needed. With no effort, the effort is medium.
 
 The replay takes the newest review lines, in the card records and the retried lines, where the judge accepted,
 declined or ruled OUTSIDE findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
@@ -1847,6 +1849,20 @@ before restarting. If a card is running, a release run is under way, a card wait
 issue or queued card is ready in any project, the update stops with state `idle` and reason `belt-busy` and writes no
 restart marker. The next update pass checks again. A manual `self-update apply` drains as before. A card that becomes
 ready during the short restart waits only for `RESTART_LIMIT`.
+
+An automatic update does not repeat a target commit whose last automatic attempt ended `failed` or `cancelled`. Before
+it starts an apply, the Board's update pass and `self-update apply --auto` read `self-update-history.jsonl` in
+`~/.config/conveyor/machine/`. If the last entry for the target commit is an automatic attempt with state `failed`,
+automatic update skips it with the reason `failed-before`. If it is an automatic attempt with state `idle` and error
+`cancelled`, automatic update skips it with the reason `cancelled-before`. If `self-update-history.jsonl` is a symlink
+or cannot be read, automatic update skips it with the reason `history-invalid`. A new target commit or a manual
+`self-update apply` clears the skip for that target, and the Board's update row shows the skip reason.
+
+When a loop turn starts no card because the machine holds back new cards, the loop prints the refusal reason from
+`room.json` once until the reason changes. This covers the machine cap, the host pause, another project's turn, an
+unread host file, a machine lock timeout, and a restart marker. For a restart marker, the loop prints the reason once
+for each marker. It does not repeat that line while the same marker stays in place. That includes when the marker moves
+into the applying step or when another refusal happens in between.
 
 On the Board, any signed-in user can view update status and the version list. Only a Board admin can change update
 policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board
@@ -2278,8 +2294,10 @@ order ([Models](#models)).
 
 Every project can use every installed CLI and model. A model set with its CLI runs as set. A model set without a CLI
 runs on the CLI whose catalogue lists it, else by prefix (`claude-` for Claude, `gpt-` for Codex, `opencode:` for
-OpenCode, `gemini-` for Antigravity). Any other name is refused and asks you to name its CLI. A seat whose CLI is not
-installed does not start, and `conveyor.sh doctor` names it.
+OpenCode, `gemini-` for Antigravity). Any other name is refused and asks you to name its CLI. If a builder or reviewer
+in the control record already has such a name with no CLI, it runs on the default seat. The loop and
+`conveyor.sh doctor` print a warning that names the seat and model and asks you to name its CLI. The loop prints it
+once, then only when it changes. A seat whose CLI is not installed does not start, and `conveyor.sh doctor` names it.
 
 Models can run on a second route: an API proxy, or the provider's own API with your own key. `claudeProxy` in the
 host file, or the pack's `models.claudeProxy`, sets the route for Claude. `codexProxy` in the host file sets the
