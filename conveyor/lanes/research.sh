@@ -210,7 +210,7 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       rq=$(. "$HERE/../lib/requires.sh" && req_guards --require) || { echo "conveyor: $rq" >&2; return 1; }
       claudesettings || return 1
       settings=$w/.claude/settings.local.json
-      launch=(claude --strict-mcp-config --mcp-config /dev/null "${mode_args[@]}") ;;
+      launch=(claude --strict-mcp-config --mcp-config '{"mcpServers":{}}' "${mode_args[@]}") ;;
     codex)
       local CODEX_PX=() cxguard=${jail%/lanes/*}/codex/guard.mjs h
       researchsettings codex || return 1

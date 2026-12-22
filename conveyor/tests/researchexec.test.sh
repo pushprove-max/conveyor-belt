@@ -81,7 +81,7 @@ researchexec_yolo() { # <cli> <jq assertion>
 # Verify `lane research exec --cli <cli> --mode yolo` across all four CLIs using the prepared worktree.
 researchexec_check_yolo() {
   tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}'
-  researchexec_yolo claude '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null", "--permission-mode", "bypassPermissions"]'
+  researchexec_yolo claude '.args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "bypassPermissions"]'
   tune '.lanes.research = {cli:"codex", model:"x", effort:"high"}'
   researchexec_yolo codex '(.args | index("--dangerously-bypass-approvals-and-sandbox") != null)
      and (.args | index("--sandbox") != null and index("danger-full-access") != null)
@@ -151,7 +151,7 @@ t_researchexec() {
     || fail "claude exec failed: $(cat "$STUB/exec-claude.out")"
   rec=$STUB/exec-claude.json
   jq -e --arg w "$(cd "$w" && pwd -P)" \
-    '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "/dev/null", "--permission-mode", "auto"]' "$rec" >/dev/null \
+    '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' "$rec" >/dev/null \
     || fail "claude exec wrong cwd or argv: $(cat "$rec")"
   researchexec_oldclaude "$w"
   jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports" --arg ld "$ld" \
@@ -386,7 +386,7 @@ t_researchclaudeabsent() {
     || fail "standalone claude create failed: $(cat "$STUB/rc-create.out")"
   (cd "$w" && unset CLAUDE_PLUGIN_ROOT && loop lane research exec --cli claude) > "$STUB/rc-exec.out" 2>&1 \
     || fail "standalone claude exec failed: $(cat "$STUB/rc-exec.out")"
-  jq -e '.args == ["--strict-mcp-config", "--mcp-config", "/dev/null", "--permission-mode", "auto"]' "$STUB/exec-claude.json" >/dev/null \
+  jq -e '.args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' "$STUB/exec-claude.json" >/dev/null \
     || fail "standalone claude exec args mismatch: $(cat "$STUB/exec-claude.json")"
 }
 

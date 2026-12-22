@@ -34,7 +34,7 @@ t_researchmcp() {
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}
     | .models = (.models // {})'
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"&& claude --strict-mcp-config --mcp-config /dev/null --permission-mode auto" ]] &&
+  [[ $out == *"&& claude --strict-mcp-config --mcp-config $(printf %q '{"mcpServers":{}}') --permission-mode auto" ]] &&
     jq -e '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}' "$w/.claude/settings.local.json" >/dev/null ||
     fail "default Claude launch inherits MCP: $out"
 
