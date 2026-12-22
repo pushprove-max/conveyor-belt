@@ -4,7 +4,6 @@
   'use strict';
 
   const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-  const CLIPBOARD_READ_UNAVAILABLE = 'Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.';
   const CLIPBOARD_EMPTY = 'The clipboard has no text or image to paste.';
   const COPY_OK_NOTICE = 'Copied selected text.';
   const COPY_FAIL_NOTICE = 'Clipboard write is unavailable. Allow clipboard access and try again.';
@@ -154,25 +153,45 @@
     return null;
   }
 
+  let pasteReadSeq = 0;
+
   function startClipboardRead(clip) {
     const useRead = Boolean(clip && typeof clip.read === 'function');
-    if (!useRead && (!clip || typeof clip.readText !== 'function')) return null;
+    if (!useRead && (!clip || typeof clip.readText !== 'function')) {
+      return { missing: true };
+    }
     try {
       return { useRead, promise: useRead ? clip.read() : clip.readText() };
-    } catch {
-      return null;
+    } catch (err) {
+      return { error: err };
     }
+  }
+
+  function isPasteReadStale(ctx, targetId, entry, seq) {
+    const ui = window.DASH_TERM_UI;
+    const { state } = ctx;
+    if (seq !== pasteReadSeq || state.unloading || !state.unlocked) return true;
+    if (entry.disposed || state.tabs.get(targetId) !== entry) return true;
+    if (ui.isInputBlocked(ctx) || state.activeId !== targetId) return true;
+    const liveEntry = ui.activeEntryOf(state);
+    return !ui.activeSessionOf(state) || !ui.isEntryConnected(liveEntry);
   }
 
   async function handleTouchPaste(ctx) {
     const ui = window.DASH_TERM_UI;
+    const pasteBox = window.DASH_TERM_PASTEBOX;
     const { state, actions } = ctx;
     const entry = ui.activeEntryOf(state);
     if (ui.isInputBlocked(ctx) || !ui.isEntryConnected(entry)) return;
     const targetId = entry.id;
+    const seq = (pasteReadSeq += 1);
     const pending = startClipboardRead(window.navigator && window.navigator.clipboard);
-    if (!pending) {
-      actions.showNotice(CLIPBOARD_READ_UNAVAILABLE, null, true);
+    if (pending.missing) {
+      pasteBox.openPasteBox(ctx, targetId, pasteBox.NO_CLIPBOARD_REASON);
+      return;
+    }
+    if ('error' in pending) {
+      pasteBox.openPasteBox(ctx, targetId, pending.error);
       return;
     }
     let result;
@@ -183,19 +202,18 @@
         const raw = await pending.promise;
         result = typeof raw === 'string' && raw ? { kind: 'text', text: raw } : null;
       }
-    } catch {
-      actions.showNotice(CLIPBOARD_READ_UNAVAILABLE, null, true);
+    } catch (err) {
+      if (isPasteReadStale(ctx, targetId, entry, seq)) return;
+      pasteBox.openPasteBox(ctx, targetId, err);
       return;
     }
-    if (ui.isInputBlocked(ctx) || state.activeId !== targetId) return;
-    const liveEntry = ui.activeEntryOf(state);
-    const session = ui.activeSessionOf(state);
-    if (!session || !ui.isEntryConnected(liveEntry)) return;
+    if (isPasteReadStale(ctx, targetId, entry, seq)) return;
     if (!result) {
       actions.showNotice(CLIPBOARD_EMPTY);
       return;
     }
-    if (!liveEntry.adapter) return;
+    const liveEntry = ui.activeEntryOf(state);
+    if (!liveEntry || !liveEntry.adapter) return;
     if (result.kind === 'image') {
       await uploadAndPasteImage(ctx, liveEntry, result.blob, result.type);
     } else {

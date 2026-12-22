@@ -230,3 +230,69 @@ t_hcmockupmaxrefuse() {
       || fail "invalid mockup-max.json ($bad) gave exit $rc: $out"
   done
 }
+
+# Bug it catches: auto decide wrote a fixed Reversible line that claimed the Board can replace an answered decision and
+# implied --correct reverses any decision after the loop or a session already acted on it.
+t_hcreversible() {
+  hcauto
+  local log line c0=c20261201T000000-main-0 c7=c20261201T000000-main-7
+  log=$(jq -r '.log' "$ST/auto/mode.json") && [ -f "$log" ] || fail "auto on wrote no log"
+  hcblock blocked-c5 "Card c5 (#5) is blocked with its work kept: check stopped. What should the engine do with it?"
+  hcdec add "yes-$c0" "Card $c0 (#0) needs your yes on a visible change: button colour." 'Approve and retry' \
+    "conveyor engine: card $c0 held for your yes" --options '["Approve and retry","Leave it held"]' > /dev/null 2>&1 || fail "yes-$c0 could not be added"
+  hcdec add "ask-$c7" "Card $c7 (#7) asks: keep the old label?" '1. Keep' \
+    "conveyor engine: card $c7 asked at 2026-12-01T00:00:00Z" --options '["1. Keep","2. Rename"]' > /dev/null 2>&1 || fail "ask-$c7 could not be added"
+  hcdec add mainred-8 "Issue #8 was filed by the nightly whole test for a test that fails on main (x.test.sh), and the engine holds it. What should the engine do with it?" \
+    'Release it, first in the order' "conveyor engine: issue #8 held" --options '["Release it, first in the order","Leave it held"]' > /dev/null 2>&1 || fail "mainred-8 could not be added"
+  hcdec add ask-2026-12-22 "Keep the old wording?" 'Keep' AskUserQuestion --options '["Keep","Change"]' > /dev/null 2>&1 || fail "ask-2026-12-22 could not be added"
+  hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"
+  revline() {
+    awk -v p=" $1: " '/^### / { on = (index($0, p) > 0); next } on && /^- \*\*Reversible:\*\* / { print; exit }' "$log"
+  }
+  line=$(revline blocked-c5)
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer blocked-c5 <answer> --correct\`."* && $line == *"\`conveyor.sh shut 5\`"* && $line != *Board* ]] \
+    || fail "blocked-c5 Reversible line was wrong: $line"
+  line=$(revline "yes-$c0")
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer yes-$c0 <answer> --correct\`."* && $line == *"\`conveyor.sh shut $c0\`"* && $line != *Board* ]] \
+    || fail "yes-$c0 Reversible line was wrong: $line"
+  line=$(revline "ask-$c7")
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer ask-$c7 <answer> --correct\`."* && $line == *"\`conveyor.sh shut $c7\`"* && $line != *Board* ]] \
+    || fail "ask-$c7 Reversible line was wrong: $line"
+  line=$(revline mainred-8)
+  [[ $line == *"only until the loop takes the step, with \`decision.sh answer mainred-8 <answer> --correct\`."* && $line == *"\`conveyor.sh control hold 8\`"* && $line == *"\`conveyor.sh shut 8\`"* && $line != *Board* ]] \
+    || fail "mainred-8 Reversible line was wrong: $line"
+  line=$(revline ask-2026-12-22)
+  [[ $line == *"only the recorded answer, with \`decision.sh answer ask-2026-12-22 <answer> --correct\`. That does not undo what a session did on it."* && $line != *Board* && $line != *"conveyor.sh shut"* ]] \
+    || fail "ask-2026-12-22 Reversible line was wrong: $line"
+}
+
+# Bug it catches (#3970): auto decide held a question only for reserved words, profile items, past rulings or repeated
+# blocks, so a question marked hard to undo (ONE-WAY: ) was answered without the owner in auto on or narrow.
+t_hconeway() {
+  hcauto
+  local log
+  log=$(jq -r '.log' "$ST/auto/mode.json") && [ -f "$log" ] || fail "auto on wrote no log"
+  hcdec add oneway-1 'ONE-WAY: Change the saved file format?' 'Change' AskUserQuestion --options '["Change","Keep"]' > /dev/null 2>&1 || fail "oneway-1 could not be added"
+  hcdec add ask-c1 'Card c1 (#5) asks: ONE-WAY: Rename the public command?' 'Rename' 'conveyor engine: card c1 asked at 2026-12-22T00:00:00Z' --options '["Rename","Keep"]' > /dev/null 2>&1 || fail "ask-c1 could not be added"
+  hcdec add mid-1 'Use a one-way migration step?' 'Yes' AskUserQuestion --options '["Yes","No"]' > /dev/null 2>&1 || fail "mid-1 could not be added"
+  hcdec add lower-1 'one-way: Pick the dark theme?' 'Dark' AskUserQuestion --options '["Dark","Light"]' > "$T/$CASE/add.out" 2>&1 || fail "lower-1 could not be added: $(cat "$T/$CASE/add.out")"
+  hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide (on) failed: $(cat "$T/$CASE/out")"
+  hcopen oneway-1 || fail "auto on answered a ONE-WAY: question"
+  hcopen ask-c1 || fail "auto on answered a build's ONE-WAY: question"
+  grep -qxF -- '- oneway-1: ONE-WAY: Change the saved file format? (hard to undo)' "$log" \
+    || fail "auto on log did not list oneway-1 as hard to undo: $(cat "$log")"
+  grep -qxF -- '- ask-c1: Card c1 (#5) asks: ONE-WAY: Rename the public command? (hard to undo)' "$log" \
+    || fail "auto on log did not list ask-c1 as hard to undo: $(cat "$log")"
+  ! hcopen mid-1 || fail "auto on held an unmarked question with one-way in the middle"
+  ! hcopen lower-1 || fail "auto on held a lowercase one-way: question"
+  # Switch to narrow with a matching ruling for oneway-1: the ONE-WAY: mark must still hold it as hard to undo.
+  hcloop auto off > /dev/null 2>&1 || fail "auto off failed"
+  hcloop auto narrow > /dev/null 2>&1 || fail "auto narrow failed"
+  log=$(jq -r '.log' "$ST/auto/mode.json") && [ -f "$log" ] || fail "auto narrow wrote no log"
+  jq -cn '{id: "r1", utc: "2026-12-22T00:00:00Z", source: "ask", question: "ONE-WAY: Change the saved file format?", answer: "Change (Recommended)", pick: "recommended"}' > "$T/$CASE/rulings.jsonl" \
+    || fail "rulings.jsonl could not be written"
+  hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide (narrow) failed: $(cat "$T/$CASE/out")"
+  hcopen oneway-1 || fail "auto narrow answered a ONE-WAY: question that matched a ruling"
+  grep -qxF -- '- oneway-1: ONE-WAY: Change the saved file format? (hard to undo)' "$log" \
+    || fail "auto narrow log did not list oneway-1 as hard to undo: $(cat "$log")"
+}

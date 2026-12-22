@@ -273,9 +273,9 @@ test('phone viewport collapses rail into toggleable sheet and touch keys emit AN
   }
 });
 
-// Bug it catches (#3732, D1): touch Paste opened a confirmation modal instead of sending directly via
-// adapter.paste(), or silently ignored clipboard read failures.
-test('touch Paste sends multiline and single-line text via adapter.paste() without a modal and reports denied clipboard', async () => {
+// Bug it catches (#3732, D1; updated #3969): touch Paste sends directly via adapter.paste() without a modal when
+// clipboard read works, and opens #modal-paste with the error reason when clipboard read is refused.
+test('touch Paste sends multiline and single-line text via adapter.paste() without a modal and opens paste box on denial', async () => {
   const sessions = [{ id: 's-clip', kind: 'shell-local', repo: 'api', label: 'Foreman · api' }];
   let nextClip = 'echo first\necho second\necho third';
   let rejectClip = false;
@@ -298,7 +298,7 @@ test('touch Paste sends multiline and single-line text via adapter.paste() witho
     // Multiline clipboard routes straight through adapter.paste() with bracketed paste and no modal.
     pasteBtn.click();
     await settle();
-    assert.equal(doc.getElementById('modal-paste'), null);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.deepEqual(adapters[0].pasteCalls, [nextClip]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), {
       type: 'userInput',
@@ -309,15 +309,15 @@ test('touch Paste sends multiline and single-line text via adapter.paste() witho
     nextClip = 'ls -la';
     pasteBtn.click();
     await settle();
-    assert.equal(doc.getElementById('modal-paste'), null);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.equal(adapters[0].pasteCalls.at(-1), 'ls -la');
 
-    // Clipboard read failure shows a visible notice rather than swallowing silently.
+    // Clipboard read failure opens the paste box with the refusal reason rather than swallowing silently.
     rejectClip = true;
     pasteBtn.click();
     await settle();
-    assert.equal(doc.getElementById('term-notice').hidden, false);
-    assert.match(doc.getElementById('term-notice').textContent, /Clipboard read is unavailable/);
+    assert.equal(doc.getElementById('modal-paste').hidden, false);
+    assert.equal(doc.getElementById('paste-reason').textContent, 'Reason: Error: denied');
   } finally {
     page.close();
   }
@@ -326,13 +326,13 @@ test('touch Paste sends multiline and single-line text via adapter.paste() witho
 // Bug it catches (#3714 F1, #3757): switching tabs must clear the launch-time external Foreman notice,
 // while transient clipboard error notices must persist across tab switches and background WS events.
 test('tab switch clears external Foreman notice while clipboard error notice persists across tab switches and WS events', async () => {
-  const existing = { id: 's-shell', kind: 'shell-local', repo: 'web', label: 'web shell' };
+  const existing = { id: 's-shell', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux attach -t '=s-shell'" };
   const foremen = [
     { repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null },
   ];
   const created = { id: 's-ext', kind: 'foreman', cli: 'codex', repo: 'api', external: true, label: 'api foreman (codex)' };
   const clipboard = {
-    readText: async () => { throw new Error('denied'); },
+    writeText: async () => { throw new Error('denied'); },
   };
   const page = await bootTerminalPage({
     width: 1280,
@@ -381,16 +381,16 @@ test('tab switch clears external Foreman notice while clipboard error notice per
 
     // Connect s-ext while s-shell stays active, then trigger clipboard error on s-shell.
     sockets[1].open();
-    doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+    doc.getElementById('btn-sbar-attach').click();
     await settle();
     assert.equal(notice.hidden, false);
-    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    assert.match(notice.textContent, /Clipboard write is unavailable/);
 
     // Switch to already-connected Foreman tab -> clipboard error notice persists instead of being wiped.
     extTab().click();
     await settle();
     assert.equal(notice.hidden, false);
-    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    assert.match(notice.textContent, /Clipboard write is unavailable/);
     assert.equal(sockets.length, 2, 'switching between already-connected tabs must not open new sockets');
   } finally {
     page.close();
@@ -918,13 +918,13 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
   }
 });
 
-const NOTICE_TEST_SESSION = { id: 's-clip', kind: 'shell-local', repo: 'api', label: 'api shell' };
-const NOTICE_CLIP_ERR = 'Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.';
+const NOTICE_TEST_SESSION = { id: 's-clip', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: "tmux attach -t '=s-clip'" };
+const NOTICE_CLIP_ERR = "Clipboard write is unavailable. Attach command: tmux attach -t '=s-clip'";
 
 function bootNoticePage(width, extraTerms = {}) {
   return bootTerminalPage({
     width,
-    clipboard: { readText: async () => { throw new Error('denied'); } },
+    clipboard: { writeText: async () => { throw new Error('denied'); } },
     fetchHandler: (target, opts) => {
       const method = (opts && opts.method) || 'GET';
       if (target === '/api/terms' && method === 'GET') {
@@ -958,7 +958,7 @@ test('dismiss button clears sticky clipboard notice and refits terminal on touch
     await settle();
     sockets[0].open();
 
-    doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+    doc.getElementById('btn-sbar-attach').click();
     await settle();
     assert.equal(notice.hidden, false);
     assert.equal(dismissBtn.hidden, false);
@@ -985,7 +985,7 @@ test('dismiss button clears sticky clipboard notice and refits terminal on touch
 test('dismiss button returns focus to active terminal on desktop', async () => {
   const page = await bootNoticePage(1200);
   try {
-    const { w, doc, sockets, adapters } = page;
+    const { doc, sockets, adapters } = page;
     const notice = doc.getElementById('term-notice');
     const dismissBtn = doc.getElementById('btn-notice-dismiss');
 
@@ -994,7 +994,7 @@ test('dismiss button returns focus to active terminal on desktop', async () => {
     await settle();
     sockets[0].open();
 
-    adapters[0].onPasteShortcut(new w.KeyboardEvent('keydown', { key: 'v', ctrlKey: true, shiftKey: true, cancelable: true }));
+    doc.getElementById('btn-sbar-attach').click();
     await settle();
     assert.equal(notice.hidden, false);
     assert.equal(notice.textContent, NOTICE_CLIP_ERR);
@@ -1031,7 +1031,7 @@ test('dismiss button stays hidden for lasting hostError and reveals it after dis
     await settle();
     sockets[0].open();
 
-    doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+    doc.getElementById('btn-sbar-attach').click();
     await settle();
     assert.equal(notice.hidden, false);
     assert.equal(notice.textContent, NOTICE_CLIP_ERR);
@@ -1536,6 +1536,292 @@ test('embedded /terminal skips visualViewport listeners and never pins #term-she
     assert.equal(shell.classList.contains('vv-pin'), false);
     assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
     assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3969): paste box dialog failed to open on refused/missing clipboard reads, failed to send pasted
+// text/images after closing, leaked text on Cancel/Escape, or sent to a disconnected/switched session.
+function bootPasteBoxPage({ clipboard = null, sessions = [{ id: 's-pb', kind: 'shell-local', repo: 'api', label: 'api shell' }], savedPath = '/tmp/conveyor-term-images/s-pb/shot.png' } = {}) {
+  return bootTerminalPage({
+    width: 390,
+    clipboard,
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      if (url === '/api/terms/s-pb/image' && method === 'POST') {
+        return jsonResp({ path: savedPath });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+}
+
+function makeDeniedError() {
+  const err = new Error('Read permission denied.');
+  err.name = 'NotAllowedError';
+  return err;
+}
+
+// Bug it catches (#3969, D1, D2, D5): rejected read() did not open #modal-paste with name/message and focus,
+// multiline paste event did not send both lines once and close, or Cancel/Escape left stale text.
+test('paste box opens on NotAllowedError, sends pasted multiline text once, and clears on Cancel and Escape', async () => {
+  let mode = 'deny';
+  let readCalls = 0;
+  const page = await bootPasteBoxPage({
+    clipboard: {
+      read: async () => {
+        readCalls += 1;
+        if (mode === 'deny') throw makeDeniedError();
+        return [{ types: ['text/plain'], getType: async () => new Blob(['from-clipboard'], { type: 'text/plain' }) }];
+      },
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-pb"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const modal = doc.getElementById('modal-paste');
+    const reason = doc.getElementById('paste-reason');
+    const input = doc.getElementById('paste-input');
+    const submit = doc.getElementById('paste-submit');
+    const pasteBtn = doc.querySelector('.touch-key[data-touch-key="Paste"]');
+
+    // D1: read() rejects with NotAllowedError -> dialog opens with reason and focused textarea.
+    pasteBtn.click();
+    await settle();
+    assert.equal(modal.hidden, false);
+    assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), true);
+    assert.equal(reason.textContent, 'Reason: NotAllowedError: Read permission denied.');
+    assert.equal(doc.activeElement, input);
+    assert.equal(submit.disabled, true);
+    assert.equal(readCalls, 1);
+
+    // D2: paste event with two lines sends both lines once through adapter.paste() and closes dialog.
+    const twoLines = 'echo line one\necho line two';
+    const ev = new w.Event('paste', { bubbles: true, cancelable: true });
+    ev.clipboardData = { getData: (t) => (t === 'text/plain' ? twoLines : '') };
+    input.dispatchEvent(ev);
+    assert.equal(ev.defaultPrevented, true);
+    assert.equal(modal.hidden, true);
+    assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), false);
+    assert.deepEqual(adapters[0].pasteCalls, [twoLines]);
+
+    // D5: Cancel closes without sending and clears the field for the next open.
+    pasteBtn.click();
+    await settle();
+    input.value = 'secret draft';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(submit.disabled, false);
+    doc.getElementById('paste-cancel').click();
+    assert.equal(modal.hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, [twoLines]);
+
+    pasteBtn.click();
+    await settle();
+    assert.equal(modal.hidden, false);
+    assert.equal(input.value, '');
+    assert.equal(submit.disabled, true);
+
+    // D5: Escape also closes without sending and clears the field.
+    input.value = 'escape draft';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    assert.equal(modal.hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, [twoLines]);
+
+    // D7: successful read() pastes directly in one read and keeps dialog closed.
+    mode = 'ok';
+    const readsBefore = readCalls;
+    pasteBtn.click();
+    await settle();
+    await settle();
+    assert.equal(readCalls, readsBefore + 1);
+    assert.equal(modal.hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, [twoLines, 'from-clipboard']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3969, D3, D4, D6): image paste inside #modal-paste failed to upload/paste after closing,
+// input events sent prematurely, or Send to terminal cleared/sent when the session disconnected.
+test('paste box uploads pasted image, holds typed input until Send, and keeps text when disconnected', async () => {
+  const savedPath = '/tmp/conveyor-term-images/s-pb/shot.png';
+  const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+  const page = await bootPasteBoxPage({
+    savedPath,
+    clipboard: { read: async () => { throw makeDeniedError(); } },
+  });
+  try {
+    const { w, doc, calls, sockets, adapters } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-pb"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const modal = doc.getElementById('modal-paste');
+    const input = doc.getElementById('paste-input');
+    const submit = doc.getElementById('paste-submit');
+    const errEl = doc.getElementById('paste-error');
+    const pasteBtn = doc.querySelector('.touch-key[data-touch-key="Paste"]');
+
+    // D3: paste event with image closes dialog, uploads to /api/terms/s-pb/image, and pastes path + space.
+    pasteBtn.click();
+    await settle();
+    const imgEv = new w.Event('paste', { bubbles: true, cancelable: true });
+    imgEv.clipboardData = {
+      items: [{ type: 'image/png', getAsFile: () => pngBlob }],
+      getData: () => '',
+    };
+    input.dispatchEvent(imgEv);
+    assert.equal(imgEv.defaultPrevented, true);
+    assert.equal(modal.hidden, true);
+    await settle();
+    await settle();
+    assert.equal(calls.filter((c) => c.url === '/api/terms/s-pb/image').length, 1);
+    assert.deepEqual(adapters[0].pasteCalls, [`${savedPath} `]);
+
+    // D4: input event alone sends nothing; clicking Send to terminal sends it and closes the dialog.
+    pasteBtn.click();
+    await settle();
+    input.value = 'typed from strip';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(submit.disabled, false);
+    assert.deepEqual(adapters[0].pasteCalls, [`${savedPath} `]);
+    submit.click();
+    assert.equal(modal.hidden, true);
+    assert.deepEqual(adapters[0].pasteCalls, [`${savedPath} `, 'typed from strip']);
+
+    // D6: when the session is no longer connected, Send sends nothing, keeps text, and shows the error.
+    pasteBtn.click();
+    await settle();
+    input.value = 'keep me';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    sockets[0].close(1006, 'lost');
+    submit.click();
+    assert.equal(modal.hidden, false);
+    assert.equal(input.value, 'keep me');
+    assert.equal(errEl.hidden, false);
+    assert.equal(errEl.textContent, 'The session is not connected.');
+    assert.deepEqual(adapters[0].pasteCalls, [`${savedPath} `, 'typed from strip']);
+
+    // E2 (#3969): pasting new text while disconnected replaces existing field text instead of dropping it.
+    const discPaste = new w.Event('paste', { bubbles: true, cancelable: true });
+    discPaste.clipboardData = { getData: (t) => (t === 'text/plain' ? 'replacement' : '') };
+    input.dispatchEvent(discPaste);
+    assert.equal(discPaste.defaultPrevented, true);
+    assert.equal(modal.hidden, false);
+    assert.equal(input.value, 'replacement');
+    assert.equal(submit.disabled, false);
+    assert.equal(errEl.hidden, false);
+    assert.equal(errEl.textContent, 'The session is not connected.');
+    assert.deepEqual(adapters[0].pasteCalls, [`${savedPath} `, 'typed from strip']);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3969): missing clipboard API did not show the required reason text, or a late clipboard
+// rejection after tab switch, lock, or close popped the paste box unexpectedly.
+test('paste box shows missing-clipboard reason and ignores stale rejections after tab switch, lock, and close', async () => {
+  let rejectPending = null;
+  let locked = false;
+  const page = await bootTerminalPage({
+    width: 390,
+    clipboard: {
+      read: () => new Promise((_resolve, reject) => { rejectPending = reject; }),
+    },
+    fetchHandler: (url, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (url === '/api/terms' && method === 'GET') {
+        return jsonResp({
+          mode: 'admin-mfa',
+          enrolled: true,
+          unlocked: !locked,
+          sessions: locked ? [] : [
+            { id: 's-pb', kind: 'shell-local', repo: 'api', label: 'api shell' },
+            { id: 's-other', kind: 'shell-local', repo: 'web', label: 'web shell' },
+          ],
+          targets: [],
+        });
+      }
+      if (url === '/api/terms/ticket' && method === 'POST') {
+        const body = JSON.parse(opts.body);
+        return jsonResp({ ticket: `tok-${body.sessionId}`, sessionId: body.sessionId, expiresIn: 15 });
+      }
+      if (url === '/api/terms/lock' && method === 'POST') {
+        locked = true;
+        return jsonResp({ ok: true });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-pb"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const modal = doc.getElementById('modal-paste');
+    const pasteBtn = doc.querySelector('.touch-key[data-touch-key="Paste"]');
+
+    // Rejecting after a tab switch must not open the paste box.
+    pasteBtn.click();
+    const staleAfterSwitch = rejectPending;
+    doc.querySelector('#srail-list .sitem[data-session-id="s-other"]').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    staleAfterSwitch(makeDeniedError());
+    await settle();
+    assert.equal(modal.hidden, true);
+
+    // Rejecting after the active socket closes must not open the paste box.
+    pasteBtn.click();
+    const staleAfterClose = rejectPending;
+    sockets[1].close(1000, 'closed');
+    await settle();
+    staleAfterClose(makeDeniedError());
+    await settle();
+    assert.equal(modal.hidden, true);
+
+    // Missing navigator.clipboard opens the paste box with the fallback reason text.
+    const savedClip = w.navigator.clipboard;
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[2].open();
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+    pasteBtn.click();
+    await settle();
+    assert.equal(modal.hidden, false);
+    assert.equal(doc.getElementById('paste-reason').textContent, 'Reason: this browser gives no clipboard access');
+    doc.getElementById('paste-cancel').click();
+    assert.equal(modal.hidden, true);
+
+    // Rejecting after locking the page must not open the paste box.
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: savedClip });
+    pasteBtn.click();
+    const staleAfterLock = rejectPending;
+    doc.getElementById('btn-lock-toggle').click();
+    await settle();
+    await settle();
+    assert.equal(doc.getElementById('btn-lock-toggle').textContent, 'Unlock');
+    staleAfterLock(makeDeniedError());
+    await settle();
+    assert.equal(modal.hidden, true);
   } finally {
     page.close();
   }

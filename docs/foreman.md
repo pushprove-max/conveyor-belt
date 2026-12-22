@@ -545,7 +545,8 @@ seconds again:
   Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
   This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.
   `foreman.sh ask <project> foreman status` shows only that project. Its Needs-you lines leave out those issues
-  even when the project is on another machine.
+  even when the project is on another machine. This wake also leaves out the parent issue of a plan with two or
+  more issues that **File and queue** (`plan file <id> --queue`) keeps held.
 - A held card has no GitHub issue. The wake gives its ID and title. Use `conveyor.sh control release <card>`
   to let the loop build it or `conveyor.sh shut <card>` to drop it.
 - The file of a held review follow-up card changed on main after the card was made (the part `its file changed on
@@ -1270,12 +1271,18 @@ asks the host about the record over ssh. Open decisions for that record come fro
 - `/conveyor-belt:away`: the owner is away. The Foreman works by the owner's own away rules, the file that the host
   file names as `foreman.away`.
 - `/conveyor-belt:auto on | narrow | off`: the Foreman decides the owner's open decisions (the Board's ledger) for
-  them, by their recorded way of deciding. It logs each decision with its question, pick, reason and whether it can be
-  reversed, in `<state folder>/auto/<date>-<time>.md`. `on` decides every open decision that has a recommended option.
+  them, by their recorded way of deciding. It logs each decision with its question, pick, reason, and until when its
+  answer can be changed (and what stops the work after that), in `<state folder>/auto/<date>-<time>.md`. `on` decides every open decision that has a recommended option.
   `narrow` decides only formalities: an answer the owner already gave to the same question. It never decides what the
   pack's `auto.reserved` holds (the pack is the project's settings, `.conveyor/project.json`; by default production deploys, deletes, new feature flags, security and password
   settings, configured product values, and licence or consent questions). Those are listed under "Waiting for the
-  owner". A band above the prompt shows whether auto is on.
+  owner". It also never decides a question that starts with `ONE-WAY: ` (in capitals), including a build's question
+  `Card <card> (#<issue>) asks: ONE-WAY: ...`. A session uses that mark when a wrong answer cannot be put right by a
+  later change, for example a saved file format, a public name, data that is removed or a message that is sent.
+  `auto decide` leaves a marked question open in both `on` and `narrow` under "Waiting for the owner" with the reason
+  "hard to undo", even when it has a recommended option or your ruling log holds the same answer to the same question.
+  The mark stays in the question everywhere it shows. A question that only has the words "one-way" in its text is not
+  marked. A band above the prompt shows whether auto is on.
 - Three `needs you` items from the engine are open decisions too, so auto decides them like any other
   ([Cards](cards.md)). A card that is blocked with its work kept: the recommended step is "Retry keeping the work",
   which gives the card back as `conveyor.sh retry <issue>` does. Auto retries an issue once for one block reason: when
@@ -1302,8 +1309,8 @@ asks the host about the record over ssh. Open decisions for that record come fro
   them, the Foreman tells you, because the engine and the watcher there decide by the items they got last.
   The Foreman tries again at each stop. If the host stays offline, you can still get the corrected reply.
   When the Foreman session starts again, it reads that log and
-  tells you what the engine decided. What `auto.reserved` and `owner-way.md` hold, and anything against one of your
-  rulings, still wait for you.
+  tells you what the engine decided. What `auto.reserved` and `owner-way.md` hold, any `ONE-WAY: ` question, and anything
+  against one of your rulings, still wait for you.
 - `owner-way.md`: a project can keep a written profile of how its owner decides. Make it from the ruling log, and put
   it in the Foreman's folder, beside `rules.md`: `foreman` in the folder that `conveyor.sh state-dir` prints. For a
   group in `foreman.groups`, use the folder of the first project in the group. The

@@ -1,11 +1,11 @@
 ---
 description: Set up Conveyor Belt in this project (the pack, the plugin releases or main it follows or the commit it pins, its install, the Board's virtualenv, the labels, the Card Spine question with a first list it proposes, Serena for card sessions if wanted, the host file's record), then check this machine with conveyor doctor, offer to write a missing CLAUDE.md or AGENTS.md, and start Conveyor and the Board as this machine's services if wanted; with --foreman, also set up Foreman mode; with --survey, ask whether to file a first test-speed survey
-argument-hint: "[--foreman] [--pin] [--survey]"
+argument-hint: "[--tracker-file <file>] [--foreman] [--pin] [--survey]"
 allowed-tools: Bash, AskUserQuestion, Read, Glob, Grep, Write
 ---
 
 Set up Conveyor Belt in the project checkout this session runs in. Run every command from that checkout.
-The arguments given were: `$ARGUMENTS`. When they hold `--foreman`, add `--foreman` to each run of step 1's setup command
+The arguments given were: `$ARGUMENTS`. When they hold `--tracker-file <file>`, add `--tracker-file <file>` (quoted for the shell) to each run of step 1's setup command (`<file>` holds the pack's `tracker` JSON object with no secrets, only `authRef`). When they hold `--foreman`, add `--foreman` to each run of step 1's setup command
 (it is safe to run again: it rewrites the Foreman's own settings and sets the 1-hour prompt cache in this checkout's `.claude/settings.local.json`, keeping that file's other keys, and never touches the Foreman's saved state). When they hold
 `--pin`, add `--pin` to each run of step 1's setup command: a new project is then pinned to this plugin copy's commit instead of
 following the plugin's releases. When they hold `--survey`, ask the user "Run a first test-speed survey now?" (yes / no)
@@ -65,7 +65,9 @@ command that installs the plugin. Do not run the install yourself.
 
 First install the requirements, then sign in, before step 1:
 
-- Run `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" install` and show its output. It installs each requirement
+- Run `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" install` (when `--tracker-file <file>` was given, prefix it
+  with `CONVEYOR_TRACKER_FILE=<file>`, quoted for the shell, so `gh` is skipped for a non-GitHub tracker) and show its
+  output. It installs each requirement
   that is missing or below its minimum version (docs/setup.md, Requirements), with Homebrew on macOS and the system's
   package manager on Linux. When it exits 3, sudo needs this user's password: ask the user for it with
   AskUserQuestion (they type it as their own answer). Make a private folder with `mktemp -d`, write the password as the
@@ -76,7 +78,9 @@ First install the requirements, then sign in, before step 1:
 - Sign in where a CLI is not signed in, each by the CLI's own login, run in the background with its output shown to
   the user as it comes (the address and code to open), waiting for it to end. Run each of these commands as
   `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" run <command>`, so it finds a CLI the install put in
-  Homebrew's folder: when `gh auth status` fails, run
+  Homebrew's folder: only when `bash -c '. "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" && req_need_gh'` succeeds
+  (when `--tracker-file <file>` was given, prefix it with `CONVEYOR_TRACKER_FILE=<file>`, quoted for the shell; the
+  tracker or forge is GitHub, or no project pack or tracker file is known yet) and `gh auth status` fails, run
   `gh auth login --hostname github.com --git-protocol https --web`; when `claude` is installed and `claude auth status`
   fails, run `claude auth login`; when `codex` is installed and `codex login status` fails, run `codex login`. When a
   login fails, show its output, say which CLI is not signed in, and go on.

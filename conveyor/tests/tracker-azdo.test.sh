@@ -26,6 +26,14 @@ EOF
 
 az_write_forge_routes() {
   cat > "$AZ_DIR/mock_azdo_forge.py" <<'PY'
+import base64, os
+
+EXPECT_PAT = os.environ.get("AZ_EXPECT_PAT", "")
+EXPECT_BASIC = ("Basic " + base64.b64encode(f":{EXPECT_PAT}".encode()).decode("ascii")) if EXPECT_PAT else ""
+
+def auth_ok(header):
+    return not EXPECT_BASIC or header == EXPECT_BASIC
+
 def handle_get(p):
     if p.endswith("/_apis/git/repositories/app/pullrequests"):
         return 200, {"value": [{
@@ -56,6 +64,34 @@ def handle_post(p, body):
 def handle_patch(p, body):
     if p.endswith("/_apis/git/repositories/app/pullrequests/7"):
         return 200, {"pullRequestId": 7, "status": body.get("status", "active")}
+    return None
+
+def handle_get_tracker(p, visibility):
+    if p.endswith("/_apis/wit/workitemtypes/Issue/states"):
+        return 200, {"value": [
+            {"name": "New"}, {"name": "Active"}, {"name": "Closed"}, {"name": "Removed"},
+            {"name": "To Do"}, {"name": "Doing"}, {"name": "Done"},
+            {"name": "Approved"}, {"name": "Committed"},
+        ]}
+    if p.endswith("/_apis/projects/myproj"):
+        return 200, {"name": "myproj", "visibility": visibility}
+    if p.endswith("/_apis/projects/myproj/teams"):
+        return 200, {"value": [{"id": "team-1", "name": "Core"}]}
+    if p.endswith("/teams/team-1/members"):
+        return 200, {"value": [{"identity": {"uniqueName": "member@example.com", "displayName": "Member"}}]}
+    if p.endswith("/_apis/wit/workitems/42/updates"):
+        return 200, {"value": [
+            {
+                "id": 1, "rev": 1, "revisedDate": "2026-12-01T00:00:00Z",
+                "revisedBy": {"uniqueName": "owner@example.com"},
+                "fields": {"System.Tags": {"oldValue": None, "newValue": "bug; benefit-approved"}},
+            },
+            {
+                "id": 2, "rev": 2, "revisedDate": "2026-12-02T00:00:00Z",
+                "revisedBy": {"uniqueName": "member@example.com"},
+                "fields": {"System.State": {"oldValue": "Closed", "newValue": "Active"}},
+            },
+        ]}
     return None
 
 def handle(method, p, body):
@@ -96,40 +132,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "body": body,
             }) + "\n")
 
+    def _check_auth(self):
+        if not forge_routes.auth_ok(self.headers.get("Authorization", "")):
+            self._reply(401, {"message": "Invalid PAT"})
+            return False
+        return True
+
     def do_GET(self):
         self._record()
+        if not self._check_auth():
+            return
         p = urllib.parse.urlsplit(self.path).path
-        if p.endswith("/_apis/wit/workitemtypes/Issue/states"):
-            self._reply(200, {"value": [
-                {"name": "New"}, {"name": "Active"}, {"name": "Closed"}, {"name": "Removed"},
-                {"name": "To Do"}, {"name": "Doing"}, {"name": "Done"},
-                {"name": "Approved"}, {"name": "Committed"},
-            ]})
-        elif p.endswith("/_apis/projects/myproj"):
-            self._reply(200, {"name": "myproj", "visibility": visibility})
-        elif p.endswith("/_apis/projects/myproj/teams"):
-            self._reply(200, {"value": [{"id": "team-1", "name": "Core"}]})
-        elif p.endswith("/teams/team-1/members"):
-            self._reply(200, {"value": [{"identity": {"uniqueName": "member@example.com", "displayName": "Member"}}]})
-        elif p.endswith("/_apis/wit/workitems/42/updates"):
-            self._reply(200, {"value": [
-                {
-                    "id": 1, "rev": 1, "revisedDate": "2026-12-01T00:00:00Z",
-                    "revisedBy": {"uniqueName": "owner@example.com"},
-                    "fields": {"System.Tags": {"oldValue": None, "newValue": "bug; benefit-approved"}},
-                },
-                {
-                    "id": 2, "rev": 2, "revisedDate": "2026-12-02T00:00:00Z",
-                    "revisedBy": {"uniqueName": "member@example.com"},
-                    "fields": {"System.State": {"oldValue": "Closed", "newValue": "Active"}},
-                },
-            ]})
-        else:
-            self._reply(*forge_routes.handle("GET", p, {}))
+        res = forge_routes.handle_get_tracker(p, visibility)
+        self._reply(*(res if res is not None else forge_routes.handle("GET", p, {})))
 
     def do_POST(self):
         body = self._read_body()
         self._record(body)
+        if not self._check_auth():
+            return
         p = urllib.parse.urlsplit(self.path).path
         if p.endswith("/_apis/wit/wiql"):
             self._reply(200, {"workItems": [{"id": 42}]})
@@ -377,4 +398,33 @@ t_trackerazdoforge() {
   [ "$rc" = 0 ] && jq -e 'length == 1 and .[0].state == "success" and .[0].context == "ci/build"' <<<"$out" >/dev/null \
     || fail "forge.commit_status_get failed: rc=$rc out=$out"
   grep -q '"auth": "Basic ' "$AZ_REQ_LOG" || fail "expected Basic auth header on forge requests"
+}
+
+# Bug caught: `tracker test --config <file> --token-stdin --json` failed host-binding for unsaved Azure DevOps config,
+# left `auth` ok on HTTP 401 with a bad PAT, leaked the PAT, or left credential/state files behind.
+t_trackerazdounsaved() {
+  local AZ_DIR AZ_BIN AZ_HOME AZ_XDG AZ_REPO AZ_PORT_FILE AZ_PID_FILE AZ_REQ_LOG AZ_PORT AZ_MOCK_PID
+  local out rc good bad cfg fresh_xdg
+  good='azdo_unsaved_good_1234'
+  bad='azdo_unsaved_bad_9999'
+  AZ_EXPECT_PAT="$good" az_start_mock
+  trap 'az_stop_mock' RETURN
+  cfg="$AZ_DIR/azdo-draft.json"
+  fresh_xdg="$AZ_DIR/fresh-xdg"
+  mkdir -p "$fresh_xdg"
+  printf '{"type":"azure-devops","host":"http://127.0.0.1:%s","org":"acme","project":"myproj","workItemType":"Issue"}\n' "$AZ_PORT" > "$cfg"
+
+  out=$(cd "$AZ_REPO" && env -u CONVEYOR_MAIN -u AZDO_PAT PATH="$AZ_BIN:$PATH" HOME="$AZ_HOME" XDG_CONFIG_HOME="$fresh_xdg" \
+    bash "$SRC/conveyor.sh" tracker test --config "$cfg" --token-stdin --json <<<"$good" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$good"* ]] \
+    && jq -e '.ok == true and .type == "azure-devops" and .visibility == "private" and .authRef == null' <<<"$out" >/dev/null \
+    || fail "unsaved azdo good token failed or leaked: rc=$rc out=$out"
+
+  out=$(cd "$AZ_REPO" && env -u CONVEYOR_MAIN -u AZDO_PAT PATH="$AZ_BIN:$PATH" HOME="$AZ_HOME" XDG_CONFIG_HOME="$fresh_xdg" \
+    bash "$SRC/conveyor.sh" tracker test --config "$cfg" --token-stdin --json <<<"$bad" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out != *"$bad"* ]] \
+    && jq -e '.ok == false and ([.checks[] | select(.name == "auth" and .ok == false)] | length == 1)' <<<"$out" >/dev/null \
+    || fail "unsaved azdo bad token did not fail auth check cleanly: rc=$rc out=$out"
+  [ ! -e "$fresh_xdg/conveyor/tracker-auth.json" ] || fail "tracker test created tracker-auth.json"
+  [ ! -e "$AZ_REPO/conveyor/state" ] || fail "tracker test created conveyor/state"
 }

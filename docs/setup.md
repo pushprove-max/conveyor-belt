@@ -27,11 +27,12 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
   installs the Board's Python packages there (`pyotp`, `segno`, `cryptography`, `wsproto` and `h11`) and checks that
   each imports. When terminal mode is `off`, setup, Board installs and `conveyor.sh doctor` do not require `wsproto` or
   `h11`, and `conveyor.sh doctor` reports them as `not checked:` instead of `missing:`.
-- The GitHub CLI, `gh`, signed in. Setup still installs and checks `gh` for every project today, and `conveyor.sh
-  doctor` checks `gh` and its sign-in even for non-GitHub trackers. When `gh` is not signed in, setup starts `gh auth
-  login`. For tracker calls, other providers use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps),
-  `LINEAR_API_KEY` (Linear), or no tracker credentials (Local Markdown). See
-  [Choosing an issue tracker](#choosing-an-issue-tracker).
+- The GitHub CLI, `gh`, signed in, only when the project uses GitHub as its tracker or forge (or when no project pack
+  or tracker file is known yet). For non-GitHub projects with a non-GitHub forge, setup and `conveyor.sh doctor` skip
+  `gh` and its sign-in. Before a pack has a `tracker` block, `/conveyor-belt:setup --tracker-file <file>` skips them
+  too. When `gh` is required and not signed in, setup starts `gh auth login`. For tracker calls, other providers
+  use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps), `LINEAR_API_KEY` (Linear), or no tracker
+  credentials (Local Markdown). See [Choosing an issue tracker](#choosing-an-issue-tracker).
 - The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded
   Claude sessions need Claude Code 2.1.329 or newer: on those versions, a guard that fails to run (it crashes, times
   out or is missing) blocks the call. Launching a guarded Claude session refuses a missing, unreadable or older
@@ -390,9 +391,12 @@ Setup uses each of these patterns that matches a tracked file. A Jest or Vitest 
 setup uses the default patterns. Then it adds patterns for files that look like tests and that those patterns miss.
 
 Setup shows each pattern that it found, how many tracked files it matches, and where setup found it. Then it asks if
-it can write them in the pack as `tests.patterns` (`--test-patterns yes|no`). With `no`, setup does not write `tests.patterns`. Setup
-does not ask when your pack already sets `tests.patterns`, or when it found no pattern of your runner's config and the
-default patterns miss no file that looks like a test.
+it can write them in the pack as `tests.patterns` (`--test-patterns yes|no`). With `no`, setup does not write `tests.patterns`.
+When your pack has no `tests.patterns`, setup does not ask when it found no pattern of your runner's config and the
+default patterns miss no file that looks like a test. When your pack already sets `tests.patterns`, setup asks only if
+those patterns match no tracked file or miss a test file that your test command runs. It keeps each existing pattern
+that matches a tracked file, adds patterns it finds for the missed files, and names any pattern with no tracked file
+that it would remove.
 
 Setup also finds the test runner that your test command starts. For `npm test` and the other package scripts, it
 reads the script in `package.json`. For node --test, vitest, jest, mocha, pytest and rspec, it asks if it can set
@@ -654,8 +658,8 @@ When a project has a Board-only hold, `conveyor.sh doctor` skips AI CLI, seat, r
 judge or reviewer checks so it can verify the Board without authenticated AI CLIs.
 
 From a shell, in your project's checkout, the same steps are
-`conveyor.sh setup [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
-then `conveyor.sh doctor`. Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
+`conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--matt-skills yes|no] [--pin] [--foreman]`,
+then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it skips live route probes and uses static text and choices for route questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`, `--claude-key`, `--codex-key`). Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
 
 To sign in to GitHub or an AI CLI (this works outside a Git checkout without creating a state folder), run
 `conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. It runs that CLI's native interactive login with
@@ -679,11 +683,14 @@ Conveyor supports five issue trackers per project: GitHub (including GitHub Ente
 Linear, and Local Markdown. Legacy projects that omit `tracker` in `.conveyor/project.json` keep defaulting to `github`
 with no migration step.
 
-During or after setup, choose a tracker in one of two ways:
+During or after setup, choose a tracker in one of three ways:
 
-1. Open the Board and go to **Rules → Issue tracker**. Pick a provider or click **Auto-detect from git remote**, enter
+1. Pass `--tracker-file <file>` to `conveyor.sh setup`, where `<file>` holds the pack's `tracker` JSON object with no
+   secrets (only `authRef`). When `origin` is a folder on this machine, setup sets `forge` to `"none"`; without
+   `--tracker-file`, it sets the tracker to Local Markdown (`storage: "state"`, `forge: "none"`).
+2. Open the Board and go to **Rules → Issue tracker**. Pick a provider or click **Auto-detect from git remote**, enter
    the connection fields, run **Test connection**, and save.
-2. Run `conveyor.sh tracker detect` in your checkout, add the `tracker` block to `.conveyor/project.json`
+3. Run `conveyor.sh tracker detect` in your checkout, add the `tracker` block to `.conveyor/project.json`
    ([The pack](configuration.md#the-pack)), save any credentials with `conveyor.sh tracker auth set`, and verify with
    `conveyor.sh tracker test` ([Commands](commands.md)).
 

@@ -3,6 +3,8 @@
 auth/CSRF/admin gating, secret rejection and token masking, provider switch active-card guard (HTTP 409),
 default GitHub behavior when tracker block is omitted, detect/test 4-point checks, unused authRef DELETE guard,
 RESTART_FILES tracking, and real host-driver execution against a temp project pack + pack.sh check."""
+import base64
+import http.server
 import json
 import os
 import subprocess
@@ -67,6 +69,70 @@ def _minimal_pack(tracker=None):
     if tracker is not None:
         doc['tracker'] = tracker
     return doc
+
+
+def _graphql_reply(query):
+    def conn(nodes):
+        return {'nodes': nodes, 'pageInfo': {'hasNextPage': False, 'endCursor': None}}
+    if 'viewer' in query:
+        return 200, {'data': {'viewer': {'id': 'u-1', 'displayName': 'owner'}}}
+    if 'teams(' in query:
+        return 200, {'data': {'teams': conn([{'id': 't-1', 'key': 'ENG', 'name': 'Eng'}])}}
+    if 'states(' in query:
+        return 200, {'data': {'team': {'states': conn([
+            {'id': 's1', 'name': 'Done', 'type': 'completed', 'position': 1},
+            {'id': 's2', 'name': 'Canceled', 'type': 'canceled', 'position': 2},
+        ])}}}
+    if 'labels(' in query:
+        return 200, {'data': {'team': {'labels': conn([])}}}
+    return 404, {'errors': [{'message': query[:40]}]}
+
+
+class _StandInHandler(http.server.BaseHTTPRequestHandler):
+    good_tok = ''
+    expected_basic = ''
+
+    def log_message(self, fmt, *args):
+        return
+
+    def _reply(self, code, data):
+        raw = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.headers.get('Authorization') != self.expected_basic:
+            return self._reply(401, {'message': 'Invalid PAT'})
+        if self.path.endswith('/states?api-version=7.1'):
+            return self._reply(200, {'value': [{'name': s} for s in ('New', 'Active', 'Closed', 'Removed')]})
+        if '/_apis/projects/myproj?' in self.path:
+            return self._reply(200, {'name': 'myproj', 'visibility': 'private'})
+        return self._reply(404, {'message': self.path})
+
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length') or 0)
+        body = json.loads(self.rfile.read(length).decode()) if length else {}
+        if self.path == '/graphql':
+            if self.headers.get('Authorization') != self.good_tok:
+                return self._reply(401, {'errors': [{'message': 'Invalid API key'}]})
+            return self._reply(*_graphql_reply(body.get('query', '')))
+        if self.headers.get('Authorization') != self.expected_basic:
+            return self._reply(401, {'message': 'Invalid PAT'})
+        return self._reply(200, {'workItems': []})
+
+
+def _make_standin_handler(good_tok):
+    expected_basic = 'Basic ' + base64.b64encode(f':{good_tok}'.encode()).decode('ascii')
+
+    class StandIn(_StandInHandler):
+        pass
+
+    StandIn.good_tok = good_tok
+    StandIn.expected_basic = expected_basic
+    return StandIn
 
 
 class TrackerRoutes(unittest.TestCase):
@@ -142,7 +208,7 @@ class TrackerRoutes(unittest.TestCase):
         for secret_key in ('token', 'apiKey', 'pat', 'password', 'secret'):
             r = dh.post('/api/tracker/config', {
                 'repo': 'sample',
-                'tracker': {'type': 'gitlab', 'project': 'g/r', secret_key: RAW_TOKEN},
+                'tracker': {'type': 'gitlab', 'repo': 'g/r', secret_key: RAW_TOKEN},
             }, self.adm)
             self.assertEqual(r.status, 400, (secret_key, r.text))
             self.assertIn(secret_key, r.text)
@@ -159,7 +225,7 @@ class TrackerRoutes(unittest.TestCase):
         # Bug caught (E12): bad authRef error prefixed with 'tracker.' directly instead of naming tracker.authRef.
         r_bad_ref = dh.post('/api/tracker/config', {
             'repo': 'sample',
-            'tracker': {'type': 'gitlab', 'project': 'g/r', 'authRef': 'gitlab corp'},
+            'tracker': {'type': 'gitlab', 'repo': 'g/r', 'authRef': 'gitlab corp'},
         }, self.adm)
         self.assertEqual(r_bad_ref.status, 400, r_bad_ref.text)
         self.assertIn("tracker.authRef: invalid auth ref 'gitlab corp'", r_bad_ref.json()['error'])
@@ -180,9 +246,9 @@ class TrackerRoutes(unittest.TestCase):
         self._mock_run(lambda argv, _t, **_k: self.fail(f'unexpected host call: {argv}'))
         cases = (
             ('/api/tracker/detect', {'repo': 'sample', 'zTop': 1, 'aTop': 2}, 'unknown field(s): aTop, zTop'),
-            ('/api/tracker/config', {'repo': 'sample', 'tracker': {'type': 'gitlab', 'project': 'g/r', 'zField': 1, 'aField': 2}},
+            ('/api/tracker/config', {'repo': 'sample', 'tracker': {'type': 'gitlab', 'repo': 'g/r', 'zField': 1, 'aField': 2}},
              'unknown tracker.field(s): aField, zField'),
-            ('/api/tracker/config', {'repo': 'sample', 'tracker': {'type': 'gitlab', 'project': 'g/r'},
+            ('/api/tracker/config', {'repo': 'sample', 'tracker': {'type': 'gitlab', 'repo': 'g/r'},
                                      'auth': {'ref': 'gl', 'zAuth': 1, 'aAuth': 2}},
              'unknown auth.field(s): aAuth, zAuth'),
             ('/api/tracker/local/issues/check', {'body': '## Done when\n- ok\n', 'zLocal': 1, 'aLocal': 2},
@@ -202,7 +268,7 @@ class TrackerRoutes(unittest.TestCase):
 
         def fake_run(argv, _t, stdin=None, **_k):
             if 'tracker detect --json' in argv[-1]:
-                return _cp(argv, 0, json.dumps({'provider': 'gitlab', 'host': 'gitlab.example.com', 'slug': 'team/app', 'tracker': {'type': 'gitlab', 'project': 'team/app'}}))
+                return _cp(argv, 0, json.dumps({'provider': 'gitlab', 'host': 'gitlab.example.com', 'slug': 'team/app', 'tracker': {'type': 'gitlab', 'repo': 'team/app'}}))
             data = json.loads(stdin)
             self.assertEqual(data['auth']['token'], RAW_TOKEN)
             return _cp(argv, 0, json.dumps({
@@ -244,7 +310,7 @@ class TrackerRoutes(unittest.TestCase):
                     'activeCardIds': ['c1', 'c2'], 'activeCards': 2,
                 }))
             return _cp(argv, 0, json.dumps({
-                'ok': True, 'switched': True, 'tracker': {'type': 'gitlab', 'project': 'g/r', 'authRef': 'gl-main'},
+                'ok': True, 'switched': True, 'tracker': {'type': 'gitlab', 'repo': 'g/r', 'authRef': 'gl-main'},
                 'authSaved': 'gl-main', 'authRefs': [{'ref': 'gl-main', 'type': 'gitlab', 'method': 'token', 'token': RAW_TOKEN}],
                 'heldIssues': 3, 'heldNote': None,
             }))
@@ -252,14 +318,14 @@ class TrackerRoutes(unittest.TestCase):
         self._mock_run(fake_run)
         r409 = dh.post('/api/tracker/config', {
             'repo': 'sample',
-            'tracker': {'type': 'gitlab', 'project': 'g/r'},
+            'tracker': {'type': 'gitlab', 'repo': 'g/r'},
         }, self.adm)
         self.assertEqual(r409.status, 409, r409.text)
         self.assertEqual(r409.json()['activeCardIds'], ['c1', 'c2'])
 
         r200 = dh.post('/api/tracker/config', {
             'repo': 'sample',
-            'tracker': {'type': 'gitlab', 'project': 'g/r'},
+            'tracker': {'type': 'gitlab', 'repo': 'g/r'},
             'auth': {'ref': 'gl-main', 'type': 'gitlab', 'method': 'token', 'token': RAW_TOKEN},
         }, self.adm)
         self.assertEqual(r200.status, 200, r200.text)
@@ -320,7 +386,7 @@ class TrackerRoutes(unittest.TestCase):
 
             # Save gitlab config with token -> passes pack.sh check via packset(), preserves UTF-8 verbatim, writes masked token to 0600 tracker-auth.json, no secret in project.json.
             rsave = _host_exec_local('save', {
-                'tracker': {'type': 'gitlab', 'project': 'team/sub/app', 'authRef': 'gl-corp', 'useWorkItems': True},
+                'tracker': {'type': 'gitlab', 'repo': 'team/sub/app', 'authRef': 'gl-corp', 'useWorkItems': True},
                 'auth': {'ref': 'gl-corp', 'type': 'gitlab', 'method': 'token', 'token': RAW_TOKEN},
             }, repo, env_extra)
             self.assertEqual(rsave.returncode, 0, rsave.stderr + rsave.stdout)
@@ -430,8 +496,59 @@ class TrackerRoutes(unittest.TestCase):
             with open(pack_path, encoding='utf-8') as f:
                 self.assertNotIn('tracker', json.load(f))
 
-    def test_test_tracker_draft_token_not_faked_and_github_verifies_token(self):
-        # Bug caught (E5): Test connection reporting auth OK for any non-empty draft token without verifying it.
+    def _start_standin(self, good_tok):
+        import http.server
+        import threading
+        srv = http.server.HTTPServer(('127.0.0.1', 0), _make_standin_handler(good_tok))
+        thr = threading.Thread(target=srv.serve_forever, daemon=True)
+        thr.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(thr.join, 5)
+        self.addCleanup(srv.shutdown)
+        return f'http://127.0.0.1:{srv.server_address[1]}'
+
+    def _run_gitlab_draft(self, repo, env_extra, good_tok, auth_obj):
+        dst = __import__('dashboard_server_tracker')
+        gl_wrap = (
+            'import email.message, io, json, urllib.error, urllib.parse\n'
+            'from pylib.forge import gitlab as fg\n'
+            'class _R:\n'
+            '  def __init__(self, b): self._b = io.BytesIO(json.dumps(b).encode()); self.headers = {}\n'
+            '  def read(self, n=-1): return self._b.read(n)\n'
+            '  def __enter__(self): return self\n'
+            '  def __exit__(self, *a): return None\n'
+            'class _O:\n'
+            '  def open(self, req, timeout=None):\n'
+            f'    if dict(req.header_items()).get("Authorization") != "Bearer {good_tok}":\n'
+            '      raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", email.message.Message(), io.BytesIO(b"{\\"message\\":\\"401\\"}"))\n'
+            '    p = urllib.parse.urlparse(req.full_url).path\n'
+            '    if p == "/api/v4/user": return _R({"username": "owner"})\n'
+            '    if p == "/api/v4/projects/grp%2Fsub%2Fapp": return _R({"path_with_namespace": "grp/sub/app", "visibility": "private"})\n'
+            '    if p == "/api/v4/projects/grp%2Fsub%2Fapp/labels": return _R([])\n'
+            '    raise urllib.error.HTTPError(req.full_url, 404, "Not Found", email.message.Message(), io.BytesIO(b"{}"))\n'
+            'fg.urllib.request.build_opener = lambda *a: _O()\n'
+            + dst._HOST_DRIVER
+        )
+        gl_env = {**os.environ, **env_extra, 'PYTHONPATH': os.path.join(ENGINE_ROOT, 'conveyor'),
+                  'CONVEYOR_MAIN': repo, 'CONVEYOR_TRACKER_OP': 'test', 'DRAFT_GL_TOK': good_tok}
+        gl_in = json.dumps({'tracker': {'type': 'gitlab', 'host': 'gitlab.example.com', 'repo': 'grp/sub/app'},
+                            'auth': auth_obj, 'engine': ENGINE_ROOT, 'root': repo}) + '\n'
+        return subprocess.run([sys.executable, '-S', '-c', gl_wrap], env=gl_env, input=gl_in,
+                              capture_output=True, text=True, timeout=30, check=False)
+
+    def _assert_draft_result(self, res, expect_ok, secrets, check_name=None):
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        body = json.loads(res.stdout)
+        self.assertNotIn('not implemented yet', res.stdout)
+        for secret in secrets:
+            self.assertNotIn(secret, res.stdout)
+        actual = next(c for c in body['checks'] if c['name'] == check_name)['ok'] if check_name else body['ok']
+        self.assertEqual(actual, expect_ok, body)
+        if not expect_ok and not check_name:
+            self.assertFalse(next(c for c in body['checks'] if c['name'] == 'auth')['ok'])
+
+    def test_test_tracker_uses_live_checks_for_all_providers(self):
+        # Bug caught (E5): test_tracker returning 'not implemented yet' for GitLab/Azure DevOps/Linear or skipping live token verification.
         with tempfile.TemporaryDirectory() as td:
             xdg = os.path.join(td, 'xdg')
             xdg_data = os.path.join(td, 'data')
@@ -443,20 +560,49 @@ class TrackerRoutes(unittest.TestCase):
             with open(os.path.join(repo, '.conveyor', 'project.json'), 'w', encoding='utf-8') as f:
                 json.dump(_minimal_pack(), f, indent=2)
             env_extra = {'XDG_CONFIG_HOME': xdg, 'XDG_DATA_HOME': xdg_data}
+            good_tok = 'draft-good-tok-4321'
+            url = self._start_standin(good_tok)
 
-            # Non-GitHub draft token must fail closed (not implemented yet).
-            r_gl = _host_exec_local('test', {
-                'tracker': {'type': 'gitlab', 'project': 'g/r'},
-                'auth': {'ref': 'gl-test', 'type': 'gitlab', 'method': 'token', 'token': 'x'},
-            }, repo, env_extra)
-            self.assertEqual(r_gl.returncode, 0, r_gl.stderr + r_gl.stdout)
-            gl_res = json.loads(r_gl.stdout)
-            self.assertFalse(gl_res['ok'])
-            auth_chk = next(c for c in gl_res['checks'] if c['name'] == 'auth')
-            self.assertFalse(auth_chk['ok'])
-            self.assertIn('not implemented yet', auth_chk['detail'])
+            for auth_obj, expect_ok in (
+                ({'ref': 'gl-t', 'type': 'gitlab', 'method': 'token', 'token': 'bad-gl-tok'}, False),
+                ({'ref': 'gl-t', 'type': 'gitlab', 'method': 'token', 'token': good_tok}, True),
+                ({'ref': 'gl-e', 'type': 'gitlab', 'method': 'env', 'envVar': 'DRAFT_GL_TOK'}, True),
+            ):
+                self._assert_draft_result(self._run_gitlab_draft(repo, env_extra, good_tok, auth_obj), expect_ok, (good_tok, 'bad-gl-tok'))
 
-            # GitHub draft token must be passed to gh via GH_TOKEN and real reach_check result returned.
+            for auth_obj, expect_ok in (
+                ({'ref': 'az-t', 'type': 'azure-devops', 'method': 'token', 'token': 'bad-pat'}, False),
+                ({'ref': 'az-t', 'type': 'azure-devops', 'method': 'token', 'token': good_tok}, True),
+                ({'ref': 'az-e', 'type': 'azure-devops', 'method': 'env', 'envVar': 'DRAFT_AZ_PAT'}, True),
+            ):
+                r_az = _host_exec_local('test', {'tracker': {'type': 'azure-devops', 'host': url, 'org': 'acme', 'project': 'myproj'},
+                                                 'auth': auth_obj}, repo, {**env_extra, 'DRAFT_AZ_PAT': good_tok})
+                self._assert_draft_result(r_az, expect_ok, (good_tok, 'bad-pat'))
+
+            for auth_obj, expect_ok in (
+                ({'ref': 'ln-t', 'type': 'linear', 'method': 'token', 'token': 'bad-lin-key'}, False),
+                ({'ref': 'ln-t', 'type': 'linear', 'method': 'token', 'token': good_tok}, True),
+                ({'ref': 'ln-e', 'type': 'linear', 'method': 'env', 'envVar': 'DRAFT_LIN_KEY'}, True),
+            ):
+                r_ln = _host_exec_local('test', {'tracker': {'type': 'linear', 'host': url, 'team': 'ENG', 'forge': 'none'},
+                                                 'auth': auth_obj}, repo, {**env_extra, 'DRAFT_LIN_KEY': good_tok})
+                self._assert_draft_result(r_ln, expect_ok, (good_tok, 'bad-lin-key'))
+                norm_ln = __import__('dashboard_server_tracker')._normalize_checks(json.loads(r_ln.stdout)['checks'])
+                self.assertEqual([c['name'] for c in norm_ln], ['auth', 'access', 'labels', 'visibility'])
+                if expect_ok:
+                    self.assertTrue(all(c['ok'] for c in norm_ln), norm_ln)
+
+            # Bug caught (E1): Linear with valid auth but missing team must fail overall ok and access check.
+            r_ln_team = _host_exec_local('test', {'tracker': {'type': 'linear', 'host': url, 'team': 'NOPE', 'forge': 'none'},
+                                                  'auth': {'ref': 'ln-t', 'type': 'linear', 'method': 'token', 'token': good_tok}},
+                                         repo, env_extra)
+            self.assertEqual(r_ln_team.returncode, 0, r_ln_team.stderr + r_ln_team.stdout)
+            body_ln_team = json.loads(r_ln_team.stdout)
+            self.assertFalse(body_ln_team['ok'], body_ln_team)
+            by_ln = {c['name']: c for c in body_ln_team['checks']}
+            self.assertTrue(by_ln['auth']['ok'], body_ln_team)
+            self.assertFalse(by_ln['access']['ok'], body_ln_team)
+
             gh_stub = os.path.join(fake_bin, 'gh')
             with open(gh_stub, 'w', encoding='utf-8') as f:
                 # stub: verify draft GH_TOKEN flows into GitHubTracker.reach_check without hitting the network.
@@ -472,16 +618,10 @@ class TrackerRoutes(unittest.TestCase):
                 )
             os.chmod(gh_stub, 0o755)
             path_env = {**env_extra, 'PATH': fake_bin + os.pathsep + os.environ.get('PATH', '')}
-            r_bad = _host_exec_local('test', {
-                'tracker': {'type': 'github', 'repo': 'o/r'},
-                'auth': {'ref': 'gh-t', 'type': 'github', 'method': 'token', 'token': 'bad-tok'},
-            }, repo, path_env)
-            self.assertFalse(json.loads(r_bad.stdout)['ok'])
-            r_ok = _host_exec_local('test', {
-                'tracker': {'type': 'github', 'repo': 'o/r'},
-                'auth': {'ref': 'gh-t', 'type': 'github', 'method': 'token', 'token': 'good-tok'},
-            }, repo, path_env)
-            self.assertTrue(json.loads(r_ok.stdout)['ok'], r_ok.stdout + r_ok.stderr)
+            for tok, expect_ok in (('bad-tok', False), ('good-tok', True)):
+                r_gh = _host_exec_local('test', {'tracker': {'type': 'github', 'repo': 'o/r'},
+                                                 'auth': {'ref': 'gh-t', 'type': 'github', 'method': 'token', 'token': tok}}, repo, path_env)
+                self._assert_draft_result(r_gh, expect_ok, (tok,))
 
     def test_test_tracker_draft_github_uses_pack_remote(self):
         # Bug caught (E13): draft GitHub token/env test ignored the pack's remote and fell back to origin.
@@ -528,6 +668,45 @@ class TrackerRoutes(unittest.TestCase):
                 body = json.loads(r.stdout)
                 self.assertTrue(body['ok'], body)
                 self.assertEqual(body['repo'], 'upstream-owner/app', body)
+
+    def test_test_tracker_invalid_github_host_returns_failed_auth(self):
+        # Bug caught (E5): _token_env() raising TrackerError outside _run_test_path()'s try crashed POST /api/tracker/test with HTTP 502 instead of HTTP 200 and a failed auth check.
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, 'repo')
+            os.makedirs(os.path.join(repo, '.conveyor'))
+            subprocess.run(['git', 'init', '-q', repo], check=True)
+            with open(os.path.join(repo, '.conveyor', 'project.json'), 'w', encoding='utf-8') as f:
+                json.dump(_minimal_pack(), f, indent=2)
+            tok = 'bad-gh-tok-9876'
+            env_tok = 'bad-env-tok-6543'
+            env_extra = {
+                'XDG_CONFIG_HOME': os.path.join(td, 'xdg'),
+                'XDG_DATA_HOME': os.path.join(td, 'data'),
+                'TEST_GH_TOKEN': env_tok,
+            }
+            self._mock_host(records={'sample': repo})
+
+            def fake_run(argv, _t, stdin=None, **_k):
+                payload = json.loads(stdin)
+                return _host_exec_local('test', payload, repo, env_extra)
+
+            self._mock_run(fake_run)
+            for auth, secret in (
+                ({'ref': 'gh-default', 'type': 'github', 'method': 'token', 'host': 'https://ghe.example.com', 'token': tok}, tok),
+                ({'ref': 'gh-default', 'type': 'github', 'method': 'env', 'host': 'https://ghe.example.com', 'envVar': 'TEST_GH_TOKEN'}, env_tok),
+            ):
+                r = dh.post('/api/tracker/test', {
+                    'repo': 'sample',
+                    'tracker': {'type': 'github', 'host': 'https://ghe.example.com', 'repo': 'o/r'},
+                    'auth': auth,
+                }, self.adm)
+                self.assertEqual(r.status, 200, (auth['method'], r.text))
+                self.assertNotIn(secret, r.text)
+                body = r.json()
+                self.assertFalse(body['ok'], body)
+                auth_chk = next(c for c in body['checks'] if c['name'] == 'auth')
+                self.assertFalse(auth_chk['ok'], body)
+                self.assertIn('invalid GitHub host', auth_chk['detail'], body)
 
     def test_switch_holds_existing_open_issues_in_control_record(self):
         # Bug caught (E9): tracker switch skipping control start held / control hold for existing open issues.

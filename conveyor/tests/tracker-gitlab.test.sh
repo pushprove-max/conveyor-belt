@@ -160,6 +160,36 @@ t_trackergitlabcli() {
     || fail "invalid tracker.host was not refused: rc=$rc out=$out"
 }
 
+# Bug caught: `tracker test --config <file> --token-stdin --json` failed for an unsaved GitLab block (using `repo`
+# as written by the Board form), passed on a bad token, leaked the token, or left files behind.
+t_trackergitlabunsaved() {
+  local TGL_BIN TGL_HOME TGL_XDG TGL_REPO TGL_STATE TGL_CARDS TGL_LOG out rc good bad cfg fresh_xdg
+  tgl_setup
+  good='glpat_unsaved_good_1234'
+  bad='glpat_unsaved_bad_9999'
+  cfg="$T/$CASE/gitlab-draft.json"
+  fresh_xdg="$T/$CASE/fresh-xdg"
+  mkdir -p "$fresh_xdg"
+  printf '{"type":"gitlab","host":"gitlab.corp.example.com","repo":"platform/core/infra-api","useWorkItems":true}\n' > "$cfg"
+
+  out=$(cd "$TGL_REPO" && env -u CONVEYOR_MAIN -u GITLAB_TOKEN PATH="$TGL_BIN:$PATH" HOME="$TGL_HOME" XDG_CONFIG_HOME="$fresh_xdg" \
+    TGL_LOG="$TGL_LOG" TGL_EXPECTED_REPO="platform/core/infra-api" TGL_VIS="private" \
+    bash "$SRC/conveyor.sh" tracker test --config "$cfg" --token-stdin --json <<<"$good" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$good"* ]] \
+    && jq -e '.ok == true and .type == "gitlab" and .host == "gitlab.corp.example.com" and .repo == "platform/core/infra-api" and .visibility == "private" and .authRef == null' <<<"$out" >/dev/null \
+    || fail "unsaved gitlab good token failed or leaked: rc=$rc out=$out"
+  grep -q "\"auth\": \"Bearer $good\"" "$TGL_LOG" || fail "expected Bearer token header in HTTP log"
+
+  out=$(cd "$TGL_REPO" && env -u CONVEYOR_MAIN -u GITLAB_TOKEN PATH="$TGL_BIN:$PATH" HOME="$TGL_HOME" XDG_CONFIG_HOME="$fresh_xdg" \
+    TGL_LOG="$TGL_LOG" TGL_EXPECTED_REPO="platform/core/infra-api" TGL_AUTH_FAIL=1 \
+    bash "$SRC/conveyor.sh" tracker test --config "$cfg" --token-stdin --json <<<"$bad" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out != *"$bad"* ]] \
+    && jq -e '.ok == false and (first(.checks[] | select(.name == "auth")).ok == false)' <<<"$out" >/dev/null \
+    || fail "unsaved gitlab bad token did not fail auth check cleanly: rc=$rc out=$out"
+  [ ! -e "$fresh_xdg/conveyor/tracker-auth.json" ] || fail "tracker test created tracker-auth.json"
+  [ ! -e "$TGL_REPO/conveyor/state" ] || fail "tracker test created conveyor/state"
+}
+
 # Bug caught: `tracker_write` failed to enforce privacy checks on a public GitLab project (or posted a dirty comment),
 # or blocked a write on an internal (private) GitLab project.
 t_trackergitlabwrite() {

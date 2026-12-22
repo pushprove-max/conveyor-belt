@@ -33,6 +33,8 @@
 #   the engine's loop runs it on a new open decision; one pass at a time (decide.lock), so each is decided once.
 #   The whole text of a question the engine cut (<state folder>/auto/asked/<id>.txt) is checked for reserved items too;
 #   a blocked-card or nightly question that may be cut and has no such file waits for the owner.
+#   A question starting with `ONE-WAY: ` (or directly after `Card <card> (#<issue>) asks: `) always waits with reason
+#   "hard to undo", in both on and narrow, even when a past ruling matches.
 #   A blocked-card decision whose issue was already retried (answered with its recommended option) for the same block
 #   reason is left for the owner, not retried again. The owner's own "Retry keeping the work" counts; their "Fresh retry" does not.
 #   The Foreman's pass first sends the owner's rulings to the hosts (hostrulings), so the engine there reads the new ones.
@@ -149,7 +151,7 @@ case $2 in
     { printf '# Decisions made for the owner (auto%s, from %s)\n\n' "$([ "$want" = full ] || echo ' narrow')" "$since"
       if [ "$want" = full ]; then echo 'The owner handed over their open decisions with /conveyor-belt:auto on.'
       else echo 'The owner turned on /conveyor-belt:auto narrow: only formalities (an answer they already gave to the same question) are decided without asking.'; fi
-      printf 'Each entry gives the question, the pick, why, and whether it can be reversed.\nNever decided for the owner: %s.\n\n' "$r"
+      printf 'Each entry gives the question, the pick, why, and until when the answer can be changed.\nNever decided for the owner: %s.\n\n' "$r"
       printf '## Summary\n\n(nothing yet)\n\n## Decisions\n\n## Waiting for the owner\n'
     } > "$log" && jq -n --arg s "$want" --arg t "$since" --arg l "$log" '{scope: $s, since: $t, log: $l}' > "$MODE.new" && mv "$MODE.new" "$MODE" \
       || die "the log $log or the mode $MODE could not be written"
@@ -178,10 +180,10 @@ case $2 in
 
 The owner is away and has handed you their open decisions. Pick what is best for the project's long-term health, not the fastest path.
 
-- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers each open decision that has a recommended option, that nothing reserves, that the owner's latest ruling on the same question does not answer otherwise and that is not a blocked card whose issue was already retried with its recommended step for the same block reason, logs it, and lists the rest under "## Waiting for the owner" in $log.
+- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers each open decision that has a recommended option, that nothing reserves, that is not marked \`ONE-WAY: \`, that the owner's latest ruling on the same question does not answer otherwise and that is not a blocked card whose issue was already retried with its recommended step for the same block reason, logs it, and lists the rest under "## Waiting for the owner" in $log.
 - A question a session sends you that is not in the ledger: decide it the same way. Log it first in $log under "## Decisions" as "### HH:MM <what>", then the bullets **Question**, **Picked**, **Why** (the reasoning and the long-term trade-off) and **Reversible**.
 - How the owner decides: $(way). Their recorded picks are in the ruling log ${RL:-(none named)}; read the ones on the same subject before you decide what the ledger does not hold.$p
-- Never decide; list under "## Waiting for the owner" instead: anything about $r; any irreversible step; anything against or reopening one of the owner's rulings; a blocked card whose issue was already retried with its recommended step for the same block reason; a question with no recommended option, or with two good ones.
+- Never decide; list under "## Waiting for the owner" instead: anything about $r; any irreversible step (start the question with \`ONE-WAY: \` when a wrong answer cannot be put right by a later change, for example a saved file format, a public name, data that is removed or a message that is sent); anything against or reopening one of the owner's rulings; a blocked card whose issue was already retried with its recommended step for the same block reason; a question with no recommended option, or with two good ones.
 - Do not ask the owner: the picker is refused while this is on. Keep "## Summary" in the log current.
 - When the owner next types to you, give a short account of what you decided and point at the log. This stays on until /conveyor-belt:auto off.
 EOF
@@ -191,9 +193,9 @@ EOF
 
 The owner is here. Decide only the formalities; ask them everything else as usual (the picker is allowed).
 
-- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers only an open decision whose recommended option the owner gave in their latest ruling on the same question (in ${RL:-the ruling log}) and that nothing reserves, logs it in $log, and leaves the rest for the owner.
+- Run \`$run\` from the main checkout now, and again each time a new open decision is on the Board. It answers only an open decision whose recommended option the owner gave in their latest ruling on the same question (in ${RL:-the ruling log}) and that nothing reserves or marks \`ONE-WAY: \`, logs it in $log, and leaves the rest for the owner.
 - Tell the owner each one in one line in your next reply: "Decided without asking: <what>, because <why>; say 'reverse <id>' to undo."
-- Never decide: anything about $r; any irreversible step; anything against or reopening one of the owner's rulings. When unsure, ask the owner.$p
+- Never decide: anything about $r; any irreversible step (start the question with \`ONE-WAY: \` when a wrong answer cannot be put right by a later change, for example a saved file format, a public name, data that is removed or a message that is sent); anything against or reopening one of the owner's rulings. When unsure, ask the owner.$p
 EOF
     fi ;;
   standing)
@@ -333,14 +335,16 @@ EOF
       "$log" > "$log.new" && mv "$log.new" "$log" || die "the log $log could not be written"; }
     while IFS= read -r row; do
       # Split on the unit separator, not on a tab: read joins tabs in a row, so an empty field would move the rest.
-      IFS=$'\x1f' read -r id q def asked opts < <(jq -r 'def one: gsub("[\r\n\u001f]+"; " "); [.id, (.question | one), (.proposedDefault | one), .askedAt,
-        ((.options // []) | map(one) | join("; "))] | join("\u001f")' <<<"$row")
+      IFS=$'\x1f' read -r id q def asked opts src < <(jq -r 'def one: gsub("[\r\n\u001f]+"; " "); [.id, (.question | one), (.proposedDefault | one), .askedAt,
+        ((.options // []) | map(one) | join("; ")), ((.source // "") | one)] | join("\u001f")' <<<"$row")
       # kept: the decision's whole text is kept, read once here so the line hold() writes says what this pass read.
       kept=''; [[ $id =~ ^(blocked|mainred)-[A-Za-z0-9._-]+$ ]] && [ -s "$AD/asked/$id.txt" ] && kept=1
       # A card blocked by its review after review-retry gave its issue back once (RRAGAIN, lib/needsask.sh needsask) is the owner's:
       # review-retry gives an issue back once, so no pass answers it with a second retry. Its header starts the question:
       # a block reason that quotes that text (a finding) is no such question.
       if [[ $id == blocked-* && $q =~ ^Card\ [^\ ]+\ \(#[0-9]+\)\ (.*)$ && ${BASH_REMATCH[1]} == "$RRAGAIN, its work kept in "* ]]; then hold "$id" "$q" "review-retry already gave this issue back once"; continue; fi
+      # A question marked hard to undo waits for the owner in auto on and narrow, even when a past ruling matches.
+      if [[ $q == "ONE-WAY: "* || $q =~ ^Card\ [^[:space:]]+\ \(#[0-9]+\)\ asks:\ ONE-WAY:\  ]]; then hold "$id" "$q" "hard to undo"; continue; fi
       # Reserved: a word or phrase of the pack's list, or an item of the owner's profile, as whole words (HELDIN,
       # lib/standing.sh), in the question, the recommended option or an option. A question the engine cut (lib/needsask.sh askcut) names only the items held when
       # it was put, so its whole text, kept in $AD/asked/<id>.txt, is read too: an item held since then is past the cut.
@@ -390,8 +394,24 @@ EOF
         [ "$same" = true ] || { hold "$id" "$q" "narrow: not a formality, as the owner never gave this answer to this question"; continue; }
         why="the owner already gave this answer to the same question (ruling $rid)"
       fi
-      put "$(printf '### %s %s: %s\n- **Question:** %s%s\n- **Picked:** %s\n- **Why:** %s.\n- **Reversible:** yes: the owner replaces the answer on the Board, or with `decision.sh answer %s <answer> --correct`.\n' \
-        "$(date +%H:%M)" "$id" "${q:0:100}" "$q" "${opts:+ (options: $opts)}" "$def" "$why" "$id")"
+      rev="only the recorded answer, with \`decision.sh answer $id <answer> --correct\`. That does not undo what a session did on it."
+      case $id in
+        blocked-* | yes-*)
+          if [[ $q =~ ^Card\ ([^\ ]+)\ \(#([0-9]+)\)\  ]] && [ "${BASH_REMATCH[1]}" = "${id#*-}" ]; then
+            tgt=${BASH_REMATCH[2]}; [ "$tgt" != 0 ] || tgt=${id#*-}
+            rev="only until the loop takes the step, with \`decision.sh answer $id <answer> --correct\`. After that, stop the card with \`conveyor.sh shut $tgt\`; a change that landed needs a new issue."
+          fi ;;
+        ask-*)
+          if [[ $src == "conveyor engine: card ${id#ask-} asked at "* ]]; then
+            rev="only until the loop takes the step, with \`decision.sh answer $id <answer> --correct\`. After that, stop the card with \`conveyor.sh shut ${id#ask-}\`; a change that landed needs a new issue."
+          fi ;;
+        mainred-*)
+          if [[ ${id#mainred-} =~ ^[1-9][0-9]*$ ]]; then
+            rev="only until the loop takes the step, with \`decision.sh answer $id <answer> --correct\`. After that, \`conveyor.sh control hold ${id#mainred-}\` stops it if no card has picked it, else \`conveyor.sh shut ${id#mainred-}\`."
+          fi ;;
+      esac
+      put "$(printf '### %s %s: %s\n- **Question:** %s%s\n- **Picked:** %s\n- **Why:** %s.\n- **Reversible:** %s\n' \
+        "$(date +%H:%M)" "$id" "${q:0:100}" "$q" "${opts:+ (options: $opts)}" "$def" "$why" "$rev")"
       if e=$(CONVEYOR_MAIN=$MAIN bash "$DECISION" answer "$id" "$def" --asked-at "$asked" 2>&1 >/dev/null); then d=$((d + 1)); unhold "$id"; [ -z "$bk" ] || seen+=$'\n'$bk
       else put "- **Recorded:** no, so it still waits for the owner: ${e//$'\n'/ }"; hold "$id" "$q" "the answer could not be recorded"; fi
     done < <(jq -c '.[]' <<<"$open")

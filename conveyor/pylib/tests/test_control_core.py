@@ -216,6 +216,15 @@ class Actions(Base):
             with self.subTest(args=args, keys=keys):
                 self.assertEqual(self.act(*args, keys=keys)[0], 2)
 
+    def test_holdby_plan_marks_seen_and_handheld_in_one_write(self):
+        """Bug caught: holdby=plan did not add an unseen parent to startSeen and handHeld in one write, so a parent
+        held by plan file --queue showed as new until a pick saw it, or rewrote the file on a second hold."""
+        r = self.rec("hold", "8", "9", keys=["holdby=plan"])
+        self.assertEqual((r["held"], r["startSeen"], r["handHeld"], r["released"]), ([3, 5, 8, 9], [8, 9], [8, 9], {"5": "x"}))
+        before = self.file()
+        self.rec("hold", "8", "9", keys=["holdby=plan"])
+        self.assertEqual(self.file(), before)
+
     def test_dropped_holds_are_logged_with_who_dropped_them(self):
         """Bug caught: a hold the write drops (one of the file's own held list) has no line in the hold log, or one
         that does not name who dropped it and when."""

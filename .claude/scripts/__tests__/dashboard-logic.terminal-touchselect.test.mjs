@@ -12,6 +12,7 @@ const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js
 const CT_TERM_SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta.url), 'utf8');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
+const TERMINAL_PASTEBOX_SRC = readFileSync(new URL('../../dashboard/terminal-pastebox.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
 const TERMINAL_STATE_SRC = readFileSync(new URL('../../dashboard/terminal-state.js', import.meta.url), 'utf8');
@@ -438,6 +439,7 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
     assert.equal(ov.layer.hidden, true);
 
     // Find open, History open, modal (via syncTouchBar), session change (via resetTouch), and exited session clear touch selection.
+    vm.runInNewContext(TERMINAL_PASTEBOX_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_FIND_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_STATE_SRC, { window: env.window, document: env.doc });
     vm.runInNewContext(TERMINAL_WS_SRC, { window: env.window, document: env.doc });
@@ -487,6 +489,14 @@ test('Copy button success/refusal, tap dismiss, scroll tracking, and clearing tr
       endCancel: makeBtn(),
       endDisconnect: makeBtn(),
       endConfirm: makeBtn(),
+      modalPaste: { hidden: true },
+      formPaste: makeBtn(),
+      pasteClose: makeBtn(),
+      pasteCancel: makeBtn(),
+      pasteSubmit: makeBtn(),
+      pasteReason: {},
+      pasteInput: makeBtn(),
+      pasteError: { hidden: true },
       btnReconnect: makeBtn(),
       btnUnlockReconnect: makeBtn(),
       btnBannerNew: makeBtn(),

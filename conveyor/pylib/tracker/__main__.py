@@ -23,7 +23,7 @@ _USAGE = (
     "  reach\n"
     "  openissues [--fields <f>] [--label <l>]...\n"
     "  call <op> [<json-args> | -]\n"
-    "  detect | test [--json]"
+    "  detect | test [--config <file>] [--token-stdin] [--json]"
 )
 _TRACKER_OPS = frozenset({
     "capabilities",

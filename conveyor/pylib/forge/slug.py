@@ -90,20 +90,51 @@ def _host_without_port(host: str) -> str:
     return host.rsplit(":", 1)[0]
 
 
+def _redact_malformed_url(raw: str) -> str:
+    """Strip credentials from a URL with a scheme that urlsplit cannot parse."""
+    scheme, rest = raw.split("://", 1)
+    scheme_low = scheme.lower()
+    if "@" not in rest:
+        return raw
+    userinfo, hostport = rest.rsplit("@", 1)
+    if scheme_low in ("http", "https"):
+        return f"{scheme}://{hostport}"
+    if scheme_low in _SSH_SCHEMES and ":" in userinfo:
+        user = userinfo.split(":", 1)[0]
+        return f"{scheme}://{user}@{hostport}" if user else f"{scheme}://{hostport}"
+    return raw
+
+
 def redact_remote_url(url: str) -> str:
-    """Strip userinfo from http/https remote URLs so embedded credentials are never printed."""
+    """Strip userinfo from http/https remote URLs and passwords from ssh URLs."""
     raw = url.strip()
     if "://" not in raw:
         return raw
-    parsed = urllib.parse.urlsplit(raw)
-    if parsed.scheme.lower() not in ("http", "https"):
-        return raw
-    if parsed.username is None and parsed.password is None:
-        return raw
-    host = parsed.hostname or ""
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        scheme = parsed.scheme.lower()
+        if scheme in ("http", "https"):
+            if parsed.username is None and parsed.password is None:
+                return raw
+            keep_user = None
+        elif scheme in _SSH_SCHEMES:
+            if parsed.password is None:
+                return raw
+            keep_user = parsed.username
+        else:
+            return raw
+        host = parsed.hostname or ""
+    except ValueError:
+        return _redact_malformed_url(raw)
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
-    netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    netloc = f"{host}:{port}" if port is not None else host
+    if keep_user:
+        netloc = f"{keep_user}@{netloc}"
     return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
 
 

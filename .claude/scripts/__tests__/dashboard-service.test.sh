@@ -98,12 +98,14 @@ sw_served=$(sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$SW/served-data.js
 [ "$(jq -c '[.panels.health.data.update, .panels.board.data.ok]' <<<"$sw_served")" = '[null,true]' ] \
   || fail "--loop started dashboard_server.py with the previous release still in data.js: $sw_served"
 
-# Step 3: when data.js already names this Board's own release, --loop leaves panels.health.data.update intact.
+# Step 3: when data.js already names this Board's own release, --loop leaves panels.health.data.update intact,
+# and installed-mode --loop writes no started-commit.
 printf '%s\n' "$CUR_DASH" > "$SW/out/data.js"
 run_loop_once
 sw_kept=$(sed '1s/^window\.DASH = //; $s/;[[:space:]]*$//' "$SW/served-data.js")
 [ "$(jq -c '[.panels.health.data.update.install, .panels.board.data.ok]' <<<"$sw_kept")" = '["bbbbbbbbbbbb",true]' ] \
   || fail "--loop scrubbed this Board's own release row from data.js: $sw_kept"
+[ ! -e "$SW/out/started-commit" ] || fail "installed-mode --loop wrote started-commit"
 
 # Bug it catches (#3649): dashboard.sh --loop launched dashboard_server.py, dashboard_stream.py, and child dashboard.sh
 # cycles without exporting resolved CONVEYOR_MAIN and CONVEYOR_DASHBOARD_DIR, forcing every subprocess to re-run git and
@@ -131,6 +133,7 @@ case "\${2:-}" in
 esac
 if [ ! -e "$LP/srv.env" ]; then
   printf '%s\t%s\n' "\${CONVEYOR_MAIN:-}" "\${CONVEYOR_DASHBOARD_DIR:-}" > "$LP/srv.env"
+  cat "\${CONVEYOR_DASHBOARD_DIR:-}/started-commit" > "$LP/srv.started" 2>/dev/null || :
   printf 'ok\n' > "$LP/srv.fifo"
 fi
 exit 0
@@ -139,6 +142,7 @@ cat > "$LP/bin/python3" <<EOF
 #!/usr/bin/env bash
 if [ ! -e "$LP/stm.env" ]; then
   printf '%s\t%s\n' "\${CONVEYOR_MAIN:-}" "\${CONVEYOR_DASHBOARD_DIR:-}" > "$LP/stm.env"
+  cat "\${CONVEYOR_DASHBOARD_DIR:-}/started-commit" > "$LP/stm.started" 2>/dev/null || :
   printf 'ok\n' > "$LP/stm.fifo"
 fi
 exit 0
@@ -167,6 +171,12 @@ LOOP_PID=''
 want_env="$LP/main"$'\t'"$LP/state/dashboard"
 for role in srv stm cyc; do
   [ "$(cat "$LP/$role.env")" = "$want_env" ] || fail "--loop did not export resolved CONVEYOR_MAIN/CONVEYOR_DASHBOARD_DIR to $role: $(cat "$LP/$role.env") != $want_env"
+done
+# Bug it catches (#3956): --loop must record HEAD in $OUT/started-commit before launching server and live feed.
+lp_head=$(git -C "$LP/main" rev-parse HEAD)
+for role in srv stm; do
+  [ "$(cat "$LP/$role.started" 2>/dev/null)" = "$lp_head" ] \
+    || fail "--loop did not write HEAD ($lp_head) to started-commit before starting $role: got [$(cat "$LP/$role.started" 2>/dev/null)]"
 done
 # With exported CONVEYOR_MAIN/CONVEYOR_DASHBOARD_DIR, ensure_board preserves checkout, worktree, and installed-Board selection.
 board_of() { CONVEYOR_MAIN=$LP/main CONVEYOR_DASHBOARD_DIR=$LP/state/dashboard bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); ensure_board; printf "%s\t%s\n" "$BOARD" "$VIEW_SRC"' "$1"; }
@@ -570,353 +580,141 @@ grep -qF '"No login on this device" is off' <<<"$ns_out" \
 [ ! -e "$NS/mutated" ] && [ ! -e "$NS/out-new" ] && [ ! -e "$NS/config/systemd/user/dashboard.service" ] \
   || fail "dashboard.sh --install mutated state on can-open failure without systemd --user"
 
-# Bug it catches (#3869 slice 1): dashboard.sh --update on an installed Board wrote no $OUT/conveyor-update.json and
-# did not schedule self-update apply --auto under policy/pin/skip/refused/quiet-window/backoff guards, while
-# checkout-mode Boards must keep origin/main fast-forward and RESTART_FILES restart unchanged.
-CU=$T/conveyor-update
-mkdir -p "$CU/plugin-src" "$CU/home/.local/share/conveyor/versions"
-git init -q -b main "$CU/plugin-src"
-git -C "$CU/plugin-src" config user.name test && git -C "$CU/plugin-src" config user.email test@example.com
-echo old > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" add v.txt && git -C "$CU/plugin-src" commit -qm old
-CU_SHA_OLD=$(git -C "$CU/plugin-src" rev-parse HEAD)
-echo new > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" commit -qam new
-CU_SHA_NEW=$(git -C "$CU/plugin-src" rev-parse HEAD)
-git -C "$CU/plugin-src" checkout -q -b oth "$CU_SHA_OLD"
-echo oth > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" commit -qam oth
-CU_SHA_OTH=$(git -C "$CU/plugin-src" rev-parse HEAD)
-CU_SHA_UNK=$(printf '4%.0s' {1..40})
-git clone -q --bare "$CU/plugin-src" "$CU/home/.local/share/conveyor/versions/mirror.git"
-CU_INST=$CU/versions/$CU_SHA_OLD
-mkdir -p "$CU_INST/.claude/scripts" "$CU_INST/conveyor" "$CU/proj" "$CU/other" "$CU/out" "$CU/home" "$CU/xdg/conveyor/machine" "$CU/bin"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU_INST/.claude/scripts/"
-mkdir -p "$CU_INST/conveyor/lib"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$CU_INST/conveyor/lib/"
+# Installed-Board update_installed() checks live in dashboard-service-conveyor-update.test.sh (1000-line limit).
 
-# Initialize project repo + bare origin with one commit ahead so installed mode must leave it untouched.
-git init -q -b main "$CU/proj"
-git -C "$CU/proj" config user.name test && git -C "$CU/proj" config user.email test@example.com
-echo base > "$CU/proj/file.txt" && git -C "$CU/proj" add file.txt && git -C "$CU/proj" commit -qm base
-git clone -q --bare "$CU/proj" "$CU/origin.git"
-git -C "$CU/proj" remote add origin "$CU/origin.git"
-git -C "$CU/proj" fetch -q origin
-git clone -q "$CU/origin.git" "$CU/remote-work"
-git -C "$CU/remote-work" config user.name test && git -C "$CU/remote-work" config user.email test@example.com
-echo next > "$CU/remote-work/file.txt" && git -C "$CU/remote-work" commit -qam next && git -C "$CU/remote-work" push -q origin main
-CU_BASE=$(git -C "$CU/proj" rev-parse HEAD)
-CU_HEAD_NEXT=$(git -C "$CU/remote-work" rev-parse HEAD)
-
-# Fake date supporting fixed epoch via CU_NOW for deterministic quiet-window and 3600 s backoff tests.
-REAL_DATE=$(command -v date)
-cat > "$CU/bin/date" <<EOF
+# Bug it catches (#3956): update() restarted only on its own fast-forward, so when the engine or a plain git command
+# moved the checkout (or main was ahead / fetch failed) the Board kept old server code in memory; RESTART_FILES also
+# omitted dashboard_server_notes.py and dashboard_server_testsreset.py.
+SC=$T/started-commit
+mkdir -p "$SC/main/.claude/dashboard" "$SC/main/.claude/scripts" "$SC/main/conveyor/lib" "$SC/out" "$SC/home" "$SC/bin"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SC/main/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$SC/main/conveyor/lib/"
+printf '<html></html>\n' > "$SC/main/.claude/dashboard/index.html"
+printf '# v1\n' > "$SC/main/.claude/scripts/dashboard_server_notes.py"
+printf '# v1\n' > "$SC/main/.claude/scripts/dashboard_server_testsreset.py"
+printf 'v1\n' > "$SC/main/note.txt"
+git init -q -b main "$SC/main"
+scg() { git -C "$SC/main" -c user.email=t@example.com -c user.name=test "$@"; }
+scg add . && scg commit -qm base
+SC_A=$(scg rev-parse HEAD)
+git clone -q --bare "$SC/main" "$SC/origin.git"
+scg remote add origin "$SC/origin.git" && scg fetch -q origin
+git clone -q "$SC/origin.git" "$SC/other"
+sc_other() { git -C "$SC/other" -c user.email=t@example.com -c user.name=test "$@"; }
+cat > "$SC/bin/systemctl" <<EOF
 #!/usr/bin/env bash
-if [ "\${1:-}" = '+%s' ] && [ -n "\${CU_NOW:-}" ]; then printf '%s\\n' "\$CU_NOW"; exit 0; fi
-exec "$REAL_DATE" "\$@"
+if [ "\${2:-}" = --no-block ] && [ "\${3:-}" = restart ]; then
+  echo restart >> "$SC/restarts"
+  exit "\${SC_RESTART_RC:-0}"
+fi
+exit 0
 EOF
-chmod +x "$CU/bin/date"
-# Stub conveyor.sh in the installed version dir; logs every subcommand and serves fixtures from $CU.
-cat > "$CU_INST/conveyor/conveyor.sh" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$CU/conv.log"
-case "\${1:-} \${2:-}" in
-  "self-update status")
-    [ "\${CU_STATUS_RC:-0}" -eq 0 ] || { echo "status boom" >&2; exit "\$CU_STATUS_RC"; }
-    cat "$CU/status.json" ;;
-  "self-update check")
-    cat "$CU/check.json"
-    exit "\${CU_CHECK_RC:-0}" ;;
-  "self-update apply")
-    if [ "\${CU_APPLY_RC:-0}" -ne 0 ]; then echo "apply boom" >&2; exit "\$CU_APPLY_RC"; fi
-    if [ -n "\${CU_APPLY_WORKER:-}" ]; then printf '%s\n' "\$CU_APPLY_WORKER" > "$CU/xdg/conveyor/machine/self-update.json"; fi
-    [ -z "\${CU_APPLY_OUT:-}" ] || printf '%s\n' "\$CU_APPLY_OUT"
-    exit 0 ;;
-  *) exit 99 ;;
-esac
-EOF
-chmod +x "$CU_INST/conveyor/conveyor.sh"
-
-cu_fixtures() { # <mode> <when> <windowUtc> <pin_json> <refused_json> <latest_ver> <latest_commit> [check_err] [run_commit]
-  local mode=$1 when=$2 win=$3 pin=$4 ref=$5 lver=$6 lcom=$7 cerr=${8:-null} rcom=${9-$CU_SHA_OLD}
-  jq -cn --arg v "1.0.0" --arg c "$rcom" --arg m "$mode" --arg w "$when" --arg win "$win" \
-    --argjson pin "$pin" --argjson ref "$ref" '{
-      running: {version: $v, commit: (if $c == "" then null else $c end), source: "install", machineCommit: (if $c == "" then null else $c end), defaultVersion: (if $c == "" then null else $c end), defaultVersionPath: "/x/default-version"},
-      policy: {mode: $m, channel: "releases", when: $w, windowUtc: $win, checkMinutes: 30, keepVersions: 3, pin: $pin},
-      pin: $pin,
-      launcher: {path: "/home/dev/.local/bin/conveyor", state: "user-managed", target: null},
-      cache: null,
-      installed: [{commit: (if $c == "" then null else $c end), version: $v}],
-      activity: {activeCards: 0, releaseRunning: false, releaseRepo: null},
-      projects: [{repo: "proj", main: "/proj", refused: $ref, activeCards: 0, releaseRunning: false}]
-    }' > "$CU/status.json"
-  jq -cn --arg lv "$lver" --arg lc "$lcom" --argjson e "$cerr" '{
-    checkedAt: "2026-12-20T23:30:00Z",
-    channel: "releases",
-    latest: (if $lc == "" then null else {version: $lv, commit: $lc, publishedAt: "2026-12-20T20:00:00Z", url: "https://example.com/r/\($lv)", notes: "notes"} end),
-    error: $e
-  }' > "$CU/check.json"
+chmod +x "$SC/bin/systemctl"
+sc_restarts() { if [ -f "$SC/restarts" ]; then wc -l < "$SC/restarts" | tr -d ' '; else echo 0; fi; }
+sc_run() {
+  rm -f "$SC/out/cache/update-fetched" "$SC/restarts" "$SC/upd.err"
+  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$SC/home" XDG_CONFIG_HOME="$SC/home/.config" XDG_CACHE_HOME="$SC/home/.cache" \
+    PATH="$SC/bin:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$SC/main" CONVEYOR_DASHBOARD_DIR="$SC/out" \
+    "$@" bash "$SC/main/.claude/scripts/dashboard.sh" --update 2>"$SC/upd.err"
 }
-cu_run() { # <epoch> [extra env...]
-  local now=$1; shift
-  : > "$CU/conv.log"
-  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
-    CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/proj" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$now" \
-    "$@" bash "$CU_INST/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err"
-}
-cu_assert_no_tmp() {
-  [ -z "$(find "$CU/out" -maxdepth 1 -name '.conveyor-update.json.*')" ] || fail "leftover temp file in $CU/out"
-}
+sc_rec() { jq -e "$1" "$SC/out/update.json" >/dev/null || fail "$2 (jq: $1; update.json: $(cat "$SC/out/update.json" 2>/dev/null))"; }
 
-# UTC helper epochs on 2026-12-20:
-E_2259=$(date -u -d '2026-12-20T22:59:00Z' +%s)
-E_2330=$(date -u -d '2026-12-20T23:30:00Z' +%s)
-E_0130=$(date -u -d '2026-12-21T01:30:00Z' +%s)
-E_0200=$(date -u -d '2026-12-21T02:00:00Z' +%s)
-E_0830=$(date -u -d '2026-12-20T08:30:00Z' +%s)
-E_0900=$(date -u -d '2026-12-20T09:00:00Z' +%s)
+# 1. Plain git move A -> B changing dashboard_server_notes.py restarts once and records moved A->B with restart: true.
+printf '%s\n' "$SC_A" > "$SC/out/started-commit"
+printf '# v2\n' > "$SC/other/.claude/scripts/dashboard_server_notes.py"
+sc_other commit -qam notes-v2 && sc_other push -q origin main
+scg fetch -q origin && scg merge -q --ff-only origin/main
+SC_B=$(scg rev-parse HEAD)
+sc_run || fail "#3956 case 1 --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 1 ] || fail "#3956 case 1: expected 1 restart, got $(sc_restarts)"
+sc_rec ".error == null and .ahead == null and .moved.from == \"${SC_A:0:12}\" and .moved.to == \"${SC_B:0:12}\" and .moved.restart == true" \
+  "#3956 case 1: wrong update.json after external move changing restart file"
 
-# 1. Outside midnight-wrap window (23:00-02:00 at 22:59 and 02:00): populates conveyor-update.json atomically
-# (replacing a pre-existing symlink without writing through it), skips apply, and leaves git untouched.
-printf '{"state":"idle","step":5}\n' > "$CU/xdg/conveyor/machine/self-update.json"
-printf '{"sentinel":true}\n' > "$CU/update-target.json"
-rm -f "$CU/out/conveyor-update.json" && ln -s "$CU/update-target.json" "$CU/out/conveyor-update.json"
-cu_fixtures auto window 23:00-02:00 null null v1.1.0 "$CU_SHA_NEW"
-cu_run "$E_2259" || fail "installed --update failed outside window: $(cat "$CU/upd.err")"
-cu_assert_no_tmp
-[ ! -L "$CU/out/conveyor-update.json" ] && [ -f "$CU/out/conveyor-update.json" ] \
-  && [ "$(cat "$CU/update-target.json")" = '{"sentinel":true}' ] \
-  || fail "write_conveyor_update wrote through symlink instead of replacing it atomically"
-rm -f "$CU/update-target.json"
-[ "$(git -C "$CU/proj" rev-parse HEAD)" = "$CU_BASE" ] || fail "installed --update moved project checkout"
-[ "$(jq -r '.install' "$CU/out/update.json")" = "${CU_SHA_OLD:0:12}" ] || fail "installed --update broke update.json"
-[ "$(jq -c '[.current.version, .latest.version, .policy.windowUtc, .pin, .launcher.state, .worker.state, .autoApplied, .autoSkipReason, .error]' "$CU/out/conveyor-update.json")" \
-  = '["1.0.0","v1.1.0","23:00-02:00",null,"user-managed","idle",false,"outside-window",null]' ] \
-  || fail "conveyor-update.json mismatch outside 22:59 window: $(cat "$CU/out/conveyor-update.json")"
-! grep -qF 'self-update apply' "$CU/conv.log" || fail "auto-apply ran at 22:59 outside 23:00-02:00 window"
-cu_run "$E_0200" || fail "installed --update failed at window end 02:00"
-[ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = outside-window ] && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  || fail "auto-apply ran at exclusive end bound 02:00"
+# 2. After restarted loop writes B as started-commit, next --update does not restart and keeps moved.
+printf '%s\n' "$SC_B" > "$SC/out/started-commit"
+sc_run || fail "#3956 case 2 --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 2: restarted again after started-commit updated to B"
+sc_rec ".moved.from == \"${SC_A:0:12}\" and .moved.to == \"${SC_B:0:12}\" and .moved.restart == true" \
+  "#3956 case 2: lost moved record after restarted loop"
 
-# 2. Inside midnight-wrap window (23:30 and 01:30): triggers apply --auto and refreshes worker progress in conveyor-update.json.
-cu_run "$E_2330" CU_APPLY_WORKER='{"state":"staging","step":1}' || fail "installed --update failed inside 23:30 window"
-grep -qxF 'self-update apply --auto' "$CU/conv.log" || fail "auto-apply did not run at 23:30 inside 23:00-02:00"
-[ "$(jq -c '[.autoApplied, .autoSkipReason, .worker.state, .worker.step]' "$CU/out/conveyor-update.json")" = '[true,null,"staging",1]' ] \
-  || fail "conveyor-update.json did not record autoApplied and fresh worker: $(cat "$CU/out/conveyor-update.json")"
-cu_run "$E_0130" || fail "installed --update failed inside 01:30 window"
-grep -qxF 'self-update apply --auto' "$CU/conv.log" || fail "auto-apply did not run at 01:30 inside 23:00-02:00"
+# 3. Plain git move changing no restart file causes no restart and writes no moved record.
+rm -f "$SC/out/update.json"
+printf 'v2\n' > "$SC/other/note.txt"
+sc_other commit -qam note-v2 && sc_other push -q origin main
+scg fetch -q origin && scg merge -q --ff-only origin/main
+SC_C=$(scg rev-parse HEAD)
+sc_run || fail "#3956 case 3 --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 3: restarted on non-restart file change"
+sc_rec '.error == null and .moved == null' "#3956 case 3: wrote moved record when no restart file changed"
 
-# 3. Leading-zero hours (08:00-09:00) avoid bash octal errors; equal bounds and malformed windows fail closed.
-cu_fixtures auto window 08:00-09:00 null null v1.1.0 "$CU_SHA_NEW"
-cu_run "$E_0830" && grep -qxF 'self-update apply --auto' "$CU/conv.log" || fail "08:00-09:00 window failed at 08:30"
-cu_run "$E_0900" && ! grep -qF 'self-update apply' "$CU/conv.log" || fail "08:00-09:00 window ran at 09:00"
-for badw in '03:00-03:00' '25:00-02:00' 'bad'; do
-  bash -c 'source "$1" && in_update_window "$2" "$3"' _ "$HERE/dashboard_service.sh" "$badw" "$E_0830" \
-    && fail "in_update_window accepted invalid/empty window: $badw" || true
-done
+# 4. Main ahead of origin/main with dashboard_server_testsreset.py changed since started-commit restarts and keeps ahead + error.
+printf '%s\n' "$SC_C" > "$SC/out/started-commit"
+printf '# v2\n' > "$SC/main/.claude/scripts/dashboard_server_testsreset.py"
+scg commit -qam ahead-testsreset
+SC_D=$(scg rev-parse HEAD)
+sc_run || fail "#3956 case 4 --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 1 ] || fail "#3956 case 4: expected restart when main ahead with restart file changed"
+sc_rec ".ahead == 1 and .error == \"main has 1 commit(s) that origin/main does not; it is left as it is\" and .moved.from == \"${SC_C:0:12}\" and .moved.to == \"${SC_D:0:12}\" and .moved.restart == true" \
+  "#3956 case 4: ahead/error/moved mismatch"
 
-# 4. Pin pause, mode notify/off, and up-to-date commit skip auto-apply.
-CU_PIN=$(jq -cn --arg c "$CU_SHA_OLD" '{version:"v1.0.0",commit:$c,at:"2026-12-20T00:00:00Z",by:"owner",reason:"hold"}')
-cu_fixtures auto idle 03:00-05:00 "$CU_PIN" null v1.1.0 "$CU_SHA_NEW"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoSkipReason, .pin.version]' "$CU/out/conveyor-update.json")" = '["pinned","v1.0.0"]' ] \
-  || fail "pin did not pause auto-apply: $(cat "$CU/out/conveyor-update.json")"
-for m in notify off; do
-  cu_fixtures "$m" idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
-  cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-    && [ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = "mode:$m" ] \
-    || fail "mode $m did not skip auto-apply"
-done
-cu_fixtures auto idle 03:00-05:00 null null v1.0.0 "$CU_SHA_OLD"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = up-to-date ] \
-  || fail "up-to-date commit triggered auto-apply"
+# 5. Fetch failure on main with a restart file changed since started-commit restarts and keeps the fetch error.
+printf '%s\n' "$SC_C" > "$SC/out/started-commit"
+rm -f "$SC/out/update.json"
+scg remote set-url origin "$SC/missing-origin.git"
+sc_run || fail "#3956 case 5 --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 1 ] || fail "#3956 case 5: expected restart when fetch failed with restart file changed"
+sc_rec "(.error | startswith(\"origin/main could not be fetched:\")) and .moved.from == \"${SC_C:0:12}\" and .moved.to == \"${SC_D:0:12}\" and .moved.restart == true" \
+  "#3956 case 5: fetch error or moved missing"
+scg remote set-url origin "$SC/origin.git"
 
-# 5. Skipped tag/commit and malformed/symlinked update-dismissed.json fail closed.
-cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
-printf '{"skipped":"v1.1.0"}\n' > "$CU/out/update-dismissed.json"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = skipped ] \
-  || fail "skipped tag did not prevent auto-apply"
-printf '{"skipped":"%s"}\n' "$CU_SHA_NEW" > "$CU/out/update-dismissed.json"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = skipped ] \
-  || fail "skipped commit did not prevent auto-apply"
-printf '{"skipped":"v1.0.9"}\n' > "$CU/out/update-dismissed.json"
-cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" || fail "non-matching skipped tag blocked auto-apply"
-printf '{"skipped":"v1.1.0","extra":1}\n' > "$CU/out/update-dismissed.json"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = dismissed-invalid ] \
-  && [ "$(jq -r '.error' "$CU/out/conveyor-update.json")" != null ] \
-  || fail "malformed update-dismissed.json did not fail closed: $(cat "$CU/out/conveyor-update.json")"
-printf '{"skipped":null}\n' > "$CU/dismissed-target.json"
-rm -f "$CU/out/update-dismissed.json" && ln -s "$CU/dismissed-target.json" "$CU/out/update-dismissed.json"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = dismissed-invalid ] \
-  || fail "symlinked update-dismissed.json did not fail closed"
-rm -f "$CU/out/update-dismissed.json" "$CU/dismissed-target.json"
+# 6. Failed restart records restartFailed: true with ahead null (so Health shows the restart-failed error, not the ahead message), retries on next --update, and clears on success.
+! sc_run env SC_RESTART_RC=1 || fail "#3956 case 6: expected non-zero exit when restart fails"
+[ "$(sc_restarts)" = 1 ] || fail "#3956 case 6: expected 1 failed restart attempt"
+sc_rec ".ahead == null and .moved.restartFailed == true and (.error | contains(\"restart failed\"))" \
+  "#3956 case 6: failed restart should clear ahead so Health shows the restart-failed error"
+sc_run || fail "#3956 case 6 retry --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 1 ] || fail "#3956 case 6: owed restart did not retry"
+sc_rec '.ahead == 1 and .moved.restartFailed == null and .moved.restart == true' \
+  "#3956 case 6: restartFailed did not clear after successful retry"
 
-# 6. Refused commit guard skips matching target and allows a different target.
-CU_REF=$(jq -cn --arg c "$CU_SHA_NEW" '{commit:$c,reason:"pack check failed",since:"2026-12-20T00:00:00Z"}')
-cu_fixtures auto idle 03:00-05:00 null "$CU_REF" v1.1.0 "$CU_SHA_NEW"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -r '.autoSkipReason' "$CU/out/conveyor-update.json")" = refused ] \
-  || fail "refused commit did not prevent auto-apply"
-CU_REF_OTH=$(jq -cn --arg c "$CU_SHA_OTH" '{commit:$c,reason:"other",since:"2026-12-20T00:00:00Z"}')
-cu_fixtures auto idle 03:00-05:00 null "$CU_REF_OTH" v1.1.0 "$CU_SHA_NEW"
-cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" || fail "unrelated refused commit blocked auto-apply"
+# 7. Another branch and MERGE_HEAD leave behaviour unchanged (no restart from started-commit).
+printf '%s\n' "$SC_C" > "$SC/out/started-commit"
+rm -f "$SC/out/update.json"
+scg checkout -q -b topic "$SC_D"
+sc_run || fail "#3956 case 7a --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 7a: restarted on non-main branch"
+scg checkout -q main
+printf '%s\n' "$SC_C" > "$SC/main/.git/MERGE_HEAD"
+sc_run || fail "#3956 case 7b --update failed: $(cat "$SC/upd.err")"
+rm -f "$SC/main/.git/MERGE_HEAD"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 7b: restarted while MERGE_HEAD present"
 
-# 7. Active worker holding self-update.lock skips apply --auto with in-progress and no error; stale unlocked state still runs.
-printf '{"state":"draining","step":3}\n' > "$CU/xdg/conveyor/machine/self-update.json"
-(
-  exec 7>>"$CU/xdg/conveyor/machine/self-update.lock"
-  flock -n 7 || fail "could not lock self-update.lock"
-  cu_run "$E_2330" 7>&- || fail "installed --update failed while worker held lock: $(cat "$CU/upd.err")"
-)
-! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason, .error, .worker.state]' "$CU/out/conveyor-update.json")" = '[false,"in-progress",null,"draining"]' ] \
-  && ! grep -qF 'auto-apply failed' "$CU/upd.err" \
-  || fail "running worker triggered auto-apply or recorded error: log=$(cat "$CU/conv.log") err=$(cat "$CU/upd.err") json=$(cat "$CU/out/conveyor-update.json")"
-cu_run "$E_2330" || fail "installed --update failed with stale unlocked self-update.json"
-grep -qxF 'self-update apply --auto' "$CU/conv.log" && [ "$(jq -r '.autoApplied' "$CU/out/conveyor-update.json")" = true ] \
-  || fail "stale unlocked self-update.json blocked auto-apply: $(cat "$CU/out/conveyor-update.json")"
-
-# 8. Failed auto-apply records error and sets autoApplied false instead of hiding the failure.
-cu_run "$E_2330" CU_APPLY_RC=1 || fail "installed --update exited non-zero on apply error"
-[ "$(jq -c '[.autoApplied, ((.error // "") | contains("apply boom"))]' "$CU/out/conveyor-update.json")" = '[false,true]' ] \
-  || fail "failed auto-apply hid error: $(cat "$CU/out/conveyor-update.json")"
-
-# 8b. Bug it catches (#3921 E2): deferred belt-busy exit 0 from apply --auto was recorded as autoApplied true.
-cu_run "$E_2330" CU_APPLY_OUT="conveyor: auto-update deferred (belt-busy) for v1.1.0 (${CU_SHA_NEW:0:7}): proj (issue #1 is ready)" \
-  CU_APPLY_WORKER='{"state":"idle","reason":"belt-busy"}' || fail "installed --update failed on belt-busy deferral"
-[ "$(jq -c '[.autoApplied, .autoSkipReason, .error, .worker.reason]' "$CU/out/conveyor-update.json")" = '[false,"belt-busy",null,"belt-busy"]' ] \
-  || fail "deferred belt-busy auto-apply was recorded as applied: $(cat "$CU/out/conveyor-update.json")"
-
-# 9. Failed auto-check backs off for 3600 s, retries at 3600 s, clears on success, and treats future stamp as expired.
-cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW" '"network unreachable"'
-cu_run "$E_2330" CU_CHECK_RC=1 || fail "installed --update failed on failed check"
-[ "$(cat "$CU/out/cache/conveyor-update-failed-at")" = "$E_2330" ] || fail "failed check did not write backoff stamp"
-[ "$(jq -c '[.autoApplied, .autoSkipReason, .error, (.backoffUntil != null)]' "$CU/out/conveyor-update.json")" = '[false,"check-failed","network unreachable",true]' ] \
-  || fail "failed check payload mismatch: $(cat "$CU/out/conveyor-update.json")"
-cu_run $((E_2330 + 3599)) || fail "installed --update failed during backoff"
-! grep -qF 'self-update check' "$CU/conv.log" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoSkipReason, .error]' "$CU/out/conveyor-update.json")" = '["backoff","network unreachable"]' ] \
-  || fail "check retried before 3600 s backoff elapsed: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
-cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
-cu_run $((E_2330 + 3600)) || fail "installed --update failed after backoff elapsed"
-grep -qxF 'self-update check --json' "$CU/conv.log" && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
-  && [ ! -e "$CU/out/cache/conveyor-update-failed-at" ] && [ "$(jq -r '.backoffUntil' "$CU/out/conveyor-update.json")" = null ] \
-  || fail "check did not retry or clear backoff at 3600 s"
-printf '%s\n' "$((E_2330 + 9999))" > "$CU/out/cache/conveyor-update-failed-at"
-cu_run "$E_2330" || fail "installed --update failed with future backoff stamp"
-grep -qxF 'self-update check --json' "$CU/conv.log" && [ ! -e "$CU/out/cache/conveyor-update-failed-at" ] \
-  || fail "future backoff stamp was not treated as expired"
-
-# 10. Checkout-mode Board (board_install empty) keeps origin/main fast-forward and does not write conveyor-update.json.
-rm -f "$CU/out/conveyor-update.json"
-mkdir -p "$CU/proj/.claude/dashboard" "$CU/proj/.claude/scripts"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU/proj/.claude/scripts/"
-mkdir -p "$CU/proj/conveyor/lib"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$CU/proj/conveyor/lib/"
-rm -f "$CU/out/cache/update-fetched"
-env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
-  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/proj" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" \
-  bash "$CU/proj/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err" \
-  || fail "checkout-mode --update failed: $(cat "$CU/upd.err")"
-[ "$(git -C "$CU/proj" rev-parse HEAD)" = "$CU_HEAD_NEXT" ] || fail "checkout-mode --update did not fast-forward origin/main"
-[ ! -e "$CU/out/conveyor-update.json" ] || fail "checkout-mode --update wrote conveyor-update.json"
-[ "$(jq -c '[.install, .error, .moved.to]' "$CU/out/update.json")" = "[null,null,\"${CU_HEAD_NEXT:0:12}\"]" ] \
-  || fail "checkout-mode --update wrote wrong update.json: $(cat "$CU/out/update.json")"
-
-# 11. Bug it catches (#3921): in mode auto, a running commit newer than the release target started self-update apply
-# --auto instead of skipping with older, and unreadable/missing/shallow commit order did not fail closed with unknown-order.
-cu_fixtures auto idle 03:00-05:00 null null v1.0.0 "$CU_SHA_OLD" null "$CU_SHA_NEW"
-cu_run "$E_2330" || fail "installed --update failed for older target: $(cat "$CU/upd.err")"
-! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"older"]' ] \
-  || fail "older target was not skipped with older: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
-cu_fixtures auto idle 03:00-05:00 null null v1.2.0 "$CU_SHA_UNK" null "$CU_SHA_NEW"
-cu_run "$E_2330" || fail "installed --update failed for unknown target: $(cat "$CU/upd.err")"
-! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"unknown-order"]' ] \
-  || fail "missing target commit did not skip with unknown-order: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
-cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW" null ""
-cu_run "$E_2330" || fail "installed --update failed with missing running commit: $(cat "$CU/upd.err")"
-! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"unknown-order"]' ] \
-  || fail "missing running commit did not skip with unknown-order: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
-mkdir -p "$CU/shallow/conveyor/versions"
-git clone -q --depth 1 --branch main "file://$CU/plugin-src" "$CU/shallow/conveyor/versions/mirror.git"
-git -C "$CU/shallow/conveyor/versions/mirror.git" fetch -q --depth 1 origin oth
-sh_ord=$(bash -c 'source "$1" && p_commit_order "$2" "$3" "$4"' _ "$HERE/../../conveyor/lib/portable.sh" "$CU_SHA_OTH" "$CU_SHA_NEW" "$CU/shallow/conveyor/versions")
-[ "$sh_ord" = unknown-order ] || fail "shallow repo non-ancestor did not return unknown-order: got [$sh_ord]"
-# Unfetched newer commit on origin (missing from mirror.git, as when every project pins plugin.commit) must fetch into
-# mirror.git before checking order so automatic updates do not stall on unknown-order.
-git -C "$CU/plugin-src" checkout -q main
-echo unf > "$CU/plugin-src/v.txt" && git -C "$CU/plugin-src" commit -qam unf
-CU_SHA_UNF=$(git -C "$CU/plugin-src" rev-parse HEAD)
-! git -C "$CU/home/.local/share/conveyor/versions/mirror.git" cat-file -e "$CU_SHA_UNF^{commit}" 2>/dev/null \
-  || fail "CU_SHA_UNF unexpectedly present in mirror.git before update"
-CU_UNF=$CU/unf/$CU_SHA_OLD
-mkdir -p "$CU_UNF/.claude/scripts" "$CU_UNF/conveyor/lib"
-git init -q -b main "$CU_UNF" && git -C "$CU_UNF" remote add origin "$CU/plugin-src"
-cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU_UNF/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" \
-  "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" \
-  "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$CU_UNF/conveyor/lib/"
-cp "$CU_INST/conveyor/conveyor.sh" "$CU_UNF/conveyor/conveyor.sh" && chmod +x "$CU_UNF/conveyor/conveyor.sh"
-cu_fixtures auto idle 03:00-05:00 null null v1.3.0 "$CU_SHA_UNF" null "$CU_SHA_OLD"
-: > "$CU/conv.log"
-env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
-  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/other" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" \
-  bash "$CU_UNF/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err" \
-  || fail "installed --update failed for unfetched target: $(cat "$CU/upd.err")"
-git -C "$CU/home/.local/share/conveyor/versions/mirror.git" cat-file -e "$CU_SHA_UNF^{commit}" 2>/dev/null \
-  && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[true,null]' ] \
-  || fail "unfetched newer target was not fetched and applied: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
-cu_fixtures auto idle 03:00-05:00 null null v1.4.0 "$CU_SHA_UNK" null "$CU_SHA_OLD"
-: > "$CU/conv.log"
-env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
-  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/other" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" \
-  bash "$CU_UNF/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err" \
-  || fail "installed --update failed for unreachable target: $(cat "$CU/upd.err")"
-! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"unknown-order"]' ] \
-  || fail "unreachable target after fetch did not skip with unknown-order: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
-
-# 12. Bug it catches (#3921): update_installed() repeated automatic self-update targets whose last automatic entry in
-# self-update-history.jsonl ended failed or cancelled; new targets, manual entries, and legacy entries without .auto
-# must proceed, while corrupt or symlinked history fails closed with history-invalid.
-HIST=$CU/xdg/conveyor/machine/self-update-history.jsonl
-cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
-jq -cn --arg c "$CU_SHA_NEW" '{state:"failed",kind:"update",target:{commit:$c},auto:true,error:"boom"}' > "$HIST"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"failed-before"]' ] \
-  || fail "failed-before history did not skip auto-apply: $(cat "$CU/out/conveyor-update.json")"
-jq -cn --arg c "$CU_SHA_NEW" '{state:"idle",kind:"update",target:{commit:$c},auto:true,error:"cancelled"}' > "$HIST"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"cancelled-before"]' ] \
-  || fail "cancelled-before history did not skip auto-apply: $(cat "$CU/out/conveyor-update.json")"
-cu_fixtures auto idle 03:00-05:00 null null v1.2.0 "$CU_SHA_OTH"
-cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[true,null]' ] \
-  || fail "new target was blocked by prior target's history: $(cat "$CU/out/conveyor-update.json")"
-cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
-jq -cn --arg c "$CU_SHA_NEW" '{state:"failed",kind:"update",target:{commit:$c},auto:false,error:"manual"}' >> "$HIST"
-cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[true,null]' ] \
-  || fail "manual apply entry did not clear skip: $(cat "$CU/out/conveyor-update.json")"
-jq -cn --arg c "$CU_SHA_NEW" '{state:"failed",kind:"update",target:{commit:$c},error:"legacy"}' > "$HIST"
-cu_run "$E_2330" && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
-  || fail "legacy history entry without auto field blocked auto-apply"
-printf '{}\n123\n' > "$HIST"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason, ((.error // "") | contains("line 2"))]' "$CU/out/conveyor-update.json")" = '[false,"history-invalid",true]' ] \
-  || fail "non-object history line did not fail closed with line number: $(cat "$CU/out/conveyor-update.json")"
-printf '{"state":"done"}\n' > "$CU/hist-target.jsonl"
-rm -f "$HIST" && ln -s "$CU/hist-target.jsonl" "$HIST"
-cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
-  && [ "$(jq -c '[.autoApplied, .autoSkipReason]' "$CU/out/conveyor-update.json")" = '[false,"history-invalid"]' ] \
-  || fail "symlinked history did not fail closed: $(cat "$CU/out/conveyor-update.json")"
-rm -f "$HIST" "$CU/hist-target.jsonl"
+# 8. Missing, empty, multi-line, symlinked, and unknown started-commit cause no restart by themselves;
+# a fast-forward by the Board changing a restart file still restarts.
+scg reset -q --hard "$SC_C"
+rm -f "$SC/out/update.json" "$SC/out/started-commit"
+sc_run || fail "#3956 case 8a (missing) --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 8a: missing started-commit caused restart"
+: > "$SC/out/started-commit"
+sc_run || fail "#3956 case 8b (empty) --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 8b: empty started-commit caused restart"
+printf '%s\n%s\n' "$SC_A" "$SC_C" > "$SC/out/started-commit"
+sc_run || fail "#3956 case 8c (multi-line) --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 8c: multi-line started-commit caused restart"
+printf '%s\n' "$(printf 'f%.0s' {1..40})" > "$SC/out/started-commit"
+sc_run || fail "#3956 case 8d (unknown) --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 8d: unknown started-commit caused restart"
+printf '%s\n' "$SC_A" > "$SC/started-target" && ln -sf "$SC/started-target" "$SC/out/started-commit"
+sc_run || fail "#3956 case 8e (symlink) --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 0 ] || fail "#3956 case 8e: symlinked started-commit caused restart"
+rm -f "$SC/out/started-commit" "$SC/started-target"
+printf '# v3\n' > "$SC/other/.claude/scripts/dashboard_server_notes.py"
+sc_other commit -qam notes-v3 && sc_other push -q origin main
+SC_E=$(sc_other rev-parse HEAD)
+sc_run || fail "#3956 case 8f (ff without started-commit) --update failed: $(cat "$SC/upd.err")"
+[ "$(sc_restarts)" = 1 ] || fail "#3956 case 8f: fast-forward changing restart file did not restart without started-commit"
+sc_rec ".error == null and .moved.from == \"${SC_C:0:12}\" and .moved.to == \"${SC_E:0:12}\" and .moved.restart == true" \
+  "#3956 case 8f: wrong update.json after fast-forward without started-commit"
 
 # Moved from dashboard.test.sh (--update, #3227): it brings forward only the checkout the Board's code is in. Bug: a
 # Board installed for a project (its code outside the project, CONVEYOR_MAIN the project) fast-forwarded the project's

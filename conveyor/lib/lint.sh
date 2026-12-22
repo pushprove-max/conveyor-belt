@@ -26,15 +26,32 @@
 # with the first line `lint: missing <tool>`), or an execution error: any other end, the time limit too.
 # An entry with `size` in place of `run` is the engine's own file-length check (lintsize), run with no slot.
 LINT_LIMIT=300
-. "${BASH_SOURCE[0]%/*}/lintreport.sh" || return 1 # lintreport (conveyor.sh lint), lintfound and lintfoundread (lintgate)
+. "${BASH_SOURCE[0]%/*}/lintreport.sh" || return 1 # lintreport (conveyor.sh lint), lintbaseprep (session()), lintfound and lintfoundread (lintgate)
 # The jq name of a lint command in its result and the engine's lines: its run, or for a size entry (lintsize) its limit.
 LINTRUN='(.run // "size, limit \(.size.file) lines")'
 # The jq defs the ratchet (lintratchet) and `conveyor.sh lint` (lintreport, lib/lintreport.sh) both judge findings by,
 # so the two count them the same way. nt($cx): a finding's text, every number in it 0 when its code is one of the
 # command's complexity codes $cx. baseat($hunks): of a line number of the tree that no hunk of its file holds
 # (linthunkmap's [base start, base count, start, count] lists), the line of base it maps to through those hunks.
+# lintkind($h; $cx): marks a finding card (the change's, whatever base has), line (base's finding at line `at` makes it
+# old) or range (base's finding on a line from `from` up to, not with, `to` does), with `base`, its file's base path.
+# lintmatch($b; $cx): matches annotated findings one to one against base findings $b ({file, code, text, line}),
+# returning {used, rep, old, each} where each keeps every finding in order with `old: true|false`.
 LINTJQ='def nt($cx): if .code | IN($cx[]) then .text | gsub("[0-9]+"; "0") else .text end;
-  def baseat($hunks): . as $l | $l + ([$hunks[] | select(if .[3] == 0 then .[2] < $l else .[2] + .[3] <= $l end) | .[1] - .[3]] | add // 0); '
+  def baseat($hunks): . as $l | $l + ([$hunks[] | select(if .[3] == 0 then .[2] < $l else .[2] + .[3] <= $l end) | .[1] - .[3]] | add // 0);
+  def lintkind($h; $cx): . as $f | ($h[$f.file] // {base: $f.file, hunks: []}) as $x
+    | if $x.hunks == "all" then . + {kind: "card"}
+      else (first($x.hunks[] | select(.[2] <= $f.line and $f.line < .[2] + .[3])) // null) as $k
+      | if $k == null then . + {kind: "line", base: $x.base, at: ($f.line | baseat($x.hunks))}
+        elif $f.code | IN($cx[]) then . + {kind: "range", base: $x.base, from: $k[0], to: ($k[0] + $k[1])}
+        else . + {kind: "card"} end end;
+  def lintmatch($b; $cx):
+    reduce .[] as $f ({used: {}, rep: [], old: [], each: []};
+      if $f.kind == "card" then .rep += [$f] | .each += [$f + {old: false}]
+      else . as $s | (first(range(0; $b | length) as $i | $b[$i] | select(($s.used["\($i)"] | not) and .file == $f.base and .code == $f.code
+          and (if $f.kind == "line" then .line == $f.at else $f.from <= .line and .line < $f.to end) and nt($cx) == ($f | nt($cx))) | $i) // null) as $k
+        | if $k == null then .rep += [$f] | .each += [$f + {old: false}]
+          else .used["\($k)"] = true | .old += [$f + {at: $b[$k].line}] | .each += [$f + {old: true}] end end); '
 
 # A copy of <worktree>'s index in <index file>, with the worktree added as `git add -A` would add it.
 lintindex() { # <worktree> <index file>
@@ -410,14 +427,8 @@ lintratchet() { # <worktree> <base> <card>
   t=$(mktemp -d) || return 1
   { lintindex "$1" "$t/index" && linthunkmap "$1" "$t/index" "$2" "$out" "$t/st" > "$t/hunks"; } \
     || { rm -rf "$t"; echo "conveyor lint: the change in $1 could not be read" >&2; return 1; }
-  # Each finding gets its kind: card (the change's, whatever base has), line (base's finding at line `at` would make
-  # it old) or range (base's finding on a line from `from` up to, not with, `to` would), and `base`, its file's base path.
-  v='.complexity as $cx | .findings |= map(. as $f | ($h[$f.file] // {base: $f.file, hunks: []}) as $x
-    | if $x.hunks == "all" then . + {kind: "card"}
-      else (first($x.hunks[] | select(.[2] <= $f.line and $f.line < .[2] + .[3])) // null) as $k
-      | if $k == null then . + {kind: "line", base: $x.base, at: ($f.line | baseat($x.hunks))}
-        elif $f.code | IN($cx[]) then . + {kind: "range", base: $x.base, from: $k[0], to: ($k[0] + $k[1])}
-        else . + {kind: "card"} end end)'
+  # Each finding gets its kind and base path (lintkind(), LINTJQ).
+  v='.complexity as $cx | .findings |= map(lintkind($h; $cx))'
   while IFS= read -r c; do
     n=$((n + 1))
     c=$(jq -c --slurpfile h "$t/hunks" "$LINTJQ"'$h[0] as $h | if .ratchet and .result == "findings" then '"$v"' else . end' <<<"$c") || { bad=1; break; }
@@ -447,11 +458,7 @@ lintratchet() { # <worktree> <base> <card>
       | .complexity as $cx | def strip: map(del(.kind, .base, .at, .from, .to));
       def keepat: map(.at = (if .kind == "line" then .at else null end) | del(.kind, .base, .from, .to));
       (if .result != "findings" then {rep: []} elif .ratchet | not then {rep: .findings}
-        else reduce .findings[] as $f ({used: {}, rep: [], old: []};
-          if $f.kind == "card" then .rep += [$f]
-          else . as $s | (first(range(0; $b | length) as $i | $b[$i] | select(($s.used["\($i)"] | not) and .file == $f.base and .code == $f.code
-              and (if $f.kind == "line" then .line == $f.at else $f.from <= .line and .line < $f.to end) and nt($cx) == ($f | nt($cx))) | $i) // null) as $k
-            | if $k == null then .rep += [$f] else .used["\($k)"] = true | .old += [$f + {at: $b[$k].line}] end end) end) as $r
+        else .findings | lintmatch($b; $cx) end) as $r
       | .reported = ($r.rep | keepat) | .old = [($r.old // [])[] | select(.at != null and .at >= 1) | {file, code, text, at}] | .findings |= strip' <<<"$c" || { bad=1; break; }
   done <<<"$out"
   [ -z "$made" ] || lintbasegone "$1" "$bw"
@@ -641,11 +648,11 @@ visstopbody() { jq -c --arg p "$2" --argjson l "$3" '{body} + (if $p == "" then 
 # the worktree, it writes to <worktree>.briefs/lint.cmd the one line the Stop hook (lintstop.sh) accepts: `bash
 # <CODE, its physical path>/conveyor.sh lint`, as the hook runs from the engine's code (CODE, cardsettings(),
 # lib/prompts.sh), else removes it; and removes the findings an earlier run of the card's gate left in
-# <worktree>.briefs/lint.found and lint.old (lintfound). Bug: the line named HERE, so with a card's copy of the engine
+# <worktree>.briefs/lint.found, lint.old (lintfound), lint.base and lint.base.hash (lintbaseprep). Bug: the line named HERE, so with a card's copy of the engine
 # as CODE the hook refused it and ran no lint. A card that takes new code (switchcode(), lib/card.sh) writes its line
 # again, from the CODE its new settings name.
 lintbrief() { # [<worktree>]
-  local l c="bash $HERE/conveyor.sh lint" f=${1:+$1.briefs/lint.cmd}; [ -z "$f" ] || rm -f "$f" "${f%/*}/lint.found" "${f%/*}/lint.old" || return 1
+  local l c="bash $HERE/conveyor.sh lint" f=${1:+$1.briefs/lint.cmd}; [ -z "$f" ] || rm -f "$f" "${f%/*}/lint.found" "${f%/*}/lint.old" "${f%/*}/lint.base" "${f%/*}/lint.base.hash" || return 1
   lintrule || return 0; packget lint l || return 1; [ -n "$l" ] || return 0
   [ -z "$f" ] || { mkdir -p "${f%/*}" && lintcmdline > "$f"; } || return 1
   printf '# Lint\n%s\n' "The pack's lint commands, each on the files its pathspecs match. Before you finish, run \`$c\` in this worktree and fix each finding it lists on the lines your change made. Never change lint policy (the pack's \`lint\` field, a linter's config or a suppression) unless the issue asks for it."

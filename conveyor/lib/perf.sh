@@ -180,7 +180,7 @@ perf_trend() { # <file> <since> <now> <step>
 
 # One session's readings, as one JSON line, from its output: a Claude stream-json (its first line Claude's init), or a
 # Codex `exec --json` stream (its first line thread.started), read with the session file Codex keeps of it (<x>.session
-# beside a kept <x>.events, reviewkeep() of lib/review.sh, else rollout() of lib/claudelast.sh) and with what it wrote to
+# beside a kept <x>.events, reviewkeep() of lib/reviewkeep.sh, else rollout() of lib/claudelast.sh) and with what it wrote to
 # stderr (<x>.err beside <x>.out or <x>.events, <x>.err.first beside <x>.events.first). <since> and <mtime> are seconds
 # since 1970: the range's start and when the output was last written. Of the events from <since> on only: an event with
 # no time of its own (Claude's timestamp, or written_at) has that of the last one before it that has one, and a Codex

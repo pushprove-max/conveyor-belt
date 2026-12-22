@@ -468,3 +468,88 @@ t_researchfileremotereleaseuncertain() {
   [ ! -s "$RF_RL" ] || fail "uncertain remote releases logged a ruling: $(cat "$RF_RL")"
   rm -f "$RF_SSH_RC" "$RF_SSH_OUT"
 }
+
+# Bug caught (#3972): on macOS, research-file and research-ask ran under bash 3.2 (whose here-strings fail with
+# "Operation not permitted" under research-bash), and research-file turned unreadable answers into "not filed held:".
+t_researchfileoldbash() {
+  local d=$T/$CASE oldenv fakebin newbin real_test real_bash reqlog reexeclog replyfile f spid out rc bad
+  mkdir -p "$d/ob-fake" "$d/ob-new"
+  fakebin=$d/ob-fake
+  newbin=$d/ob-new
+  oldenv=$d/ob-env.sh
+  reqlog=$d/ob-reqs.jsonl
+  reexeclog=$d/ob-reexec.log
+  replyfile=$d/ob-reply.txt
+  real_test=$(type -P '[') || fail "external [ command not found"
+  real_bash=$BASH
+
+  # Stand-in for an old bash: disable builtin [ via BASH_ENV and fail only p_bashok 5.1's version checks so the real
+  # portable.sh p_bash re-execs into newbin/bash, which clears BASH_ENV and restores PATH before exec'ing real_bash.
+  cat > "$fakebin/[" <<EOF
+#!/bin/sh
+case "\$1:\$2:\$3:\$#" in
+  "${BASH_VERSINFO[0]}:-gt:5:4"|"${BASH_VERSINFO[1]}:-ge:1:4") exit 1 ;;
+esac
+exec "$real_test" "\$@"
+EOF
+  cat > "$newbin/bash" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$reexeclog"
+unset BASH_ENV
+export PATH="$PATH"
+exec "$real_bash" "\$@"
+EOF
+  cat > "$oldenv" <<EOF
+enable -n [
+PATH="$fakebin:$newbin:\$PATH"
+EOF
+  chmod +x "$fakebin/[" "$newbin/bash"
+
+  # Mock fd 7/6 broker recording each request line and replying with the current line in $replyfile.
+  f=$(mktemp -d) && mkfifo "$f/q" "$f/a" || fail "mkfifo failed"
+  (
+    while IFS= read -r line; do
+      printf '%s\n' "$line" >> "$reqlog"
+      cat "$replyfile"
+      printf '\n'
+    done
+  ) < "$f/q" > "$f/a" &
+  spid=$!
+  exec 7>"$f/q" 6<"$f/a"
+  rm -rf "$f"
+
+  # 1. research-file re-execs once into the newer bash, sends its request once with stdin intact, and prints .out.
+  : > "$reqlog"; : > "$reexeclog"
+  printf '%s' '{"ok":true,"out":"https://github.com/example/alpha/issues/99"}' > "$replyfile"
+  out=$(BASH_ENV=$oldenv PATH=$newbin:$PATH "$real_bash" "$SRC/lanes/research-file" "Old bash issue" <<<'body line' 2>&1) || rc=$?
+  [ "${rc:-0}" = 0 ] || fail "research-file under old bash failed (rc=${rc:-0}): $out"
+  [ "$out" = "https://github.com/example/alpha/issues/99" ] || fail "unexpected research-file output: $out"
+  [ "$(wc -l < "$reexeclog" | tr -d ' ')" = 1 ] || fail "expected 1 re-exec for research-file, got: $(cat "$reexeclog")"
+  grep -qxF "$SRC/lanes/research-file Old bash issue" "$reexeclog" || fail "unexpected re-exec args: $(cat "$reexeclog")"
+  [ "$(wc -l < "$reqlog" | tr -d ' ')" = 1 ] || fail "expected 1 request for research-file, got: $(cat "$reqlog")"
+  jq -e '.title == "Old bash issue" and .body == "body line\n"' "$reqlog" >/dev/null || fail "bad request sent: $(cat "$reqlog")"
+
+  # 2. research-ask re-execs once into the newer bash with its args and stdin prompt intact.
+  : > "$reqlog"; : > "$reexeclog"; unset rc
+  printf '%s' '{"ok":true,"rc":0,"stdout":"codex ok\n","stderr":""}' > "$replyfile"
+  out=$(BASH_ENV=$oldenv PATH=$newbin:$PATH "$real_bash" "$SRC/lanes/research-ask" --cli codex --model cx-rev <<<'review prompt' 2>&1) || rc=$?
+  [ "${rc:-0}" = 0 ] || fail "research-ask under old bash failed (rc=${rc:-0}): $out"
+  [ "$out" = "codex ok" ] || fail "unexpected research-ask output: $out"
+  [ "$(wc -l < "$reexeclog" | tr -d ' ')" = 1 ] || fail "expected 1 re-exec for research-ask, got: $(cat "$reexeclog")"
+  grep -qxF "$SRC/lanes/research-ask --cli codex --model cx-rev" "$reexeclog" || fail "unexpected ask re-exec args: $(cat "$reexeclog")"
+  [ "$(wc -l < "$reqlog" | tr -d ' ')" = 1 ] || fail "expected 1 request for research-ask, got: $(cat "$reqlog")"
+  jq -e '.ask.cli == "codex" and .ask.model == "cx-rev" and .ask.prompt == "review prompt\n"' "$reqlog" >/dev/null || fail "bad ask request: $(cat "$reqlog")"
+
+  # 3. Unreadable answers exit 1, warn that the request may have been done, and never print "not filed held".
+  for bad in '' 'not json' '{}' '{"ok":true}' '{"ok":"yes","out":"x"}' '{"ok":true,"out":123}' '{"ok":true,"out":"a"}{"ok":false,"out":"b"}'; do
+    unset rc
+    printf '%s' "$bad" > "$replyfile"
+    out=$("$real_bash" "$SRC/lanes/research-file" "Held issue" <<<'body' 2>&1) || rc=$?
+    [ "${rc:-0}" = 1 ] || fail "unreadable answer '$bad' exited ${rc:-0}: $out"
+    [[ $out != *'not filed held'* ]] || fail "unreadable answer '$bad' falsely printed not filed held: $out"
+    [[ $out == *'could not be read'* && $out == *'may have been done'* ]] || fail "unreadable answer '$bad' message unclear: $out"
+  done
+
+  exec 7>&- 6<&-
+  wait "$spid" 2>/dev/null || true
+}

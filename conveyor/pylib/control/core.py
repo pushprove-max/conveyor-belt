@@ -463,19 +463,23 @@ def hold(c, a, args, o):
     or a card's question does (ask): the entry keeps the sum of the text the owner said yes to, which the split's parts,
     and the card given back after the answer, read (relbody(), lib/pick.sh). Of the owner's hold (not a split's or a
     question's), each one startSeen has joins handHeld (handheld()), held already or not: a hold again corrects a
-    record from before handHeld."""
+    record from before handHeld. For a plan filing's parent hold (holdby is plan), each issue joins held, startSeen
+    and handHeld in one write, so a parent no pick has seen yet is not called new once its parts are queued."""
     v = issues(a, args)
     hand = []
     c["held"] = sorted({*c["held"], *v})
+    if o.get("holdby") == "plan":
+        c["startSeen"] = sorted({*c["startSeen"], *v})
     if o.get("holdby") not in ("split", "ask"):
         c["released"] = {k: x for k, x in c["released"].items() if k not in args}
-        hand = [n for n in v if n in c["startSeen"]]
+        hand = v if o.get("holdby") == "plan" else [n for n in v if n in c["startSeen"]]
     handheld(c, hand)
 
 
 def handheld(c, add=()):
     """handHeld (the comment at the head of lib/control.sh): the held issues of startSeen the owner held with `control
-    hold`, so not a hold of the start rule, which holds an issue only at its first sight. Bug: an issue released before the
+    hold`, and the parent issues `plan file --queue` held (`holdby` is `plan`, which also puts them in startSeen), so
+    not a hold of the start rule, which holds an issue only at its first sight. Bug: an issue released before the
     pick first saw it (no hold dropped, so no line in the hold log) and then held showed as "New, not released" on the
     Board (yourhold(), pylib/snapshot/snapopen.py). Kept to the issues c still holds, with add; the key is left out
     when none is left, so a record with no such hold is written as before. write() runs it on each record, and

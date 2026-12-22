@@ -771,6 +771,12 @@ gets it too. For a main-red fix card, it is kept on the card's entry in the main
 no GitHub issue, such as a review follow-up, it is kept on the card's entry, as `decide` keeps one. The next card of
 that entry gets it and does not ask the same question again. When the answer cannot be
 kept, the card is blocked, and the reason says so.
+A question that starts with `ONE-WAY: ` (in capitals) asks about a choice that is hard to undo: a wrong answer cannot
+be put right by a later change, for example a saved file format, a public name, data that is removed or a message that
+is sent. `auto decide` always leaves a marked question open for you, under "Waiting for the owner" with the reason
+"hard to undo", even when it has a recommended option or your ruling log holds the same answer to the same question.
+The mark stays at the start of the question everywhere it shows. A question that only has the words "one-way" in its
+text is not marked.
 An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
 not blocked, and the belt does not pick the issue again. When the answer is not yours (`auto decide` or the Foreman
@@ -835,10 +841,20 @@ characters, the card's own buttons keep the full text, while the ledger puts eac
 with no number so it fits its 500-character limit. If that makes two ledger options match, the ledger drops numbers
 from every option. If two options still match, it numbers only the matching options (unless a numbered form matches
 another option's text), or numbers every option when duplicates remain, and cuts any numbered option over 497
-characters to 500 characters ending in `…`. An option that ends with
-"(Recommended)" is its recommended option. With no such option, it has none, and
-`auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question with a recommended option when
-nothing reserves it and it does not go against your latest ruling on the same question. In `narrow` mode, it decides
+characters to 500 characters ending in `…`. An option that ends with "(Recommended)" is its recommended option. A build ends the option it would pick with
+` (Recommended)` (after any starting `WONT-FIX: ` or `FILE: `) and ends the question with one `Why:` line:
+
+```json
+{
+  "question": "Keep the old config key as an alias?\nWhy: avoids breaking existing projects until the next major release.",
+  "options": ["Keep the alias (Recommended)", "Remove it now"]
+}
+```
+
+When two options are equally good, the build marks none and says so in the `Why:` line. With no marked option, the
+question has none, and `auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)),
+it answers a question with a recommended option when it is not marked `ONE-WAY: `, nothing reserves it (no reserved
+word or profile item), and it does not go against your latest ruling on the same question. In `narrow` mode, it decides
 only when you gave that answer to the same question before. It logs the pick and sends that option to the card. It
 lists every other question once under "Waiting for the owner" in its log. An answer in the ledger goes to the card in the same way as a button. When the card
 no longer waits on the question, the decision closes.

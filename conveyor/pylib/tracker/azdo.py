@@ -90,6 +90,14 @@ _HIERARCHY_FORWARD = "System.LinkTypes.Hierarchy-Forward"
 _HIERARCHY_REVERSE = "System.LinkTypes.Hierarchy-Reverse"
 
 
+class _AzdoHTTPError(TrackerError):
+    """TrackerError carrying an HTTP status code from the Azure DevOps API."""
+
+    def __init__(self, message: str, *, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse HTTP redirects so Authorization headers cannot leak across origins or downgrade to HTTP."""
 
@@ -317,7 +325,7 @@ class AzdoTracker(TrackerBase):
             return self._resolve_auth_ref(self.auth_ref)
         pat = self._env.get("AZDO_PAT", "")
         if pat:
-            mismatch = self._auth_host_mismatch(None, source="AZDO_PAT")
+            mismatch = self._auth_host_mismatch(self._env.get(auth.TOKEN_HOST_ENV), source="AZDO_PAT")
             if mismatch is not None:
                 return None, {"method": "env", **mismatch}
             if _has_ctrl(pat):
@@ -372,7 +380,7 @@ class AzdoTracker(TrackerBase):
                 detail = self._format_http_error(err)
             finally:
                 err.close()
-            raise TrackerError(f"Azure DevOps API {method} failed: {detail}") from None
+            raise _AzdoHTTPError(f"Azure DevOps API {method} failed: {detail}", status=int(err.code)) from None
         except urllib.error.URLError as err:
             raise TrackerError(f"Azure DevOps API request failed: {err.reason}") from None
         except TimeoutError:
@@ -666,6 +674,14 @@ class AzdoTracker(TrackerBase):
             ids = self._query_wiql_ids(self._build_wiql(state="open"))
             checks.append({"name": "access", "ok": True, "detail": f"WIQL query returned {len(ids)} open {self.work_item_type} item(s)"})
         except TrackerError as err:
+            if isinstance(err, _AzdoHTTPError) and err.status == 401:
+                checks[0] = {**auth_status, "name": "auth", "ok": False, "detail": str(err)}
+                checks.extend([
+                    {"name": "access", "ok": False, "detail": "skipped until authenticated"},
+                    {"name": "labels", "ok": False, "detail": "skipped until authenticated"},
+                    {"name": "visibility", "ok": False, "detail": "skipped until authenticated"},
+                ])
+                return self._reach_payload(checks)
             checks.append({"name": "access", "ok": False, "detail": str(err)})
         checks.extend(self._check_states())
         visibility, vis_check = self._check_visibility()

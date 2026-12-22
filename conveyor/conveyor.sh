@@ -3,7 +3,7 @@
 # Conveyor: one issue = one card. Pick, build in a fresh worktree, review, land, record.
 # The state is in the state folder (`conveyor.sh state-dir`), its files and its database as state.py's header says;
 # `conveyor.sh snapshot` reads it out for the Board.
-# Usage: the command table below (`version`, `login`, `help`, `completion`, and `tracker` run before initialization); `conveyor.sh`
+# Usage: the command table below (`version`, `login`, `help`, `completion`, `tracker`, and `project` run before initialization); `conveyor.sh`
 # with no command prints grouped help, and with one no entry holds prints the usage line.
 # The rules are in README.md beside this script: the review rule, a landing conflict, an issue already fixed, the
 # changed tests, a visible change, the push, land-branch, a blocked card's kept work, the marks, the live record, the
@@ -88,6 +88,10 @@ case ${1:-} in
     # shellcheck source=commands/tracker.sh
     . "$HERE/commands/tracker.sh"
     exit ;;
+  project)
+    # shellcheck source=commands/project.sh
+    . "$HERE/commands/project.sh"
+    exit ;;
 esac
 # The engine, one file a concern under lib/. Every command except the checkout-independent ones above runs these two
 # first: the main checkout, the installs, the
@@ -151,7 +155,7 @@ unset ASKRESUME ASKSEAT
 # The command table, one line a command: `cmd <command> <its script under commands/> <its part of the usage message>`
 # (- for a command the message leaves out). The line of the command given runs its script, in this shell, with this
 # script's arguments; with a command no line names, the usage message is built from the lines, in order.
-# `version`, `login`, `help`, `completion`, and `tracker` are dispatched before initialization above; each keeps a `cmd` line for usage and closure.sh.
+# `version`, `login`, `help`, `completion`, `tracker`, and `project` are dispatched before initialization above; each keeps a `cmd` line for usage and closure.sh.
 CMD_RUN=; CMD_USAGE=
 cmd() { [ "$3" = - ] || CMD_USAGE+=${CMD_USAGE:+ | }$3; [ "$1" != "${CMD_ARG-}" ] || CMD_RUN=$2; }
 CMD_ARG=${1:-}
@@ -190,7 +194,7 @@ cmd why why.sh 'why <pid | name> [--json]'
 cmd work work.sh 'work [--json]'
 cmd perf perf.sh 'perf --json | --sample | --range 5m|1h|24h|7d --json'
 cmd bench bench.sh 'bench drift [<engine commit>] | bench swe <1-500> [--arm <arm>]... [--solo] [--engine <version | commit>] | bench swe arms [check <arm>...] | bench swe arms save <name> <spec json> | bench swe arms show <id> | bench swe stop [<run id>] | bench swe results [--json] | bench swe diff <A> <B> [--json] | bench swe versions'
-cmd setup setup.sh 'setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--matt-skills yes|no] [--pin] [--foreman]'
+cmd setup setup.sh 'setup [--questions --json] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--survey yes|no] [--test-patterns yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--matt-skills yes|no] [--pin] [--foreman]'
 cmd setup setup.sh 'setup pack-commit [yes | no]'
 cmd setup setup.sh 'setup desktop'
 cmd doctor doctor.sh 'doctor'
@@ -246,7 +250,8 @@ cmd login login.sh 'login'
 cmd help help.sh 'help [<command>]'
 cmd completion completion.sh 'completion <bash|zsh>'
 cmd tuning tuning.sh 'tuning --json'
-cmd tracker tracker.sh 'tracker detect [--json] [--remote <name>] | tracker capabilities [--type <type>] [--json] | tracker test [--json] | tracker auth set|list|remove'
+cmd tracker tracker.sh 'tracker detect [--json] [--remote <name>] | tracker capabilities [--type <type>] [--json] | tracker test [--config <file>] [--token-stdin] [--json] | tracker auth set|list|remove'
+cmd project project.sh 'project inspect <folder | address> --json'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }
 # The Board's Setup box's rules (CONVEYOR_SETUP_KEYS, setupkept() in lib/control.sh): read here and kept from the

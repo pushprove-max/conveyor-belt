@@ -20,8 +20,10 @@
 # reviewAccount are null or the name of one of the host file's accounts (ACCT, above); start is where
 # the owner's new issues start, queue or held (startCollaborator, held by default, is where a collaborator's start:
 # openedby, lib/paths.sh; an outside issue always starts held), startHeld the spans it was held ({from, to}: the newest issue number at each switch;
-# to is null for the one in force, the last), startSeen the issues this setting has had its say on: held by adopt(), or released.
-# handHeld (absent when none) is the held issues of startSeen the owner held with `control hold`, so not held by the
+# to is null for the one in force, the last), startSeen the issues this setting has had its say on: held by adopt(),
+# held as a plan's parent (`CONVEYOR_HOLDBY=plan`), or released.
+# handHeld (absent when none) is the held issues of startSeen the owner held with `control hold`, and the parent issues
+# `plan file --queue` held (`CONVEYOR_HOLDBY=plan`, which also puts them in startSeen), so not held by the
 # start rule: the Board does not call them new (handheld(), pylib/control/core.py). It keeps only issues held still.
 # released is when the owner last released each issue the record or a label held (`control release`, the Board's
 # Queue, its "Remove the label and queue it"), keyed
@@ -1009,7 +1011,7 @@ cacheenv() {
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
 # CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
 # help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/askmodel.sh):
-# CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
+# CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds and Claude reviews: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
 # kept and exported as CONVEYOR_CLAUDEDYN is). It also says, in CONVEYOR_CLAUDEHEADLESS
 # (five digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
 # --no-chrome, --permission-prompts, --max-budget-usd and --restricted: the array CLAUDE_HL holds each of the first two it
@@ -2034,6 +2036,18 @@ occheck() { # <the host's OpenCode models, a JSON list, or null> <model> [effort
     echo "conveyor: ${2#opencode:} has no effort $3 on OpenCode. Pick another effort, or Default effort." >&2; return 2
   fi
 }
+# Highest issue number in the active tracker (0 when there are none); fails if the list cannot be read.
+newestissue() {
+  local raw tt=github
+  if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
+  if [ "$tt" = github ]; then
+    raw=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null) \
+      && jq -e '.[0].number // 0 | numbers' <<<"$raw"
+  else
+    raw=$(TRACKER_TIMEOUT=60 tracker_call list_issues '{"state":"all"}' 2>/dev/null) \
+      && jq -e 'arrays | map(.number | numbers) | max // 0' <<<"$raw"
+  fi
+}
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. With no action, prints the record as it now stands; an action prints one line,
 # `conveyor: control <action> <arguments>: saved` (ctlsaid()). A bad action or argument changes nothing: exit 2.
@@ -2221,7 +2235,7 @@ control() { # [action [arguments]]
     # the open issues cannot be read, nothing changes.
     filing) [ $# = 1 ] && [[ $1 =~ ^(on|off)$ ]] || { bad; return; }
       if [ "$1" = on ] && [ "$(jq -r .filing <<<"$c")" = null ]; then
-        top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
+        top=$(newestissue) \
           || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
       elif [ "$1" = off ] && [ "$(jq -r .filing <<<"$c")" != null ]; then
         names && open=$(openissues number 2>/dev/null | jq -ce 'arrays') || { echo "conveyor: cannot read the open issues; nothing changed" >&2; return 1; }
@@ -2452,7 +2466,7 @@ control() { # [action [arguments]]
       else
         { [ $# = 1 ] && [[ $1 =~ ^(queue|held)$ ]]; } || [ "$*" = "queue filed" ] || { bad; return; }
         if [ "$(jq -r .start <<<"$c")" != "$1" ]; then
-          top=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers') \
+          top=$(newestissue) \
             || { echo "conveyor: cannot read the newest issue number; nothing changed" >&2; return 1; }
         fi
         [ $# = 1 ] || { [ "$(jq -r .start <<<"$c")" = "$1" ] && [ "$(jq -r .filing <<<"$c")" = null ]; } \
@@ -2603,7 +2617,7 @@ ctlpy() { # <file> <hold log> <by> [args]
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
-    hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
+    hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask|plan)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
     model | reviewer | judge | tests | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
     card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   [ -z "${CTLHELD:-}" ] || k+=("ctlheld=1") # the daemon that may run it has not this shell's environment

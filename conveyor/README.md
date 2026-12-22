@@ -571,7 +571,9 @@ line the reviewer itself starts with `MINOR:` is a finding. A declined finding c
 follow-up, and a review with no accepted finding is a GO. Each declined finding goes to the declined list, one line
 in `declined.jsonl` of the state folder: its time, card, issue, the finding, who declined it (`judge`), why and the kind of the reason (`kind`, when the reason starts with one). A finding declined again on the same card
 keeps its one line, which takes the later kind and reason. A line
-the reviewer itself starts with `DECLINED:` is a finding. Conveyor ignores a line that starts with `Status:` or
+the reviewer itself starts with `DECLINED:` is a finding. When a review has a finding that starts with `[P0]` to `[P3]`,
+Conveyor marks each plain opening line above the first one as `NOTE:` so it stays in the record and does not count as a
+finding. A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
 `STATUS:` unless it contains `[`. The review's record line holds each finding, the judge's
 reason and, for an accepted one, its "Cost to every card". When the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost. When the answer decides no finding, the review stands as the reviewer wrote it, and the record line holds no reason for any finding. `conveyor.sh control judge always security data` names
 the finding kinds that are always accepted, whatever the judge says: the reviewer tags a finding of one with its
@@ -2531,11 +2533,18 @@ that names the commands and the engine's own `conveyor.sh lint`. With that secti
 command line of the engine code that runs the card's hooks (a card's copy of an older commit too) to
 `<worktree>.briefs/lint.cmd`. When the card takes newer engine code before a later step, the engine writes that line
 again for the new code. The file is removed when the brief has no `# Lint` section,
-and goes with the card's briefs folder. Each run of the review or landing gate writes the findings it reported to
-`<worktree>.briefs/lint.found` (`lintfound`), and the findings that main has too to `<worktree>.briefs/lint.old`,
-or removes those files when it reported none; `conveyor.sh lint` fails each reported finding still in the tree, so
-the `Stop` hook keeps a session going for a complexity finding or a finding on a line the change did not touch, which
-it would otherwise let through. On a line the change did not touch, a finding that the gate found on such a line
+and goes with the card's briefs folder. Before a build or fix session starts, `lintbaseprep()` saves main's complexity
+findings at the card's base commit to `<worktree>.briefs/lint.base` and that base commit and `lint` field key to
+`<worktree>.briefs/lint.base.hash`, cached in `$CARDS/lintbase/`. `conveyor.sh lint` fails a complexity finding in a
+new file with no list. On a changed line of an existing file, it fails a complexity finding when `lint.base.hash`
+matches the current base commit and `lint` field, no trigger or `lint.policy` file changed (and the pack's `lint` field
+did not change), and `lint.base` lacks the same finding in the lines the hunk replaced. The `Stop` hook keeps a
+session going for those new complexity findings too. Each run of the review or landing gate writes the findings it
+reported to `<worktree>.briefs/lint.found` (`lintfound`), and the findings that main has too to
+`<worktree>.briefs/lint.old`, or removes those files when it reported none. `conveyor.sh lint` fails each reported
+finding still in the tree, so the `Stop` hook keeps a session going for a complexity finding that `lint.base` did not
+catch or a finding on a line the change did not touch, which it would otherwise let through. On a line the change did
+not touch, a finding that the gate found on such a line
 fails only at the line of main where the gate found it. A finding that the gate found on a changed line fails there
 too, but not at a line where `lint.old` has the same finding. Thus a finding that the session fixed does not fail an
 unchanged finding of the same text in the same file, and a finding whose line the session changed back still fails.

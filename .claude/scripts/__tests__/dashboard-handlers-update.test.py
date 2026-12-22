@@ -3,6 +3,7 @@
 (dashboard_handlers.py): auth/CSRF, admin-only gating, strict body and query validation, engine command wiring,
 202 async handoff vs sync 200 pin, atomic update-dismissed.json writes, ruling logs, two-machine SSH ordering
 (remote self-update -> remote servicecheck -> local install/launcher/board), and RESTART_FILES tracking."""
+import ast
 import json
 import os
 import subprocess
@@ -51,6 +52,71 @@ def _cp(argv, rc=0, out='', err=''):
 
 def _rulings():
     return [json.loads(line) for line in dh.lines(RULINGS) if line.strip()]
+
+
+def _is_main_guard(node):
+    return (
+        isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and isinstance(node.test.left, ast.Name)
+        and node.test.left.id == '__name__'
+        and len(node.test.ops) == 1
+        and isinstance(node.test.ops[0], ast.Eq)
+        and len(node.test.comparators) == 1
+        and isinstance(node.test.comparators[0], ast.Constant)
+        and node.test.comparators[0].value == '__main__'
+    )
+
+
+def _iter_startup_nodes(node):
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) or _is_main_guard(child):
+            continue
+        yield child
+        yield from _iter_startup_nodes(child)
+
+
+def _import_names(node):
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+        return [node.module, *(f'{node.module}.{alias.name}' for alias in node.names if alias.name != '*')]
+    return []
+
+
+def _resolve_local_module(mod_name, search_dirs):
+    parts = mod_name.split('.')
+    for base in search_dirs:
+        for cand in (os.path.join(base, *parts) + '.py', os.path.join(base, *parts, '__init__.py')):
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _server_startup_modules(entry_path, root, search_dirs):
+    seen = set()
+    stack = [entry_path]
+    while stack:
+        path = stack.pop()
+        rel = os.path.relpath(path, root).replace(os.sep, '/')
+        if rel in seen:
+            continue
+        seen.add(rel)
+        with open(path, encoding='utf-8') as fh:
+            tree = ast.parse(fh.read(), path)
+        for node in _iter_startup_nodes(tree):
+            for name in _import_names(node):
+                cand = _resolve_local_module(name, search_dirs)
+                if cand is not None:
+                    stack.append(cand)
+    return seen
+
+
+def _read_restart_files():
+    svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
+    res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
+                         capture_output=True, text=True, check=True)
+    return set(res.stdout.splitlines())
 
 
 class UpdateRoutes(unittest.TestCase):
@@ -377,10 +443,16 @@ class UpdateRoutes(unittest.TestCase):
 
     def test_restart_files_tracks_dashboard_server_update(self):
         # Bug caught: omitting dashboard_server_update.py from RESTART_FILES leaves running servers stale after auto-update.
-        svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
-        res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
-                             capture_output=True, text=True, check=True)
-        self.assertIn('.claude/scripts/dashboard_server_update.py', res.stdout.splitlines())
+        self.assertIn('.claude/scripts/dashboard_server_update.py', _read_restart_files())
+
+    def test_restart_files_tracks_all_server_startup_modules(self):
+        # Bug caught (#3956): omitting dashboard_server_notes.py or dashboard_server_testsreset.py (or any future module
+        # imported at dashboard_server.py startup) from RESTART_FILES leaves running servers on old code after update.
+        root = os.path.dirname(os.path.dirname(dh.SCRIPTS))
+        search_dirs = (dh.SCRIPTS, os.path.join(root, 'conveyor'))
+        loaded = _server_startup_modules(os.path.join(dh.SCRIPTS, 'dashboard_server.py'), root, search_dirs)
+        missing = sorted(loaded - _read_restart_files())
+        self.assertEqual(missing, [], f'RESTART_FILES missing startup modules loaded by dashboard_server.py: {missing}')
 
     def test_get_update_refuses_malformed_and_symlinked_dismissed_file(self):
         # Bug caught: GET /api/update silently returning skipped: null on extra keys, bad JSON, invalid tag, or symlink.

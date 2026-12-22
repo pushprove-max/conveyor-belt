@@ -738,10 +738,10 @@ fixedheals() { # <card> <worktree> [file]
             | length == 1 and (.[0] as $q | any($fs[$t][]; .old == $q or .new == $q))
           else moveto($fs[$t]; $l; .p; (.n | tonumber)) == null end)]'
 }
-# The review beside the worktree as its fix session is told it (FIX): every line but the DECLINED, MINOR, OUTSIDE, SELFHEALS and ROLLOUT
-# ones (a rollout action is no defect, rollouts()), each finding led by its id (<numbered() lines>).
+# The review beside the worktree as its fix session is told it (FIX): every line but the DECLINED, MINOR, OUTSIDE, SELFHEALS, NOTE and ROLLOUT
+# ones (a rollout action is no defect, rollouts(); a NOTE line is an opening line, reviewnotes()), each finding led by its id (<numbered() lines>).
 fixlines() { # <worktree> <numbered() lines>
-  grep -Ev "^(DECLINED|MINOR|OUTSIDE|SELFHEALS):|^ROLLOUT: $ROLLOUT" "$1.review" | jq -Rr --slurpfile n <(printf '%s\n' "$2") '($n | map({key: .line, value: .id}) | from_entries) as $m
+  grep -Ev "^(DECLINED|MINOR|OUTSIDE|SELFHEALS|NOTE):|^ROLLOUT: $ROLLOUT" "$1.review" | jq -Rr --slurpfile n <(printf '%s\n' "$2") '($n | map({key: .line, value: .id}) | from_entries) as $m
     | (sub("^\\s+"; "") | sub("\\s+$"; "")) as $t | if $t != "" and $m[$t] then "\($m[$t]) \(.)" else . end'
 }
 # The findings of the review beside the worktree that a fix round was already told to fix (numbered(): the same id),

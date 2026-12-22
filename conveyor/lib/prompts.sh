@@ -530,7 +530,7 @@ ROLLOUT='[^|]*[^|[:space:]][^|]* \| [^|]*[^|[:space:]][^|]* \| [^|[:space:]]+:[0
 # backticks or `**`, and an optional trailing period) while rejecting prose, negations or mismatched markers.
 # Shared by NOTFINDING below and reviewholds() (lib/review.sh).
 DWHOLD='^[[:space:]]*([*-][[:space:]]+)?(\*\*`DONE-WHEN: D[1-9][0-9]* holds(\.`\*\*|`\*\*\.?)|\*\*DONE-WHEN: D[1-9][0-9]* holds(\.\*\*|\*\*\.?)|`DONE-WHEN: D[1-9][0-9]* holds(\.`|`\.?)|DONE-WHEN: D[1-9][0-9]* holds\.?)[[:space:]]*$'
-NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|'"$DWHOLD"'|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
+NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|NOTE|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|'"$DWHOLD"'|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
 # The rollout actions a file names, as a JSON array of {action, fails, place} ([] when none): a review's ROLLOUT lines
 # (prefix ROLLOUT) or a card's `Rollout:` commit trailers (prefix Rollout, donewhen.sh trailerbrief()), each of the shape above.
 # They are steps in order: each is kept once, where it is first named, and never sorted (ROLLOUTONCE).
@@ -545,13 +545,15 @@ rollouts() { # <file> <prefix>
 # (donewhen.sh counts()). An `OUTSIDE:` line is a finding the judge found real but not caused by the card's change
 # (judged()): it holds no verdict and causes no fix round, and it is filed as a follow-up when the card lands
 # (followups(), from <worktree>.outside). A `SELFHEALS:` line is a finding of a kind kept off the belt that the judge
-# wrote to the self-heals list or the docs list (judged()): it holds no verdict, causes no fix round and is never filed. Only the engine writes these
-# lines: a line the reviewer starts so is a finding (review()).
+# wrote to the self-heals list or the docs list (judged()): it holds no verdict, causes no fix round and is never filed.
+# A `NOTE:` line is a plain opening line above the first marked finding (reviewnotes()): it holds no verdict, causes no
+# fix round and is never filed, and its words stay in the record. Only the engine writes these lines: a line the
+# reviewer starts so is a finding (review()).
 # The lines a review's record line (reason) and a blocked card's comment leave out: the NEW CARD, UNPROVEN,
-# DECLINED, MINOR, OUTSIDE, SELFHEALS and COVERED-BY lines stay there, so the dashboard's review text shows them, and the Tests page the
+# DECLINED, MINOR, OUTSIDE, SELFHEALS, COVERED-BY and NOTE lines stay there, so the dashboard's review text shows them, and the Tests page the
 # test files that cover the cases of a file an Optimize deleted (testspart()).
 # shellcheck disable=SC2034 # used in lib/card.sh, lib/followups.sh and lib/push.sh
-UNRECORDED=${NOTFINDING/NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|/}
+UNRECORDED=${NOTFINDING/NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|NOTE|/}
 # What the fix session after a NO-GO is told, after the brief; the review follows it, each finding led by its id
 # (donewhen.sh fixlines()).
 FIX='# Reviewer findings: fix these findings, and every other place in this change that makes the same mistake; nothing else

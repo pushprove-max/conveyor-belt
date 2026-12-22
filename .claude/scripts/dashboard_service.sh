@@ -220,13 +220,16 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_hostcache.py
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
-  .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_plans_mockup.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
+  .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_notes.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
+  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_plans_mockup.py .claude/scripts/dashboard_server_testsreset.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
-# by a fast-forward only, and restarts the service
-# when one of RESTART_FILES changed. A checkout on another branch, with a merge in progress or with commits
-# origin/main does not have is left as it is; a fast-forward that would overwrite a changed file is git's to refuse,
-# with autostash off, so a changed file is never merged into the new code.
+# by a fast-forward only, and restarts the service when one of RESTART_FILES differs between $OUT/started-commit
+# (written once by dashboard.sh --loop before starting the server and live feed) and HEAD, whoever moved the checkout.
+# On main with no merge in progress, that comparison also runs when main is ahead of origin/main or fetch failed; when
+# started-commit is missing, empty or unknown to git, it falls back to the diff of update()'s own fast-forward.
+# A checkout on another branch, with a merge in progress or with commits origin/main does not have is left as it is; a
+# fast-forward that would overwrite a changed file is git's to refuse, with autostash off, so a changed file is never
+# merged into the new code.
 # Each run writes $OUT/update.json, which the Health part carries: {checkedAt, head, error (why the checkout was not
 # brought forward), ahead (the count of main's commits that origin/main does not have, beside that error; else null),
 # moved (the last move, kept across runs, so the page says the restart was on new code; with
@@ -465,8 +468,33 @@ update_installed() {
   fi
   _conveyor_update_payload "$now" "$inst" "$sjson" "$cjson" "$err_txt" "$auto_applied" "$skip_reason" "$backoff_until"
 }
+# write_started_commit -- records HEAD of $PP_MAIN in $OUT/started-commit before --loop starts the page server and
+# live feed, so update() restarts on any RESTART_FILES change even if something else moved the checkout.
+write_started_commit() {
+  if [ -n "$(board_install)" ]; then
+    rm -f "$OUT/started-commit"
+    return 0
+  fi
+  if git -C "$PP_MAIN" rev-parse HEAD > "$OUT/.started-commit.$$" 2>/dev/null \
+    && mv -f "$OUT/.started-commit.$$" "$OUT/started-commit"; then
+    return 0
+  fi
+  rm -f "$OUT/.started-commit.$$" "$OUT/started-commit"
+  echo "$(date +%FT%T) dashboard: could not record start commit in $OUT/started-commit" >&2
+}
+# read_started_commit <checkout> -- prints the single full commit ID in $OUT/started-commit when it is a regular
+# non-symlink file naming a commit git has; returns 1 otherwise.
+read_started_commit() {
+  local f=$OUT/started-commit c='' extra=''
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  { IFS= read -r c; ! IFS= read -r extra && [ -z "$extra" ]; } < "$f" || return 1
+  [[ $c =~ ^[0-9a-f]{40}$ || $c =~ ^[0-9a-f]{64}$ ]] || return 1
+  git -C "$1" cat-file -e "$c^{commit}" 2>/dev/null || return 1
+  printf '%s\n' "$c"
+}
 update() {
-  local m=$PP_MAIN br out err='' ahead=null moved from to n restart=false inst
+  local m=$PP_MAIN br out err='' ahead=null moved from='' to='' n restart=false inst
+  local on_main_clean=0 moved_self=0 started='' head='' diff_base='' code_changed=0
   inst=$(board_install)
   if [ -n "$inst" ]; then
     write_update '' null null "$inst" || return 1
@@ -479,17 +507,40 @@ update() {
   br=$(git -C "$m" symbolic-ref -q --short HEAD 2>/dev/null) || br=''
   if [ "$br" != main ]; then err="the checkout is on ${br:-a detached HEAD}, not main; it is left as it is"
   elif git -C "$m" rev-parse -q --verify MERGE_HEAD >/dev/null; then err="a merge is in progress in the checkout; it is left as it is"
-  elif ! out=$(fetch_main "$m" 2>&1); then err="origin/main could not be fetched: $({ grep -m 1 '^fatal:' <<<"$out" || tail -n 1 <<<"$out"; } | cut -c1-200)"
-  elif ! n=$(git -C "$m" rev-list --count origin/main..main 2>&1); then err="origin/main could not be compared: $(tail -n 1 <<<"$n" | cut -c1-200)"
-  elif [ "$n" -gt 0 ]; then err="main has $n commit(s) that origin/main does not; it is left as it is" ahead=$n
-  elif [ "$(git -C "$m" rev-list --count main..origin/main)" -gt 0 ]; then
-    from=$(git -C "$m" rev-parse HEAD)
-    if ! out=$(git -C "$m" merge -q --ff-only --no-autostash origin/main 2>&1); then
-      err="git refused the fast-forward: $(tr '\n\t' '  ' <<<"$out" | tr -s ' ' | cut -c1-300)"
-    else
-      to=$(git -C "$m" rev-parse HEAD)
-      [ -z "$(git -C "$m" diff --name-only "$from" "$to" -- "${RESTART_FILES[@]}")" ] || restart=true
+  else
+    on_main_clean=1
+    if ! out=$(fetch_main "$m" 2>&1); then err="origin/main could not be fetched: $({ grep -m 1 '^fatal:' <<<"$out" || tail -n 1 <<<"$out"; } | cut -c1-200)"
+    elif ! n=$(git -C "$m" rev-list --count origin/main..main 2>&1); then err="origin/main could not be compared: $(tail -n 1 <<<"$n" | cut -c1-200)"
+    elif [ "$n" -gt 0 ]; then err="main has $n commit(s) that origin/main does not; it is left as it is" ahead=$n
+    elif [ "$(git -C "$m" rev-list --count main..origin/main)" -gt 0 ]; then
+      from=$(git -C "$m" rev-parse HEAD)
+      if ! out=$(git -C "$m" merge -q --ff-only --no-autostash origin/main 2>&1); then
+        err="git refused the fast-forward: $(tr '\n\t' '  ' <<<"$out" | tr -s ' ' | cut -c1-300)"
+      else
+        to=$(git -C "$m" rev-parse HEAD)
+        moved_self=1
+      fi
+    fi
+  fi
+  if [ "$on_main_clean" = 1 ]; then
+    started=$(read_started_commit "$m") || started=''
+    head=${to:-$(git -C "$m" rev-parse HEAD 2>/dev/null || true)}
+    if [ -n "$started" ] && [ -n "$head" ] && [ "$started" != "$head" ]; then
+      diff_base=$started
+    elif [ "$moved_self" = 1 ] && [ -z "$started" ]; then
+      diff_base=$from
+    fi
+    if [ -n "$diff_base" ] && [ -n "$(git -C "$m" diff --name-only "$diff_base" "$head" -- "${RESTART_FILES[@]}")" ]; then
+      code_changed=1
+      restart=true
+    fi
+    if [ "$code_changed" = 1 ]; then
+      moved=$(jq -cn --arg f "${diff_base:0:12}" --arg t "${head:0:12}" --arg at "$(iso "$(date +%s)")" '{from: $f, to: $t, at: $at, restart: true}')
+      [ "$moved_self" = 1 ] || echo "$(date +%FT%T) dashboard: checkout moved ${diff_base:0:12}..${head:0:12}; restarting on the new code" >&2
+    elif [ "$moved_self" = 1 ]; then
       moved=$(jq -cn --arg f "${from:0:12}" --arg t "${to:0:12}" --arg at "$(iso "$(date +%s)")" --argjson r $restart '{from: $f, to: $t, at: $at, restart: $r}')
+    fi
+    if [ "$moved_self" = 1 ]; then
       echo "$(date +%FT%T) dashboard: brought main forward ${from:0:12}..${to:0:12}$([ $restart = false ] || echo '; restarting on the new code')" >&2
     fi
   fi

@@ -432,3 +432,33 @@ t_linearforgenone() {
   [ "$rc" != 0 ] && [[ $out == *'forge is disabled'* ]] && [ ! -s "$LIN_GH_LOG" ] \
     || fail "forge=none landAs=pr did not fail closed: rc=$rc out=$out gh=$(cat "$LIN_GH_LOG")"
 }
+
+# Bug caught: `tracker test --config <file> --token-stdin --json` failed host-binding for unsaved Linear config,
+# passed on a bad API key, leaked the key, or left credential/state files behind.
+t_trackerlinearunsaved() {
+  # shellcheck disable=SC2034 # set by lin_mock_start and read by lin_mock_stop
+  local LIN_DIR LIN_HOME LIN_XDG LIN_REPO LIN_STATE LIN_CARDS LIN_PORT_FILE LIN_LOG LIN_PID='' LIN_PORT LIN_URL
+  local good bad cfg fresh_xdg out rc
+  good='lin_api_unsaved_good_1234'
+  bad='lin_api_unsaved_bad_9999'
+  LIN_EXPECT_AUTH="$good" lin_start_mock
+  trap 'lin_mock_stop' RETURN
+  cfg="$LIN_DIR/linear-draft.json"
+  fresh_xdg="$LIN_DIR/fresh-xdg"
+  mkdir -p "$fresh_xdg"
+  printf '{"type":"linear","host":"%s","team":"ENG","project":"Core","forge":"none"}\n' "$LIN_URL" > "$cfg"
+
+  out=$(cd "$LIN_REPO" && env -u CONVEYOR_MAIN -u LINEAR_API_KEY HOME="$LIN_HOME" XDG_CONFIG_HOME="$fresh_xdg" \
+    bash "$SRC/conveyor.sh" tracker test --config "$cfg" --token-stdin --json <<<"$good" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$good"* ]] \
+    && jq -e '.ok == true and .type == "linear" and .authRef == null and (.checks[] | select(.name == "team") | .ok == true)' <<<"$out" >/dev/null \
+    || fail "unsaved linear good token failed or leaked: rc=$rc out=$out"
+
+  out=$(cd "$LIN_REPO" && env -u CONVEYOR_MAIN -u LINEAR_API_KEY HOME="$LIN_HOME" XDG_CONFIG_HOME="$fresh_xdg" \
+    bash "$SRC/conveyor.sh" tracker test --config "$cfg" --token-stdin --json <<<"$bad" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out != *"$bad"* ]] \
+    && jq -e '.ok == false and ([.checks[] | select(.name == "auth" and .ok == false)] | length == 1)' <<<"$out" >/dev/null \
+    || fail "unsaved linear bad token did not fail auth check cleanly: rc=$rc out=$out"
+  [ ! -e "$fresh_xdg/conveyor/tracker-auth.json" ] || fail "tracker test created tracker-auth.json"
+  [ ! -e "$LIN_REPO/conveyor/state" ] || fail "tracker test created conveyor/state"
+}

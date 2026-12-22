@@ -28,6 +28,7 @@
 <script defer src="/terminal-state.js"></script>
 <script defer src="/terminal-ws.js"></script>
 <script defer src="/terminal-paste.js"></script>
+<script defer src="/terminal-pastebox.js"></script>
 <script defer src="/terminal-find.js"></script>
 <script defer src="/terminal-ui.js"></script>
 <script defer src="/terminal-chrome.js"></script>
@@ -310,6 +311,28 @@
     <div class="mfoot">
       <button type="button" class="btn" id="takeover-cancel">Cancel</button>
       <button type="submit" class="btn btn-primary" id="takeover-submit">Take over</button>
+    </div>
+  </form>
+</div>
+
+<div class="ov-bg" id="modal-paste" hidden>
+  <form class="modal" id="form-paste" role="dialog" aria-modal="true" aria-labelledby="paste-title" novalidate>
+    <div class="mhead">
+      <h2 id="paste-title">Paste text</h2>
+      <button type="button" class="btn" id="paste-close">Close</button>
+    </div>
+    <div class="mbody">
+      <p class="modal-note">The browser did not let Conveyor read the clipboard. Press and hold in the field, then choose Paste.</p>
+      <p class="modal-small" id="paste-reason"></p>
+      <div class="field">
+        <label for="paste-input">Paste here</label>
+        <textarea id="paste-input" name="paste" rows="3" aria-describedby="paste-reason paste-error"></textarea>
+      </div>
+      <p class="err-box" id="paste-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="paste-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="paste-submit" disabled>Send to terminal</button>
     </div>
   </form>
 </div>

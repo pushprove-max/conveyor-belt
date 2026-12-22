@@ -48,7 +48,7 @@ const baseConfig = (overrides = {}) => ({
     provider: 'gitlab',
     host: 'gitlab.example.com',
     slug: 'team/sub/app',
-    tracker: { type: 'gitlab', project: 'team/sub/app' },
+    tracker: { type: 'gitlab', repo: 'team/sub/app' },
   },
   remoteUrl: 'https://gitlab.example.com/team/sub/app.git',
   ...overrides,
@@ -85,7 +85,7 @@ test('Rules -> Issue tracker renders pill, loads config, switches provider forms
   // Auto-detect pre-fills GitLab coordinates.
   act(section, 'tracker-detect').click();
   await settle(); await settle();
-  assert.equal(act(section, 'tracker-project').value, 'team/sub/app');
+  assert.equal(act(section, 'tracker-repo').value, 'team/sub/app');
 
   // Switch to Azure DevOps and check process template preset + Markdown array schema compliance.
   act(section, 'tracker-pick-azure-devops').click();
@@ -203,7 +203,7 @@ test('Rules -> Issue tracker clears authRef when switching from token profile to
   mockTrackerFetch(w, {
     'GET /api/tracker/config': () => jsonRes(200, baseConfig({
       configured: true,
-      tracker: { type: 'gitlab', project: 'g/r', authRef: 'gitlab-corp' },
+      tracker: { type: 'gitlab', repo: 'g/r', authRef: 'gitlab-corp' },
     })),
   });
   deliver(w, full());
@@ -224,7 +224,7 @@ test('Rules -> Issue tracker renders read-only view for non-admin users', async 
     'GET /api/tracker/config': () => jsonRes(200, baseConfig({
       isAdmin: false,
       configured: true,
-      tracker: { type: 'gitlab', project: 'team/app', authRef: 'gitlab-corp' },
+      tracker: { type: 'gitlab', repo: 'team/app', authRef: 'gitlab-corp' },
     })),
   });
   deliver(w, full());

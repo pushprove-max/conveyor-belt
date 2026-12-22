@@ -12,14 +12,15 @@ from collections.abc import Mapping
 from typing import Any
 
 from .. import local_checkout, nofollow
+from ..forge import github as forge_github
 from ..forge.slug import parse_remote, redact_remote_url
-from .auth import AUTH_TYPES, AuthError, list_refs
+from .auth import AUTH_TYPES, TOKEN_HOST_ENV, AuthError, _read_token_stdin, list_refs
 from .base import TrackerError, capabilities_for
 
 _USAGE = (
     "usage: conveyor.sh tracker detect [--json] [--remote <name>]\n"
     "       conveyor.sh tracker capabilities [--type <github|gitlab|azure-devops|linear|local>] [--json]\n"
-    "       conveyor.sh tracker test [--json]\n"
+    "       conveyor.sh tracker test [--config <file>] [--token-stdin] [--json]\n"
     "       conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local>"
     " --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin]\n"
     "       conveyor.sh tracker auth list [--json]\n"
@@ -60,14 +61,9 @@ def _read_pack(root: str | None) -> dict[str, Any]:
     return data
 
 
-def _tracker_block(pack: dict[str, Any]) -> dict[str, Any]:
-    raw = pack.get("tracker")
-    if raw is None:
-        if "tracker" in pack:
-            raise TrackerError(".conveyor/project.json tracker must be a JSON object, not null")
-        return {"type": "github"}
+def _validate_tracker_block(raw: Any, label: str) -> dict[str, Any]:
     if not isinstance(raw, dict):
-        raise TrackerError(".conveyor/project.json tracker must be a JSON object")
+        raise TrackerError(f"{label} must be a JSON object")
     tracker_type = raw.get("type", "github")
     if not isinstance(tracker_type, str) or tracker_type not in AUTH_TYPES:
         raise TrackerError(
@@ -76,6 +72,87 @@ def _tracker_block(pack: dict[str, Any]) -> dict[str, Any]:
     out = dict(raw)
     out["type"] = tracker_type
     return out
+
+
+def _tracker_block(pack: dict[str, Any]) -> dict[str, Any]:
+    raw = pack.get("tracker")
+    if raw is None:
+        if "tracker" in pack:
+            raise TrackerError(".conveyor/project.json tracker must be a JSON object, not null")
+        return {"type": "github"}
+    return _validate_tracker_block(raw, ".conveyor/project.json tracker")
+
+
+def _read_config_file(path: str) -> dict[str, Any]:
+    """Read an unsaved tracker config JSON object from path without following symlinks."""
+    abs_path = os.path.abspath(path)
+    folder, name = os.path.split(abs_path)
+    try:
+        with nofollow.directory(folder) as dir_fd:
+            raw = nofollow.read_regular_file(dir_fd, name, local_checkout.PACK_MAX, label=path)
+    except FileNotFoundError:
+        raise TrackerError(f"config file not found: {path}") from None
+    except (OSError, ValueError) as err:
+        raise TrackerError(f"cannot read config file {path}: {err}") from None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as err:
+        raise TrackerError(f"config file {path} is not valid JSON: {err}") from None
+    return _validate_tracker_block(data, f"config file {path}")
+
+
+def _redact_secret(text: str, token: str | None) -> str:
+    if not token or not text:
+        return text
+    return text.replace(token, "[redacted]")
+
+
+def _redact_checks(checks: list[dict[str, Any]], token: str | None) -> list[dict[str, Any]]:
+    if not token:
+        return checks
+    out: list[dict[str, Any]] = []
+    for item in checks:
+        if isinstance(item, dict) and isinstance(item.get("detail"), str):
+            out.append({**item, "detail": _redact_secret(item["detail"], token)})
+        else:
+            out.append(item)
+    return out
+
+
+def _token_env(
+    tracker: Mapping[str, Any],
+    token: str,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a copy of base_env with unsaved credentials scoped to tracker's type and host."""
+    env = dict(os.environ if base_env is None else base_env)
+    env.pop(TOKEN_HOST_ENV, None)
+    tracker_type = tracker.get("type", "github")
+    host = tracker.get("host")
+    clean_host = host.strip() if isinstance(host, str) and host.strip() else ""
+    if tracker_type == "github":
+        try:
+            resolved = forge_github.resolve_host(clean_host or None, env)
+        except (TypeError, ValueError) as err:
+            raise TrackerError(str(err)) from None
+        env = forge_github.gh_env(resolved, env)
+        env.pop("GH_TOKEN", None)
+        env.pop("GH_ENTERPRISE_TOKEN", None)
+        if resolved != forge_github.DEFAULT_GITHUB_HOST:
+            env["GH_ENTERPRISE_TOKEN"] = token
+        else:
+            env["GH_TOKEN"] = token
+    elif tracker_type == "gitlab":
+        env["GITLAB_TOKEN"] = token
+    elif tracker_type == "azure-devops":
+        env["AZDO_PAT"] = token
+        if clean_host:
+            env[TOKEN_HOST_ENV] = clean_host
+    elif tracker_type == "linear":
+        env["LINEAR_API_KEY"] = token
+        if clean_host:
+            env[TOKEN_HOST_ENV] = clean_host
+    return env
 
 
 def _default_remote(pack: dict[str, Any]) -> str:
@@ -207,7 +284,10 @@ def _check_cli(tracker_type: str) -> dict[str, Any]:
     }
 
 
-def _check_auth_ref(tracker_type: str, auth_ref: str) -> dict[str, Any]:
+def _check_auth_ref(
+    tracker_type: str, auth_ref: str, *, env: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    environ = os.environ if env is None else env
     entries = {item["ref"]: item for item in list_refs()}
     entry = entries.get(auth_ref)
     if entry is None:
@@ -238,7 +318,7 @@ def _check_auth_ref(tracker_type: str, auth_ref: str) -> dict[str, Any]:
         }
     if method == "env":
         env_var = entry["envVar"]
-        if os.environ.get(env_var):
+        if environ.get(env_var):
             return {
                 "name": "auth",
                 "ok": True,
@@ -287,7 +367,11 @@ def _driver_reach(
 
 
 def _run_test_checks(
-    tracker: dict[str, Any], root: str | None, *, remote: str | None = None
+    tracker: dict[str, Any],
+    root: str | None,
+    *,
+    remote: str | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
     tracker_type = tracker["type"]
     auth_ref = tracker.get("authRef")
@@ -300,19 +384,16 @@ def _run_test_checks(
     elif "authRef" in tracker:
         if not isinstance(auth_ref, str) or not auth_ref:
             raise TrackerError("invalid tracker.authRef: expected a non-empty string")
-        auth_check = _check_auth_ref(tracker_type, auth_ref)
+        auth_check = _check_auth_ref(tracker_type, auth_ref, env=env)
         checks.append(auth_check)
-        if auth_check["ok"] and (
+        use_driver = auth_check["ok"] and (
             (tracker_type == "github" and auth_check.get("method") == "cli")
-            or tracker_type == "azure-devops"
-        ):
+            or tracker_type in ("gitlab", "azure-devops", "linear")
+        )
+        if use_driver:
+            include_auth = tracker_type in ("gitlab", "linear")
             resolved_host, resolved_repo, visibility, extra = _driver_reach(
-                tracker, root, include_auth=False, remote=remote
-            )
-            checks.extend(extra)
-        elif tracker_type in ("gitlab", "linear") and auth_check["ok"]:
-            resolved_host, resolved_repo, visibility, extra = _driver_reach(
-                tracker, root, include_auth=True, remote=remote
+                tracker, root, include_auth=include_auth, remote=remote, env=env
             )
             for item in extra:
                 if item.get("name") == "auth":
@@ -322,7 +403,7 @@ def _run_test_checks(
                     checks.append(item)
     elif tracker_type in ("github", "gitlab", "azure-devops", "linear"):
         resolved_host, resolved_repo, visibility, extra = _driver_reach(
-            tracker, root, include_auth=True, remote=remote
+            tracker, root, include_auth=True, remote=remote, env=env
         )
         checks.extend(extra)
     else:
@@ -330,27 +411,80 @@ def _run_test_checks(
     return resolved_host, resolved_repo, visibility, checks
 
 
+def _take_config_path(args: list[str], idx: int) -> tuple[str, int]:
+    if idx + 1 >= len(args):
+        raise _UsageError("--config requires a file path")
+    config_path = args[idx + 1]
+    if not config_path or config_path.startswith("-") or local_checkout._has_control(config_path):
+        raise _UsageError(f"invalid config path {config_path!r}")
+    return config_path, idx + 2
+
+
+def _parse_test_args(args: list[str]) -> tuple[bool, str | None, bool]:
+    as_json = False
+    config_path: str | None = None
+    token_stdin = False
+    idx = 0
+    while idx < len(args):
+        flag = args[idx]
+        if flag == "--token":
+            raise _UsageError("--token is not accepted on the command line; pass --token-stdin instead")
+        if flag == "--json":
+            if as_json:
+                raise _UsageError("--json may be given only once")
+            as_json = True
+            idx += 1
+        elif flag == "--token-stdin":
+            if token_stdin:
+                raise _UsageError("--token-stdin may be given only once")
+            token_stdin = True
+            idx += 1
+        elif flag == "--config":
+            if config_path is not None:
+                raise _UsageError("--config may be given only once")
+            config_path, idx = _take_config_path(args, idx)
+        else:
+            raise _UsageError(f"unknown option {flag!r}")
+    return as_json, config_path, token_stdin
+
+
 def _cmd_test(args: list[str]) -> int:
-    if args == ["--json"]:
-        as_json = True
-    elif not args:
-        as_json = False
-    else:
-        raise _UsageError("tracker test accepts only optional --json")
+    as_json, config_path, token_stdin = _parse_test_args(args)
     root = _git_toplevel()
     pack = _read_pack(root)
-    tracker = _tracker_block(pack)
+    tracker = _read_config_file(config_path) if config_path is not None else _tracker_block(pack)
     tracker_type = tracker["type"]
-    resolved_host, resolved_repo, visibility, checks = _run_test_checks(
-        tracker, root, remote=_default_remote(pack)
-    )
+    token: str | None = None
+    if token_stdin:
+        if tracker_type == "local":
+            raise TrackerError("--token-stdin is not supported for tracker type 'local'")
+        token = _read_token_stdin()
+        test_tracker = {k: v for k, v in tracker.items() if k != "authRef"}
+        env = _token_env(test_tracker, token)
+    else:
+        test_tracker = tracker
+        env = dict(os.environ)
+        env.pop(TOKEN_HOST_ENV, None)
+    try:
+        resolved_host, resolved_repo, visibility, checks = _run_test_checks(
+            test_tracker, root, remote=_default_remote(pack), env=env
+        )
+    except (TrackerError, AuthError) as err:
+        if token is not None:
+            raise type(err)(_redact_secret(str(err), token)) from None
+        raise
+    if token is not None:
+        resolved_host = _redact_secret(resolved_host, token) if isinstance(resolved_host, str) else resolved_host
+        resolved_repo = _redact_secret(resolved_repo, token) if isinstance(resolved_repo, str) else resolved_repo
+        visibility = _redact_secret(visibility, token) if isinstance(visibility, str) else visibility
+        checks = _redact_checks(checks, token)
     ok = all(item["ok"] for item in checks)
     payload: dict[str, Any] = {
         "ok": ok,
         "type": tracker_type,
         "host": resolved_host,
         "repo": resolved_repo,
-        "authRef": tracker.get("authRef"),
+        "authRef": None if token is not None else tracker.get("authRef"),
         "checks": checks,
     }
     if visibility is not None:

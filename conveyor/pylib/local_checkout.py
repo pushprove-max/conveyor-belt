@@ -223,6 +223,25 @@ def parse_git_remote(url):
     return (host, pair[0], pair[1]) if host is not None and pair is not None else None
 
 
+def is_local_dir_remote(url, base_dir):
+    """True when a git remote URL points to an existing local directory (path or file:// URL)."""
+    if not url:
+        return False
+    if url.startswith("file://"):
+        path = url[len("file://") :]
+        if path.startswith("localhost/"):
+            path = path[len("localhost") :]
+        if not path:
+            return False
+    elif "://" in url or (":" in url and "/" not in url.split(":", 1)[0]):
+        return False
+    else:
+        path = url
+    if not os.path.isabs(path):
+        path = os.path.join(base_dir, path)
+    return os.path.isdir(path)
+
+
 def _run(argv):
     try:
         r = subprocess.run(

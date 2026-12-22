@@ -23,6 +23,7 @@
     return Object.assign(
       window.DASH_TERM_CHROME.collectChromeEls(byId),
       window.DASH_TERM_UI.collectUiEls(byId),
+      window.DASH_TERM_PASTEBOX.collectPasteBoxEls(byId),
       window.DASH_TERM_MODALS.collectPolicyEls(byId),
       window.DASH_TERM_MODALS.collectTakeoverEls(byId),
       window.DASH_TERM_PULSE.collectPulseEls(byId),
