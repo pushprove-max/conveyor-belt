@@ -67,13 +67,13 @@ t_planopencode() {
 }
 # Bug it catches: an Antigravity plan ran out of agy's sandbox, or with no effort.
 t_planagy() { pl_launch antigravity gemini-4-neon high '--model gemini-4-neon --effort high --sandbox'; }
-# Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, a Claude model outside the list in force, an OpenCode
-# model with no provider, an Antigravity effort agy does not list the model with, on a host whose report agy had not
-# made yet) started a run, or left a plan behind.
+# Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, an OpenCode model with no provider, an unknown
+# CLI, an Antigravity effort agy does not list the model with) started a run, or left a plan behind. After #3917 no
+# list restricts which model name an installed CLI may run.
 t_planseat() {
   local out rc a c m e
   pl_setup
-  for a in 'claude claude-sonnet-5-5 huge' 'claude gpt-6.1-sol high' 'opencode mod-1 high' 'gemini x high' 'antigravity gemini-4-neon max'; do
+  for a in 'claude claude-sonnet-5-5 huge' 'opencode mod-1 high' 'gemini x high' 'antigravity gemini-4-neon max'; do
     read -r c m e <<<"$a"
     out=$(loop plan start --cli "$c" --model "$m" --effort "$e" "$STUB/pl-msg" 2>&1); rc=$?
     [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] || fail "plan start --cli $c --model $m --effort $e was not refused (exit $rc): $out"
@@ -103,39 +103,43 @@ t_planshared() {
     || fail "a Claude plan on the cards' only login was not refused while the guard holds the cards back (exit $rc): $out"
   [ "$(compgen -G "$ST/plans/*/" | wc -l)" = 1 ] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] || fail "the refused start ran a CLI or left a plan: $(ls "$ST/plans")"
 }
-# Self-heals entry h5a2dd241d791 (review E2). Bug it catches: when `agy models` failed on a host with no report yet,
-# an Antigravity plan started on an effort agy does not list its model with (max, here), as the empty list let each
-# effort through; and a step of a plan ran on its stored seat with no check that the host still offers it.
+# Bug it catches: when `agy models` fails, planseat() either refused a plan step on the stored seat instead of falling
+# back to EFFORTS.antigravity (#3917), or skipped the effort check and let an unsupported effort (huge) start a run.
 t_planagynolist() {
   local id out rc
   pl_setup
   id=$(loop plan start --cli antigravity --model gemini-4-neon --effort high "$STUB/pl-msg") || fail "plan start on agy failed"
   pl_wait "$id" 'done'
   touch "$STUB/pl-nolist"
-  out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
-    || fail "a step with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
-  out=$(loop plan start --cli antigravity --model gemini-4-neon --effort max "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
-    || fail "a start at max with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+  loop plan step "$id" "$STUB/pl-msg" || fail "a step with agy's list unread failed"
+  pl_wait "$id" 'done'
+  [ "$(wc -l < "$STUB/pl-args")" = 2 ] || fail "a step with agy's list unread did not run: $(cat "$STUB/pl-args")"
+  out=$(loop plan start --cli antigravity --model gemini-4-neon --effort huge "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 2 ] \
+    || fail "a start at huge with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
 }
 
-# Self-heals entry h33bf9ed999e2. Bug it catches: when `agy models` succeeds but no longer lists the plan's model,
-# modeleffs() fell back to all Antigravity efforts, letting plan step and plan resume start on the dropped model.
+# Bug it catches: plango() skipped planseat() when no seat flags were given, letting plan step or plan resume start on
+# a stored effort that `agy models` no longer lists for the plan's model; or planseat() refused an unlisted model
+# instead of falling back to EFFORTS.antigravity (#3917).
 t_planagydropped() {
   local id out rc
   pl_setup
   id=$(loop plan start --cli antigravity --model gemini-4-neon --effort high "$STUB/pl-msg") || fail "plan start on agy failed"
   pl_wait "$id" 'done'
-  echo 'gemini-4-carbon-high  Gemini 4 Carbon (high)' > "$STUB/pl-agymodels"
+  echo 'gemini-4-neon-low  Gemini 4 Neon (low)' > "$STUB/pl-agymodels"
   out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
-    || fail "plan step on a dropped agy model was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+  [ "$rc" = 2 ] && [[ $out == *"takes the effort low, not high"*"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "plan step on a stored agy effort no longer listed was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
   jq '.state = "stopped"' "$ST/plans/$id/plan.json" > "$ST/plans/$id/plan.json.new" \
     && mv "$ST/plans/$id/plan.json.new" "$ST/plans/$id/plan.json" || fail "plan state"
   out=$(loop plan resume "$id" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
-    || fail "plan resume on a dropped agy model was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+  [ "$rc" = 2 ] && [[ $out == *"takes the effort low, not high"*"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "plan resume on a stored agy effort no longer listed was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+  echo 'gemini-4-carbon-high  Gemini 4 Carbon (high)' > "$STUB/pl-agymodels"
+  loop plan step "$id" "$STUB/pl-msg" || fail "plan step on an unlisted agy model failed"
+  pl_wait "$id" 'done'
+  [ "$(wc -l < "$STUB/pl-args")" = 2 ] || fail "plan step on an unlisted agy model did not run: $(cat "$STUB/pl-args")"
 }
 
 # Issue 3893. Bug it catches: a shot whose attachment file is missing broke the run or emitted a stale path instead
@@ -219,9 +223,9 @@ t_planresumeseat() {
   out=$(loop plan resume "$id" --cli codex --model gpt-6.1-sol 2>&1); rc=$?
   [[ $rc = 2 && $out = *"resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]"* ]] \
     || fail "resume with partial seat flags (exit $rc): $out"
-  out=$(loop plan resume "$id" --cli codex --model gpt-0 --effort low --rev 2 2>&1); rc=$?
+  out=$(loop plan resume "$id" --cli codex --model gpt-6.1-sol --effort huge --rev 2 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(pl_rec "$id" '[.cli, .model, .effort, .run] | join(" ")')" = 'claude claude-sonnet-5-5 high 1' ] \
-    || fail "resume on unknown model was not refused or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
+    || fail "resume on an effort codex does not take was not refused or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
   out=$(loop plan resume "$id" --cli codex --model gpt-6.1-sol --effort low --rev 1 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"changed since it was read"* ]] && [ "$(pl_rec "$id" '[.cli, .run] | join(" ")')" = 'claude 1' ] \
     || fail "resume with stale --rev was not refused or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"

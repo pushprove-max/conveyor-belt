@@ -66,8 +66,12 @@ test('waiting card ref with url null before health loads renders plain text, not
   deliver(w, d);
   const card = bcard(w, 76);
   assert.ok(card, 'expected held umbrella card #76');
+  card.click();
+  const insp = w.document.querySelector('.board-inspector');
+  assert.ok(insp, 'expected Issue Inspector for held umbrella card #76');
   assert.equal(card.querySelector('a[href="sample/issues/7"]'), null, 'must not build broken relative sample/issues/7 link');
-  const sliceSpan = card.querySelector('.board-slice span.issue');
+  assert.equal(insp.querySelector('a[href="sample/issues/7"]'), null, 'must not build broken relative sample/issues/7 link in inspector');
+  const sliceSpan = insp.querySelector('.board-slice span.issue');
   assert.ok(sliceSpan && sliceSpan.textContent === '#7', 'expected plain #7 span before health loads');
 });
 
@@ -77,7 +81,8 @@ test('waiting card ref on known local project renders inline drawer button', () 
   const dl = localData();
   dl.panels.board.data.held = [{ repo: 'sample', card: null, issue: 76, title: 'Umbrella', url: null, umbrella: [7] }];
   deliver(w, dl);
-  const sliceBtn = bcard(w, 76).querySelector('.board-slice button.local-issue-link');
+  bcard(w, 76).click();
+  const sliceBtn = w.document.querySelector('.board-inspector .board-slice button.local-issue-link');
   assert.ok(sliceBtn && sliceBtn.textContent === '#7', 'expected inline drawer button once local trackerType is known');
 });
 

@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/askfiling.sh" # DKFILE, dkfollow: a question with a FILE: option
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 
 # dfblock: $DKC (dkfollow) blocked, with DKFILE kept as the question its build asked (askkept()), as askowner() keeps
 # the question of a build without a valid session record, so that decide answers it.
@@ -76,9 +77,10 @@ t_decidefilestale() {
 # flight. decide 3 on the old card refuses naming the new one, and GitHub has no follow-up.
 t_decidefilestale0() {
   dkfollow; dfblock; local out rc c2
-  out=$(loop retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
-  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
-  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out")"
+  out=$(loopstdb retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
+  # Keep pick's stderr in pick.err so cut reads only the picked card id from stdout.
+  fx_in 'locked pick "" "" "[]" 2> "$T/$CASE/pick.err"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/pick.err" 2>/dev/null)"
   out=$(loop decide "$DKC" 3 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"is in flight"*"conveyor.sh shut $c2"* ]] && [ ! -s "$STUB/filed" ] \
     || fail "decide $DKC 3 of a FILE: option, its entry's card now $c2, did not refuse before filing (exit $rc): $out $(cat "$STUB/filed" 2>/dev/null)"

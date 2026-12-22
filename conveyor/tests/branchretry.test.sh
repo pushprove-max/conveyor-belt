@@ -25,7 +25,7 @@ t_branchretry() {
   # name. Bug it catches: retry read no pack names first, so it stopped with "BRANCH: unbound variable", and the
   # entry's brief (branchissue()) lost the branch's commit messages.
   brcommit fast-lane main f.txt lane || fail "the fast lane could not be made"
-  out=$(loop retry "$BRC" 2>&1) && [ -z "$(st "select(.card == \"$BRC\")")" ] || fail "retry $BRC (fast-lane present) did not give back the blocked land-branch card: $out"
+  out=$(loopstdb retry "$BRC" 2>&1) && [ -z "$(st "select(.card == \"$BRC\")")" ] || fail "retry $BRC (fast-lane present) did not give back the blocked land-branch card: $out"
   jq -e 'any(.cards[]; .label == "Branch: lb" and (.body | contains("fix(tooling): lb change")))' "$ST/testactions/cards.json" > /dev/null \
     || fail "retry $BRC: the entry of branch lb does not carry its commit message fix(tooling): lb change: $(cat "$ST/testactions/cards.json")"
   brnext; c2=$(head -n 1 "$T/$CASE/run.out")

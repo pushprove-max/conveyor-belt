@@ -162,7 +162,8 @@ t_planstep() {
 }
 # Follow-up of 3237 (F2). Bug it catches: a step could name no seat, so the Board's /model on an open Claude plan left
 # its next turn on Claude. A step with --cli, --model and --effort runs on that seat, its start event names it, and
-# the record keeps it; a step on a seat the host does not offer is refused and keeps the plan's seat.
+# the record keeps it; a step on a seat whose effort codex does not take is refused and keeps the plan's seat (#3917
+# removed the allowed-list refusal for unlisted model names).
 t_planstepseat() {
   local id out rc
   pl_started; id=$PLID
@@ -170,9 +171,9 @@ t_planstepseat() {
   out=$(loop plan step "$id" --cli codex --model m --effort "" - 2>&1 <<< "Continue"); rc=$?
   [[ $rc = 2 && $out = *"plan step takes <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file | ->, not: $id --cli codex --model m --effort  -; nothing started" ]] \
     || fail "step with empty effort (exit $rc): $out"
-  out=$(loop plan step "$id" --cli codex --model gpt-0 --effort low "$STUB/pl-msg" 2>&1); rc=$?
+  out=$(loop plan step "$id" --cli codex --model gpt-6.1-sol --effort huge "$STUB/pl-msg" 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(pl_rec "$id" '[.cli, .run] | join(" ")')" = 'claude 1' ] \
-    || fail "a step on a model codex does not run was not refused, or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
+    || fail "a step on an effort codex does not take was not refused, or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
   loop plan step "$id" --cli codex --model gpt-6.1-sol --effort low "$STUB/pl-msg" || fail "plan step with a seat failed"
   pl_wait "$id" 'done'
   [ "$(tail -n 1 "$STUB/pl-args" | cut -d ' ' -f 1)" = codex ] || fail "the step did not run on codex: $(cat "$STUB/pl-args")"

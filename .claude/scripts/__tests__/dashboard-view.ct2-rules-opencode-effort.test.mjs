@@ -19,7 +19,12 @@ const MANY = Array.from({ length: 344 }, (_, i) => (i < 30 ? `openrouter/deepsee
 function snapOf(models = null, setup = false) {
   const d = full();
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [{ id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: false, set: { cap: 1 } }], skipped: [], here: null };
-  if (models) Object.values(d.panels).forEach((p) => { const b = p.data && p.data.modelSettings && p.data.modelSettings.builder; if (b) b.clis.opencode.models = models; });
+  if (models) {
+    Object.values(d.panels).forEach((p) => {
+      const b = p.data && p.data.modelSettings && p.data.modelSettings.builder;
+      if (b) { b.clis.opencode.models = models; if (b.models) b.models.opencode = models; }
+    });
+  }
   // The Setup box's preset Solo names a Builder model of its own, which its Next sends unless the row is set.
   if (setup) { d.panels.rules.data.control.onboarded = null; d.panels.rules.data.presets.presets[0].set.model = { cli: 'claude', model: 'claude-sonnet-5-5', effort: null }; }
   return d;

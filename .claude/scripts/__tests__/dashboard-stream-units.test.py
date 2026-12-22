@@ -730,8 +730,17 @@ class FiguresCoalescing(unittest.TestCase):
                     f._run_publish()
                 with open(child_pid_file) as fp:
                     child_pid = int(fp.read().strip())
-                with self.assertRaises(ProcessLookupError, msg=f"child {child_pid} survived timeout (ignore_term={ignore_term})"):
-                    os.kill(child_pid, 0)
+                # Grandchild is reparented to PID 1 when parent bash exits on SIGTERM, so waitpid() cannot reap it;
+                # p.wait() after SIGKILL returns for the dead parent alone, so wait for child exit before checking the lock.
+                deadline = time.monotonic() + 2.0
+                while True:
+                    try:
+                        os.kill(child_pid, 0)
+                    except ProcessLookupError:
+                        break
+                    if time.monotonic() >= deadline:
+                        self.fail(f"child {child_pid} survived timeout (ignore_term={ignore_term})")
+                    time.sleep(0.01)
                 with open(lock_path, "a+") as lfp:
                     fcntl.flock(lfp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 leftovers = [n for n in os.listdir(out) if n.startswith((".run.", ".data.js.")) and "999999" not in n]
