@@ -215,7 +215,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     $(w, '.saved-card .btn-primary').click();
     await settle();
     // Truncation after the first cards or a shifted comparison column hides alternatives.
-    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card button'), (c) => c.dataset.opt), OPTIONS.map(o => o.id));
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card button.opt-pick'), (c) => c.dataset.opt), OPTIONS.map(o => o.id));
     for (const o of OPTIONS) assert.ok($(w, `#plan-opt-${o.id}`).closest('.opt-card').querySelector('iframe').srcdoc.includes(o.visualHtml), o.id);
     assert.deepEqual(Array.from(w.document.querySelectorAll('.cmp-table tbody tr'), row => Array.from(row.cells, cell => cell.textContent)), comparison);
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');
