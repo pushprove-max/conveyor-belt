@@ -80,7 +80,6 @@
     // out: the projects an action of this panel file is out for (send()); busy: one is out for the project on screen
     // (none drawn yet: for any), so its controls are off while another project's stay on.
     get busy() { return this.d ? this.out.has(this.d.repo) : this.out.size > 0; } };
-  const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
   const CTL_HOLD_MS = 180000;  // an answer to Pause, Resume or Stop shows at most this long while no snapshot has its mode
 
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -926,7 +925,7 @@
   };
   // What the parts of this file hold (parts/board-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
-  const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
+  const shared = { STEP, KINDS, S, DEPENDS_MAX: window.DASH_APP.DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG, readOf, meanings };
   ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));

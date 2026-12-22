@@ -60,14 +60,6 @@ def _printable_ok(val, min_len, max_len):
     return isinstance(val, str) and min_len <= len(val) <= max_len and val.isprintable()
 
 
-def _check_extra(body, allowed, label=''):
-    extra = set(body) - set(allowed)
-    if extra:
-        prefix = f'unknown {label}field(s): ' if label else 'unknown field(s): '
-        return f'{prefix}{", ".join(sorted(extra))}'
-    return None
-
-
 def _validate_target(val, required=False):
     if val is None and not required:
         return None, None
@@ -87,7 +79,7 @@ def _validate_mode_reason(body):
 
 
 def _validate_check(body):
-    err = _check_extra(body, ('channel', 'force'))
+    err = _base.check_extra(body, ('channel', 'force'))
     if err:
         return None, err
     chan = body.get('channel')
@@ -124,7 +116,7 @@ def _validate_policy_field(key, val):
 def _validate_policy(body):
     if not body:
         return None, 'policy requires at least one setting'
-    err = _check_extra(body, UPDATE_POLICY_CLI, 'policy ')
+    err = _base.check_extra(body, UPDATE_POLICY_CLI, 'policy ')
     if err:
         return None, err
     for k, v in body.items():
@@ -135,7 +127,7 @@ def _validate_policy(body):
 
 
 def _validate_apply(body):
-    err = _check_extra(body, ('target', 'mode', 'reason', 'scope'))
+    err = _base.check_extra(body, ('target', 'mode', 'reason', 'scope'))
     if err:
         return None, err
     scope = body.get('scope', 'machine')
@@ -151,7 +143,7 @@ def _validate_apply(body):
 
 
 def _validate_rollback(body):
-    err = _check_extra(body, ('target', 'mode', 'reason'))
+    err = _base.check_extra(body, ('target', 'mode', 'reason'))
     if err:
         return None, err
     sha, err = _validate_target(body.get('target'), required=('target' in body))
@@ -164,7 +156,7 @@ def _validate_rollback(body):
 
 
 def _validate_pin(body):
-    err = _check_extra(body, ('target', 'version', 'mode', 'reason'))
+    err = _base.check_extra(body, ('target', 'version', 'mode', 'reason'))
     if err:
         return None, err
     sha, err = _validate_target(body.get('target'), required=True)

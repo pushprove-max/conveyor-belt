@@ -273,5 +273,23 @@ class TimedPauseAndQuietControlContract(unittest.TestCase):
         self.assertNotIn('--for', dh.ds.machine_script('resume', '/srv/main', 'host', args=['--for', '2h']))
 
 
+class DependsMaxContract(unittest.TestCase):
+    # Bug it catches (F2): browser DASH_APP.DEPENDS_MAX in app.js drifted from server DEPENDS_MAX in dashboard_server_base.py.
+    def test_browser_depends_max_matches_server(self):
+        app_js = os.path.join(ROOT, '.claude', 'dashboard', 'app.js')
+        driver = (
+            "const fs = require('node:fs');"
+            "const vm = require('node:vm');"
+            "const win = { document: {} };"
+            "win.window = win;"
+            "vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), win);"
+            "process.stdout.write(JSON.stringify(win.DASH_APP.DEPENDS_MAX ?? null));"
+        )
+        proc = subprocess.run(['node', '-e', driver, app_js], text=True, capture_output=True, check=False)
+        self.assertEqual(proc.returncode, 0, f'app.js load failed: {proc.stderr}')
+        browser_max = json.loads(proc.stdout)
+        self.assertEqual(browser_max, dh.ds.DEPENDS_MAX)
+
+
 if __name__ == '__main__':
     unittest.main()

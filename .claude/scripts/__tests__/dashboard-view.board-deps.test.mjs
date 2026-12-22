@@ -3,8 +3,8 @@
 // parts/board-rows.js and ctx.renew in parts/app-parts.js), and parts/board-rows.js glide() batching geometry reads
 // before style writes across one layout barrier while keeping card movement, focus, selection and refresh state.
 import assert from 'node:assert/strict';
-import { v2 } from './dashboard-view.ct2-helpers.mjs';
-import { panel, expand, deliver, next, advance, full, clone, cases, P } from './dashboard-view.helpers.mjs';
+import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { panel, expand, deliver, next, advance, full, clone, cases, settle, produced, P } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -187,4 +187,84 @@ test('live queue reorders keep card movement, focus, selection, open folds and s
   assert.equal(body.querySelector('.bcard[data-issue="21"]').classList.contains('sel-on'), false, '#21 stays unselected');
   assert.match(w.document.querySelector('.board-selbar').textContent, /2 selected/, 'selection bar keeps the count');
   assert.equal(body.scrollTop, 120, 'scroll position stays unchanged across reorder with rows checked');
+});
+
+const twenty = Array.from({ length: 20 }, (_, i) => String(i + 101));
+const twentyOne = [...twenty, '121'];
+
+const check = async (w, input, addBtn, noteEl, label) => {
+  w.posts.length = 0;
+  input.value = twentyOne.join(', ');
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  addBtn.click();
+  await settle();
+  assert.equal(w.posts.length, 0, `${label}: 21 issues must not send a POST`);
+  assert.match(noteEl().textContent, /At most 20 issues at once\./, `${label}: 21 issues must show limit message`);
+
+  input.value = twenty.join(', ');
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  addBtn.click();
+  await settle();
+  assert.deepEqual(
+    w.posts.map((p) => p.body),
+    [{ action: 'depends', args: ['20', 'add', ...twenty], repo: 'sample' }],
+    `${label}: 20 issues must send depends`,
+  );
+};
+
+// Bug it catches (F2): after moving DEPENDS_MAX to window.DASH_APP.DEPENDS_MAX, dropping or mis-wiring the shared
+// value in panels/board.js would stop the Board card from accepting 20 depends issues or refusing 21.
+test('Board card accepts 20 depends issues and refuses 21', async () => {
+  const w = v2({ query: '?tab=overview&view=board' }), d = full();
+  d.panels.board.data.open = {
+    count: 1, split: { queued: 1, you: 0, labelOrRule: 0, landed: 0, belt: 0 }, held: [],
+    issues: [{ issue: 20, title: 'Next up', url: `${P}/20`, dependsOn: [] }],
+  };
+  expand(w, 'board');
+  deliver(w, d);
+  const bCard = w.document.querySelector('#panel-board .board-inspector[data-issue="20"]');
+  bCard.querySelector('[data-act="depends"]').click();
+  await check(
+    w,
+    bCard.querySelector('[data-act="dep-input"]'),
+    bCard.querySelector('[data-act="dep-add"]'),
+    () => w.document.querySelector('#panel-board-body .board-note'),
+    'Board card',
+  );
+});
+
+// Bug it catches (F2): after moving DEPENDS_MAX to window.DASH_APP.DEPENDS_MAX, dropping or mis-wiring the shared
+// value in panels/board.js would stop the Board selection bar from accepting 20 depends issues or refusing 21.
+test('Board selection bar accepts 20 depends issues and refuses 21', async () => {
+  const w = v2({ query: '?tab=overview&view=board' }), d = full();
+  expand(w, 'board');
+  deliver(w, d);
+  w.document.querySelector('#panel-board .bcard[data-issue="20"] [data-act="select-row"]').click();
+  w.document.querySelector('.board-selbar [data-act="sel-depends"]').click();
+  await check(
+    w,
+    w.document.querySelector('.board-selbar [data-act="sel-dep-input"]'),
+    w.document.querySelector('.board-selbar [data-act="sel-dep-add"]'),
+    () => w.document.querySelector('#panel-board-body .board-note'),
+    'Board selection bar',
+  );
+});
+
+// Bug it catches (F2): after moving DEPENDS_MAX to window.DASH_APP.DEPENDS_MAX, dropping or mis-wiring the shared
+// value in panels/rules.js would stop the Rules issue row from accepting 20 depends issues or refusing 21.
+test('Rules issue row accepts 20 depends issues and refuses 21', async () => {
+  const w = v2({ query: '?tab=overview' }), d = full();
+  d.panels.rules.data.open.issues = [{ repo: 'sample', issue: 20, title: 'Next up', priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z', dependsOn: [] }];
+  d.panels.rules.data.waits = [{ repo: 'sample', issue: 20, title: 'Next up', waitsFor: [99] }];
+  deliver(w, d);
+  shown(w, 'rules-produce');
+  produced(w).querySelector('[data-act="waits-open"]').click();
+  produced(w).querySelector('#rules-waits [data-issue="20"] [data-act="depends"]').click();
+  await check(
+    w,
+    produced(w).querySelector('#rules-waits [data-issue="20"] [data-act="dep-input"]'),
+    produced(w).querySelector('#rules-waits [data-issue="20"] [data-act="dep-add"]'),
+    () => w.document.querySelector('#panel-rules-produce-body > .rules-note'),
+    'Rules issue row',
+  );
 });
