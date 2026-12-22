@@ -100,26 +100,53 @@ t_h43ocinstall() {
     || fail "opencodereview() with no opencode on PATH did not name @opencode/cli: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches (#3917 E4): a saved judgeLight model with no cli that cannot be resolved (legacy {"model":"sol"})
-# was silently dropped by seat judgeLight / judgelight(), letting judged() run the main judge with no message.
+# Bugs caught (#3917 E4, #3937): a saved judgeLight model with no cli that cannot be resolved (legacy {"model":"sol"})
+# was silently dropped by seat judgeLight / judgelight(), letting judged() run the main judge with no message;
+# judgelightfor() returned that failure before checking lightok(), blocking P0 and pipelineFiles reviews from the main
+# judge; and doctor skipped the unresolved light judge with only a bare stderr line instead of reporting it as missing.
 t_h43lightunresolved() {
+  local doc doc_rc doc_off clis_msg
   setup '[]'
+  tune '.pipelineFiles = ["pipe.sh"]' || fail "pipelineFiles was not set"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo x > "$w/a.txt" && git -C "$w" add a.txt || exit 1
     printf "%s\n" "[P2] a.txt:1 a small slip" "VERDICT: NO-GO" > "$w.review"
     jq -c ".model = {cli:\"claude\",model:\"claude-opus-5-6\",effort:\"medium\"} | .reviewer = {cli:\"codex\",model:\"gpt-6.1-sol\",effort:\"medium\"} | .judge = {cli:\"claude\",model:\"claude-opus-5-6\",effort:\"medium\"} | .judgeLight = {model:\"sol\"} | .judgeOn = true" <<<"$CTL0" > "$CONTROL"
     err=$(seat judgeLight 2>&1 >/dev/null); echo "seat_rc=$?:$(grep -qF "judgeLight names sol with no CLI" <<<"$err" && echo named || echo "$err")"
     err=$(judgelight 2>&1 >/dev/null); echo "jl_rc=$?:$(grep -qF "judgeLight names sol with no CLI" <<<"$err" && echo named || echo "$err")"
-    out=$(clis 2>/dev/null); echo "clis_rc=$?:$(grep -qF "judgeLight names sol with no CLI" <<<"$out" && echo named || echo "$out")"
+    out=$(clis 2>"$T/$CASE/clis.err"); echo "clis_rc=$?:$(grep -qF "judgeLight names sol with no CLI" <<<"$out" && echo named || echo "$out")"
+    grep -qF "judgeLight names sol with no CLI" <<<"$out" && printf "%s\n" "$out" | grep -F "judgeLight names sol with no CLI" > "$T/$CASE/clis.msg"
+    echo "clis_err=$(grep -cF "judgeLight names sol" "$T/$CASE/clis.err" 2>/dev/null || :)"
     jq -c ".judgeOn = false" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
     out=$(clis 2>/dev/null); echo "clis_off_rc=$?:out=[$out]"
     jq -c ".judgeOn = true" "$CONTROL" > "$CONTROL.tmp" && mv "$CONTROL.tmp" "$CONTROL"
-    judgecall() { echo "CALLED_MAIN" > "$T/$CASE/called"; return 1; }
+    judgecall() { printf "CALLED_MAIN:%s" "${CALLSEAT:-empty}" > "$T/$CASE/called"; return 1; }
     res=$(judged c7 7 "$w" brief "{}")
     jf=$(jq -r ".judge.failed // \"\"" <<<"$res")
-    echo "judged_called=$([ -e "$T/$CASE/called" ] && echo yes || echo no):$(grep -qF "judgeLight names sol with no CLI" <<<"$jf" && echo named || echo "$res")"'
+    echo "judged_called=$([ -e "$T/$CASE/called" ] && echo yes || echo no):$(grep -qF "judgeLight names sol with no CLI" <<<"$jf" && echo named || echo "$res")"
+    printf "%s\n" "[P0] a.txt:1 data lost" "VERDICT: NO-GO" > "$w.review"
+    rm -f "$T/$CASE/called"
+    res=$(judged c7 7 "$w" brief "{}")
+    echo "p0_called=$(cat "$T/$CASE/called" 2>/dev/null || echo no):failed=$(jq -r ".judge.failed // \"none\"" <<<"$res")"
+    printf "%s\n" "[P2] a.txt:1 a small slip" "VERDICT: NO-GO" > "$w.review"
+    echo p > "$w/pipe.sh" && git -C "$w" add pipe.sh || exit 1
+    rm -f "$T/$CASE/called"
+    res=$(judged c7 7 "$w" brief "{}")
+    echo "pipe_called=$(cat "$T/$CASE/called" 2>/dev/null || echo no):failed=$(jq -r ".judge.failed // \"none\"" <<<"$res")"'
   [ "$RC" = 0 ] || fail "t_h43lightunresolved fx_in failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  for want in 'seat_rc=2:named' 'jl_rc=2:named' 'clis_rc=1:named' 'clis_off_rc=0:out=[]' 'judged_called=no:named'; do
+  for want in 'seat_rc=2:named' 'jl_rc=2:named' 'clis_rc=1:named' 'clis_err=0' 'clis_off_rc=0:out=[]' 'judged_called=no:named' 'p0_called=CALLED_MAIN:empty:failed=none' 'pipe_called=CALLED_MAIN:empty:failed=none'; do
     grep -qxF "$want" "$T/$CASE/run.out" || fail "missing '$want' in: $(cat "$T/$CASE/run.out")"
   done
+  clis_msg=$(head -n 1 "$T/$CASE/clis.msg" 2>/dev/null)
+  doc_rc=0; doc=$(cd "$R" && loop doctor 2>"$T/$CASE/doc.err") || doc_rc=$?
+  [ "$doc_rc" != 0 ] || fail "doctor passed with unresolved judgeLight: $doc"
+  grep -qF "missing: $clis_msg; fix: " <<<"$doc" \
+    || fail "doctor did not report unresolved judgeLight as missing with clis() words '$clis_msg': $doc"
+  grep -qxF 'build readiness: not ready' <<<"$doc" || fail "doctor did not mark build not ready: $doc"
+  ! grep -qF "judgeLight names sol" "$T/$CASE/doc.err" \
+    || fail "doctor leaked bare judgeLight error on stderr: $(cat "$T/$CASE/doc.err")"
+  jq -c '.judgeOn = false' "$ST/control.json" > "$ST/control.json.tmp" && mv "$ST/control.json.tmp" "$ST/control.json"
+  doc_off=$(cd "$R" && loop doctor 2>"$T/$CASE/docoff.err") || :
+  ! grep -qF "judgeLight names sol" <<<"$doc_off" && ! grep -qF "judgeLight names sol" "$T/$CASE/docoff.err" \
+    || fail "doctor reported unresolved judgeLight when judgeOn is false: $doc_off $(cat "$T/$CASE/docoff.err")"
 }

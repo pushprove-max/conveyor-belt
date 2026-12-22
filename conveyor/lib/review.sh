@@ -807,7 +807,7 @@ healsstood() { # <card> <issue> <worktree>: judged()'s stand-as-written cleanup 
 # Fails in every other case, and when the findings, the change or the pack cannot be read: the judge then stands.
 lightok() { # <worktree>
   local pipe names f x
-  f=$(leftovers "$1.review") && counts <(printf '%s\n' "$f") | jq -e '.P0 == 0' >/dev/null || return 1
+  [ -r "$1.review" ] && counts "$1.review" | jq -e '.P0 == 0' >/dev/null || return 1
   names=$(git -C "$1" diff --cached --no-renames --name-only) && packget pipelineFiles pipe || return 1
   while IFS= read -r f; do
     [ -n "$f" ] || continue; x=$(onpipeline "$f" <<<"$pipe") && [ -z "$x" ] || return 1

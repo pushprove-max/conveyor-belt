@@ -443,13 +443,14 @@ judgeseat() { seat judge; }
 # output when unset; prints an error and returns 2 when set to a model with no CLI that cannot be resolved.
 judgelight() { seat judgeLight "${1:-}"; }
 # The light judge seat for <worktree>, or empty when unset or lightok() does not hold.
-# When judgeLight is set to an unresolvable model with no CLI, prints {failed: <reason>} and returns 2.
+# When lightok() holds and judgeLight is set to an unresolvable model with no CLI, prints {failed: <reason>} and returns 2.
 judgelightfor() { # <worktree>
   local s rc=0 err
+  lightok "$1" || return 0
   s=$(judgelight 2>"$1.jl.err") || rc=$?
   err=$(cat "$1.jl.err" 2>/dev/null) || err=''; rm -f "$1.jl.err"
   if [ "$rc" -eq 2 ]; then jq -cn --arg r "${err#conveyor: }" '{failed: $r}'; return 2; fi
-  [ "$rc" = 0 ] && lightok "$1" && printf '%s\n' "$s"
+  [ "$rc" = 0 ] && printf '%s\n' "$s"
   return 0
 }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
@@ -891,9 +892,10 @@ seatlive() { # <role> <worktree> <step> <cli> <since>
 # Effective seats to validate (builder, reviewer, fix, testFix, judge, judgeLight, tests; with `cards` as $2 and
 # SEATCARD unset, .cards overrides too). Emits "<role>\t<proxy_role>\t<seat_json>" lines. Callers run this in a
 # subshell (process substitution or pipe) so SEATCARD and SEAT_* changes do not leak.
-# Used by both clis() and usedclis() so both share one definition of the effective seats.
+# Used by clis(), usedclis() and doctor() so all share one definition of the effective seats.
+# When judgeLight names a model with no CLI that cannot be resolved, emits {"failed": <reason>} as its seat JSON.
 seatseffective() { # [control record] [cards]
-  local c=${1:-} inc=${2:-} CTL_V r n k s judgeon
+  local c=${1:-} inc=${2:-} CTL_V r n k s sr judgeon
   [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
   judgeon=$(jq -r 'if type == "object" and .judgeOn == false then "0" else "1" end' <<<"$c" 2>/dev/null) || judgeon=1
   for r in builder reviewer; do
@@ -907,6 +909,18 @@ seatseffective() { # [control record] [cards]
   done
   if [ "$judgeon" = 1 ]; then
     for r in judge judgeLight; do
+      if [ "$r" = judgeLight ]; then
+        sr=0
+        s=$(seat "$r" "$c" 2>&1) || sr=$?
+        if [ "$sr" = 0 ]; then
+          [ -n "$s" ] && printf '%s\treviewer\t%s\n' "$r" "$s"
+        elif [ "$sr" = 2 ]; then
+          printf '%s\treviewer\t%s\n' "$r" "$(jq -cn --arg f "${s#conveyor: }" '{failed: $f}')"
+        elif [ -n "$s" ]; then
+          printf '%s\n' "$s" >&2
+        fi
+        continue
+      fi
       seat "$r" "$c" >/dev/null || continue
       printf '%s\treviewer\t%s\n' "$r" "${SEAT_V[$r]}"
     done
@@ -935,23 +949,22 @@ usedclis() { # [control record] [cards]
 # stale override from a landed issue never holds every card in the loop. Prints why not and fails; prints nothing on
 # stdout when all effective seats can start.
 clis() {
-  local c r pr s key rc=0 sr jon jl_err CTL_V
+  local c r pr s key rc=0 CTL_V
   local -A checked=()
   if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
-  jon=$(jq -r 'if type == "object" and .judgeOn == false then "0" else "1" end' <<<"$c" 2>/dev/null) || jon=1
   # Warm the project seats in the calling shell first (run.sh expects SEAT_V populated).
   for r in builder reviewer fix testFix judge judgeLight tests; do
-    if [ "$r" = judgeLight ] && [ "$jon" = 0 ]; then continue; fi
-    sr=0
     if [ "$r" = judgeLight ]; then
-      jl_err=$(seat "$r" "$c" 2>&1 >/dev/null) || sr=$?
-      [ "$sr" != 2 ] || { printf '%s\n' "${jl_err#conveyor: }"; rc=1; }
+      seat "$r" "$c" >/dev/null 2>/dev/null || :
     else
       seat "$r" "$c" >/dev/null || :
     fi
   done
   while IFS=$'\t' read -r r pr s; do
     [ -n "$r" ] && [ -n "$s" ] || continue
+    if [[ $s == '{"failed":'* ]]; then
+      jq -r '.failed' <<<"$s"; rc=1; continue
+    fi
     key=$pr$'\037'$s
     if [ -n "${checked[$key]+1}" ]; then
       [ "${checked[$key]}" = 0 ] || rc=1
