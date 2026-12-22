@@ -1576,6 +1576,53 @@ route_need_add() { # <flag> <need text> [choices json]
     need+=("$2")
   fi
 }
+# Reads a CLI's local API proxy key into pk[$1] and where it is kept into pkf[$1] (settings, a key file's path, or empty
+# while the key is only in this shell). Uses only settings, env, and keyfile reads (no model or network call).
+proxykeyread() { # <claude|codex>
+  local c=$1 k=${PROXYKEY[$1]} a=${pkarg[$1]:-}
+  if [ -z "$a" ]; then routekey "{\"keyEnv\": \"$k\"}" service; pkf[$c]=${KEY_V:+settings}; [ -n "$KEY_V" ] || routekey "{\"keyEnv\": \"$k\"}"
+  elif [ "$a" = settings ]; then routekey "{\"keyEnv\": \"$k\"}" service
+    [ -n "$KEY_V" ] || { echo "conveyor: --$c-proxy-key settings: $KEY_FROM; add it there, or answer the path of a key file" >&2; return 1; }
+    pkf[$c]=settings
+  else a=$(cd "$(dirname -- "$a")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename -- "$a")") || a=${pkarg[$c]}
+    keyfileask "$k" "$a" "--$c-proxy-key" || return 1
+    pkf[$c]=$a
+  fi
+  pk[$c]=$KEY_V
+}
+# Records static route questions for setup --questions --json without running routecall, findproxy or apicheck.
+# Uses empty need values so setup_q_eval() keeps the table's static prompts and choices.
+routeask_nomodel() {
+  local c r u a o has_empty need_fb need_proxy need_api
+  for c in "${cs[@]}"; do
+    proxykeyread "$c" || return 1
+    a='' o='' has_empty='' need_fb='' need_proxy='' need_api=''
+    for r in builder reviewer; do
+      [ "${rcli[$r]}" = "$c" ] || continue
+      route_need_add "--$r-route" ""
+      u=$([ "$r" = builder ] && echo "$br" || echo "$rr")
+      if [ -z "$u" ]; then has_empty=1
+      elif [ "$u" = fallback ]; then o=1
+      elif [[ $u == proxy || $u == api ]] && [[ "$a " != *" $u "* ]]; then a+=" $u"; fi
+    done
+    if [ -n "$a" ]; then
+      [[ "$a " != *" proxy "* ]] || need_proxy=1
+      [[ "$a " != *" api "* ]] || [ -z "${ak[$c]}" ] || need_api=1
+    elif [ -n "$has_empty" ]; then
+      need_proxy=1
+      [ -z "${ak[$c]}" ] || { need_fb=1; need_api=1; }
+    elif [ -n "$o" ]; then
+      [ -z "${ak[$c]}" ] || need_fb=1
+      if [ -n "${ak[$c]}" ] && [ "$fr" = api ]; then need_api=1
+      elif [ -n "${ak[$c]}" ] && [ "$fr" = proxy ]; then need_proxy=1
+      else need_proxy=1; [ -z "${ak[$c]}" ] || need_api=1; fi
+    fi
+    [ -z "$need_fb" ] || route_need_add "--fallback-route" ""
+    [ -z "$need_proxy" ] || route_need_add "--$c-proxy" ""
+    [ -z "$need_api" ] || [ -n "${akf[$c]}" ] || route_need_add "--$c-key" ""
+    [ -z "$need_proxy" ] || [ -n "${pkf[$c]}" ] || [ -z "${pk[$c]}" ] || route_need_add "--$c-proxy-key" ""
+  done
+}
 routeask() { # [nomodel]
   local c a r o t u k s cs=() asked='' record='' nomodel=${1:-}
   local -A off=() pxok=() desc=()
@@ -1601,23 +1648,15 @@ routeask() { # [nomodel]
     fi
     ak[$c]=$KEY_V; cs+=("$c")
   done
-  # A key question unanswered (or nomodel mode): stop before any routecall/findproxy/apicheck call.
-  [ -z "$nomodel" ] && [ -z "$asked" ] || return 0
+  # A key question unanswered: stop before probing or listing further route questions.
+  [ -z "$asked" ] || return 0
+  # In nomodel mode (setup --questions --json), record static route questions without routecall/findproxy/apicheck.
+  if [ -n "$nomodel" ]; then routeask_nomodel; return; fi
   for c in "${cs[@]}"; do
     t=$([ $c = claude ] && echo Claude || echo Codex)
     lg[$c]=$(routecall $c ""); s="$t: its own login ${lg[$c]}"; pxok[$c]=''
-    # The proxies' key (pk), where --claude-proxy-key or --codex-proxy-key answers it is kept, else in the settings
-    # file, else in this shell. pkf: settings, the key file's path, or empty while the key is only in this shell.
-    k=${PROXYKEY[$c]}; a=${pkarg[$c]:-}
-    if [ -z "$a" ]; then routekey "{\"keyEnv\": \"$k\"}" service; pkf[$c]=${KEY_V:+settings}; [ -n "$KEY_V" ] || routekey "{\"keyEnv\": \"$k\"}"
-    elif [ "$a" = settings ]; then routekey "{\"keyEnv\": \"$k\"}" service
-      [ -n "$KEY_V" ] || { echo "conveyor: --$c-proxy-key settings: $KEY_FROM; add it there, or answer the path of a key file" >&2; return 1; }
-      pkf[$c]=settings
-    else a=$(cd "$(dirname -- "$a")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename -- "$a")") || a=${pkarg[$c]}
-      keyfileask "$k" "$a" "--$c-proxy-key" || return 1
-      pkf[$c]=$a
-    fi
-    pk[$c]=$KEY_V
+    k=${PROXYKEY[$c]}
+    proxykeyread "$c" || return 1
     while IFS= read -r u; do
       [ -n "$u" ] || continue
       o=$(routecall $c "" "$(jq -cn --arg b "$u" --arg k "$k" '{kind: "proxy", baseUrl: $b, keyEnv: $k}')" "${pk[$c]}")

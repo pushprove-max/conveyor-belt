@@ -238,3 +238,69 @@ PY
   [ "$RC" != 0 ] && grep -qE 'SETUP_QUESTIONS row [0-9]+:' <<<"$ERR" \
     || fail "malformed SETUP_QUESTIONS row was not refused with row number (rc=$RC): err=$ERR"
 }
+
+# Bug caught (F2): host without claudeProxy and WITH ANTHROPIC_API_KEY in shell caused live setup to exit 2 asking
+# --builder-route while setup --questions --json omitted the seven non-key route flags and follow-up key flags.
+t_questionsroutes() {
+  local b=$T/$CASE/nocli okb=$T/$CASE/okcli log=$T/$CASE/cli.log h0 api_port srv_pid
+  doctor_sample
+  sq_nocli "$b" "$log"
+  h0=$(cat "$XDG_CONFIG_HOME/conveyor/host.json")
+  jq 'del(.claudeProxy)' <<<"$h0" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "could not strip claudeProxy"
+
+  # 1. Live proof input: working Claude login + working API exits 2 asking --builder-route.
+  mkdir -p "$okb"
+  # stub: working claude login stub so live setup reaches --builder-route on the F2 proof input.
+  printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo "2.1.337 (Claude Code)"; exit 0; fi\nprintf '\''{"type":"result","result":"OK"}\\n'\''\nexit 0\n' > "$okb/claude"
+  chmod +x "$okb/claude" || fail "could not chmod okcli claude stub"
+  exec 3< <(python3 -u -c 'import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b"{\"data\":[]}")
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+print(s.server_port, flush=True)
+s.handle_request()')
+  srv_pid=$!
+  read -r api_port <&3 || { kill "$srv_pid" 2>/dev/null || :; exec 3<&-; fail "could not start mock Anthropic API server"; }
+  exec 3<&-
+  sq_run env -u CLAUDE_PROXY_KEY PATH="$okb:$b:$PATH" ANTHROPIC_API_KEY=sk-fake CONVEYOR_ANTHROPIC_API="http://127.0.0.1:$api_port" CLAUDE_SETTINGS="$T/$CASE/no-settings.json" bash "$X" setup
+  kill "$srv_pid" 2>/dev/null || :; wait "$srv_pid" 2>/dev/null || :
+  [ "$RC" = 2 ] && [[ $ERR == *"--builder-route <fallback, api, subscription"* ]] \
+    || fail "F2 proof setup did not exit 2 asking --builder-route (rc=$RC): err=$ERR"
+
+  # 2. JSON prints static route questions for unconfigured claude without model calls.
+  sq_run env -u CLAUDE_PROXY_KEY PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake CLAUDE_SETTINGS="$T/$CASE/no-settings.json" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && [ -z "$ERR" ] || fail "F2 proof --questions --json failed (rc=$RC): err=$ERR"
+  sq_check_schema "$OUT"
+  jq -e '
+    (map(select(.flag == "--builder-route"))[0] | .kind == "choice" and .choices == ["subscription","fallback","proxy","api"] and .required == true and .safeDefault == false)
+    and (map(select(.flag == "--fallback-route"))[0] | .kind == "choice" and .choices == ["proxy","api"] and .required == true)
+    and (map(select(.flag == "--claude-proxy"))[0] | .kind == "text" and .required == true)
+    and (map(select(.flag == "--claude-key"))[0] | .kind == "text" and .required == true)
+    and (map(select(.flag == "--reviewer-route")) | length == 0)
+    and (map(select(.flag == "--claude-proxy-key")) | length == 0)
+    and (map(select(.flag == "--codex-proxy")) | length == 0)
+  ' <<<"$OUT" >/dev/null || fail "F2 proof JSON missing or wrong route questions: $OUT"
+
+  # 3. Shell-only CLAUDE_PROXY_KEY emits --claude-proxy-key; --claude-key none drops --fallback-route and --claude-key.
+  sq_run env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake CLAUDE_PROXY_KEY=px-fake CLAUDE_SETTINGS="$T/$CASE/no-settings.json" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--claude-proxy-key"))[0] | .kind == "text" and .required == true' <<<"$OUT" >/dev/null \
+    || fail "shell-only CLAUDE_PROXY_KEY did not emit --claude-proxy-key (rc=$RC): out=$OUT err=$ERR"
+  sq_run env -u CLAUDE_PROXY_KEY PATH="$b:$PATH" CLAUDE_SETTINGS="$T/$CASE/no-settings.json" bash "$X" setup --questions --json --claude-key none
+  [ "$RC" = 0 ] && jq -e '(map(select(.flag == "--builder-route")) | length == 1) and (map(select(.flag == "--claude-proxy")) | length == 1) and (map(select(.flag == "--fallback-route")) | length == 0) and (map(select(.flag == "--claude-key")) | length == 0)' \
+    <<<"$OUT" >/dev/null || fail "--claude-key none emitted wrong route questions (rc=$RC): out=$OUT err=$ERR"
+
+  # 4. Both proxies missing with keys and shell-only proxy keys: all 9 route flags emitted, scoped by role answers.
+  jq 'del(.claudeProxy, .codexProxy)' <<<"$h0" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "could not strip proxies"
+  sq_run env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake CLAUDE_PROXY_KEY=px-fake CODEX_PROXY_KEY=px-fake CLAUDE_SETTINGS="$T/$CASE/no-settings.json" bash "$X" setup --questions --json
+  [ "$RC" = 0 ] && jq -e 'all(["--builder-route","--reviewer-route","--fallback-route","--claude-proxy","--codex-proxy","--claude-key","--codex-key","--claude-proxy-key","--codex-proxy-key"][]; . as $f | any($json[]; .flag == $f))' \
+    --argjson json "$OUT" -n >/dev/null || fail "both proxies missing did not emit all 9 route flags (rc=$RC): out=$OUT err=$ERR"
+  sq_run env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake CLAUDE_PROXY_KEY=px-fake CODEX_PROXY_KEY=px-fake CLAUDE_SETTINGS="$T/$CASE/no-settings.json" bash "$X" setup --questions --json --builder-route api --reviewer-route api
+  [ "$RC" = 0 ] && jq -e '(map(select(.flag == "--builder-route"))[0].detected == "api") and (map(select(.flag == "--reviewer-route"))[0].detected == "api") and (map(select(.flag == "--claude-key")) | length == 1) and (map(select(.flag == "--codex-key")) | length == 1) and (all(["--fallback-route","--claude-proxy","--codex-proxy","--claude-proxy-key","--codex-proxy-key"][]; . as $f | all($json[]; .flag != $f)))' \
+    --argjson json "$OUT" <<<"$OUT" >/dev/null || fail "--builder-route api --reviewer-route api emitted wrong flags (rc=$RC): out=$OUT err=$ERR"
+  sq_run env PATH="$b:$PATH" ANTHROPIC_API_KEY=sk-fake OPENAI_API_KEY=sk-fake CLAUDE_PROXY_KEY=px-fake CODEX_PROXY_KEY=px-fake CLAUDE_SETTINGS="$T/$CASE/no-settings.json" bash "$X" setup --questions --json --builder-route subscription --reviewer-route subscription
+  [ "$RC" = 0 ] && jq -e '(map(select(.flag == "--builder-route"))[0].detected == "subscription") and (map(select(.flag == "--reviewer-route"))[0].detected == "subscription") and (all(["--fallback-route","--claude-proxy","--codex-proxy","--claude-key","--codex-key","--claude-proxy-key","--codex-proxy-key"][]; . as $f | all($json[]; .flag != $f)))' \
+    --argjson json "$OUT" <<<"$OUT" >/dev/null || fail "subscription answers emitted extra route flags (rc=$RC): out=$OUT err=$ERR"
+  [ ! -s "$log" ] || fail "nomodel route --questions --json called an AI CLI: $(cat "$log")"
+}
