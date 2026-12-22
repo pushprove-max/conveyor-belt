@@ -1848,9 +1848,11 @@ issue or queued card is ready in any project, the update stops with state `idle`
 restart marker. The next update pass checks again. A manual `self-update apply` drains as before. A card that becomes
 ready during the short restart waits only for `RESTART_LIMIT`.
 
-When a loop turn starts no card because a restart marker holds back new cards, the loop prints the reason from
-`room.json` once for each marker. It does not repeat that line on later turns while the same marker stays in place,
-including when the marker moves into the applying step.
+When a loop turn starts no card because the machine holds back new cards, the loop prints the refusal reason from
+`room.json` once until the reason changes. This covers the machine cap, the host pause, another project's turn, an
+unread host file, a machine lock timeout, and a restart marker. For a restart marker, the loop prints the reason once
+for each marker. It does not repeat that line while the same marker stays in place. That includes when the marker moves
+into the applying step or when another refusal happens in between.
 
 On the Board, any signed-in user can view update status and the version list. Only a Board admin can change update
 policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board

@@ -348,7 +348,7 @@ planorder() { # <the control record>
 # commit that lacked a GitHub read (ghmissed()).
 tctake() { # <the record's cards json> <index> <kind> <lock>
   local rec=$1 i=$2 k=$3 lock=$4 card l
-  ! ghmissed || { exec {lock}>&-; echo again; return 0; }; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; } # the pick's commit lacked a GitHub read: it picks nothing
+  ! ghmissed || { exec {lock}>&-; echo again; return 0; }; roomwait 0 || { exec {lock}>&-; echo wait; return 0; } # the pick's commit lacked a GitHub read: it picks nothing
   card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
   if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ]; then card=$(tcfree "$rec"); fi
   jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \

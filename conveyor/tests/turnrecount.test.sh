@@ -180,6 +180,80 @@ t_picksaybuilding() {
   grep -qx 'loop.json: 1' <<<"$out" || fail "between two picks of one turn, after one card started, loop.json did not say building 1: $out"
 }
 
+# Bug it catches (#3929 D6): the pick discarded room()'s refusal reason to /dev/null, so a turn held back by the
+# machine's room logged nothing. Over two turns with the machine cap full, the refusal reason is printed once; when
+# the reason changes (different cap or host pause), the new reason prints once; a turn whose issue read fails
+# (asking=failed) keeps REFUSETOLD so the same refusal does not repeat on the next turn; after an empty turn clears
+# it, the same refusal prints once again; and a restart marker prints once per marker even across a host pause.
+# Runs run() itself instead of calling turnpickstep() directly so it also fails if run() stops calling turnpickstep()
+# or refusetell(), or fails to keep REFUSETOLD and RESTARTTOLD across turns when turnask() sets asking=failed.
+t_roomrefuseonce() {
+  local d=$T/$CASE started out cnt why1 why2 whyp whyr
+  setup "[$(issue 7 2026-01-01)]"
+  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
+  why1="waiting for a machine slot: 1 of the machine cap 1 in use"
+  why2="waiting for a machine slot: 2 of the machine cap 2 in use"
+  whyp="the machine's Conveyor is paused (the host file's mode)"
+  whyr="the machine's Conveyor restarts once every project's cards and release runs are done (conveyor.sh machine-restart): no new card starts until then"
+  cp "$STUB/issues.json" "$d/issues-one.json" || fail "could not save stub issues"
+  # shellcheck disable=SC2016 # expanded inside serveeng
+  out=$(RR_PID=$$ RR_STARTED=$started RR_OUT=$d serveeng "$SRC" '
+    nojobs; asked() { cat "$STUB/issues.json"; }; pushdecided() { return 0; }; turnwait() { :; }
+    mkdir -p "$MACH/slots" || exit 1
+    jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:1}'\'' > "$MACH/slots/other-busy.json" || exit 1
+    echo "{\"cap\":1}" > "$HOST" || exit 1
+    runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 2 ]; }
+    ( turns=0; run 1 ) > "$RR_OUT/two" 2>&1 || exit 1
+    jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:2}'\'' > "$MACH/slots/other-busy.json" || exit 1
+    echo "{\"cap\":2}" > "$HOST" || exit 1
+    runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 1 ]; }
+    ( turns=0; run 1 ) > "$RR_OUT/cap2" 2>&1 || exit 1
+    asked() { return 1; }
+    ( turns=0; run 1 serve ) > "$RR_OUT/askfail" 2>&1 || { echo "askfail failed: $(cat "$RR_OUT/askfail")" >&2; exit 1; }
+    [ -e "$REFUSETOLD" ] || { echo "refuse-told was cleared by a failed issue read" >&2; exit 1; }
+    asked() { cat "$STUB/issues.json"; }
+    ( turns=0; run 1 ) > "$RR_OUT/afterfail" 2>&1 || exit 1
+    echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
+    ( turns=0; run 1 ) > "$RR_OUT/pause" 2>&1 || exit 1
+    echo "[]" > "$STUB/issues.json" || exit 1
+    ( turns=0; run 1 ) > "$RR_OUT/empty" 2>&1 || exit 1
+    [ ! -e "$REFUSETOLD" ] && [ ! -e "$ROOMWHYF" ] || { echo "refuse-told or room-why survived empty turn" >&2; exit 1; }
+    cp "$RR_OUT/issues-one.json" "$STUB/issues.json" || exit 1
+    ( turns=0; run 1 ) > "$RR_OUT/again" 2>&1 || exit 1
+    echo "{}" > "$HOST" || exit 1
+    rm -f "$MACH/slots/other-busy.json" || exit 1
+    jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,since:"2026-12-21T00:00:01Z"}'\'' > "$RESTARTF" || exit 1
+    ( turns=0; run 1 ) > "$RR_OUT/mk1" 2>&1 || exit 1
+    echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
+    ( turns=0; run 1 ) > "$RR_OUT/mkpause" 2>&1 || exit 1
+    echo "{}" > "$HOST" || exit 1
+    ( turns=0; run 1 ) > "$RR_OUT/mkback" 2>&1 || exit 1
+    echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
+    ( turns=0; run 1 ) > "$RR_OUT/mkpause2" 2>&1 || exit 1
+    rm -f "$RESTARTF" || exit 1' 2>&1) || fail "roomrefuseonce runs failed: $out"
+  cnt=$(grep -cF "$why1" "$d/two" || :)
+  [ "$cnt" = 1 ] || fail "expected 1 machine-cap refusal over 2 turns (got $cnt): $(cat "$d/two")"
+  cnt=$(grep -cF "$why2" "$d/cap2" || :)
+  [ "$cnt" = 1 ] || fail "changed machine-cap refusal did not print once (got $cnt): $(cat "$d/cap2")"
+  cnt=$(grep -cF "$why2" "$d/afterfail" || :)
+  [ "$cnt" = 0 ] || fail "failed issue read caused refusal to print again (got $cnt): $(cat "$d/afterfail")"
+  cnt=$(grep -cF "$whyp" "$d/pause" || :)
+  [ "$cnt" = 1 ] && [ "$(jq -r '.reason // ""' "$ST/room.json" 2>/dev/null)" = "$whyp" ] \
+    || fail "host pause refusal did not print once or update room.json (got $cnt): $(cat "$d/pause")"
+  cnt=$(grep -cF "$whyp" "$d/empty" || :)
+  [ "$cnt" = 0 ] || fail "empty turn reprinted refusal (got $cnt): $(cat "$d/empty")"
+  cnt=$(grep -cF "$whyp" "$d/again" || :)
+  [ "$cnt" = 1 ] || fail "returning refusal after empty turn did not print once (got $cnt): $(cat "$d/again")"
+  cnt=$(grep -cF "$whyr" "$d/mk1" || :)
+  [ "$cnt" = 1 ] || fail "restart marker did not print once (got $cnt): $(cat "$d/mk1")"
+  cnt=$(grep -cF "$whyp" "$d/mkpause" || :)
+  [ "$cnt" = 1 ] || fail "host pause during restart marker did not print once (got $cnt): $(cat "$d/mkpause")"
+  cnt=$(grep -cF "$whyr" "$d/mkback" || :)
+  [ "$cnt" = 0 ] || fail "same restart marker printed again after host pause cleared (got $cnt): $(cat "$d/mkback")"
+  cnt=$(grep -cF "$whyp" "$d/mkpause2" || :)
+  [ "$cnt" = 1 ] || fail "returning host pause after silent restart marker did not print once (got $cnt): $(cat "$d/mkpause2")"
+}
+
 # Self-heals entries hc7557c2b706f and hbee4f41a334a. Bug it catches: turnrestart() prints the wrong cards-in-flight
 # count, commit list, or stop warning when mine is empty versus non-empty. Called through turnbroke() with a stub
 # replacement script so exec returns cleanly without starting a real loop.

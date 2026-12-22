@@ -514,19 +514,42 @@ cardsbusy() { # [wake: a card that waits for its seat's CLI or for room under th
   # The machine's count (inuse, room()): every card that builds, reviews, tests or lands, the waiting ones left out.
   inuse=$((running - idles)); [ "$inuse" -ge 0 ] || inuse=0
 }
-# Prints room.json's restart-marker reason to stderr once per marker when a turn starts no card.
-restarttell() {
-  local p r mk
-  p=$(restarting) || { [ ! -e "$RESTARTTOLD" ] || rm -f "$RESTARTTOLD"; return 0; }
-  [ -s "$ROOMF" ] && r=$(jq -r '.reason // empty' "$ROOMF" 2>/dev/null) || r=''
-  [ "$r" = "$RESTARTWHY" ] || return 0
-  mk=$(jq -er --argjson p "$p" 'objects | select(.pid == $p and (.started | type) == "string" and (.since | type) == "string") | "\(.pid)\t\(.started)\t\(.since)"' "$RESTARTF" 2>/dev/null) || return 0
-  [ "$(cat "$RESTARTTOLD" 2>/dev/null)" != "$mk" ] || return 0
-  if printf '%s\n' "$mk" > "$RESTARTTOLD.new" && mv -f "$RESTARTTOLD.new" "$RESTARTTOLD"; then
-    echo "conveyor: $r" >&2
+# Prints a turn's refusal reason from roomwait() (ROOMWHYF) to stderr once until it changes.
+# A restart marker is tracked per marker (RESTARTTOLD), so the same marker prints once even if another refusal
+# happens in between, and a new marker logs even with the same reason text.
+refusetell() {
+  local w='' p='' mk='' idle=${1:-}
+  [ ! -s "$ROOMWHYF" ] || w=$(<"$ROOMWHYF") || w=''
+  if [ -z "$w" ]; then
+    restarting >/dev/null || [ ! -e "$RESTARTTOLD" ] || rm -f "$RESTARTTOLD"
+    if [ "$idle" = 1 ] || [ "${TURNEND:-}" = empty ]; then
+      [ ! -e "$REFUSETOLD" ] || rm -f "$REFUSETOLD"
+    fi
+    return 0
+  fi
+  if [ "$w" = "$RESTARTWHY" ]; then
+    p=$(restarting) || { [ ! -e "$RESTARTTOLD" ] || rm -f "$RESTARTTOLD"; return 0; }
+    mk=$(jq -er --argjson p "$p" 'objects | select(.pid == $p and (.started | type) == "string" and (.since | type) == "string") | "\(.pid)\t\(.started)\t\(.since)"' "$RESTARTF" 2>/dev/null) || return 0
+    if [ "$(cat "$RESTARTTOLD" 2>/dev/null)" = "$mk" ]; then
+      if [ "$(cat "$REFUSETOLD" 2>/dev/null)" != "$w" ]; then
+        printf '%s\n' "$w" > "$REFUSETOLD.new" && mv -f "$REFUSETOLD.new" "$REFUSETOLD" \
+          || { rm -f "$REFUSETOLD.new"; echo "conveyor: $REFUSETOLD could not be written" >&2; }
+      fi
+      return 0
+    fi
+    if ! { printf '%s\n' "$mk" > "$RESTARTTOLD.new" && mv -f "$RESTARTTOLD.new" "$RESTARTTOLD"; }; then
+      rm -f "$RESTARTTOLD.new"
+      echo "conveyor: $RESTARTTOLD could not be written" >&2
+      return 0
+    fi
   else
-    rm -f "$RESTARTTOLD.new"
-    echo "conveyor: $RESTARTTOLD could not be written" >&2
+    [ "$(cat "$REFUSETOLD" 2>/dev/null)" != "$w" ] || return 0
+  fi
+  if printf '%s\n' "$w" > "$REFUSETOLD.new" && mv -f "$REFUSETOLD.new" "$REFUSETOLD"; then
+    echo "conveyor: $w" >&2
+  else
+    rm -f "$REFUSETOLD.new"
+    echo "conveyor: $REFUSETOLD could not be written" >&2
   fi
 }
 # A turn's picks, by run(): none when their inputs did not change (pickidle(), lib/turns.sh), else turnpicks()
@@ -535,9 +558,9 @@ restarttell() {
 # can take OVERLAP_TIMEOUT). Bug: only running and cards were counted again, and loop.json said the turn's old building
 # and waiting counts beside them.
 turnpickstep() {
-  local was=$started hb
-  rm -f "$PICKJQ"; if pickidle; then hb=1; else turnpicks; hb=$?; pickkept "$hb"; fi; turnbroke
-  if [ "$started" = "$was" ]; then [ "$hb" != 1 ] || restarttell; else cardsbusy; turnsay; fi
+  local was=$started hb idle=''
+  rm -f "$PICKJQ" "$ROOMWHYF"; if pickidle; then hb=1 idle=1; else turnpicks; hb=$?; pickkept "$hb"; fi; turnbroke
+  if [ "$started" = "$was" ]; then [ "$hb" != 1 ] || refusetell "$idle"; else rm -f "$ROOMWHYF" "$REFUSETOLD"; cardsbusy; turnsay; fi
   return "$hb"
 }
 turncount() {

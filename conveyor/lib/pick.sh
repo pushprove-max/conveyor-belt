@@ -168,6 +168,21 @@ room() { # <issue>
     '{issue: $n, reason: $r, since: (($o[0] // {}) | if .issue == $n then .since else null end // (now | todate))}' > "$ROOMF.new" 2>/dev/null && mv -f "$ROOMF.new" "$ROOMF"
   echo "$why"; return 1
 }
+# Calls room() for <issue> and keeps its refusal reason in ROOMWHYF instead of dropping it to /dev/null.
+# The pick still echoes only `wait` on stdout; the loop logs ROOMWHYF once per change (refusetell(), lib/run.sh).
+roomwait() { # <issue>
+  local w rc=0
+  w=$(room "$1") || rc=$?
+  if [ -z "$w" ] || [ "$rc" = 0 ]; then
+    [ ! -e "$ROOMWHYF" ] || rm -f "$ROOMWHYF"
+    return "$rc"
+  fi
+  if ! { printf '%s\n' "$w" > "$ROOMWHYF.new" && mv -f "$ROOMWHYF.new" "$ROOMWHYF"; }; then
+    rm -f "$ROOMWHYF.new"
+    echo "conveyor: $ROOMWHYF could not be written: $w" >&2
+  fi
+  return "$rc"
+}
 roomed() { # <machine settings>; under the machine lock: prints why not, else takes the slot
   local h=$1 r why='' used s p t mine f c
   if [ "$(jq -r .unread <<<"$h")" = true ]; then why="waiting for a machine slot: the host file could not be read, so the machine's cap and pause are not known"
@@ -681,7 +696,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   done <<<"$u"
   [ -z "$n" ] || pickjudged "${n% *}" "$c" || { echo wait; return 0; } # (below)
   # The machine's yes (room()): a card it holds back waits, and the loop asks again at its next turn.
-  ! ghmissed || { echo again; return 0; }; [ -z "$n" ] || room "${n% *}" >/dev/null || { echo wait; return 0; } # a pick's commit that lacked a GitHub read (lib/pickplan.sh) picks nothing
+  ! ghmissed || { echo again; return 0; }; [ -z "$n" ] || roomwait "${n% *}" || { echo wait; return 0; } # a pick's commit that lacked a GitHub read (lib/pickplan.sh) picks nothing
   if [ -z "$n" ]; then
     [ -z "$RUNNING" ] || slotturn "$RUNNING" # nothing to pick: no card of it waits for a slot
     { [ -n "$ONLY" ] && pickonly "$issues" "${1:-}" && echo wait; } \
