@@ -494,6 +494,10 @@
   function handleParentMessage(ctx, ev) {
     if (!ev || ev.origin !== window.location.origin) return;
     if (!window.parent || window.parent === window || ev.source !== window.parent) return;
+    if (ev.data && typeof ev.data === 'object' && !Array.isArray(ev.data) && ev.data.type === 'conveyor-term-keyboard-closed') {
+      ctx.actions.handleKeyboardDismissed();
+      return;
+    }
     const spec = parseOpenMessage(ev.data);
     if (!spec) return;
     const { els, state, actions } = ctx;
@@ -748,8 +752,9 @@
     syncPanesInert(ctx);
   }
 
-  function focusEntry(entry) {
+  function focusEntry(ctx, entry) {
     if (!entry || !entry.adapter || typeof entry.adapter.focusQuiet !== 'function') return;
+    if (!ctx.actions.shouldFocusTerminal()) return;
     entry.adapter.focusQuiet();
   }
 
@@ -759,8 +764,8 @@
 
   function restoreTermFocus(ctx, fallbackEl) {
     const entry = ctx.state.activeId ? ctx.state.tabs.get(ctx.state.activeId) : null;
-    if (entry && entry.adapter) {
-      focusEntry(entry);
+    if (entry && entry.adapter && ctx.actions.shouldFocusTerminal()) {
+      focusEntry(ctx, entry);
       return;
     }
     ctx.actions.focusQuiet(fallbackEl);
@@ -916,7 +921,7 @@
     if (!inPanes) {
       const leaveChrome = kind === 'esc' || ev.shiftKey || document.activeElement === target;
       if (leaveChrome && requestParentFocus()) return true;
-      if (kind === 'f6' && entry && entry.adapter) { focusEntry(entry); return true; }
+      if (kind === 'f6' && entry && entry.adapter) { focusEntry(ctx, entry); return true; }
       if (requestParentFocus()) return true;
     }
     actions.focusQuiet(target);
@@ -953,7 +958,7 @@
       EXTERNAL_NOTICE,
       syncPanesInert: () => syncPanesInert(ctx),
       setModalState: (modalEl, open, focusTarget, opener) => setModalState(ctx, modalEl, open, focusTarget, opener),
-      focusEntry,
+      focusEntry: (entry) => focusEntry(ctx, entry),
       isVisible,
       restoreTermFocus: (fallbackEl) => restoreTermFocus(ctx, fallbackEl),
       handleParentMessage: (ev) => handleParentMessage(ctx, ev),

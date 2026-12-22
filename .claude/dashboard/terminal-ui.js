@@ -410,8 +410,13 @@
     }
   }
 
-  function shouldFocusAfterTouchKey(ctx) {
+  function shouldFocusTerminal(ctx) {
     return !isTouchViewport(window) || ctx.ui.keyboardOpen;
+  }
+
+  function handleTextareaBlur(ctx, entryId) {
+    if (entryId !== ctx.state.activeId || !ctx.ui.keyboardOpen) return;
+    setKeyboardOpen(ctx, false);
   }
 
   function setKeyboardOpen(ctx, on) {
@@ -517,7 +522,7 @@
     syncToolbar(ctx);
     if (!restoreFocus) return;
     const entry = activeEntryOf(state);
-    if (entry && entry.adapter) actions.focusEntry(entry);
+    if (entry && entry.adapter && shouldFocusTerminal(ctx)) actions.focusEntry(entry);
     else actions.focusQuiet(els.btnHistory);
   }
 
@@ -591,7 +596,7 @@
     }
     if (id === 'Ctrl') {
       setCtrlArmed(ctx, !ctx.ui.ctrlArmed);
-      if (shouldFocusAfterTouchKey(ctx)) ctx.actions.focusEntry(entry);
+      ctx.actions.focusEntry(entry);
       return;
     }
     setCtrlArmed(ctx, false);
@@ -606,7 +611,7 @@
     const bytes = touchBytesForKey(id);
     if (!bytes) return;
     ctx.actions.sendWsJson(entry, { type: 'userInput', data: bytes });
-    if (shouldFocusAfterTouchKey(ctx)) ctx.actions.focusEntry(entry);
+    ctx.actions.focusEntry(entry);
   }
 
   function applyCtrlModifier(ctx, data) {
@@ -768,6 +773,11 @@
       if (els.sendkeyMenu.open && !els.sendkeyMenu.contains(ev.target)) setSendkeyOpen(els, false);
     });
     els.panes.addEventListener('paste', (ev) => window.DASH_TERM_PASTE.handlePasteEvent(ctx, ev), true);
+    els.touchBar.addEventListener('mousedown', (ev) => {
+      if (!ctx.ui.keyboardOpen) return;
+      const btn = ev.target && ev.target.closest ? ev.target.closest('.touch-key') : null;
+      if (btn && !btn.disabled) ev.preventDefault();
+    });
     els.touchBar.addEventListener('click', (ev) => handleTouchKeyClick(ctx, ev));
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(pointer: coarse)');
@@ -889,7 +899,9 @@
       isHistoryOpen: () => ctx.ui.historyOpen,
       historySessionId: () => ctx.ui.historySessionId,
       desiredInputMode: (entryId) => desiredInputMode(ctx, entryId),
-      shouldFocusAfterTouchKey: () => shouldFocusAfterTouchKey(ctx),
+      shouldFocusTerminal: () => shouldFocusTerminal(ctx),
+      handleTextareaBlur: (entryId) => handleTextareaBlur(ctx, entryId),
+      handleKeyboardDismissed: () => setKeyboardOpen(ctx, false),
       resetTouch: () => resetTouch(ctx),
       applyCtrlModifier: (data) => applyCtrlModifier(ctx, data),
       handleCtrlKeydown: (ev) => handleCtrlKeydown(ctx, ev),
@@ -935,6 +947,7 @@
     activeEntryOf,
     isEntryConnected,
     isInputBlocked,
+    shouldFocusTerminal,
     isEditableOutsidePanes,
     setCtrlArmed,
     setSendkeyOpen,

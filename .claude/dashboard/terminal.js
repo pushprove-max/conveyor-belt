@@ -290,7 +290,7 @@
     entry = {
       id: session.id, pane, headLeft, headRight, canvas,
       adapter: null, mountPromise: null, connectPromise: null, disposed: false,
-      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null,
+      ws: null, status: 'idle', errorMessage: '', cols: 80, rows: 24, inputUnsub: null, replyUnsub: null, progress: null, progressUnsub: null, programStatusUnsub: null, blurUnsub: null,
       exitOutputLoaded: false, hasOutput: false, exitStatus: null, programStatus: null, connectSeq: 0, reconnectAttempts: 0, reconnectTimer: null,
       pendingAckBytes: 0, ackTimer: null,
     };
@@ -327,6 +327,7 @@
     ));
     entry.progressUnsub = adapter.onProgressChange((p) => termChrome.setEntryProgress(entry, p));
     entry.programStatusUnsub = termChrome.bindProgramStatus(entry, adapter);
+    entry.blurUnsub = typeof adapter.onBlur === 'function' ? adapter.onBlur(() => { if (termUi) termUi.handleTextareaBlur(entry.id); }) : null;
     termChrome.syncAdapterTheme(entry);
   }
 
@@ -643,6 +644,8 @@
     entry.progressUnsub = null;
     if (entry.programStatusUnsub) entry.programStatusUnsub();
     entry.programStatusUnsub = null;
+    if (entry.blurUnsub) entry.blurUnsub();
+    entry.blurUnsub = null;
     const adapter = entry.adapter;
     entry.adapter = null;
     safeDisposeAdapter(adapter);
@@ -856,7 +859,7 @@
 
   function handleNoticeDismissClick() {
     showNotice('');
-    if (termUi && termUi.shouldFocusAfterTouchKey() && !state.openModal && !termUi.isHistoryOpen()) {
+    if (termUi && termUi.shouldFocusTerminal() && !state.openModal && !termUi.isHistoryOpen()) {
       restoreTermFocus(isVisible(els.emptyNew) ? els.emptyNew : els.btnNew);
     }
   }
@@ -938,6 +941,8 @@
       isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()),
       isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()),
       syncTouchBar: () => { if (termUi) termUi.syncTouchBar(); },
+      shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)),
+      handleKeyboardDismissed: () => { if (termUi) termUi.handleKeyboardDismissed(); },
       syncCliOptions: () => termModals.syncCliOptions(),
       clearUiModalState: (modalEl) => { if (termUi) termUi.clearModalState(modalEl); },
       applyPendingOpen: maybeApplyPendingOpen,

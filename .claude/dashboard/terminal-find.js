@@ -100,7 +100,7 @@
     syncFindUi(ctx);
     if (!restoreFocus) return;
     const entry = window.DASH_TERM_UI.activeEntryOf(state);
-    if (entry && entry.adapter) actions.focusEntry(entry);
+    if (entry && entry.adapter && window.DASH_TERM_UI.shouldFocusTerminal(ctx)) actions.focusEntry(entry);
     else actions.focusQuiet(els.btnFind);
   }
 

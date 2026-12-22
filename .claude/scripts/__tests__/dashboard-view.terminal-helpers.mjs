@@ -41,6 +41,7 @@ export function makeFakeTermAdapter(adapters) {
       const replyCbs = new Set();
       const progressCbs = new Set();
       const programStatusCbs = new Set();
+      const blurCbs = new Set();
       const textarea = { kind: 'term-textarea', focus() {} };
       const rec = {
         textarea,
@@ -70,6 +71,8 @@ export function makeFakeTermAdapter(adapters) {
         emitReply: (data) => { for (const cb of replyCbs) cb(data); },
         emitProgress: (state) => { for (const cb of progressCbs) cb(state); },
         emitProgramStatus: (status) => { for (const cb of programStatusCbs) cb(status); },
+        emitBlur: () => { for (const cb of [...blurCbs]) cb(); },
+        get blurListeners() { return blurCbs.size; },
       };
       const adapter = {
         async mount(el, opts) {
@@ -110,6 +113,7 @@ export function makeFakeTermAdapter(adapters) {
         onTermReply(cb) { replyCbs.add(cb); return () => replyCbs.delete(cb); },
         onProgressChange(cb) { progressCbs.add(cb); return () => progressCbs.delete(cb); },
         onProgramStatusChange(cb) { programStatusCbs.add(cb); return () => programStatusCbs.delete(cb); },
+        onBlur(cb) { blurCbs.add(cb); return () => blurCbs.delete(cb); },
         resize(cols, rows) { rec.dims = { cols, rows }; return { cols, rows }; },
         fit() { rec.fitCalls += 1; rec.fontCalls.push('fit'); return { cols: 120, rows: 36 }; },
         paste(text) {

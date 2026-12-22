@@ -4319,6 +4319,214 @@ test('desktop fine-pointer viewport keeps inputMode empty and focuses on touch-b
   }
 });
 
+// Bug it catches (#3930 D4): blurring term.textarea (e.g. iOS Done) left keyboardOpen true and inputMode='text',
+// or left the onBlur listener subscribed after dispose.
+test('phone viewport resets keyboardOpen on active textarea blur, ignores inactive blur, and unsubscribes on dispose', async () => {
+  const phone = await bootTerminalPage({ width: 390, fetchHandler: makeTouchBarFetch() });
+  try {
+    const { w, doc, sockets, adapters } = phone;
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(adapters[0].blurListeners, 1);
+
+    // Mount a second session tab so s-k1 becomes inactive.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(adapters[1].blurListeners, 1);
+
+    // Open Keyboard on active s-k2, then blur inactive s-k1 -> keyboardOpen stays on.
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[1].inputMode, 'text');
+    adapters[0].emitBlur();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(kbdBtn.classList.contains('on'));
+    assert.equal(adapters[1].inputMode, 'text');
+
+    // Blur active s-k2 -> resets keyboardOpen off, aria-pressed/on off, and inputMode back to 'none'.
+    const modeCallsAfterOpen = adapters[1].setInputModeCalls.length;
+    adapters[1].emitBlur();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[1].inputMode, 'none');
+
+    // Blur while already closed is a no-op.
+    const modeCallsAfterBlur = adapters[1].setInputModeCalls.length;
+    adapters[1].emitBlur();
+    assert.equal(adapters[1].setInputModeCalls.length, modeCallsAfterBlur);
+    assert.ok(modeCallsAfterBlur > modeCallsAfterOpen);
+
+    // Unloading disposes entries and unsubscribes onBlur.
+    w.dispatchEvent(new w.Event('pagehide'));
+    assert.equal(adapters[0].blurListeners, 0);
+    assert.equal(adapters[1].blurListeners, 0);
+  } finally {
+    phone.close();
+  }
+});
+
+// Bug it catches (#3930 D4): parent keyboard-closed signal (e.g. Android Back) left keyboardOpen true and inputMode='text'.
+test('embedded phone /terminal resets keyboardOpen on trusted conveyor-term-keyboard-closed message', async () => {
+  const parentWin = { postMessage() {} };
+  const phone = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeTouchBarFetch(),
+    setup: (w) => {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', { configurable: true, value: parentWin });
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = phone;
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    const send = (data, origin = 'https://localhost:8443', source = parentWin) => {
+      w.dispatchEvent(new w.MessageEvent('message', { data, origin, source }));
+    };
+    send({ type: 'conveyor-term-keyboard-closed' }, 'https://evil.example', parentWin);
+    send({ type: 'conveyor-term-keyboard-closed' }, 'https://localhost:8443', {});
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    send({ type: 'conveyor-term-keyboard-closed' });
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    phone.close();
+  }
+});
+
+// Bug it catches (#3930 D4): mousedown on #touch-bar blurred term.textarea before click while keyboardOpen was true,
+// resetting on blur and immediately reopening on click (or bouncing the keyboard on touch keys).
+test('#touch-bar mousedown prevents default only for enabled touch keys while keyboardOpen is true', async () => {
+  const phone = await bootTerminalPage({ width: 390, fetchHandler: makeTouchBarFetch() });
+  try {
+    const { w, doc, sockets, adapters } = phone;
+    const touchBar = doc.getElementById('touch-bar');
+    const kbdBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Keyboard"]');
+    const ctrlBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Ctrl"]');
+    const tabBtn = doc.querySelector('#touch-bar .touch-key[data-touch-key="Tab"]');
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    const fireMouseDown = (el) => {
+      const ev = new w.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+
+    // With keyboardOpen=false, mousedown is not prevented.
+    assert.equal(fireMouseDown(kbdBtn), false);
+    assert.equal(fireMouseDown(ctrlBtn), false);
+
+    // With keyboardOpen=true, enabled .touch-key prevents default; background and disabled button do not.
+    kbdBtn.click();
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.equal(fireMouseDown(kbdBtn), true);
+    assert.equal(fireMouseDown(ctrlBtn), true);
+    assert.equal(fireMouseDown(touchBar), false);
+    tabBtn.disabled = true;
+    assert.equal(fireMouseDown(tabBtn), false);
+    tabBtn.disabled = false;
+
+    // Clicking Keyboard off after prevented mousedown stays closed cleanly.
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    phone.close();
+  }
+});
+
+// Bug it catches (#3930 D4): non-Keyboard controls (rail/tab click, Reconnect, Send key, History/Find/modal close)
+// called focusEntry() unconditionally on touch viewports while keyboardOpen was false.
+test('phone viewport gates focusEntry while keyboardOpen is false and falls back to opener buttons', async () => {
+  const parentWin = { postMessage() {} };
+  const phone = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeTouchBarFetch(),
+    setup: (w) => {
+      Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      Object.defineProperty(w, 'parent', { configurable: true, value: parentWin });
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = phone;
+
+    // Rail click connects s-k1 without focusing term.textarea.
+    doc.querySelector('#srail-list .sitem[data-session-id="s-k1"] .sitem-sel').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    assert.equal(adapters[0].inputMode, 'none');
+    assert.equal(adapters[0].focusCalls, 0);
+
+    // Tab click connects s-k2 without focusing term.textarea.
+    doc.querySelector('#tab-list .gtab[data-session-id="s-k2"] .gtab-sel').click();
+    await settle();
+    await settle();
+    sockets[1].open();
+    assert.equal(adapters[1].focusCalls, 0);
+
+    // Reconnect does not focus term.textarea.
+    doc.getElementById('btn-sbar-disconnect').click();
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    await settle();
+    sockets[2].open();
+    assert.equal(doc.getElementById('banner-disc').hidden, true);
+    assert.equal(adapters[1].focusCalls, 0);
+
+    // Send key sends bytes without focusing term.textarea.
+    doc.querySelector('.sendkey-btn[data-key="Esc"]').click();
+    assert.equal(JSON.parse(sockets[2].sent.at(-1)).data, '\x1b');
+    assert.equal(adapters[1].focusCalls, 0);
+
+    // History close skips focusEntry and focuses #btn-history.
+    doc.getElementById('btn-history').click();
+    await settle();
+    doc.getElementById('btn-history-close').click();
+    assert.equal(adapters[1].focusCalls, 0);
+    assert.equal(doc.activeElement, doc.getElementById('btn-history'));
+
+    // Find close skips focusEntry and focuses #btn-find.
+    doc.getElementById('btn-find').click();
+    doc.getElementById('btn-find-close').click();
+    assert.equal(adapters[1].focusCalls, 0);
+    assert.equal(doc.activeElement, doc.getElementById('btn-find'));
+
+    // Modal close with no visible opener skips focusEntry and falls back to #btn-new.
+    doc.activeElement.blur();
+    w.dispatchEvent(new w.MessageEvent('message', {
+      data: { type: 'conveyor-term-open', open: 'foreman' },
+      origin: 'https://localhost:8443',
+      source: parentWin,
+    }));
+    assert.equal(doc.getElementById('modal-new').hidden, false);
+    doc.getElementById('new-cancel').click();
+    assert.equal(adapters[1].focusCalls, 0);
+    assert.equal(doc.activeElement, doc.getElementById('btn-new'));
+  } finally {
+    phone.close();
+  }
+});
+
 // Bug it catches (#3836): picking Fast lane in Session failed to update state.newKind, hide shell-host,
 // update the Fast lane note, or submit {kind: 'lane-fast', repo, cli} to /api/terms.
 test('New terminal Session field picks Fast lane, updates options and note, and posts lane-fast', async () => {

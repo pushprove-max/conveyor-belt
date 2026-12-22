@@ -204,7 +204,8 @@ local and remote sessions, the rail header shows each label separated by a comma
   **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
   **Keyboard** to open the on-screen keyboard and focus the terminal, and select it again to close the keyboard. Opening
-  **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. On phones (700 pixels wide or
+  **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns **Keyboard** off. Closing the system
+  keyboard also turns **Keyboard** off so other buttons do not reopen it. On phones (700 pixels wide or
   less), the terminal also uses smaller text. At 420 pixels wide or less, the top bar wraps the tab strip onto a second
   row. When embedded in the Board, the terminal bars are more compact.
 - Terminal colors follow the active dark or light Board theme and update when you switch themes.
