@@ -7,6 +7,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_health.py."""
 # unit: conveyor/pylib/snapshot/stuck.py
 # unit: conveyor/pylib/snapshot/healthin.py
 # unit: conveyor/pylib/snapshot/healthrun.py
+# unit: conveyor/pylib/snapshot/assemble.py
 import calendar
 import contextlib
 import importlib
@@ -263,6 +264,170 @@ class MachineInfoTest(unittest.TestCase):
         }
         self.assertEqual(doc["panels"]["health"]["data"]["conveyorUpdate"], expected)
         self.assertEqual(doc["panels"]["machine"]["data"]["conveyorUpdate"], expected)
+
+
+class RefreshMode(unittest.TestCase):
+    def _facts(self, min_free=3, clock="2026-11-10T18:00:00Z"):
+        return types.SimpleNamespace(
+            get=lambda k: min_free if k == "tunables.minFreeDiskGb" else None,
+            clockstr=lambda: clock,
+        )
+
+    def _snap(self, ctl=None, health_over=None, cost=None):
+        c = {"mode": "pause", "pauseUntil": "2026-11-10T14:00:00Z", "guard": 98, "held": [4], "pinned": [5],
+             "signin": "signed out", "rules": {}}
+        if ctl:
+            c.update(ctl)
+        h = {"state": "paused", "reason": "signed out", "time": "2026-11-10T12:00:00Z", "diskFreeKb": 10 * 1048576,
+             "guard": {"at": 98, "reading": 50, "window": "seven_day"}}
+        if health_over:
+            h.update(health_over)
+        return {"control": c, "health": h, "cost": {"todayExact": 1.0} if cost is None else cost}
+
+    def test_resume_updates_only_mode_fields_and_preserves_held_and_pinned(self):
+        """Bug caught: refreshing live mode overwrites held, pinned, or other control fields, mutates the input
+        snapshot, or leaves health.state paused / stale pause reason after a resume."""
+        snap = self._snap()
+        before = json.dumps(snap, sort_keys=True)
+        live = {"mode": "run", "pauseUntil": None, "guard": 95, "held": [4, 99], "pinned": [9], "signin": "new"}
+        out = healthin.refreshmode(self._facts(), snap, live)
+        self.assertEqual(json.dumps(snap, sort_keys=True), before)
+        self.assertEqual(out["control"], {
+            "mode": "run", "pauseUntil": None, "guard": 95, "held": [4], "pinned": [5],
+            "signin": "signed out", "rules": {},
+        })
+        self.assertEqual((out["health"]["state"], out["health"]["reason"]), ("running", None))
+
+    def test_pause_and_guard_and_running_reason(self):
+        """Bug caught: pause loses signin reason, running loses ghwait reason, or guard changes mis-handle weekly
+        vs five-hour windows."""
+        f = self._facts()
+        s_run = self._snap(ctl={"mode": "run", "pauseUntil": None},
+                           health_over={"state": "running", "reason": "GitHub limit until 13:00Z"})
+        same = healthin.refreshmode(f, s_run, {"mode": "run", "pauseUntil": None, "guard": 98})
+        self.assertEqual((same["health"]["state"], same["health"]["reason"]), ("running", "GitHub limit until 13:00Z"))
+        paused = healthin.refreshmode(f, s_run, {"mode": "pause", "pauseUntil": None, "guard": 98})
+        self.assertEqual((paused["health"]["state"], paused["health"]["reason"]), ("paused", "signed out"))
+        s_wk = self._snap(ctl={"mode": "run", "pauseUntil": None, "guard": 90},
+                          health_over={"state": "paused by guard", "reason": None,
+                                       "guard": {"at": 90, "reading": 92, "window": "seven_day"}})
+        self.assertEqual(healthin.refreshmode(f, s_wk, {"mode": "run", "guard": 98})["health"]["state"], "running")
+        self.assertEqual(healthin.refreshmode(f, s_wk, {"mode": "run", "guard": 92})["health"]["state"], "paused by guard")
+        s_5h = self._snap(ctl={"mode": "run", "pauseUntil": None, "guard": 98},
+                          health_over={"state": "paused by guard", "reason": None,
+                                       "guard": {"at": 80, "reading": 85, "window": "five_hour"}})
+        self.assertEqual(healthin.refreshmode(f, s_5h, {"mode": "run", "guard": 99})["health"]["state"], "paused by guard")
+
+    def test_preserves_disk_daily_quiet_and_stopped_states(self):
+        """Bug caught: refreshmode clears states driven by disk space, daily limit, all-projects daily limit,
+        quiet hours, or a stopped loop instead of leaving them until the next snapshot."""
+        f = self._facts(min_free=3, clock="2026-11-10T18:00:00Z")
+        live_run = {"mode": "run", "pauseUntil": None, "guard": 98}
+
+        disk_state = "paused: free disk 1.5 GB under the 3 GB floor"
+        s_disk = self._snap(health_over={"state": disk_state, "reason": None, "diskFreeKb": int(1.5 * 1048576)})
+        out_disk = healthin.refreshmode(f, s_disk, live_run)
+        self.assertEqual((out_disk["health"]["state"], out_disk["health"]["reason"]), (disk_state, None))
+
+        s_day = self._snap(ctl={"rules": {"dayusd": 10}},
+                           health_over={"state": "paused by daily limit", "reason": "old"},
+                           cost={"todayExact": 9.5})
+        out_day = healthin.refreshmode(f, s_day, live_run)
+        self.assertEqual(out_day["health"]["state"], "paused by daily limit")
+        self.assertIn("$9.50", out_day["health"]["reason"])
+
+        s_day_none = self._snap(ctl={"rules": {"dayusd": 10}},
+                                health_over={"state": "paused by daily limit", "reason": "kept reason"},
+                                cost={"todayExact": None})
+        out_day_none = healthin.refreshmode(f, s_day_none, live_run)
+        self.assertEqual((out_day_none["health"]["state"], out_day_none["health"]["reason"]),
+                         ("paused by daily limit", "kept reason"))
+
+        all_reason = "today's spend of every project, $0.90, is 90% or more of the $1 all-projects daily limit"
+        s_all = self._snap(ctl={"mode": "run", "pauseUntil": None},
+                           health_over={"state": "paused by all-projects daily limit", "reason": all_reason})
+        out_all = healthin.refreshmode(f, s_all, live_run)
+        self.assertEqual((out_all["health"]["state"], out_all["health"]["reason"]),
+                         ("paused by all-projects daily limit", all_reason))
+
+        # Snapshot time 02:30 UTC is inside quiet hours 01:00-06:00, even though f.clockstr() is 18:00 UTC.
+        s_quiet = self._snap(ctl={"rules": {"quiet": "01:00-06:00"}},
+                             health_over={"state": "paused by quiet hours (until 06:00 UTC)", "reason": None,
+                                          "time": "2026-11-10T02:30:00Z"})
+        out_quiet = healthin.refreshmode(f, s_quiet, live_run)
+        self.assertEqual((out_quiet["health"]["state"], out_quiet["health"]["reason"]),
+                         ("paused by quiet hours (until 06:00 UTC)", None))
+
+        s_stop = self._snap(ctl={"mode": "stop", "pauseUntil": None},
+                            health_over={"state": "stopped", "reason": None})
+        out_stop = healthin.refreshmode(f, s_stop, {"mode": "stop", "pauseUntil": None, "guard": 90})
+        self.assertEqual((out_stop["health"]["state"], out_stop["health"]["reason"]), ("stopped", None))
+
+    def test_resume_keeps_daily_limits_from_run_state(self):
+        """Bug caught: resuming from paused or stopped clears an all-projects daily limit (or a daily limit when
+        cost.todayExact is null) recorded in health.runState, or leaks the old pause signin reason onto it."""
+        f = self._facts()
+        live_run = {"mode": "run", "pauseUntil": None, "guard": 98}
+
+        s_paused_all = self._snap(health_over={"state": "paused", "reason": "signed out",
+                                               "runState": "paused by all-projects daily limit"})
+        out_paused_all = healthin.refreshmode(f, s_paused_all, live_run)
+        self.assertEqual((out_paused_all["health"]["state"], out_paused_all["health"]["reason"]),
+                         ("paused by all-projects daily limit", None))
+
+        s_stopped_all = self._snap(ctl={"mode": "stop", "pauseUntil": None},
+                                   health_over={"state": "stopped", "reason": None,
+                                                "runState": "paused by all-projects daily limit"})
+        out_stopped_all = healthin.refreshmode(f, s_stopped_all, live_run)
+        self.assertEqual((out_stopped_all["health"]["state"], out_stopped_all["health"]["reason"]),
+                         ("paused by all-projects daily limit", None))
+
+        s_paused_day_none = self._snap(ctl={"rules": {"dayusd": 10}},
+                                       health_over={"state": "paused", "reason": "signed out",
+                                                    "runState": "paused by daily limit"},
+                                       cost={"todayExact": None})
+        out_paused_day_none = healthin.refreshmode(f, s_paused_day_none, live_run)
+        self.assertEqual((out_paused_day_none["health"]["state"], out_paused_day_none["health"]["reason"]),
+                         ("paused by daily limit", None))
+
+    def test_unreadable_live_control_or_snapshot_unchanged(self):
+        """Bug caught: refreshmode alters or fails on a snapshot when live control.json is unreadable (None),
+        the snapshot control is null, or health.state is control record unreadable."""
+        f = self._facts()
+        snap = self._snap()
+        for bad in (None, "bad", []):
+            self.assertIs(healthin.refreshmode(f, snap, bad), snap)
+        no_ctl = {"control": None, "health": {"state": "control record unreadable", "reason": "bad"}}
+        self.assertIs(healthin.refreshmode(f, no_ctl, {"mode": "run", "pauseUntil": None, "guard": 98}), no_ctl)
+        loop_unreadable = self._snap(health_over={"state": "control record unreadable", "reason": "loop saw bad"})
+        self.assertIs(healthin.refreshmode(f, loop_unreadable, {"mode": "run", "pauseUntil": None, "guard": 98}),
+                      loop_unreadable)
+
+    def test_resume_during_snapshot_build_updates_mode_and_keeps_held(self):
+        """Bug caught: assemble.build() ignores a control resume saved after copied() read control.json, so
+        snapshot.json reports paused until the next build; or it also copies the newer held list from live
+        control.json instead of keeping the copy's held list."""
+        import shlex
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        tmp = tempfile.mkdtemp(prefix="snap-resume.")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        asmfix.putback(self)
+        st, args = asmfix.fixture(tmp)
+        ctl = os.path.join(st, "control.json")
+        asmfix.write(ctl, json.dumps({"mode": "pause", "pauseUntil": "2026-11-10T14:00:00Z", "guard": 98, "held": [4]}) + "\n")
+        hook = os.path.join(tmp, "hook.sh")
+        asmfix.write(hook, f'#!/bin/sh\n[ "$1" = rows ] || exit 0\n'
+                           f'printf \'%s\\n\' \'{{"mode":"run","pauseUntil":null,"guard":95,"held":[4,11]}}\' > {shlex.quote(ctl)}\n')
+        os.chmod(hook, 0o755)
+        rc, out, err = asmfix.run_in(st, args + [f"snaphook={hook}"])
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(out)
+        self.assertEqual(snap["control"]["mode"], "run")
+        self.assertIsNone(snap["control"]["pauseUntil"])
+        self.assertEqual(snap["control"]["guard"], 95)
+        self.assertEqual(snap["control"]["held"], [4])
+        self.assertEqual(snap["health"]["state"], "running")
+        self.assertIsNone(snap["health"]["reason"])
 
 
 if __name__ == "__main__":

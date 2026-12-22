@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import types
 
 from .. import views
 from ..control.checks import quietok, utc
@@ -256,6 +257,53 @@ def statefirst(f, c, pct, free, spent):
     if isnum(du) and du > 0:
         return "paused by daily limit" if daywhy(c, spent()) else "running"
     return "running"
+
+
+def _modereason(st, old_state, old_h, ctl, today):
+    if st == "paused":
+        return ctl.get("signin") or None
+    if st == "paused by daily limit":
+        return daywhy(ctl, today) or (old_h.get("reason") if old_state == "paused by daily limit" else None) or None
+    if st == "paused by all-projects daily limit":
+        return old_h.get("reason") if old_state == "paused by all-projects daily limit" else None
+    if st == "running" and old_state == "running":
+        return old_h.get("reason")
+    return None
+
+
+def _guardpct(h):
+    g = h.get("guard")
+    if not isinstance(g, dict):
+        return None
+    if g.get("window") == "five_hour":
+        return {"threshold": g.get("at"), "pct": g.get("reading")}
+    return g.get("reading")
+
+
+def refreshmode(f, snap, live):
+    """Apply live control mode, pauseUntil, and guard onto a finished snapshot without changing held, pinned, or other
+    control fields; recompute health.state and health.reason via statefirst() using only values in snap (plus
+    tunables.minFreeDiskGb via statefirst()). Returns snap unchanged when snap, live, control, or health cannot be
+    read, or when health.state is control record unreadable."""
+    if not isinstance(snap, dict) or not isinstance(live, dict):
+        return snap
+    old_ctl, old_h = snap.get("control"), snap.get("health")
+    if not isinstance(old_ctl, dict) or not isinstance(old_h, dict) or old_h.get("state") == "control record unreadable":
+        return snap
+    old_state = old_h.get("state")
+    ctl = {**old_ctl, **{k: live[k] for k in ("mode", "pauseUntil", "guard") if k in live}}
+    cost = snap.get("cost")
+    exact = cost.get("todayExact") if isinstance(cost, dict) else None
+    today = {"usd": exact} if isnum(exact) else None
+    at = old_h.get("time")
+    sf = types.SimpleNamespace(get=f.get, clockstr=lambda: at) if isinstance(at, str) and len(at) >= 16 else f
+    st = statefirst(sf, ctl, _guardpct(old_h), old_h.get("diskFreeKb"), lambda: today)
+    if st == "running":
+        for prev in (old_state, old_h.get("runState")):
+            if prev == "paused by all-projects daily limit" or (prev == "paused by daily limit" and today is None):
+                st = prev
+                break
+    return {**snap, "control": ctl, "health": {**old_h, "state": st, "reason": _modereason(st, old_state, old_h, ctl, today)}}
 
 
 def _ghlimit_until(f):
