@@ -109,7 +109,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [self-update]='Manage update policy, version pins, and cached checks'
     [install-service]='Install Conveyor as a background service'
     [tracker]='Detect remotes, inspect capabilities, test config, or manage tracker auth'
-    [project]='Inspect a local folder or repository URL before setup'
+    [project]='Inspect a folder or URL, or add an existing project in the background'
   )
 }
 

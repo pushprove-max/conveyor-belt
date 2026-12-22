@@ -4,6 +4,8 @@
 
 Run with: PYTHONPATH=conveyor python3 -S -m unittest pylib.tests.test_project.
 """
+import io
+import json
 import os
 import subprocess
 import tempfile
@@ -11,6 +13,7 @@ import unittest
 from unittest import mock
 
 from pylib import local_checkout, project
+from pylib.tracker import linear_config
 
 
 class ProjectUnitTests(unittest.TestCase):
@@ -76,6 +79,59 @@ class ProjectUnitTests(unittest.TestCase):
         with self.assertRaises(project._UsageError):
             project._parse_inspect_args(["/tmp/repo"])
         self.assertEqual(project._parse_inspect_args(["/tmp/repo", "--json"]), "/tmp/repo")
+
+    def test_check_tracker_linear_remote_url_pairing(self):
+        # Bug caught: E18 URL with Linear tracker (default forge=auto) failed outside a git checkout.
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = os.path.join(tmp, "spec.json")
+            tracker = {"type": "linear", "team": "ENG", "authRef": "lin"}
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": tracker, "remoteUrl": "https://github.com/acme/app.git"}, fh)
+            seen: list[dict] = []
+
+            def fake_run(t, root, *, remote=None, env=None):
+                seen.append(dict(t))
+                return None, None, "private", [
+                    {"name": "auth", "ok": True, "detail": "ok"},
+                    {"name": "forge", "ok": True, "mode": "none", "detail": "skipped"},
+                ]
+
+            with (
+                mock.patch("pylib.project.tracker_cli._git_toplevel", return_value=None),
+                mock.patch("pylib.project.tracker_cli._run_test_checks", side_effect=fake_run),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                rc = project._cmd_check_tracker(["--spec", spec])
+            self.assertEqual(rc, 0)
+            self.assertEqual(seen[0]["forge"], "none")
+            payload = json.loads(out.getvalue())
+            forge = next(c for c in payload["checks"] if c["name"] == "forge")
+            self.assertTrue(forge["ok"])
+            self.assertEqual(forge["provider"], "github")
+            self.assertEqual(forge["slug"], "acme/app")
+
+        # Unsupported provider remote URL still fails the forge check without a git checkout.
+        bad = linear_config.forge_pairing_check("auto", "origin", remote_url="ssh://user@example.com/repo.git")
+        self.assertFalse(bad["ok"])
+        self.assertIn("unsupported forge provider", bad["detail"])
+
+        # Auth failure skips forge pairing just like LinearTracker.reach_check().
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = os.path.join(tmp, "spec.json")
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": tracker, "remoteUrl": "ssh://user@example.com/repo.git"}, fh)
+
+            def fake_auth_fail(t, root, *, remote=None, env=None):
+                return None, None, None, [{"name": "auth", "ok": False, "detail": "bad key"}]
+
+            with (
+                mock.patch("pylib.project.tracker_cli._git_toplevel", return_value=None),
+                mock.patch("pylib.project.tracker_cli._run_test_checks", side_effect=fake_auth_fail),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                rc = project._cmd_check_tracker(["--spec", spec])
+            self.assertEqual(rc, 1)
+            self.assertEqual([c["name"] for c in json.loads(out.getvalue())["checks"]], ["auth"])
 
 
 if __name__ == "__main__":

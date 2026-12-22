@@ -169,24 +169,16 @@ def glab_token(
 def _load_auth_entry(auth_ref: str, *, host: str, env: Mapping[str, str]) -> tuple[str, dict[str, Any]]:
     try:
         clean_ref = tracker_auth._validate_ref(auth_ref)
-        store_path = tracker_auth.auth_path(env)
-        target, folder, name = tracker_auth._resolve_target(store_path)
-        with tracker_auth._open_dir(folder, create=False, label=target) as dir_fd:
-            doc = tracker_auth._read_store(dir_fd, name, target)
-    except FileNotFoundError:
-        raise ForgeError(
-            f"authRef {auth_ref!r} not found in tracker-auth.json; "
-            f"run conveyor.sh tracker auth set {auth_ref} --type gitlab --method <cli|env|token>"
-        ) from None
+        entry = tracker_auth.get_ref(clean_ref, path=tracker_auth.auth_path(env))
     except tracker_auth.AuthError as err:
-        raise ForgeError(str(err)) from None
+        msg = str(err)
+        if "not found in tracker-auth.json" in msg:
+            raise ForgeError(
+                f"authRef {auth_ref!r} not found in tracker-auth.json; "
+                f"run conveyor.sh tracker auth set {auth_ref} --type gitlab --method <cli|env|token>"
+            ) from None
+        raise ForgeError(msg) from None
 
-    entry = doc["refs"].get(clean_ref)
-    if entry is None:
-        raise ForgeError(
-            f"authRef {clean_ref!r} not found in tracker-auth.json; "
-            f"run conveyor.sh tracker auth set {clean_ref} --type gitlab --method <cli|env|token>"
-        )
     if entry["type"] != "gitlab":
         raise ForgeError(f"authRef {clean_ref!r} is for type {entry['type']!r}, expected 'gitlab'")
     if "host" in entry:

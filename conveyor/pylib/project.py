@@ -19,12 +19,25 @@ import urllib.parse
 from collections.abc import Sequence
 from typing import Any
 
-from . import local_checkout
+from . import local_checkout, nofollow
 from .forge.slug import parse_remote, redact_remote_url
+from .tracker import auth as tracker_auth
 from .tracker import cli as tracker_cli
 from .tracker.base import TrackerError
+from .tracker.linear_config import forge_pairing_check
 
-_USAGE = "usage: conveyor.sh project inspect <folder | address> --json"
+_USAGE = (
+    "usage: conveyor.sh project inspect <folder | address> --json\n"
+    "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
+    "       conveyor.sh project status <job id> --json\n"
+    "       conveyor.sh project retry <job id> [--token-stdin]"
+)
+_ADD_KEYS = frozenset({"name", "targetDir", "setupArgs", "tracker", "authRef", "preset", "commitPack"})
+_CHECK_TRACKER_KEYS = frozenset({"tracker", "authRef", "remoteUrl"})
+_AUTHREF_KEYS = frozenset({"ref", "type", "method", "host", "org", "envVar"})
+_FORBIDDEN_SETUP_FLAGS = frozenset({"--tracker-file", "--questions", "--json", "--token"})
+_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_PRESET_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _ALLOWED_SCHEMES = frozenset({"https", "ssh"})
 _CLONE_TIMEOUT = 60
 _GIT_TIMEOUT = 15
@@ -501,6 +514,325 @@ def _inspect_target(target: str) -> dict[str, Any]:
     }
 
 
+def _sanitize_repo_name(raw: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "-", raw.strip())
+
+
+def _contains_key(obj: Any, key: str) -> bool:
+    if isinstance(obj, dict):
+        return key in obj or any(_contains_key(v, key) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_contains_key(item, key) for item in obj)
+    return False
+
+
+def _read_answers_file(path: str, allowed_keys: frozenset[str] = _ADD_KEYS) -> dict[str, Any]:
+    abs_path = os.path.abspath(path)
+    folder, name = os.path.split(abs_path)
+    try:
+        with nofollow.directory(folder) as dir_fd:
+            raw = nofollow.read_regular_file(dir_fd, name, local_checkout.PACK_MAX, label=path)
+    except FileNotFoundError:
+        raise _UsageError(f"answers file not found: {path}") from None
+    except (OSError, ValueError) as err:
+        raise _UsageError(f"cannot read answers file {path}: {err}") from None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as err:
+        raise _UsageError(f"answers file {path} is not valid JSON: {err}") from None
+    if not isinstance(data, dict):
+        raise _UsageError("answers file must contain a JSON object")
+    extra = sorted(set(data) - allowed_keys)
+    if extra:
+        raise _UsageError(f"answers file has unknown key(s): {', '.join(extra)}")
+    return data
+
+
+def _validate_target_dir(raw: Any, label: str = "targetDir") -> str:
+    if not isinstance(raw, str) or not raw or not os.path.isabs(raw):
+        raise _UsageError(f"{label} must be a non-empty absolute path")
+    if local_checkout._has_control(raw):
+        raise _UsageError(f"{label} must not contain control characters")
+    parts = raw.split("/")
+    if ".." in parts:
+        raise _UsageError(f"{label} must not contain '..'")
+    return os.path.normpath(raw)
+
+
+def _validate_setup_args(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or not all(isinstance(a, str) for a in raw):
+        raise _UsageError("setupArgs must be an array of strings")
+    for arg in raw:
+        if "\x00" in arg or local_checkout._has_control(arg):
+            raise _UsageError("setupArgs entries must not contain control characters")
+        flag = arg.split("=", 1)[0]
+        if flag in _FORBIDDEN_SETUP_FLAGS:
+            raise _UsageError(f"setupArgs must not include {flag}")
+    return list(raw)
+
+
+def _validate_token_auth_ref(ref: str, entry: dict[str, Any], *, has_token: bool) -> dict[str, Any]:
+    if has_token:
+        tok = tracker_auth._read_token_stdin()
+    else:
+        try:
+            saved = tracker_auth.get_ref(ref)
+        except tracker_auth.AuthError:
+            raise _UsageError(f"--token-stdin is required for authRef {ref!r} (method 'token')") from None
+        if saved.get("type") != entry.get("type") or saved.get("method") != "token":
+            raise _UsageError(f"saved authRef {ref!r} does not match requested type/method")
+        for field in ("host", "org"):
+            if field in entry and saved.get(field) != entry[field]:
+                raise _UsageError(f"saved authRef {ref!r} does not match requested {field}")
+        tok = saved["token"]
+    clean = tracker_auth._validate_entry({**entry, "token": tok}, f"authRef.{ref}")
+    clean.pop("token", None)
+    return clean
+
+
+def _validate_auth_ref_spec(raw: Any, *, has_token: bool) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise _UsageError("authRef must be a JSON object")
+    if "token" in raw:
+        raise _UsageError("authRef must not contain a raw token; pass --token-stdin instead")
+    extra = sorted(set(raw) - _AUTHREF_KEYS)
+    if extra:
+        raise _UsageError(f"authRef has unknown key(s): {', '.join(extra)}")
+    try:
+        ref = tracker_auth._validate_ref(raw.get("ref"))
+        entry: dict[str, Any] = {k: v for k, v in raw.items() if k != "ref"}
+        method = entry.get("method")
+        if has_token and method != "token":
+            raise _UsageError("--token-stdin is only valid when authRef.method is 'token'")
+        if method == "token":
+            clean = _validate_token_auth_ref(ref, entry, has_token=has_token)
+        else:
+            clean = tracker_auth._validate_entry(entry, f"authRef.{ref}")
+    except tracker_auth.AuthError as err:
+        raise _UsageError(str(err)) from None
+    return {"ref": ref, **clean}
+
+
+def _parse_add_args(args: list[str]) -> tuple[str, str, bool]:
+    has_token = False
+    answers_path: str | None = None
+    target: str | None = None
+    idx = 0
+    while idx < len(args):
+        arg = args[idx]
+        if arg == "--has-token":
+            has_token = True
+            idx += 1
+        elif arg == "--answers":
+            if idx + 1 >= len(args):
+                raise _UsageError("--answers requires a file path")
+            answers_path = args[idx + 1]
+            idx += 2
+        elif arg.startswith("-"):
+            raise _UsageError(f"unknown option {arg!r}")
+        elif target is not None:
+            raise _UsageError("unexpected extra argument")
+        else:
+            target = arg
+            idx += 1
+    if target is None or answers_path is None:
+        raise _UsageError("missing <folder | address> or --answers <file>")
+    if not target or local_checkout._has_control(target):
+        raise _UsageError("target must be a non-empty folder path or https/ssh address")
+    return target, answers_path, has_token
+
+
+def _resolve_add_target(target: str, data: dict[str, Any]) -> tuple[str, str, str, Any, str]:
+    is_folder = "://" not in target and os.path.isdir(target)
+    if is_folder:
+        source = os.path.realpath(target)
+        raw_td = data.get("targetDir")
+        target_dir = _validate_target_dir(raw_td) if raw_td is not None else source
+        return "folder", source, source, None, target_dir
+    url = _validate_url(target)
+    if url.lower().startswith("https://"):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+            raise _UsageError(
+                f"https repository address must not contain credentials: {redact_remote_url(url)}"
+            )
+    if data.get("targetDir") is None:
+        raise _UsageError("targetDir is required in answers file when adding a repository address")
+    return "url", url, redact_remote_url(url), parse_remote(url), _validate_target_dir(data["targetDir"])
+
+
+def _resolve_add_name(data: dict[str, Any], folder_name: str) -> str:
+    if data.get("name") is not None:
+        name = data["name"]
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name) or name in (".", ".."):
+            raise _UsageError("name must match ^[A-Za-z0-9._-]+$ and not be '.' or '..'")
+        return name
+    return folder_name
+
+
+def _validate_add_tracker(
+    data: dict[str, Any], auth_ref: dict[str, Any] | None, parsed_remote: Any
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    if data.get("tracker") is None:
+        return None, None
+    try:
+        tracker = tracker_cli._validate_tracker_block(data["tracker"], "answers.tracker")
+    except TrackerError as err:
+        raise _UsageError(str(err)) from None
+    if auth_ref is not None:
+        if tracker["type"] != auth_ref["type"]:
+            raise _UsageError(
+                f"answers.tracker.type {tracker['type']!r} does not match authRef.type {auth_ref['type']!r}"
+            )
+        existing_ref = tracker.get("authRef")
+        if existing_ref is not None and existing_ref != auth_ref["ref"]:
+            raise _UsageError("answers.tracker.authRef does not match answers.authRef.ref")
+        tracker["authRef"] = auth_ref["ref"]
+    check_tracker = dict(tracker)
+    if parsed_remote is not None and check_tracker.get("type") in ("github", "gitlab"):
+        check_tracker.setdefault("host", parsed_remote.host)
+        check_tracker.setdefault("repo", parsed_remote.slug)
+    return tracker, check_tracker
+
+
+def _cmd_validate_add(args: list[str]) -> int:
+    target, answers_path, has_token = _parse_add_args(args)
+    data = _read_answers_file(answers_path)
+    if _contains_key(data, "token"):
+        raise _UsageError("answers file must not contain a token field; pass --token-stdin instead")
+    kind, source, safe_source, parsed_remote, target_dir = _resolve_add_target(target, data)
+    folder_name = _sanitize_repo_name(os.path.basename(target_dir.rstrip("/")) or target_dir)
+    name = _resolve_add_name(data, folder_name)
+    setup_args = _validate_setup_args(data.get("setupArgs"))
+    auth_ref: dict[str, Any] | None = None
+    if data.get("authRef") is not None:
+        auth_ref = _validate_auth_ref_spec(data["authRef"], has_token=has_token)
+    elif has_token:
+        raise _UsageError("--token-stdin requires authRef with method 'token' in answers file")
+    tracker, check_tracker = _validate_add_tracker(data, auth_ref, parsed_remote)
+    preset = data.get("preset")
+    if preset is not None and (not isinstance(preset, str) or not _PRESET_RE.fullmatch(preset)):
+        raise _UsageError("preset must match ^[a-z0-9][a-z0-9-]{0,63}$")
+    commit_pack = data.get("commitPack", True)
+    if not isinstance(commit_pack, bool):
+        raise _UsageError("commitPack must be a boolean")
+    payload: dict[str, Any] = {
+        "kind": kind,
+        "source": source,
+        "safeSource": safe_source,
+        "name": name,
+        "targetDir": target_dir,
+        "setupArgs": setup_args,
+        "tracker": tracker,
+        "checkTracker": check_tracker,
+        "authRef": auth_ref,
+        "preset": preset,
+        "commitPack": commit_pack,
+    }
+    sys.stdout.write(json.dumps(payload) + "\n")
+    return 0
+
+
+def _parse_check_tracker_args(args: list[str]) -> tuple[str, bool]:
+    spec_path: str | None = None
+    has_token = False
+    idx = 0
+    while idx < len(args):
+        arg = args[idx]
+        if arg == "--has-token":
+            has_token = True
+            idx += 1
+        elif arg == "--spec":
+            if idx + 1 >= len(args):
+                raise _UsageError("--spec requires a file path")
+            spec_path = args[idx + 1]
+            idx += 2
+        else:
+            raise _UsageError(f"unknown option {arg!r}")
+    if spec_path is None:
+        raise _UsageError("missing --spec <file>")
+    return spec_path, has_token
+
+
+def _redact_all(text: str, secrets: list[str]) -> str:
+    for secret in secrets:
+        text = tracker_cli._redact_secret(text, secret)
+    return text
+
+
+def _prepare_check_tracker(
+    tracker: dict[str, Any], auth_ref: Any, token: str | None
+) -> tuple[dict[str, Any], dict[str, str], Any, list[str]]:
+    secrets = [token] if token else []
+    env = dict(os.environ)
+    env.pop(tracker_auth.TOKEN_HOST_ENV, None)
+    if isinstance(auth_ref, dict) and tracker.get("authRef") == auth_ref.get("ref"):
+        method = auth_ref.get("method")
+        ref = auth_ref["ref"]
+        entry = {k: v for k, v in auth_ref.items() if k != "ref"}
+        if method == "env" and isinstance(entry.get("envVar"), str) and env.get(entry["envVar"]):
+            secrets.append(env[entry["envVar"]])
+        if method == "token" and token is not None and tracker["type"] != "github":
+            return tracker, env, tracker_auth.scoped_entry(ref, {**entry, "token": token}), secrets
+        if method in ("env", "cli"):
+            return tracker, env, tracker_auth.scoped_entry(ref, entry), secrets
+        if method == "token" and token is None:
+            return tracker, env, contextlib.nullcontext(), secrets
+    if token is not None:
+        if tracker["type"] == "local":
+            raise _UsageError("--token-stdin is not supported for tracker type 'local'")
+        test_tracker = {k: v for k, v in tracker.items() if k != "authRef"}
+        return test_tracker, tracker_cli._token_env(test_tracker, token, base_env=env), contextlib.nullcontext(), secrets
+    return tracker, env, contextlib.nullcontext(), secrets
+
+
+def _cmd_check_tracker(args: list[str]) -> int:
+    spec_path, has_token = _parse_check_tracker_args(args)
+    data = _read_answers_file(spec_path, allowed_keys=_CHECK_TRACKER_KEYS)
+    try:
+        tracker = tracker_cli._validate_tracker_block(data.get("tracker"), "tracker")
+        root = tracker_cli._git_toplevel()
+        pack = tracker_cli._read_pack(root)
+    except TrackerError as err:
+        raise _UsageError(str(err)) from None
+    token = tracker_auth._read_token_stdin() if has_token else None
+    test_tracker, env, scoped_cm, secrets = _prepare_check_tracker(tracker, data.get("authRef"), token)
+    raw_remote_url = data.get("remoteUrl")
+    remote_url = (
+        raw_remote_url
+        if (
+            tracker["type"] == "linear"
+            and root is None
+            and isinstance(raw_remote_url, str)
+            and bool(raw_remote_url)
+            and tracker.get("forge", "auto") != "none"
+        )
+        else None
+    )
+    if remote_url is not None:
+        test_tracker = {**test_tracker, "forge": "none"}
+    try:
+        with scoped_cm:
+            _h, _r, _v, checks = tracker_cli._run_test_checks(
+                test_tracker, root, remote=tracker_cli._default_remote(pack), env=env
+            )
+    except (TrackerError, tracker_auth.AuthError) as err:
+        sys.stderr.write(f"conveyor: tracker: {_redact_all(str(err), secrets)}\n")
+        return 1
+    if remote_url is not None:
+        forge_check = forge_pairing_check(
+            tracker.get("forge", "auto"), tracker_cli._default_remote(pack), remote_url=remote_url
+        )
+        checks = [forge_check if item.get("name") == "forge" else item for item in checks]
+    for secret in secrets:
+        checks = tracker_cli._redact_checks(checks, secret)
+    ok = all(item["ok"] for item in checks)
+    sys.stdout.write(json.dumps({"ok": ok, "checks": checks}) + "\n")
+    return 0 if ok else 1
+
+
 def _cmd_inspect(args: list[str]) -> int:
     target = _parse_inspect_args(args)
     payload = _inspect_target(target)
@@ -509,7 +841,7 @@ def _cmd_inspect(args: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for `conveyor.sh project inspect <folder | address> --json`."""
+    """CLI entry point for `conveyor.sh project inspect|add|status|retry`."""
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         if not args or args in (["--help"], ["-h"]):
@@ -521,6 +853,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if sub == "inspect":
             return _cmd_inspect(rest)
+        if sub == "_validate-add":
+            return _cmd_validate_add(rest)
+        if sub == "_check-tracker":
+            return _cmd_check_tracker(rest)
         raise _UsageError(f"unknown project subcommand {sub!r}")
     except _UsageError as err:
         sys.stderr.write(f"conveyor: project: {err}\n{_USAGE}\n")

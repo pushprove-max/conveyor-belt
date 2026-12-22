@@ -1,0 +1,306 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Tests for `conveyor.sh project add|status|retry` (issue #3960): folder and URL add flows, held open issues,
+# check-step refusals with no mutations, stale running-loop refusal without restarting it, retry resuming from
+# setup without re-cloning, survival after killing the starter, single-job lock, token redaction/isolation,
+# and keeping project folders after failure.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
+
+# Bug caught: folder project add failed to write pack, host record, run doctor, hold open issues, or apply preset.
+t_projectaddfolder() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc
+  pa_fresh_sample "$CASE"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project add folder failed: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "done"
+    and ([.steps[].name] == ["check", "credential", "setup", "preset", "commit", "doctor"])
+    and all(.steps[]; .state == "done" and .reason == null)
+  ' <<<"$PA_ST" >/dev/null || fail "folder job did not finish cleanly: $PA_ST"
+  [ -f "$S/.conveyor/project.json" ] || fail "missing pack after folder project add"
+  jq -e --arg m "$S" 'any(.records[]; .main == $m)' "$PA_HOST" >/dev/null \
+    || fail "missing host file record: $(cat "$PA_HOST")"
+  jq -e '.start == "held" and .held == [3] and .preset.id == "factory-default"' "$S/conveyor/state/control.json" >/dev/null \
+    || fail "open issues not held or preset missing: $(cat "$S/conveyor/state/control.json")"
+  [ "$(git -C "$S" log -1 --format=%s)" = "Add the Conveyor pack" ] \
+    || fail "settings pack was not committed: $(git -C "$S" log -1 --oneline)"
+}
+
+# Bug caught: URL project add with --token-stdin failed to clone/save auth/setup/doctor, hold open issues,
+# or leaked the token into job file, state file, log, or process argv.
+t_projectaddurltoken() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
+  local tok='pa_secret_tok_987654321' dst ans id rc enter release arg_leak=''
+  trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
+  pa_fresh_sample "$base" "https://dev.azure.com/acme/myproj/_git/app"
+  pa_write_azdo_server "$T/$CASE/az.py"
+  enter=$T/$CASE/enter.fifo; release=$T/$CASE/release.fifo
+  mkfifo "$enter" "$release" || fail "could not create barrier fifos"
+  PA_AZ_ENTER="$enter" PA_AZ_RELEASE="$release" pa_start_azdo "$T/$CASE/az.py" "$tok"
+  dst=$T/$CASE/cloned-app
+  ans=$T/$CASE/answers.json
+  jq -n --arg td "$dst" --arg h "http://127.0.0.1:$PA_SRV_PORT" '{
+    targetDir: $td,
+    setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "t", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin"],
+    tracker: {type: "azure-devops", host: $h, org: "acme", project: "myproj"},
+    authRef: {ref: "ado-pa", type: "azure-devops", method: "token", host: $h, org: "acme"}
+  }' > "$ans"
+  id=$(printf '%s\n' "$tok" | PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans" --token-stdin); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || { rm -f "$enter" "$release"; fail "project add url failed: rc=$rc id=$id"; }
+  # Sample live process arguments while the worker pauses in check (before credential saves/clears token).
+  [ "$(timeout "$(loadlimit 30)" cat "$enter" 2>/dev/null || :)" = entered ] || { rm -f "$enter" "$release"; fail "azdo barrier did not fire"; }
+  arg_leak=$(p_procs | grep -F -- "$tok" | grep -v grep || :)
+  # Second GET happens during setup (heldstart); remove enter first so only check pauses.
+  rm -f "$enter"
+  printf 'go\n' > "$release"
+  rm -f "$release"
+  [ -z "$arg_leak" ] || fail "token appeared in process arguments: $arg_leak"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "done"
+    and ([.steps[].name] == ["check", "clone", "credential", "setup", "commit", "doctor"])
+    and all(.steps[]; .state == "done" and .reason == null)
+  ' <<<"$PA_ST" >/dev/null || fail "url job did not finish cleanly: $PA_ST"
+  [ -f "$dst/.conveyor/project.json" ] || fail "missing pack in cloned target"
+  jq -e --arg m "$dst" 'any(.records[]; .main == $m)' "$PA_HOST" >/dev/null \
+    || fail "missing host file record for cloned target: $(cat "$PA_HOST")"
+  jq -e '.start == "held" and .held == [4]' "$dst/conveyor/state/control.json" >/dev/null \
+    || fail "open issues not held in cloned project: $(cat "$dst/conveyor/state/control.json")"
+  [ "$(cat "$T/$CASE/clone.count")" = 1 ] || fail "expected 1 clone, got $(cat "$T/$CASE/clone.count")"
+  pa_assert_no_token_leak "$tok"
+  PATH="$PA_BIN:$PATH" bash "$X" tracker auth list --json | jq -e 'any(.[]; .ref == "ado-pa" and .method == "token")' >/dev/null \
+    || fail "credential was not saved to tracker-auth.json"
+}
+
+# Bug caught: check step allowed a taken record name or non-empty target folder, or mutated files before failing.
+t_projectaddcheckrefuse() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc nonempty host_before host_after
+  pa_fresh_sample "$CASE"
+  mkdir -p "${PA_HOST%/*}"
+  jq -n --arg n "${S##*/}" '{records: [{repo: $n, main: "/nonexistent/other"}]}' > "$PA_HOST"
+  host_before=$(cat "$PA_HOST")
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "expected job to start and fail in check: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("taken")))
+    and (.steps[] | select(.name == "setup") | .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "taken name did not fail in check: $PA_ST"
+  host_after=$(cat "$PA_HOST")
+  [ "$host_before" = "$host_after" ] || fail "host file changed on failed check"
+  [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite failed check"
+
+  # Non-empty target folder for URL source fails in check and keeps existing files untouched.
+  echo '{}' > "$PA_HOST"
+  nonempty=$T/$CASE/nonempty
+  mkdir -p "$nonempty"
+  printf 'keep-me\n' > "$nonempty/existing.txt"
+  pa_answers_github "$ans" "$nonempty"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "expected url job to start and fail in check: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("not empty")))
+    and (.steps[] | select(.name == "clone") | .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "non-empty target did not fail in check: $PA_ST"
+  [ "$(cat "$nonempty/existing.txt")" = "keep-me" ] || fail "existing file in target folder was altered or deleted"
+  [ ! -e "$T/$CASE/clone.count" ] || fail "clone ran despite non-empty target folder"
+
+  # Uncommitted changes, missing git identity, and unreachable tracker all fail in check with no pack written.
+  pa_answers_github "$ans"
+  id=$(GIT_CONFIG_GLOBAL=/dev/null PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "expected missing git identity job to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("git user\\.name")))' <<<"$PA_ST" >/dev/null \
+    || fail "missing git user.name did not fail in check: $PA_ST"
+
+  id=$(PA_FAIL_AUTH=1 PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "expected unreachable tracker job to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))' <<<"$PA_ST" >/dev/null \
+    || fail "unreachable tracker did not fail in check: $PA_ST"
+
+  printf 'dirty\n' >> "$S/CLAUDE.md"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "expected dirty folder job to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("uncommitted changes")))' <<<"$PA_ST" >/dev/null \
+    || fail "dirty folder did not fail in check: $PA_ST"
+  [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite failed checks"
+}
+
+# Bug caught: check step did not detect a running machine loop on an older Conveyor commit, or restarted it.
+t_projectaddoldmachine() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc loop_pid loop_start old_sha
+  pa_fresh_sample "$CASE"
+  old_sha=0000000000000000000000000000000000000001
+  mkdir -p "$PA_MACH"
+  # sleep: long-lived stand-in loop process kept alive so p_alive sees a live running loop PID.
+  sleep 60 & # sleep: keeps a stand-in loop PID alive until the case finishes and kills it
+  loop_pid=$!
+  trap 'pa_stop_pid "${loop_pid:-}"; chmod -R u+w "$T/$CASE" 2>/dev/null || :' EXIT
+  loop_start=$(p_started "$loop_pid") || fail "could not read loop process start time"
+  jq -n --argjson p "$loop_pid" --arg s "$loop_start" --arg c "$old_sha" \
+    '{pid: $p, started: $s, commit: $c}' > "$PA_MACH/loop.json"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "expected job to start and fail in check: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("update Conveyor")))
+    and (.steps[] | select(.name == "setup") | .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "stale machine loop did not fail check with update message: $PA_ST"
+  p_alive "$loop_pid" "$loop_start" || fail "running loop process did not keep its pid $loop_pid"
+  [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite stale machine loop"
+}
+
+# Bug caught: project retry re-cloned after setup failed, or deleted the project folder on failure.
+t_projectaddretry() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST dst ans fail_once id rc
+  pa_fresh_sample "$CASE"
+  dst=$T/$CASE/retry-app
+  fail_once=$T/$CASE/fail-label-once
+  : > "$fail_once"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans" "$dst"
+  id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "project add retry fixture failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "done")
+    and (.steps[] | select(.name == "clone") | .state == "done")
+    and (.steps[] | select(.name == "credential") | .state == "done")
+    and (.steps[] | select(.name == "setup") | .state == "failed")
+    and (.steps[] | select(.name == "doctor") | .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "expected failure in setup after clone done: $PA_ST"
+  [ -d "$dst/.git" ] && [ -f "$dst/a.test.sh" ] && [ -f "$dst/CLAUDE.md" ] || fail "failed setup deleted project folder or files"
+  [ "$(cat "$T/$CASE/clone.count")" = 1 ] || fail "expected 1 clone before retry, got $(cat "$T/$CASE/clone.count")"
+
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "project retry failed"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done" and .reason == null)' <<<"$PA_ST" >/dev/null \
+    || fail "retried job did not finish cleanly: $PA_ST"
+  [ "$(cat "$T/$CASE/clone.count")" = 1 ] || fail "project retry cloned again (count=$(cat "$T/$CASE/clone.count"))"
+}
+
+# Bug caught: killing the starter process stopped the background job, or a second project add ran concurrently
+# instead of refusing with the running job id.
+t_projectaddkillandlock() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans enter release id_file spid id err2 rc2
+  pa_fresh_sample "$CASE"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  enter=$T/$CASE/enter.fifo; release=$T/$CASE/release.fifo; id_file=$T/$CASE/job.id
+  mkfifo "$enter" "$release" || fail "could not create barrier fifos"
+  # Keep release writer fd open across the test so killing starter cannot break the barrier.
+  (
+    PA_BARRIER_ENTER="$enter" PA_BARRIER_RELEASE="$release" \
+      PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans" > "$id_file"
+  ) &
+  spid=$!
+  [ "$(timeout "$(loadlimit 30)" cat "$enter" 2>/dev/null || :)" = entered ] || { kill -9 "$spid" 2>/dev/null || :; wait "$spid" 2>/dev/null || :; fail "worker did not enter setup barrier"; }
+  WAIT_CEILING=10 wait_until '[ -s "$id_file" ]' || fail "starter did not print job id"
+  id=$(cat "$id_file")
+  [[ $id == pa-* ]] || fail "unexpected job id: $id"
+
+  # Second project add while first holds the lock must fail naming the running job id.
+  err2=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans" 2>&1); rc2=$?
+  [ "$rc2" != 0 ] && [[ $err2 == *"$id"* ]] \
+    || { printf 'go\n' > "$release"; fail "second add did not refuse naming $id: rc=$rc2 err=$err2"; }
+
+  # Kill the starter process (if still alive) and release the worker barrier.
+  kill -9 "$spid" 2>/dev/null || :
+  wait "$spid" 2>/dev/null || :
+  printf 'go\n' > "$release"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "worker did not complete after starter kill: $PA_ST"
+  rm -f "$enter" "$release"
+}
+
+# Bug caught: E1 wrong target commit for no-pin/follow-no-engine, E4 --token-stdin exit 0 on refusal,
+# E7 unused name / false taken check, E8 unchecked default GitHub tracker, E9 https userinfo URL allowed.
+t_projectaddcheckmore() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans id rc err loop_pid='' loop_start rel_a rel_b
+  pa_fresh_sample "$CASE"
+  ans=$T/$CASE/answers.json
+
+  # E4: refused project add --token-stdin must exit non-zero (2), not 0.
+  printf '{"unknownKey":1}\n' > "$ans"
+  err=$(printf 'tok\n' | PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans" --token-stdin 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "E4: refused --token-stdin exited $rc (want 2): $err"
+
+  # E9: https URL with token in username is refused with exit 2 and no leak.
+  pa_answers_github "$ans" "$T/$CASE/u-dst"
+  err=$(PATH="$PA_BIN:$PATH" bash "$X" project add 'https://ghp_secret_abc@github.com/example/sample.git' --answers "$ans" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $err != *'ghp_secret_abc'* ]] || fail "E9: https userinfo URL not refused cleanly: rc=$rc err=$err"
+
+  # E8: no tracker in answers, no pack, GitHub origin, signed-out gh fails in check before writing pack.
+  jq -n '{setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"]}' > "$ans"
+  id=$(PA_FAIL_AUTH=1 PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E8: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))' <<<"$PA_ST" >/dev/null \
+    || fail "E8: default GitHub tracker not checked: $PA_ST"
+  [ ! -e "$S/.conveyor/project.json" ] || fail "E8: pack created despite unreachable default tracker"
+
+  # E1: loop on release A, release B published, no --pin (and pack following releases with no engine record) stops in check.
+  rel_a=000000000000000000000000000000000000000a
+  rel_b=000000000000000000000000000000000000000b
+  mkdir -p "$PA_MACH"
+  sleep 60 & # sleep: keeps stand-in loop PID alive until the case ends
+  loop_pid=$!
+  trap 'pa_stop_pid "${loop_pid:-}"; chmod -R u+w "$T/$CASE" 2>/dev/null || :' EXIT
+  loop_start=$(p_started "$loop_pid") || fail "could not read loop start time"
+  jq -n --argjson p "$loop_pid" --arg s "$loop_start" --arg c "$rel_a" '{pid:$p,started:$s,commit:$c}' > "$PA_MACH/loop.json"
+  jq -n '{setupArgs: ["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no"], tracker: {type:"github"}}' > "$ans"
+  id=$(PA_RELEASE_TAG=v1.2.0 PA_RELEASE_SHA="$rel_b" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E1: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("update Conveyor")))' <<<"$PA_ST" >/dev/null \
+    || fail "E1: no-pin add did not compare loop against latest release: $PA_ST"
+  p_alive "$loop_pid" "$loop_start" || fail "E1: loop did not keep its pid"
+  mkdir -p "$S/.conveyor"
+  printf '{"plugin":{"follow":"releases"}}\n' > "$S/.conveyor/project.json"
+  git -C "$S" add .conveyor/project.json && git -C "$S" commit -q -m "add follow pack"
+  id=$(PA_RELEASE_TAG=v1.2.0 PA_RELEASE_SHA="$rel_b" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E1 follow: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("update Conveyor")))' <<<"$PA_ST" >/dev/null \
+    || fail "E1: follow pack with no engine record skipped check: $PA_ST"
+  p_alive "$loop_pid" "$loop_start" || fail "E1 follow: loop did not keep its pid"
+  pa_stop_pid "$loop_pid"; loop_pid=''
+  rm -f "$PA_MACH/loop.json"
+  git -C "$S" reset -q --hard HEAD~1
+
+  # E7: custom name used in host.json even when folder basename is taken; URL default uses targetDir basename.
+  mkdir -p "${PA_HOST%/*}"
+  jq -n --arg n "${S##*/}" '{records: [{repo: $n, main: "/nonexistent/a"}, {repo: "sample", main: "/nonexistent/b"}]}' > "$PA_HOST"
+  pa_answers_github "$ans"
+  jq '.name = "custom-shop" | .setupArgs += ["--claude-key","none","--codex-key","none"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E7 folder: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e --arg m "$S" '.state == "done"' <<<"$PA_ST" >/dev/null && jq -e --arg m "$S" 'any(.records[]; .repo == "custom-shop" and .main == $m)' "$PA_HOST" >/dev/null \
+    || fail "E7: custom name not recorded in host.json: $(cat "$PA_HOST") state=$PA_ST log=$(cat "$PA_JOBS/$id.log" 2>/dev/null || :)"
+  pa_answers_github "$ans" "$T/$CASE/sample-2"
+  jq '.setupArgs += ["--claude-key","none","--codex-key","none"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E7 url: job did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && jq -e --arg m "$T/$CASE/sample-2" 'any(.records[]; .repo == "sample-2" and .main == $m)' "$PA_HOST" >/dev/null \
+    || fail "E7: URL targetDir basename not recorded when remote name taken: $(cat "$PA_HOST") state=$PA_ST"
+}

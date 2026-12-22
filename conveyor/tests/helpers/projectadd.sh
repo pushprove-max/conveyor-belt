@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Shared fixture, stub, and assertion helpers for projectadd.test.sh and projectadd2.test.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/doctor.sh"
+
+# Prepare an un-setup sample repo with a bare origin.git, default GitHub remote, and private job dirs.
+pa_fresh_sample() { # <name> [remote-url]
+  export CASE=$1
+  doctor_sample
+  cp -a "$FIXTURE.sample/origin.git" "$T/$CASE/origin.git" \
+    || fail "could not copy origin.git"
+  PA_URL=${2:-https://github.com/example/sample.git}
+  git -C "$S" checkout -q -B trunk HEAD \
+    && git -C "$S" remote set-url origin "$PA_URL" \
+    && git -C "$S" update-ref refs/remotes/origin/trunk HEAD \
+    && git -C "$S" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk \
+    || fail "could not configure origin"
+  # shellcheck disable=SC2034 # read by callers sourcing helpers/projectadd.sh
+  PA_HOST=${XDG_CONFIG_HOME}/conveyor/host.json
+  PA_MACH=${XDG_CONFIG_HOME}/conveyor/machine
+  PA_JOBS=$PA_MACH/project-jobs
+  PA_BIN=$T/$CASE/pabin
+  mkdir -p "$PA_BIN"
+  git config --global user.name "Test Owner"
+  git config --global user.email "owner@example.com"
+  printf '[{"number":3,"state":"open"},{"number":8,"state":"closed"}]\n' > "$G/issues"
+  # stub: fail systemctl --user show-environment so tests use p_execsid instead of the host systemd-run bus.
+  cat > "$PA_BIN/systemctl" <<EOF
+#!/usr/bin/env bash
+case "\$*" in "--user show-environment"*) exit 1 ;; esac
+exec ${G@Q}/systemctl "\$@"
+EOF
+  chmod +x "$PA_BIN/systemctl" || fail "could not chmod systemctl wrapper"
+  # stub: stand-in git intercepts remote clone URLs hermetically, counts clones, and optionally fails/blocks; also stubs ls-remote for release checks.
+  local real_git
+  real_git=$(command -v git)
+  cat > "$PA_BIN/git" <<EOF
+#!/usr/bin/env bash
+REAL_GIT=${real_git@Q}
+BARE=${T@Q}/${CASE@Q}/origin.git
+CLONE_URL=${PA_URL@Q}
+CLONE_CNT=${T@Q}/${CASE@Q}/clone.count
+if [ -n "\${PA_RELEASE_SHA:-}" ] && [ "\${1:-}" = ls-remote ]; then
+  printf '%s\trefs/tags/%s\n' "\$PA_RELEASE_SHA" "\${PA_RELEASE_TAG:-v1.0.0}"
+  exit 0
+fi
+if [ "\$1" = -c ] || [ "\$1" = -C ]; then
+  args=("\$@")
+  for ((i = 0; i < \${#args[@]}; i++)); do
+    if [ "\${args[i]}" = clone ]; then
+      url="\${args[\${#args[@]}-2]}"
+      dst="\${args[\${#args[@]}-1]}"
+      if [ "\$url" = "\$CLONE_URL" ]; then
+        c=0; [ ! -f "\$CLONE_CNT" ] || read -r c < "\$CLONE_CNT"
+        printf '%s\n' "\$((c + 1))" > "\$CLONE_CNT"
+        if [ -f "\${PA_FAIL_CLONE:-}" ]; then
+          echo "fatal: stub clone failure" >&2; exit 128
+        fi
+        "\$REAL_GIT" clone -q --no-hardlinks -- "\$BARE" "\$dst" || exit \$?
+        "\$REAL_GIT" -C "\$dst" remote set-url origin "\$url" || exit \$?
+        "\$REAL_GIT" -C "\$dst" update-ref refs/remotes/origin/trunk HEAD || exit \$?
+        "\$REAL_GIT" -C "\$dst" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk || exit \$?
+        exit 0
+      fi
+      break
+    fi
+  done
+fi
+exec "\$REAL_GIT" "\$@"
+EOF
+  chmod +x "$PA_BIN/git" || fail "could not chmod git stub"
+  # stub: wrap fake gh for tracker test (auth token, repo view, label list --limit 1) and let setup's label list fail once or pause on a FIFO barrier.
+  cat > "$PA_BIN/gh" <<EOF
+#!/usr/bin/env bash
+REAL_GH=${G@Q}/gh
+case "\${1:-} \${2:-}" in
+  "release list")
+    if [ -n "\${PA_RELEASE_TAG:-}" ]; then
+      printf '[{"tagName":"%s","isDraft":false,"isPrerelease":false}]\n' "\$PA_RELEASE_TAG"; exit 0
+    fi ;;
+  "auth token")
+    if [ "\${PA_FAIL_AUTH:-0}" = 1 ]; then echo "not signed in" >&2; exit 1; fi
+    echo "stub-gh-tok"; exit 0 ;;
+  "repo view") echo '{"nameWithOwner":"example/sample","visibility":"PRIVATE","isPrivate":true}'; exit 0 ;;
+  "label list")
+    case " \$* " in
+      *" --limit 1 "*) echo '[]'; exit 0 ;;
+    esac
+    if [ -n "\${PA_BARRIER_ENTER:-}" ] && [ -p "\$PA_BARRIER_ENTER" ]; then
+      [ -z "\${PA_BARRIER_PID:-}" ] || printf '%s\n' "\$\$" > "\$PA_BARRIER_PID"
+      printf 'entered\n' > "\$PA_BARRIER_ENTER"
+      IFS= read -r _ < "\$PA_BARRIER_RELEASE" || :
+    fi
+    if [ -n "\${PA_FAIL_LABEL_ONCE:-}" ] && [ -f "\$PA_FAIL_LABEL_ONCE" ]; then
+      rm -f "\$PA_FAIL_LABEL_ONCE"
+      echo "stub gh label list failed once" >&2
+      exit 1
+    fi ;;
+esac
+exec "\$REAL_GH" "\$@"
+EOF
+  chmod +x "$PA_BIN/gh" || fail "could not chmod gh wrapper"
+}
+
+pa_write_azdo_server() { # <script_path>
+  cat > "$1" <<'PY'
+import http.server, json, os, sys, urllib.parse
+port_file, tok_file = sys.argv[1], sys.argv[2]
+with open(tok_file, "r", encoding="utf-8") as tf:
+    tok_expected = tf.read().strip()
+ITEMS = {
+    4: {"id": 4, "fields": {"System.Title": "Open ADO", "System.State": "New", "System.WorkItemType": "Issue", "System.Tags": "bug", "System.CreatedBy": {"uniqueName": "owner@example.com"}}, "relations": []},
+    9: {"id": 9, "fields": {"System.Title": "Closed ADO", "System.State": "Closed", "System.WorkItemType": "Issue", "System.Tags": "", "System.CreatedBy": {"uniqueName": "owner@example.com"}}, "relations": []},
+}
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): return
+    def _send(self, code, data):
+        raw = json.dumps(data).encode("utf-8")
+        self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def _auth_ok(self):
+        import base64
+        hdr = self.headers.get("Authorization", "")
+        basic = "Basic " + base64.b64encode((":" + tok_expected).encode("utf-8")).decode("ascii")
+        bearer = "Bearer " + tok_expected
+        return hdr in (basic, bearer)
+    def do_GET(self):
+        if not self._auth_ok():
+            self._send(401, {"message": "bad auth"}); return
+        p = urllib.parse.urlsplit(self.path).path
+        if p.endswith("/_apis/projects/myproj/teams"): self._send(200, {"value": []})
+        elif p.endswith("/_apis/projects/myproj"):
+            enter = os.environ.get("PA_AZ_ENTER", "")
+            rel = os.environ.get("PA_AZ_RELEASE", "")
+            if enter and rel and os.path.exists(enter):
+                with open(enter, "w", encoding="utf-8") as ef: ef.write("entered\n")
+                with open(rel, "r", encoding="utf-8") as rf: rf.readline()
+            self._send(200, {"name": "myproj", "visibility": "private"})
+        elif p.endswith("/_apis/wit/workitemtypes/Issue/states"):
+            self._send(200, {"value": [{"name": "New"}, {"name": "Active"}, {"name": "Closed"}, {"name": "Removed"}]})
+        elif p.endswith("/_apis/wit/tags"): self._send(200, {"value": [{"name": "bug"}]})
+        else: self._send(404, {"message": p})
+    def do_POST(self):
+        if not self._auth_ok():
+            self._send(401, {"message": "bad auth"}); return
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+        p = urllib.parse.urlsplit(self.path).path
+        if p.endswith("/_apis/wit/wiql"):
+            q = body.get("query", "")
+            ids = [4] if "'New'" in q else [4, 9]
+            self._send(200, {"workItems": [{"id": i} for i in ids]})
+        elif p.endswith("/_apis/wit/workitemsbatch"):
+            ids = body.get("ids") or []
+            self._send(200, {"value": [ITEMS[i] for i in ids if i in ITEMS]})
+        else: self._send(404, {"message": p})
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+with open(port_file, "w", encoding="utf-8") as f: f.write(str(srv.server_address[1]) + "\n")
+srv.serve_forever()
+PY
+}
+
+pa_start_azdo() { # <script> <tok> -> sets PA_SRV_PID, PA_SRV_PORT
+  local portf=$T/$CASE/az.fifo tokf=$T/$CASE/az.tok
+  rm -f "$portf"
+  mkfifo "$portf" || fail "could not create azdo fifo"
+  (umask 077 && printf '%s\n' "$2" > "$tokf") || fail "could not write azdo token file"
+  python3 "$1" "$portf" "$tokf" </dev/null >/dev/null 2>&1 &
+  # shellcheck disable=SC2034 # read by callers after pa_start_azdo
+  PA_SRV_PID=$!
+  PA_SRV_PORT=$(cat "$portf")
+  rm -f "$portf"
+  [ -n "$PA_SRV_PORT" ] || fail "azdo stand-in did not report port"
+}
+
+pa_stop_pid() {
+  [ -z "${1-}" ] || { kill "$1" 2>/dev/null || :; wait "$1" 2>/dev/null || :; }
+}
+
+pa_answers_github() { # <out_file> [target_dir]
+  jq -n --arg td "${2:-}" '
+    {
+      setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "t", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin"],
+      tracker: {type: "github"},
+      preset: "factory-default"
+    } + (if $td != "" then {targetDir: $td} else {} end)
+  ' > "$1"
+}
+
+pa_wait_terminal() { # <job_id> -> sets PA_ST
+  local id=$1
+  WAIT_CEILING=60 wait_until \
+    's=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json 2>/dev/null) && jq -e ".state == \"done\" or .state == \"failed\"" <<<"$s" >/dev/null' \
+    'PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json 2>&1 || true' \
+    || fail "project job $id did not reach terminal state"
+  # shellcheck disable=SC2034 # read by callers after pa_wait_terminal
+  PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json)
+}
+
+pa_assert_no_token_leak() { # <token>
+  local tok=$1 f
+  for f in "$PA_JOBS"/*.job.json "$PA_JOBS"/*.state.json "$PA_JOBS"/*.log; do
+    [ -e "$f" ] || continue
+    ! grep -qF -- "$tok" "$f" || fail "token leaked in $f"
+  done
+}

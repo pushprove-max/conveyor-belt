@@ -11,3 +11,16 @@ pymod_run() { # <label> <module> [args...]
 if sys.path[:1] == [""]: del sys.path[0]
 import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)' "$mod" "$@"
 }
+
+# True when git remote `origin` in <dir> (default $MAIN) points to a directory on this machine (path or file:// URL).
+_origin_is_local_dir() { # [<dir>]
+  local dir=${1:-$MAIN} url=''
+  url=$(git -C "$dir" remote get-url -- origin 2>/dev/null) || return 1
+  [ -n "$url" ] || return 1
+  python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib import local_checkout
+sys.exit(0 if local_checkout.is_local_dir_remote(sys.argv[2], sys.argv[3]) else 1)
+' "$HERE" "$url" "$dir"
+}

@@ -304,15 +304,9 @@ def validate_forge_mode(raw: object) -> str:
     return raw
 
 
-def resolve_paired_forge(remote: str = "origin", repo_root: str | None = None) -> tuple[str, RemoteSlug]:
-    """Resolve and validate the paired Git forge coordinates for a Linear checkout."""
-    root = repo_root or local_checkout._run(["git", "rev-parse", "--show-toplevel"])
-    if not root:
-        raise TrackerError("not inside a git repository; set tracker.forge=none or run in a checkout")
+def parse_paired_forge_url(url: str, remote: str = "origin") -> RemoteSlug:
+    """Validate and parse a remote URL as a supported paired Git forge for Linear."""
     eff_remote = remote or "origin"
-    url = local_checkout._run(["git", "-C", root, "remote", "get-url", "--", eff_remote])
-    if not url:
-        raise TrackerError(f"git remote {eff_remote!r} not found; set tracker.forge=none or configure the remote")
     parsed = parse_remote(url)
     if parsed is None:
         raise TrackerError(f"could not parse git remote {eff_remote!r}; set tracker.forge=none or use a supported remote URL")
@@ -322,7 +316,49 @@ def resolve_paired_forge(remote: str = "origin", repo_root: str | None = None) -
             f"unsupported forge provider {parsed.provider!r} for remote {eff_remote!r} "
             f"(supported: {allowed}); set tracker.forge=none"
         )
-    return root, parsed
+    return parsed
+
+
+def resolve_paired_forge(remote: str = "origin", repo_root: str | None = None) -> tuple[str, RemoteSlug]:
+    """Resolve and validate the paired Git forge coordinates for a Linear checkout."""
+    root = repo_root or local_checkout._run(["git", "rev-parse", "--show-toplevel"])
+    if not root:
+        raise TrackerError("not inside a git repository; set tracker.forge=none or run in a checkout")
+    eff_remote = remote or "origin"
+    url = local_checkout._run(["git", "-C", root, "remote", "get-url", "--", eff_remote])
+    if not url:
+        raise TrackerError(f"git remote {eff_remote!r} not found; set tracker.forge=none or configure the remote")
+    return root, parse_paired_forge_url(url, eff_remote)
+
+
+def forge_pairing_check(
+    mode: str,
+    remote: str,
+    *,
+    repo_root: str | None = None,
+    remote_url: str | None = None,
+) -> dict[str, Any]:
+    """Build the `forge` reach-check entry from a checkout or an explicit remote URL."""
+    if mode == "none":
+        return {"name": "forge", "ok": True, "mode": "none", "detail": "forge disabled (tracker.forge=none)"}
+    eff_remote = remote or "origin"
+    try:
+        if remote_url is not None and repo_root is None:
+            parsed = parse_paired_forge_url(remote_url, eff_remote)
+        else:
+            _root, parsed = resolve_paired_forge(eff_remote, repo_root)
+    except TrackerError as err:
+        return {"name": "forge", "ok": False, "mode": mode, "remote": eff_remote, "detail": str(err)}
+    return {
+        "name": "forge",
+        "ok": True,
+        "mode": mode,
+        "remote": eff_remote,
+        "provider": parsed.provider,
+        "host": parsed.host,
+        "slug": parsed.slug,
+        "detail": f"paired {parsed.provider} forge ({parsed.host}/{parsed.slug}) via remote {eff_remote}",
+    }
 
 
 def validate_opt_text(raw: object, field: str) -> str | None:
