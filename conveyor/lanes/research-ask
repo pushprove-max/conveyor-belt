@@ -9,6 +9,8 @@
 # one JSON line {ok, rc, stdout, stderr}).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# Run in bash 5.1 or newer (macOS ships 3.2, whose here-strings write to /tmp outside research-bash's TMPDIR).
+. "$HERE/../lib/portable.sh" && p_path && p_bash 5.1 "$HERE/research-ask" "$@" || exit 1
 U="usage: research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt>"
 MODEL_RE='^[A-Za-z0-9][A-Za-z0-9._:/-]*$'
 

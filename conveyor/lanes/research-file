@@ -27,6 +27,8 @@
 # or unknown: true when a release stopped before its outcome was known).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# Run in bash 5.1 or newer (macOS ships 3.2, whose here-strings write to /tmp outside research-bash's TMPDIR).
+. "$HERE/../lib/portable.sh" && p_path && p_bash 5.1 "$HERE/research-file" "$@" || exit 1
 
 serve() {
   local req
@@ -323,7 +325,10 @@ else
     *) exit 1 ;;
   esac
 fi
-if jq -e .ok <<<"$r" >/dev/null 2>&1; then jq -r .out <<<"$r"
+if ! jq -se 'length == 1 and (.[0] | type == "object" and (.ok | type == "boolean") and (.out | type == "string"))' <<<"$r" >/dev/null 2>&1; then
+  echo "research-file: the filer's answer could not be read; the request may have been done, so check before trying again" >&2
+  exit 1
+elif jq -e .ok <<<"$r" >/dev/null 2>&1; then jq -r .out <<<"$r"
 elif jq -e '.done or .unknown' <<<"$r" >/dev/null 2>&1; then echo "research-file: $(jq -r .out <<<"$r")" >&2; exit 1
 else echo "research-file: $what: $(jq -r .out <<<"$r")" >&2; exit 1
 fi
