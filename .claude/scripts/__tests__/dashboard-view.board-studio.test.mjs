@@ -3,7 +3,7 @@
 // and CT_OVERLAYS.focusQueuedCard() (slice 2 of #3908). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cases, full, next, settle, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, cssBlock, cssVars, full, next, settle, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -375,6 +375,46 @@ test('Issue Inspector: Start now arms on first click and sends POST control now 
   btn().click();
   await settle(); await settle();
   assert.deepEqual(w.posts[0].body, { action: 'now', args: ['20'], repo: 'sample' });
+});
+
+// Bug it catches (issue 3940): .btn-cost follows .btn-primary with the same specificity, so the unarmed Inspector
+// Start now button showed amber (--warn) text on --accent instead of --on-accent.
+test('Issue Inspector: Start now uses --on-accent on --accent while unarmed and --warn on --warn-bg when armed', () => {
+  const hexRgb = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
+  };
+  const themes = [
+    ['light', cssVars(cssBlock(':root {'))],
+    ['dark', cssVars(cssBlock(':root[data-theme="dark"] {'))],
+  ];
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const st = w.document.createElement('style');
+  st.textContent = cssAt(1280);
+  w.document.head.append(st);
+  next(w, studioData());
+  const btn = insp(w).querySelector('[data-act="now"]');
+  const plain = w.document.createElement('button');
+  plain.className = 'btn btn-cost';
+  w.document.body.append(plain);
+  for (const [theme, vars] of themes) {
+    w.document.documentElement.dataset.theme = theme;
+    const cs = w.getComputedStyle(btn);
+    assert.equal(cs.color, hexRgb(vars['on-accent']), `${theme} unarmed color`);
+    assert.equal(cs.backgroundColor, hexRgb(vars.accent), `${theme} unarmed background`);
+    assert.equal(cs.borderTopStyle, 'dashed', `${theme} unarmed border style`);
+    assert.equal(cs.borderTopColor, hexRgb(vars.warn), `${theme} unarmed border color`);
+    assert.equal(w.getComputedStyle(plain).color, hexRgb(vars.warn), `${theme} plain .btn-cost keeps --warn`);
+  }
+  btn.click();
+  assert.equal(btn.getAttribute('aria-pressed'), 'true');
+  for (const [theme, vars] of themes) {
+    w.document.documentElement.dataset.theme = theme;
+    const cs = w.getComputedStyle(btn);
+    assert.equal(cs.color, hexRgb(vars.warn), `${theme} armed color`);
+    assert.equal(cs.backgroundColor, hexRgb(vars['warn-bg']), `${theme} armed background`);
+    assert.equal(cs.borderTopStyle, 'solid', `${theme} armed border style`);
+  }
 });
 
 // D23: Narrow viewport opens Issue Inspector in CT_OVERLAYS.dialog slide-over drawer,

@@ -209,6 +209,7 @@ button, input { font: inherit; color: inherit; }
 /* The guard a button has is seen before it is pressed: one that costs money or time (dashed amber) and one that cannot
    be undone (red) both act on a second click; a plain button acts on the first and its line offers Undo. */
 .btn-cost { border: 1px dashed var(--warn); color: var(--warn); }
+.btn-primary.btn-cost:not([aria-pressed="true"]) { color: var(--on-accent); }
 .btn-final, .board-danger { color: var(--bad); border-color: var(--bad); background: var(--surface); }
 .btn-cost[aria-pressed="true"] { background: var(--warn-bg); border-style: solid; }
 .btn-final[aria-pressed="true"], .board-danger[aria-pressed="true"] { background: var(--bad-bg); }
