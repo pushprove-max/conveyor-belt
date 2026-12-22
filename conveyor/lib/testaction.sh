@@ -264,7 +264,7 @@ tcdrop() { # <card id>
 # second a queued entry holds.
 tcfree() { # <the record's cards json>
   local card t; t=$(date -u +%s)
-  while card="c$(export TZ=UTC; printf '%(%Y%m%dT%H%M%S)T' "$t")-$CTAG-0"; [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null \
+  while card="c$(export TZ=UTC; printf '%(%Y%m%dT%H%M%S)T' "$t")-$CTAG-0"; [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ] \
     || jq -e --arg c "$card" 'any(.[]; . as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))' <<<"$1" >/dev/null; do t=$((t + 1)); done
   printf '%s' "$card"
 }
@@ -302,18 +302,18 @@ testpick() { # <the open issues json> [the first ready issue]
     open=$(jq -c 'map(.number)' <<<"${1:-[]}" 2>/dev/null) || open='[]'; at=$(ISSUESREADAT=$(issuesreadat) jq -c "$DEPS"'readat' <<<"${1:-[]}" 2>/dev/null) || at=null; iss=$(jq -c '[.[] | objects | select(.body | strings | contains("Follow-up of #"))]' <<<"${1:-[]}" 2>/dev/null) && iss=$(ownbodied "$iss") || iss='[]' # the open grown slices' notes (growto())
     parts=$(jq -c '[(.[] | select((.parts // []) != []) | {k: .number, v: [.parts[] | .number | numbers]}), (.[] | select(.umbrella | numbers) | {k: .umbrella, v: [.number]})] | group_by(.k) | map({key: (.[0].k | tostring), value: (map(.v[]) | unique)}) | from_entries' <<<"${1:-[]}" 2>/dev/null) || parts='{}'
     # The unheld cards not picked yet are read as an issue is: the state of each issue of another repository their `Depends on:` lines name is asked now (farstates()), a review follow-up's parent issue's lines with its own (pdeps, punread: tcparents(), lib/partwait.sh); a card with a `Depends on:` line that is neither a list of #N nor one card id (baddeps, DEPS in lib/prompts.sh: `repo #12oops`, `#2 3`) is not picked, as such an issue is not; the record and its far states go to jq on its input, as Linux refuses an argument over 128 KiB. A card given back (card set, its lines gone) is picked again, so it is asked as one not picked yet is; one that landed is not picked again, so it is not asked. The ended list's lines (endedrecs(), lib/records.sh) count as the records': a card whose lines went to the archive ended, and is not given back; a parent card that landed so is landed.
-    have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0; rec=$(tcparents "$rec" "${1:-[]}" "$have") || { exec {lock}>&-; echo "conveyor: the review follow-ups' parent issues could not be read; the Tests page's cards wait" >&2; return 1; }
+    have=$(stdb ask issue cards 0 && echo && pickended) || h=0; rec=$(tcparents "$rec" "${1:-[]}" "$have") || { exec {lock}>&-; echo "conveyor: the review follow-ups' parent issues could not be read; the Tests page's cards wait" >&2; return 1; }
     tcparentskeep "$rec" # the parents' lines for the idle turn's check (pickfar(), lib/turns.sh)
     far=$(farstates "$(printf '%s\n%s\n' "$rec" "$have" | jq -Rcn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
       | $r | map(if (.held | not) and $landed[.card // ""] == null then {body: ((.body // "") + "\n" + (.pdeps // ""))} else {} end)')") \
       && rec=$(printf '%s\n%s\n' "$rec" "$far" | jq -cs 'transpose | map(.[0] + (.[1] | if .far then {far} else {} end))') \
       || { exec {lock}>&-; echo "conveyor: the issues of other repositories the Tests page's cards depend on could not be read; its cards wait" >&2; return 1; }
-    cards=$(recs) && gone=$(olds) || { exec {lock}>&-; return 1; }
+    cards=$(recs) && gone=$(pickretried) || { exec {lock}>&-; return 1; }
     if [ "$h" = 1 ] && [ -z "${ONLY:-}" ]; then # under a pause only its release limit's cards (the notes card) are given back; with that limit unread, none is
       keep=null; [ -z "${PAUSEONLY:-}" ] || keep=$(jq -ce '.cards | arrays' <<<"${RELONLY:-null}" 2>/dev/null) || keep='[]'; mapfile -t rl < <(tcfirst "$rec" "$have" "$keep")
       if [ -n "$look" ]; then [ ${#rl[@]} = 0 ] || have=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${rl[@]}" <<<"$have") || h=0
-      elif [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do tcretry "$old"; done; [ ${#rl[@]} = 0 ] || have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0; fi
+      elif [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do tcretry "$old"; done; [ ${#rl[@]} = 0 ] || have=$(stdb ask issue cards 0 && echo && pickended) || h=0; fi
     fi
     # The cards of an issue that a `Depends on:` line of an unheld card not picked yet (or given back) names (a review follow-up's parent card), or its parent issue's line names (pdeps): their lines are read too, in one ask of the state store (`card <id> -- card <id> ...`); a held or picked card's lines are not read, as it is not picked.
     mapfile -t dl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --argjson h "$h" "$DEPS"'input | fromjson as $r | ([inputs | fromjson? | objects | .card | strings] | INDEX(.)) as $have | [$r[] | select((.held | not) and (.card == null or ($h == 1 and $have[.card] == null))) | .body = (.body // "") + "\n" + (.pdeps // "") | carddeps[] | select(test("-[1-9][0-9]*$"))] | unique | map("card", ., "--") | .[:-1][]'); [ ${#dl[@]} = 0 ] || have+=$'\n'$(stdb ask "${dl[@]}" 2>/dev/null)

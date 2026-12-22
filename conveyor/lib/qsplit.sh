@@ -51,7 +51,7 @@ qended() { # <file of $QUARANTINE entries>
   ( . "$HERE/lib/archive.sh" && . "$HERE/lib/testfiles.sh" || exit 1
     jq -r .record "$1" | jq -cR "(fromjson? | objects | select($ENDSEL)) // ($TESTLINE | $ENDTEST)" | jq -Rc '{record: .}' > "$e" || exit 1
     [ -s "$e" ] || exit 0
-    { [ ! -e "$ENDED" ] || cat -- "$ENDED"; } | timeplace "$e" card > "$ENDED.qput" && mv -f -- "$ENDED.qput" "$ENDED" || { rm -f -- "$ENDED.qput"; exit 1; }
+    { [ ! -e "$ENDED" ] || cat -- "$ENDED"; } | timeplace "$e" card > "$ENDED.qput" && mv -f -- "$ENDED.qput" "$ENDED" && { stdb pickindex ended rewrite || echo "conveyor: putback could not update the ended pick index in state.db" >&2; } || { rm -f -- "$ENDED.qput"; exit 1; }
   )
 }
 # The card records on stdin, with each entry's record of the file named put before the first record whose time is

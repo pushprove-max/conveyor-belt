@@ -232,8 +232,13 @@ def staterun(folder, args):
         return st.main(["state.py", folder] + args)
 
 
-# Only append and rewrite read stdin: another call answers without waiting for its end.
-register("state", staterun, lambda args: args[:1] in (["append"], ["rewrite"]), statesetup)
+# Only append, rewrite, and pickindex <source> append read stdin: another call answers without waiting for its end.
+register(
+    "state",
+    staterun,
+    lambda args: args[:1] in (["append"], ["rewrite"]) or (len(args) == 3 and args[0] == "pickindex" and args[2] == "append"),
+    statesetup,
+)
 
 
 def controlrun(folder, args):

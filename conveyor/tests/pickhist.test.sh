@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: retired and ended history index in state.db for picks (pylib/pickhist.py, upread(), turnpicks()).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Write 25,000 lines to retried.jsonl and 25,000 lines to archive/ended.jsonl (50,000 total).
+phseed() {
+  mkdir -p "$ST/archive" || fail "could not create archive dir"
+  python3 - "$ST/retried.jsonl" "$ST/archive/ended.jsonl" <<'PY' || fail "could not seed history files"
+import json, sys
+ret_path, end_path = sys.argv[1], sys.argv[2]
+with open(ret_path, "w", encoding="utf-8") as fr, open(end_path, "w", encoding="utf-8") as fe:
+    for i in range(2500):
+        iss = 10000 + i
+        c = f"c20260101T000000-main-{iss}"
+        for s in ("picked", "worktree", "deps", "build", "review", "fix", "review", "test", "push", "blocked"):
+            fr.write(json.dumps({"card": c, "issue": iss, "step": s, "time": "2026-01-01T00:00:00Z", "tokens": {"claude": 0, "codex": 0}, "result": "ok", "sha": "", "reason": "x"}) + "\n")
+        iss_e = 20000 + i
+        ce = f"c20260102T000000-main-{iss_e}"
+        for s in ("picked", "review", "review", "test", "test", "test", "review", "test", "landed", "pushed"):
+            fe.write(json.dumps({"card": ce, "issue": iss_e, "step": s, "time": "2026-01-02T00:00:00Z", "tokens": {"claude": 0, "codex": 0}, "result": "ok", "sha": "abc", "reason": ""}) + "\n")
+PY
+}
+
+# Bug it catches (#3929 D1): upread() and turnpicks() opened and parsed all 50,000 lines of retried.jsonl and
+# archive/ended.jsonl on every pick. After state.db indexes them, both history files are made unreadable (chmod 000)
+# and turnpicks() must still pick all three ready issues with no permission error.
+t_pickhistunreadable() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
+  loop control cap 3 > /dev/null || fail "cap 3 was refused"
+  phseed
+  # Include a picked card with no GitHub issue in testactions/cards.json (E2): planstamp(), testpick(),
+  # planlinesas(), and tcback() must all avoid opening retried.jsonl and archive/ended.jsonl.
+  mkdir -p "$ST/testactions" || fail "could not create testactions dir"
+  jq -cn '{cards: [{id: "c20260101T000000-main-0", card: "c20260101T000000-main-0", title: "done", body: "Do it."}]}' > "$ST/testactions/cards.json" \
+    || fail "could not write testactions/cards.json"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1 append "$(line c20260101T000000-main-0 0 picked ok "{\"title\":\"done\",\"noIssue\":\"Card\"}")"'
+  [ "$RC" = 0 ] || fail "could not append picked card: $(cat "$T/$CASE/run.out")"
+  # Build the pick history index once in on-disk state.db while the history files are readable.
+  fx_in 'CONVEYOR_STDB_DIRECT=1 stdb pickindex all rebuild > /dev/null || exit 1'
+  [ "$RC" = 0 ] || fail "could not build pick index: $(cat "$T/$CASE/run.out")"
+  chmod 000 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || fail "could not chmod history files"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1; cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said=
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
+  local out rc_in=$RC
+  out=$(cat "$T/$CASE/run.out")
+  chmod 600 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || :
+  [ "$rc_in" = 0 ] && ! grep -q 'did not ask' <<<"$out" || fail "turnpicks failed with unreadable history files (exit $rc_in): $out"
+  ! grep -qiE 'Permission denied|PermissionError|rebuilt the' <<<"$out" || fail "turnpicks tried to open unreadable history files: $out"
+  [ "$(grep -c '^started: issue ' <<<"$out")" = 3 ] || fail "expected 3 picked cards, got $(grep -c '^started: issue ' <<<"$out"): $out"
+  grep -qx 'started: issue 7' <<<"$out" && grep -qx 'started: issue 8' <<<"$out" && grep -qx 'started: issue 9' <<<"$out" \
+    || fail "did not pick issues 7, 8, and 9: $out"
+}
+
+# Bug it catches (#3929 D2): when the pick history index in state.db was deleted, the next pick failed or missed
+# archived/retried issues instead of rebuilding the index once, logging it, and choosing the same issue.
+t_pickhistrebuild() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  mkdir -p "$ST/archive" || fail "could not create archive dir"
+  # Issue 7 is already landed in archive/ended.jsonl, so the pick must choose #8.
+  jq -cn '{card: "c20260101T000000-main-7", issue: 7, step: "landed", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc", reason: ""}' > "$ST/archive/ended.jsonl" || fail "could not write ended.jsonl"
+  jq -cn '{card: "c20260101T000000-main-99", issue: 99, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' > "$ST/retried.jsonl" || fail "could not write retried.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1; i=$(cat "$STUB/issues.json")
+    echo "first: $(upnext "$i" | jq -r ".[0].number // empty")"'
+  local first second
+  first=$(grep '^first: ' "$T/$CASE/run.out" | sed 's/^first: //')
+  [ "$first" = 8 ] || fail "expected initial pick to choose #8 (with #7 ended), got: $(cat "$T/$CASE/run.out")"
+  python3 - "$ST/state.db" <<'PY' || fail "could not delete pick index"
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("DROP TABLE IF EXISTS pickhist")
+con.execute("DROP TABLE IF EXISTS pickmeta")
+con.commit()
+con.close()
+PY
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1; i=$(cat "$STUB/issues.json")
+    echo "second: $(upnext "$i" | jq -r ".[0].number // empty")"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  second=$(grep '^second: ' <<<"$out" | sed 's/^second: //')
+  [ "$second" = 8 ] || fail "after deleting pick index, expected #8 again, got: $out"
+  grep -q 'rebuilt the ended pick index' <<<"$out" && grep -q 'rebuilt the retried pick index' <<<"$out" \
+    || fail "expected rebuild log lines for ended and retried, got: $out"
+}
+
+# Bug it catches: when retried.jsonl changed outside stdb (line count differs from pickmeta), the next pick used stale
+# index rows instead of rebuilding from the file once and logging it.
+t_pickhistdrift() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  : > "$ST/retried.jsonl" || fail "could not create retried.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'i=$(cat "$STUB/issues.json"); echo "before: $(upnext "$i" retried | jq -c "map(.number)")"'
+  grep -qx 'before: \[\]' "$T/$CASE/run.out" || fail "expected empty retried queue before edit: $(cat "$T/$CASE/run.out")"
+  # External append bypassing stdb append retried.
+  jq -cn '{card: "c20260101T000000-main-8", issue: 8, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/retried.jsonl" || fail "could not append retried.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'i=$(cat "$STUB/issues.json"); echo "after: $(upnext "$i" retried | jq -c "map(.number)")"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'after: \[8\]' <<<"$out" || fail "expected retried queue to include #8 after external append: $out"
+  grep -q 'rebuilt the retried pick index' <<<"$out" || fail "expected rebuild log after line count drift: $out"
+}
+
+# Bug it catches (E1): when cX's start (replaces, no plan) and grown (filed + slices[].files) lines moved to
+# retried.jsonl, pickhist dropped grown.slices[].files, start.time, start.handed, and start.step, so testpick()
+# picked D (Depends on: #101) while its replacement slice #102 was still open.
+t_pickhistretrieddeps() {
+  setup '[]'
+  jq -cn '{card: "cX", issue: 7, step: "start", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", replaces: [{n: 101, files: ["a.sh"], open: true}]},
+    {card: "cX", issue: 7, step: "grown", time: "2026-11-01T00:00:02Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", grown: {filed: [102], slices: [{files: ["a.sh"]}]}}' > "$ST/retried.jsonl" \
+    || fail "could not write retried.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{id: "D", title: "d", body: "Do d.\n\nDepends on: #101"}]}' > "$ST/testactions/cards.json" \
+    || fail "could not write testactions/cards.json"
+  printf '[%s]' "$(issue 102 2026-01-01)" > "$T/$CASE/iss102" || fail "could not write iss102"
+  printf '[%s]' "$(issue 104 2026-01-01)" > "$T/$CASE/iss104" || fail "could not write iss104"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1; stdb pickindex retried rebuild > /dev/null || exit 1
+    echo "open102: $(TCPROBE=id testpick "$(cat "$T/$CASE/iss102")")"
+    echo "open104: $(TCPROBE=id testpick "$(cat "$T/$CASE/iss104")")"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && grep -qx 'open102: ' <<<"$out" && grep -q '^open104: c:D ' <<<"$out" \
+    || fail "testpick with retried replaces/grown lines did not hold D on #102 or allow D on #104 (exit $RC): $out"
+}
+
+# Bug it catches (E6): with main red and lanes enabled, cardsseen() opened archive/ended.jsonl, redpick() read
+# stdb ask lines retried for .was, and partshut() checked retried ids with stdb ask lines retried | grep.
+t_pickhistredunreadable() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control cap 2 > /dev/null && loop control lanes '[["red"],["issue"]]' > /dev/null || fail "could not set cap/lanes"
+  mkdir -p "$ST/archive" "$ST/testactions" || fail "could not create dirs"
+  jq -cn '{card: "c20260101T000000-main-0", issue: 0, step: "landed", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc", reason: ""}' > "$ST/archive/ended.jsonl" || fail "could not write ended.jsonl"
+  jq -cn '{card: "c20260101T000001-main-0", issue: 0, step: "picked", time: "2026-01-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", mainRed: "deadbeef2"}' > "$ST/retried.jsonl" || fail "could not write retried.jsonl"
+  jq -cn '{reds: [
+    {sha: "deadbeef1", card: "c20260101T000000-main-0", cases: [{case: "a", file: "a.test.sh"}]},
+    {sha: "deadbeef2", card: null, cases: [{case: "b", file: "b.test.sh"}]}
+  ]}' > "$ST/mainred.json" || fail "could not write mainred.json"
+  # Also include a shut sibling and an unpicked part waiting on it to exercise partshut() against retried.jsonl.
+  jq -cn '{cards: [
+    {id: "c20260101T000002-main-0", card: "c20260101T000002-main-0", title: "sib", body: "Sib."},
+    {id: "c20260101T000003-main-0", card: null, title: "waiter", body: "Wait.\n\nDepends on: c20260101T000002-main-0"}
+  ]}' > "$ST/testactions/cards.json" || fail "could not write testactions/cards.json"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1; append "$(line c20260101T000002-main-0 0 picked ok "{\"title\":\"sib\",\"noIssue\":\"Card\"}")"
+    append "$(line c20260101T000002-main-0 0 closed ok "{\"reason\":\"$SHUT\"}")"
+    stdb pickindex all rebuild > /dev/null || exit 1'
+  [ "$RC" = 0 ] || fail "could not seed records or build pick index: $(cat "$T/$CASE/run.out")"
+  chmod 000 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || fail "could not chmod history files"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1; cd "$R" || exit 8
+    echo "seen: $(printf "c20260101T000000-main-0\nc_missing\n" | cardsseen)"
+    echo "probe: $(REDPROBE=1 redpick)"
+    echo "pick: $(locked redpick)"
+    echo "was: $(jq -c ".reds[] | select(.sha == \"deadbeef2\") | .was // []" "$MAINRED")"
+    partshut "$(jq -c .cards "$TACARDS")" "$(stdb ask issue cards 0)" > /dev/null
+    echo "partshut: $(stdb ask issue cards 0 | jq -sc "map(select(.step == \"blocked\") | .waitsOn)")"'
+  local out rc_in=$RC
+  out=$(cat "$T/$CASE/run.out")
+  chmod 600 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || :
+  [ "$rc_in" = 0 ] || fail "red/partshut failed with unreadable history files (exit $rc_in): $out"
+  ! grep -qiE 'Permission denied|PermissionError|rebuilt the' <<<"$out" || fail "tried to open unreadable history files: $out"
+  grep -qx 'seen: \["c20260101T000000-main-0"\]' <<<"$out" || fail "cardsseen missed archived card: $out"
+  grep -qx 'probe: red' <<<"$out" || fail "REDPROBE redpick did not return red: $out"
+  grep -q '^pick: c.* 0 false$' <<<"$out" || fail "redpick did not pick fix card: $out"
+  grep -q '^was: \[.*"c20260101T000001-main-0"' <<<"$out" || fail "redpick missed retried mainRed card in .was: $out"
+  grep -qx 'partshut: \["c20260101T000002-main-0"\]' <<<"$out" || fail "partshut did not block waiting part: $out"
+}
+
+# Bug it catches (E7): qended() replaced archive/ended.jsonl without updating pickhist/pickmeta, so the next pick
+# logged a rebuild after the engine's own write.
+t_pickhistqended() {
+  setup '[]'
+  mkdir -p "$ST/archive" "$T/$CASE/q" || fail "could not create dirs"
+  jq -cn '{card: "c1", issue: 1, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' > "$ST/archive/ended.jsonl" || fail "could not write ended.jsonl"
+  jq -cn '{record: ({card: "c1", issue: 1, step: "landed", time: "2026-01-01T00:05:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc", reason: ""} | tojson)}' > "$T/$CASE/q/cards-2026-01" || fail "could not write q file"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1; . "$HERE/lib/qsplit.sh" || exit 1
+    stdb pickindex ended rebuild > /dev/null 2>&1 || exit 1
+    qended "$T/$CASE/q/cards-2026-01" || exit 1
+    echo "rows: $(stdb ask pickhist ended | jq -sc "map(.step)")"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] || fail "qended test failed (exit $RC): $out"
+  ! grep -q 'rebuilt the ended pick index' <<<"$out" || fail "qended left ended pick index stale and triggered rebuild: $out"
+  grep -qx 'rows: \["picked","landed"\]' <<<"$out" || fail "pickhist ended did not include put-back landed record: $out"
+}

@@ -23,6 +23,8 @@ import os
 import sqlite3
 import sys
 
+from . import pickhist
+
 TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "declined.jsonl",
           "samples": "samples.jsonl", "limit": "limit.jsonl", "guardlog": "guard-transitions.jsonl"}
 # The end of an insert into cardlast: a card's row is replaced only by a later row (a higher n) of that card.
@@ -79,29 +81,16 @@ def turn(folder):
         memory(folder, -1)
 
 
-def connect(folder):
-    if os.environ.get("CONVEYOR_STDB_MEM") == "1":
-        e = memory(folder)
-        if e[0] is None:
-            e[0] = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
-        db = e[0]
-        # A request that failed in its transaction left it open: the next one starts from the last commit.
-        if db.in_transaction:
-            db.rollback()
-    else:
-        db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None)
-    # No wait for the disk on each commit: a commit lost to a crash is taken from the files again at the next call.
-    db.execute("PRAGMA synchronous=NORMAL")
+def _migrate(db, version):
+    if version == 0:
+        db.execute("PRAGMA journal_mode=WAL")
+    db.execute("BEGIN IMMEDIATE")
+    # Another caller may have upgraded the database while we waited for the lock.
     version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version >= 4:
+        db.commit()
+        return
     if version < 3:
-        if version == 0:
-            db.execute("PRAGMA journal_mode=WAL")
-        db.execute("BEGIN IMMEDIATE")
-        # Another caller may have upgraded the database while we waited for the lock.
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version >= 3:
-            db.commit()
-            return db
         # Version 3 adds guardlog to existing history tables.
         db.execute("CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, size INTEGER NOT NULL, sum TEXT NOT NULL)")
         for t in TABLES:
@@ -125,8 +114,27 @@ def connect(folder):
                        "DELETE FROM cardlast WHERE card = old.card AND n = old.n; "
                        "INSERT OR IGNORE INTO cardlast (card, n, issue, step, time, line) SELECT card, n, issue, step, "
                        "time, line FROM cards WHERE card = old.card ORDER BY n DESC LIMIT 1; END")
-        db.execute("PRAGMA user_version=3")
-        db.commit()
+    pickhist.create_schema(db)
+    db.execute("PRAGMA user_version=4")
+    db.commit()
+
+
+def connect(folder):
+    if os.environ.get("CONVEYOR_STDB_MEM") == "1":
+        e = memory(folder)
+        if e[0] is None:
+            e[0] = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+        db = e[0]
+        # A request that failed in its transaction left it open: the next one starts from the last commit.
+        if db.in_transaction:
+            db.rollback()
+    else:
+        db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None)
+    # No wait for the disk on each commit: a commit lost to a crash is taken from the files again at the next call.
+    db.execute("PRAGMA synchronous=NORMAL")
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version < 4:
+        _migrate(db, version)
     return db
 
 

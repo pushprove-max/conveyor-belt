@@ -32,7 +32,7 @@ partshut() { # <the record's cards json> <the card lines read, one a line>
   while IFS=$'\t' read -r i k why; do
     [ -n "$i" ] || continue
     c=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
-    if [ -z "$c" ] || [ -n "$(stdb ask card "$c")" ] || stdb ask lines retried | grep -F "\"card\":\"$c\"" >/dev/null; then c=$(tcfree "$rec"); fi
+    if [ -z "$c" ] || [ -n "$(stdb ask card "$c")" ] || [ "$(stdb ask hascard retried "$c")" = true ]; then c=$(tcfree "$rec"); fi
     # The record names the card first: a blocked line with no entry naming it would leave the part to be blocked again.
     l='.[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c | .depBlocks = (.depBlocks // []) + [$c])'
     jq -c --argjson i "$i" --arg c "$c" "{cards: (.cards | $l)}" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \

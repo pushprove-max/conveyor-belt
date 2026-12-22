@@ -164,15 +164,32 @@ PLANSUM='def plansum: map([.card, .step, .time]) | sort;'
 # records say (lines) of each of them (by number) and of each card the record of the cards with no GitHub issue names
 # ("c:<card>"), and of that card in the retried file ("r:<card>").
 planstamp() { # <the open issues json> <the control record>
-  local tc l r
+  local tc l r c
+  local -a cids=() q=()
   [ "${PICKPASS:-}" = plan ] || return 0
   tc=$(jq -c '[.cards[]? | .card | strings]' "${TACARDS:-}" 2>/dev/null) || tc='[]'
-  planput ctl "$2" && planput issues "${1:-[]}" && l=$(stdb ask lines cards) && r=$(stdb ask lines retried) && l=$(jq -Rcn --slurpfile i <(printf '%s' "${1:-[]}") --argjson tc "$tc" --rawfile r <(printf '%s' "$r") "$PLANSUM"'[inputs | fromjson? | objects] as $l
-    | [$r | split("\n")[] | fromjson? | objects] as $r
+  planput ctl "$2" && planput issues "${1:-[]}" && l=$(stdb ask lines cards) || return 1
+  if [ "$tc" = '[]' ]; then
+    r='{}'
+  elif pickhist_live; then
+    mapfile -t cids < <(jq -r 'unique[]' <<<"$tc")
+    for c in "${cids[@]}"; do
+      [ ${#q[@]} = 0 ] || q+=(--)
+      q+=(pickcard retried "$c")
+    done
+    r=$(stdb ask "${q[@]}") || return 1
+    r=$(printf '%s\n' "$r" | jq -Rcn --argjson cs "$(jq -c 'unique' <<<"$tc")" '
+      [inputs | fromjson] as $rows
+      | [$cs, $rows] | transpose | map(select(.[1] != []) | {key: "r:\(.[0])", value: .[1]}) | from_entries') || return 1
+  else
+    r=$(olds) && r=$(jq -Rcn --argjson tc "$tc" "$PLANSUM"'[inputs | fromjson? | objects]
+      | map(select(.card | IN($tc[]))) | group_by(.card) | map({key: "r:\(.[0].card)", value: plansum}) | from_entries' <<<"$r") || return 1
+  fi
+  l=$(jq -Rcn --slurpfile i <(printf '%s' "${1:-[]}") --argjson tc "$tc" --slurpfile r <(printf '%s' "$r") "$PLANSUM"'[inputs | fromjson? | objects] as $l
     | [$i[0][]?.number | tostring] as $n
     | ($l | map(select(.issue | tostring | IN($n[]))) | group_by(.issue) | map({key: (.[0].issue | tostring), value: plansum}) | from_entries)
       + ($l | map(select(.card | IN($tc[]))) | group_by(.card) | map({key: "c:\(.[0].card)", value: plansum}) | from_entries)
-      + ($r | map(select(.card | IN($tc[]))) | group_by(.card) | map({key: "r:\(.[0].card)", value: plansum}) | from_entries)' <<<"$l") && planput lines "$l"
+      + $r[0]' <<<"$l") && planput lines "$l"
 }
 # A candidate this commit took (<issue>, or c:<entry id> of a card with no GitHub issue): a later commit on the same plan
 # (the turn's next pick) passes it over, as one no failed check. In a loop's turn (PICKTURN) the list is the turn's,
@@ -265,9 +282,15 @@ plancard() { # <the plan's record> <index> <the record> <the control record>
 # the card records' lines alone were as the plan read them (none) and a follow-up started beside the part.
 planlinesas() { # <card>
   local l r
-  l=$(stdb ask card "$1") && r=$(stdb ask retriedcard "$1") \
+  l=$(stdb ask card "$1") \
     && [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "c:$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] \
-    && [ "$(jq -Rcn --arg c "$1" "$PLANSUM"'[inputs | fromjson? | objects | select(.card == $c)] | plansum' <<<"$r")" = "$(jq -c --arg k "r:$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ]
+    || return 1
+  if pickhist_live; then
+    r=$(stdb ask pickcard retried "$1") || return 1
+  else
+    r=$(stdb ask retriedcard "$1") && r=$(jq -Rcn --arg c "$1" "$PLANSUM"'[inputs | fromjson? | objects | select(.card == $c)] | plansum' <<<"$r") || return 1
+  fi
+  [ "$r" = "$(jq -c --arg k "r:$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ]
 }
 # True when <entry>, a review follow-up of #N, has each card of a split part of #N in <the record> with its lines as
 # the plan read them (planlinesas()); true for any other entry.
@@ -293,7 +316,7 @@ tctake() { # <the record's cards json> <index> <kind> <lock>
   local rec=$1 i=$2 k=$3 lock=$4 card l
   ! ghmissed || { exec {lock}>&-; echo again; return 0; }; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; } # the pick's commit lacked a GitHub read: it picks nothing
   card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
-  if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; then card=$(tcfree "$rec"); fi
+  if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ]; then card=$(tcfree "$rec"); fi
   jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$(lockstamp "$l")" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
@@ -354,14 +377,14 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpi
   local lock rec have c k l p
   [ -s "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards due to be given back wait for a later pick" >&2; return 1; }
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(stdb ask issue cards 0) && have=$l$'\n'$(endedrecs) || { exec {lock}>&-; return 1; }
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(stdb ask issue cards 0) && have=$l$'\n'$(pickended) || { exec {lock}>&-; return 1; }
   while read -r c k; do
     [ -n "$c" ] || continue
     if [ -z "$k" ]; then tcretry "$c"; elif DEPBACK=1 retry "$c" > /dev/null 2>&1; then partfreed "$c"; fi
   done < <(printf '%s\n%s\n' "$rec" "$l" | jq -Rrn "$CARDENDS"'input | fromjson as $r | cardends as $end
     | $r[] | (.depBlocks // []) as $d | (.was // [])[] | strings | select($end[.].step == "blocked") | if IN($d[]) then "\(.) dep" else . end')
   [ -n "${ONLY:-}" ] || for c in $(tcfirst "$rec" "$have" "$1"); do tcretry "$c"; done
-  [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && endedrecs) && have=$(partfree "$rec" "$have") \
+  [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && pickended) && have=$(partfree "$rec" "$have") \
     && { p=$(printf '%s\n%s\n' "$rec" "${2:-}" | jq -cen "$PARENTDEPS"'input as $r | input | arrays
         | (map(objects | select(.pdeps != null or .punread != null) | {key: (.parent | tostring), value: ({pdeps, punread} | with_entries(select(.value != null)))}) | from_entries) as $s
         | $r | parentdeps($s; .)' 2>/dev/null) \

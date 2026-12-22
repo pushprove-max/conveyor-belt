@@ -119,16 +119,16 @@ stdb() {
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
-    case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; *) t=cards ;; esac
+    case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; pickhist|hascard|pickcard) t='' ;; *) t=cards ;; esac
     for t in $t; do
       [[ $t =~ ^(cards|retried|declined|samples|limit)$ ]] || { k=''; break; }
       k+=$(p_filekey "${STATE%/*}/$t.jsonl" || echo "none ${STATE%/*}/$t.jsonl")$'\n'
     done
   fi
-  # Only append and rewrite read stdin. stdb_rpc sends the daemon all the stdin it can read until the answer comes, so
+  # Only append, rewrite, and pickindex <source> append read stdin. stdb_rpc sends the daemon all the stdin it can read until the answer comes, so
   # each other call gets /dev/null: a caller's stdin (the card list control resume reads line by line) stays unread.
   if [ -z "$k" ]; then
-    case ${1:-} in append|rewrite) PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" ;; *) PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
+    case ${1:-} in append|rewrite) PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" ;; pickindex) if [ "${3:-}" = append ]; then PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@"; else PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null; fi ;; *) PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
     return
   fi
   printf -v q '%q ' "${@:2}"
@@ -152,7 +152,6 @@ stdbkeeps() {
   local a
   {
     stdb ask lines cards
-    stdb ask lines retried
     stdb ask lines declined
     if [ -s "${STATE%/*}/limit.jsonl" ]; then
       while IFS= read -r a; do stdb ask limit "$a"; done < <(printf '\n'; acctnames | jq -r '.[]')
@@ -214,6 +213,10 @@ skipunknown() {
   printf '%s' "$all" 2>/dev/null | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") - 2>/dev/null
 }
 olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines retried; else cat -- "$READ_OLD"; fi; }
+# True when picks read the live state files and may use state.db's pick history index without opening retried.jsonl or ended.jsonl.
+pickhist_live() { [ -z "${UPREC:-}" ] && [ -z "${DRYPICK:-}" ] && [ "$READ" = "$STATE" ] && [ "$READ_OLD" = "$RETRIED" ] && [ -z "${READ_ENDED:-}" ]; }
+pickretried() { if pickhist_live; then stdb ask pickhist retried; else olds; fi; }
+pickended() { if pickhist_live; then stdb ask pickhist ended; else endedrecs; fi; }
 # The lines of finished cards moved out of the live records: one gzip file a month, cards-YYYY-MM.jsonl.gz, each run
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
 # prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
@@ -271,13 +274,26 @@ cardall() { # <card>
 # Of the cards on the input (one a line), those with a line in the ended list or the card records (as cardall()), as a
 # JSON array: one read of each for all of them, not one cardall() each (95 cards took 5 s of each main-red pick, #2562).
 cardsseen() {
-  local ids o=() c
+  local ids=() cids=() o=() eo=() h=() e c i
   mapfile -t ids
-  for c in "${ids[@]}"; do [ -z "$c" ] || o+=(card "$c" --); done
-  [ ${#o[@]} != 0 ] || { echo '[]'; return 0; }
+  for c in "${ids[@]}"; do [ -z "$c" ] || cids+=("$c"); done
+  [ ${#cids[@]} != 0 ] || { echo '[]'; return 0; }
+  for c in "${cids[@]}"; do o+=(card "$c" --); done
   unset 'o[-1]'
-  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
-  ( { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${ids[@]}" )
+  if pickhist_live; then
+    for c in "${cids[@]}"; do eo+=(hascard ended "$c" --); done
+    unset 'eo[-1]'
+    e=$(stdb ask "${eo[@]}") || return 1
+    mapfile -t h <<<"$e"
+    [ "${#h[@]}" = "${#cids[@]}" ] || return 1
+    e=''
+    for i in "${!cids[@]}"; do [ "${h[i]}" != true ] || e+="${cids[i]}"$'\n'; done
+    # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+    ( stdb ask "${o[@]}" | jq -Rcn --rawfile e <(printf '%s' "$e") --args '([inputs | fromjson? | objects | .card | strings] + ($e | split("\n") | map(select(. != ""))) | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${cids[@]}" )
+  else
+    # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+    ( { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${cids[@]}" )
+  fi
 }
 # The archive run, which moves finished cards' lines there (archiverun(), at the start of a loop turn).
 . "$HERE/lib/archive.sh" || exit 1

@@ -63,11 +63,11 @@ upnext() { # <open issues json> [retried] [all] [the control record, when the ca
 }
 # upnext()'s reading of the queue, every time it is called. jq's status 3 is a compile error: upnext.jq does not fit the defs given with it (the file is read at the loop's commit, jqran(), lib/paths.sh, so a new commit's file no longer meets old defs: #2645); said in one line, and marked for the loop's turn (PICKJQ, run()), which restarts on the new code at once when its code is stale (turnbroke(), lib/run.sh).
 upread() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
-  local c=${4:-} sh cards old gd n tsv e rc prog is off
+  local c=${4:-} sh gd n tsv rc prog is off td
   # While the release limit is on (RELONLY, set by pick(), overlap() and drypick() from rellimit()), only that release's issues:
   # filtered inside jq below so one upread() serves batch plan reads (UPREAD_ALL, UPREAD_RET, UPREAD_LN) too.
   [ -n "$c" ] || c=$(ctl) || return 1
-  jqran prog upnext.jq && packget test.surveyHour sh && is=$(benefitmarked "$1") && is=$(ownbodied "$is") || return 1 # is: the issues as benefitwait reads them (lib/benefit.sh), and as bodylines reads a slice's note (lib/grow.sh); prog: upnext.jq of the loop's commit, which fitsits defs below (lib/paths.sh)
+  jqran prog upnext.jq && packget test.surveyHour sh && is=$(benefitmarked "$1") && is=$(ownbodied "$is") || return 1 # is: the issues as benefitwait reads them (lib/benefit.sh), and as bodylines reads a slice's note (lib/grow.sh); prog: upnext.jq of the loop's commit, which fits its defs below (lib/paths.sh)
   # The open issues whose own seats' accounts are at the guard: the pick, the same-file check, the dry pick and the
   # Board's order all leave them out, so none of them names an issue the loop will not start.
   # None held starts no jq to write the empty list (#1542). The list goes to jq as a file, not an argument: a big list
@@ -75,26 +75,32 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
   gd=$(jq -r --slurpfile i <(printf '%s' "$1") 'select((.guard // .guard5h) != null) | .cards // {} | keys[] | select(tonumber? | IN($i[0][].number))' <<<"$c" \
     | while read -r n; do ! cardheld "$c" "$n" || echo "$n"; done) || return 1
   [ -z "$gd" ] && gd='[]' || gd=$(jq -cs . <<<"$gd") || return 1
+  td=$(mktemp -d) || return 1
   # Read first, one after the other: a read that fails stops the pick (a process substitution's failure is not
   # passed back, and jq would read no cards at all, so every issue with a card would be picked again).
-  if [ -n "${UPREC:-}" ]; then cards=$(<"$UPREC") && old=$(<"$UPOLD") || return 1
-  else cards=$(recs) && old=$(olds) || return 1; fi
+  # Live picks read retired and ended history from state.db's pick index without opening those files (pickhist_live()).
+  if pickhist_live; then stdb ask -o "$td/e" pickhist ended -- -o "$td/retried" pickhist retried && recs > "$td/live" || { rm -rf "$td"; return 1; }
+  elif [ -n "${UPREC:-}" ]; then cp -- "$UPREC" "$td/live" && cp -- "$UPOLD" "$td/retried" && endedrecs > "$td/e" || { rm -rf "$td"; return 1; }
+  else recs > "$td/live" && olds > "$td/retried" && endedrecs > "$td/e" || { rm -rf "$td"; return 1; }; fi
   # Each card of the landed list (landedall(), lib/records.sh) as its landed line, and the end lines of the ended list
-  # (endedrecs()): their lines went to the archive, and their issues are still taken, landed or shut. They go before the
-  # live lines, as older cards: an issue's newest card is a live one (landed(), DEPS; the issues filing slices).
-  tsv=$(landedall) && e=$(endedrecs) || return 1
-  [ -z "$e" ] || cards=$e$'\n'$cards
-  [ -z "$tsv" ] || cards=$(jq -cR 'split("\t") | select(length >= 2 and (.[1] | test("^[0-9]+$")))
-    | {card: .[0], issue: (.[1] | tonumber), step: "landed", sha: (.[2] // ""), time: (.[3] // "")}' <<<"$tsv")$'\n'$cards || return 1
+  # (endedrecs(), or the pickhist index on a live pick): their lines went to the archive, and their issues are still
+  # taken, landed or shut. They go before the live lines, as older cards: an issue's newest card is a live one
+  # (landed(), DEPS; the issues filing slices).
+  tsv=$(landedall) || { rm -rf "$td"; return 1; }
+  { { [ -z "$tsv" ] || jq -cR 'split("\t") | select(length >= 2 and (.[1] | test("^[0-9]+$")))
+      | {card: .[0], issue: (.[1] | tonumber), step: "landed", sha: (.[2] // ""), time: (.[3] // "")}' <<<"$tsv"; } && cat "$td/e" "$td/live"; } > "$td/cards" || { rm -rf "$td"; return 1; }
   # The landed commits of the cards with no GitHub issue that main does not hold (offmain(), lib/lane.sh): such a card
   # is not done (upnext.jq). Main unread, or a read that fails: none, and each landed line is done, as slicetake() reads it.
   # A command that did not load lib/lane.sh is refused, not read as none: its pick counted every landing done.
-  declare -F offlanded >/dev/null || { echo "conveyor: the pick needs offlanded() (lib/lane.sh), which this command did not load" >&2; return 1; }
-  off=$(offlanded <<<"$cards") || off=''
-  jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --rawfile off <(printf '%s' "$off") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
+  declare -F offlanded >/dev/null || { rm -rf "$td"; echo "conveyor: the pick needs offlanded() (lib/lane.sh), which this command did not load" >&2; return 1; }
+  off=$(offlanded < "$td/cards") || off=''
+  rc=0
+  jq -c --slurpfile cards "$td/cards" --slurpfile retried "$td/retried" --rawfile off <(printf '%s' "$off") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
     --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson rel "${RELONLY:-null}" --arg upall "${UPREAD_ALL:-}" --arg upret "${UPREAD_RET:-}" --arg upln "${UPREAD_LN:-}" --argjson lonly "${UPREAD_LONLY:-null}" --arg lmode "${UPREAD_LMODE:-}" \
-    "$DEPS$SEE$BENEFIT$BODYLINES$SPLITUNREC$LEVEL$OPENEDBY$UPREADY def tadone: $TADONE; def _run(\$only; \$mode; \$all): ($prog"$'\n'") | map(del(.benefitmarked, .ownbody)) | if \$rel == null then . else map(select(.number | IN(\$rel.issues[]))) end; (if \$upall != \"\" then _run(\$only; \$mode; \"all\") as \$a | (\$a | map(select(upready) | .stuck = false)), \$a else _run(\$only; \$mode; \$all) end), (if \$upret != \"\" then _run(\$only; \"retried\"; \"\") | map(.number) else empty end), (if \$upln != \"\" then _run(\$lonly; \$lmode; \"\") else empty end)" <<<"$is" || { rc=$?; [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }
+    "$DEPS$SEE$BENEFIT$BODYLINES$SPLITUNREC$LEVEL$OPENEDBY$UPREADY def tadone: $TADONE; def _run(\$only; \$mode; \$all): ($prog"$'\n'") | map(del(.benefitmarked, .ownbody)) | if \$rel == null then . else map(select(.number | IN(\$rel.issues[]))) end; (if \$upall != \"\" then _run(\$only; \$mode; \"all\") as \$a | (\$a | map(select(upready) | .stuck = false)), \$a else _run(\$only; \$mode; \$all) end), (if \$upret != \"\" then _run(\$only; \"retried\"; \"\") | map(.number) else empty end), (if \$upln != \"\" then _run(\$lonly; \$lmode; \"\") else empty end)" <<<"$is" || rc=$?
+  rm -rf "$td"
+  [ "$rc" = 0 ] || { [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }
 }
 # One Conveyor per machine (docs/setup.md, Run): the machine's settings are the host file's, over every project's loop.
 # cap is the most cards building, reviewing or testing at once on this machine across every project (each project's
@@ -213,7 +219,7 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
   # card records or the ended list). Those lines unread: only an entry with no card, as testpick() then takes only those.
   # The engine's own main-red fix cards (MAINRED's reds, run.sh redfix()) count as such a card too: one of the loop's in
   # progress that does not wait for main holds the slot beyond the cap (self-heals entry h5b3b634e0177).
-  local had h=true fix; had=$(stdb ask issue cards 0 && echo && endedrecs) || { had=''; h=false; }
+  local had h=true fix; had=$(stdb ask issue cards 0 && echo && pickended) || { had=''; h=false; }
   fix=$(jq -c '[.reds[]?.card | strings]' "${MAINRED:-/dev/null}" 2>/dev/null) && [ -n "$fix" ] || fix='[]'
   jq -c \
     --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson fix "$fix" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" "$TAREDFIX"'select(all($own[] | select(IN($fix[])); $lv[0][.].mainWait? != null)) | ([$own[] | $lv[0][.].mainWait.cases[]? | strings
@@ -307,7 +313,7 @@ rellimit() { # <the open issues json, as the pick was given them>
     if [ "$k" = red ]; then
       while :; do
       # Read first (a read that fails stops the pick), and given to jq as files: a long history is over the argument limit.
-      fc=$(endedrecs) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
+      fc=$(pickended) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
         && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") && ys=$(relfixtexts "${1:-[]}") \
         && set=$(relfixset "$f" "${1:-[]}" "$ys" "${ta:-[]}" "$hd" "$fc") \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing is picked this turn" >&2; return 1; }
@@ -375,7 +381,7 @@ edited() { # <control record> <open issues json>
     [ "$s" = "$(jq -r --argjson n "$n" '.[] | select(.n == $n) | .sum' <<<"$x")" ] || ch+=",\"$n\":\"$s\""
   done
   [ -n "$ch" ] || { printf '%s\n' "$1"; return 0; }
-  cards=$(recs) && old=$(olds) || return 1
+  cards=$(recs) && old=$(pickretried) || return 1
   jq -c --argjson c "$1" --argjson ch "{${ch#,}}" --slurpfile cards <(printf '%s\n%s' "$cards" "$old" | jq -cR 'fromjson? | objects | select(.step == "picked")') \
     '[.[] | select($ch[.n | tostring]) | . as $e | select(any($cards[]; .issue == $e.n and (.time // "") >= $e.at) | not)] as $h
     | reduce $h[] as $e ($c; ($e.n | tostring) as $k
@@ -547,7 +553,7 @@ pickbeyond() { # <retried or ""> <the open issues, as asked() gives them>; in pi
 pickslices() { # <issue> <the open issues>
   jq -e --argjson n "$1" "$GROWSLICE"'map(select(.number == $n))[0] |
     (.body // "" | tostring | split("\n") | sliceby("[0-9]+")) != null' <<<"$2" >/dev/null 2>&1 || { echo '[]'; return 0; }
-  { endedrecs; recs; olds; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "split") | .split.filed? | arrays | .[] | numbers] | unique'
+  { pickended; recs; pickretried; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "split") | .split.filed? | arrays | .[] | numbers] | unique'
 }
 # The fields of <issue>'s picked line (pickrun()), from <the open issues>: its title, created time, origin
 # (cardorigin(), with the slices pickslices() reads), what it depends on, optional key (when non-empty), url (when
@@ -683,7 +689,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   again=${n#* }; n=${n% *}
   # A card id is its second, its project and its issue. One retried within the second its blocked card was picked in waits for
   # the next: the two would share a kept folder, and the patch kept there is what the new card starts from.
-  while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-$n"; stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; do sleep 1; done
+  while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-$n"; [ "$(stdb ask hascard retried "$card")" = true ]; do sleep 1; done
   l=$(line "$card" "$n" picked ok "$f") && pickedput "$l" "$n" "$card" && plantook "$n" && echo "$card $n $again"
 }
 

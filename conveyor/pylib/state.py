@@ -27,6 +27,10 @@ Usage: state.py <state folder> <command> ...
                             failed, 1 when the file is not a regular file or cannot be opened. The control record's
                             hold of a split's umbrella uses it (ctlput(), lib/control.sh). A folder: it and the
                             folder it is in (its own entry), as block()'s kept folder (keptsync(), lib/push.sh).
+  pickindex <retried|ended|all> [append|rewrite|rebuild]
+                            maintain the compact pick history index in state.db (pylib/pickhist.py): append reads the
+                            newly appended lines of one source (retried or ended) on stdin and updates its rows;
+                            rewrite and rebuild rebuild from the file.
   ask [-o <file>] <question> [<arg>...] [-- [-o <file>] <question> ...]
                             several questions in one call, answered from one reading of the database: each answer's
                             lines go to its -o file, else to stdout, in order.
@@ -57,6 +61,9 @@ Questions (cards is the card records, retried the lines `retry` took out of them
   samples                   the samples of the last 20160 lines that have a time and a slots count
   limit <account>           the readings of the last 4000 lines with a percent and a time, of that account ("" the
                             default login's)
+  pickhist <source>         projected pick-relevant lines of retried or ended from the state.db pick history index
+  hascard <source> <card>   true when the pickhist index of <source> (retried or ended) holds <card>, else false
+  pickcard <source> <card>  JSON list of pickhist row fields for <card> in <source> (retried or ended), [] when absent
 
 state.py --daemon <sock>    serves the commands above on the Unix socket <sock>, as pylib/daemon.py does (see its
                             usage): the module state of that daemon, each call one connection in the stdb_rpc wire
@@ -71,7 +78,7 @@ import types
 from datetime import datetime
 
 try:
-    from . import tables
+    from . import pickhist, tables
 except ImportError:
     if __package__:
         raise
@@ -79,11 +86,11 @@ except ImportError:
     # relative imports (here and in schema() and the daemon's start) are the package's.
     sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
     __package__ = "pylib"
-    from . import tables
+    from . import pickhist, tables
 TABLES, MEMS, connect, opened = tables.TABLES, tables.MEMS, tables.connect, tables.opened
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
-             "samples": 0, "limit": 1, "issuecards": 2}
+             "samples": 0, "limit": 1, "issuecards": 2, "pickhist": 1, "hascard": 2, "pickcard": 2}
 # The daemon module (pylib/daemon.py) when it serves this one's calls (its state module's setup sets it), else None.
 DAEMON: "types.ModuleType | None" = None
 
@@ -143,6 +150,43 @@ def check(folder, t):
     return 1 if t != "-" and any(k == "bad" for _, _, k in out) else 0
 
 
+def _write_append(path, folder, t, data, durable):
+    pre_key = pickhist.stat_key(path) if t == "retried" else None
+    with open(path, "ab") as f:
+        f.write(data)
+        # With <durable>, on disk before the append returns: the line comes just before an action outside that
+        # only it records (a split's plan before its slices are filed on GitHub, lib/slices.sh), and a power cut
+        # that lost it would leave that action unknown. A sync that fails fails the append with 3, not 1: the
+        # line is in the file, so the caller must not write it again (record(), lib/records.sh), and it must not
+        # act on it as kept. Bug: the line was left in the page cache, and the next card filed the slices again.
+        # A move to the retried file is synced too (moveout(), lib/issues.sh): the records lose the moved lines
+        # next, and those can be synced ones. Other lines are not synced: their callers (a pick) act on the append's 0,
+        # and a sync error that failed them would leave a line with nothing done for it.
+        # The state folder is synced after the file: a file made just now (a retried file that was not there) is
+        # reached through the folder's entry, and a power cut that lost that entry would lose the synced lines with
+        # it. Bug: a retry synced the new retried file alone, and a power cut that kept the records' rewrite lost
+        # the split's plan from both files.
+        if durable:
+            synced = ondisk(f, folder, path)
+        else:
+            f.flush()
+            synced = True
+        post_st = os.fstat(f.fileno()) if t == "retried" else None
+    return synced, pre_key, post_st
+
+
+def _sync_after_append(db, folder, t, pre_key, post_st, data):
+    if not db:
+        return
+    try:
+        sync(db, folder, t)
+        if t == "retried" and pre_key is not None and post_st is not None:
+            pickhist.on_append(db, folder, "retried", pre_key, post_st, data)
+        db.commit()
+    except sqlite3.Error as e:
+        print(f"state.py: the database did not take the lines ({e}); it takes them from the file next", file=sys.stderr)
+
+
 def append(folder, t, durable=False):
     data = stdin()
     if not data:
@@ -160,35 +204,15 @@ def append(folder, t, durable=False):
         db = opened(folder, [t])
     except (sqlite3.Error, OSError) as e:
         print(f"state.py: the database could not be read ({e}); the lines go to the file alone", file=sys.stderr)
-    path, synced = os.path.join(folder, TABLES[t]), True
+    path = os.path.join(folder, TABLES[t])
     try:
-        with open(path, "ab") as f:
-            f.write(data)
-            # With <durable>, on disk before the append returns: the line comes just before an action outside that
-            # only it records (a split's plan before its slices are filed on GitHub, lib/slices.sh), and a power cut
-            # that lost it would leave that action unknown. A sync that fails fails the append with 3, not 1: the
-            # line is in the file, so the caller must not write it again (record(), lib/records.sh), and it must not
-            # act on it as kept. Bug: the line was left in the page cache, and the next card filed the slices again.
-            # A move to the retried file is synced too (moveout(), lib/issues.sh): the records lose the moved lines
-            # next, and those can be synced ones. Other lines are not synced: their callers (a pick) act on the append's 0,
-            # and a sync error that failed them would leave a line with nothing done for it.
-            # The state folder is synced after the file: a file made just now (a retried file that was not there) is
-            # reached through the folder's entry, and a power cut that lost that entry would lose the synced lines with
-            # it. Bug: a retry synced the new retried file alone, and a power cut that kept the records' rewrite lost
-            # the split's plan from both files.
-            if durable:
-                synced = ondisk(f, folder, path)
+        synced, pre_key, post_st = _write_append(path, folder, t, data, durable)
     except OSError as e:
         print(f"state.py: cannot write {path}: {e}", file=sys.stderr)
         if db:
             db.rollback()
         return 1
-    if db:
-        try:
-            sync(db, folder, t)
-            db.commit()
-        except sqlite3.Error as e:
-            print(f"state.py: the database did not take the lines ({e}); it takes them from the file next", file=sys.stderr)
+    _sync_after_append(db, folder, t, pre_key, post_st, data)
     return 0 if synced else 3
 
 
@@ -206,12 +230,17 @@ def rewrite(folder, t, data, durable=False):
     except (sqlite3.Error, OSError) as e:
         print(f"state.py: the database could not be read ({e}); the file alone is rewritten", file=sys.stderr)
     path, synced = os.path.join(folder, TABLES[t]), True
+    post_st = None
     try:
         with open(path, "r+b" if os.path.exists(path) else "wb") as f:
             f.write(data)
             f.truncate()
             if durable:
                 synced = ondisk(f, folder, path)
+            else:
+                f.flush()
+            if t == "retried":
+                post_st = os.fstat(f.fileno())
     except OSError as e:
         print(f"state.py: cannot write {path} whole: {e}", file=sys.stderr)
         if db:
@@ -221,6 +250,8 @@ def rewrite(folder, t, data, durable=False):
         try:
             db.execute("DELETE FROM files WHERE name = ?", (t,))
             sync(db, folder, t)
+            if t == "retried" and post_st is not None:
+                pickhist.on_rewrite(db, folder, "retried", post_st, data)
             db.commit()
         except sqlite3.Error as e:
             print(f"state.py: the database did not take the file ({e}); it takes it from the file next", file=sys.stderr)
@@ -365,7 +396,7 @@ def say(text):
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
-def ask(folder, argv):
+def _parse_asks(argv):
     asks, cur = [], []
     for x in argv + ["--"]:
         if x != "--":
@@ -380,14 +411,38 @@ def ask(folder, argv):
             fail(f"not a question: {' '.join(cur)}")
         asks.append((out, cur[0], cur[1:]))
         cur = []
-    # The tables the questions read, and no other: each is brought up to date with its file.
+    return asks
+
+
+def _needed_tables(asks):
     need = set()
+    by_q = {"pushes": {"cards", "retried"}, "samples": {"samples"},
+            "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"}}
     for _, q, a in asks:
-        need |= set(a[:1]) if q in ("lines", "since", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
-                                                 "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"}}.get(q, {"cards"})
+        if q in ("pickhist", "hascard", "pickcard"):
+            continue
+        need |= set(a[:1]) if q in ("lines", "since", "issue", "tail") else by_q.get(q, {"cards"})
+    return sorted(t for t in need if t in TABLES)
+
+
+def _run_ask(db, folder, q, a):
+    if q in ("pickhist", "hascard", "pickcard"):
+        if a[0] not in pickhist.SOURCES:
+            fail(f"no pick history source {a[0]}")
+        if q == "pickhist":
+            return pickhist.query_lines(db, folder, a[0])
+        if q == "hascard":
+            return pickhist.has_card(db, folder, a[0], a[1])
+        return pickhist.card_sum(db, folder, a[0], a[1])
+    return since(db, folder, a) if q == "since" else answer(db, q, a)
+
+
+def ask(folder, argv):
+    asks = _parse_asks(argv)
+    # The tables the questions read, and no other: each is brought up to date with its file.
     # Every answer is read in the transaction that brought the tables up to date: one reading for all.
-    db = opened(folder, sorted(t for t in need if t in TABLES))
-    texts = [(out, "".join(l + "\n" for l in (since(db, folder, a) if q == "since" else answer(db, q, a)))) for out, q, a in asks]
+    db = opened(folder, _needed_tables(asks))
+    texts = [(out, "".join(l + "\n" for l in _run_ask(db, folder, q, a))) for out, q, a in asks]
     # The lock is let go before any answer is written: a reader of one call's pipe may wait on another call (two
     # process substitutions of one jq), and a call that held the lock while its pipe was full would hold that other
     # call back until its lock wait ran out.
@@ -411,27 +466,35 @@ def lastlines(folder):
     return 0
 
 
+def _table_cmd(folder, cmd, args):
+    if cmd in ("append", "rewrite") and len(args) in (1, 2) and args[0] in TABLES and args[1:] in ([], ["sync"]):
+        durable = args[1:] == ["sync"]
+        return append(folder, args[0], durable) if cmd == "append" else rewrite(folder, args[0], stdin(), durable)
+    if cmd == "keep" and len(args) == 3 and args[0] in TABLES and args[1].isdigit() and args[2].isdigit():
+        return keep(folder, args[0], int(args[1]), int(args[2]))
+    return None
+
+
 def main(argv):
     if len(argv) < 3:
         fail("usage: state.py <state folder> append <table> [sync] | ask <question> [<arg>...] [-- ...]")
-    folder, cmd = argv[1], argv[2]
-    if cmd == "append" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
-        return append(folder, argv[3], argv[4:] == ["sync"])
-    if cmd == "rewrite" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
-        return rewrite(folder, argv[3], stdin(), argv[4:] == ["sync"])
-    if cmd == "keep" and len(argv) == 6 and argv[3] in TABLES and argv[4].isdigit() and argv[5].isdigit():
-        return keep(folder, argv[3], int(argv[4]), int(argv[5]))
-    if cmd == "check" and len(argv) == 4:
-        return check(folder, argv[3])
-    if cmd == "sync" and len(argv) == 4:
-        return syncfile(mine(argv[3]))
-    if cmd == "last" and len(argv) == 3:
+    folder, cmd, args = argv[1], argv[2], argv[3:]
+    res = _table_cmd(folder, cmd, args)
+    if res is not None:
+        return res
+    if cmd == "check" and len(args) == 1:
+        return check(folder, args[0])
+    if cmd == "sync" and len(args) == 1:
+        return syncfile(mine(args[0]))
+    if cmd == "last" and not args:
         return lastlines(folder)
-    if cmd == "vacuum" and len(argv) == 3:
+    if cmd == "vacuum" and not args:
         connect(folder).execute("VACUUM")
         return 0
     if cmd == "ask":
-        return ask(folder, argv[3:])
+        return ask(folder, args)
+    if cmd == "pickindex":
+        return pickhist.cmd(folder, args, tables, stdin)
     fail(f"unknown command: {' '.join(argv[2:])}")
 
 
