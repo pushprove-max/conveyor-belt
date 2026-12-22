@@ -88,23 +88,25 @@ class ProjectUnitTests(unittest.TestCase):
             tracker = {"type": "linear", "team": "ENG", "authRef": "lin"}
             with open(spec, "w", encoding="utf-8") as fh:
                 json.dump({"tracker": tracker, "remoteUrl": "https://github.com/acme/app.git"}, fh)
-            seen: list[dict] = []
+            seen: list[tuple[dict, str | None]] = []
 
             def fake_run(t, root, *, remote=None, env=None):
-                seen.append(dict(t))
+                seen.append((dict(t), root))
                 return None, None, "private", [
                     {"name": "auth", "ok": True, "detail": "ok"},
                     {"name": "forge", "ok": True, "mode": "none", "detail": "skipped"},
                 ]
 
             with (
-                mock.patch("pylib.project.tracker_cli._git_toplevel", return_value=None),
+                # E5: enclosing git repo (e.g. ~/.config) must be ignored when remoteUrl is set.
+                mock.patch("pylib.project.tracker_cli._git_toplevel", return_value="/tmp/config-repo"),
                 mock.patch("pylib.project.tracker_cli._run_test_checks", side_effect=fake_run),
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out,
             ):
                 rc = project._cmd_check_tracker(["--spec", spec])
             self.assertEqual(rc, 0)
-            self.assertEqual(seen[0]["forge"], "none")
+            self.assertEqual(seen[0][0]["forge"], "none")
+            self.assertIsNone(seen[0][1])
             payload = json.loads(out.getvalue())
             forge = next(c for c in payload["checks"] if c["name"] == "forge")
             self.assertTrue(forge["ok"])
@@ -133,6 +135,36 @@ class ProjectUnitTests(unittest.TestCase):
                 rc = project._cmd_check_tracker(["--spec", spec])
             self.assertEqual(rc, 1)
             self.assertEqual([c["name"] for c in json.loads(out.getvalue())["checks"]], ["auth"])
+
+    def test_check_tracker_fills_host_repo_from_remote_url(self):
+        # Bug caught: E4/E5 _check-tracker ignored remoteUrl for github/gitlab (when cwd had no git root or was
+        # inside an unrelated git repo like ~/.config), running `gh repo view` without or against the wrong repo.
+        cases = [
+            ({"type": "github"}, "https://github.com/example/empty.git", None, {"type": "github", "host": "github.com", "repo": "example/empty"}),
+            ({"type": "github", "host": "github.example.com", "repo": "org/issues"}, "https://github.com/example/empty.git", None, {"type": "github", "host": "github.example.com", "repo": "org/issues"}),
+            ({"type": "gitlab"}, "https://gitlab.example.com/grp/sub/app.git", None, {"type": "gitlab", "host": "gitlab.example.com", "repo": "grp/sub/app"}),
+            ({"type": "github"}, "https://github.com/example/empty.git", "/tmp/config-repo", {"type": "github", "host": "github.com", "repo": "example/empty"}),
+        ]
+        seen: list[tuple[dict, str | None]] = []
+
+        def fake_run(t, root, *, remote=None, env=None):
+            seen.append((dict(t), root))
+            return t.get("host"), t.get("repo"), "private", [{"name": "repo", "ok": True, "detail": "ok"}]
+
+        for tracker, remote_url, root_val, want in cases:
+            with self.subTest(tracker=tracker, root=root_val), tempfile.TemporaryDirectory() as tmp:
+                seen.clear()
+                spec = os.path.join(tmp, "spec.json")
+                with open(spec, "w", encoding="utf-8") as fh:
+                    json.dump({"tracker": tracker, "remoteUrl": remote_url}, fh)
+                with (
+                    mock.patch("pylib.project.tracker_cli._git_toplevel", return_value=root_val),
+                    mock.patch("pylib.project.tracker_cli._run_test_checks", side_effect=fake_run),
+                    mock.patch("sys.stdout", new_callable=io.StringIO),
+                ):
+                    rc = project._cmd_check_tracker(["--spec", spec])
+                self.assertEqual(rc, 0)
+                self.assertEqual(seen[0], (want, None))
 
     def test_parse_options_args_requires_json_once(self):
         # Bug caught: project options accepted missing/duplicate --json or unexpected args.
@@ -346,6 +378,85 @@ class ProjectUnitTests(unittest.TestCase):
                 self.assertIn("conveyor: project:", err.getvalue())
                 self.assertIn("usage: conveyor.sh project", err.getvalue())
                 self.assertNotIn("Traceback", err.getvalue())
+
+    def test_validate_create_url_and_token(self):
+        # Bug caught: _validate-create rejected valid https/ssh repository homes, dropped checkTracker host/repo
+        # defaults, leaked raw tokens, or accepted unsafe URLs/schemes or --has-token on --home local.
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "app")
+            ans = os.path.join(tmp, "answers.json")
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "tracker": {"type": "github", "authRef": "gh-tok"},
+                        "authRef": {"ref": "gh-tok", "type": "github", "method": "token"},
+                    },
+                    fh,
+                )
+            raw_tok = "ghp_secret_create_token_12345"
+            for repo_url, want_host, want_repo in (
+                ("https://github.com/example/empty.git", "github.com", "example/empty"),
+                ("git@git.example.com:team/empty.git", "git.example.com", "team/empty"),
+            ):
+                with (
+                    self.subTest(repo_url=repo_url),
+                    mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO((raw_tok + "\n").encode("utf-8")))),
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+                ):
+                    rc = project._cmd_validate_create(
+                        [
+                            "--name", "demo", "--folder", folder, "--starter", "node",
+                            "--home", repo_url, "--answers", ans, "--has-token",
+                        ]
+                    )
+                    self.assertEqual(rc, 0)
+                    text = out.getvalue()
+                    self.assertNotIn(raw_tok, text)
+                    spec = json.loads(text)
+                    self.assertEqual(spec["home"], "url")
+                    self.assertEqual(spec["source"], repo_url)
+                    self.assertIsNone(spec["repoDir"])
+                    self.assertEqual(spec["checkTracker"]["host"], want_host)
+                    self.assertEqual(spec["checkTracker"]["repo"], want_repo)
+                    self.assertEqual(spec["authRef"], {"ref": "gh-tok", "type": "github", "method": "token"})
+            for bad_home in (
+                "github",
+                "file:///tmp/repo.git",
+                "http://git.example.com/team/empty.git",
+                "https://user@github.com/example/empty.git",
+                "https://user:pass@github.com/example/empty.git",
+                "/tmp/local.git",
+            ):
+                with self.subTest(bad_home=bad_home), self.assertRaises(project._UsageError):
+                    project._cmd_validate_create(
+                        ["--name", "demo", "--folder", folder, "--starter", "node", "--home", bad_home, "--answers", ans]
+                    )
+            with (
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO((raw_tok + "\n").encode("utf-8")))),
+                self.assertRaises(project._UsageError),
+            ):
+                project._cmd_validate_create(
+                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans, "--has-token"]
+                )
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_create(
+                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans]
+                )
+            no_auth = os.path.join(tmp, "no-auth.json")
+            with open(no_auth, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": {"type": "github"}}, fh)
+            with (
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO((raw_tok + "\n").encode("utf-8")))),
+                self.assertRaises(project._UsageError),
+            ):
+                project._cmd_validate_create(
+                    [
+                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--home", "https://github.com/example/empty.git", "--answers", no_auth, "--has-token",
+                    ]
+                )
 
 
 if __name__ == "__main__":

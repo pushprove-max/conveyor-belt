@@ -366,6 +366,188 @@ t_projectcreateretrydir() {
   [ ! -e "$bare" ] || fail "retry created bare repository $bare despite non-empty target folder"
 }
 
+# stub: wrap real git so ls-remote and push for <remote_url> hit <bare_repo> without mutating origin.
+pc_write_url_git_stub() { # <bin_dir> <bare_repo> <remote_url> <push_log>
+  local bin_dir=$1 bare=$2 remote_url=$3 push_log=$4 real_git
+  real_git=$(command -v git)
+  cat > "$bin_dir/git" <<EOF
+#!/usr/bin/env bash
+REAL_GIT=${real_git@Q}
+BARE=${bare@Q}
+REMOTE_URL=${remote_url@Q}
+PUSH_LOG=${push_log@Q}
+args=("\$@")
+dir=''
+for ((i = 0; i < \${#args[@]}; i++)); do
+  case "\${args[i]}" in
+    -c) ((i++)) ;;
+    -C) dir=\${args[i+1]}; ((i++)) ;;
+    ls-remote)
+      if [ "\${args[\${#args[@]}-1]}" = "\$REMOTE_URL" ]; then
+        if [ "\${PC_LS_WARN:-0}" = 1 ]; then
+          echo "Warning: Permanently added 'github.com' (ED25519) to the list of known hosts." >&2
+        fi
+        exec "\$REAL_GIT" ls-remote -- "\$BARE"
+      fi
+      break ;;
+    push)
+      if [ -n "\$dir" ] && [ "\$(\$REAL_GIT -C "\$dir" remote get-url origin 2>/dev/null || :)" = "\$REMOTE_URL" ]; then
+        printf '%s\n' "\$*" >> "\$PUSH_LOG"
+        "\$REAL_GIT" -C "\$dir" push -q "\$BARE" main:refs/heads/main || exit \$?
+        "\$REAL_GIT" -C "\$dir" update-ref refs/remotes/origin/main main || exit \$?
+        "\$REAL_GIT" -C "\$dir" config branch.main.remote origin || exit \$?
+        "\$REAL_GIT" -C "\$dir" config branch.main.merge refs/heads/main || exit \$?
+        exit 0
+      fi
+      break ;;
+  esac
+done
+exec "\$REAL_GIT" "\$@"
+EOF
+  chmod +x "$bin_dir/git" || fail "could not chmod url git stub"
+}
+
+# Bug caught: project create rejected an empty repository URL (or treated ls-remote stderr warnings as commits),
+# failed to connect origin and push main, skipped credential saving for --token-stdin, or leaked the token.
+t_projectcreateurl() {
+  # shellcheck disable=SC2034 # PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local bare dst ans push_log tok='ghp_create_url_secret_777' id rc first_sha
+  pa_fresh_sample "$CASE"
+  bare=$T/$CASE/empty-origin.git
+  push_log=$T/$CASE/push.log
+  dst=$T/$CASE/my-url-app
+  ans=$T/$CASE/answers.json
+  git init -q --bare -b main "$bare" || fail "could not init empty bare repository"
+  pc_write_url_git_stub "$PA_BIN" "$bare" "$PA_URL" "$push_log"
+  jq -n '{
+    setupArgs: [
+      "--owner", "Dana", "--product", "src/", "--test", "node --test",
+      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
+      "--spine", "no", "--survey", "no", "--pin"
+    ],
+    tracker: {type: "github", authRef: "gh-create"},
+    authRef: {ref: "gh-create", type: "github", method: "token"}
+  }' > "$ans"
+  id=$(printf '%s\n' "$tok" | PC_LS_WARN=1 PATH="$PA_BIN:$PATH" bash "$X" project create \
+    --name my-url-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans" --token-stdin); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create url failed: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "done"
+    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "credential", "setup", "commit", "doctor"])
+    and all(.steps[]; .state == "done" and .reason == null)
+  ' <<<"$PA_ST" >/dev/null || fail "url create job did not finish cleanly: $PA_ST"
+  [ "$(git -C "$dst" remote get-url origin)" = "$PA_URL" ] \
+    || fail "origin does not point to $PA_URL: $(git -C "$dst" remote get-url origin)"
+  [ -s "$push_log" ] || fail "push did not target $PA_URL"
+  first_sha=$(git -C "$dst" rev-list --max-parents=0 HEAD)
+  [ -n "$first_sha" ] && git -C "$bare" merge-base --is-ancestor "$first_sha" refs/heads/main \
+    || fail "first commit ($first_sha) is not on origin refs/heads/main"
+  jq -e '.defaultBranch == "main" and .tracker.type == "github" and .tracker.authRef == "gh-create"' \
+    "$dst/.conveyor/project.json" >/dev/null \
+    || fail "project.json missing expected branch or tracker: $(cat "$dst/.conveyor/project.json")"
+  PATH="$PA_BIN:$PATH" bash "$X" tracker auth list --json \
+    | jq -e 'any(.[]; .ref == "gh-create" and .type == "github" and .method == "token")' >/dev/null \
+    || fail "credential gh-create was not saved"
+  pa_assert_no_token_leak "$tok"
+}
+
+# Bug caught: project create accepted a repository URL that already had commits or pushed to it before refusing.
+t_projectcreateurlnonempty() {
+  # shellcheck disable=SC2034 # PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local bare dst ans push_log before_refs id rc
+  pa_fresh_sample "$CASE"
+  bare=$T/$CASE/origin.git
+  push_log=$T/$CASE/push.log
+  dst=$T/$CASE/my-nonempty-app
+  ans=$T/$CASE/answers.json
+  before_refs=$(git -C "$bare" for-each-ref)
+  [ -n "$before_refs" ] || fail "fixture origin.git unexpectedly empty"
+  pc_write_url_git_stub "$PA_BIN" "$bare" "$PA_URL" "$push_log"
+  jq -n '{
+    setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test"],
+    tracker: {type: "local", storage: "state", forge: "none"}
+  }' > "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
+    --name my-nonempty-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create nonempty did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("already has commits")))
+    and all(.steps[] | select(.name != "check"); .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "nonempty repo should fail in check with later steps waiting: $PA_ST"
+  [ ! -e "$dst" ] || fail "target folder $dst should not be created when remote has commits"
+  [ ! -e "$push_log" ] || fail "nothing should be pushed to nonempty remote: $(cat "$push_log")"
+  [ "$(git -C "$bare" for-each-ref)" = "$before_refs" ] || fail "nonempty remote refs changed"
+}
+
+# Bug caught: E2/E4 project create --home <url> with no tracker skipped tracker check when signed out, and failed
+# `gh repo view` in $PA_DIR with no repo name when signed in.
+t_projectcreateurlnotracker() {
+  # shellcheck disable=SC2034 # PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local bare dst ans push_log id rc first_sha
+  pa_fresh_sample "$CASE"
+  bare=$T/$CASE/empty-origin.git
+  push_log=$T/$CASE/push.log
+  dst=$T/$CASE/my-notracker-app
+  ans=$T/$CASE/answers.json
+  git init -q --bare -b main "$bare" || fail "could not init empty bare repository"
+  pc_write_url_git_stub "$PA_BIN" "$bare" "$PA_URL" "$push_log"
+  # stub: fail when signed out; when signed in, refuse repo view without a repo name and label list --limit 1 without --repo.
+  cat > "$PA_BIN/gh" <<EOF
+#!/usr/bin/env bash
+if [ "\${STUB_GH_SIGNED_IN:-0}" != 1 ]; then
+  echo "no oauth token found for github.com" >&2
+  exit 1
+fi
+case "\${1:-} \${2:-}" in
+  "auth token") echo "stub-gh-tok"; exit 0 ;;
+  "repo view")
+    [ "\${3:-}" = "example/sample" ] && { echo '{"nameWithOwner":"example/sample","visibility":"PRIVATE","isPrivate":true}'; exit 0; }
+    echo "repo view requires repository name, got: \$*" >&2; exit 1 ;;
+  "label list")
+    case " \$* " in
+      *" --limit 1 "*)
+        case " \$* " in *" --repo example/sample "*) echo '[]'; exit 0 ;; esac
+        echo "label list --limit 1 requires --repo example/sample, got: \$*" >&2; exit 1 ;;
+    esac ;;
+esac
+exec ${G@Q}/gh "\$@"
+EOF
+  chmod +x "$PA_BIN/gh" || fail "could not chmod gh stub"
+  jq -n '{
+    setupArgs: [
+      "--owner", "Dana", "--product", "src/", "--test", "node --test",
+      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no",
+      "--spine", "no", "--survey", "no", "--pin"
+    ]
+  }' > "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
+    --name my-notracker-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create url without tracker did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached")))
+    and all(.steps[] | select(.name != "check"); .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "E2: expected check to refuse unreachable default GitHub tracker before push: $PA_ST"
+  [ ! -e "$dst" ] || fail "E2: target folder $dst should not be created when tracker check fails"
+  [ ! -e "$push_log" ] || fail "E2: nothing should be pushed when tracker check fails: $(cat "$push_log")"
+  id=$(STUB_GH_SIGNED_IN=1 PATH="$PA_BIN:$PATH" bash "$X" project create \
+    --name my-notracker-app --folder "$dst" --starter node --home "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "E4: signed-in project create url without tracker did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done" and .reason == null)' <<<"$PA_ST" >/dev/null \
+    || fail "E4: signed-in url create without tracker should finish cleanly: $PA_ST"
+  first_sha=$(git -C "$dst" rev-list --max-parents=0 HEAD)
+  [ -n "$first_sha" ] && git -C "$bare" merge-base --is-ancestor "$first_sha" refs/heads/main \
+    || fail "E4: first commit ($first_sha) is not on origin refs/heads/main"
+}
+
 # Bug caught: project_create() or _validate-create printed a Python traceback with exit 1 instead of a short message,
 # usage, and exit 2 when invoked through conveyor.sh with invalid arguments.
 t_projectcreateusage() {
@@ -374,6 +556,8 @@ t_projectcreateusage() {
   printf '{}\n' > "$ans"
   for spec in \
     "--name demo --folder $dst --starter node --home github --answers $ans" \
+    "--name demo --folder $dst --starter node --home file:///tmp/repo.git --answers $ans" \
+    "--name demo --folder $dst --starter node --home https://user:pass${AT}github.com/example/repo.git --answers $ans" \
     "--name demo --name two --folder $dst --starter node --home local --answers $ans" \
     "--name demo --bogus" \
     "--name" \
@@ -387,4 +571,11 @@ t_projectcreateusage() {
       && ! grep -qF "Traceback" "$err" \
       || fail "project create ($spec) bad refusal: rc=$rc out=$out err=$(cat "$err")"
   done
+  rc=0; out=$(printf 'tok\n' | bash "$SRC/conveyor.sh" project create \
+    --name demo --folder "$dst" --starter node --home local --answers "$ans" --token-stdin 2>"$err") || rc=$?
+  [ "$rc" = 2 ] && [ -z "$out" ] \
+    && grep -qF "conveyor: project:" "$err" \
+    && grep -qF "usage: conveyor.sh project" "$err" \
+    && ! grep -qF "Traceback" "$err" \
+    || fail "project create local --token-stdin bad refusal: rc=$rc out=$out err=$(cat "$err")"
 }

@@ -19,7 +19,7 @@ import urllib.parse
 from collections.abc import Sequence
 from typing import Any
 
-from . import local_checkout, nofollow
+from . import local_checkout, nofollow, projectcheck
 from .forge.base import ForgeError
 from .forge.github import exec_gh, resolve_host
 from .forge.slug import parse_remote, redact_remote_url
@@ -27,13 +27,12 @@ from .tracker import auth as tracker_auth
 from .tracker import cli as tracker_cli
 from .tracker.base import TrackerError
 from .tracker.github import GitHubTracker
-from .tracker.linear_config import forge_pairing_check
 
 _USAGE = (
     "usage: conveyor.sh project inspect <folder | address> --json\n"
     "       conveyor.sh project options --json\n"
     "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
-    "       conveyor.sh project create --name <name> --folder <path> --starter node|python --home local --answers <file>\n"
+    "       conveyor.sh project create --name <name> --folder <path> --starter node|python --home local|<repository address> --answers <file> [--token-stdin]\n"
     "       conveyor.sh project status <job id> --json\n"
     "       conveyor.sh project retry <job id> [--token-stdin]"
 )
@@ -653,6 +652,15 @@ def _parse_add_args(args: list[str]) -> tuple[str, str, bool]:
     return target, answers_path, has_token
 
 
+def _validate_url_no_creds(raw: str) -> str:
+    url = _validate_url(raw)
+    if url.lower().startswith("https://"):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+            raise _UsageError(f"https repository address must not contain credentials: {redact_remote_url(url)}")
+    return url
+
+
 def _resolve_add_target(target: str, data: dict[str, Any]) -> tuple[str, str, str, Any, str]:
     is_folder = "://" not in target and os.path.isdir(target)
     if is_folder:
@@ -660,13 +668,7 @@ def _resolve_add_target(target: str, data: dict[str, Any]) -> tuple[str, str, st
         raw_td = data.get("targetDir")
         target_dir = _validate_target_dir(raw_td) if raw_td is not None else source
         return "folder", source, source, None, target_dir
-    url = _validate_url(target)
-    if url.lower().startswith("https://"):
-        parsed = urllib.parse.urlsplit(url)
-        if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
-            raise _UsageError(
-                f"https repository address must not contain credentials: {redact_remote_url(url)}"
-            )
+    url = _validate_url_no_creds(target)
     if data.get("targetDir") is None:
         raise _UsageError("targetDir is required in answers file when adding a repository address")
     return "url", url, redact_remote_url(url), parse_remote(url), _validate_target_dir(data["targetDir"])
@@ -699,10 +701,7 @@ def _validate_add_tracker(
         if existing_ref is not None and existing_ref != auth_ref["ref"]:
             raise _UsageError("answers.tracker.authRef does not match answers.authRef.ref")
         tracker["authRef"] = auth_ref["ref"]
-    check_tracker = dict(tracker)
-    if parsed_remote is not None and check_tracker.get("type") in ("github", "gitlab"):
-        check_tracker.setdefault("host", parsed_remote.host)
-        check_tracker.setdefault("repo", parsed_remote.slug)
+    check_tracker = projectcheck.apply_remote_defaults(tracker, parsed_remote)
     return tracker, check_tracker
 
 
@@ -718,6 +717,9 @@ def _cmd_validate_create(args: list[str]) -> int:
         _read_answers_file,
         _contains_key,
         _validate_setup_args,
+        _validate_url_no_creds,
+        _validate_auth_ref_spec,
+        _validate_add_tracker,
     )
 
 
@@ -759,102 +761,8 @@ def _cmd_validate_add(args: list[str]) -> int:
     return 0
 
 
-def _parse_check_tracker_args(args: list[str]) -> tuple[str, bool]:
-    spec_path: str | None = None
-    has_token = False
-    idx = 0
-    while idx < len(args):
-        arg = args[idx]
-        if arg == "--has-token":
-            has_token = True
-            idx += 1
-        elif arg == "--spec":
-            if idx + 1 >= len(args):
-                raise _UsageError("--spec requires a file path")
-            spec_path = args[idx + 1]
-            idx += 2
-        else:
-            raise _UsageError(f"unknown option {arg!r}")
-    if spec_path is None:
-        raise _UsageError("missing --spec <file>")
-    return spec_path, has_token
-
-
-def _redact_all(text: str, secrets: list[str]) -> str:
-    for secret in secrets:
-        text = tracker_cli._redact_secret(text, secret)
-    return text
-
-
-def _prepare_check_tracker(
-    tracker: dict[str, Any], auth_ref: Any, token: str | None
-) -> tuple[dict[str, Any], dict[str, str], Any, list[str]]:
-    secrets = [token] if token else []
-    env = dict(os.environ)
-    env.pop(tracker_auth.TOKEN_HOST_ENV, None)
-    if isinstance(auth_ref, dict) and tracker.get("authRef") == auth_ref.get("ref"):
-        method = auth_ref.get("method")
-        ref = auth_ref["ref"]
-        entry = {k: v for k, v in auth_ref.items() if k != "ref"}
-        if method == "env" and isinstance(entry.get("envVar"), str) and env.get(entry["envVar"]):
-            secrets.append(env[entry["envVar"]])
-        if method == "token" and token is not None and tracker["type"] != "github":
-            return tracker, env, tracker_auth.scoped_entry(ref, {**entry, "token": token}), secrets
-        if method in ("env", "cli"):
-            return tracker, env, tracker_auth.scoped_entry(ref, entry), secrets
-        if method == "token" and token is None:
-            return tracker, env, contextlib.nullcontext(), secrets
-    if token is not None:
-        if tracker["type"] == "local":
-            raise _UsageError("--token-stdin is not supported for tracker type 'local'")
-        test_tracker = {k: v for k, v in tracker.items() if k != "authRef"}
-        return test_tracker, tracker_cli._token_env(test_tracker, token, base_env=env), contextlib.nullcontext(), secrets
-    return tracker, env, contextlib.nullcontext(), secrets
-
-
 def _cmd_check_tracker(args: list[str]) -> int:
-    spec_path, has_token = _parse_check_tracker_args(args)
-    data = _read_answers_file(spec_path, allowed_keys=_CHECK_TRACKER_KEYS)
-    try:
-        tracker = tracker_cli._validate_tracker_block(data.get("tracker"), "tracker")
-        root = tracker_cli._git_toplevel()
-        pack = tracker_cli._read_pack(root)
-    except TrackerError as err:
-        raise _UsageError(str(err)) from None
-    token = tracker_auth._read_token_stdin() if has_token else None
-    test_tracker, env, scoped_cm, secrets = _prepare_check_tracker(tracker, data.get("authRef"), token)
-    raw_remote_url = data.get("remoteUrl")
-    remote_url = (
-        raw_remote_url
-        if (
-            tracker["type"] == "linear"
-            and root is None
-            and isinstance(raw_remote_url, str)
-            and bool(raw_remote_url)
-            and tracker.get("forge", "auto") != "none"
-        )
-        else None
-    )
-    if remote_url is not None:
-        test_tracker = {**test_tracker, "forge": "none"}
-    try:
-        with scoped_cm:
-            _h, _r, _v, checks = tracker_cli._run_test_checks(
-                test_tracker, root, remote=tracker_cli._default_remote(pack), env=env
-            )
-    except (TrackerError, tracker_auth.AuthError) as err:
-        sys.stderr.write(f"conveyor: tracker: {_redact_all(str(err), secrets)}\n")
-        return 1
-    if remote_url is not None:
-        forge_check = forge_pairing_check(
-            tracker.get("forge", "auto"), tracker_cli._default_remote(pack), remote_url=remote_url
-        )
-        checks = [forge_check if item.get("name") == "forge" else item for item in checks]
-    for secret in secrets:
-        checks = tracker_cli._redact_checks(checks, secret)
-    ok = all(item["ok"] for item in checks)
-    sys.stdout.write(json.dumps({"ok": ok, "checks": checks}) + "\n")
-    return 0 if ok else 1
+    return projectcheck.cmd_check_tracker(args, _UsageError, _read_answers_file, _CHECK_TRACKER_KEYS)
 
 
 def _parse_options_args(args: list[str]) -> None:

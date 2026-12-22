@@ -66,3 +66,39 @@ t_projectaddclonekill() {
     || fail "E5 link: repointed symlink was not refused: $PA_ST"
   [ -f "$other/keep.txt" ] || fail "E5 link: repointed symlink contents were deleted"
 }
+
+# Bug caught: E1 _pa_git_clone wrapped git clone in timeout 60, killing large project add clones.
+t_projectaddclonenotimeout() {
+  local bin=$T/$CASE/bin tlog=$T/$CASE/timeout.log glog=$T/$CASE/git.log out rc=0
+  mkdir -p "$bin" || fail "E1: could not create bin dir"
+  cat > "$bin/timeout" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> ${tlog@Q}
+exit 124
+EOF
+  cat > "$bin/git" <<EOF
+#!/usr/bin/env bash
+printf 'prompt=%s %s\n' "\${GIT_TERMINAL_PROMPT:-}" "\$*" >> ${glog@Q}
+exit 0
+EOF
+  chmod +x "$bin/timeout" "$bin/git" || fail "E1: could not chmod stubs"
+  out=$(
+    PATH="$bin:$PATH"
+    # shellcheck disable=SC1091 # loaded from $SRC
+    . "$SRC/lib/projectadd.sh"
+    _pa_git_clone "https://github.com/example/large.git" "$T/$CASE/dst"
+  ) || rc=$?
+  [ "$rc" = 0 ] || fail "E1: _pa_git_clone failed (rc=$rc): $out"
+  [ ! -e "$tlog" ] || fail "E1: _pa_git_clone must not invoke timeout: $(cat "$tlog")"
+  grep -qF "prompt=0 " "$glog" && grep -qF " clone -- https://github.com/example/large.git $T/$CASE/dst" "$glog" \
+    || fail "E1: unexpected git clone invocation: $(cat "$glog")"
+  rc=0
+  out=$(
+    PATH="$bin:$PATH"
+    # shellcheck disable=SC1091 # loaded from $SRC
+    . "$SRC/lib/projectadd.sh"
+    _pa_git_remote 30 ls-remote -- "https://github.com/example/empty.git"
+  ) || rc=$?
+  # fixed limit: checks the exact 30s argument passed to the timeout stub
+  [ "$rc" = 124 ] && grep -q "^30 git " "$tlog" || fail "E1: _pa_git_remote did not pass limit 30 to timeout (rc=$rc): $(cat "$tlog" 2>/dev/null || :)"
+}
