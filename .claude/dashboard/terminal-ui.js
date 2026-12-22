@@ -860,28 +860,32 @@
     });
   }
 
+  function initialUiState() {
+    return {
+      historyOpen: false,
+      historySessionId: null,
+      historyLineCount: HISTORY_DEFAULT_LINES,
+      historyLines: [],
+      historySeq: 0,
+      historyLoaded: false,
+      searchOpen: false,
+      searchSessionId: null,
+      searchQuery: '',
+      searchCase: false,
+      searchRegex: false,
+      endSessionId: null,
+      killingIds: new Set(),
+      ctrlArmed: false,
+      keyboardOpen: false,
+    };
+  }
+
   function createTermUi(deps) {
     const ctx = {
       els: deps.els,
       state: deps.state,
       actions: deps.actions,
-      ui: {
-        historyOpen: false,
-        historySessionId: null,
-        historyLineCount: HISTORY_DEFAULT_LINES,
-        historyLines: [],
-        historySeq: 0,
-        historyLoaded: false,
-        searchOpen: false,
-        searchSessionId: null,
-        searchQuery: '',
-        searchCase: false,
-        searchRegex: false,
-        endSessionId: null,
-        killingIds: new Set(),
-        ctrlArmed: false,
-        keyboardOpen: false,
-      },
+      ui: initialUiState(),
     };
     window.DASH_TERM_FIND.wireFindEvents(ctx);
     wireHistoryEvents(ctx);
@@ -897,6 +901,7 @@
       handleFindShortcut: (ev) => window.DASH_TERM_FIND.handleShortcut(ctx, ev),
       handlePasteShortcut: (ev) => window.DASH_TERM_PASTE.handlePasteShortcut(ctx, ev),
       isHistoryOpen: () => ctx.ui.historyOpen,
+      isKeyboardOpen: () => ctx.ui.keyboardOpen,
       historySessionId: () => ctx.ui.historySessionId,
       desiredInputMode: (entryId) => desiredInputMode(ctx, entryId),
       shouldFocusTerminal: () => shouldFocusTerminal(ctx),

@@ -1087,3 +1087,366 @@ test('dismiss button falls back to empty-state New button on desktop when no ter
     page.close();
   }
 });
+
+function makeFakeVisualViewport(w, { height = 844, offsetTop = 0, scale = 1 } = {}) {
+  const target = new w.EventTarget();
+  const counts = { resize: 0, scroll: 0, added: 0, removed: 0 };
+  const vv = {
+    height,
+    offsetTop,
+    scale,
+    addEventListener(type, fn, opts) {
+      counts.added += 1;
+      if (type === 'resize' || type === 'scroll') counts[type] += 1;
+      target.addEventListener(type, fn, opts);
+    },
+    removeEventListener(type, fn, opts) {
+      counts.removed += 1;
+      if (type === 'resize' || type === 'scroll') counts[type] -= 1;
+      target.removeEventListener(type, fn, opts);
+    },
+    emit(type) { target.dispatchEvent(new w.Event(type)); },
+    counts,
+  };
+  Object.defineProperty(w, 'visualViewport', { configurable: true, writable: true, value: vv });
+  return vv;
+}
+
+function bootVvPage({ width = 390, innerHeight = 844, embedded = false, vvOpts = {} } = {}) {
+  let vv = null;
+  const scrollCalls = [];
+  const session = { id: 's-vv', kind: 'shell-local', repo: 'api', label: 'api shell' };
+  const p = bootTerminalPage({
+    width,
+    fetchHandler: (target, opts) => {
+      const method = (opts && opts.method) || 'GET';
+      if (target === '/api/terms' && method === 'GET') {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: true, sessions: [session], targets: [] });
+      }
+      if (target === '/api/terms/ticket' && method === 'POST') {
+        return jsonResp({ ticket: 'tok-vv', sessionId: session.id, expiresIn: 15 });
+      }
+      throw new Error(`unexpected fetch: ${method} ${target}`);
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: innerHeight });
+      w.scrollTo = (x, y) => { scrollCalls.push([x, y]); };
+      Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 0 });
+      if (embedded) {
+        Object.defineProperty(w, 'self', { configurable: true, value: {} });
+      }
+      vv = makeFakeVisualViewport(w, { height: innerHeight, ...vvOpts });
+    },
+  });
+  return p.then((page) => ({ ...page, vv, scrollCalls }));
+}
+
+// Stylesheet check: jsdom performs no layout, so verify .shell-app.embedded and .shell-app.vv-pin rules directly.
+// Bug it catches (#3930 D2): embedded terminal lagged behind #term-frame using 100dvh, or standalone .vv-pin
+// lacked fixed positioning and CSS custom property height/top bindings above the mobile soft keyboard.
+test('terminal.css sets height: 100% on .shell-app.embedded and fixed vv-pin bindings', () => {
+  const sheet = read('terminal.css');
+  assert.match(sheet, /\.shell-app\.embedded\s*\{\s*height:\s*100%;\s*\}/);
+  const pinBlock = sheet.match(/\.shell-app\.vv-pin\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(pinBlock, /position:\s*fixed;/);
+  assert.match(pinBlock, /top:\s*var\(--term-vv-top,\s*0px\);/);
+  assert.match(pinBlock, /left:\s*0;/);
+  assert.match(pinBlock, /right:\s*0;/);
+  assert.match(pinBlock, /height:\s*var\(--term-vvh,\s*100dvh\);/);
+});
+
+// Bug it catches (#3930 D2): standalone /terminal failed to pin #term-shell above the mobile soft keyboard,
+// refit on height change, skip pinch-zoom/zero heights, restore styles/scroll, or dismiss keyboardOpen after >= 100px shrink.
+test('standalone visualViewport resize/scroll pins #term-shell, refits, ignores pinch-zoom and zero height, and restores with keyboard dismissal', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { w, doc, sockets, adapters, vv, scrollCalls } = page;
+    const shell = doc.getElementById('term-shell');
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // Open soft keyboard via Keyboard button so we can verify recovery resets keyboardOpen and inputMode.
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+
+    // Shrink by 364px (>= 100px) with offsetTop 24 -> pins, sets vars, refits once.
+    const fitsBeforeShrink = adapters[0].fitCalls;
+    vv.height = 480;
+    vv.offsetTop = 24;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), true);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '480px');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '24px');
+    assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
+
+    // Scroll changes offsetTop only -> updates --term-vv-top without redundant refit.
+    vv.offsetTop = 40;
+    vv.emit('scroll');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '40px');
+    assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
+
+    // Pinch-zoom (scale > 1.01) and zero height are ignored without mutating styles or fitting.
+    vv.scale = 1.5;
+    vv.height = 300;
+    vv.offsetTop = 100;
+    vv.emit('resize');
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '480px');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '40px');
+    assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
+
+    vv.scale = 1;
+    vv.height = 0;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), true);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '480px');
+    assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
+
+    // Returning to full height clears .vv-pin and vars, scrolls back to (0,0), refits, and dismisses keyboardOpen.
+    Object.defineProperty(w, 'scrollY', { configurable: true, writable: true, value: 40 });
+    vv.height = 844;
+    vv.offsetTop = 0;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+    assert.deepEqual(scrollCalls, [[0, 0]]);
+    assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 2);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 D2): sub-100px visualViewport shrinks (e.g. browser chrome) wrongly reset keyboardOpen,
+// or an exact 100px shrink failed to trigger handleKeyboardDismissed() on restore.
+test('visualViewport dismisses keyboardOpen only after recovering from a >= 100px shrink', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { doc, sockets, adapters, vv } = page;
+    const shell = doc.getElementById('term-shell');
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+
+    // 99px shrink pins and restores without dismissing keyboardOpen.
+    vv.height = 745;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), true);
+    vv.height = 844;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    // Exact 100px shrink triggers handleKeyboardDismissed() on restore.
+    vv.height = 744;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), true);
+    vv.height = 844;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 E1): with interactive-widget=resizes-content on Android Chrome, innerHeight shrinks
+// together with visualViewport.height, so innerHeight - vv.height stayed 0 and Android Back never called
+// handleKeyboardDismissed(); also ensures stepped animations wait for full height and rotation does not dismiss.
+test('resizes-content shrink dismisses keyboardOpen on Android Chrome recovery, not on < 100px or rotation', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { w, doc, sockets, adapters, vv } = page;
+    const shell = doc.getElementById('term-shell');
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+    const setSize = (width, height) => {
+      setViewportWidth(w, width);
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: height });
+      vv.height = height;
+      vv.emit('resize');
+    };
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    // 99px shrink with innerHeight following vv.height does not pin or dismiss.
+    kbdBtn.click();
+    setSize(390, 745);
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    setSize(390, 844);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    // Stepped shrink (each step < 100px, total >= 100px) does not pin or dismiss mid-animation, then dismisses at 844.
+    setSize(390, 790);
+    setSize(390, 740);
+    setSize(390, 480);
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    setSize(390, 580);
+    setSize(390, 780);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+    setSize(390, 844);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+
+    // Device rotation (width changes) resets the baseline height so rotating back does not dismiss keyboardOpen.
+    kbdBtn.click();
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    setSize(844, 390);
+    setSize(390, 844);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 D2): pagehide leaked visualViewport listeners or left stale vv-pin inline styles.
+test('pagehide removes visualViewport listeners and ignores later resize/scroll events', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { w, doc, sockets, adapters, vv } = page;
+    const shell = doc.getElementById('term-shell');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    assert.equal(vv.counts.resize, 1);
+    assert.equal(vv.counts.scroll, 1);
+
+    vv.height = 500;
+    vv.emit('resize');
+    assert.equal(shell.classList.contains('vv-pin'), true);
+
+    const fitsAtHide = adapters[0].fitCalls;
+    w.dispatchEvent(new w.Event('pagehide'));
+    assert.equal(vv.counts.resize, 0);
+    assert.equal(vv.counts.scroll, 0);
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+
+    vv.height = 420;
+    vv.offsetTop = 18;
+    vv.emit('resize');
+    vv.emit('scroll');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
+    assert.equal(adapters[0].fitCalls, fitsAtHide);
+  } finally {
+    page.close();
+  }
+});
+
+function setVvSize(w, vv, width, height) {
+  setViewportWidth(w, width);
+  Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: height });
+  vv.height = height;
+  w.dispatchEvent(new w.Event('resize'));
+  vv.emit('resize');
+}
+
+// Bug it catches (#3930 E3a): rotating a phone while Keyboard is on saved the short keyboard height as the
+// landscape baseHeight, so Android Back returning to full landscape height never called handleKeyboardDismissed().
+test('rotating with Keyboard open still dismisses keyboardOpen when Android Back restores landscape height', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { w, doc, sockets, adapters, vv } = page;
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+    w.matchMedia = (q) => ({
+      matches: q === '(pointer: coarse)',
+      media: q,
+      addEventListener() {},
+      removeEventListener() {},
+    });
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    kbdBtn.click();
+    setVvSize(w, vv, 390, 480);
+    setVvSize(w, vv, 844, 150);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    setVvSize(w, vv, 844, 330);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 E3b): baseHeight never lowered when a same-width split-screen resize shortened the
+// window while Keyboard was off, so Android Back returning to the split-screen height never dismissed keyboardOpen.
+test('split-screen shrink at the same width updates baseHeight so Android Back dismisses keyboardOpen', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844 });
+  try {
+    const { w, doc, sockets, adapters, vv } = page;
+    const kbdBtn = doc.querySelector('.touch-key[data-touch-key="Keyboard"]');
+
+    doc.querySelector('#srail-list .sitem[data-session-id="s-vv"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+
+    setVvSize(w, vv, 390, 420);
+    kbdBtn.click();
+    setVvSize(w, vv, 390, 200);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(adapters[0].inputMode, 'text');
+
+    setVvSize(w, vv, 390, 420);
+    assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(kbdBtn.classList.contains('on'), false);
+    assert.equal(adapters[0].inputMode, 'none');
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#3930 D2): embedded /terminal attached visualViewport listeners inside the iframe
+// instead of letting the parent Board shell size #term-frame.
+test('embedded /terminal skips visualViewport listeners and never pins #term-shell', async () => {
+  const page = await bootVvPage({ width: 390, innerHeight: 844, embedded: true });
+  try {
+    const { doc, vv } = page;
+    const shell = doc.getElementById('term-shell');
+    assert.equal(shell.classList.contains('embedded'), true);
+    assert.equal(vv.counts.added, 0);
+    vv.height = 480;
+    vv.offsetTop = 20;
+    vv.emit('resize');
+    vv.emit('scroll');
+    assert.equal(shell.classList.contains('vv-pin'), false);
+    assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
+    assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
+  } finally {
+    page.close();
+  }
+});

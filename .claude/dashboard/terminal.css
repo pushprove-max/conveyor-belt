@@ -127,6 +127,18 @@ html, body {
   color: var(--chrome-text);
 }
 
+.shell-app.embedded {
+  height: 100%;
+}
+
+.shell-app.vv-pin {
+  position: fixed;
+  top: var(--term-vv-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--term-vvh, 100dvh);
+}
+
 .shell-app.rail-collapsed .srail { display: none; }
 .shell-app.split-mode .srail { display: none; }
 

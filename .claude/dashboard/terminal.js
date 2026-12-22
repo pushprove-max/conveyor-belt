@@ -67,7 +67,6 @@
       pendingOpen,
       pendingSession: window.DASH_TERM_CHROME.parseSessionParam(window.location.search) || (pendingOpen ? null : window.DASH_TERM_CHROME.readLastSession()),
       unloading: false,
-      resizeObs: null,
     };
   }
 
@@ -879,12 +878,19 @@
     els.btnNoticeDismiss.addEventListener('click', handleNoticeDismissClick);
     wireModalEvents();
     document.addEventListener('keydown', handleKeydown, true);
-    window.addEventListener('resize', () => {
-      if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
-      syncViewportLayout();
-      renderChrome();
-      termChrome.syncAdaptersFontSize();
-      fitVisibleEntries();
+    const stopViewport = window.DASH_TERM_VIEWPORT.watchTerminalViewport({
+      win: window,
+      shellEl: els.shell,
+      paneHostEl: els.paneHost,
+      embedded: window.DASH_TERM_CHROME.isEmbedded(),
+      onLayout: () => {
+        syncViewportLayout();
+        renderChrome();
+        termChrome.syncAdaptersFontSize();
+      },
+      onFit: fitVisibleEntries,
+      isKeyboardOpen: () => Boolean(termUi && termUi.isKeyboardOpen()),
+      onKeyboardDismissed: () => { if (termUi) termUi.handleKeyboardDismissed(); },
     });
     termChrome.watchTheme();
     termChrome.watchFonts(() => fitVisibleEntries());
@@ -897,17 +903,9 @@
     });
     window.addEventListener('pagehide', () => {
       state.unloading = true;
+      stopViewport();
       closeAllTabs();
     });
-    if (typeof window.ResizeObserver === 'function') {
-      state.resizeObs = new window.ResizeObserver((entries) => {
-        if (Array.isArray(entries) && entries.length > 0 && entries.every((ev) => (
-          ev && ev.contentRect && window.DASH_TERM_UI.isHiddenViewport(ev.contentRect.width, ev.contentRect.height)
-        ))) return;
-        fitVisibleEntries();
-      });
-      state.resizeObs.observe(els.paneHost);
-    }
   }
 
   termModals = window.DASH_TERM_MODALS.createTermModals({
