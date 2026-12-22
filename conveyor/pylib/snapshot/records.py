@@ -19,9 +19,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
+import sys
 import time
 
-from .. import locks, state, tables
+from .. import locks, pickhist, state, tables
 from ..control import core
 from . import testhist
 from .cards import readat
@@ -403,6 +405,18 @@ def qended(a, rs):
     with open(p + ".qput", "w", encoding="utf-8") as o:
         o.write("".join(l + "\n" for l in timeplace(lines, add, True)))
     os.replace(p + ".qput", p)
+    folder = os.path.dirname(a)
+    try:
+        with tables.turn(folder):
+            db = tables.opened(folder, [])
+            try:
+                pickhist.rebuild(db, folder, "ended", log=False)
+                db.commit()
+            finally:
+                if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+                    db.close()
+    except (sqlite3.Error, OSError, ValueError):
+        print("conveyor: putback could not update the ended pick index in state.db", file=sys.stderr)
 
 
 def openedby(i, owners):

@@ -471,7 +471,7 @@ planinputs() {
 }
 # Hash of the control record fields that can change a ready plan's candidates, order or eligibility.
 planctlsig() { # <control record json>
-  jq -c '{held: (.held // [] | sort), released: (.released // {}), startSeen: (.startSeen // [] | sort), rules: .rules, depGuard: .depGuard, forced: (.forced // [] | sort), order: (.order // [])}' <<<"$1" 2>/dev/null | p_sha256
+  jq -c '{held: (.held // [] | sort), released: (.released // {}), startSeen: (.startSeen // [] | sort), now: (.now // [] | sort), rules: .rules, depGuard: .depGuard, forced: (.forced // [] | sort), order: (.order // [])}' <<<"$1" 2>/dev/null | p_sha256
 }
 # True when PICKREADY points to a published ready base plan with a saved queue (pick.up).
 planreadyhas() {
@@ -497,19 +497,22 @@ planreadyput() { # <src_dir> <only>
   exec {lk}>&-
   printf '%s\n' "$id"
 }
-# Copies the newest ready base plan into <dest_dir> when it matches <only>, its rules/order/forced and untaken
-# candidates' startSeen still hold, and when it has no untaken candidate (in pick.up or pick.tc) none of its local
-# inputs (STATE, RETRIED, CONTROL, TACARDS), open issues (less readAt), control record or far-repo waits changed.
+# Copies the newest ready base plan into <dest_dir> when it matches <only>, its RETRIED and TACARDS inputs still match,
+# its rules/order/forced, untaken candidates' startSeen, held (no issue dropped), now (no item added), and released
+# (no key added) still hold, and when it has no untaken candidate (in pick.up or pick.tc) none of its local inputs
+# (STATE, RETRIED, CONTROL, TACARDS), open issues (less readAt), control record or far-repo waits changed.
 # Merges the ready plan's took list into plantookf().
 planreadyget() { # <dest_dir> <only> <issues> <ctl>
-  local lk id src took tf has_cand cur
+  local lk id src took tf has_cand
+  local -a cur_in=() src_in=()
   [ -n "${PICKREADY:-}" ] && [ -s "$PICKREADY/ready.ptr" ] || return 1
   { exec {lk}>>"$PICKREADY/swap.lock" && flock -s "$lk"; } 2>/dev/null || return 1
   read -r id < "$PICKREADY/ready.ptr" 2>/dev/null || id=''
   src=$PICKREADY/$id
-  if [[ ! $id =~ ^plan\.[A-Za-z0-9._-]+$ ]] || [ ! -e "$src/reads/pick.up" ] || [ "$(cat "$src/only" 2>/dev/null)" != "$2" ]; then
+  if [[ ! $id =~ ^plan\.[A-Za-z0-9._-]+$ ]] || [ ! -e "$src/reads/pick.up" ] || [ "$(cat "$src/only" 2>/dev/null)" != "$2" ] || [ ! -s "$src/inputs" ]; then
     exec {lk}>&-; return 1
   fi
+  mapfile -t cur_in < <(planinputs) && mapfile -t src_in < "$src/inputs" && [ "${#cur_in[@]}" = 4 ] && [ "${#src_in[@]}" = 4 ] || { exec {lk}>&-; return 1; }
   took=$(cat "$src/took" 2>/dev/null || :)
   has_cand=$(jq -e --arg t "$took" '($t | split("\n")) as $t | any(.[]; .number | tostring | IN($t[]) | not)' "$src/reads/pick.up" >/dev/null 2>&1 && echo 1 || :)
   [ -n "$has_cand" ] || [ ! -s "$src/reads/pick.tc" ] || has_cand=$(jq -Rn --arg t "$took" '
@@ -521,16 +524,24 @@ planreadyget() { # <dest_dir> <only> <issues> <ctl>
           | if $id == "" then true else ("c:\($id)") | IN($t[]) | not end)
     | if . then 1 else empty end' < "$src/reads/pick.tc" 2>/dev/null) || :
   if [ -n "$has_cand" ]; then
-    if ! jq -en --arg t "$took" --slurpfile p "$src/reads/pick.ctl" --slurpfile u "$src/reads/pick.up" --slurpfile c <(printf '%s' "${4:-null}") '
-      def rulek: [.rules, .depGuard, (.order // []), (.forced // [] | sort)];
-      ($t | split("\n")) as $t
-      | ($p[0] | rulek) == ($c[0] | rulek)
-      and (([$p[0].startSeen[]? | select(IN($c[0].startSeen[]?) | not)] as $drop
-            | any($u[0][]?; (.number | tostring | IN($t[]) | not) and (.number | IN($drop[])))) | not)' >/dev/null 2>&1; then
+    # planinputs() order: 0=STATE, 1=RETRIED, 2=CONTROL, 3=TACARDS.
+    # STATE may advance on card landings (t_pickturnready) and held may grow (passed over in planissue()),
+    # but RETRIED/TACARDS changes (retry, reopened, approved, startagain, tcadd), dropped held, added now,
+    # or added released keys can make a new candidate ready and invalidate the plan.
+    if [ "${cur_in[1]}" != "${src_in[1]}" ] || [ "${cur_in[3]}" != "${src_in[3]}" ] \
+      || ! jq -en --arg t "$took" --slurpfile p "$src/reads/pick.ctl" --slurpfile u "$src/reads/pick.up" --slurpfile c <(printf '%s' "${4:-null}") '
+        def rulek: [.rules, .depGuard, (.order // []), (.forced // [] | sort)];
+        ($t | split("\n")) as $t
+        | ($p[0] | rulek) == ($c[0] | rulek)
+        and ([$p[0].held[]? | select(IN($c[0].held[]?) | not)] | length == 0)
+        and ([$c[0].now[]? | select(IN($p[0].now[]?) | not)] | length == 0)
+        and ([($c[0].released // {}) | keys[] | select(IN((($p[0].released // {}) | keys)[]) | not)] | length == 0)
+        and (([$p[0].startSeen[]? | select(IN($c[0].startSeen[]?) | not)] as $drop
+              | any($u[0][]?; (.number | tostring | IN($t[]) | not) and (.number | IN($drop[])))) | not)' >/dev/null 2>&1; then
       exec {lk}>&-; return 1
     fi
   else
-    if [ ! -s "$src/inputs" ] || ! cur=$(planinputs) || [ "$cur" != "$(cat "$src/inputs")" ] || pickfar "${3:-[]}" \
+    if [ "${cur_in[*]}" != "${src_in[*]}" ] || pickfar "${3:-[]}" \
       || ! jq -en --slurpfile p "$src/reads/pick.issues" --slurpfile i <(printf '%s' "${3:-[]}") '($p[0] | map(del(.readAt))) == ($i[0] | map(del(.readAt)))' >/dev/null 2>&1 \
       || ! jq -en --slurpfile p "$src/reads/pick.ctl" --slurpfile c <(printf '%s' "${4:-null}") '$p[0] == $c[0]' >/dev/null 2>&1; then
       exec {lk}>&-; return 1

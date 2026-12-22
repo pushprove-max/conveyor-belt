@@ -916,9 +916,10 @@ Each session runs `codex exec --json` in the card's worktree (`-C`), under the b
 in force, with the same prompt (the brief and the card rules) on stdin as a Claude session. Its sandbox is
 `workspace-write`, so it can write in the worktree, `/tmp` and `$TMPDIR` (where the brief's background runs keep
 their output and status files, and a test run its scratch folder), and, given with `--add-dir`, the machine's test
-slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, and
-the card's briefs folder (`CONVEYOR_BRIEFS`, where long command output is kept). A command that writes anywhere else
-fails. The engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
+slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, the
+card's shots folder (`<worktree>.shots.d`, whose `shots/` and `count` stay writable inside the outer sandbox), the
+machine folder beside the host file (for `shots.lock`), and the card's briefs folder (`CONVEYOR_BRIEFS`, where long
+command output is kept). A command that writes anywhere else fails. The engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
 `codex exec` has no person to ask: Codex itself reviews each command that needs approval, in place of sending the
 request to a person and failing it. When `codex exec` supports `--ignore-user-config` and `--ignore-rules`, Conveyor
 passes both so the session does not read the user's `~/.codex/config.toml` (only older Codex versions without those

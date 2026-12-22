@@ -469,3 +469,79 @@ t_pickturnreadytc() {
   grep -qx 'after_take_tcadd: no' <<<"$out" || fail "taken card cA still counted as untaken candidate after tcadd (ctl unchanged): $out"
   grep -qx 'after_take_force: no' <<<"$out" || fail "taken card cA still counted as untaken candidate after control force 8: $out"
 }
+
+# Bug it catches (E4, ha13a6175dee0): planreadyget() checked rulek and dropped startSeen but not dropped held entries
+# or added now entries (and planctlsig() omitted now), so a control now 12 or control release 12 before the turn
+# started adopted the stale ready plan holding #8 and #9 and let #12 lose its place.
+t_pickturnreadynow() {
+  setup "[$(issue 8 2026-01-01), $(issue 9 2026-01-02), $(issue 12 2026-01-03)]"
+  loop control hold 12 > /dev/null && loop control cap 1 > /dev/null || fail "hold 12 or cap 1 was refused"
+  fx_in 'i=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:01Z\"})" "$STUB/issues.json"); c=$(ctl)
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild failed"; exit 1; }
+    d=$T/$CASE/dest; s0=$(planctlsig "$c")
+    locked control release 12 > /dev/null || { echo "release failed"; exit 1; }
+    c_rel=$(ctl)
+    planreadyget "$d" "" "$i" "$c_rel" && echo "after_release: ok" || echo "after_release: no"
+    locked control hold 12 > /dev/null || { echo "rehold failed"; exit 1; }
+    c_h=$(ctl); s_h=$(planctlsig "$c_h")
+    planreadybuild "" "" "$i" "$c_h" || { echo "readybuild2 failed"; exit 1; }
+    locked control now 12 > /dev/null || { echo "now 12 failed"; exit 1; }
+    c_now=$(ctl); s_now=$(planctlsig "$c_now")
+    planreadyget "$d" "" "$i" "$c_now" && echo "after_now: ok" || echo "after_now: no"
+    echo "sig_now: $([ "$s_h" != "$s_now" ] && echo changed || echo same)"
+    # Verify unheld control now also changes planctlsig and invalidates a ready plan.
+    locked control hold 8 > /dev/null || true
+    locked control release 8 > /dev/null || true
+    c_u=$(ctl); s_u=$(planctlsig "$c_u")
+    planreadybuild "" "" "$i" "$c_u" || { echo "readybuild3 failed"; exit 1; }
+    locked control now 9 > /dev/null || { echo "now 9 failed"; exit 1; }
+    c_u2=$(ctl); s_u2=$(planctlsig "$c_u2")
+    planreadyget "$d" "" "$i" "$c_u2" && echo "after_unheld_now: ok" || echo "after_unheld_now: no"
+    echo "sig_unheld_now: $([ "$s_u" != "$s_u2" ] && echo changed || echo same)"
+    # Verify turnpicks starts #12 ahead of #8 when control now 12 arrives before the turn starts (clear now 9 first).
+    jq -c ".now = [] | .nowAt = {}" "$CONTROL" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL"
+    locked control hold 12 > /dev/null || true
+    c_t=$(ctl); planreadybuild "" "" "$i" "$c_t" || { echo "readybuild4 failed"; exit 1; }
+    locked control now 12 > /dev/null || { echo "now 12 t failed"; exit 1; }
+    '"$PTPLANS"'
+    cardrun() { mine[$2]="$2 $2"; echo "$2" >> "$T/$CASE/started"; }
+    cardsbusy() { building=${#mine[@]}; inuse=$building; }
+    pushmid() { :; }
+    overlap() { OVL=$1; }
+    asking=1 urgent="" red="" redtc="" building=0 others=0 cap=1 left=5 pct="" now=running inuse=0 running=0
+    serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="$i" ONLY=""
+    self= why= blockrun=0 bhold="" idles=0 rev=0 tst=0 said= runcards=""
+    declare -A mine=()
+    turnpicks; wait
+    echo "started: $(paste -sd " " "$T/$CASE/started" 2>/dev/null)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'after_release: no' <<<"$out" || fail "ready plan was adopted after control release 12: $out"
+  grep -qx 'after_now: no' <<<"$out" || fail "ready plan was adopted after control now 12: $out"
+  grep -qx 'sig_now: changed' <<<"$out" || fail "control now 12 did not change planctlsig: $out"
+  grep -qx 'after_unheld_now: no' <<<"$out" || fail "ready plan was adopted after unheld control now 9: $out"
+  grep -qx 'sig_unheld_now: changed' <<<"$out" || fail "unheld control now 9 did not change planctlsig: $out"
+  grep -qx 'started: 12' <<<"$out" || fail "turnpicks did not start #12 ahead of #8 after control now 12 before the turn: $out"
+}
+
+# Bug it catches (E2, hfa354cee9400): planreadyget() skipped local input checks whenever the ready plan held an
+# untaken candidate, so retry 7 (updating RETRIED) or tcadd() (updating TACARDS) did not invalidate the plan and
+# hid the newly ready urgent or Tests page card indefinitely.
+t_pickturnreadyretry() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  fx_in 'append "$(line c20261221T000000-main-7 7 picked ok "{\"title\":\"title 7\"}")"
+    append "$(line c20261221T000000-main-7 7 blocked ok "{\"reason\":\"build failed\"}")"
+    i=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:01Z\"})" "$STUB/issues.json"); c=$(ctl)
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild failed"; exit 1; }
+    d=$T/$CASE/dest
+    planreadyget "$d" "" "$i" "$c" && echo "before_retry: ok" || echo "before_retry: no"
+    retry 7 > /dev/null || { echo "retry 7 failed"; exit 1; }
+    planreadyget "$d" "" "$i" "$c" && echo "after_retry: ok" || echo "after_retry: no"
+    # Rebuild with #8 untaken, then add a Tests page card via tcadd() (changes TACARDS only).
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild2 failed"; exit 1; }
+    tcadd "" "queued card" "body text" "" > /dev/null || { echo "tcadd failed"; exit 1; }
+    planreadyget "$d" "" "$i" "$c" && echo "after_tcadd: ok" || echo "after_tcadd: no"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'before_retry: ok' <<<"$out" || fail "unchanged non-empty ready plan was not adopted: $out"
+  grep -qx 'after_retry: no' <<<"$out" || fail "non-empty ready plan was adopted after retry 7: $out"
+  grep -qx 'after_tcadd: no' <<<"$out" || fail "non-empty ready plan was adopted after tcadd(): $out"
+}

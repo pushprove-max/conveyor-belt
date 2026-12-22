@@ -307,7 +307,7 @@ healsbatchone() { # <said>
       [ "$pm" != public ] || body=$(privmask "$body") || { echo "conveyor: the privacy check could not be made; nothing filed" >&2; exit 1; }
       out=$(gh_write issue create --title "$title" ${t:+--label "$t"} ${prio:+--label "$prio"} ${la:+--label "$la"} ${held:+--label "$BUILT"} --body "$body" 2>&1) \
         && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: the $kind card was not filed: ${out:0:400}" >&2; exit 1; }
-      [ -z "$held" ] || hold+=("$num"); [ -z "$queued" ] || queue+=("$num")
+      [ -z "$held" ] || hold+=("$num"); [ -z "$queued" ] || queue+=("$num"); [ -n "$held$queued" ] || waketouch
     fi
     # A docs sweep's entries also keep the sweep's area and time (swept), which healssweptnow() reads: a shut card's
     # give-back (healsfree()) and a closed issue leave it, and an entry added from another area keeps the card's area.
@@ -448,17 +448,20 @@ capown() { local re='\[P([0-3])\]'; ! [[ $1 =~ $re ]] || [[ ${BASH_REMATCH[1]} !
 # wait for that retry while it waits for this list. Keeps the subshell's exit status, else 1 when an issue is left
 # unheld or unreleased.
 healsholdnow() { # <n>...
-  local rc=$? n
+  local rc=$? n woke=0
   flock -u 9 2>/dev/null; [ -z "${tl:-}" ] || flock -u "$tl" 2>/dev/null
   for n in ${queue[@]+"${queue[@]}"}; do
+    woke=1
     locked control release "$n" > /dev/null 2>&1 \
       || { rc=1; echo "conveyor: #$n is filed, but could not be queued: release it (conveyor.sh control release $n), as a project whose new issues start held holds it" >&2; }
   done
   for n; do
+    woke=1
     if ! locked control hold "$n" > /dev/null 2>&1; then rc=1; echo "conveyor: #$n is filed, but could not be held (${heldwhy:-its finding names a pipeline file}): hold it (conveyor.sh control hold $n) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
     elif gh_write issue edit "$n" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$n is held, as ${heldwhy:-its finding names a pipeline file}: release it (conveyor.sh control release $n) once the owner says yes"
     else rc=1; echo "conveyor: #$n is held, as ${heldwhy:-its finding names a pipeline file}, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $n), as the belt skips an issue with it" >&2; fi
   done
+  [ "$woke" = 0 ] || waketouch
   exit "$rc"
 }
 # The loop's docs sweeps (the Self-heals upkeep job, turnupkeep(), lib/run.sh, while the loop runs, which starts at most

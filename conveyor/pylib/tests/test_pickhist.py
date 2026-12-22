@@ -347,6 +347,20 @@ class PickHistTest(unittest.TestCase):
             self.assertEqual((rc, err), (0, ""))
             self.assertEqual([json.loads(l)["card"] for l in out.strip().splitlines()], ["cD1", "cD2"])
 
+    def test_records_qended_updates_pickhist(self):
+        # Bug caught (E7, hd6165e0c389c): Python snapshot records.qended() replaced archive/ended.jsonl without
+        # updating pickhist/pickmeta, so the next pick logged a rebuild of the ended pick index.
+        records = importlib.import_module("pylib.snapshot.records")
+        with open(self.ended, "w", encoding="utf-8") as f:
+            f.write(jline(card="cQ1", issue=1, step="picked", time="2026-01-01T00:00:00Z"))
+        self.assertEqual(run_state(self.folder, ["pickindex", "ended", "rebuild"])[0], 0)
+        landed = jline(card="cQ1", issue=1, step="landed", time="2026-01-01T00:05:00Z", sha="abc").strip()
+        records.qended(os.path.dirname(self.ended), [landed])
+        rc, out, err = run_state(self.folder, ["ask", "pickhist", "ended"])
+        self.assertEqual(rc, 0)
+        self.assertNotIn("rebuilt the ended pick index", err)
+        self.assertEqual([json.loads(l)["step"] for l in out.strip().splitlines()], ["picked", "landed"])
+
 
 if __name__ == "__main__":
     unittest.main()
