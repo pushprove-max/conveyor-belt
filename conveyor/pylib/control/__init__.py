@@ -20,7 +20,10 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   clock, releaseby, unlabeled                          CONVEYOR_NOW, CONVEYOR_RELEASEBY and CONVEYOR_UNLABELED
   holdby                                               for hold: split when a split holds its umbrella
                                                        (CONVEYOR_HOLDBY=split), ask for a card's question
-                                                       (CONVEYOR_HOLDBY=ask); either keeps its released entry
+                                                       (CONVEYOR_HOLDBY=ask), or plan when plan file --queue
+                                                       holds its parent (CONVEYOR_HOLDBY=plan); split and ask
+                                                       keep its released entry, plan also adds startSeen and
+                                                       handHeld
   sums                                                 for the owner's release and now (no releaseby): relsums()'s
                                                        JSON object
   umbrellas                                            for the owner's release: the umbrellas of splits into cards
@@ -99,7 +102,7 @@ def value(k, v):
     if k == "member":
         return v if v == "1" else None
     if k == "holdby":
-        return v if v in ("split", "ask") else None
+        return v if v in ("split", "ask", "plan") else None
     if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes", "umbrellas"):
         try:
             x = json.loads(v)

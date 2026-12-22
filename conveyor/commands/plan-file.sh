@@ -458,12 +458,22 @@ pfrels() {
     if [ "$ben" = ok ]; then _rels+=("$n"); else _bheld+=("@$k (#$n)"); fi
   done <<<"$cands"
 }
-# <id> <benefits json>: release the batch's single issue or all non-parent children (including those with Depends on:)
-# whose live benefit is ok, in one control-record write as `control release` does; leave the parent and any issue with no
-# live benefit held. Record queued in the journal once done; on refusal, stop the filing with the reason.
+# <id> <benefits json>: for a batch of two or more issues, first record the parent as held on purpose
+# (CONVEYOR_HOLDBY=plan: held, startSeen and handHeld in one write, so nothing calls it new once the parts are queued);
+# then release the batch's single issue or all non-parent children (including those with Depends on:) whose live
+# benefit is ok, in one control-record write as `control release` does; leave the parent and any issue with no live
+# benefit held. Record queued in the journal once done; on refusal, stop the filing with the reason.
 pfrelease() {
-  local id=$1 d=$PLANS/$1/filing bens=$2 rels=() bheld=() rl x
+  local id=$1 d=$PLANS/$1/filing bens=$2 rels=() bheld=() rl x n p
   jq -e '.queue == true and .queued == null' "$d/journal.json" > /dev/null || return 0
+  n=$(jq '.issues | length' "$d/journal.json") || return 1
+  if [ "$n" -ge 2 ]; then
+    p=$(jq -r '.issues[0].number' "$d/journal.json") || return 1
+    x=$(CONVEYOR_HOLDBY=plan locked control hold "$p" 2>&1 < /dev/null) || {
+      x=${x//$'\n'/ }; x=${x% }
+      pfstop "$id" "could not hold parent #$p: ${x:0:300}"; pfreport "$id" >&2
+      plandie "plan $id: could not hold parent #$p: ${x:0:300}; run plan file $id again to go on" 1; return; }
+  fi
   pfrels "$d/journal.json" "$bens" rels bheld || return 1
   if [ "${#rels[@]}" -gt 0 ]; then
     rl=$(printf '#%s, ' "${rels[@]}"); rl=${rl%, }

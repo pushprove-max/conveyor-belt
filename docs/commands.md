@@ -1266,7 +1266,9 @@ Plans:
   child to `@1` (`parts`), and stores the mockup for each issue with a `Mockup lines:` line (`mockup`). The command
   ignores examples in fenced code blocks. With `--queue`, after all issues are ready, attached and have their mockups,
   the command releases the batch's single issue, or all children (including those with `Depends on:`), in one write as
-  `control release` does. The parent stays held. An issue with no live benefit stays held and is named in the receipt.
+  `control release` does. For a batch of two or more issues, it first holds the parent on purpose before it releases
+  any child. The parent stays held, the Board shows it as **Held by you**, and the Foreman gets no wake for it. An
+  issue with no live benefit stays held and is named in the receipt.
   The plan's `filing/journal.json` records each issue's link, its digest (sha256), `queue` (true or false), `queued`
   (the UTC time of the release, or null) and each step done. A journal with neither field reads as `queue` false and
   `queued` null. A filing is `done` only when each issue is ready and, with `queue` true, `queued` is set. When a

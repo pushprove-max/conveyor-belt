@@ -545,7 +545,8 @@ seconds again:
   Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
   This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.
   `foreman.sh ask <project> foreman status` shows only that project. Its Needs-you lines leave out those issues
-  even when the project is on another machine.
+  even when the project is on another machine. This wake also leaves out the parent issue of a plan with two or
+  more issues that **File and queue** (`plan file <id> --queue`) keeps held.
 - A held card has no GitHub issue. The wake gives its ID and title. Use `conveyor.sh control release <card>`
   to let the loop build it or `conveyor.sh shut <card>` to drop it.
 - The file of a held review follow-up card changed on main after the card was made (the part `its file changed on

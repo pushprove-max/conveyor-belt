@@ -2830,7 +2830,8 @@ it** in place of **Held by you** ([The control record](configuration.md#the-cont
 A new issue that Conveyor held because its start rule holds new issues, and that nobody released or held by hand,
 shows **New, not released** in place of **Held by you**. This is so whoever opened it: you, the Foreman, another
 session or a collaborator. If you run `conveyor.sh control hold <issue>` on it, the Board shows **Held by you**
-instead, even if nobody released it first. **Queue** or `conveyor.sh control release <issue>` releases it, and the
+instead, even if nobody released it first. The parent issue of a plan with two or more issues that **File and queue**
+keeps held also shows **Held by you** instead. **Queue** or `conveyor.sh control release <issue>` releases it, and the
 next pick can take it.
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
