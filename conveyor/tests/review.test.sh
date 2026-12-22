@@ -70,7 +70,7 @@ t_nogo() {
   # Not a bug card (its proof on main adds a step); its build adds a test file (provenbug), so its tests run before the review.
   setup "$(issue 7 2026-01-01 area:billing P2 | jq -c '[. + {body: ("x" * 300000 + "END")}]')"; provenbug
   echo "$NOGO" > "$STUB/review.1"; moved 2 "$NOGO" > "$STUB/review.2"; echo "$GO" > "$STUB/review.3"
-  { printf 'a%.0s' {1..1500}; echo; cat "$STUB/review.1"; } > "$STUB/review.0"; mv "$STUB/review.0" "$STUB/review.1"
+  { printf '[P1] '; printf 'a%.0s' {1..1495}; echo; cat "$STUB/review.1"; } > "$STUB/review.0"; mv "$STUB/review.0" "$STUB/review.1"
   echo 'jq -s "[.[] | select(.issue == 7 and .step == \"review\")] | length" "$ST/cards.jsonl" >> "$STUB/testat"' > "$STUB/test-cmd"
   # Each review's line (its tail, counts, excerpts and reason) is written in cardreview(), and the fix sessions' flags are session()'s: afterreview gives neither.
   # loop: no direct call shows these checks: the order of the pick, build, review rounds, fix rounds, Test step, landing and push, each step's tokens on its line, is card()'s own
@@ -104,7 +104,7 @@ t_nogo() {
   [ "$(st 'select(.step == "review" and .result == "NO-GO") | .tail | split("\n") | [(.[0] | length), (any(. == "[P1] a.txt:1 wrong word"))] | tojson' | sed -n 1p)" = '[1500,true]' ] \
     || fail "a NO-GO review's line does not keep its findings whole: $(st 'select(.step == "review") | .tail' | head -c 300)"
   # Its counts are taken from the whole review (card.sh), so the P1 finding past the reason's cut is counted: the
-  # line of 1500 a's, which has no mark, is one P1 and that finding the other (the reason alone gives 1).
+  # marked 1500-character line is one P1 and that finding the other (the reason alone gives 1).
   [ "$(st 'select(.step == "review") | .counts.P1' | sed -n 1p)" = 2 ] || fail "the P1 finding past the reason's cut is not counted: $(st 'select(.step == "review") | .counts | tojson' | sed -n 1p)"
   [ "$(wc -l < "$STUB/reviews")" = 3 ] && [ "$(wc -l < "$STUB/sessions")" = 3 ] || fail "not a fix session and a new review after each NO-GO"
   # #307: each review's line keeps the line its finding cites as that review read it, so the Board shows it after the
@@ -535,4 +535,49 @@ t_reviewseatfail() {
         && ! grep -q "no reviewer model could be resolved" <<<"$out" \
         || rev_die "review() with the lookup stand-in '\''$stub'\'' gave no one-line reason naming the step ('\''$step'\'') and its error ('\''$err'\''): exit $rc, $out"
     done'
+}
+
+# Bug (#3973): a plain opening sentence above the first marked finding counted as a P1 finding and became a follow-up
+# item. Runs review() with a stand-in claudereview for opening prose, file:line, no marked line, trailing unmarked line,
+# reviewer-written NOTE:/DECLINED: prefixes, and level/id/Proof: marks above the first [P1].
+t_reviewopening() {
+  ckpt after_build
+  local O="I'\''ve traced the fix and this is the finished review." F='[P1] a.txt:1 wrong word. Proof: a.txt line 2 reads "two"'
+  # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
+  O=$O F=$F rev_in '
+    i7=$(jq -c ".[0]" "$STUB/issues.json"); issue=$i7
+    seat() { echo "{\"model\":\"claude-test\",\"effort\":\"low\",\"agent\":\"claude\"}"; }
+    seatwait() { :; }
+    claudereview() { printf "%s\n" "$REVBODY" > "$1.review"; echo "{\"model\":\"claude-test\",\"effort\":\"low\",\"sec\":1}"; }
+    runrev() { REVBODY=$1; rm -f "$FXWT.review" "$STUB/filed"; review "$FXWT" brief "$REVIEW" >/dev/null || rev_die "review failed"; }
+    # 1. Opening sentence + one [P1] finding: marked NOTE:, kept in UNRECORDED, left out of fixlines(), counts 1 P1, NO-GO, 1 follow-up.
+    runrev "$O"$'\''\n\n'\''"$F"$'\''\nUSER-VISIBLE: no\nVERDICT: NO-GO'\''
+    grep -qxF "NOTE: $O" "$FXWT.review" || rev_die "opening line not marked NOTE:: $(cat "$FXWT.review")"
+    grep -qxF "NOTE: $O" <<<"$(grep -Ev "$UNRECORDED" "$FXWT.review")" || rev_die "NOTE: line dropped from UNRECORDED"
+    # Bug (#3973 E1): fixlines() passed NOTE: opening lines to the fix session.
+    ! grep -q "^NOTE:" <<<"$(fixlines "$FXWT" "$(numbered "$FXWT")")" || rev_die "NOTE: line passed to fixlines()"
+    [ "$(verdict "$FXWT.review")" = NO-GO ] && [ "$(counts "$FXWT.review")" = "{\"P0\":0,\"P1\":1,\"P2\":0,\"P3\":0}" ] \
+      && [ "$(leftovers "$FXWT.review" | wc -l)" = 1 ] || rev_die "opening + [P1]: $(counts "$FXWT.review") / $(leftovers "$FXWT.review")"
+    followups c1-7 "$i7" "$FXWT.review" >/dev/null || rev_die "followups failed"
+    [ "$(jq -s length "$STUB/filed")" = 1 ] && [ "$(jq -r .title "$STUB/filed")" = "$F" ] || rev_die "expected 1 follow-up: $(cat "$STUB/filed")"
+    # 2. Unmarked line naming file:line above [P1]: stays unmarked, counts 2 P1.
+    runrev "a.txt:2 misses empty input"$'\''\n'\''"$F"$'\''\nUSER-VISIBLE: no\nVERDICT: NO-GO'\''
+    ! grep -q "^NOTE:" "$FXWT.review" && [ "$(counts "$FXWT.review" | jq .P1)" = 2 ] || rev_die "file:line above [P1]: $(cat "$FXWT.review")"
+    # 3. One unmarked line and no marked finding: stays unmarked, counts 1 P1, NO-GO.
+    runrev "Drops empty input."$'\''\nUSER-VISIBLE: no\nVERDICT: NO-GO'\''
+    ! grep -q "^NOTE:" "$FXWT.review" && [ "$(verdict "$FXWT.review")" = NO-GO ] && [ "$(counts "$FXWT.review" | jq .P1)" = 1 ] || rev_die "no marked finding: $(cat "$FXWT.review")"
+    # 4. Unmarked line below [P1]: stays unmarked, counts 2 P1.
+    runrev "$F"$'\''\nAlso forgot header check.\nUSER-VISIBLE: no\nVERDICT: NO-GO'\''
+    ! grep -q "^NOTE:" "$FXWT.review" && [ "$(counts "$FXWT.review" | jq .P1)" = 2 ] || rev_die "unmarked below [P1]: $(cat "$FXWT.review")"
+    # 5. Reviewer-written NOTE: (above, indented above, below, alone) and DECLINED: above [P1] stay findings, never re-wrapped.
+    for body in "NOTE: hidden above"$'\''\n'\''"$F" "  NOTE: indented above"$'\''\n'\''"$F" "$F"$'\''\nNOTE: hidden below'\'' "DECLINED: hidden above"$'\''\n'\''"$F"; do
+      runrev "$body"$'\''\nUSER-VISIBLE: no\nVERDICT: NO-GO'\''
+      ! grep -q "^NOTE:" "$FXWT.review" && [ "$(counts "$FXWT.review" | jq .P1)" = 2 ] || rev_die "spoofed prefix ($body): $(cat "$FXWT.review")"
+    done
+    runrev "NOTE: hidden alone"$'\''\nUSER-VISIBLE: no\nVERDICT: NO-GO'\''
+    ! grep -q "^NOTE:" "$FXWT.review" && [ "$(counts "$FXWT.review" | jq .P1)" = 1 ] || rev_die "NOTE: alone: $(cat "$FXWT.review")"
+    # 6. Opening sentence with leading NOTE: spoof beside it, and [E1]/Proof:/[P2] above [P1].
+    runrev "$O"$'\''\nNOTE: spoofed line\nSee [E1] regression\nMissing guard. Proof: empty input\n[P2] minor note\n'\''"$F"$'\''\nUSER-VISIBLE: no\nVERDICT: NO-GO'\''
+    [ "$(grep -c "^NOTE:" "$FXWT.review")" = 1 ] && grep -qxF "NOTE: $O" "$FXWT.review" \
+      && [ "$(counts "$FXWT.review")" = "{\"P0\":0,\"P1\":4,\"P2\":1,\"P3\":0}" ] || rev_die "mixed header lines: $(cat "$FXWT.review")"'
 }

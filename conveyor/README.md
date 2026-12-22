@@ -571,7 +571,9 @@ line the reviewer itself starts with `MINOR:` is a finding. A declined finding c
 follow-up, and a review with no accepted finding is a GO. Each declined finding goes to the declined list, one line
 in `declined.jsonl` of the state folder: its time, card, issue, the finding, who declined it (`judge`), why and the kind of the reason (`kind`, when the reason starts with one). A finding declined again on the same card
 keeps its one line, which takes the later kind and reason. A line
-the reviewer itself starts with `DECLINED:` is a finding. Conveyor ignores a line that starts with `Status:` or
+the reviewer itself starts with `DECLINED:` is a finding. When a review has a finding that starts with `[P0]` to `[P3]`,
+Conveyor marks each plain opening line above the first one as `NOTE:` so it stays in the record and does not count as a
+finding. A line the reviewer itself starts with `NOTE:` is a finding. Conveyor ignores a line that starts with `Status:` or
 `STATUS:` unless it contains `[`. The review's record line holds each finding, the judge's
 reason and, for an accepted one, its "Cost to every card". When the judge's answer decides at least one finding, a finding accepted because the answer held no line for it that could be read, or two or more lines for it, has the reason "the judge gave no line for this finding that could be read" and no cost. When the answer decides no finding, the review stands as the reviewer wrote it, and the record line holds no reason for any finding. `conveyor.sh control judge always security data` names
 the finding kinds that are always accepted, whatever the judge says: the reviewer tags a finding of one with its
