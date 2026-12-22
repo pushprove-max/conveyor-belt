@@ -975,7 +975,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-size: 11.5px; font-weight: 600; color: var(--chrome-muted); }
 
-.field input, .field select {
+.field input, .field select, .field textarea {
   padding: 7px 10px;
   border-radius: 6px;
   border: 1px solid var(--chrome-border);
@@ -983,6 +983,10 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   color: var(--chrome-text);
   font: 13px var(--font);
 }
+
+.field textarea { resize: vertical; min-height: 68px; }
+.modal-note { margin: 0; font-size: 12.5px; color: var(--chrome-text); }
+.modal-small { margin: 0; font-size: 11.5px; color: var(--chrome-muted); overflow-wrap: anywhere; }
 
 .warn-box {
   padding: 9px 11px;

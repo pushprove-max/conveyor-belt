@@ -741,6 +741,8 @@
     if (modalEl === els.modalEnd) {
       ui.endSessionId = null;
       actions.setErr(els.endError, '');
+    } else if (modalEl === els.modalPaste) {
+      window.DASH_TERM_PASTEBOX.clearPasteBox(ctx);
     }
   }
 
@@ -887,6 +889,7 @@
       searchCase: false,
       searchRegex: false,
       endSessionId: null,
+      pasteSessionId: null,
       killingIds: new Set(),
       ctrlArmed: false,
       keyboardOpen: false,
@@ -901,6 +904,7 @@
       ui: initialUiState(),
     };
     window.DASH_TERM_FIND.wireFindEvents(ctx);
+    window.DASH_TERM_PASTEBOX.wirePasteBoxEvents(ctx);
     wireHistoryEvents(ctx);
     wireControlEvents(ctx);
     wireLifecycleEvents(ctx);

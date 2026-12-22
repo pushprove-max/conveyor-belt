@@ -43,6 +43,7 @@ class _WsBridgeClient:
         self.eof = False
         self.send_lock = threading.Lock()
         self.pending = []
+        self.reader = None
         raw = socket.create_connection(('127.0.0.1', port), timeout=10.0)
         self.sock = ssl._create_unverified_context().wrap_socket(raw, server_hostname='127.0.0.1')
         self.sock.settimeout(10.0)
@@ -81,38 +82,48 @@ class _WsBridgeClient:
                     except (OSError, ws_utils.LocalProtocolError):
                         pass
         elif isinstance(ev, ws_events.CloseConnection):
-            self.closed = True
-            self.eof = True
+            with self.send_lock:
+                self.closed = True
+                self.eof = True
             self.emit({'event': 'ws', 'connId': self.conn_id, 'type': 'close',
                        'code': ev.code, 'reason': ev.reason or ''})
 
-    def _read_loop(self):
-        for ev in self.pending:
-            self._dispatch(ev)
-        self.pending.clear()
-        while not self.eof and not self.closed:
+    def _finish_read(self):
+        emit_close = False
+        with self.send_lock:
+            if not self.closed:
+                self.closed = True
+                self.eof = True
+                emit_close = True
             try:
-                chunk = self.sock.recv(16384)
-            except TimeoutError:
-                continue
+                self.sock.close()
             except OSError:
-                break
-            if not chunk:
-                break
-            try:
-                self.ws.receive_data(chunk)
-                for ev in self.ws.events():
-                    self._dispatch(ev)
-            except ws_utils.RemoteProtocolError:
-                break
-        if not self.closed:
-            self.closed = True
-            self.eof = True
+                pass
+        if emit_close:
             self.emit({'event': 'ws', 'connId': self.conn_id, 'type': 'close', 'code': 1006, 'reason': ''})
+
+    def _read_loop(self):
         try:
-            self.sock.close()
-        except OSError:
-            pass
+            for ev in self.pending:
+                self._dispatch(ev)
+            self.pending.clear()
+            while not self.eof and not self.closed:
+                try:
+                    chunk = self.sock.recv(16384)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                try:
+                    self.ws.receive_data(chunk)
+                    for ev in self.ws.events():
+                        self._dispatch(ev)
+                except ws_utils.RemoteProtocolError:
+                    break
+        finally:
+            self._finish_read()
 
     def send_text(self, text):
         with self.send_lock:
@@ -133,16 +144,21 @@ class _WsBridgeClient:
                     self.sock.sendall(self.ws.send(ws_events.CloseConnection(code=code, reason=reason)))
                 except (OSError, ws_utils.LocalProtocolError):
                     pass
-                try:
-                    self.sock.close()
-                except OSError:
-                    pass
+                if self.reader is None:
+                    try:
+                        self.sock.close()
+                    except OSError:
+                        pass
+            reader = self.reader
+        # Join reader so it finishes closing self.sock before the caller can reuse the fd.
+        if reader is not None and threading.current_thread() is not reader:
+            reader.join(timeout=5.0)
 
 
 class TerminalChainTests(unittest.TestCase):
     def _copy_assets(self):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
-        for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-paste.js',
+        for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-paste.js', 'terminal-pastebox.js',
                      'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js',
                      'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):

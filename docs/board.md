@@ -167,7 +167,8 @@ local and remote sessions, the rail header shows each label separated by a comma
 - Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste clipboard text or images into the active terminal.
   Pasting text with line breaks sends it straight to the terminal, with bracketed paste when the active program enables
   it. On macOS, `Ctrl+V` reads from the clipboard (and asks for permission if needed), while `Cmd+V` uses the browser's
-  native paste. `Ctrl+Shift+V` also reads from the clipboard.
+  native paste. `Ctrl+Shift+V` also reads from the clipboard. If the browser refuses a clipboard read or gives no
+  clipboard access, the **Paste text** dialog opens with the reason and a **Paste here** field.
 - Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
   under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
   local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
@@ -209,7 +210,11 @@ local and remote sessions, the rail header shows each label separated by a comma
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
-  or the image of the clipboard into the active terminal. On those screens, the terminal keeps
+  or the image of the clipboard into the active terminal. If the browser refuses the clipboard read or gives no
+  clipboard access, the **Paste text** dialog opens with the reason and a **Paste here** field: paste into the field
+  to send text or an image at once, or enter text from the keyboard and select **Send to terminal**. If the session is
+  no longer active or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and
+  Escape close the dialog without sending and clear the field. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
   **Keyboard** to open the on-screen keyboard and focus the terminal. Both the **Terminal** tab and standalone
   `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening

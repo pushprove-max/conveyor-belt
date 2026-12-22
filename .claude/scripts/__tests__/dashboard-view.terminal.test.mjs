@@ -611,7 +611,7 @@ test('multiline paste sends directly via adapter.paste() without a confirmation 
     // Single-line paste passes through un-prevented so ghostty-web handles it directly.
     const single = firePaste('git status');
     assert.equal(single.defaultPrevented, false);
-    assert.equal(doc.getElementById('modal-paste'), null);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.deepEqual(adapters[0].pasteCalls, []);
 
     // Four-line paste routes straight through adapter.paste() with bracketed paste and no modal.
@@ -623,7 +623,7 @@ test('multiline paste sends directly via adapter.paste() without a confirmation 
     ].join('\n');
     const multi = firePaste(multiText);
     assert.equal(multi.defaultPrevented, true);
-    assert.equal(doc.getElementById('modal-paste'), null);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.equal(doc.getElementById('term-shell').hasAttribute('inert'), false);
     assert.deepEqual(adapters[0].pasteCalls, [multiText]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore]), {
@@ -635,7 +635,7 @@ test('multiline paste sends directly via adapter.paste() without a confirmation 
     adapters[0].bracketedPaste = false;
     const rawMulti = firePaste(multiText);
     assert.equal(rawMulti.defaultPrevented, true);
-    assert.equal(doc.getElementById('modal-paste'), null);
+    assert.equal(doc.getElementById('modal-paste').hidden, true);
     assert.deepEqual(adapters[0].pasteCalls, [multiText, multiText]);
     assert.deepEqual(JSON.parse(sockets[0].sent[sentBefore + 1]), { type: 'userInput', data: multiText });
   } finally {
@@ -841,12 +841,13 @@ test('touch Paste rejects without readText, notifies on empty clipboard or empty
     sockets[0].open();
     const notice = doc.getElementById('term-notice');
 
-    // D4: read() rejects -> unavailable notice, readText() not called.
+    // D4: read() rejects -> paste box opens with reason, readText() not called.
     await clickPaste();
-    assert.equal(notice.hidden, false);
-    assert.equal(notice.textContent, 'Clipboard read is unavailable. Paste directly into the terminal or allow clipboard access.');
+    assert.equal(doc.getElementById('modal-paste').hidden, false);
+    assert.equal(doc.getElementById('paste-reason').textContent, 'Reason: Error: denied');
     assert.equal(readTextCalls, 0);
     assert.deepEqual(adapters[0].pasteCalls, []);
+    doc.getElementById('paste-cancel').click();
 
     // D5: no image and no text -> empty notice, readText() not called.
     setClip({
@@ -2564,7 +2565,7 @@ test('transient copy notice clears on tab switch and does not hide a later /api/
 test('clipboard error shows over hostError, then tab switch, WS close, reconnect, and loadTerms restore hostError', async () => {
   const hostErr = 'build host unreachable';
   const sessions = [
-    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: "tmux attach -t '=s-1'" },
     { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux attach -t '=s-2'" },
   ];
   let failTicket = false;
@@ -2597,7 +2598,6 @@ test('clipboard error shows over hostError, then tab switch, WS close, reconnect
   try {
     const { doc, sockets } = page;
     const notice = doc.getElementById('term-notice');
-    const pasteBtn = () => doc.querySelector('.touch-key[data-touch-key="Paste"]');
     assert.equal(notice.hidden, false);
     assert.equal(notice.textContent, hostErr);
 
@@ -2607,10 +2607,10 @@ test('clipboard error shows over hostError, then tab switch, WS close, reconnect
     sockets[0].open();
     assert.equal(notice.textContent, hostErr);
 
-    // Tab switch restores hostError after a clipboard read error.
-    pasteBtn().click();
+    // Tab switch restores hostError after a clipboard write error.
+    doc.getElementById('btn-sbar-attach').click();
     await settle();
-    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    assert.match(notice.textContent, /Clipboard write is unavailable/);
     doc.querySelector('#tab-list .gtab[data-session-id="s-2"]').click();
     await settle();
     await settle();
@@ -2618,10 +2618,10 @@ test('clipboard error shows over hostError, then tab switch, WS close, reconnect
     assert.equal(notice.hidden, false);
     assert.equal(notice.textContent, hostErr);
 
-    // WebSocket close restores hostError after a clipboard read error.
-    pasteBtn().click();
+    // WebSocket close restores hostError after a clipboard write error.
+    doc.getElementById('btn-sbar-attach').click();
     await settle();
-    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    assert.match(notice.textContent, /Clipboard write is unavailable/);
     sockets[1].close(1006, 'lost');
     await settle();
     assert.equal(notice.hidden, false);
@@ -2644,10 +2644,10 @@ test('clipboard error shows over hostError, then tab switch, WS close, reconnect
     sockets[2].open();
     assert.equal(notice.textContent, hostErr);
 
-    // Successful loadTerms() (via Policy save) restores hostError after a clipboard read error.
-    pasteBtn().click();
+    // Successful loadTerms() (via Policy save) restores hostError after a clipboard write error.
+    doc.getElementById('btn-sbar-attach').click();
     await settle();
-    assert.match(notice.textContent, /Clipboard read is unavailable/);
+    assert.match(notice.textContent, /Clipboard write is unavailable/);
     doc.getElementById('btn-policy').click();
     await settle();
     await settle();

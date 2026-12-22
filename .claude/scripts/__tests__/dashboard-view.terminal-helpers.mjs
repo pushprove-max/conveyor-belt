@@ -212,6 +212,7 @@ export async function bootTerminalPage({
   w.eval(read('terminal-state.js'));
   w.eval(read('terminal-ws.js'));
   w.eval(read('terminal-paste.js'));
+  w.eval(read('terminal-pastebox.js'));
   w.eval(read('terminal-find.js'));
   w.eval(read('terminal-ui.js'));
   w.eval(read('terminal-chrome.js'));

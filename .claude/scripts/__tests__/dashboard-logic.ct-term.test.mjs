@@ -2477,7 +2477,7 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     const entry = { id: 's-paste', ws, adapter: null };
     const ctx = {
       els: { panes, paneHost, findBar },
-      state: { activeId: 's-paste', openModal: null, sessions: [{ id: 's-paste' }], tabs: new Map([['s-paste', entry]]) },
+      state: { activeId: 's-paste', openModal: null, unlocked: true, unloading: false, sessions: [{ id: 's-paste' }], tabs: new Map([['s-paste', entry]]) },
       ui: { historyOpen: false },
       actions: { isPulseSheetOpen: () => false, showNotice: () => {} },
     };
