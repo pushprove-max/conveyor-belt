@@ -12,7 +12,7 @@ declare -F p_ncpu > /dev/null || . "${BASH_SOURCE[0]%/*}/portable.sh"
 # and comes back then (a process that closed the descriptor: slot_left, slot_watch). A worker with no slot waits; it does not
 # start. Slot k is the k-th core the machine lets a test use (slot_cpus), so no two slots are one core: a worker and
 # what it starts are pinned to their slot's core (slot_mine; Linux, where taskset is), and a worker that cannot be
-# pinned there does not start. A test command that starts more processes than it holds slots runs them on its own core, never on another run's. Test runs then never share a core, and a
+# pinned there does not start. A test command that starts more processes than it holds slots runs them on its own core, never on another run's. Slotted test runs then never share a core (the Board pool of a parallel suite in .conveyor/test-full.sh holds no slot and runs on every usable core), and a
 # case's own waits are not stretched by another card's suite (the owner, 2026-11-12: with ten cards each running
 # cores/2 cases the load reached 87).
 # The loop's test run of a card holds one slot for the whole run: the run's home slot. CONVEYOR_TEST_SLOT tells what

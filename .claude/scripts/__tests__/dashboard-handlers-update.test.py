@@ -188,6 +188,27 @@ class UpdateRoutes(unittest.TestCase):
         self.assertEqual(ran, [])
         self.assertEqual(_rulings(), [])
 
+    def test_unknown_fields_use_shared_check_extra_and_preserve_error_format(self):
+        # Bug caught (F1): update routes kept a duplicate _check_extra instead of calling dashboard_server_base.check_extra,
+        # risking drifted sorting or label prefix wording for unknown fields across route families.
+        import dashboard_server_base as dsb
+        import dashboard_server_update as dsu
+        self.assertTrue(callable(dsb.check_extra))
+        self.assertFalse(hasattr(dsu, '_check_extra'))
+        self._mock_host(target=None, host='local', engine=dh.M)
+        self._mock_run(lambda argv, _t, **_k: _cp(argv, 0, json.dumps(CHECK_OK)))
+        cases = (
+            ('/api/update/apply', {'target': SHA_B, 'zExtra': 1, 'aExtra': 2}, 'unknown field(s): aExtra, zExtra'),
+            ('/api/update/policy', {'zOpt': 1, 'aOpt': 2}, 'unknown policy field(s): aOpt, zOpt'),
+        )
+        for path, body, expected in cases:
+            with self.subTest(path=path, expected=expected):
+                r = dh.post(path, body, self.adm)
+                self.assertEqual(r.status, 400, (path, r.text))
+                self.assertEqual(r.text, expected)
+        ok = dh.post('/api/update/check', {'channel': 'main', 'force': True}, self.adm)
+        self.assertEqual(ok.status, 200, ok.text)
+
     def test_sync_actions_policy_check_unpin_cancel_and_rulings(self):
         # Bug caught: JSON policy keys not mapped to engine CLI keys (window/every/keep), or rulings omitted on POSTs.
         self._mock_host(target=None, host='local', engine=dh.M)

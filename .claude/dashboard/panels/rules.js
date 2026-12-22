@@ -79,7 +79,6 @@
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a role's model, as dashboard_server.py's MODEL takes it
   const KINDS_MAX = 20;   // the kinds one `judge always` takes (dashboard_server.py)
   const RELEASE_MAX = 50; // the issues one release takes (dashboard_server.py)
-  const DEPENDS_MAX = 20; // the issues one depends takes (dashboard_server.py)
   // The standing kinds of routine yes (the pack's auto.standing, conveyor/lib/standing.sh): key, name, what it does.
   const STANDING = [
     ['asked-fix', 'Requested fix', 'The Foreman files the fix you ask for and queues it at once.'],
@@ -206,7 +205,7 @@
     if (rule === 'follow-ups') return 'follow-ups are off';
     if (/^P[0-3]$/.test(rule)) return `${rule} is off`;
     if (isArea(rule)) return `Conveyor never builds ${rule}`;
-    return String(rule || 'a rule');
+    return String(window.DASH_APP.text.ruleName(rule) || 'a rule');
   }
 
   // ---- the last change made here, one a project: what, when, the project, and the steps that undo it (null: none) ----
@@ -764,7 +763,7 @@
   const relength = (only) => S.at.forEach((p, id) => { if (!only || only === id) p.ctx.relength(); });
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
-  const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,
+  const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX: window.DASH_APP.DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, serenaArg, quietOk, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };

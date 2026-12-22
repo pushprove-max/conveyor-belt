@@ -497,8 +497,23 @@ t_nativerevive() {
   wait_until "[ -s $T/polls.log ]" || fail "the waiter's watcher wrote no poll line"
   # Kill worker PID, then register the live consumer: live() must run native tick via delivery.json and keep $H alive.
   endsession
+  # Write wait-consumer.json atomically (matching native._save()): a direct redirect truncates it before jq writes,
+  # letting H's concurrent native tick read an empty file (JSONDecodeError -> exit 1) and exit as an ended lease.
+  # Force a real native tick while jq's redirected stdout is open so a direct redirect fails deterministically.
+  jq() {
+    local out='' _
+    for _ in 1 2 3 4 5; do
+      out=$(bash "$V/$OLD/conveyor/foreman/foreman.sh" native tick s1 2>/dev/null) || return 1
+      [ -n "$out" ] && break
+    done
+    [ -n "$out" ] || return 1
+    command jq "$@"
+  }
   jq --argjson pid "$WC" --arg started "$(p_started "$WC")" --argjson hb "$(date +%s)" \
-    '{session,generation,heartbeat:$hb,$pid,$started}' "$FD/delivery.json" > "$FD/wait-consumer.json" || fail "could not write wait-consumer.json"
+    '{session,generation,heartbeat:$hb,$pid,$started}' "$FD/delivery.json" > "$FD/wait-consumer.json.tmp" \
+    && mv -f "$FD/wait-consumer.json.tmp" "$FD/wait-consumer.json" \
+    || fail "could not write wait-consumer.json (or native tick saw a truncated file)"
+  unset -f jq
   wait_until "jq -e '.state == \"ACTIVE\"' $FD/delivery.json >/dev/null 2>&1" || fail "live() did not tick delivery.json to ACTIVE after worker PID exit: $(cat "$FD/waiter.log")"
   kill -0 "$H" 2>/dev/null || fail "held waiter $H exited after worker PID died: $(cat "$FD/waiter.log")"
   # --check fast-path without CONVEYOR_INTERACTIVE_CLI=agy must leave $H untouched even with dead osp in waiter.pid.

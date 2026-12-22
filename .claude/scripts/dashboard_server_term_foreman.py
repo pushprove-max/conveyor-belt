@@ -519,11 +519,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
     if conv_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')
     primary = info['primaryRepo']
-    raw_agy = (
-        term_validate_model(primary, cli, model, info['cwd'], _term_host_meta(), effort=effort)
-        if (model or effort)
-        else frozenset()
-    )
+    raw_agy = term_validate_model(primary, cli, model, info['cwd'], _term_host_meta(), effort=effort)
     label = f'{primary} foreman ({cli})'
     cmd = shlex.join(_term_foreman_argv(
         conv_sh, info['cwd'], cli, mode, takeover=takeover, new=new, model=model, effort=effort, raw_agy=raw_agy,

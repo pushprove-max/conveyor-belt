@@ -196,11 +196,13 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.match($(w, '#drawer-results').textContent, /Revise plan.*Edit draft/);
   plan.round.findings[0].disposition = { state: 'accept' };
   plan.round.stale = true;
+  plan.round.staleBy = 'accept';
   plan.saved.review = false;
   assert.deepEqual(await click('Accept finding'), { url: base + '/decide',
     body: { repo: 'sample', round: 1, decided: 0, finding: 'F1', how: 'accept' } });
   assert.match($(w, '.finding.accepted').textContent, /Accepted/);
-  assert.equal($(w, '.finding button'), null, 'acceptance makes the round stale');
+  assert.equal($(w, '.finding[data-finding="F1"] button'), null, 'accepted finding shows no buttons');
+  assert.ok($(w, '#accept-F2') && $(w, '#decline-F2'), 'other open findings keep Accept finding and Dismiss after an accept');
   fresh(2);
   await click('Run Optional Review Paid run');
   plan.round.findings[1] = { ...ROUND.findings[1], disposition: { state: 'decline' } };
@@ -348,4 +350,162 @@ test('review finding detail renders formatted Markdown safely through PLAN_MD.el
   assert.equal(body.querySelector('input.plan-md-check').checked, false);
   assert.equal(body.querySelector('img'), null);
   assert.match(body.textContent, /<img src=x onerror=alert\(1\)>/);
+});
+
+// Bug it catches (#3949): accepting one of 3 open findings locked the other two and reset drawer scroll position.
+test('accepting one of three findings keeps buttons on the others and preserves drawer scroll', async () => {
+  const findings = [1, 2, 3].map((i) => ({ ...ROUND.findings[0], id: `F${i}`, title: `Finding ${i}`, decided: i - 1 }));
+  const plan = { ...PLAN, round: { ...ROUND, findings } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  $(w, '.plan-review.drawer').scrollTop = 180;
+  plan.round = { ...plan.round, stale: true, staleBy: 'accept', staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again',
+    findings: [{ ...findings[0], disposition: { state: 'accept' }, decided: 1 }, findings[1], findings[2]] };
+  plan.saved = { ...plan.saved, review: false };
+  $(w, '#accept-F1').click();
+  await settle(); await settle();
+  assert.equal($(w, '.finding[data-finding="F1"] button'), null);
+  for (const id of ['F2', 'F3']) {
+    assert.ok($(w, `#accept-${id}`), `${id} keeps Accept finding`);
+    assert.ok($(w, `#decline-${id}`), `${id} keeps Dismiss`);
+  }
+  assert.equal($(w, '.plan-review.drawer').scrollTop, 180, 'drawer scroll stays after accept');
+});
+
+// Bug it catches (#3949): bulk selection bar, single-request Accept selected / Accept all, persistence across redraw,
+// close and list reload, dropping decided findings, hiding when non-decidable or unread, and preserving selection on refusal.
+test('review drawer supports selecting open findings, Accept selected, Accept all, persistence and error handling', async () => {
+  const findings = [1, 2, 3].map((i) => ({ ...ROUND.findings[0], id: `F${i}`, title: `Gap ${i}`, decided: i - 1 }));
+  const plan = { ...PLAN, round: { ...ROUND, findings } };
+  const w = await page(plan);
+  let resolvePost = null;
+  let nextReply = { ok: true, status: 200, text: 'ok' };
+  const origFetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt && url.endsWith('/decide')) {
+      const body = JSON.parse(opt.body);
+      w.planPosts.push({ url, body });
+      return new Promise((resolve) => {
+        resolvePost = () => resolve({ ok: nextReply.ok, status: nextReply.status, text: async () => nextReply.text });
+      });
+    }
+    return origFetch(url, opt);
+  };
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const bulk = () => $(w, '.plan-review-bulk');
+  const allBox = () => $(w, '#plan-review-select-all');
+  const selBtn = () => $(w, '#plan-review-accept-selected');
+  const allBtn = () => $(w, '#plan-review-accept-all');
+  assert.equal($(w, '#select-F1').getAttribute('aria-label'), 'Select Gap 1');
+  assert.equal(allBox().checked, false);
+  assert.equal(allBox().indeterminate, false);
+  assert.equal($(w, '.plan-review-count').textContent, '0 of 3 selected');
+  assert.equal(selBtn().textContent, 'Accept selected (0)');
+  assert.equal(selBtn().disabled, true);
+  assert.equal(allBtn().textContent, 'Accept all 3 open');
+  assert.equal(allBtn().disabled, false);
+
+  // Partial selection -> indeterminate Select all, persists across close/reopen and plan list reload.
+  $(w, '#select-F1').click();
+  $(w, '#select-F3').click();
+  assert.equal(allBox().checked, false);
+  assert.equal(allBox().indeterminate, true);
+  assert.equal($(w, '.plan-review-count').textContent, '2 of 3 selected');
+  assert.equal(selBtn().textContent, 'Accept selected (2)');
+  assert.equal(selBtn().disabled, false);
+  $(w, '#plan-review-close').click();
+  // Closing resets reviewSel in renderParts so an idle plan list reload patches in place instead of rebuilding.
+  const studio = $(w, '.plan-studio');
+  for (const value of [true, false]) {
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+  }
+  await settle(); await settle();
+  assert.equal($(w, '.plan-studio'), studio, 'closing drawer keeps renderSig matched on idle reload');
+  $(w, '#btn-open-drawer').click();
+  assert.equal($(w, '#select-F1').checked, true, 'selection survives close and reopen');
+  assert.equal($(w, '#select-F3').checked, true, 'selection survives close and reopen');
+  assert.equal($(w, '#select-F2').checked, false);
+  for (const value of [true, false]) {
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+  }
+  await settle(); await settle();
+  assert.equal($(w, '.plan-review-count').textContent, '2 of 3 selected', 'selection survives plan list reload');
+
+  // Refused batch request leaves selection, scrolls error into view, and displays host error text.
+  $(w, '.plan-review.drawer').scrollTop = 240;
+  nextReply = { ok: false, status: 409, text: 'finding F3 was decided again' };
+  selBtn().click();
+  assert.equal(w.planPosts.length, 1, 'no confirmation step');
+  assert.deepEqual(w.planPosts[0], {
+    url: `api/plans/${PLAN.id}/decide`,
+    body: { repo: 'sample', findings: [{ finding: 'F1', decided: 0 }, { finding: 'F3', decided: 2 }], how: 'accept', round: 1 },
+  });
+  assert.equal(selBtn().disabled, true, 'Accept selected disabled while running');
+  assert.equal(allBtn().disabled, true, 'Accept all disabled while running');
+  assert.equal($(w, '#select-F1').disabled, true, 'checkbox disabled while running');
+  resolvePost();
+  await settle(); await settle();
+  assert.equal($(w, '.plan-review.drawer').scrollTop, 0, 'refusal scrolls drawer to show error text');
+  assert.equal($(w, '.plan-review-count').textContent, '2 of 3 selected', 'refusal keeps selection');
+  assert.match($(w, '.plan-review .why-block').textContent, /finding F3 was decided again/);
+  $(w, '.plan-review.drawer').scrollTop = 120;
+  $(w, '#select-F2').click();
+  assert.equal($(w, '.plan-review.drawer').scrollTop, 120, 'seen error does not jump scroll on later redraw');
+  $(w, '#select-F2').click();
+
+  // Successful Accept selected drops decided findings from selection.
+  nextReply = { ok: true, status: 200, text: 'ok' };
+  plan.round = { ...plan.round, stale: true, staleBy: 'accept', staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again',
+    findings: [{ ...findings[0], disposition: { state: 'accept' }, decided: 1 }, findings[1], { ...findings[2], disposition: { state: 'accept' }, decided: 3 }] };
+  plan.saved = { ...plan.saved, review: false };
+  selBtn().click();
+  resolvePost();
+  await settle(); await settle();
+  assert.equal($(w, '.plan-review-count').textContent, '0 of 1 selected');
+  assert.equal($(w, '#select-F1'), null, 'decided finding loses checkbox');
+  assert.equal($(w, '#select-F3'), null, 'decided finding loses checkbox');
+  assert.equal(allBtn().textContent, 'Accept all 1 open');
+
+  // Accept all sends all open findings in one request, including unread excluded from open count.
+  plan.round = { ...ROUND, findings: [...findings, { id: 'F4', bad: true }] };
+  plan.saved = { ...plan.saved, review: true };
+  for (const value of [true, false]) {
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+  }
+  await settle(); await settle();
+  assert.equal(allBtn().textContent, 'Accept all 3 open', 'unread finding excluded from open count');
+  allBtn().click();
+  assert.deepEqual(w.planPosts.at(-1), {
+    url: `api/plans/${PLAN.id}/decide`,
+    body: { repo: 'sample', findings: [{ finding: 'F1', decided: 0 }, { finding: 'F2', decided: 1 }, { finding: 'F3', decided: 2 }], how: 'accept', round: 1 },
+  });
+  plan.round = { ...plan.round, stale: true, staleBy: 'accept',
+    findings: [...findings.map((f) => ({ ...f, disposition: { state: 'accept' } })), { id: 'F4', bad: true }] };
+  plan.saved = { ...plan.saved, review: false };
+  resolvePost();
+  await settle(); await settle();
+  assert.equal(bulk(), null, 'bar hidden when only unread or decided findings remain');
+
+  // Hidden on running, stopped, failed, change-stale.
+  for (const round of [
+    { ...ROUND, state: 'running', findings: [] },
+    { ...ROUND, state: 'stopped', findings },
+    { ...ROUND, state: 'failed', findings },
+    { ...ROUND, state: 'done', stale: true, staleBy: 'change', staleWhy: 'plan changed', findings },
+  ]) {
+    plan.round = round;
+    for (const value of [true, false]) {
+      Object.defineProperty(w.document, 'hidden', { configurable: true, value });
+      w.document.dispatchEvent(new w.Event('visibilitychange'));
+    }
+    await settle(); await settle();
+    assert.equal(bulk(), null, `bar hidden for ${round.state}/${round.staleBy}`);
+  }
 });

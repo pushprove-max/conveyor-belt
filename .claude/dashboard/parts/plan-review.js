@@ -5,6 +5,8 @@
   'use strict';
   const SEV = ['P0', 'P1', 'P2', 'P3'];
   const WORDS = { accept: 'accepted', defer: 'deferred', decline: 'declined' };
+  const ACCEPT_TAIL = 'was accepted: the plan must change and be reviewed again';  // matches PRVSTALEACCEPT in lib/planreview.sh
+  const DECIDE_MAX = 200;  // matches prvdecide() in lib/planreview.sh
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const text = (v) => typeof v === 'string' && v.trim() !== '';
   const nat = (v, min) => Number.isInteger(v) && v >= min;
@@ -67,8 +69,42 @@
     const seen = new Set(), findings = [];
     (r.findings || []).forEach((f) => { const x = findingOf(f); if (x && !seen.has(x.id)) { seen.add(x.id); findings.push(x); } });
     if (r.previousP0 !== undefined && !nat(r.previousP0, 0)) return no(`round ${r.round} has an invalid P0 count`);
-    return { round: { n: r.round, state: r.state, previousP0: r.previousP0, rev: r.key.planRev, stale: r.stale === true, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds), shas: shasOf(r.manifest) },
+    return { round: { n: r.round, state: r.state, previousP0: r.previousP0, rev: r.key.planRev, stale: r.stale === true, staleBy: r.staleBy === undefined ? null : r.staleBy, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds), shas: shasOf(r.manifest) },
       bad: '', left: (r.findings || []).length - findings.length };
+  }
+  // Whether round r is stale only because a finding was accepted (including legacy rounds with no staleBy).
+  const staleByAccept = (r) => Boolean(r && r.stale === true && (r.staleBy === 'accept'
+    || ((r.staleBy === null || r.staleBy === undefined) && typeof r.staleWhy === 'string' && r.staleWhy.endsWith(ACCEPT_TAIL))));
+  // Whether round r still accepts finding dispositions (done, no unsent decision edits, and not stale by a change).
+  const canDecide = (r, decStale, saved) => Boolean(r && r.state === 'done' && !decStale
+    && (r.stale ? staleByAccept(r) : obj(saved) && saved.review === true));
+  const selKey = (planId, roundN) => `${planId}:${roundN}`;
+  function pruneSel(dr, planId, round) {
+    const set = dr?.reviewSel?.[selKey(planId, round.n)];
+    if (!set || round.state !== 'done') return set || new Set();
+    const open = new Set(round.findings.filter((f) => !dispOf(f)).map((f) => f.id));
+    for (const id of Array.from(set)) if (!open.has(id)) set.delete(id);
+    return set;
+  }
+  function setSel(dr, planId, roundN, ids) {
+    dr.reviewSel ??= {};
+    const key = selKey(planId, roundN);
+    if (!ids.length) delete dr.reviewSel[key];
+    else dr.reviewSel[key] = new Set(ids);
+  }
+  function toggleSel(dr, planId, roundN, id, on) {
+    dr.reviewSel ??= {};
+    const key = selKey(planId, roundN);
+    const set = dr.reviewSel[key] || (dr.reviewSel[key] = new Set());
+    if (on) set.add(id); else set.delete(id);
+    if (!set.size) delete dr.reviewSel[key];
+  }
+  function selectionOf(selMap, planId, round) {
+    const openIds = round ? round.findings.filter((f) => !dispOf(f)).map((f) => f.id) : [];
+    const saved = selMap?.[selKey(planId, round?.n)];
+    const ids = saved ? openIds.filter((id) => saved.has(id)) : [];
+    return { openIds, ids, count: ids.length, all: openIds.length > 0 && ids.length === openIds.length,
+      partial: ids.length > 0 && ids.length < openIds.length };
   }
   // Finding f's disposition as the plan list gives it; null while it is open (`plan decide ... open` sets it to null).
   const dispOf = (f) => f.disposition || null;
@@ -80,18 +116,40 @@
   // The body of POST api/plans/<id>/decide for disposition how (accept, defer, decline or open) of finding f of round
   // r, {body: {finding, how, round, decided, reason?}}, or {cannot: why none is sent}. It names r's number and f's count
   // decided, so `plan decide --round --decided` (prvdecide(), lib/planreview.sh) refuses it once another round is the
-  // latest (whose same id is another finding) or once another disposition of f was written since the Board read it. A
-  // stale round takes none; a decline needs a reason with some text; a decided finding is opened (Reopen) before it
-  // takes another, and only a decided one is opened.
-  function decideOf(r, f, how, reason) {
-    if (!r || r.stale) return { cannot: `Review round ${r ? r.n : ''} is stale: it takes no more dispositions.` };
-    if (how === 'open' && !f.disposition) return { cannot: `${f.id} is open already.` };
+  // latest (whose same id is another finding) or once another disposition of f was written since the Board read it.
+  // A round stale by a change (or non-done) takes none; a round stale only by an accept still does. A decline needs a
+  // reason with some text; a decided finding is opened (Reopen) before it takes another, and only a decided one is opened.
+  function decideCheck(r, how, reason) {
+    if (!r || (r.state !== undefined && r.state !== 'done')) return { cannot: `Review round ${r ? r.n : ''} is not done: it takes no dispositions.` };
+    if (r.stale && !staleByAccept(r)) return { cannot: `Review round ${r.n} is stale: it takes no more dispositions.` };
     if (how !== 'open' && !Object.hasOwn(WORDS, how)) return { cannot: `No disposition ${how}.` };
-    if (how !== 'open' && f.disposition) return { cannot: `${f.id} is ${WORDS[f.disposition.state]} already: Reopen it first.` };
     const why = String(reason || '').trim();
     if (how === 'decline' && !why) return { cannot: 'Enter a reason to decline' };
     if (how === 'decline' && [...why].length > 20000) return { cannot: 'Use at most 20000 characters for the reason.' };
-    return { body: Object.assign({ finding: f.id, how, round: r.n, decided: f.decided }, how === 'decline' ? { reason: why } : {}) };
+    return { why };
+  }
+  function decideFindingCheck(f, how) {
+    if (how === 'open' && !f.disposition) return { cannot: `${f.id} is open already.` };
+    if (how !== 'open' && f.disposition) return { cannot: `${f.id} is ${WORDS[f.disposition.state]} already: Reopen it first.` };
+    return null;
+  }
+  function decideOf(r, f, how, reason) {
+    const base = decideCheck(r, how, reason);
+    if (base.cannot) return base;
+    const bad = decideFindingCheck(f, how);
+    if (bad) return bad;
+    return { body: Object.assign({ finding: f.id, how, round: r.n, decided: f.decided }, how === 'decline' ? { reason: base.why } : {}) };
+  }
+  function decideBatchOf(r, findings, how) {
+    const base = decideCheck(r, how);
+    if (base.cannot) return base;
+    if (!Array.isArray(findings) || !findings.length) return { cannot: 'Select at least one finding.' };
+    if (findings.length > DECIDE_MAX) return { cannot: `Select at most ${DECIDE_MAX} findings at once.` };
+    for (const f of findings) {
+      const bad = decideFindingCheck(f, how);
+      if (bad) return bad;
+    }
+    return { body: { findings: findings.map((f) => ({ finding: f.id, decided: f.decided })), how, round: r.n } };
   }
   // A changed artifact clears saved.review in plansaved(). Staleness alone does not block filing.
   function staleOf(r, decStale, saved) {
@@ -245,10 +303,24 @@
     } else row.append(api.button(h, 'Open review', 'btn btn-sm', 'plan-review-open', false, api.review));
     return row;
   }
-  function findingCardEl(h, ctx, api, fill, round, why, issues, f) {
-    const card = h('div', 'finding'), top = h('div', 'plan-review-head');
+  function findingCardEl(h, ctx, api, fill, round, decidable, selSet, issues, f) {
+    const card = h('div', 'finding'), top = h('div', 'plan-review-head'), lead = h('div', 'plan-review-lead');
     card.dataset.finding = f.id;
-    top.append(fill(h('strong'), f.title), severityEl(h, f.severity));
+    if (decidable && !f.disposition) {
+      const cb = h('input', 'plan-review-check');
+      cb.type = 'checkbox';
+      cb.id = 'select-' + f.id;
+      cb.setAttribute('aria-label', 'Select ' + f.title);
+      cb.checked = selSet.has(f.id);
+      cb.disabled = Boolean(api.busy);
+      cb.addEventListener('change', () => {
+        toggleSel(api.dr, api.plan.id, round.n, f.id, cb.checked);
+        api.paint();
+      });
+      lead.append(cb);
+    }
+    lead.append(fill(h('strong'), f.title));
+    top.append(lead, severityEl(h, f.severity));
     const detail = window.PLAN_MD.el(h, f.detail);
     detail.classList.add('board-from');
     card.append(top, detail);
@@ -260,7 +332,7 @@
       const state = { accept: 'Accepted', decline: 'Dismissed', defer: 'Deferred' }[f.disposition.state];
       card.classList.add(state.toLowerCase());
       card.append(ctx.chip(state, f.disposition.state === 'accept' ? 'ok' : 'quiet'));
-    } else if (!why && round.state === 'done') {
+    } else if (decidable) {
       const actions = h('div', 'plan-bar-row');
       const action = (label, how, cls) => {
         const { body } = decideOf(round, f, how, 'Dismissed in Plan');
@@ -271,6 +343,31 @@
     }
     return card;
   }
+  function bulkBarEl(h, api, round, open, sel) {
+    const bar = h('div', 'plan-bar-row plan-review-bulk');
+    const label = h('label', 'plan-review-select-all');
+    const all = h('input', 'plan-review-check');
+    all.type = 'checkbox';
+    all.id = 'plan-review-select-all';
+    all.checked = sel.all;
+    all.indeterminate = sel.partial;
+    all.disabled = Boolean(api.busy);
+    all.addEventListener('change', () => {
+      setSel(api.dr, api.plan.id, round.n, all.checked ? sel.openIds : []);
+      api.paint();
+    });
+    label.append(all, 'Select all');
+    const count = h('span', 'board-from plan-review-count', `${sel.count} of ${open.length} selected`);
+    const picked = open.filter((f) => sel.ids.includes(f.id));
+    const selReq = decideBatchOf(round, picked, 'accept');
+    const allReq = decideBatchOf(round, open, 'accept');
+    const selBtn = api.button(h, `Accept selected (${sel.count})`, 'btn btn-sm btn-primary', 'plan-review-accept-selected',
+      api.busy || !selReq.body, () => api.decide(selReq.body));
+    const allBtn = api.button(h, `Accept all ${open.length} open`, 'btn btn-sm', 'plan-review-accept-all',
+      api.busy || !allReq.body, () => api.decide(allReq.body));
+    bar.append(label, count, selBtn, allBtn);
+    return bar;
+  }
   function resultsEl(h, ctx, api, fill) {
     const { plan, dr } = api;
     const results = h('div');
@@ -280,7 +377,9 @@
       results.append(h('div', bad ? 'board-from' : 'board-from review-empty', bad || 'Run an optional review to see findings here.'));
       return results;
     }
-    const why = staleOf(round, window.PLAN_DEC.stateOf(dr, plan.id).stale, plan.saved);
+    const decStale = window.PLAN_DEC.stateOf(dr, plan.id).stale;
+    const why = staleOf(round, decStale, plan.saved);
+    const decidable = canDecide(round, decStale, plan.saved);
     const reviewers = round.seats.filter((s) => s.role === 'reviewer');
     const who = reviewers.map((s) => s.cli + ' · ' + s.model + ' (' + s.effort + ')').join(', ');
     const count = round.findings.length;
@@ -293,12 +392,15 @@
     if (round.state === 'done' && round.findings.length) {
       results.append(fill(h('div', 'board-from plan-review-hint'), 'Accept finding records your decision. Update the plan with Revise plan or Edit draft before filing.'));
     }
+    const open = round.findings.filter((f) => !dispOf(f));
+    const selSet = pruneSel(dr, plan.id, round);
+    if (decidable && open.length) results.append(bulkBarEl(h, api, round, open, selectionOf(dr.reviewSel, plan.id, round)));
     const cards = h('div'), issues = window.PLAN_FILE.batchOf(plan).list;
     cards.id = 'drawer-findings';
-    cards.append(...round.findings.map((f) => findingCardEl(h, ctx, api, fill, round, why, issues, f)));
+    cards.append(...round.findings.map((f) => findingCardEl(h, ctx, api, fill, round, decidable, selSet, issues, f)));
     results.append(cards);
     return results;
   }
-  window.PLAN_REVIEW = { capOf, roundOf, dispOf, decideOf, staleOf, linksOf, liveNames, evidence,
+  window.PLAN_REVIEW = { capOf, roundOf, staleByAccept, canDecide, selKey, selectionOf, dispOf, decideOf, decideBatchOf, staleOf, linksOf, liveNames, evidence,
     reviewerOf, tasksOf, draftWhy, reviewWhy, reviewDrawerWhy, draftAction, summaryOf, statusEl, el };
 })();

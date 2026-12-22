@@ -110,7 +110,7 @@ t_benefithold() {
   for ((i = 0; i < ${#cases[@]}; i += 3)); do list+=("$(benefitbody "${cases[i]}" "${cases[i + 2]}" "${who[${cases[i]}]:-}")"); done
   setup "$(printf '%s\n' "${list[@]}" | jq -cs .)"
   fx_in 'printf "%s" "$NOBENEFIT"'; why=$(cat "$T/$CASE/run.out")
-  [ -n "$why" ] || fail "the engine has no NOBENEFIT reason"
+  [ "$why" = 'no live benefit' ] || fail "NOBENEFIT is not 'no live benefit': $why"
   # The visible-change gate on, so #6 and #9 show whether a benefit approval line is read as part of its section.
   loop control rules visible=on >/dev/null || fail "control rules visible=on was refused"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule, .before])"'

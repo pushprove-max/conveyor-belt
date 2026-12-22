@@ -1008,12 +1008,12 @@ cacheenv() {
 # know), or gives no help, gets an empty array. The help is read once, in an empty scratch folder (a claude stand-in
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
 # CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
-# help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
+# help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/askmodel.sh):
 # CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
 # kept and exported as CONVEYOR_CLAUDEDYN is). It also says, in CONVEYOR_CLAUDEHEADLESS
 # (five digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
 # --no-chrome, --permission-prompts, --max-budget-usd and --restricted: the array CLAUDE_HL holds each of the first two it
-# takes (a build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no
+# takes (a build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/askmodel.sh, run headless, with no
 # slash command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(),
 # lib/review.sh), CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue
 # limits leave, usdstop() in lib/records.sh: builder(), lib/session.sh), and CLAUDE_RESTRICT holds --restricted when it
@@ -1032,7 +1032,7 @@ claudedyn() {
     CONVEYOR_CLAUDEHEADLESS=$hl
     export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS CONVEYOR_CLAUDEAPPEND
   fi
-  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh; CLAUDE_RESTRICT by claudebare(), lib/review.sh, lib/planexec.sh, lib/healscheck.sh and lib/testaction.sh
+  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by claudeargs(), lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh; CLAUDE_RESTRICT by claudebare(), lib/review.sh, lib/planexec.sh, lib/healscheck.sh and lib/testaction.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
   CLAUDE_HL=() CLAUDE_PP=() CLAUDE_MB=0 CLAUDE_RESTRICT=()
   [ "${CONVEYOR_CLAUDEHEADLESS:0:1}" != 1 ] || CLAUDE_HL+=(--disable-slash-commands)
@@ -1050,7 +1050,7 @@ claudeargs() { # <settings file>
   claudedyn
   CLAUDE_ARGS=(--setting-sources "" --strict-mcp-config --settings "$1" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}")
 }
-# A call with no tools (askmodel(), lib/pick.sh; startcheck(), lib/session.sh; routecall()) starts as a session does
+# A call with no tools (askmodel(), lib/askmodel.sh; startcheck(), lib/session.sh; routecall()) starts as a session does
 # (issue 3059: `--tools ""` with `--setting-sources ""` came back empty through a proxy): CLAUDE_ARGS (claudeargs()) on
 # the settings file <folder>/claude-settings.json, written here as {}, after permission mode default, every built-in
 # tool disallowed (CLAUDENOTOOLS, lib/session.sh, which each command that makes such a call loads; without it, the call
@@ -1332,7 +1332,7 @@ codexargs() {
 codexroutepy() { ctlask codexroute host="$HOST" role="${PROXY_ROLE:-builder}" now="${PROXY_NOW:-}"; }
 # What the Codex on PATH can do, in CODEX_CAPS, words of: isolate (its exec has --ignore-user-config and
 # --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them), schema
-# (its exec has --output-schema: judgecall(), lib/review.sh, and askmodel(), lib/pick.sh). Read
+# (its exec has --output-schema: judgecall(), lib/review.sh, and askmodel(), lib/askmodel.sh). Read
 # with exec --help, then features list on an empty CODEX_HOME (a config.toml that Codex cannot load makes features
 # list fail, and a session on a Codex that can isolate reads no such file), each within 60 s. A full read is kept, keyed on the file the codex on
 # PATH leads to (p_filekey of p_realpath) after the word caps2, in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
@@ -1365,7 +1365,7 @@ codexcaps() {
 # A JSON schema as Codex's --output-schema takes it (codexcaps() schema): Codex asks for OpenAI's strict structured
 # outputs, where each object lists all of its properties as required. Each property an object did not require is made
 # required, and one with a type may then be null too (with an enum, null joins its values: else null is refused).
-# shellcheck disable=SC2034 # CXSTRICT is read by judgecall() in lib/review.sh and askmodel() in lib/pick.sh
+# shellcheck disable=SC2034 # CXSTRICT is read by judgecall() in lib/review.sh and askmodel() in lib/askmodel.sh
 CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.required // []) as $r
   | .properties |= with_entries(if (.key | IN($r[])) or (.value | type != "object" or (has("type") | not)) then .
       else .value.type |= (if type == "array" then . - ["null"] + ["null"] else [., "null"] end)
@@ -1443,7 +1443,7 @@ codexsb() { # <sandbox mode: read-only or workspace-write> [sandbox: keep it eve
 # Codex's -c settings of the provider conveyor-proxy at <base URL> on the Responses API, in CODEX_PX, its env_key the
 # variable named when one is.
 codexpx() { # <base URL> [key variable]
-  # shellcheck disable=SC2034 # read by lib/pick.sh, lib/review.sh, lib/session.sh and lib/testaction.sh
+  # shellcheck disable=SC2034 # read by lib/askmodel.sh, lib/review.sh, lib/session.sh and lib/testaction.sh
   CODEX_PX=(-c "model_provider=\"$CODEXPROV\"" -c "model_providers.$CODEXPROV={name = \"$CODEXPROV\", base_url = $(jq -rn --arg b "$1" '$b | @json')$([ -z "${2:-}" ] || printf ', env_key = "%s"' "$2"), wire_api = \"responses\", stream_idle_timeout_ms = $CODEXIDLEMS}")
 }
 # One real call on <cli> (claude or codex), as a check session makes it: in an empty folder, under 120 s, with no
@@ -1773,7 +1773,7 @@ cardpick() { # <issue>
   done
   jq -c --argjson n "$n" --arg m "$PICKMODEL" '{issue: $n} + . + {model: $m}' <<<"$out"
 }
-# The usage of one askmodel() call (lib/pick.sh) on <agent>, read from its <folder> before the caller removes it, as the
+# The usage of one askmodel() call (lib/askmodel.sh) on <agent>, read from its <folder> before the caller removes it, as the
 # fields of the call's own card line: {model, effort, sec} and {tokens, usage} as a session's line on its program has
 # them, or unread when its output holds no token usage. A Claude call's from its JSON output (askmodel() keeps it in
 # raw), split as sessionread.jq splits a session's; a Codex call's from its events (err), as codexread.jq reads a
@@ -2467,6 +2467,7 @@ control() { # [action [arguments]]
   if [[ $a =~ $CTLPY ]]; then new=$(ctlpy "$CONTROL" "$HOLDLOG" "$by" "$@") || return; else new=$(ctljq "$by" "$@") || return; fi
   # On disk, changed or not, as ctlput() syncs it (CTLSYNC).
   [ -z "${CTLSYNC:-}" ] || ! [[ $a =~ $CTLPY ]] || ctlsync || return 1
+  case $a in pause | resume | stop) snapmode ;; esac
   # A hold of a slice that a withdrawal held is no longer the withdrawal's (splitunnote()), but the withdrawal's own
   # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh), nor unblock's before its retry is taken
   # (CONVEYOR_HOLDBY=unblock: commands/unblock.sh takes the note away then). Bugs: an owner's hold of such a slice was
@@ -2643,6 +2644,18 @@ waketouch() {
   [ -n "${SAYS:-}" ] && [ -d "${SAYS%/*}" ] || return 0
   touch "${SAYS%.json}.wake" 2>/dev/null || :
 }
+# Patch existing snapshot.json (or, under snapkeep()'s $KEPT.pub.lock, a staged build file passed as $1) with the
+# live control mode fields under snapshot.json.pub.lock (refreshmode_file(), pylib/snapshot/healthin.py) so Pulse and
+# the Board reflect pause/resume/stop before the next snapshot build runs.
+# Skips quietly when STATE/target/CONTROL are missing, empty, or redirected (e.g. undodry()).
+snapmode() {
+  local st=${STATE%/*} target=${1:-}
+  [ -n "${STATE:-}" ] && [ "${CONTROL%/*}" = "$st" ] && [ -s "${target:-$st/snapshot.json}" ] && [ -s "$CONTROL" ] || return 0
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.healthin refreshmode \
+    "$st" "$MAIN" "${REPO:-}" "${HOST:-}" "${CONVEYOR_NOW:-}" \
+    "$CONTROL" "$CODE/lib/control-defaults.json" "$LANEKINDS" "$LANESMAX" "$NOWMAX" "$CARDIDRE" \
+    ${target:+"$target"} < /dev/null > /dev/null || :
+}
 # Under the lock: a timed pause whose pauseUntil has passed (and signin is null) transitions back to mode "run" and
 # clears pauseUntil atomically, printing the ended pauseUntil timestamp.
 pauseexpire() {
@@ -2654,6 +2667,7 @@ pauseexpire() {
     and (.pauseUntil | fromdate) <= ($t | fromdate)) | .pauseUntil' <<<"$c") || return 0
   [ -n "$pu" ] || return 0
   new=$(jq -c '.mode = "run" | .pauseUntil = null' <<<"$c") && ctlput "$c" "$new" "timed pause" || return 1
+  snapmode
   printf '%s\n' "$pu"
 }
 # Under the lock: a step whose session never began its work because its sign-in failed (nostart(): NOSTART_SIGNIN),

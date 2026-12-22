@@ -574,6 +574,7 @@ declinedbuild() { # <id>
     out=$(gh_write issue create --title "$(jq -r '.finding[0:200]' <<<"$l")" ${a:+--label "$a"} --body "$(jq -r --arg dep "$([ "$state" = CLOSED ] || echo "Depends on: #$src")" --arg dw "$dw" \
       '"Conveyor declined this review finding. Then the owner asked on the Board to build it.\n\nFinding: \(.finding)\nFrom: Conveyor card \(.card), issue #\(.issue)\nWho declined it: \(.by)\nThe reason to decline it: \(.why)\n\n## Done when\n- \($dw)" + if $dep == "" then "" else "\n\n" + $dep end' <<<"$l")" 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: the issue was not filed: ${out:0:400}" >&2; exit 1; }
+    waketouch
     stdb ask lines declined | jq -c --arg id "$1" --argjson n "$num" 'if .id == $id then .built = $n else . end' > "$DECLINED.new" \
       && stdb rewrite declined < "$DECLINED.new" && rm -f "$DECLINED.new" \
       || { rm -f "$DECLINED.new"; echo "conveyor: the finding is filed as #$num, but its line in the declined list could not be marked" >&2; exit 1; }

@@ -953,6 +953,20 @@ test('Queue Studio bulk select: non-issue row layout, no-op inspector click, and
     assert.ok(head.querySelector('.sel-box[role="checkbox"]'), `${sel} places .sel-box inside .bcard-top`);
     assert.ok(head.querySelector('.board-title'), `${sel} places .board-title inside .bcard-top`);
   }
+  // Bug it catches (E3, h38fd206f28c0): .row-main sets flex-wrap: wrap and .bcard-top-wrap did not reset it to
+  // nowrap, so long follow-up and orphan titles wrapped below the checkbox (stylesheet check: jsdom has no layout).
+  const cssDom = w.document.createElement('style');
+  cssDom.textContent = cssAt(1280);
+  w.document.head.appendChild(cssDom);
+  let flexWrap = '';
+  for (const rule of cssDom.sheet.cssRules) {
+    if (rule.type !== 1) continue;
+    const sels = rule.selectorText?.split(',').map((s) => s.trim()) || [];
+    if ((sels.includes('.row-main') || sels.includes('.bcard-top') || sels.includes('.bcard-top-wrap')) && rule.style.flexWrap) {
+      flexWrap = rule.style.flexWrap;
+    }
+  }
+  assert.equal(flexWrap, 'nowrap', '.row-main.bcard-top.bcard-top-wrap keeps checkbox beside a wrapping long title');
 
   // E4: clicking a card with no GitHub issue leaves the inspected issue unchanged.
   bcard(w, 21).click();

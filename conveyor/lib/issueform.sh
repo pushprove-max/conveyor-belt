@@ -277,7 +277,7 @@ Decide whether the issue is about Conveyor itself (its engine, Foreman, hooks, B
 the plugin'"'"'s own repository, or about the project'"'"'s own code, its Conveyor pack (.conveyor/) or its own scripts.
 Answer with one line and nothing else: "conveyor: <one sentence why>" or "project: <one sentence why>". The issue follows.'
 # pluginjudge < <the issue's title and body>: the judge's seat's answer, from a call of PLUGINJUDGE_TIMEOUT seconds with
-# no tools (askmodel(), lib/pick.sh, on the reviewer's route, as pitfallrule() runs it), printed whole; fails with why
+# no tools (askmodel(), lib/askmodel.sh, on the reviewer's route, as pitfallrule() runs it), printed whole; fails with why
 # on stdout when the call failed or gave no answer.
 pluginjudge() {
   local s effort=medium d rc t

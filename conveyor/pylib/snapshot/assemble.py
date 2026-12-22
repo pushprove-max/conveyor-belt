@@ -175,7 +175,10 @@ def build(f, err):
         try:
             record = snapmain.out(i)
             record["foreman"] = i["foreman"]
-            return snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
+            out = snaptail.tail(f, record, k, saw, pr, aj, err, tp, sp)
+            live = readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),
+                               records.ctlfacts(f))
+            return healthin.refreshmode(f, out, live)
         except JqError as e:
             print(f"conveyor: the snapshot's record cannot be made: {e}", file=err)
             return None

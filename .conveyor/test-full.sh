@@ -75,9 +75,12 @@ AT=${CONVEYOR_SUITE_AT_ONCE:-2}; unset CONVEYOR_SUITE_AT_ONCE
 # A run of failed files alone (CONVEYOR_TEST_RERUN, below) runs each file alone, a node file's failed cases by
 # `node --test --test-name-pattern`. Set empty: every file runs alone. Unset: the Board's test files
 # (.claude/scripts/__tests__/*.test.mjs) run through one persistent Board pool (BOARD),
-# .claude/scripts/__tests__/run-board-pool.mjs: one process in either mode, held to no slot or core, as its own
-# threads run the cases of each file side by side; under the per-file contract (CONVEYOR_DEPS_DIR) and in a run that
-# gives way (CONVEYOR_TEST_YIELD), both below, there is no pool, and each of those files runs alone.
+# .claude/scripts/__tests__/run-board-pool.mjs: one process in either mode, held to no slot, as its own threads run
+# the cases of each file side by side. In parallel mode it gets CONVEYOR_WORKER_THREADS set to the smaller of AT and
+# the cores cards may use (SLOT_CPUS), and runs on those cores with taskset where taskset is present (replacing any
+# inherited value, such as slot_mine()'s 1); when taskset is present and those cores cannot be read, the suite prints
+# one line and the pool keeps its inherited values. Under the per-file contract (CONVEYOR_DEPS_DIR) and in a run that gives way
+# (CONVEYOR_TEST_YIELD), both below, there is no pool, and each of those files runs alone.
 BOARD=''
 if [ -n "${CONVEYOR_SUITE_POOL+set}" ]; then POOL=$CONVEYOR_SUITE_POOL PMATCH=${CONVEYOR_SUITE_POOLFILES:-}
 else POOL='node .claude/scripts/__tests__/run-board-pool.mjs' PMATCH='.claude/scripts/__tests__/*.test.mjs' BOARD=1; fi
@@ -357,16 +360,33 @@ runpfr() { # <n>
 # the pool did not start (nostart, notstarted), each file is printed `-- notrun <file>`, there and in the run's log,
 # and named in no test log folder.
 poolgo() { # <file>...: the pool's files through fileeach(), in share_run's subshell
+  local pc=$POOL cores=() list thr
   # shellcheck source=conveyor/lib/fileeach.sh
   . conveyor/lib/fileeach.sh || exit 1
   unset CONVEYOR_TEST_LOG CONVEYOR_TEST_FAILFAST
   [ -z "$BOARD" ] || nodereport
-  if [ "$MODE" = parallel ] && [ -z "$BOARD" ]; then export CONVEYOR_TEST_SLOTS=$SLOTS; else unset CONVEYOR_TEST_SLOTS; fi
+  if [ "$MODE" = parallel ] && [ -z "$BOARD" ]; then export CONVEYOR_TEST_SLOTS=$SLOTS
+  else
+    unset CONVEYOR_TEST_SLOTS
+    if [ "$MODE" = parallel ] && [ -n "$BOARD" ]; then
+      if [ -n "${SLOT_CPUS:-}" ]; then
+        read -ra cores <<<"$SLOT_CPUS"
+        thr=$AT; [ "$thr" -le "${#cores[@]}" ] || thr=${#cores[@]}
+        export CONVEYOR_WORKER_THREADS=$thr
+        list=$(IFS=,; printf '%s' "${cores[*]}")
+        pc="taskset -c $list $pc"
+      elif command -v taskset >/dev/null; then
+        echo "test-full: the cores for the Board pool could not be read; the pool starts with its inherited threads and cores"
+      else
+        export CONVEYOR_WORKER_THREADS=$AT
+      fi
+    fi
+  fi
   # Each file's own time limit, its `# timeout:` line times the load factor, by the engine's programs for it
   # (FILELIMIT, LOADSCALE: conveyor/lib/testrun.sh), as a card's run of the file has it. With no such file (a scratch
   # copy of this script), no file has a limit of its own.
   eval "$(sed -n '/^FILELIMIT=/p; /^LOADSCALE=/p' conveyor/lib/testrun.sh 2>/dev/null)"
-  CONVEYOR_TEST_POOLCMD=$POOL CONVEYOR_TEST_POOLMAX=$AT fileeach side '' "${FILELIMIT:-}" "${LOADSCALE:-}" "$tmp/pool/log/files" "$@"
+  CONVEYOR_TEST_POOLCMD=$pc CONVEYOR_TEST_POOLMAX=$AT fileeach side '' "${FILELIMIT:-}" "${LOADSCALE:-}" "$tmp/pool/log/files" "$@"
 }
 poolrun() {
   local pooled=() rest=() t r why st=1 ns=''

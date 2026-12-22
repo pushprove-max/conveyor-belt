@@ -916,9 +916,10 @@ Each session runs `codex exec --json` in the card's worktree (`-C`), under the b
 in force, with the same prompt (the brief and the card rules) on stdin as a Claude session. Its sandbox is
 `workspace-write`, so it can write in the worktree, `/tmp` and `$TMPDIR` (where the brief's background runs keep
 their output and status files, and a test run its scratch folder), and, given with `--add-dir`, the machine's test
-slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, and
-the card's briefs folder (`CONVEYOR_BRIEFS`, where long command output is kept). A command that writes anywhere else
-fails. The engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
+slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, the
+card's shots folder (`<worktree>.shots.d`, whose `shots/` and `count` stay writable inside the outer sandbox), the
+machine folder beside the host file (for `shots.lock`), and the card's briefs folder (`CONVEYOR_BRIEFS`, where long
+command output is kept). A command that writes anywhere else fails. The engine names Codex's automatic approval reviewer (`-c approvals_reviewer="auto_review"`), because
 `codex exec` has no person to ask: Codex itself reviews each command that needs approval, in place of sending the
 request to a person and failing it. When `codex exec` supports `--ignore-user-config` and `--ignore-rules`, Conveyor
 passes both so the session does not read the user's `~/.codex/config.toml` (only older Codex versions without those
@@ -1009,7 +1010,7 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `-p`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
+| `-p`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/askmodel.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
 | `--model` | the same calls (`routecall()` only when a model is named) | 2.1.334 | 2026-12-02 |
 | `--effort` | `builder()`, `claudereview()`, `judgecall()`, `askmodel()`, `tarun()`, `warmping()` when the session recorded an effort | 2.1.334 | 2026-12-02 |
 | `--permission-mode bypassPermissions` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran a shell command with no prompt |
@@ -1026,8 +1027,8 @@ date.
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
 | `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()`, `lib/planexec.sh`: `planexec()` | 2.1.334 | 2026-12-02 |
 | `--output-format stream-json` with `--verbose` | `builder()`, `claudereview()`, `judgecall()`, `routecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
-| `--output-format json` | `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02 |
-| `--json-schema` (`schema/judge.schema.json` for a review's judge and its replay; the caller's schema for `askmodel()`), when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | `lib/review.sh`: `judgecall()`; `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02: each call's result had `structured_output` |
+| `--output-format json` | `lib/askmodel.sh`: `askmodel()` | 2.1.334 | 2026-12-02 |
+| `--json-schema` (`schema/judge.schema.json` for a review's judge and its replay; the caller's schema for `askmodel()`), when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | `lib/review.sh`: `judgecall()`; `lib/askmodel.sh`: `askmodel()` | 2.1.334 | 2026-12-02: each call's result had `structured_output` |
 | `--resume <session id>` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the resumed call gave a word from the first call, with the same `session_id` |
 | `-p` with no `--output-format`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID` | 2.1.334 | 2026-12-02 |
 | `--exclude-dynamic-system-prompt-sections` | `builder()`, `claudereview()`, `judgecall()`, `tarun()`, when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | 2.1.334 | 2026-12-02 |
@@ -1038,12 +1039,12 @@ date.
 | `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
 | `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |
 | the transcript `projects/<the worktree's real path, each character but a letter or digit made ->/<session id>.jsonl` in the account folder, its `assistant` events with `message.id`, `message.model` and `message.usage` | `lib/claudelast.sh`: `claudeprojdir()`; `lib/session.sh`: `transcribed()`, read with `jq/sessionread.jq` | 2.1.334 | 2026-12-02: `builder()`'s call in `/tmp/cli1985/v5/wt-cl2` wrote `projects/-tmp-cli1985-v5-wt-cl2/<session id>.jsonl` |
-| `type: "result"` with `is_error`, `subtype`, `stop_reason` and `result` | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `jq/sessionread.jq` (`ok` from the last result's `is_error`, `subtype`, `stop_reason`, and no trailing model turns after the result), for `session1()` (a Claude build, fix or rebase), `claudereview()` and `judgecall()`; `lib/review.sh`: `claudereview()` (the last result's `result` is the review); `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
+| `type: "result"` with `is_error`, `subtype`, `stop_reason` and `result` | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `lib/askmodel.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `jq/sessionread.jq` (`ok` from the last result's `is_error`, `subtype`, `stop_reason`, and no trailing model turns after the result), for `session1()` (a Claude build, fix or rebase), `claudereview()` and `judgecall()`; `lib/review.sh`: `claudereview()` (the last result's `result` is the review); `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
 | `result` event with `is_error: true` and the reason in `result`, for a model that does not exist | `NOSTARTSAID`, `APISAID` | 2.1.334 | 2026-12-02 |
 | `result` text that starts `You've hit your ... limit` and exit 1, when the account's usage limit is reached: a 429; the next try waits for the time after `resets` | `APISAID`, `APISTATUS`, `limitreset()` | 2.1.331 | 2026-11-24: two fix sessions ended with `You've hit your weekly limit` |
 | `result` event's `error`, read when it is a string | `NOSTARTSAID` | none | not seen: on 2.1.334 the result for a model that does not exist had no `error` field |
-| `result` event's `structured_output` | `lib/pick.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
-| `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/pick.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
+| `result` event's `structured_output` | `lib/askmodel.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
+| `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/askmodel.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
 | `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
 | `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/sessionread.jq` (`diag.compactions`) | none | not seen: no run has shown the compaction |
 | `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version) | none | not seen: no check run has read them |
@@ -1060,7 +1061,7 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `exec`, the prompt on stdin (`-`) | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 0.171.0 | 2026-12-02 |
+| `exec`, the prompt on stdin (`-`) | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/askmodel.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 0.171.0 | 2026-12-02 |
 | `--json` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
 | `-s read-only`, `-s workspace-write` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()`; `startcheck()`, `routecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02: `tarun()`'s check, with `read-only`, was refused a write; its debugger, with `workspace-write`, wrote a file |
 | `-c approvals_reviewer="auto_review"`, after `-s` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()` | none | not run: the stub Codex reads its arguments |
@@ -1102,7 +1103,7 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `run`, the prompt on stdin | `lib/session.sh`: `builder()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/session.sh`: `startcheck()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
+| `run`, the prompt on stdin | `lib/session.sh`: `builder()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/session.sh`: `startcheck()`, `lib/askmodel.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
 | `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR`, `CONVEYOR_GUARD_SETTINGS`, `XDG_CONFIG_HOME` (the folder `<worktree>.ochome`) and `OPENCODE_DISABLE_CLAUDE_CODE=1`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
 | `plugin: ["file://<the guard plugin>"]` in the config file | `lib/claudelast.sh`: `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: the guard plugin ran the `PreToolUse` hook of the settings file on the call's shell command |
 | `permission: {skill: "deny"}` and the user's `provider` in the config file; the user config folder `$XDG_CONFIG_HOME/opencode` | `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: `opencode debug config` named the card's config file alone, and `opencode models` listed the carried provider's model |
@@ -1194,8 +1195,9 @@ only when it holds none of the owner's work ([Lanes](../docs/lanes.md)).
 
 ## Test slots
 
-Every test run on the machine takes its workers from one pool of test slots, so test runs never share a core with
-each other, whatever number of cards and projects test at once: a card's test run holds a slot until its command and
+Except for the Board pool of a parallel suite (below), every test run on the machine takes its workers from one pool
+of test slots, so those runs never share a core with each other, whatever number of cards and projects test at once:
+a card's test run holds a slot until its command and
 all the command started have ended, and a test runner holds one more for each worker it runs beside the first.
 The host file's `testSlots` is the size of the pool (the default, and the most, is the machine's cores); the pool is the folder
 `/tmp/conveyor-test-slots`, the same for every Conveyor on the machine (`testSlotsDir` names another, for a test of
@@ -1203,7 +1205,11 @@ the slots themselves). A slot is a core: on Linux a test command is pinned to it
 starts without a slot of their own share that one core, and one that cannot be pinned does not start. A pinned test
 command gets `GOMAXPROCS=1`, `RAYON_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`,
 `UV_THREADPOOL_SIZE=2` and `CONVEYOR_WORKER_THREADS=1`, so its thread pools fit the one core; a value already set in
-its environment is kept. A project's runner that wants more cores sources the file
+its environment is kept. In parallel mode, `.conveyor/test-full.sh` sets `CONVEYOR_WORKER_THREADS` for the Board pool
+to the smaller of `CONVEYOR_SUITE_AT_ONCE` (at most the pool's slots) and the usable cores. That replaces an inherited
+value, such as `1` from `slot_mine()`. Where `taskset` is present, the suite runs the pool on those cores with
+`taskset`. If `taskset` is present and the suite cannot read those cores, the suite prints one line and the pool keeps
+its inherited values. A project's runner that wants more cores sources the file
 `CONVEYOR_TEST_SLOTS` names and, for each worker, calls `slot_pool` once, then `slot_take` before the worker,
 `slot_mine` in it and `slot_free` after starting it. When Conveyor runs a card's failing tests on main next to the
 controls, it sets `CONVEYOR_TEST_ONESLOT`: `slot_take` then gives each worker the run's own slot, one at a time, so
@@ -4286,8 +4292,9 @@ Subcommands:
 - `self-update apply [--target <sha|tag>] [--now] [--auto]`: starts a detached five-phase switch. `--now` skips waiting
   for cards when no release run is active. `--auto` returns `0` with no change when `updates.pin` is set, `updates.mode`
   is not `auto`, the machine already runs the target, the target is an ancestor of the running commit
-  (`older`), the commit order cannot be read (`unknown-order`), or the last automatic attempt for that target in
-  `self-update-history.jsonl` ended `failed` (`failed-before`) or `cancelled` (`cancelled-before`). When
+  (`older`), the commit order cannot be read (`unknown-order`), or the last entry for that target in
+  `self-update-history.jsonl` is an automatic attempt that ended `failed` (`failed-before`) or `idle` with error
+  `cancelled` (`cancelled-before`). When
   `self-update-history.jsonl` is a symlink or cannot be read, `--auto` exits `1`. When any project in `host.json` has a
   running card, a release run, a card waiting for a machine slot, or a ready released issue or queued card, `--auto`
   writes state `idle` and reason `belt-busy` with no restart marker, returns `0`, and never enters the waiting drain.

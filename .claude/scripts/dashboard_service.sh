@@ -221,7 +221,7 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
+  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_plans_mockup.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
 # by a fast-forward only, and restarts the service
 # when one of RESTART_FILES changed. A checkout on another branch, with a merge in progress or with commits
@@ -234,8 +234,9 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
 # A Board whose code is not in that checkout (one the plugin installed for a project: $BOARD is the install's) leaves
 # the checkout alone: no fetch, no move, no restart. Its update.json record has head, error, ahead and moved null and
 # install (board_install, dashboard_panels.sh); update_installed() then runs self-update check --json, writes
-# $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, skip/refused/history guards,
-# quiet-window timing, and an unlocked self-update.lock allow (backing off failed auto-checks for UPDATE_FAIL_BACKOFF seconds).
+# $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, commit order (older,
+# unknown-order), skip/refused/history guards, quiet-window timing, and an unlocked self-update.lock allow (backing off
+# failed auto-checks for UPDATE_FAIL_BACKOFF seconds).
 UPDATE_FAIL_BACKOFF=3600
 # in_update_window <windowUtc> <epoch> -- 0 when <epoch>'s UTC HH:MM lies inside half-open [start, end), handling
 # midnight wrap (e.g. 23:00-02:00). Returns 1 when outside, equal bounds, or not strict 24-hour HH:MM-HH:MM.
@@ -324,10 +325,8 @@ update_auto_skip() {
     echo "when:${when:-unknown}"; return 0
   fi
   if [ "$order" = unknown-order ]; then
-    if [[ $run_commit =~ ^[0-9a-f]{40}$ ]]; then
-      src=$(_update_plugin_src) || src=''
-      [ -z "$src" ] || order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root" "$src")
-    fi
+    src=$(_update_plugin_src) || src=''
+    [ -z "$src" ] || order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root" "$src")
     [ -z "$order" ] || { echo "$order"; return 0; }
   fi
 }

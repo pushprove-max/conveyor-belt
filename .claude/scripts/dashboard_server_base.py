@@ -453,13 +453,21 @@ def control_timeout(action):
     return CONTROL_TIMEOUT.get(action, 30) + LOCK_WAIT
 
 
-DEPENDS_MAX = 20  # the issues one `control depends` names
+DEPENDS_MAX = 20  # the issues one `control depends` names (mirrored by DEPENDS_MAX in .claude/dashboard/app.js)
 # The condition the owner gives with their yes, or why they say no: one line of plain text.
 MAX_SAID = 300
 
 
 def said_ok(x, limit=MAX_SAID):
     return isinstance(x, str) and x == x.strip() and 1 <= len(x) <= limit and x.isprintable()
+
+
+def check_extra(body, allowed, label=''):
+    extra = set(body) - set(allowed)
+    if extra:
+        prefix = f'unknown {label}field(s): ' if label else 'unknown field(s): '
+        return f'{prefix}{", ".join(sorted(extra))}'
+    return None
 
 
 # The files sent gzip-compressed to a browser that takes gzip; GZIPPED: path -> (version, its compressed bytes) (gzipped).

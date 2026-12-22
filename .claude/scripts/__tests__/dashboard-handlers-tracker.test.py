@@ -169,6 +169,33 @@ class TrackerRoutes(unittest.TestCase):
         self.assertEqual(dh.get('/api/tracker/config?repo=sample&repo=other', self.adm).status, 400)
         self.assertEqual(dh.get('/api/tracker/config?repo=unknown', self.adm).status, 404)
 
+    def test_unknown_fields_use_shared_check_extra_and_preserve_error_format(self):
+        # Bug caught (F1): tracker routes kept a duplicate _check_extra instead of calling dashboard_server_base.check_extra,
+        # risking drifted sorting or label prefix wording for unknown fields across route families.
+        import dashboard_server_base as dsb
+        import dashboard_server_tracker as dst
+        self.assertTrue(callable(dsb.check_extra))
+        self.assertFalse(hasattr(dst, '_check_extra'))
+        self._mock_host()
+        self._mock_run(lambda argv, _t, **_k: self.fail(f'unexpected host call: {argv}'))
+        cases = (
+            ('/api/tracker/detect', {'repo': 'sample', 'zTop': 1, 'aTop': 2}, 'unknown field(s): aTop, zTop'),
+            ('/api/tracker/config', {'repo': 'sample', 'tracker': {'type': 'gitlab', 'project': 'g/r', 'zField': 1, 'aField': 2}},
+             'unknown tracker.field(s): aField, zField'),
+            ('/api/tracker/config', {'repo': 'sample', 'tracker': {'type': 'gitlab', 'project': 'g/r'},
+                                     'auth': {'ref': 'gl', 'zAuth': 1, 'aAuth': 2}},
+             'unknown auth.field(s): aAuth, zAuth'),
+            ('/api/tracker/local/issues/check', {'body': '## Done when\n- ok\n', 'zLocal': 1, 'aLocal': 2},
+             'unknown field(s): aLocal, zLocal'),
+        )
+        for path, body, expected in cases:
+            with self.subTest(path=path, expected=expected):
+                r = dh.post(path, body, self.adm)
+                self.assertEqual(r.status, 400, (path, r.text))
+                self.assertEqual(r.json()['error'], expected)
+        ok = dh.post('/api/tracker/local/issues/check', {'body': '## Done when\n- ok\n'}, self.adm)
+        self.assertEqual(ok.status, 200, ok.text)
+
     def test_detect_and_test_normalize_four_point_checks(self):
         # Bug caught: POST /api/tracker/test omitting one of the 4 required checks or failing to rename GitHub's 'repo' check to 'access'.
         self._mock_host()

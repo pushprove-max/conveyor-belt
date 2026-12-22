@@ -22,8 +22,6 @@
   const ESC = '\u001b';
   const LINK_WINDOW_FEATURES = 'noopener,noreferrer';
   const DRAG_THRESHOLD_PX = 4;
-  const TOUCH_HOLD_MS = 350;
-  const TOUCH_MOVE_CANCEL_PX = 8;
   const TOUCH_SCROLL_MAX_STEPS = 10;
   const MAX_KITTY_STACK = 16;
   const PREFS_STORE_KEY = 'conveyor-terminal-prefs-1';
@@ -419,14 +417,6 @@
     }
   }
 
-  function selectCellRange(term, cols, start, cur) {
-    if (!term || typeof term.select !== 'function') return;
-    const startIdx = start.row * cols + start.col;
-    const curIdx = cur.row * cols + cur.col;
-    if (curIdx >= startIdx) term.select(start.col, start.row, curIdx - startIdx + 1);
-    else term.select(cur.col, cur.row, startIdx - curIdx + 1);
-  }
-
   function findTouchById(list, id) {
     if (!list) return null;
     for (let i = 0; i < list.length; i += 1) {
@@ -440,55 +430,25 @@
     state.touch.id = null;
     state.touch.active = false;
     state.touch.scrolling = false;
+    state.touch.tapClear = false;
     state.touch.lastScrollY = 0;
     state.touch.startCell = null;
   }
 
-  function installTouchSelection(state, term, el) {
-    const target = (term && term.element) || el;
-    const endTouch = () => resetTouchState(state);
-    const onStart = (ev) => {
-      endTouch();
-      if (!ev || !ev.touches || ev.touches.length !== 1) return;
-      const t = ev.touches[0];
-      const startX = t.clientX;
-      const startY = t.clientY;
-      state.touch.id = t.identifier;
-      state.touch.startX = startX;
-      state.touch.startY = startY;
-      state.touch.lastScrollY = startY;
-      state.touch.timer = state.win.setTimeout(() => {
-        state.touch.timer = null;
-        if (state.disposed || state.touch.id !== t.identifier) return;
-        const cell = touchCellAt(state, { clientX: startX, clientY: startY });
-        if (!cell) return;
-        state.touch.active = true;
-        state.touch.startCell = cell;
-        selectCellRange(state.term, state.cols, cell, cell);
-      }, TOUCH_HOLD_MS);
-    };
-    const onMove = (ev) => {
-      if (state.touch.id === null || !ev) return;
-      const t = findTouchById(ev.touches, state.touch.id);
-      if (!t) { endTouch(); return; }
-      if (state.touch.active) {
-        if (typeof ev.preventDefault === 'function') ev.preventDefault();
-        const cur = touchCellAt(state, t);
-        if (cur && state.touch.startCell) selectCellRange(state.term, state.cols, state.touch.startCell, cur);
-        return;
-      }
-      if (!state.touch.scrolling) {
-        if (Math.hypot(t.clientX - state.touch.startX, t.clientY - state.touch.startY) <= TOUCH_MOVE_CANCEL_PX) return;
-        clearTouchTimer(state);
-        state.touch.scrolling = true;
-      }
-      if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      scrollByTouch(state, t);
-    };
-    trackDomListener(state, target, 'touchstart', onStart, { passive: true });
-    trackDomListener(state, target, 'touchmove', onMove, { passive: false });
-    trackDomListener(state, target, 'touchend', endTouch, { passive: true });
-    trackDomListener(state, target, 'touchcancel', endTouch, { passive: true });
+  function mountTouchSelection(state, term, el) {
+    const touchSel = state.win && state.win.DASH_TERM_TOUCHSELECT;
+    if (!touchSel || typeof touchSel.installTouchSelection !== 'function') {
+      throw new Error('terminal-touchselect.js failed to load');
+    }
+    return touchSel.installTouchSelection(state, term, el, {
+      readTouchMetrics,
+      touchCellAt,
+      scrollByTouch,
+      clearTouchTimer,
+      resetTouchState,
+      findTouchById,
+      trackDomListener,
+    });
   }
 
   function wireTerminal(state, term) {
@@ -560,6 +520,7 @@
   }
 
   function cleanupMount(state, term, fitAddon, webLinksAddon, unicode11Addon, searchAddon, imageAddon, ligaturesAddon, progressAddon, programStatusAddon) {
+    if (state.touchSelect) { state.touchSelect.dispose(); state.touchSelect = null; }
     resetTouchState(state);
     for (const item of state.domListeners.splice(0)) {
       if (item.target && typeof item.target.removeEventListener === 'function') {
@@ -725,7 +686,7 @@
       term.open(el);
       wireTerminal(state, term);
       installLinkDragGuard(state, term, el);
-      installTouchSelection(state, term, el);
+      state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
       state.term = term;
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
@@ -745,9 +706,16 @@
       return { cols: state.cols, rows: state.rows };
     }
     const dims = clampDims(cols, rows, state.cols, state.rows);
+    const colsChanged = dims.cols !== state.cols;
+    const sizeChanged = colsChanged || dims.rows !== state.rows;
+    const prevRows = state.rows;
     state.cols = dims.cols;
     state.rows = dims.rows;
-    state.term.resize(dims.cols, dims.rows);
+    if (sizeChanged && state.touchSelect) {
+      state.touchSelect.resize(colsChanged, prevRows, () => state.term.resize(dims.cols, dims.rows));
+    } else {
+      state.term.resize(dims.cols, dims.rows);
+    }
     return dims;
   }
 
@@ -927,6 +895,7 @@
       encode: deps && typeof deps.encode === 'function' ? deps.encode : null,
       onBackpressure: deps && typeof deps.onBackpressure === 'function' ? deps.onBackpressure : null,
       onPasteShortcut: deps && typeof deps.onPasteShortcut === 'function' ? deps.onPasteShortcut : null,
+      onNotice: deps && typeof deps.onNotice === 'function' ? deps.onNotice : null,
       term: null, fitAddon: null, webLinksAddon: null, unicode11Addon: null, webglAddon: null, webglLossSub: null, searchAddon: null, imageAddon: null, ligaturesAddon: null, progressAddon: null, programStatusAddon: null, container: null,
       mounted: false, disposed: false, manualPaused: false, hiddenPaused: false,
       backpressured: false, inFlightEntries: new Set(), flushing: false, inWrite: false, inPaste: false,
@@ -934,7 +903,8 @@
       pendingBytes: 0, cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
       linkDragStart: null, linkDragged: false,
       kittyStack: [], modifyOtherKeys: 0,
-      touch: { timer: null, id: null, active: false, scrolling: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
+      touch: { timer: null, id: null, active: false, scrolling: false, tapClear: false, startX: 0, startY: 0, lastScrollY: 0, startCell: null },
+      touchSelect: null,
       osc52: TERM_OSC52.createOsc52State(),
       queue: [], disposables: [], domListeners: [],
       inputListeners: new Set(), replyListeners: new Set(), titleListeners: new Set(), progressListeners: new Set(), programStatusListeners: new Set(), blurListeners: new Set(),
@@ -966,6 +936,8 @@
       remeasureFont: () => remeasureFontAdapter(state),
       paste: (text) => pasteAdapter(state, text),
       getSelection: () => getSelectionAdapter(state),
+      clearTouchSelection: () => (state.touchSelect ? state.touchSelect.clear() : false),
+      preserveTouchSelection: (fn) => (state.touchSelect ? state.touchSelect.preserve(fn) : fn()),
       findNext: (query, opts) => TERM_SEARCH.runSearch(state, 'findNext', query, opts),
       findPrevious: (query, opts) => TERM_SEARCH.runSearch(state, 'findPrevious', query, opts),
       clearSearch: () => TERM_SEARCH.clearSearchAdapter(state),

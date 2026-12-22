@@ -195,7 +195,7 @@ def requests(projects, cache_path, since, now, roots=None, places=None):
                     continue
                 if st.st_size < off:
                     off = 0  # rewritten in place: request ids are keys, so a re-read never double counts
-                # Line by line: the Linux service caps the collector at 256 MB.
+                # Line by line: the Linux service caps the collector at 8 GB.
                 with open(path, "rb") as f:
                     f.seek(off)
                     for line in f:

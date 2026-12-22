@@ -142,8 +142,9 @@ class _WsBridgeClient:
 class TerminalChainTests(unittest.TestCase):
     def _copy_assets(self):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
-        for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-ws.js', 'terminal-paste.js',
+        for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-paste.js',
                      'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js',
+                     'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)
             if os.path.exists(src):
@@ -256,6 +257,22 @@ class TerminalChainTests(unittest.TestCase):
             return emit({'id': mid, 'ok': True, 'status': status, 'body': resp_body})
         return emit({'id': mid, 'ok': False, 'error': f'unknown op: {op}'})
 
+    def _teardown_chain(self, proc):
+        for client in list(self._ws_clients.values()):
+            client.close()
+        self._ws_clients.clear()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except BrokenPipeError:
+                    # TextIOWrapper.close() re-flushes bytes left by a BrokenPipeError on emit().
+                    if pipe is not proc.stdin:
+                        raise
+
     def _run_chain(self, scenario, *, unlock=True):
         setup_jar = self._login_jar(unlock=True)
         session_id = self._create_shell(setup_jar)
@@ -266,15 +283,18 @@ class TerminalChainTests(unittest.TestCase):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         out_lock = threading.Lock()
+        stdin_open = True
 
         def emit(obj):
+            nonlocal stdin_open
             with out_lock:
-                if proc.poll() is None and proc.stdin is not None:
+                if stdin_open and proc.poll() is None and proc.stdin is not None:
                     try:
                         proc.stdin.write(json.dumps(obj) + '\n')
                         proc.stdin.flush()
                     except BrokenPipeError:
-                        pass
+                        # A broken write leaves bytes in TextIOWrapper's buffer; stop further writes.
+                        stdin_open = False
 
         try:
             assert proc.stdout is not None
@@ -285,15 +305,9 @@ class TerminalChainTests(unittest.TestCase):
             rc = proc.wait(timeout=30)
             self.assertEqual(rc, 0, f'term-chain {scenario} failed (rc={rc}):\n{stderr}')
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                if pipe is not None:
-                    pipe.close()
-            for client in list(self._ws_clients.values()):
-                client.close()
-            self._ws_clients.clear()
+            with out_lock:
+                stdin_open = False
+            self._teardown_chain(proc)
 
     def test_chain_capability_unlock_and_sessions(self):
         # Bug: POST /api/terms/unlock or GET /api/terms failing to transition /terminal from locked to unlocked rail/tabs.

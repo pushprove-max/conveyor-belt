@@ -826,7 +826,8 @@ test('index.html viewport meta, Terminal pin rules, and landscape safe-area casc
       assert.match(p.paddingLeft || '', /env\(safe-area-inset-left\)/, `${sel} padding-left at 844px`);
       assert.match(p.paddingRight || '', /env\(safe-area-inset-right\)/, `${sel} padding-right at 844px`);
     }
-    for (const sel of ['.action-dock', '.drawer']) {
+    // Bug it catches (h5cf8befc76e2): .plan-review.drawer's padding: 22px shorthand overrode .drawer's right safe-area inset.
+    for (const sel of ['.action-dock', '.drawer', '.plan-review.drawer']) {
       assert.match(effectiveProps(st.sheet, sel).paddingRight || '', /env\(safe-area-inset-right\)/, `${sel} padding-right at 844px`);
     }
     for (const sel of ['.ct-pop', '.toast-stack']) {

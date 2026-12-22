@@ -125,6 +125,7 @@
     const termUi = window.DASH_TERM_UI;
     const entry = termUi.activeEntryOf(state);
     if (!state.unlocked || !termUi.activeSessionOf(state) || !entry || termUi.isInputBlocked(ctx)) return;
+    termUi.clearEntryTouchSelection(entry);
     if (els.sendkeyMenu.open) termUi.setSendkeyOpen(els, false);
     termUi.setCtrlArmed(ctx, false);
     ui.searchOpen = true;

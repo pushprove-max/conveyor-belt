@@ -426,7 +426,18 @@
     syncTouchBar(ctx);
   }
 
+  function clearEntryTouchSelection(entry) {
+    if (entry && entry.adapter && typeof entry.adapter.clearTouchSelection === 'function') {
+      entry.adapter.clearTouchSelection();
+    }
+  }
+
+  function clearTouchSelection(ctx) {
+    for (const entry of ctx.state.tabs.values()) clearEntryTouchSelection(entry);
+  }
+
   function resetTouch(ctx) {
+    clearTouchSelection(ctx);
     const changed = ctx.ui.ctrlArmed || ctx.ui.keyboardOpen;
     ctx.ui.ctrlArmed = false;
     ctx.ui.keyboardOpen = false;
@@ -444,6 +455,7 @@
     const { els, state, ui } = ctx;
     const connected = isEntryConnected(activeEntryOf(state));
     const enabled = connected && !isInputBlocked(ctx);
+    if (isInputBlocked(ctx)) clearTouchSelection(ctx);
     if (!enabled && ui.ctrlArmed) ui.ctrlArmed = false;
     if ((!enabled || !isTouchViewport(window)) && ui.keyboardOpen) ui.keyboardOpen = false;
     for (const btn of els.touchBar.querySelectorAll('.touch-key')) {
@@ -561,6 +573,7 @@
     const { els, ui, state, actions } = ctx;
     const session = activeSessionOf(state);
     if (!state.unlocked || !session) return;
+    clearTouchSelection(ctx);
     if (els.sendkeyMenu.open) setSendkeyOpen(els, false);
     ui.historyOpen = true;
     els.historyOv.hidden = false;
@@ -686,7 +699,7 @@
     if (state.activeId === sid || ui.historySessionId === sid) closeHistory(ctx, false);
     if (notFound && targetEntry && state.activeId === sid) {
       if (!targetEntry.disposed && state.tabs.get(sid) === targetEntry) {
-        targetEntry.status = 'ended';
+        window.DASH_TERM_STATE.setEntryStatus(targetEntry, 'ended');
       }
       actions.renderChrome();
     } else if (state.tabs.has(sid) || state.sessions.some((s) => s.id === sid)) {
@@ -952,6 +965,8 @@
     activeEntryOf,
     isEntryConnected,
     isInputBlocked,
+    clearEntryTouchSelection,
+    clearTouchSelection,
     shouldFocusTerminal,
     isEditableOutsidePanes,
     setCtrlArmed,

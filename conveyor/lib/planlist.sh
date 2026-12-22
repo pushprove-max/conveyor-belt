@@ -74,7 +74,7 @@ planactivity() {
 # <id> <round> <seats json> <judge seat> <judge cli> <judge model> <judge effort>: aggregate active review seat
 # sidecars (reviews/<n>/seats/<k>.live.json, with seats/<judge>.out fallback for activity when no judge sidecar exists
 # and planuse() on seats/<judge>.out for Judge spend) into {lastOutputAt, usd, activity}. Excludes seats already
-# settled in spend.jsonl or no longer running in round.json so finished seats never affect live activity or spend.
+# settled in spend.jsonl so finished seats never affect live activity or spend.
 planreviewlive() {
   local id=$1 n=$2 rseats=$3 jseat=$4 jcli=$5 jmodel=$6 jeffort=$7
   local sdir=$PLANS/$1/reviews/$2/seats ledger inactive entries='[]' f item has_judge=false jo wt='' jact jmt juse u inflight=null
@@ -85,9 +85,8 @@ planreviewlive() {
   else
     ledger='{"paid":null,"settled":[]}'
   fi
-  inactive=$(jq -cn --argjson settled "$(jq -c .settled <<<"$ledger")" --argjson rseats "$rseats" \
-    '($settled | map({key: ., value: true}) | from_entries)
-     + ($rseats | map(select((.status // "running") != "running") | {key: (.seat | tostring), value: true}) | from_entries)') || return 1
+  inactive=$(jq -cn --argjson settled "$(jq -c .settled <<<"$ledger")" \
+    '$settled | map({key: ., value: true}) | from_entries') || return 1
   for f in "$sdir"/*.live.json; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     item=$(jq -ces 'select(length == 1) | .[0] | objects |

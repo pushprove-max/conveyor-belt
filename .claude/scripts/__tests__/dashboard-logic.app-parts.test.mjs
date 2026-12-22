@@ -157,3 +157,18 @@ test('app.js: board-rows.js glide() reads DASH_APP.MOTION_MS instead of defining
   const motionDefs = dashFiles().filter((f) => /\bconst\s+MOTION_MS\b/.test(read(f)));
   assert.deepEqual(motionDefs, ['app.js'], 'const MOTION_MS must be defined only in app.js');
 });
+
+// Bug it catches (F2): panels/board.js and panels/rules.js each declared their own const DEPENDS_MAX = 20 instead of
+// reading window.DASH_APP.DEPENDS_MAX from app.js, so changing the limit in one panel left the other out of sync.
+// Source files are scanned because a dead local const DEPENDS_MAX in a panel file would not be caught by calling app.js alone.
+test('app.js: DASH_APP.DEPENDS_MAX is the single browser definition across dashboard files', () => {
+  const win = { document: {} };
+  win.window = win;
+  vm.runInNewContext(read('app.js'), win);
+  assert.equal(win.DASH_APP.DEPENDS_MAX, 20, 'app.js exposes canonical DASH_APP.DEPENDS_MAX');
+  const depDefs = dashFiles().filter((f) => /\bconst\s+DEPENDS_MAX\b/.test(read(f)));
+  assert.deepEqual(depDefs, ['app.js'], 'const DEPENDS_MAX must be defined only in app.js');
+  for (const panelFile of ['panels/board.js', 'panels/rules.js']) {
+    assert.match(read(panelFile), /DEPENDS_MAX:\s*window\.DASH_APP\.DEPENDS_MAX/, `${panelFile} must share window.DASH_APP.DEPENDS_MAX`);
+  }
+});

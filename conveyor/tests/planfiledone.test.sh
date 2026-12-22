@@ -336,3 +336,51 @@ t_planfilequeuefast() {
   got=$(pf_journal '[.state, .queue, (.queued != null), .reason]')
   [ "$got" = '["done",true,true,null]' ] || fail "journal not done after own fast lane release: $got"
 }
+
+# Bug it catches (E2, h79f88b3c5bb7): declinedbuild(), healsharmone() (unheld), healsbatchone() (unheld/unqueued),
+# and healsholdnow() (held/queued batches, held harm moves, release-scan.sh) created GitHub issues without calling
+# waketouch, so the live watch feed waited up to GITHUB_EVERY instead of reading the new issue at once.
+t_boardfilewaketouch() {
+  pf_setup
+  # 1. Refused declinedbuild() must not touch loop.wake.
+  rm -f "$ST/loop.wake"
+  ! loop declined build d-missing > "$T/$CASE/out" 2>&1 || fail "declinedbuild accepted missing id"
+  [ ! -e "$ST/loop.wake" ] || fail "refused declinedbuild touched loop.wake"
+
+  # 2. Successful declinedbuild() must touch loop.wake with no loop running.
+  fx_in 'declined c1 100101 judge "no" "finding one" > /dev/null || exit 1
+    id=$(stdb ask lines declined | jq -r .id)
+    rm -f "$ST/loop.wake"
+    declinedbuild "$id" || exit 1
+    [ -e "$ST/loop.wake" ] && echo "declined: woke" || echo "declined: missed"'
+  grep -qx 'declined: woke' "$T/$CASE/run.out" || fail "declinedbuild did not touch loop.wake: $(cat "$T/$CASE/run.out")"
+
+  # 3. Unheld healsharmone(), unheld/unqueued healsbatchone(), and healsholdnow() (with queue/hold) touch loop.wake;
+  #    empty healsholdnow() does not.
+  fx_in '. "$HERE/lib/heals.sh" || exit 1
+    rm -f "$ST/loop.wake"
+    ( hold=(); queue=(); healsholdnow )
+    [ ! -e "$ST/loop.wake" ] && echo "holdnow_empty: quiet" || echo "holdnow_empty: woke"
+    # Bug it catches (E1): healsharm() and healsharmagain() never set queue; under set -u healsholdnow() must keep exit status and stay quiet.
+    rm -f "$ST/loop.wake"
+    rc=0; ( unset queue; hold=(); trap '\''healsholdnow "${hold[@]}"'\'' EXIT; exit 2 ) || rc=$?
+    [ "$rc" -eq 2 ] && [ ! -e "$ST/loop.wake" ] && echo "holdnow_unset: quiet_rc2" || echo "holdnow_unset: rc=$rc"
+    rm -f "$ST/loop.wake"
+    ( hold=(); queue=(100101); healsholdnow ) >/dev/null 2>&1 || true
+    [ -e "$ST/loop.wake" ] && echo "holdnow_queue: woke" || echo "holdnow_queue: missed"
+    rm -f "$ST/loop.wake"
+    ( noissue=0; pm=private; harmcap=""; id=h1; e=$(jq -cn "{id:\"h1\",card:\"c1\",issue:100101,finding:\"[P2] a.txt:1 test finding\",effect:\"self-heals\",why:\"w\"}")
+      onpipeline() { echo ""; }; healsharmone "[]"; ) >/dev/null 2>&1 || true
+    [ -e "$ST/loop.wake" ] && echo "harmone_unheld: woke" || echo "harmone_unheld: missed"
+    rm -f "$ST/loop.wake"
+    ( noissue=0; lf="$SELFHEALS"; kind="Self-heals batch"; a="area:engine"; name=""; n=1; i=1; lvl=""; held=""; queued=""; hold=(); queue=()
+      es=$(jq -cn "[{id:\"h2\",card:\"c1\",issue:100101,finding:\"[P2] a.txt:2 batch finding\",effect:\"self-heals\",why:\"w\"}]")
+      healsbatchone "" ) >/dev/null 2>&1 || true
+    [ -e "$ST/loop.wake" ] && echo "batchone_plain: woke" || echo "batchone_plain: missed"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'holdnow_empty: quiet' <<<"$out" || fail "empty healsholdnow touched loop.wake: $out"
+  grep -qx 'holdnow_unset: quiet_rc2' <<<"$out" || fail "healsholdnow with unset queue failed or touched loop.wake: $out"
+  grep -qx 'holdnow_queue: woke' <<<"$out" || fail "healsholdnow with queued issue did not touch loop.wake: $out"
+  grep -qx 'harmone_unheld: woke' <<<"$out" || fail "unheld healsharmone did not touch loop.wake: $out"
+  grep -qx 'batchone_plain: woke' <<<"$out" || fail "plain healsbatchone did not touch loop.wake: $out"
+}

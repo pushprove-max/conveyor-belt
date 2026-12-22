@@ -24,6 +24,7 @@ from .base import (
     TrackerError,
     UnsupportedCapabilityError,
     capabilities_for,
+    positive_int,
 )
 from .linear_config import (
     ALLOWED_CLOSE_REASONS,
@@ -67,7 +68,6 @@ from .linear_config import (
     parse_issue_ref,
     parse_linear_endpoint,
     parse_rate_limit_headers,
-    positive_int,
     resolve_paired_forge,
     resolve_priority_update,
     resolve_state_map,

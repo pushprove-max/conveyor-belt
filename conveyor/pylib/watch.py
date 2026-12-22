@@ -9,8 +9,7 @@ ends). Every line has `type` and `at` (when it was printed):
             when the snapshot's build began to this line, the kept snapshot's age included: what it read, the control
             record too, is that much older than the line), repoUrl (the checkout's GitHub address, null for none),
             lastPushAt (when the last push that worked was recorded, null for none)}. The first line is one; a new one
-            follows a new kept snapshot put in place by its writer when the last line's was built too early to read
-            the change it was asked for (as that change), a new record line, a retry, a push, a new guard reading, the
+            follows a new kept snapshot put in place by its writer or a control-mode patch (refreshmode_file()), a new record line, a retry, a push, a new guard reading, the
             test map's run or map, a change to loop.json, as the loop starts, a Foreman's note (record), a control change (control), the
             loop's process ending, which changes no file (loop), and a new answer from GitHub (github: each issue's
             readAt, when the read began, is not part of the answer; every read has a new one). None is
@@ -908,10 +907,11 @@ class Stream:
                     if name == 'control.json' and self.started:
                         self.send_issues_now()
                     if STATE_FILES[name] == 'kept':
-                        # A new kept snapshot reads the change the last one was too old to read: it goes as that
-                        # change. One that owes none (a snapshot built here, its own read) asks for nothing.
-                        if self.started and self.owed:
-                            self.ask(self.owed)
+                        # A new kept snapshot reads the change the last one was too old to read, or a mode patch
+                        # written over snapshot.json (refreshmode_file). send_snapshot() emits only a same line when
+                        # content is unchanged.
+                        if self.started:
+                            self.ask(self.owed or 'control')
                     elif self.started:
                         self.ask(STATE_FILES[name])
                     else:

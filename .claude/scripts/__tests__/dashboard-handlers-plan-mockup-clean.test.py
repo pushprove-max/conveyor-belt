@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests for mockup_clean() allowlist rewriting in dashboard_server_plans.py."""
+"""Unit tests for mockup_clean() allowlist rewriting in dashboard_server_plans_mockup.py."""
 import unittest
 
 from dashboard_handlers import ds

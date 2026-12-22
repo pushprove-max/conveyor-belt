@@ -82,8 +82,9 @@ Admins can change terminal mode from `/terminal`. Select **Terminal policy** whe
 in the top bar when terminals are enabled.
 
 - **Off** disables browser terminals, revokes active unlock grants and hides the **Terminal** link on the Board.
-- **Local** reuses your normal Board login on this machine and for signed-in Board admins connecting remotely. When
-  you are not signed in and more than one admin account exists, pick an owner admin before saving.
+- **Local** allows signed-in Board admins on this machine and remotely, and allows **No login on this device** on
+  loopback when no non-admin session is active. When you are not signed in and more than one admin account has a
+  password, pick an owner admin before saving.
 - **Remote** (`admin-mfa`) allows remote HTTPS access on an exact origin URL. It requires a signed-in named admin
   session and a fresh authenticator code before saving.
 
@@ -94,8 +95,8 @@ and cannot edit the policy. You can also set the policy from the command line wi
 ### Access and locking
 
 In `local` mode (the default), `/terminal` reuses your normal Board session with no separate terminal password prompt
-and no 15-minute or 8-hour timeout. On this machine, requests that pass normal Board login (or **No login on this
-device**) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
+and no 15-minute or 8-hour timeout. On this machine, signed-in Board admins (or **No login on this device** when no
+non-admin session is active) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
 Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock. Non-admin members receive
 `403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
 shows that notice. The **Unlock** and **Lock** button in the top bar stays hidden in `local` mode and appears only in
@@ -153,8 +154,9 @@ local and remote sessions, the rail header shows each label separated by a comma
   press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
   terminal. Press `Enter` for the next match and `Shift+Enter` for the previous match. Select `Aa` to match case, or
   `.*` to search by regular expression. The search bar limits queries to 500 characters. Invalid regular expressions
-  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar, clear
-  highlights, and return focus to the terminal.
+  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar and clear
+  highlights. Focus returns to the terminal, or to the **Find** button on phones and touch screens when **Keyboard** is
+  off.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -185,8 +187,13 @@ local and remote sessions, the rail header shows each label separated by a comma
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
-  reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on the
-  terminal to start a text selection, drag to extend it, and tap **Copy** in the touch bar to copy it.
+  reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on a word
+  to select it (wrapped rows count as one word) and show two drag handles and a **Copy** button above or below the
+  selection. Drag either handle, or keep dragging in the same hold touch, to change the selection; the **Copy** button
+  hides while you drag and returns when you lift your finger. Tap **Copy** beside the selection to copy it and clear
+  the selection (if the clipboard refuses, a notice says so and the selection stays). Tap elsewhere on the terminal to
+  clear the selection without sending input. Changing sessions, resizing, opening a modal, **Find**, **History**, or
+  ending the session also clears it. The **Copy** key in the touch bar copies the same selection.
 - Programs inside the terminal can copy text to the clipboard with OSC 52 (write-only, up to 64 KiB). The terminal page
   ignores OSC 52 read queries (`?`), so it never reads your browser clipboard or replies to the pane. tmux uses
   `set-clipboard on` to allow plain program OSC 52 writes, so tmux answers `?` locally from its own top paste buffer.
@@ -201,7 +208,8 @@ local and remote sessions, the rail header shows each label separated by a comma
   connection status or **exited** badge shows.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
-  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. On those screens, the terminal keeps
+  **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
+  or the image of the clipboard into the active terminal. On those screens, the terminal keeps
   the on-screen keyboard closed by default so tapping tmux controls or touch-bar keys does not open it. Select
   **Keyboard** to open the on-screen keyboard and focus the terminal. Both the **Terminal** tab and standalone
   `/terminal` shrink to fit above the on-screen keyboard. Select **Keyboard** again to close it. Opening
@@ -233,8 +241,9 @@ local and remote sessions, the rail header shows each label separated by a comma
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
   [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
   and writable.
-- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal. When embedded in the Board, it
-  moves focus back to the Board shell.
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus from the terminal pane to the terminal toolbar. When
+  embedded in the Board, press `Ctrl+Shift+Escape`, `Shift+F6`, or `F6` again from that toolbar button to move focus
+  back to the Board shell.
 - Keyboard focus on the first control in the top bar shows a **Skip to terminal** link that moves focus to the
   terminal workspace.
 
@@ -254,7 +263,7 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
-  to the active terminal.
+  to the active terminal, or to the **Pulse** button on phones and touch screens when **Keyboard** is off.
 
 ### Mermaid diagrams
 
@@ -1390,7 +1399,19 @@ Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as formatted Markdown. Hover over a finding to highlight the tasks it quotes.
 
 **Dismiss** records a decline with the reason "Dismissed in Plan". **Accept finding** records your acceptance and
-marks the finding **Accepted**.
+marks the finding **Accepted**. Accepting a finding marks the round stale, but the other open findings keep their
+checkboxes, **Accept finding** and **Dismiss** buttons until you change the plan, a decision, a mockup or a note.
+The drawer keeps its scroll position after an accept.
+
+Each open finding has a checkbox before its title. A bar stays at the top of the drawer while the findings scroll,
+with **Select all** (half-checked when only some are selected), the `<n> of <open> selected` count,
+**Accept selected (<n>)** (disabled at 0 selected) and **Accept all <open> open**. Both buttons send one request with
+no confirmation, and stay disabled while the request runs. Your selection lasts for that plan and round while the Plan
+page is open, across redraws, closing the drawer and plan list refreshes; decided findings leave the selection. If the
+host refuses the request, your selection stays and the drawer shows the error text. The bar is hidden when no finding
+is open or when the round takes no decision (running, stopped, failed, stale from a plan change, already decided or
+unread).
+
 Click **Close** or click outside the drawer to return to the draft. You can still close the drawer if the Board
 cannot confirm write access after a refresh. To address an accepted finding before filing, update the plan with
 **Revise plan** or **Edit draft**.
@@ -1516,7 +1537,8 @@ When the data does not come, they say why.
 
 Through `POST /control`, you can retry a card from scratch, raise an issue's dollar limit ($1 to $10,000) and retry it,
 or retry without a decision. With `comment-retry`, the Board posts your note on the issue first.
-If the comment fails, the card stays put. A note or a written decision can have up to 500 characters on one line.
+If the comment fails, the card stays put. A `comment-retry` note can have up to 2,500 characters across multiple
+lines. A written decision can have up to 500 characters on one line.
 A number alone selects an option. Send it with `--asked` and the time of the question.
 You can also shut a card, skip its tests to land or fix it, or switch a standing rule on or off.
 Give `undo-auto` the ID of a ruling such as `release 42` to hold that issue again. For `hold 42`, it releases the issue.
@@ -1784,9 +1806,9 @@ The Board records each successful action in the ruling log.
   `updates.mode` in `host.json` is `auto` (the default setting), `updates.pin` is `null`, no update worker holds
   `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, the target is not
   an ancestor of the running commit and the commit order can be read (fetching the target into `mirror.git` first when
-  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), the last automatic attempt
-  for that target in `self-update-history.jsonl` did not end `failed` (`failed-before`) or `cancelled`
-  (`cancelled-before`, or `history-invalid` when the file is unreadable or a symlink), `updates.when` allows it
+  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), the last entry for that target
+  in `self-update-history.jsonl` is not an automatic attempt that ended `failed` (`failed-before`) or `idle` with error
+  `cancelled` (`cancelled-before`, or `history-invalid` when the file is unreadable or a symlink), `updates.when` allows it
   (`idle`, or the UTC time is inside `updates.windowUtc`), and no project in `host.json` has a running card, release
   run, card waiting for a machine slot, or ready released issue or queued card (otherwise `self-update apply --auto`
   stops with state `idle` and reason `belt-busy`, writes no restart marker, and never enters the waiting drain). Outside

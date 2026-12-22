@@ -49,7 +49,7 @@ healsharmone() { # <pipe>
       else
         out=$(gh_write issue create --title "$(futitle "$g")" --label "$FOLLOWUP" ${t:+--label "$t"} ${mark:+--label "$mark"} ${a:+--label "$a"} ${cost:+--label "$BUILT"} --body "$body" 2>&1) \
           && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: entry $id was not filed: ${out:0:400}" >&2; exit 1; }
-        [ -z "$cost" ] || hold+=("$num")
+        if [ -n "$cost" ]; then hold+=("$num"); else waketouch; fi
       fi
 }
 

@@ -151,6 +151,52 @@ test('plan review: each disposition names its round and count, and a recorded on
   assert.match(RV.decideOf(r, open, 'drop').cannot, /No disposition drop/);
 });
 
+// Bug it catches (#3949): accepting one finding locked out remaining open findings on the round, rejected legacy
+// accept-stale rounds lacking staleBy, or unlocked rounds stale by a change or unknown staleBy.
+test('plan review: staleByAccept, canDecide, decideBatchOf and selectionOf follow engine accept-stale rules', () => {
+  const tail = 'the finding F1 was accepted: the plan must change and be reviewed again';
+  const base = { round: 2, state: 'done', key: { planRev: 3 }, seats: [], findings: [
+    { id: 'F1', seat: 1, severity: 'P1', title: 'One', disposition: { state: 'accept' }, decided: 1 },
+    { id: 'F2', seat: 1, severity: 'P2', title: 'Two', disposition: null, decided: 0 },
+    { id: 'F3', seat: 1, severity: 'P3', title: 'Three', disposition: null, decided: 2 },
+  ] };
+  const acc = RV.roundOf({ round: { ...base, stale: true, staleBy: 'accept', staleWhy: tail } }).round;
+  const legacy = RV.roundOf({ round: { ...base, stale: true, staleWhy: tail } }).round;
+  const changed = RV.roundOf({ round: { ...base, stale: true, staleBy: 'change', staleWhy: tail } }).round;
+  const unknown = RV.roundOf({ round: { ...base, stale: true, staleBy: 'other', staleWhy: tail } }).round;
+  const running = RV.roundOf({ round: { ...base, state: 'running', stale: false } }).round;
+  const stopped = RV.roundOf({ round: { ...base, state: 'stopped', stale: false } }).round;
+  const failed = RV.roundOf({ round: { ...base, state: 'failed', stale: false } }).round;
+  assert.equal(acc.staleBy, 'accept');
+  assert.equal(legacy.staleBy, null);
+  assert.equal(changed.staleBy, 'change');
+  assert.equal(RV.staleByAccept(acc), true);
+  assert.equal(RV.staleByAccept(legacy), true);
+  assert.equal(RV.staleByAccept(changed), false);
+  assert.equal(RV.staleByAccept(unknown), false);
+  assert.equal(RV.canDecide(acc, false, { review: false }), true, 'accept-stale allows deciding even with saved.review false');
+  assert.equal(RV.canDecide(legacy, false, { review: false }), true, 'legacy accept-stale allows deciding');
+  assert.equal(RV.canDecide(acc, true, { review: false }), false, 'unsent decision edit blocks deciding');
+  assert.equal(RV.canDecide(changed, false, { review: true }), false);
+  assert.equal(RV.canDecide(unknown, false, { review: true }), false);
+  assert.equal(RV.canDecide(running, false, { review: true }), false);
+  assert.equal(RV.canDecide(stopped, false, { review: true }), false);
+  assert.equal(RV.canDecide(failed, false, { review: true }), false);
+  assert.equal(RV.canDecide(RV.roundOf({ round: { ...base, stale: false } }).round, false, { review: false }), false);
+  assert.deepEqual(plain(RV.decideOf(acc, acc.findings[1], 'accept')), { body: { finding: 'F2', how: 'accept', round: 2, decided: 0 } });
+  assert.match(RV.decideOf(changed, changed.findings[1], 'accept').cannot, /stale/);
+  assert.match(RV.decideOf(running, running.findings[1], 'accept').cannot, /not done/);
+  const open = acc.findings.slice(1);
+  assert.deepEqual(plain(RV.decideBatchOf(acc, open, 'accept')),
+    { body: { findings: [{ finding: 'F2', decided: 0 }, { finding: 'F3', decided: 2 }], how: 'accept', round: 2 } });
+  assert.match(RV.decideBatchOf(acc, [], 'accept').cannot, /at least one/);
+  assert.match(RV.decideBatchOf(acc, [acc.findings[0]], 'accept').cannot, /accepted already/);
+  assert.match(RV.decideBatchOf(acc, Array.from({ length: 201 }, (_, i) => ({ id: `F${i + 1}`, disposition: null, decided: 0 })), 'accept').cannot, /at most 200/);
+  assert.match(RV.decideBatchOf(acc, open, 'decline').cannot, /Enter a reason/);
+  assert.deepEqual(plain(RV.selectionOf({ 'p:2': new Set(['F1', 'F2']) }, 'p', acc)),
+    { openIds: ['F2', 'F3'], ids: ['F2'], count: 1, all: false, partial: true });
+});
+
 test('the default reviewer avoids the planner family even when another CLI offers that family first', () => {
   const role = { clis: { claude: { models: ['claude-opus'], efforts: ['high'] },
     opencode: { models: ['vendor/claude', 'vendor/gpt-6'], efforts: ['medium'] } } };

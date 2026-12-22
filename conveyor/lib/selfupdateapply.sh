@@ -793,11 +793,8 @@ selfupdate_apply() {
       echo "conveyor: already on $ver (${sha:0:7})"
       return 0
     fi
-    order=$(p_commit_order "$sha" "$run" "${VERSIONS:-}" "${HERE:+${HERE%/*}}")
-    if [ "$order" = unknown-order ] && [[ $sha =~ ^[0-9a-f]{40}$ && $run =~ ^[0-9a-f]{40}$ ]] && [ -n "${VERSIONS:-}" ]; then
-      src=$(releaserepo 2>/dev/null || :)
-      [ -z "$src" ] || order=$(p_commit_order "$sha" "$run" "$VERSIONS" "${HERE:+${HERE%/*}}" "$src")
-    fi
+    src=$(releaserepo 2>/dev/null || :)
+    order=$(p_commit_order "$sha" "$run" "${VERSIONS:-}" "${HERE:+${HERE%/*}}" "$src")
     if [ -n "$order" ]; then
       echo "conveyor: auto-update skipped ($order) for $ver (${sha:0:7})"
       return 0

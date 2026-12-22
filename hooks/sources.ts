@@ -390,7 +390,9 @@ const mergeQueues = (queues: Queued[][]): Queued[] => {
 // ORDER's Waiting table with BAD_DEPS_ROW, which names the form and not a missing #N: the line itself is not shown.
 const BAD_DEPS_RULE = /^the line "[\s\S]*", not a list of issues in the form #N$/
 const BAD_DEPS = 'bad Depends on', BAD_DEPS_ROW = 'a Depends on line not in the form Depends on: #N'
-const ruleLabel = (rule: string) => (BAD_DEPS_RULE.test(rule) ? BAD_DEPS : rule)
+const NO_BENEFIT = 'no live benefit'
+// Older snapshots can still hold the long `no live benefit: ...` paragraph as the rule text.
+const ruleLabel = (rule: string) => (BAD_DEPS_RULE.test(rule) ? BAD_DEPS : rule.startsWith(`${NO_BENEFIT}:`) ? NO_BENEFIT : rule)
 const heldCounts = (skipped: unknown, holding: unknown, held: unknown): Record<string, number> => {
   const out: Record<string, number> = {}
   for (const x of Array.isArray(skipped) ? skipped : []) if (x && typeof x === 'object' && one((x as any).rule)) { const k = ruleLabel(one((x as any).rule)); out[k] = (out[k] ?? 0) + 1 }
@@ -1615,7 +1617,7 @@ const LAST_PUSH_MS = 3_600_000
 const PUSH_STAGE: Record<string, string> = { tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
   hook: 'pre-push hook running', push: 'push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'pushed, waiting for GitHub' }
 const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.running || p.last).flatMap((p): Line[] => {
-  const of = snap.loops.length > 1 ? `${p.repo}: ` : '', r = p.running, l = p.last
+  const name = p.repo || snap.own || '', of = snap.loops.length > 1 && name ? `${name}: ` : '', r = p.running, l = p.last
   const room = w - cols(lead) - 2
   const wrap = (parts: string[], c: string) => wrapParts(parts.flatMap(t => pieces(t, room)), w, lead, ' · ', { c })
   const log = (f: string) => (f ? [`Log: ${f}`] : [])

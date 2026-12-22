@@ -18,7 +18,7 @@
     clearReconnectTimer(entry);
     entry.connectSeq += 1;
     entry.connectPromise = null;
-    if (!entry.ws && entry.status === 'connecting') entry.status = 'idle';
+    if (!entry.ws && entry.status === 'connecting') window.DASH_TERM_STATE.setEntryStatus(entry, 'idle');
   }
 
   function sendWsJson(entry, payload) {
@@ -143,8 +143,8 @@
 
   async function openExitedSession(ctx, entry) {
     closeEntryWs(entry);
-    entry.status = 'exited';
-    entry.programStatus = null;
+    window.DASH_TERM_UI.clearEntryTouchSelection(entry);
+    window.DASH_TERM_STATE.setEntryStatus(entry, 'exited');
     const bannerWasHidden = ctx.els.bannerDisc.hidden;
     ctx.actions.renderChrome();
     if (bannerWasHidden === ctx.els.bannerDisc.hidden) {
@@ -171,7 +171,7 @@
       return;
     }
     if (!data || !Array.isArray(data.sessions)) {
-      entry.status = 'disconnected';
+      window.DASH_TERM_STATE.setEntryStatus(entry, 'disconnected');
       actions.renderChrome();
       return;
     }
@@ -179,7 +179,8 @@
     if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
     const session = state.sessions.find((s) => s.id === entry.id);
     if (!session) {
-      entry.status = 'ended';
+      window.DASH_TERM_UI.clearEntryTouchSelection(entry);
+      window.DASH_TERM_STATE.setEntryStatus(entry, 'ended');
       actions.renderChrome();
       return;
     }

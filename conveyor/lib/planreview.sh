@@ -9,7 +9,7 @@
 #   reviews/<n>/packet/ round n's packet, read-only: plan.json, messages.jsonl, artifacts/, manifest.json (the sha256
 #                       of each artifact, prvmanifest()) and key.json {commitSha, planRev, artifactManifestSha}.
 #   reviews/<n>/round.json  {round, key, state (running, done, failed or stopped), pid and pstart (the review command while it
-#                       runs), stale, staleWhy, reason, seats: [{seat, role (reviewer or judge), cli, model, effort,
+#                       runs), stale, staleBy ("accept" or "change", or null), staleWhy, reason, seats: [{seat, role (reviewer or judge), cli, model, effort,
 #                       lens, status (running, ok, failed or skipped), reason}], consensus {of (each reviewer seat,
 #                       failed ones too), ok, failed}, findings: [{id, seat, severity, title, detail, quotes (each with
 #                       its match), quoteMatch, verdict, judgeWhy, consensus {raised, of}, disposition, decided}],
@@ -66,13 +66,16 @@ prvmanifest() {
   done) || return 1
   jq -sc 'sort_by(.artifact)' <<<"$m"
 }
-# <id> <why>: the latest round marked stale, with why, if it is not yet. The caller holds the plan's lock.
+# A round stale by an accept (or a legacy round with no staleBy whose staleWhy ends with the accept text).
+PRVSTALEACCEPT='def accepttail: "was accepted: the plan must change and be reviewed again"; def acceptwhy($id): "the finding \($id) \(accepttail)"; def stalebyaccept: .stale == true and ((.staleBy == "accept") or ((.staleBy == null) and (.staleWhy | type == "string") and (.staleWhy | endswith(accepttail))));'
+# <id> <why>: the latest round marked stale by a change, with why, unless it is already stale for a non-accept reason.
+# Overwrites a round that is only stale by an accept so it stops taking decisions. The caller holds the plan's lock.
 prvstale() {
   local n
   n=$(prvlast "$1")
   [ "$n" -gt 0 ] || return 0
-  ! jq -e .stale "$PLANS/$1/reviews/$n/round.json" > /dev/null || return 0
-  prvsave "$1" "$n" '. + {stale: true, staleWhy: $w}' --arg w "$2"
+  ! jq -e "$PRVSTALEACCEPT"'(.stale == true) and (stalebyaccept | not)' "$PLANS/$1/reviews/$n/round.json" > /dev/null || return 0
+  prvsave "$1" "$n" '. + {stale: true, staleBy: "change", staleWhy: $w}' --arg w "$2"
 }
 # <file | -> <what it is>: its text (planmsg()), or exit 2 when it cannot be read or holds no text.
 prvread() { planmsg "$1" 2> /dev/null || plandie "$2 $1 cannot be read or holds no text; nothing changed"; }
@@ -156,7 +159,7 @@ prvfreeze() {
   key=$(jq -cn --arg c "$sha" --argjson r "$(jq .planRev "$p/plan.json")" --arg a "$(p_sha256 <<<"$m")" '{commitSha: $c, planRev: $r, artifactManifestSha: $a}') || return 1
   printf '%s\n' "$key" > "$p/key.json" && chmod -R a-w "$p" || return 1
   jq -cn --argjson n "$n" --argjson k "$key" --argjson p "$$" --arg ps "$(p_started "$$")" --argjson s "$2" --arg now "$(clock)" \
-    '{round: $n, key: $k, state: "running", pid: $p, pstart: $ps, stale: false, staleWhy: null, reason: null, seats: $s, consensus: null, findings: [], created: $now, updated: $now}' \
+    '{round: $n, key: $k, state: "running", pid: $p, pstart: $ps, stale: false, staleBy: null, staleWhy: null, reason: null, seats: $s, consensus: null, findings: [], created: $now, updated: $now}' \
     > "$d/reviews/$n/round.json" || return 1
   echo "$n"
 }
@@ -632,47 +635,88 @@ prvhalt() {
   if [ "$state" = stopped ]; then echo "conveyor: plan $id: review round $n stopped"
   else echo "conveyor: plan $id: review round $n ended $state before the stop reached it; nothing stopped"; fi
 }
-# <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]: the owner's disposition
-# of a finding of the latest round (prvset()); open takes one back. A decline needs a reason with some text. With
-# --round, only when n is the latest round: the same id in another round is another finding. With --decided, only
-# while k is still the finding's count of dispositions written (decided): none was written since the caller read it.
+# <id> <findings> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <counts>]]: the owner's
+# disposition of one finding or up to 200 comma-separated findings of the latest round (prvset()); open takes one back.
+# A decline needs a reason with some text. With --round, only when n is the latest round: the same id in another round
+# is another finding. With --decided, one count per finding in the same order, comma-separated, only while each count
+# is still that finding's count of dispositions written (decided): none was written since the caller read it.
 prvdecide() {
-  local why='' n='' k=''
+  local why='' n='' k='' f
+  local -a fs=() ks=()
+  local -A seen=()
   if [ $# -ge 7 ] && [ "${*:$#-1:1}" = --decided ]; then k=${!#}; set -- "${@:1:$#-2}"; fi
   if [ $# -ge 5 ] && [ "${*:$#-1:1}" = --round ]; then n=${!#}; set -- "${@:1:$#-2}"; fi
-  [ $# -le 4 ] || { plandie "plan decide takes <id> <finding> <how> [<reason file>] [--round <n> [--decided <k>]], not: $*; nothing changed"; return; }
+  [ $# -ge 3 ] && [ $# -le 4 ] || { plandie "plan decide takes <id> <findings> <how> [<reason file>] [--round <n> [--decided <counts>]], not: $*; nothing changed"; return; }
+  [[ $2 =~ ^[^[:space:],]+(,[^[:space:],]+)*$ ]] || { plandie "findings must be one id or comma-separated ids with no spaces, not \"$2\"; nothing changed"; return; }
+  IFS=, read -r -a fs <<<"$2"
+  [ ${#fs[@]} -le 200 ] || { plandie "plan decide takes at most 200 findings at once, not ${#fs[@]}; nothing changed"; return; }
+  for f in "${fs[@]}"; do
+    [ -z "${seen[$f]+set}" ] || { plandie "finding $f is named more than once; nothing changed"; return; }
+    seen[$f]=1
+  done
   [ -z "$n" ] || [[ $n =~ ^[1-9][0-9]{0,5}$ ]] || { plandie "--round is a review round's number, not $n; nothing changed"; return; }
-  [ -z "$k" ] || [[ $k =~ ^(0|[1-9][0-9]{0,5})$ ]] || { plandie "--decided is a finding's count of dispositions written, not $k; nothing changed"; return; }
+  if [ -n "$k" ]; then
+    [[ $k =~ ^(0|[1-9][0-9]{0,5})(,(0|[1-9][0-9]{0,5}))*$ ]] || { plandie "--decided is a finding's count of dispositions written (or comma-separated counts), not $k; nothing changed"; return; }
+    IFS=, read -r -a ks <<<"$k"
+    [ ${#ks[@]} -eq ${#fs[@]} ] || { plandie "--decided needs ${#fs[@]} count(s) for ${#fs[@]} finding(s), not ${#ks[@]}; nothing changed"; return; }
+  fi
   [[ $3 == accept || $3 == defer || $3 == decline || $3 == open ]] || { plandie "a finding is decided accept, defer, decline or open, not $3; nothing changed"; return; }
   if [ $# = 4 ]; then why=$(prvread "$4" "the reason file") || return
   elif [ "$3" = decline ]; then plandie "a decline needs a reason file with some text; nothing changed"; return; fi
   planlocked "$1" prvset "$1" "$2" "$3" "$why" "$n" "$k"
 }
-# <id> <finding> <how> <reason, or ""> [<round, or ""> [<decided, or "">]]: the disposition set on the finding of the
-# latest round, done and not stale (open sets it back to null), and its count decided one up; a round named that is
-# not the latest, or a decided that is not the finding's count now, is refused. The finding's earlier line of
-# reviews/exceptions.jsonl goes, and a decline adds its own, so the file holds the declines in force. An accept makes
-# the round stale, as the plan must change and be reviewed again. The caller holds the plan's lock.
+# <id> <findings> <how> <reason, or ""> [<round, or ""> [<counts, or "">]]: the disposition set on each finding of the
+# latest round, done and not stale by a change (open sets it back to null), in one save of round.json, with each
+# decided count one up. A round named that is not the latest, a missing finding, or a decided count that is not the
+# finding's count now refuses the whole call and names the finding. The findings' earlier lines of
+# reviews/exceptions.jsonl go, and a decline adds its own, so the file holds the declines in force. An accept marks
+# the round stale with staleBy: "accept" (keeping the existing staleWhy if it still names an accepted finding); open,
+# decline or defer updates staleWhy to a remaining accepted finding or clears stale when none remain on an accept-stale
+# round. The caller holds the plan's lock.
 prvset() {
-  local id=$1 n d r x=$PLANS/$1/reviews/exceptions.jsonl k=${6:-}
+  local id=$1 n d r x=$PLANS/$1/reviews/exceptions.jsonl k=${6:-} fjson kjson='' bad
+  local -a fs=() ks=()
   n=$(prvlast "$id")
   [ "$n" -gt 0 ] || { plandie "plan $id has no review; nothing changed"; return; }
   [ -z "${5:-}" ] || [ "$5" = "$n" ] || { plandie "review round $5 of plan $id is not its latest (round $n): read the review again; nothing changed"; return; }
   d=$PLANS/$id/reviews/$n; r=$(<"$d/round.json") || return 1
   jq -e '.state == "done"' <<<"$r" > /dev/null || { plandie "review round $n of plan $id has not ended well; nothing changed"; return; }
-  jq -e '.stale | not' <<<"$r" > /dev/null || { plandie "review round $n of plan $id is stale ($(jq -r .staleWhy <<<"$r")): review the plan again; nothing changed"; return; }
-  jq -e --arg f "$2" 'any(.findings[]; .id == $f)' <<<"$r" > /dev/null || { plandie "review round $n of plan $id has no finding $2; nothing changed"; return; }
-  [ -z "$k" ] || jq -e --arg f "$2" --argjson k "$k" 'first(.findings[] | select(.id == $f) | .decided // 0) == $k' <<<"$r" > /dev/null \
-    || { plandie "finding $2 of review round $n of plan $id was decided again after you read it: read the review again; nothing changed"; return; }
-  prvsave "$id" "$n" '(.findings[] | select(.id == $f)) |= (.decided = (.decided // 0) + 1)
-    | (.findings[] | select(.id == $f)).disposition = (if $h == "open" then null else {state: $h, reason: (if $w == "" then null else $w end), time: $now} end)
-    | if $h == "accept" then .stale = true | .staleWhy = "the finding \($f) was accepted: the plan must change and be reviewed again" else . end' \
-    --arg f "$2" --arg h "$3" --arg w "$4" || return 1
-  if [ -f "$x" ]; then
-    jq -c --argjson n "$n" --arg f "$2" 'select(.round != $n or .finding != $f)' "$x" > "$x.$BASHPID" && mv -f "$x.$BASHPID" "$x" || { rm -f "$x.$BASHPID"; return 1; }
+  jq -e "$PRVSTALEACCEPT"'(.stale | not) or stalebyaccept' <<<"$r" > /dev/null \
+    || { plandie "review round $n of plan $id is stale ($(jq -r .staleWhy <<<"$r")): review the plan again; nothing changed"; return; }
+  IFS=, read -r -a fs <<<"$2"
+  fjson=$(jq -cn '$ARGS.positional' --args "${fs[@]}") || return 1
+  bad=$(jq -r --argjson fs "$fjson" '(.findings | map(.id)) as $ids | ($fs | map(select(. as $f | ($ids | index($f)) == null)) | first) // empty' <<<"$r") || return 1
+  [ -z "$bad" ] || { plandie "review round $n of plan $id has no finding $bad; nothing changed"; return; }
+  if [ -n "$k" ]; then
+    IFS=, read -r -a ks <<<"$k"
+    kjson=$(jq -cn '$ARGS.positional | map(tonumber)' --args "${ks[@]}") || return 1
+    bad=$(jq -r --argjson fs "$fjson" --argjson ks "$kjson" '(.findings | map({key: .id, value: (.decided // 0)}) | from_entries) as $dec
+      | [range($fs | length) | select($dec[$fs[.]] != $ks[.]) | $fs[.]] | first // empty' <<<"$r") || return 1
+    [ -z "$bad" ] || { plandie "finding $bad of review round $n of plan $id was decided again after you read it: read the review again; nothing changed"; return; }
   fi
-  [ "$3" != decline ] || jq -c --argjson n "$n" --arg f "$2" --arg w "$4" --arg now "$(clock)" '.findings[] | select(.id == $f)
-    | {round: $n, finding: $f, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$x" || return 1
+  prvsave "$id" "$n" "$PRVSTALEACCEPT"'($fs | map({key: ., value: true}) | from_entries) as $want
+    | .findings |= map(if (.id | type == "string") and $want[.id] then
+        .decided = (.decided // 0) + 1
+        | .disposition = (if $h == "open" then null else {state: $h, reason: (if $w == "" then null else $w end), time: $now} end)
+      else . end)
+    | ([.findings[] | select(.disposition.state? == "accept" and (.id | type == "string")) | .id]) as $acc
+    | if $h == "accept" or stalebyaccept then
+        if ($acc | length) == 0 then
+          . + {stale: false, staleBy: null, staleWhy: null}
+        elif stalebyaccept and (.staleWhy as $w | any($acc[]; $w == acceptwhy(.))) then
+          if $h == "accept" then . + {staleBy: "accept"} else . end
+        else
+          . + {stale: true, staleBy: "accept", staleWhy: acceptwhy(if $h == "accept" then $fs[0] else $acc[0] end)}
+        end
+      else . end' \
+    --argjson fs "$fjson" --arg h "$3" --arg w "$4" || return 1
+  if [ -f "$x" ]; then
+    jq -c --argjson n "$n" --argjson fs "$fjson" 'select(.round != $n or (.finding as $f | ($fs | index($f)) == null))' "$x" > "$x.$BASHPID" \
+      && mv -f "$x.$BASHPID" "$x" || { rm -f "$x.$BASHPID"; return 1; }
+  fi
+  [ "$3" != decline ] || jq -c --argjson n "$n" --argjson fs "$fjson" --arg w "$4" --arg now "$(clock)" \
+    '($fs | map({key: ., value: true}) | from_entries) as $want | .findings[] | select((.id | type == "string") and $want[.id])
+      | {round: $n, finding: .id, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$x" || return 1
   echo "conveyor: plan $id: finding $2 of review round $n: $3"
 }
 # <id>: only a completed review replaces the previous verdict, even after a stop or failure.

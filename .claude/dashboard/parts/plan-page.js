@@ -216,6 +216,8 @@
     const fresh = note !== view.seenNote;
     view.seenNote = note;
     if (!fresh || note?.tone !== 'bad') return;
+    const drawer = dr.reviewOpen && view.el.querySelector('.plan-review.drawer');
+    if (drawer) { drawer.scrollTop = 0; return; }
     const box = view.el.querySelector('#plan-bar');
     if (!box || box.hidden) return;
     const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
@@ -500,7 +502,8 @@
   function decideFinding(body) {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
-    const fail = (why) => { say(repo, 'error', `${body.finding} was not recorded: ${why}`, p.id); };
+    const what = Array.isArray(body.findings) ? body.findings.map((x) => x.finding).join(', ') : body.finding;
+    const fail = (why) => { say(repo, 'error', `${what} was not recorded: ${why}`, p.id); };
     dr.busy = true; dr.note = null;
     redraw(repo);
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`, Object.assign({ repo }, body))
@@ -605,6 +608,7 @@
         if (Array.isArray(view.renderParts.rules)) view.renderParts.rules[1] = null;
         view.renderParts.body.reviewOpen = false;
         view.renderParts.body.reviewSeat = null;
+        view.renderParts.body.reviewSel = null;
         view.renderSig = JSON.stringify(view.renderParts);
       }
       ctx.focusInto(document.getElementById('btn-open-drawer'));
@@ -787,12 +791,18 @@
     return [pre, st.yes || null, read, copy, Boolean(st.running)];
   }
   const decSnap = (dec) => ({ active: dec?.active || '', pendingPick: dec?.pendingPick ? [dec.pendingPick.id, dec.pendingPick.option] : null });
+  function reviewSnap(dr, id, plan) {
+    if (!dr.reviewOpen) return { reviewOpen: false, reviewSeat: null, reviewSel: null };
+    const round = plan?.round?.round;
+    const reviewSel = round ? Array.from(dr.reviewSel?.[window.PLAN_REVIEW?.selKey?.(id, round)] || []).sort() : null;
+    return { reviewOpen: true, reviewSeat: dr.reviewSeats?.[id] || null, reviewSel };
+  }
   function workSnap(dr, plan, mockup = null, now = Date.now()) {
     const id = plan?.id, stage = id ? (dr.sections?.[id] ?? 2) : null, dec = id ? dr.dec?.[id] : null;
     const base = { stage, plan: planSnap(plan), shared: sharedOnOf(dr, plan), live: Boolean(id && dr.live?.id === id), stale: Boolean(dec?.stale) };
     if (!id) return base;
     if (!isDocStage(stage)) return { ...base, ...decSnap(dec) };
-    return { ...base, reviewOpen: Boolean(dr.reviewOpen), reviewSeat: dr.reviewOpen ? (dr.reviewSeats?.[id] || null) : null, file: fileSnap(dr.file?.[id], plan, now), mockup };
+    return { ...base, ...reviewSnap(dr, id, plan), file: fileSnap(dr.file?.[id], plan, now), mockup };
   }
   function issuesSnap(dr) {
     if (dr.source !== 'issue' || !dr.issues) return null;
@@ -844,6 +854,13 @@
       ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
     return renderParts({ repo, repos: view.repos, hostRepos: view.hostRepos, localPicker: view.localPicker, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
   }
+  function holdDrawer(el) {
+    const saved = el.querySelector('.plan-review.drawer')?.scrollTop || 0;
+    return () => {
+      const next = el.querySelector('.plan-review.drawer');
+      if (next && saved > 0) next.scrollTop = saved;
+    };
+  }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
     const { el, ctx, repo } = view, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo), patch = window.PLAN_PATCH;
@@ -863,7 +880,7 @@
       return;
     }
     const savedFocus = patch.captureFocus(el);
-    const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el);
+    const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el), restoreDrawer = holdDrawer(el);
     const savedScroll = window.DASH_APP.holdScroll?.();
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
@@ -876,7 +893,7 @@
       if (dialog.showModal) dialog.showModal();
       else dialog.open = true;
     }
-    restoreIssues(); restoreActivity();
+    restoreDrawer(); restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
     patch.restoreFocus(ctx, el, savedFocus);
     window.DASH_APP.putScroll?.(savedScroll);

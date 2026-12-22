@@ -13,6 +13,7 @@ const SRC = readFileSync(new URL('../../dashboard/parts/ct-term.js', import.meta
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
+const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
 const XTERM_JS = readFileSync(new URL('../../dashboard/vendor/xterm/xterm.js', import.meta.url), 'utf8');
 const FIT_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-fit.js', import.meta.url), 'utf8');
 const WEBLINKS_JS = readFileSync(new URL('../../dashboard/vendor/xterm/addon-web-links.js', import.meta.url), 'utf8');
@@ -72,6 +73,7 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   vm.runInNewContext(TERM_OSC52_SRC, { window, document: doc, URL });
   vm.runInNewContext(TERM_SEARCH_SRC, { window, document: doc, URL });
   vm.runInNewContext(STATUS_SRC, { window });
+  vm.runInNewContext(TERMINAL_TOUCHSELECT_SRC, { window, document: doc, URL });
   vm.runInNewContext(SRC, { window, document: doc, URL });
 
   const host = doc.getElementById('host');
@@ -188,8 +190,8 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
     }
     hasSelection() { return this.selectionActive; }
     getSelection() { return this.selectedText; }
-    clearSelection() { this.clearSelectionCalls += 1; this.selectedText = ''; this.selections = []; }
-    select(col, row, length) { this.selections.push({ col, row, length }); }
+    clearSelection() { this.clearSelectionCalls += 1; this.selectionActive = false; this.selectedText = ''; this.selections = []; }
+    select(col, row, length) { this.selectionActive = length > 0; this.selections.push({ col, row, length }); }
     scrollLines(n) { this.scrollLinesCalls.push(n); }
     write(chunk, cb) {
       this.writes.push(chunk.slice());
@@ -333,6 +335,7 @@ function makeRealXtermEnv({ hostClass = '', scripts = [] } = {}) {
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
   } catch (err) {
     window.close();
@@ -1867,6 +1870,7 @@ test('CT_TERM integrates real vendored @xterm/addon-search for live match, regex
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
     const adapter = window.CT_TERM.createTermAdapter({ win: window, doc: window.document });
     await adapter.mount(window.document.getElementById('host'), { cols: 80, rows: 24 });
@@ -2004,6 +2008,7 @@ test('real vendored addon-image.js mounts through CT_TERM with size reports disa
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
     let mountedTerm = null;
     let imageInstance = null;
@@ -2268,6 +2273,7 @@ test('real vendored xterm.js loads, activates, and disposes vendored addon-ligat
     window.eval(TERM_OSC52_SRC);
     window.eval(TERM_SEARCH_SRC);
     window.eval(STATUS_SRC);
+    window.eval(TERMINAL_TOUCHSELECT_SRC);
     window.eval(SRC);
     const joinerCalls = [];
     const deregisterCalls = [];
@@ -2447,8 +2453,11 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     Object.defineProperty(window.navigator, 'clipboard', {
       configurable: true,
       get: () => ({
-        read: async () => { clipboardReads.push('read'); return []; },
-        readText: async () => { clipboardReads.push('readText'); return 'clip-text'; },
+        read: async () => {
+          clipboardReads.push('read');
+          return [{ types: ['text/plain'], getType: async () => new Blob(['clip-text'], { type: 'text/plain' }) }];
+        },
+        readText: async () => { clipboardReads.push('readText'); throw new Error('readText must not be called'); },
       }),
     });
 
@@ -2506,7 +2515,7 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     assert.equal(ctrlShiftV.defaultPrevented, true);
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(clipboardReads, ['read', 'readText']);
+    assert.deepEqual(clipboardReads, ['read']);
     assert.deepEqual(inputs, ['clip-text']);
     inputs.length = 0;
     clipboardReads.length = 0;
@@ -2517,7 +2526,7 @@ test('real vendored xterm.js honors onPasteShortcut for non-Mac Ctrl+V, macOS Ct
     assert.equal(macCtrlV.defaultPrevented, true);
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
-    assert.deepEqual(clipboardReads, ['read', 'readText']);
+    assert.deepEqual(clipboardReads, ['read']);
     assert.deepEqual(inputs, ['clip-text']);
     inputs.length = 0;
     clipboardReads.length = 0;
@@ -2546,6 +2555,70 @@ test('installCustomKeys passes Ctrl+V through when onPasteShortcut is omitted', 
     await adapter.mount(env.host);
     const ret = env.terms[0].customKeyHandler({ type: 'keydown', key: 'v', ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, isComposing: false });
     assert.equal(ret, true);
+    adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#0 F1): vendored xterm.js SelectionService clears selection when rows change inside
+// state.term.resize(), so preserveTouchSelection must keep the selection and overlay across row shrinks.
+test('real vendored xterm.js keeps touch selection and overlay when preserveTouchSelection shrinks rows', async () => {
+  const env = makeRealXtermEnv();
+  const { window, doc, host } = env;
+  try {
+    let mountedTerm = null;
+    class SpyTerminal extends window.Terminal {
+      constructor(options) {
+        super(options);
+        mountedTerm = this;
+      }
+    }
+    const holdTimers = [];
+    const origSetTimeout = window.setTimeout;
+    const origClearTimeout = window.clearTimeout;
+    host.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 160 });
+
+    const adapter = window.CT_TERM.createTermAdapter({ win: window, doc, Terminal: SpyTerminal });
+    await adapter.mount(host, { cols: 20, rows: 5 });
+    const screen = host.querySelector('.xterm-screen');
+    screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 160, height: 80 });
+
+    await new Promise((resolve) => { adapter.write('git status --short\r\nline two\r\n', resolve); });
+    window.setTimeout = (fn, ms) => {
+      if (ms === window.DASH_TERM_TOUCHSELECT.TOUCH_HOLD_MS) {
+        holdTimers.push(fn);
+        return holdTimers.length;
+      }
+      return origSetTimeout.call(window, fn, ms);
+    };
+    window.clearTimeout = (id) => {
+      if (typeof id === 'number' && id >= 1 && id <= holdTimers.length) {
+        holdTimers[id - 1] = null;
+        return;
+      }
+      origClearTimeout.call(window, id);
+    };
+    const evStart = new window.Event('touchstart', { bubbles: true, cancelable: true });
+    evStart.touches = [{ identifier: 1, clientX: 6 * 8 + 2, clientY: 2 }];
+    mountedTerm.element.dispatchEvent(evStart);
+    for (const fn of holdTimers.splice(0)) if (fn) fn();
+    window.setTimeout = origSetTimeout;
+    window.clearTimeout = origClearTimeout;
+    const evEnd = new window.Event('touchend', { bubbles: true, cancelable: true });
+    evEnd.touches = [];
+    mountedTerm.element.dispatchEvent(evEnd);
+    assert.equal(mountedTerm.getSelection(), 'status');
+
+    adapter.preserveTouchSelection(() => {
+      adapter.resize(20, 4);
+    });
+    const layer = host.querySelector('.touch-sel-layer');
+    assert.equal(mountedTerm.getSelection(), 'status');
+    assert.equal(layer.hidden, false);
+    assert.equal(host.querySelector('.touch-sel-handle-start').hidden, false);
+    assert.equal(host.querySelector('.touch-sel-copy').hidden, false);
+
     adapter.dispose();
   } finally {
     env.cleanup();

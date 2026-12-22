@@ -66,14 +66,6 @@ def _has_ctrl(text):
     return any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in text)
 
 
-def _check_extra(body, allowed, label=''):
-    extra = set(body) - set(allowed)
-    if extra:
-        prefix = f'unknown {label}field(s): ' if label else 'unknown field(s): '
-        return f'{prefix}{", ".join(sorted(extra))}'
-    return None
-
-
 def _parse_query(path, allowed, required=()):
     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query, keep_blank_values=True)
     extra = set(qs) - set(allowed)
@@ -156,7 +148,7 @@ def _validate_tracker(raw):
         )
     tauth = _tracker_auth_mod()
     props = _tracker_schema_props()
-    err = _check_extra(raw, props, 'tracker.')
+    err = _base.check_extra(raw, props, 'tracker.')
     if err:
         return None, err
     ttype = raw.get('type', 'github')
@@ -184,7 +176,7 @@ def _validate_auth(raw, tracker_type):
     if not isinstance(raw, dict):
         return None, 'auth must be a JSON object'
     tauth = _tracker_auth_mod()
-    err = _check_extra(raw, set(tauth._ENTRY_KEYS) | {'ref'}, 'auth.')
+    err = _base.check_extra(raw, set(tauth._ENTRY_KEYS) | {'ref'}, 'auth.')
     if err:
         return None, err
     try:
@@ -690,7 +682,7 @@ class Trackers:
         return self.json_reply(200, data)
 
     def _local_post_check(self, body):
-        clean, verr = _local.validate_check_body(body, _check_extra)
+        clean, verr = _local.validate_check_body(body, _base.check_extra)
         if verr:
             return self.json_reply(400, {'error': verr})
         return self.json_reply(200, _local.check_issue_body(clean['body']))
@@ -705,7 +697,7 @@ class Trackers:
         if op == 'check':
             return self._local_post_check(body)
         validate = _local.validate_create_body if op == 'create' else (lambda b, _hc, ce: _local.validate_comment_body(b, ce))
-        clean, verr = validate(body, _has_ctrl, _check_extra)
+        clean, verr = validate(body, _has_ctrl, _base.check_extra)
         if verr:
             return self.json_reply(400, {'error': verr})
         repo = clean['repo']
@@ -736,7 +728,7 @@ class Trackers:
         body = self._tracker_body(_local.MAX_LOCAL_ISSUE_BODY)
         if body is None:
             return None
-        clean, verr = _local.validate_patch_body(body, _has_ctrl, _check_extra)
+        clean, verr = _local.validate_patch_body(body, _has_ctrl, _base.check_extra)
         if verr:
             return self.json_reply(400, {'error': verr})
         repo = clean['repo']
@@ -810,7 +802,7 @@ class Trackers:
         return self.send_error(404)
 
     def _tracker_post_detect(self, body):
-        err = _check_extra(body, ('repo',))
+        err = _base.check_extra(body, ('repo',))
         if err or not isinstance(body.get('repo'), str) or not body['repo']:
             return self.json_reply(400, {'error': err or 'repo is required'})
         info = self._tracker_host(body['repo'])
@@ -832,7 +824,7 @@ class Trackers:
         return self.json_reply(200, data)
 
     def _tracker_post_test(self, body):
-        err = _check_extra(body, ('repo', 'tracker', 'auth'))
+        err = _base.check_extra(body, ('repo', 'tracker', 'auth'))
         if err or not isinstance(body.get('repo'), str) or not body['repo']:
             return self.json_reply(400, {'error': err or 'repo is required'})
         tracker, terr = _validate_tracker(body.get('tracker'))
@@ -863,7 +855,7 @@ class Trackers:
         return self.json_reply(200, resp)
 
     def _tracker_post_config(self, body, user):
-        err = _check_extra(body, ('repo', 'tracker', 'auth'))
+        err = _base.check_extra(body, ('repo', 'tracker', 'auth'))
         if err or not isinstance(body.get('repo'), str) or not body['repo']:
             return self.json_reply(400, {'error': err or 'repo is required'})
         tracker, terr = _validate_tracker(body.get('tracker'))

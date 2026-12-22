@@ -295,13 +295,14 @@ t_checkfixtestfile() {
     || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
-# Bug it catches: a card editing one of these state readers got no records and state rules.
+# Bug it catches: a card editing one of these state readers or pick files got no records and state rules.
 t_statereaderrules() {
   setup '[]'
   tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
     ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the state area rules"
   fx_in 'expected=$(cat "$MAIN/.conveyor/rules/records-state.md") && [ -n "$expected" ] || exit 1
-    for name in control heals mainred run packread; do
+    for name in control heals mainred run packread pickplan testaction testcardact \
+      partwait cardlanes relfix turns; do
       path=conveyor/lib/$name.sh
       rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
         { echo "$path did not receive records-state.md"; exit 1; }
@@ -373,6 +374,21 @@ t_plancontrolrules() {
     done
   done'
   [ "$RC" = 0 ] || fail "Board card rules: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: cards editing the terminal page, its ct-term parts or its server modules got no terminal area rule.
+t_boardterminalrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the terminal area rules"
+  fx_in 'expected=$(cat "$MAIN/.conveyor/rules/board-terminal.md") && [ -n "$expected" ] || exit 1
+    for path in .claude/dashboard/terminal.js .claude/dashboard/terminal-chrome.js .claude/dashboard/terminal-ui.js \
+      .claude/dashboard/parts/ct-term.js .claude/dashboard/parts/ct-term-status.js \
+      .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_ws.py; do
+      rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive board-terminal.md"; exit 1; }
+    done'
+  [ "$RC" = 0 ] || fail "Board terminal card rules: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: cardrulestail() (lib/prompts.sh) matched a glob cut after its leading folders to a path that names no

@@ -147,3 +147,113 @@ grep -qxF -- '-- FAIL conveyor/pylib/tests/test_nomain.py' "$po/fullfail.out" \
   && [ -f "$po/faillog/cases/failed/conveyor:pylib:tests:test_nomain.py" ] \
   || { echo "not ok - test-full failure attribution wrong"; cat "$po/fullfail.out"; exit 1; }
 echo "ok - broken Python unit module without __main__ fails non-zero in test-file and test-full"
+
+# Bug caught (#3950): pushrun.sh starts .conveyor/test-full.sh after slot_mine(), which pins it to one core and exports
+# CONVEYOR_WORKER_THREADS=1; the Board pool inherited both and ran every Board test file on one thread and one core.
+# Only the suite runner starts the Board pool and wraps it with taskset and CONVEYOR_WORKER_THREADS.
+bp=$tmp/board bpo=$tmp/bpout
+mkdir -p "$bpo" "$bp/.conveyor" "$bp/conveyor/lib" "$bp/conveyor/tools/reporters" "$bp/.claude/scripts/__tests__" "$bp/xdg/conveyor" "$bp/slots"
+cp "$here/test-full.sh" "$here/test-share.sh" "$bp/.conveyor/"
+cp "$here/../conveyor/lib/fileeach.sh" "$here/../conveyor/lib/slots.sh" "$here/../conveyor/lib/portable.sh" "$bp/conveyor/lib/"
+cp "$here/../conveyor/tools/reporters/node-test.mjs" "$bp/conveyor/tools/reporters/"
+cat > "$bp/.claude/scripts/__tests__/run-board-pool.mjs" <<'EOF'
+import fs from 'node:fs';
+import readline from 'node:readline';
+import { execFileSync } from 'node:child_process';
+let cpus = '';
+try {
+  const out = execFileSync('taskset', ['-cp', String(process.pid)], { encoding: 'utf8' });
+  const raw = out.trim().split(': ').pop();
+  const list = [];
+  for (const part of raw.split(',')) {
+    const [a, b] = part.split('-').map(Number);
+    for (let i = a; i <= (b ?? a); i++) list.push(i);
+  }
+  cpus = list.join(',');
+} catch {
+  cpus = 'none';
+}
+fs.writeFileSync(process.env.BP_OUT, `threads=${process.env.CONVEYOR_WORKER_THREADS ?? ''}\ncpus=${cpus}\n`);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const f of rl) {
+  if (!f) continue;
+  console.log(`== ${f}`);
+  console.log(`TESTRUN sec\t${f}\t0.1\t0.1`);
+  console.log(`-- ok ${f}`);
+}
+EOF
+: > "$bp/.claude/scripts/__tests__/a.test.mjs"
+cd "$bp"
+git init -q
+git add -A
+git -c user.name=t -c user.email=t@example.com commit -qm 'board pool fixture'
+
+bp_check() { # <label> <expected threads> <expected cpus> <out file> <log file>
+  local got
+  got=$(cat "$4" 2>&1)
+  [ "$got" = $'threads='"$2"$'\ncpus='"$3" ] || { echo "not ok - $1: expected threads=$2 cpus=$3, got [$got]"; cat "$5"; exit 1; }
+  echo "ok - $1"
+}
+
+unset CONVEYOR_TEST_SLOTS CONVEYOR_SUITE_RECORD CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES \
+  CONVEYOR_DEPS_DIR CONVEYOR_TEST_YIELD CONVEYOR_TEST_RERUN CONVEYOR_TEST_LOG CONVEYOR_TEST_POOL
+export XDG_CONFIG_HOME=$bp/xdg
+ncpu=$(bash -c '. conveyor/lib/portable.sh && p_ncpu')
+reserve=0; [ "$ncpu" -lt 2 ] || reserve=1
+printf '{"reserveCores": %d, "testTmpMB": 1, "testSlotsDir": "%s/slots"}\n' "$reserve" "$bp" > "$bp/xdg/conveyor/host.json"
+
+if command -v taskset >/dev/null; then
+  # Read the cores available to this suite process after removing reserveCores.
+  mapfile -t usable < <(bash -c '. conveyor/lib/slots.sh && slot_cpus')
+  c0=${usable[0]}
+  want_cpus=$(IFS=,; printf '%s' "${usable[*]}")
+  want_thr=${#usable[@]}
+
+  # Parallel run with real slots.sh, pinned to one core with CONVEYOR_WORKER_THREADS=1 as pushrun.sh starts it.
+  BP_OUT=$bpo/par.got CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=99 \
+    taskset -c "$c0" bash .conveyor/test-full.sh > "$bpo/par.out" 2>&1 || { cat "$bpo/par.out"; exit 1; }
+  bp_check "board pool parallel real slots escapes pin" "$want_thr" "$want_cpus" "$bpo/par.got" "$bpo/par.out"
+
+  # Serial run keeps the inherited CONVEYOR_WORKER_THREADS=1 and single-core pin.
+  BP_OUT=$bpo/ser.got CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=serial \
+    taskset -c "$c0" bash .conveyor/test-full.sh > "$bpo/ser.out" 2>&1 || { cat "$bpo/ser.out"; exit 1; }
+  bp_check "board pool serial inherits threads and pin" 1 "$c0" "$bpo/ser.got" "$bpo/ser.out"
+
+  # Stub slots with 3 usable cores and SLOT_N=8 verifies min(CONVEYOR_SUITE_AT_ONCE, core count).
+  if [ "$ncpu" -ge 3 ]; then
+    stub_cpus='0 1 2 ' stub_list='0,1,2'
+    printf '%s\n' "slot_pool() { SLOT_DIR='$bp/slots' SLOT_N=8 SLOT_CPUS='$stub_cpus' SLOT_HOME='' SLOT_TAG=''; }" \
+      'slot_held() { return 1; }' 'slot_free() { :; }' 'slot_mine() { :; }' 'slot_take() { :; }' > "$bpo/stub3.sh"
+    BP_OUT=$bpo/cap.got CONVEYOR_TEST_SLOTS=$bpo/stub3.sh CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=8 \
+      taskset -c "$c0" bash .conveyor/test-full.sh > "$bpo/cap.out" 2>&1 || { cat "$bpo/cap.out"; exit 1; }
+    bp_check "board pool clamps threads to core count" 3 "$stub_list" "$bpo/cap.got" "$bpo/cap.out"
+    BP_OUT=$bpo/at2.got CONVEYOR_TEST_SLOTS=$bpo/stub3.sh CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=2 \
+      taskset -c "$c0" bash .conveyor/test-full.sh > "$bpo/at2.out" 2>&1 || { cat "$bpo/at2.out"; exit 1; }
+    bp_check "board pool caps threads to suite at-once" 2 "$stub_list" "$bpo/at2.got" "$bpo/at2.out"
+  fi
+
+  # Unreadable core list with taskset present prints one line and keeps inherited values.
+  printf '%s\n' "slot_pool() { SLOT_DIR='$bp/slots' SLOT_N=4 SLOT_CPUS='' SLOT_HOME='' SLOT_TAG=''; }" \
+    'slot_held() { return 1; }' 'slot_free() { :; }' 'slot_mine() { :; }' 'slot_take() { :; }' > "$bpo/stub_empty.sh"
+  BP_OUT=$bpo/empty.got CONVEYOR_TEST_SLOTS=$bpo/stub_empty.sh CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=3 \
+    taskset -c "$c0" bash .conveyor/test-full.sh > "$bpo/empty.out" 2>&1 || { cat "$bpo/empty.out"; exit 1; }
+  bp_check "board pool unreadable cores keeps inherited values" 1 "$c0" "$bpo/empty.got" "$bpo/empty.out"
+  [ "$(grep -c 'cores for the Board pool could not be read' "$bpo/empty.out")" = 1 ] \
+    || { echo "not ok - expected one line when cores cannot be read"; cat "$bpo/empty.out"; exit 1; }
+
+  # Missing taskset (as on macOS): only CONVEYOR_WORKER_THREADS is set, with no warning line.
+  mkdir -p "$bpo/notaskset"
+  for tool in bash git jq awk sed grep sort wc mktemp rm chmod mkdir cp cat node timeout mkfifo touch find df stat tr dirname env flock sleep ls readlink printf head tail; do
+    p=$(command -v "$tool" 2>/dev/null || true)
+    [ -n "$p" ] && [[ $p == /* ]] && ln -sf "$p" "$bpo/notaskset/$tool"
+  done
+  BP_OUT=$bpo/notask.got PATH="$bpo/notaskset" CONVEYOR_TEST_SLOTS=$bpo/stub_empty.sh CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=3 \
+    bash .conveyor/test-full.sh > "$bpo/notask.out" 2>&1 || { cat "$bpo/notask.out"; exit 1; }
+  bp_check "board pool without taskset sets threads only" 3 none "$bpo/notask.got" "$bpo/notask.out"
+  ! grep -q 'cores for the Board pool could not be read' "$bpo/notask.out" \
+    || { echo "not ok - unexpected unreadable-cores line without taskset"; cat "$bpo/notask.out"; exit 1; }
+else
+  BP_OUT=$bpo/notask.got CONVEYOR_WORKER_THREADS=1 CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=2 \
+    bash .conveyor/test-full.sh > "$bpo/notask.out" 2>&1 || { cat "$bpo/notask.out"; exit 1; }
+  bp_check "board pool without taskset sets threads only" 2 none "$bpo/notask.got" "$bpo/notask.out"
+fi

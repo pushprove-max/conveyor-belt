@@ -114,6 +114,17 @@ def capabilities_for(tracker_type: str) -> dict[str, bool]:
     return dict(_DEFAULT_CAPABILITIES[tracker_type])
 
 
+def positive_int(raw: object) -> int | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw if raw > 0 else None
+    if isinstance(raw, str) and raw.isascii() and raw.isdigit():
+        val = int(raw)
+        return val if val > 0 else None
+    return None
+
+
 class TrackerBase(ABC):
     """Abstract contract implemented by every Conveyor issue tracker adapter."""
 

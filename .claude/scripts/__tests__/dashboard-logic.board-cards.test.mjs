@@ -22,6 +22,7 @@ const ctx = {
     issueRef: (_url, r) => (typeof r === 'number' ? { issue: r } : r === 'tools #7' ? { issue: 7, name: r } : null),
     named: (kind, text) => ({ named: kind, text }),
     names: (list, _kind, part) => ({ list: list.map(part) }),
+    ruleName: (r) => r,
   },
 };
 const issues = (xs) => (Array.isArray(xs) ? xs : []);
