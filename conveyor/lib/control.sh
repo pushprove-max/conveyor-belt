@@ -2609,6 +2609,12 @@ wakeloop() {
   ) 2>/dev/null 9>> "${SAYS%.json}.wake"
   return 0
 }
+# Touch the loop's wake file (loop.wake beside loop.json) so the live watch feed reads the open issue list at once,
+# whether or not a loop runs. Sends no URG signal and preserves any timestamp wakeloop() wrote.
+waketouch() {
+  [ -n "${SAYS:-}" ] && [ -d "${SAYS%/*}" ] || return 0
+  touch "${SAYS%.json}.wake" 2>/dev/null || :
+}
 # Under the lock: a timed pause whose pauseUntil has passed (and signin is null) transitions back to mode "run" and
 # clears pauseUntil atomically, printing the ended pauseUntil timestamp.
 pauseexpire() {

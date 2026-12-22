@@ -96,6 +96,55 @@ t_planfilebigbody() {
     || fail "preflight refused a body at the byte limit: $(tail -c 1000 "$T/$CASE/out")"
 }
 
+# Bug it catches (#3928, E7): planissues and plan file filed issues without touching loop.wake (even with no loop
+# running), so the live watch feed waited up to GITHUB_EVERY instead of reading the issue list at once; a refusal
+# before filing must not touch loop.wake; and planissues --umbrella must wait until after attaching children (and still
+# touch loop.wake when an attach fails) so the feed does not read the umbrella with empty parts.
+t_planfilewaketouch() {
+  pf_setup
+  pf_plain
+  rm -f "$ST/loop.wake"
+  ! loop planissues "$T/$CASE/plain.md" Umbrella "$PFB1" > "$T/$CASE/out" 2>&1 \
+    || fail "planissues accepted a bad filing"
+  [ ! -e "$ST/loop.wake" ] || fail "refused planissues touched loop.wake"
+
+  loop planissues "$T/$CASE/plain.md" Umbrella "$PFB1" Start "$PFB2" Store "$PFB3N" > "$T/$CASE/out" 2>&1 \
+    || fail "planissues failed: $(cat "$T/$CASE/out")"
+  [ -e "$ST/loop.wake" ] || fail "planissues did not touch loop.wake with no loop running: $(cat "$T/$CASE/out")"
+
+  local wbin=$T/$CASE/wbin real_gh
+  real_gh=$(command -v gh) || fail "missing gh stub on PATH"
+  mkdir -p "$wbin"
+  # stub: wrap the harness gh stub to record whether loop.wake exists during sub_issues and optionally fail attach
+  cat > "$wbin/gh" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = api ] && [[ "\${2:-}" == repos/*/sub_issues ]]; then
+  if [ -e "$ST/loop.wake" ]; then echo yes >> "$T/$CASE/sub-wake"; else echo no >> "$T/$CASE/sub-wake"; fi
+  if [ -e "$T/$CASE/fail-sub" ]; then echo "attach failed" >&2; exit 1; fi
+fi
+exec "$real_gh" "\$@"
+EOF
+  chmod +x "$wbin/gh"
+
+  rm -f "$ST/loop.wake" "$T/$CASE/sub-wake" "$STUB/subs"
+  PATH="$wbin:$PATH" loop planissues "$T/$CASE/plain.md" --umbrella Umbrella "$PFB1" Start "$PFB2" Store "$PFB3N" > "$T/$CASE/out" 2>&1 \
+    || fail "planissues --umbrella failed: $(cat "$T/$CASE/out")"
+  [ "$(cat "$T/$CASE/sub-wake")" = $'no\nno' ] || fail "loop.wake touched before attach finished: $(cat "$T/$CASE/sub-wake")"
+  [ -e "$ST/loop.wake" ] || fail "planissues --umbrella did not touch loop.wake after attaching"
+
+  rm -f "$ST/loop.wake" "$T/$CASE/sub-wake"
+  touch "$T/$CASE/fail-sub"
+  ! PATH="$wbin:$PATH" loop planissues "$T/$CASE/plain.md" --umbrella Umbrella "$PFB1" Start "$PFB2" Store "$PFB3N" > "$T/$CASE/out" 2>&1 \
+    || fail "planissues --umbrella ignored attach failure"
+  [ -e "$ST/loop.wake" ] || fail "planissues --umbrella did not touch loop.wake on attach failure"
+
+  rm -f "$ST/loop.wake"
+  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
+  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 \
+    || fail "plan file failed: $(cat "$T/$CASE/out")"
+  [ -e "$ST/loop.wake" ] || fail "plan file did not touch loop.wake with no loop running: $(cat "$T/$CASE/out")"
+}
+
 # Self-heals entry h8c256b89d10a (B7). Bug it catches (planfiling(), lib/planrun.sh): a legacy done filing journal
 # written before ready was recorded emitted ready: null in plan list, so the Board's filingOf() rejected it as a shape
 # error; a non-done journal missing ready must keep ready: null.

@@ -339,15 +339,20 @@ planissues() { # <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...
       return 1
     }
   m="Plan: $nm ${h:0:12}"
-  HELDDONE=$fl heldissues "$use" - "$m" "$@" || return
-  if [ -n "$umbrella" ]; then
+  local hrc=0 arc=0
+  HELDDONE=$fl heldissues "$use" - "$m" "$@" || hrc=$?
+  if [ "$hrc" = 0 ] && [ -n "$umbrella" ]; then
     for ((i = 1; i < ${#nums[@]}; i++)); do
       out=$(attachparts "${nums[0]}" "${nums[i]}") || {
         echo "conveyor: $out. All issues were filed. Attach the remaining children with conveyor.sh parts ${nums[0]} ${nums[*]:i}" >&2
-        return 1
+        arc=1
+        break
       }
     done
   fi
+  [ "${#nums[@]}" = 0 ] || waketouch
+  [ "$hrc" = 0 ] || return "$hrc"
+  [ "$arc" = 0 ] || return "$arc"
   echo "Plan filed: $rp ${m##* }"
   for t in "${nf[@]}"; do echo "conveyor: not filed, as the plan's \"## Not filed\" section says (tell the owner): $t"; done
   [ -z "$nb" ] || while IFS= read -r t; do echo "conveyor: mockup not built, as the plan says (tell the owner): $t"; done <<<"$nb"

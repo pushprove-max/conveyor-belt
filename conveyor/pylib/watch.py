@@ -41,6 +41,9 @@ ends). Every line has `type` and `at` (when it was printed):
             when something in it changed, and one right after every snapshot (its reader drops the live fields with
             each snapshot, which holds them as they were when it began).
   loop      {loopNow: {loop, building, waitingCount}}: what loop.json says now, when that changed since the last loop or lag line (watchloop.py).
+  issuesNow {issues: [{issue, title, priority, areas, held, now}]}: open issues absent from the last snapshot or whose
+            hold differs, sent when the issue list or control.json changes, with no build and no added GitHub call
+            (watchissues.py). Closed issues, pull requests, umbrellas and label-rule-excluded issues are left out.
   retried   {cards: [{card, issue, at, held}]}: the blocked cards `retry` gave back, the newest RETRIED_KEEP of
             retried.jsonl's last RETRIED_TAIL bytes (at: retriedAt, null when not recorded); held: true for one whose
             issue the control record holds: Hold gives a card back as retry does, and a held issue waits for its
@@ -52,9 +55,9 @@ ends). Every line has `type` and `at` (when it was printed):
             on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
-limit.jsonl, issues.json, foreman-notes: the Foreman's notes, snapshot.json: the kept snapshot, and loop.json: what the running loop makes of the control record), the cards folder (each *.live), the
+limit.jsonl, issues.json, foreman-notes: the Foreman's notes, snapshot.json: the kept snapshot, loop.json: what the running loop makes of the control record, and loop.wake: the loop's wake file), the cards folder (each *.live), the
 main checkout's .conveyor folder (MAP_FILES: the test map and its run's progress, the snapshot's testMap) and its own GitHub folder. GitHub is asked by `conveyor.sh github <folder>`
-every GITHUB_EVERY seconds, in a thread of its own, and every snapshot runs with CONVEYOR_GITHUB naming that folder:
+every GITHUB_EVERY seconds, and at once when loop.wake is touched, in a thread of its own, and every snapshot runs with CONVEYOR_GITHUB naming that folder:
 the snapshot reads GitHub's last answers and never waits on GitHub. The first snapshot waits for the first answer, at
 most GITHUB_FIRST seconds, and not at all once a record, control or live record change comes: that change is on its way at once,
 and GitHub's answer follows as a snapshot of its own. A snapshot also never asks for a new weekly limit reading (the loop takes those): it reads
@@ -81,6 +84,7 @@ import threading
 import time
 from typing import ClassVar
 
+from .watchissues import IssuesNow
 from .watchloop import UNREAD, LoopLines, read_loop
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')  # the engine folder: pylib's parent
@@ -111,7 +115,9 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
                'foreman-notes': 'record',
                # The suite's timings (SUITERUNS, lib/testlist.sh), an input of the kept snapshot (commands/snapshot.sh snapinputs).
-               'suiteruns.jsonl': 'record'}
+               'suiteruns.jsonl': 'record',
+               # The loop's wake file (waketouch(), wakeloop(), lib/control.sh): wakes githubs() without asking for a snapshot.
+               'loop.wake': 'wake'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath(), mapbuildpath()): a run's progress,
 # a waiting or finished build record, and the map it makes. Each change asks for a snapshot (record), so the snapshot's
 # testMap, which /units and the Board read from the live feed, follows the run.
@@ -468,6 +474,8 @@ class Stream:
         self.repo_url = self.origin()
         self.started = False  # the first snapshot is asked for
         self.first_github = threading.Event()  # GitHub's first answer is in (or failed)
+        self.github_wake = threading.Event()  # loop.wake touched: read GitHub at once instead of waiting GITHUB_EVERY
+        self.issues_now = IssuesNow(state, main, self.github)
         self.loop_pid = None  # the pid of loop.json whose start time ps last confirmed
         self.loop = self.loop_runs(True)  # whether the loop's process ran when last looked
         self.loops = LoopLines(state)  # the loopNow of the last loop or lag line
@@ -614,8 +622,10 @@ class Stream:
                 self.prices = (snap.get('prices') or {}).get('overrides') or {}
                 self.sent_live = None
             self.sent_at = time.time() - took
+            self.issues_now.note_snapshot(snap)
             Out.send('snapshot', why=why, took=round(took, 3), snap=snap, every=self.refresh_every(), **extra)
             self.send_live()
+            self.send_issues_now()
 
     def refresh_every(self):
         """The seconds with no other snapshot after which one is made (refresh): REFRESH while a card of the last
@@ -674,14 +684,24 @@ class Stream:
             out['issues'] = [{k: v for k, v in i.items() if k != 'readAt'} if isinstance(i, dict) else i for i in issues]
         return out
 
+    def send_issues_now(self):
+        with self.emit:
+            issues = self.issues_now.changed()
+            if issues is not None:
+                Out.send('issuesNow', issues=issues)
+
     def githubs(self):
         changed = self.read_github()
         self.first_github.set()
         if changed and self.started:
+            self.send_issues_now()
             self.ask('github')  # the first snapshot went without it
         while True:
-            time.sleep(GITHUB_EVERY)
+            self.github_wake.wait(GITHUB_EVERY)
+            self.github_wake.clear()
             if self.read_github():
+                if self.started:
+                    self.send_issues_now()
                 self.ask('github')
 
     def start(self):
@@ -876,12 +896,17 @@ class Stream:
             loop_checked = False
             for kind, name in files.read():
                 if kind == 'state':
+                    if name == 'loop.wake':
+                        self.github_wake.set()
+                        continue
                     if name == 'loop.json':
                         loop_checked = True
                         if self.check_loop(True):  # reads loop.json once; its snapshot follows when the run state did not ask
                             continue
                     if name in ('retried.jsonl', 'control.json') and self.started:
                         self.send_retried()  # before the snapshot, which can take long after a retry
+                    if name == 'control.json' and self.started:
+                        self.send_issues_now()
                     if STATE_FILES[name] == 'kept':
                         # A new kept snapshot reads the change the last one was too old to read: it goes as that
                         # change. One that owes none (a snapshot built here, its own read) asks for nothing.
