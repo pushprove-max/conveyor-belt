@@ -1009,7 +1009,7 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `-p`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
+| `-p`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/askmodel.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
 | `--model` | the same calls (`routecall()` only when a model is named) | 2.1.334 | 2026-12-02 |
 | `--effort` | `builder()`, `claudereview()`, `judgecall()`, `askmodel()`, `tarun()`, `warmping()` when the session recorded an effort | 2.1.334 | 2026-12-02 |
 | `--permission-mode bypassPermissions` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran a shell command with no prompt |
@@ -1026,8 +1026,8 @@ date.
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
 | `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()`, `lib/planexec.sh`: `planexec()` | 2.1.334 | 2026-12-02 |
 | `--output-format stream-json` with `--verbose` | `builder()`, `claudereview()`, `judgecall()`, `routecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
-| `--output-format json` | `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02 |
-| `--json-schema` (`schema/judge.schema.json` for a review's judge and its replay; the caller's schema for `askmodel()`), when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | `lib/review.sh`: `judgecall()`; `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02: each call's result had `structured_output` |
+| `--output-format json` | `lib/askmodel.sh`: `askmodel()` | 2.1.334 | 2026-12-02 |
+| `--json-schema` (`schema/judge.schema.json` for a review's judge and its replay; the caller's schema for `askmodel()`), when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | `lib/review.sh`: `judgecall()`; `lib/askmodel.sh`: `askmodel()` | 2.1.334 | 2026-12-02: each call's result had `structured_output` |
 | `--resume <session id>` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the resumed call gave a word from the first call, with the same `session_id` |
 | `-p` with no `--output-format`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID` | 2.1.334 | 2026-12-02 |
 | `--exclude-dynamic-system-prompt-sections` | `builder()`, `claudereview()`, `judgecall()`, `tarun()`, when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | 2.1.334 | 2026-12-02 |
@@ -1038,12 +1038,12 @@ date.
 | `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
 | `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |
 | the transcript `projects/<the worktree's real path, each character but a letter or digit made ->/<session id>.jsonl` in the account folder, its `assistant` events with `message.id`, `message.model` and `message.usage` | `lib/claudelast.sh`: `claudeprojdir()`; `lib/session.sh`: `transcribed()`, read with `jq/sessionread.jq` | 2.1.334 | 2026-12-02: `builder()`'s call in `/tmp/cli1985/v5/wt-cl2` wrote `projects/-tmp-cli1985-v5-wt-cl2/<session id>.jsonl` |
-| `type: "result"` with `is_error`, `subtype`, `stop_reason` and `result` | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `jq/sessionread.jq` (`ok` from the last result's `is_error`, `subtype`, `stop_reason`, and no trailing model turns after the result), for `session1()` (a Claude build, fix or rebase), `claudereview()` and `judgecall()`; `lib/review.sh`: `claudereview()` (the last result's `result` is the review); `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
+| `type: "result"` with `is_error`, `subtype`, `stop_reason` and `result` | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `lib/askmodel.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `jq/sessionread.jq` (`ok` from the last result's `is_error`, `subtype`, `stop_reason`, and no trailing model turns after the result), for `session1()` (a Claude build, fix or rebase), `claudereview()` and `judgecall()`; `lib/review.sh`: `claudereview()` (the last result's `result` is the review); `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
 | `result` event with `is_error: true` and the reason in `result`, for a model that does not exist | `NOSTARTSAID`, `APISAID` | 2.1.334 | 2026-12-02 |
 | `result` text that starts `You've hit your ... limit` and exit 1, when the account's usage limit is reached: a 429; the next try waits for the time after `resets` | `APISAID`, `APISTATUS`, `limitreset()` | 2.1.331 | 2026-11-24: two fix sessions ended with `You've hit your weekly limit` |
 | `result` event's `error`, read when it is a string | `NOSTARTSAID` | none | not seen: on 2.1.334 the result for a model that does not exist had no `error` field |
-| `result` event's `structured_output` | `lib/pick.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
-| `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/pick.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
+| `result` event's `structured_output` | `lib/askmodel.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
+| `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/askmodel.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
 | `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
 | `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/sessionread.jq` (`diag.compactions`) | none | not seen: no run has shown the compaction |
 | `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version) | none | not seen: no check run has read them |
@@ -1060,7 +1060,7 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `exec`, the prompt on stdin (`-`) | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 0.171.0 | 2026-12-02 |
+| `exec`, the prompt on stdin (`-`) | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/askmodel.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 0.171.0 | 2026-12-02 |
 | `--json` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
 | `-s read-only`, `-s workspace-write` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()`; `startcheck()`, `routecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02: `tarun()`'s check, with `read-only`, was refused a write; its debugger, with `workspace-write`, wrote a file |
 | `-c approvals_reviewer="auto_review"`, after `-s` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()` | none | not run: the stub Codex reads its arguments |
@@ -1102,7 +1102,7 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `run`, the prompt on stdin | `lib/session.sh`: `builder()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/session.sh`: `startcheck()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
+| `run`, the prompt on stdin | `lib/session.sh`: `builder()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/session.sh`: `startcheck()`, `lib/askmodel.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
 | `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR`, `CONVEYOR_GUARD_SETTINGS`, `XDG_CONFIG_HOME` (the folder `<worktree>.ochome`) and `OPENCODE_DISABLE_CLAUDE_CODE=1`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
 | `plugin: ["file://<the guard plugin>"]` in the config file | `lib/claudelast.sh`: `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: the guard plugin ran the `PreToolUse` hook of the settings file on the call's shell command |
 | `permission: {skill: "deny"}` and the user's `provider` in the config file; the user config folder `$XDG_CONFIG_HOME/opencode` | `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: `opencode debug config` named the card's config file alone, and `opencode models` listed the carried provider's model |

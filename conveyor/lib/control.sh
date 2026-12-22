@@ -1008,12 +1008,12 @@ cacheenv() {
 # know), or gives no help, gets an empty array. The help is read once, in an empty scratch folder (a claude stand-in
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
 # CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
-# help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
+# help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/askmodel.sh):
 # CONVEYOR_CLAUDESCHEMA, and --append-system-prompt for full builds: CONVEYOR_CLAUDEAPPEND (both 1 or 0,
 # kept and exported as CONVEYOR_CLAUDEDYN is). It also says, in CONVEYOR_CLAUDEHEADLESS
 # (five digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
 # --no-chrome, --permission-prompts, --max-budget-usd and --restricted: the array CLAUDE_HL holds each of the first two it
-# takes (a build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no
+# takes (a build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/askmodel.sh, run headless, with no
 # slash command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(),
 # lib/review.sh), CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue
 # limits leave, usdstop() in lib/records.sh: builder(), lib/session.sh), and CLAUDE_RESTRICT holds --restricted when it
@@ -1050,7 +1050,7 @@ claudeargs() { # <settings file>
   claudedyn
   CLAUDE_ARGS=(--setting-sources "" --strict-mcp-config --settings "$1" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}")
 }
-# A call with no tools (askmodel(), lib/pick.sh; startcheck(), lib/session.sh; routecall()) starts as a session does
+# A call with no tools (askmodel(), lib/askmodel.sh; startcheck(), lib/session.sh; routecall()) starts as a session does
 # (issue 3059: `--tools ""` with `--setting-sources ""` came back empty through a proxy): CLAUDE_ARGS (claudeargs()) on
 # the settings file <folder>/claude-settings.json, written here as {}, after permission mode default, every built-in
 # tool disallowed (CLAUDENOTOOLS, lib/session.sh, which each command that makes such a call loads; without it, the call
@@ -1332,7 +1332,7 @@ codexargs() {
 codexroutepy() { ctlask codexroute host="$HOST" role="${PROXY_ROLE:-builder}" now="${PROXY_NOW:-}"; }
 # What the Codex on PATH can do, in CODEX_CAPS, words of: isolate (its exec has --ignore-user-config and
 # --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them), schema
-# (its exec has --output-schema: judgecall(), lib/review.sh, and askmodel(), lib/pick.sh). Read
+# (its exec has --output-schema: judgecall(), lib/review.sh, and askmodel(), lib/askmodel.sh). Read
 # with exec --help, then features list on an empty CODEX_HOME (a config.toml that Codex cannot load makes features
 # list fail, and a session on a Codex that can isolate reads no such file), each within 60 s. A full read is kept, keyed on the file the codex on
 # PATH leads to (p_filekey of p_realpath) after the word caps2, in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
@@ -1365,7 +1365,7 @@ codexcaps() {
 # A JSON schema as Codex's --output-schema takes it (codexcaps() schema): Codex asks for OpenAI's strict structured
 # outputs, where each object lists all of its properties as required. Each property an object did not require is made
 # required, and one with a type may then be null too (with an enum, null joins its values: else null is refused).
-# shellcheck disable=SC2034 # CXSTRICT is read by judgecall() in lib/review.sh and askmodel() in lib/pick.sh
+# shellcheck disable=SC2034 # CXSTRICT is read by judgecall() in lib/review.sh and askmodel() in lib/askmodel.sh
 CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.required // []) as $r
   | .properties |= with_entries(if (.key | IN($r[])) or (.value | type != "object" or (has("type") | not)) then .
       else .value.type |= (if type == "array" then . - ["null"] + ["null"] else [., "null"] end)
@@ -1773,7 +1773,7 @@ cardpick() { # <issue>
   done
   jq -c --argjson n "$n" --arg m "$PICKMODEL" '{issue: $n} + . + {model: $m}' <<<"$out"
 }
-# The usage of one askmodel() call (lib/pick.sh) on <agent>, read from its <folder> before the caller removes it, as the
+# The usage of one askmodel() call (lib/askmodel.sh) on <agent>, read from its <folder> before the caller removes it, as the
 # fields of the call's own card line: {model, effort, sec} and {tokens, usage} as a session's line on its program has
 # them, or unread when its output holds no token usage. A Claude call's from its JSON output (askmodel() keeps it in
 # raw), split as sessionread.jq splits a session's; a Codex call's from its events (err), as codexread.jq reads a

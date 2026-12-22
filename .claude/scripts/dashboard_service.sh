@@ -234,8 +234,9 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
 # A Board whose code is not in that checkout (one the plugin installed for a project: $BOARD is the install's) leaves
 # the checkout alone: no fetch, no move, no restart. Its update.json record has head, error, ahead and moved null and
 # install (board_install, dashboard_panels.sh); update_installed() then runs self-update check --json, writes
-# $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, skip/refused/history guards,
-# quiet-window timing, and an unlocked self-update.lock allow (backing off failed auto-checks for UPDATE_FAIL_BACKOFF seconds).
+# $OUT/conveyor-update.json atomically, and triggers self-update apply --auto when policy, pin, commit order (older,
+# unknown-order), skip/refused/history guards, quiet-window timing, and an unlocked self-update.lock allow (backing off
+# failed auto-checks for UPDATE_FAIL_BACKOFF seconds).
 UPDATE_FAIL_BACKOFF=3600
 # in_update_window <windowUtc> <epoch> -- 0 when <epoch>'s UTC HH:MM lies inside half-open [start, end), handling
 # midnight wrap (e.g. 23:00-02:00). Returns 1 when outside, equal bounds, or not strict 24-hour HH:MM-HH:MM.
@@ -324,10 +325,8 @@ update_auto_skip() {
     echo "when:${when:-unknown}"; return 0
   fi
   if [ "$order" = unknown-order ]; then
-    if [[ $run_commit =~ ^[0-9a-f]{40}$ ]]; then
-      src=$(_update_plugin_src) || src=''
-      [ -z "$src" ] || order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root" "$src")
-    fi
+    src=$(_update_plugin_src) || src=''
+    [ -z "$src" ] || order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root" "$src")
     [ -z "$order" ] || { echo "$order"; return 0; }
   fi
 }

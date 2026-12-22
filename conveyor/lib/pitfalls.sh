@@ -17,7 +17,7 @@
 # the judge's effect kind (harm when it gave none). A group counts when it holds
 # PITFALLS_MIN findings or more from PITFALLS_MIN cards or more. It prints at most PITFALLS_TOP groups, the largest
 # first, each with its count, PITFALLS_MIN examples (the newest, each of another card) and one line written by one
-# call of the judge's seat (askmodel(), lib/pick.sh) from those examples; a line that names the project, a person or
+# call of the judge's seat (askmodel(), lib/askmodel.sh) from those examples; a line that names the project, a person or
 # an outside source is not printed (pitfallnamed()). It writes no file in the project or its state folder (the judge
 # call's scratch folder is a temporary one it removes): the owner puts a line into the card rules by a card.
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT and IDMARK, which pitfallgroups() reads each finding through

@@ -837,7 +837,7 @@
   const PLAN_PHASE_LABEL = { reading: 'Reading files', thinking: 'Thinking', writing: 'Writing answer' };
   const PLAN_TOOL_LABEL = /^(?:Reading|Searching|Running|Listing|Editing) /;
   const planReadCount = (n) => (Number.isInteger(n) && n > 0 ? `${n} ${n === 1 ? 'read' : 'reads'}` : '');
-  // Short inline activity line from live.activity ({phase, reads, recent} for start/chat/draft or {reads, files} for mockup).
+  // Short inline activity line from live.activity ({phase, reads, recent} for start/chat/draft or {reads, files, phase, recent} for mockup).
   function planActivitySummary(live) {
     const a = obj(live) && obj(live.activity) ? live.activity : null;
     if (!a) return '';
@@ -849,7 +849,10 @@
       const phase = typeof a.phase === 'string' ? a.phase : '';
       const body = latest.replace(/^\[[^\]]+\]\s+/, '');
       if (phase === 'thinking') return join(body.startsWith('Thinking') ? latest : PLAN_PHASE_LABEL.thinking);
-      if (phase === 'writing') return join(!body || PLAN_TOOL_LABEL.test(body) || body.startsWith('Thinking') ? PLAN_PHASE_LABEL.writing : latest);
+      if (phase === 'writing') {
+        const stale = !body || PLAN_TOOL_LABEL.test(body) || body.startsWith('Thinking');
+        return join(stale ? PLAN_PHASE_LABEL.writing : latest);
+      }
       return join(latest || PLAN_PHASE_LABEL[phase] || '');
     }
     if (Array.isArray(a.files)) {

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The planner: `conveyor.sh plan start | step | mockup | draft | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
-# askmodel() (lib/pick.sh), no builder model in its place. The plan's state is this host's, in PLANS:
+# askmodel() (lib/askmodel.sh), no builder model in its place. The plan's state is this host's, in PLANS:
 #   index.lock          taken first (planlocked()). `plan list` upgrades from shared to exclusive for pending edits.
 #   spend.jsonl         the planning spend ledger, one line a run: {plan, run, time, cli, model, effort, usd, step};
 #                       usd null when the run's usage could not be priced (stepsusd(), lib/records.sh). A review seat's

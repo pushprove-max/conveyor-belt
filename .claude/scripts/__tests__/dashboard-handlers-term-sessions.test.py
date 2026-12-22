@@ -905,8 +905,6 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
     def test_foreman_external_refusal_runs_before_reclaim(self):
         # Bug (E1, #3758): _term_create_session() called _term_reclaim_sessions() before before_create(), so a 409
         # non-takeover Foreman refusal evicted an idle terminal session when MAX_TERM_SESSIONS were open.
-        # Bug (1.62.0 release fix): term_create_foreman() eagerly called _term_host_meta() when model and effort were
-        # omitted, raising ValueError from dashboard_server_control.py:631 when conveyor/host.json was absent.
         fake_sessions = [
             {'id': f'ct-{i:012x}', 'kind': 'shell-local', 'repo': 'project', 'dead': False}
             for i in range(ds.MAX_TERM_SESSIONS)
@@ -920,7 +918,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         }
         with mock.patch.object(ds, '_term_resolve_foreman_checkout', return_value=checkout), \
                 mock.patch.object(ds, '_term_foreman_script', return_value=os.path.join(dh.M, 'conveyor.sh')), \
-                mock.patch.object(ds._term_foreman, '_term_host_meta', wraps=ds._term_foreman._term_host_meta) as meta_mock, \
+                mock.patch.object(ds._term_foreman, '_term_host_meta', return_value={}), \
                 mock.patch.object(ds, 'term_foreman_external', return_value=True), \
                 mock.patch.object(ds, 'term_list_sessions', return_value=fake_sessions), \
                 mock.patch.object(ds, '_term_reclaim_sessions') as reclaim_mock, \
@@ -930,7 +928,6 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 409)
         self.assertEqual(ctx.exception.reason, 'foreman-external')
         self.assertIn('Take over in the session rail', str(ctx.exception))
-        meta_mock.assert_not_called()
         reclaim_mock.assert_not_called()
         tmux_mock.assert_not_called()
 

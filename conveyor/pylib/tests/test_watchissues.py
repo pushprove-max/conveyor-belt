@@ -279,10 +279,10 @@ class TestIssuesNow(unittest.TestCase):
         got = self.tracker.changed()
         self.assertEqual([(x['issue'], x['held']) for x in got], [(7, False)])
 
-    def test_hold_of_skipped_only_or_open_issues_only_emits_held_true(self):
+    def test_hold_of_skipped_only_or_approve_held_emits_held_true(self):
         # E9. Bug caught: _baseline() put issues only in queue.skipped (for example, skipped by a bad Depends on line)
-        # or waiting for a yes (which openpart() puts in both open.held with {"kind": "approve"} and open.issues, in no
-        # queue list) into other instead of queue_held as not held, so holding them in control.json emitted no line.
+        # or waiting for a yes (marked {"kind": "approve"} in open.held, in no queue list) into other instead of
+        # queue_held as not held, so holding them in control.json emitted no line.
         self.write_issues([
             issue(9, labels=['P1'], body='Depends on: not a valid ref'),
             issue(10, labels=['P1']),
