@@ -353,7 +353,7 @@ tcready() { # <rows> <the record's cards json> <the order> [the first ready issu
   local below=null i pl k
   [ -z "${4:-}" ] || below=$(jq -n --argjson o "$3" --argjson f "$4" '$o | index($f)') || return 1
   while read -r i pl k; do
-    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue; [ -z "${OVLCARDS:-}" ] || [ -n "${NOWCARDS:-}${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson w "$OVLCARDS" '.[$i].id | IN($w[])' <<<"$2" >/dev/null || continue
+    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue; [ -z "${OVLCARDS:-}" ] || [ -n "${NOWCARDS:-}${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson w "$OVLCARDS" '.[$i].id | IN($w[])' <<<"$2" >/dev/null || continue; [ -z "${REDFILES:-}" ] || [ -n "${TCPROBE:-}" ] || jq -e --argjson i "$i" --argjson rf "$REDFILES" "$TAREDFIX"'.[$i] | redtest($rf)' <<<"$2" >/dev/null || continue
     echo "$i $k"
   done <<<"$1"
 }

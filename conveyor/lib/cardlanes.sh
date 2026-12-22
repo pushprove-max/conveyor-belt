@@ -125,8 +125,16 @@ lanesame() { # <seen> <control record>
 # given. The plan's rest is the kinds queued of the candidates that are not the issues it prints (lanefirst()); its
 # nocards excludes both those issues and the cards with no GitHub issue (ovlqa(), lib/pick.sh).
 lanequeue() { # <control record> <held> <open issues json> <retried or "">
-  local k u up m=$4 o=${ONLY:-} kf x r kn=''
+  local k u up m=$4 o=${ONLY:-} kf x r kn='' po=''
   if [ "${PICKPASS:-}" = commit ] && [ -n "$m" ] && [ -z "${LANEMODE+x}" ]; then up=$(planupretried) || return 1; k=$up$'\n' # (lib/pickplan.sh)
+  elif [ "${PICKPASS:-}" = commit ] && [ -e "$GHPLAN/only" ]; then
+    po=$(cat "$GHPLAN/only" 2>/dev/null)
+    if [ "$m" = retried ]; then
+      up=$(planupretried "$([ "$po" = "$o" ] || printf '%s' "$o")") || return 1
+      if [ "${LANEMODE:-}" = retried ]; then k=$(planupretried "${LANEONLY:-}")$'\n' || return 1; else k=$(planget kinds) || return 1; fi
+    elif [ "$po" != "$o" ]; then k=$(planget kinds) && up=$(planget upkinds) || return 1
+      [ -z "$o" ] || up=$(jq -Rrn --argjson only "$o" 'inputs | select(. != "") | split(" ") | select((.[0] | tonumber) | IN($only[])) | join(" ")' <<<"$up") || return 1
+    else k=$(planget kinds) && up=$(planget upkinds) || return 1; fi
   elif [ "${PICKPASS:-}" = commit ]; then k=$(planget kinds) && up=$(planget upkinds) || return 1; else
   kf='INDEX(.number) as $i | $u[] | "\(.) \($i[tostring] | cardkind($fu))"'
   u=$(upnext "$3" "$4" | jq -c 'map(.number)') || return 1
@@ -142,7 +150,8 @@ lanequeue() { # <control record> <held> <open issues json> <retried or "">
   kn=${k#"$up"} # only candidates outside ovlqa's combined queue
   if [ -z "$m" ] && [ -s "${TACARDS:-}" ] && u=$(ONLY=$o TCPROBE=id testpick "$3"); then k+=$u$'\n'; fi
   planput kinds "$k" && planput upkinds "$up" || return 1; fi
-  r=$(plankinds "${k#"$up"}") # k's lines begin with the issues printed below (up)
+  if [ -e "${GHPLAN:-}/only" ] && { [ "$po" != "$o" ] || [ "$m" = retried ]; } && [ -n "$up" ]; then r=$(plankinds "$(grep -vxF -f <(printf '%s\n' "$up") <<<"$k" || :)")
+  else r=$(plankinds "${k#"$up"}"); fi # k's lines begin with the issues printed below (up)
   k=$(plankinds "$k")
   [ -z "$kn" ] || kn=$(plankinds "$kn")
   lanejq "$1" "$2" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$r")" \

@@ -354,7 +354,7 @@ rellimit() { # <the open issues json, as the pick was given them>
 # pick()'s read of the release limit: sets RELONLY (pick()'s) from rellimit(); 3 when it is not the limit the same-file
 # check judged the queue under (RELSEEN, pick() below), saying so.
 pickrel() { # <the open issues json, as the pick was given them>
-  RELONLY=$(rellimit "$1") || return 1
+  RELONLY=$(rellimit "$1") || return 1; planput rel "$RELONLY"
   [ "${RELSEEN--}" = - ] || [ "$RELSEEN" = "$RELONLY" ] \
     || { echo "conveyor: the release limit changed after the same-file check; nothing is picked, and the next turn checks again" >&2; return 3; }
 }

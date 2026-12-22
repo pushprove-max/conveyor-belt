@@ -24,34 +24,52 @@
 # The picks of one loop turn share a plan (PICKTURN, the turn's folder: turnpicks(), lib/pick.sh), one for each set of
 # arguments and ONLY, kept side by side (the urgent pick's and the pick's below the cap: bug, each threw the other's
 # away and planned again): a pick given the same arguments and ONLY as a plan kept there commits on it at once, with
-# no plan of its own. The retried mode is no part of that set: a plan made for "" serves a `pick retried` too (bug:
-# `run <n>` planned again at its last card, `left` 0), whose commit takes only its retried issues (pickq()) and plans
-# again when it needs another reading of it (planget()); a plan made for retried does not serve "". A commit that
-# finds the plan stale (a candidate check, or a `control order` since: planorder()) plans again, as above. A candidate an earlier commit of the turn took, on any of its plans (plantook()), is
-# passed over, and counts as no failed candidate; nor does it queue its kind for the lanes (plankinds()). The open
-# issues count by their numbers only: the same-file check's `Depends on` line (overlap(), lib/pick.sh) changes a body
-# during the turn (its released sum moved with it: relkeep()), and the commit's check fails an issue whose body it was
-# given is not the plan's (planissue()), which may now wait on another. A pick of the now list (NOWONLY) or beyond the
+# no plan of its own. When PICKBASE is set (turnpick(), lib/run.sh), all picks of the turn (beyond-cap main-red,
+# REDFIRST, urgent, NOWONLY, NOISSUE, queue, urgent fallback) share one base plan keyed on PICKBASE and built with
+# mode "" and ONLY=$PICKBASE, adopting the newest ready plan from PICKREADY (planreadyget()) and publishing a freshly
+# built base plan there (planreadyput()). The retried mode is no part of that set: a plan made for "" serves a
+# `pick retried` too (bug: `run <n>` planned again at its last card, `left` 0), whose commit takes only its retried
+# issues (pickq()) and plans again when it needs another reading of it (planget()); a plan made for retried does not
+# serve "". A commit that finds the plan stale (a candidate check, or a `control order` since: planorder()) plans
+# again, as above. A candidate an earlier commit of the turn took, on any of its plans (plantook()), is passed over,
+# and counts as no failed candidate; nor does it queue its kind for the lanes (plankinds()). The open issues count by
+# their numbers only: the same-file check's `Depends on` line (overlap(), lib/pick.sh) changes a body during the turn
+# (its released sum moved with it: relkeep()), and the commit's check fails an issue whose body it was given is not the
+# plan's (planissue()), which may now wait on another. Without PICKBASE, a pick of the now list (NOWONLY) or beyond the
 # cap (BEYOND) plans its own. After a wake (PLANONLY, turnpicks(), lib/pick.sh) a pick commits on the turn's plan alone:
 # with none kept, or a commit that finds it stale, it picks nothing and plans nothing; only a pick of the now list
 # still plans its own.
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   [ -z "${LOCKHELD:-}" ] || { pickrun "$@"; return; }
-  local d r rc t=2 k='' kept='' m
+  local d r rc t=2 k='' kept='' m base='' rid
   : >> "$STATE" || return 1 # the card records, made as the lock makes them (lockedfor): the plan's check() reads them first
-  if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && [ -z "${NOWONLY:-}${BEYOND:-}${REDFIRST:-}" ] && k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${2:-}" "${4:-}" "$k" | p_sha256) && [ -n "$k" ]; then
+  if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && { [ -z "${PLANONLY:-}" ] || [ -z "${NOWONLY:-}" ]; } \
+    && { [ -n "${PICKBASE+x}" ] || [ -z "${NOWONLY:-}${BEYOND:-}${REDFIRST:-}" ]; } \
+    && { if [ -n "${PICKBASE+x}" ]; then base=1; k=$(printf '%s\0' "$PICKBASE" | p_sha256); else k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${2:-}" "${4:-}" "$k" | p_sha256); fi; } && [ -n "$k" ]; then
     d=$PICKTURN/plan.$k; [ ! -e "$d/key" ] || [ "$(cat "$d/key" 2>/dev/null)" != "$k" ] || ! { m=$(cat "$d/mode" 2>/dev/null) && { [ "$m" = "${1:-}" ] || [ -z "$m" ]; }; } || kept=1
-    [ -n "$kept" ] || [ -z "${PLANONLY:-}" ] || return 0
-    [ -n "$kept" ] || { rm -rf "$d" && mkdir "$d" && ghplan "$d"; } || { rm -rf "$d"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
+    [ -n "$kept" ] || [ -z "$base" ] || [ -n "${PLANONLY:-}" ] || ! planreadyget "$d" "$PICKBASE" "${3:-}" "${4:-}" || kept=1
+    if [ -n "$kept" ] && [ -n "$base" ] && [ -n "${BEYOND:-}" ] && [ -n "${REDFILES:-}" ] && [ -n "$(cat "$d/reads/pick.rel" 2>/dev/null)" ]; then
+      kept='' base='' k=''; d=$(mktemp -d) && ghplan "$d" || { rm -rf "${d:-}"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
+    else
+      [ -n "$kept" ] || [ -z "${PLANONLY:-}" ] || return 0
+      [ -n "$kept" ] || { rm -rf "$d" && mkdir "$d" && ghplan "$d"; } || { rm -rf "$d"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
+    fi
   else [ -z "${PLANONLY:-}" ] || [ -n "${NOWONLY:-}" ] || return 0
     k=''; d=$(mktemp -d) && ghplan "$d" || { rm -rf "${d:-}"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }; fi
   while [ "$t" -gt 0 ]; do
     rm -rf "$d/missed" "$d/back" "$d/day" "$d/failed" || break
     if [ -n "$kept" ]; then kept='' r=plan # the turn's plan: this pick plans only when its commit finds it stale
     else
-      t=$((t - 1)); rm -rf "$d/key" "$d/reads" && mkdir "$d/reads" || break
-      r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=record PICKPASS=plan pickrun "$@") || { rm -rf "$d"; return 1; }
-      [ -z "$k" ] || [ "$r" != plan ] || { printf '%s\n' "${1:-}" > "$d/mode" && printf '%s\n' "$k" > "$d/key"; } || :
+      t=$((t - 1)); rm -rf "$d/key" "$d/mode" "$d/only" "$d/ready_id" "$d/reads" && mkdir "$d/reads" || break
+      if [ -n "$base" ]; then
+        planinputs > "$d/inputs" || { rm -rf "$d"; return 1; }
+        r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=record PICKPASS=plan planbase "${2:-}" "${3:-}" "${4:-}" "$PICKBASE") || { rm -rf "$d"; return 1; }
+        [ "$r" != plan ] || { printf '\n' > "$d/mode" && printf '%s\n' "$PICKBASE" > "$d/only" && printf '%s\n' "$k" > "$d/key"; } || :
+        [ "$r" != plan ] || [ ! -e "$d/reads/pick.up" ] || { rid=$(planreadyput "$d" "$PICKBASE") && [ -n "$rid" ] && printf '%s\n' "$rid" > "$d/ready_id"; } || :
+      else
+        r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=record PICKPASS=plan pickrun "$@") || { rm -rf "$d"; return 1; }
+        [ -z "$k" ] || [ "$r" != plan ] || { printf '%s\n' "${1:-}" > "$d/mode" && printf '%s\n' "$k" > "$d/key"; } || :
+      fi
     fi
     if [ "$r" = plan ]; then # DAYSPENT: the commit prices the day once, under the lock, not from the turn's reading (dayspent(), lib/records.sh)
       r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=replay PICKPASS=commit PLANMODE=${1:-} PICKBACKF=$d/back DAYSPENT=$d/day lockedfor pick fresh pickrun "$@"); rc=$?
@@ -98,7 +116,7 @@ planput() { [ "${PICKPASS:-}" != plan ] || [ -z "${GHPLAN:-}" ] || printf '%s\n'
 # and its issues' kinds (upkinds, which planupretried() cuts to the retried issues) of a turn's plan made for ""
 # (mode) that a `pick retried` commits on (PLANMODE): those it reads hang on the mode.
 planget() { # <name>
-  [ "$1" = up ] || [ "$1" = upkinds ] || [ "$1" = upretried ] || [ ! -e "$GHPLAN/mode" ] || [ "$(cat "$GHPLAN/mode" 2>/dev/null)" = "${PLANMODE-}" ] || { : > "$GHPLAN/missed"; echo "conveyor: the pick's plan was made for another mode, so its commit does not read its reading $1; the pick plans again" >&2; return 1; }
+  [ "$1" = up ] || [ "$1" = upkinds ] || [ "$1" = upretried ] || { [ "$1" = kinds ] && [ -e "$GHPLAN/only" ]; } || [ ! -e "$GHPLAN/mode" ] || [ "$(cat "$GHPLAN/mode" 2>/dev/null)" = "${PLANMODE-}" ] || { : > "$GHPLAN/missed"; echo "conveyor: the pick's plan was made for another mode, so its commit does not read its reading $1; the pick plans again" >&2; return 1; }
   [ ! -e "$GHPLAN/reads/pick.$1" ] || { cat "$GHPLAN/reads/pick.$1"; return; }
   : > "$GHPLAN/missed"; echo "conveyor: the pick's plan did not keep its reading $1, so its commit under the card records' lock does not read it; the pick plans again" >&2; return 1
 }
@@ -129,33 +147,42 @@ upplanread() { # <open issues json> <retried or "">
 # retried ranking (upretried, ranked without non-retried waiters) so a non-retried issue waiting on one does not boost
 # it ahead of an older retried issue.
 pickq() { # <upnext()'s arguments>
-  local u r=null
+  local u r=null of=null
   if [ "${PICKPASS:-}" != commit ]; then upnext "$@"; return; fi
   u=$(planget up) || return 1
   if [ "${2:-}" = retried ] && [ -e "$GHPLAN/mode" ] && [ -z "$(cat "$GHPLAN/mode" 2>/dev/null)" ]; then
     r=$(planget upretried) || return 1
   fi
-  jq -c --arg t "$(cat "$(plantookf)" 2>/dev/null)" --arg m "${2:-}" --argjson r "$r" '($t | split("\n")) as $t
+  if [ -e "$GHPLAN/only" ] && [ "$(cat "$GHPLAN/only" 2>/dev/null)" != "${ONLY:-}" ] && [ -n "${ONLY:-}" ]; then of=$ONLY; fi
+  jq -c --arg t "$(cat "$(plantookf)" 2>/dev/null)" --arg m "${2:-}" --argjson r "$r" --argjson of "$of" '($t | split("\n")) as $t
     | if $r != null then (INDEX(.number | tostring)) as $by | [$r[] | tostring | select(IN($t[]) | not) | $by[.] // empty]
-      else map(select(.number | tostring | IN($t[]) | not) | select($m != "retried" or .again)) end' <<<"$u"
+      else map(select(.number | tostring | IN($t[]) | not) | select($m != "retried" or .again)) end
+    | if $of == null then . else map(select(.number | IN($of[]))) end' <<<"$u"
 }
 # The lanes' reading (lanequeue(), lib/cardlanes.sh) of a `pick retried` commit with no LANEMODE: the plan's
 # "<issue> <kind>" lines (upkinds) of its retried issues alone, in the retried ranking (upretried when committing on a
 # plan made for ""; upkinds as-is on a plan made for retried). Keeps pick.up off argv so large queues do not hit ARG_MAX.
-planupretried() {
-  local r l
+planupretried() { # [<only json list>]
+  local r l of=${1:-null}
+  [ -n "$of" ] || of=null
   l=$(planget upkinds) || return 1
-  if [ ! -e "$GHPLAN/mode" ] || [ -n "$(cat "$GHPLAN/mode" 2>/dev/null)" ]; then [ -z "$l" ] || printf '%s\n' "$l"; return 0; fi
+  if [ ! -e "$GHPLAN/mode" ] || [ -n "$(cat "$GHPLAN/mode" 2>/dev/null)" ]; then
+    if [ "$of" = null ] || [ -z "$l" ]; then [ -z "$l" ] || printf '%s\n' "$l"; return 0; fi
+    jq -Rrn --argjson of "$of" 'inputs | select(. != "") | split(" ") | select((.[0] | tonumber) | IN($of[])) | join(" ")' <<<"$l"; return
+  fi
   r=$(planget upretried) || return 1
-  jq -Rrn --argjson r "$r" '([inputs | select(. != "") | split(" ") | {(.[0]): .[1]}] | add // {}) as $k
-    | $r[] | tostring | select($k[.] != null) | "\(.) \($k[.])"' <<<"$l"
+  jq -Rrn --argjson r "$r" --argjson of "$of" '([inputs | select(. != "") | split(" ") | {(.[0]): .[1]}] | add // {}) as $k
+    | $r[] | select($of == null or IN($of[])) | tostring | select($k[.] != null) | "\(.) \($k[.])"' <<<"$l"
 }
 tcq() { if [ "${PICKPASS:-}" = commit ]; then tcplanned "$@"; else testpick "$@"; fi; } # <testpick()'s arguments>
 # A run limited by --only (ONLY) that picks nothing hears `wait` (pickrun()) when an issue of its list is held, waits or
 # waits for approval before its build (or for the owner's yes on its benefit, NOBENEFIT), and is not excluded or stuck:
 # upnext() of the whole list. The plan keeps the answer (onlywait), which its commit reads.
 pickonly() { # <open issues json> <retried or "">
-  [ "${PICKPASS:-}" != commit ] || { [ "$(planget onlywait)" = 1 ]; return; }
+  if [ "${PICKPASS:-}" = commit ]; then
+    [ ! -e "$GHPLAN/only" ] || [ "$(cat "$GHPLAN/only" 2>/dev/null)" = "${ONLY:-}" ] || return 1
+    [ "$(planget onlywait)" = 1 ]; return
+  fi
   upnext "$1" "$2" all | jq -e --arg nb "$NOBENEFIT" 'any(.[]; (.rule == null or .rule == $nb) and (.stuck | not) and (.hold or .waits != [] or .before or .rule == $nb))' >/dev/null
 }
 # What the card records say of a candidate, as the commit compares it with the plan's: its lines' card, step and time.
@@ -197,7 +224,14 @@ planstamp() { # <the open issues json> <the control record>
 # pick took is no failed candidate of the plan the turn's other picks share. Bug: each such card counted as one, and 3
 # of them ended the turn's picks (after a wake) with a card of the plan still ready.
 plantookf() { if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ]; then printf '%s\n' "$PICKTURN/took"; else printf '%s\n' "$GHPLAN/reads/pick.took"; fi; } # the file of that list
-plantook() { [ "${PICKPASS:-}" != commit ] || [ -z "$1" ] || [ "$1" = c: ] || printf '%s\n' "$1" >> "$(plantookf)"; } # <issue, or c:<entry id>>
+plantook() { # <issue, or c:<entry id>>
+  local rid
+  [ "${PICKPASS:-}" != commit ] || [ -z "$1" ] || [ "$1" = c: ] || {
+    printf '%s\n' "$1" >> "$(plantookf)"
+    [ -z "${PICKREADY:-}" ] || [ ! -s "${GHPLAN:-}/ready_id" ] || ! rid=$(cat "$GHPLAN/ready_id" 2>/dev/null) || [[ ! $rid =~ ^plan\.[A-Za-z0-9._-]+$ ]] \
+      || { [ ! -f "$PICKREADY/$rid/key" ] || printf '%s\n' "$1" >> "$PICKREADY/$rid/took" 2>/dev/null || :; }
+  }
+}
 plantaken() { [ -n "${GHPLAN:-}" ] && [ -n "$1" ] && [ "$1" != c: ] && grep -qxF "$1" "$(plantookf)" 2>/dev/null; } # <issue, or c:<entry id>>: true when a commit on this plan, or of this turn, took it (plantook())
 # The kinds queued for the lanes (lanequeue(), lib/cardlanes.sh) of <the plan's lines: "<candidate> <kind>", the
 # candidate an issue, c:<entry id> or - for none>, one a line: those of the candidates the turn took on this plan
@@ -245,7 +279,7 @@ planissue() { # <issue> <the control record read under the lock> <the open issue
 # out; it says nothing and counts no failure.
 planissueas() { # <issue> <the open issues json>
   jq -en --argjson n "$1" --slurpfile p "$GHPLAN/reads/pick.issues" --slurpfile i <(printf '%s' "$2") \
-    '[$p[0][]? | select(.number == $n)] == [$i[0][]? | select(.number == $n)]' > /dev/null 2>&1
+    '[$p[0][]? | select(.number == $n) | del(.readAt)] == [$i[0][]? | select(.number == $n) | del(.readAt)]' > /dev/null 2>&1
 }
 # The commit's check of the card at <index> of <the plan's record> of the cards with no GitHub issue, against <the
 # record> and <the control record> read under the lock: prints its index in that record, true, when it may still be
@@ -420,4 +454,121 @@ pickempty() { # <the queue's lines> <the open issues json> [retried or ""]
     fi
   fi
   [ -n "${3:-}" ] || [ ! -s "${TACARDS:-}" ] || { k=$(TCPROBE=1 tcq "$2") && [ -z "$k" ]; }
+}
+# Runs pickrun() with PICKBASE's clean base settings (mode "", ONLY=$4, no pick-narrowing flags) so one plan serves
+# every pick of a turn (beyond-cap main-red, REDFIRST, urgent, NOWONLY, NOISSUE, queue, urgent fallback).
+planbase() { # <pct> <issues> <ctl> <only>
+  # shellcheck disable=SC2034 # read by pickrun() in lib/pick.sh
+  local ONLY=$4 NOWONLY='' BEYOND='' REDFIRST='' REDONLY='' REDFILES='' NOISSUE='' PICKEMPTY='' JUDGED='' RELSEEN=- LANESEEN=- NOWSEEN='' PAUSEONLY='' LANESHELD=${LANESHELD:-[]} LANEMODE LANEONLY
+  [ "$LANESHELD" != - ] || LANESHELD='[]'
+  unset LANEMODE LANEONLY
+  pickrun "" "$1" "$2" "$3"
+}
+# Filekeys of the local records a ready plan rests on: card records, retried lines, control record and TACARDS.
+planinputs() {
+  local f
+  for f in "$STATE" "$RETRIED" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done
+}
+# Hash of the control record fields that can change a ready plan's candidates, order or eligibility.
+planctlsig() { # <control record json>
+  jq -c '{held: (.held // [] | sort), released: (.released // {}), startSeen: (.startSeen // [] | sort), rules: .rules, depGuard: .depGuard, forced: (.forced // [] | sort), order: (.order // [])}' <<<"$1" 2>/dev/null | p_sha256
+}
+# True when PICKREADY points to a published ready base plan with a saved queue (pick.up).
+planreadyhas() {
+  local id
+  [ -n "${PICKREADY:-}" ] && [ -s "$PICKREADY/ready.ptr" ] && read -r id < "$PICKREADY/ready.ptr" \
+    && [[ $id =~ ^plan\.[A-Za-z0-9._-]+$ ]] && [ -e "$PICKREADY/$id/reads/pick.up" ]
+}
+# Publishes a built base plan directory (<src_dir>) into PICKREADY under a unique id, atomically updating ready.ptr and
+# pruning older plan.* directories under swap.lock. Prints the published plan id.
+planreadyput() { # <src_dir> <only>
+  local id lk f
+  [ -n "${PICKREADY:-}" ] && [ -e "$1/reads/pick.up" ] && [ -s "$1/inputs" ] || return 1
+  mkdir -p "$PICKREADY" || return 1
+  id=plan.${EPOCHREALTIME//[!0-9]/}.$$
+  mkdir "$PICKREADY/.tmp.$$" && cp -R "$1/reads" "$PICKREADY/.tmp.$$/reads" \
+    && cp "$1/mode" "$1/only" "$1/key" "$1/inputs" "$PICKREADY/.tmp.$$/" \
+    && : > "$PICKREADY/.tmp.$$/took" \
+    && mv -f "$PICKREADY/.tmp.$$" "$PICKREADY/$id" || { rm -rf "${PICKREADY:?}/.tmp.$$"; return 1; }
+  { exec {lk}>>"$PICKREADY/swap.lock" && flock "$lk"; } 2>/dev/null || { rm -rf "${PICKREADY:?}/$id"; return 1; }
+  printf '%s\n' "$id" > "$PICKREADY/ready.ptr.new" && mv -f "$PICKREADY/ready.ptr.new" "$PICKREADY/ready.ptr" \
+    || { exec {lk}>&-; rm -rf "${PICKREADY:?}/$id"; return 1; }
+  for f in "$PICKREADY"/plan.*; do [ "$f" = "$PICKREADY/$id" ] || [ ! -d "$f" ] || rm -rf "$f"; done
+  exec {lk}>&-
+  printf '%s\n' "$id"
+}
+# Copies the newest ready base plan into <dest_dir> when it matches <only>, its rules/order/forced and untaken
+# candidates' startSeen still hold, and when it has no untaken candidate (in pick.up or pick.tc) none of its local
+# inputs (STATE, RETRIED, CONTROL, TACARDS), open issues (less readAt), control record or far-repo waits changed.
+# Merges the ready plan's took list into plantookf().
+planreadyget() { # <dest_dir> <only> <issues> <ctl>
+  local lk id src took tf has_cand cur
+  [ -n "${PICKREADY:-}" ] && [ -s "$PICKREADY/ready.ptr" ] || return 1
+  { exec {lk}>>"$PICKREADY/swap.lock" && flock -s "$lk"; } 2>/dev/null || return 1
+  read -r id < "$PICKREADY/ready.ptr" 2>/dev/null || id=''
+  src=$PICKREADY/$id
+  if [[ ! $id =~ ^plan\.[A-Za-z0-9._-]+$ ]] || [ ! -e "$src/reads/pick.up" ] || [ "$(cat "$src/only" 2>/dev/null)" != "$2" ]; then
+    exec {lk}>&-; return 1
+  fi
+  took=$(cat "$src/took" 2>/dev/null || :)
+  has_cand=$(jq -e --arg t "$took" '($t | split("\n")) as $t | any(.[]; .number | tostring | IN($t[]) | not)' "$src/reads/pick.up" >/dev/null 2>&1 && echo 1 || :)
+  [ -n "$has_cand" ] || [ ! -s "$src/reads/pick.tc" ] || has_cand=$(jq -Rn --arg t "$took" '
+    input as $_ | input as $_ | (input | try fromjson catch null | arrays) as $prec
+    | ($t | split("\n")) as $t
+    | any(inputs | select(test("^[0-9]+ "));
+          (split(" ")[0] | tonumber) as $i
+          | ($prec[$i].id? | if type == "string" then . else "" end) as $id
+          | if $id == "" then true else ("c:\($id)") | IN($t[]) | not end)
+    | if . then 1 else empty end' < "$src/reads/pick.tc" 2>/dev/null) || :
+  if [ -n "$has_cand" ]; then
+    if ! jq -en --arg t "$took" --slurpfile p "$src/reads/pick.ctl" --slurpfile u "$src/reads/pick.up" --slurpfile c <(printf '%s' "${4:-null}") '
+      def rulek: [.rules, .depGuard, (.order // []), (.forced // [] | sort)];
+      ($t | split("\n")) as $t
+      | ($p[0] | rulek) == ($c[0] | rulek)
+      and (([$p[0].startSeen[]? | select(IN($c[0].startSeen[]?) | not)] as $drop
+            | any($u[0][]?; (.number | tostring | IN($t[]) | not) and (.number | IN($drop[])))) | not)' >/dev/null 2>&1; then
+      exec {lk}>&-; return 1
+    fi
+  else
+    if [ ! -s "$src/inputs" ] || ! cur=$(planinputs) || [ "$cur" != "$(cat "$src/inputs")" ] || pickfar "${3:-[]}" \
+      || ! jq -en --slurpfile p "$src/reads/pick.issues" --slurpfile i <(printf '%s' "${3:-[]}") '($p[0] | map(del(.readAt))) == ($i[0] | map(del(.readAt)))' >/dev/null 2>&1 \
+      || ! jq -en --slurpfile p "$src/reads/pick.ctl" --slurpfile c <(printf '%s' "${4:-null}") '$p[0] == $c[0]' >/dev/null 2>&1; then
+      exec {lk}>&-; return 1
+    fi
+  fi
+  rm -rf "$1" && mkdir -p "$1" && cp -R "$src/reads" "$1/reads" && cp "$src/mode" "$src/only" "$src/key" "$1/" \
+    && printf '%s\n' "$id" > "$1/ready_id" && ghplan "$1" || { exec {lk}>&-; rm -rf "$1"; return 1; }
+  exec {lk}>&-
+  if [ -n "$took" ]; then
+    tf=$(plantookf)
+    { cat "$tf" 2>/dev/null; printf '%s\n' "$took"; } | sort -u > "$tf.new" && mv -f "$tf.new" "$tf"
+  fi
+}
+# Builds one base plan outside the records' lock and publishes it to PICKREADY.
+planreadybuild() { # <only> <pct> <issues> <ctl>
+  local d r k
+  [ -n "${PICKREADY:-}" ] && [ -n "${3:-}" ] && [ -n "${4:-}" ] && ! relunder || return 1
+  : >> "$STATE" || return 1
+  d=$(mktemp -d) && mkdir -p "$d/reads" && ghplan "$d" && planinputs > "$d/inputs" || { rm -rf "${d:-}"; return 1; }
+  r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=record PICKPASS=plan planbase "$2" "$3" "$4" "$1") || { rm -rf "$d"; return 1; }
+  if [ "$r" = plan ] && [ -e "$d/reads/pick.up" ] && k=$(printf '%s\0' "$1" | p_sha256) && [ -n "$k" ]; then
+    printf '\n' > "$d/mode" && printf '%s\n' "$1" > "$d/only" && printf '%s\n' "$k" > "$d/key" && planreadyput "$d" "$1" > /dev/null
+  fi
+  rm -rf "$d"
+}
+# Serialized background worker that rebuilds PICKREADY while dirty is set.
+planworker() { # <only> <pct>
+  local lk issues c
+  [ -n "${PICKREADY:-}" ] && mkdir -p "$PICKREADY" || return 0
+  { exec {lk}>>"$PICKREADY/lock" && flock -n "$lk"; } 2>/dev/null || return 0
+  while [ -e "$PICKREADY/dirty" ]; do
+    rm -f "$PICKREADY/dirty"
+    stdbkeeps
+    ! relunder || break
+    issues=$(cat "$ISSUES" 2>/dev/null) || issues=''
+    c=$(ctl 2>/dev/null) || c=''
+    [ -n "$issues" ] && [ -n "$c" ] || break
+    planreadybuild "$1" "$2" "$issues" "$c" || :
+  done
+  exec {lk}>&-
 }

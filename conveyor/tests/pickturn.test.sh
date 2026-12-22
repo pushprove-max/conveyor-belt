@@ -216,3 +216,256 @@ t_pickturnownctl() {
   [ "$out" = $'drop7: a rule of the control record changed\ndrop7_for8: \nunforce7: a rule of the control record changed\nunforce7_for0: \nforce9_for9: a rule of the control record changed\nforce9_for7: \ngrow9_for9: \nother_for7: \nother_for0: ' ] \
     || fail "planctl() did not scope startSeen and forced to the candidate's own issue: $out"
 }
+
+# Bug it catches (#3929): in a single turn, REDFIRST (main-red), urgent, NOWONLY (now list), and the regular queue
+# each built their own plan instead of sharing one base plan, wasting planning time while keeping the same order.
+# Here cap is 4 with a main-red entry, retried urgent #7, now #8, and queued #9: all four start in order
+# (0, 7, 8, 9) from one single plan.
+t_pickturnshare() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
+  loop control cap 4 > /dev/null && loop control now 8 > /dev/null || fail "cap 4 or control now 8 was refused"
+  jq -cn '{card: "c20261031T000000-main-7", issue: 7, time: "2026-10-31T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""}
+    | (. + {step: "picked", reason: ""}), (. + {step: "blocked", reason: "the build failed"})' > "$ST/retried.jsonl" || fail "#7 retried lines not written"
+  jq -cn '{reds: [{sha: "deadbeef0000", cases: [{case: "a.test.sh: t", file: "a.test.sh"}], card: null}]}' > "$ST/mainred.json" || fail "mainred.json not written"
+  fx_in "$PTPLANS"'
+    cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    pushmid() { :; }
+    overlap() { OVL=$1; }
+    asking=1 urgent="[7]" red="deadbeef0000" redtc="" building=0 others=0 cap=4 left=5 pct="" now=running inuse=0 running=0
+    serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json") ONLY=""
+    self= why= blockrun=0 rev=0 tst=0 said=
+    declare -A mine=()
+    turnpicks; wait
+    echo "order: $(paste -sd " " "$T/$CASE/started" 2>/dev/null)"
+    echo "plans: $(wc -l < "$T/$CASE/plans" 2>/dev/null || echo 0)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'order: 0 7 8 9' <<<"$out" \
+    || fail "turnpicks did not start main-red, urgent, now, and queue in order (0 7 8 9): $out"
+  grep -qx 'plans: 1' <<<"$out" \
+    || fail "turnpicks did not share one plan across main-red, urgent, now, and queue: $out"
+}
+
+# Bug it catches (#3929 D5): when a card ended while a plan was ready, the next pick threw away the ready plan and
+# rebuilt a new plan instead of committing from it (and passing over stale candidates to try the next one at once).
+# Here a ready plan is built while #7 is running (so #8, #9, #10 are ready). Then #7 lands (card ends) and #8 is
+# held (stale candidate in the ready plan). The next turnpicks() must pass over #8 and commit #9 and #10 directly
+# from the ready plan with 0 new plans built.
+t_pickturnready() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03), $(issue 10 2026-01-04)]"
+  loop control cap 2 > /dev/null || fail "cap 2 was refused"
+  fx_in 'append "$(line c20261221T000000-main-7 7 picked ok "{\"title\":\"title 7\"}")"
+    i=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:01Z\"})" "$STUB/issues.json"); c=$(ctl)
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild failed"; exit 1; }
+    planreadyhas || { echo "no ready plan"; exit 1; }
+    # Card #7 ends while the ready plan is ready; #8 is held (stale candidate); next issue read has a newer readAt.
+    append "$(line c20261221T000000-main-7 7 landed ok "{\"sha\":\"$(git -C "$R" rev-parse HEAD)\",\"product\":false}")"
+    locked control hold 8 > /dev/null || { echo "hold 8 failed"; exit 1; }
+    i2=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:05Z\"})" "$STUB/issues.json")
+    '"$PTPLANS"'
+    cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    pushmid() { :; }
+    overlap() { OVL=$1; }
+    asking=1 urgent="" red="" redtc="" building=0 others=0 cap=2 left=5 pct="" now=running inuse=0 running=0
+    serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="$i2" ONLY=""
+    self= why= blockrun=0 rev=0 tst=0 said=
+    declare -A mine=()
+    turnpicks; wait
+    echo "started: $(paste -sd " " "$T/$CASE/started" 2>/dev/null)"
+    echo "plans: $(wc -l < "$T/$CASE/plans" 2>/dev/null || echo 0)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'started: 9 10' <<<"$out" \
+    || fail "next pick did not pass over held #8 and commit #9 and #10 from the ready plan: $out"
+  grep -qx 'plans: 0' <<<"$out" \
+    || fail "next pick rebuilt a plan instead of committing from the ready plan: $out"
+}
+
+# Bug it catches (#3929): planbg() ran concurrent rebuilds or dropped triggers arriving mid-build, or failed to
+# trigger on card end, release, or issue list change; planbgstop() must also stop an active planner cleanly.
+t_pickturnbg() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  issue 9 2026-01-03 > "$STUB/issue9.json" || fail "issue9.json not written"
+  local lim; lim=$(loadlimit 10)
+  fx_in 'i=$(cat "$STUB/issues.json"); printf "%s\n" "$i" > "$ISSUES"
+    planreadybuild "" "" "$i" "$(ctl)" || exit 1
+    mkfifo "$STUB/inb" "$STUB/gob"; exec {inb}<> "$STUB/inb"
+    planreadybuild() {
+      local n c
+      exec {flk}>>"$T/$CASE/conc.lock"; flock "$flk"
+      c=$(( $(cat "$T/$CASE/conc" 2>/dev/null || echo 0) + 1 )); echo "$c" > "$T/$CASE/conc"
+      echo "$c" >> "$T/$CASE/conc.log"
+      flock -u "$flk"; exec {flk}>&-
+      n=$(( $(cat "$T/$CASE/builds" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$T/$CASE/builds"
+      if [ "$n" = 1 ]; then exec 3<> "$STUB/gob"; printf "in\n" 1<> "$STUB/inb"; read -r -t '"$lim"' -u 3 _; fi
+      exec {flk}>>"$T/$CASE/conc.lock"; flock "$flk"
+      c=$(( $(cat "$T/$CASE/conc") - 1 )); echo "$c" > "$T/$CASE/conc"
+      flock -u "$flk"; exec {flk}>&-
+      return 0
+    }
+    now=running nopack="" new="" ONLY="" pct="" planner=""
+    planbg
+    read -r -t '"$lim"' -u "$inb" _ || { echo "first build did not start"; exit 1; }
+    planbg # trigger while first build is running: must not spawn a second worker
+    printf "go\n" 1<> "$STUB/gob"
+    wait "$planner"
+    echo "builds: $(cat "$T/$CASE/builds")"
+    echo "maxconc: $(sort -n "$T/$CASE/conc.log" | tail -n 1)"
+    # Verify turnopen/turnended/turnask trigger planbg on release, card end, and issue list change.
+    : > "$T/$CASE/bgcalls"
+    planbg() { echo call >> "$T/$CASE/bgcalls"; }
+    declare -A mine=() took=() ranon=() kids=() shuts=()
+    serve=1 pusher="" prober="" keeper="" fixer="" taker="" asker="" rtried=0 ttook=0 atried=0 ktried=0
+    sampled=$SECONDS old="" due="" nocli="" mhold="" bhold="" guard="" lim="" base=1 cap=1
+    told="" htold="" wtold="" tried="" triedat=0 owed="" now=running nopack="" new="" runcards="" runseen=""
+    issues="$i" ctl=$(ctl) planctl_prev="$ctl"
+    planrel_prev=$(planctlsig "$ctl")
+    planiss_prev=$(jq -c "map(del(.readAt))" <<<"$i" | p_sha256)
+    locked control hold 7 > /dev/null
+    turnopen
+    locked control release 7 > /dev/null
+    turnopen
+    echo "after_rel: $(wc -l < "$T/$CASE/bgcalls")"
+    asked() { jq -c --slurpfile n "$STUB/issue9.json" ". + \$n" "$STUB/issues.json"; }
+    building=0 others=0 urgent="" red="" redtc="" running=0 inuse=0 asking=""
+    turnask
+    echo "after_iss: $(wc -l < "$T/$CASE/bgcalls")"
+    # Simulate a card in mine ending.
+    ( exit 0 ) & p=$!; wait "$p" 2>/dev/null || :
+    mine[$p]="c20261221T000000-main-7 7"
+    turnended
+    echo "after_end: $(wc -l < "$T/$CASE/bgcalls")"
+    # Verify planbgstop terminates an active planner.
+    mkfifo "$STUB/hold"; exec {hfd}<> "$STUB/hold"
+    read -r -u "$hfd" _ & planner=$!
+    planbgstop
+    exec {hfd}>&-
+    echo "stopped: $([ -z "$planner" ] && echo yes || echo no)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'builds: 2' <<<"$out" && grep -qx 'maxconc: 1' <<<"$out" \
+    || fail "planbg did not serialize two builds with max concurrency 1: $out"
+  grep -qx 'after_rel: 2' <<<"$out" && grep -qx 'after_iss: 3' <<<"$out" && grep -qx 'after_end: 4' <<<"$out" \
+    || fail "release, issue list change, or card end did not trigger planbg: $out"
+  grep -qx 'stopped: yes' <<<"$out" || fail "planbgstop did not clear planner: $out"
+}
+
+# Bug it catches (#3929, E2): an empty ready plan was adopted again after retry, tcadd(), or a far-repo wait made a
+# card ready without changing issue numbers or the control record. Each must reject the empty ready plan.
+t_pickturnreadyempty() {
+  setup "[$(issue 7 2026-01-01)]"
+  mkfifo "$STUB/ingh" "$STUB/go"
+  ppgh ':'
+  fx_in 'append "$(line c20261221T000000-main-7 7 picked ok "{\"title\":\"title 7\"}")"
+    append "$(line c20261221T000000-main-7 7 blocked ok "{\"reason\":\"build failed\"}")"
+    i=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:01Z\"})" "$STUB/issues.json"); c=$(ctl)
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild failed"; exit 1; }
+    d=$T/$CASE/dest
+    planreadyget "$d" "" "$i" "$c" && echo "unchanged: ok" || echo "unchanged: no"
+    # retry moves #7 lines out of STATE into RETRIED without changing issue numbers or ctl.
+    retry 7 > /dev/null || { echo "retry failed"; exit 1; }
+    planreadyget "$d" "" "$i" "$c" && echo "after_retry: ok" || echo "after_retry: no"
+    # Rebuild empty plan after blocking #7 again, then queue a card via tcadd().
+    append "$(line c20261221T000000-main-7 7 picked ok "{\"title\":\"title 7\"}")"
+    append "$(line c20261221T000000-main-7 7 blocked ok "{\"reason\":\"build failed\"}")"
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild2 failed"; exit 1; }
+    tcadd "" "queued card" "body text" "" > /dev/null || { echo "tcadd failed"; exit 1; }
+    planreadyget "$d" "" "$i" "$c" && echo "after_tcadd: ok" || echo "after_tcadd: no"
+    # Rebuild with a card waiting on another repository (far-repo issue closing changes no local file).
+    jq -n "{cards: [{id: \"cF\", file: null, title: \"far\", body: \"Depends on: other/repo#5\", label: \"Card\", held: false, card: null}]}" > "$TACARDS"
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild3 failed"; exit 1; }
+    planreadyget "$d" "" "$i" "$c" && echo "after_far: ok" || echo "after_far: no"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'unchanged: ok' <<<"$out" || fail "unchanged empty ready plan was not adopted: $out"
+  grep -qx 'after_retry: no' <<<"$out" || fail "empty ready plan was adopted after retry 7: $out"
+  grep -qx 'after_tcadd: no' <<<"$out" || fail "empty ready plan was adopted after tcadd(): $out"
+  grep -qx 'after_far: no' <<<"$out" || fail "empty ready plan was adopted with a far-repo wait: $out"
+}
+
+# Bug it catches (#3929, E3): with an untaken candidate, planreadyget() skipped control comparison and turnopen()'s
+# planrel_prev left out rules, depGuard, forced, and order, so a rule change or control force left a ready plan that
+# refused its own candidate at every turn.
+t_pickturnreadyctl() {
+  setup "[$(issue 7 2026-01-01 P2), $(issue 8 2026-01-02 | jq -c '.body = "Depends on: #9"'), $(issue 9 2026-01-03)]"
+  loop control dep-guard off > /dev/null || fail "control dep-guard off was refused"
+  fx_in 'i=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:01Z\"})" "$STUB/issues.json"); c=$(ctl)
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild failed"; exit 1; }
+    d=$T/$CASE/dest
+    s0=$(planctlsig "$c")
+    locked control rules P2=off > /dev/null || { echo "rules failed"; exit 1; }
+    c1=$(ctl); s1=$(planctlsig "$c1")
+    planreadyget "$d" "" "$i" "$c1" && echo "after_rules: ok" || echo "after_rules: no"
+    echo "sig_rules: $([ "$s0" != "$s1" ] && echo changed || echo same)"
+    locked control rules P2=on > /dev/null && locked control force 7 > /dev/null || { echo "force failed"; exit 1; }
+    c2=$(ctl); s2=$(planctlsig "$c2")
+    planreadyget "$d" "" "$i" "$c2" && echo "after_force: ok" || echo "after_force: no"
+    echo "sig_force: $([ "$s0" != "$s2" ] && echo changed || echo same)"
+    # Verify turnpicks() builds a fresh plan and starts #7 after control force 7.
+    '"$PTPLANS"'
+    cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    pushmid() { :; }
+    overlap() { OVL=$1; }
+    asking=1 urgent="" red="" redtc="" building=0 others=0 cap=1 left=1 pct="" now=running inuse=0 running=0
+    serve=1 pusher="" started=0 waits="" ctl="$c2" issues="$i" ONLY=""
+    self= why= blockrun=0 rev=0 tst=0 said=
+    declare -A mine=()
+    turnpicks; wait
+    echo "started: $(paste -sd " " "$T/$CASE/started" 2>/dev/null)"
+    echo "plans: $(wc -l < "$T/$CASE/plans" 2>/dev/null || echo 0)"
+    locked control order 8 7 > /dev/null || { echo "order failed"; exit 1; }
+    c3=$(ctl); s3=$(planctlsig "$c3")
+    echo "sig_order: $([ "$s2" != "$s3" ] && echo changed || echo same)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'after_rules: no' <<<"$out" && grep -qx 'sig_rules: changed' <<<"$out" \
+    || fail "control rules P2=off did not invalidate ready plan or planctlsig: $out"
+  grep -qx 'after_force: no' <<<"$out" && grep -qx 'sig_force: changed' <<<"$out" \
+    || fail "control force 7 did not invalidate ready plan or planctlsig: $out"
+  grep -qx 'sig_order: changed' <<<"$out" || fail "control order did not change planctlsig: $out"
+  grep -qx 'started: 7' <<<"$out" && grep -qx 'plans: 1' <<<"$out" \
+    || fail "turnpicks did not rebuild and start #7 after control force 7: $out"
+}
+
+# Bug it catches (#3929, E4): after a wake (PLANONLY=1), a NOWONLY pick with PICKBASE set committed on the kept plan
+# instead of planning its own, so an issue that `control now` released from a hold lost its place to the queue.
+t_pickturnwakenow() {
+  setup "[$(issue 8 2026-01-01), $(issue 9 2026-01-02), $(issue 12 2026-01-03)]"
+  loop control hold 12 > /dev/null && loop control cap 2 > /dev/null || fail "hold 12 or cap 2 was refused"
+  fx_in 'i=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:01Z\"})" "$STUB/issues.json"); c=$(ctl)
+    cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    cardsbusy() {
+      building=${#mine[@]}; inuse=$building
+      if [ "${did_wake:-}" != 1 ]; then did_wake=1; locked control now 12 > /dev/null; nudged=$((nudged + 1)); fi
+    }
+    pushmid() { :; }
+    overlap() { OVL=$1; }
+    asking=1 urgent="" red="" redtc="" building=0 others=0 cap=2 left=5 pct="" now=running inuse=0 running=0
+    serve=1 pusher="" started=0 waits="" ctl="$c" issues="$i" ONLY=""
+    self= why= blockrun=0 bhold="" idles=0 rev=0 tst=0 said= nudged=0 ISSUESWOKE=0 did_wake=0
+    declare -A mine=()
+    turnpicks; wait
+    echo "order: $(paste -sd " " "$T/$CASE/started" 2>/dev/null)"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'order: 8 12' <<<"$out" \
+    || fail "after wake and control now 12 releasing a hold, #12 did not start ahead of #9: $out"
+}
+
+# Bug it catches (#3929, E5): planreadyget() counted every row in pick.tc as an untaken candidate even after took
+# listed c:<id>, so a taken card kept the plan from checking local inputs (tcadd) or control changes (control force).
+t_pickturnreadytc() {
+  setup "[$(issue 8 2026-01-01 | jq -c '.body = "Depends on: #9"'), $(issue 9 2026-01-02)]"
+  loop control dep-guard off > /dev/null || fail "control dep-guard off was refused"
+  fx_in 'tcadd "" "only card" "body text" "" > /dev/null || { echo "tcadd failed"; exit 1; }
+    i=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:01Z\"})" "$STUB/issues.json"); c=$(ctl)
+    planreadybuild "" "" "$i" "$c" || { echo "readybuild failed"; exit 1; }
+    d=$T/$CASE/dest; id=$(cat "$PICKREADY/ready.ptr")
+    cid=$(jq -r ".cards[0].id" "$TACARDS")
+    planreadyget "$d" "" "$i" "$c" && echo "before_take: ok" || echo "before_take: no"
+    # Mark cA taken and add a new card with ctl unchanged: isolates E5 (if cA still counted as untaken, inputs are skipped).
+    printf "c:%s\n" "$cid" >> "$PICKREADY/$id/took"
+    tcadd "" "second card" "body text" "" > /dev/null || { echo "tcadd2 failed"; exit 1; }
+    planreadyget "$d" "" "$i" "$c" && echo "after_take_tcadd: ok" || echo "after_take_tcadd: no"
+    locked control force 8 > /dev/null || { echo "force 8 failed"; exit 1; }
+    c2=$(ctl)
+    planreadyget "$d" "" "$i" "$c2" && echo "after_take_force: ok" || echo "after_take_force: no"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'before_take: ok' <<<"$out" || fail "ready plan with untaken card cA was not adopted: $out"
+  grep -qx 'after_take_tcadd: no' <<<"$out" || fail "taken card cA still counted as untaken candidate after tcadd (ctl unchanged): $out"
+  grep -qx 'after_take_force: no' <<<"$out" || fail "taken card cA still counted as untaken candidate after control force 8: $out"
+}

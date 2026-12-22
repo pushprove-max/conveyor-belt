@@ -514,6 +514,8 @@ TURNLOG=${STATE%/*}/turns.jsonl   # the seconds of each part of each loop turn (
 OVLLOG=${STATE%/*}/overlap.jsonl  # the same-file check's log-only outcome verdicts and latency (lib/ovlcards.sh), kept ARCHIVE_DAYS days
 # shellcheck disable=SC2034 # read by lib/turns.sh
 PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
+# shellcheck disable=SC2034 # read by lib/pickplan.sh and lib/run.sh
+PICKREADY=${STATE%/*}/pickplan # the newest ready pick plan folder, rebuilt in the background by the loop (lib/pickplan.sh, lib/run.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/partwait.sh
 PICKPARENTS=${STATE%/*}/pickparents # the review follow-ups' parents' lines the last pick read (tcparentskeep(), lib/partwait.sh; pickfar(), lib/turns.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/run.sh
