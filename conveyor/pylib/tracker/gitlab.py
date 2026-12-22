@@ -24,7 +24,7 @@ from ..forge.gitlab import (
     resolve_host,
     validate_repo,
 )
-from .base import TrackerBase, TrackerError, capabilities_for
+from .base import TrackerBase, TrackerError, capabilities_for, positive_int
 from .github import _parse_int_header
 
 WITHDRAWN_LABEL = "conveyor-withdrawn"
@@ -92,17 +92,6 @@ def _resolve_owners(owners: list[str] | tuple[str, ...] | None, env: Mapping[str
     if not isinstance(parsed, list):
         raise TypeError("invalid PACKOWNERS: expected a JSON array of strings")
     return frozenset(o for o in parsed if isinstance(o, str) and o)
-
-
-def _positive_iid(raw: Any) -> int | None:
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, int):
-        return raw if raw > 0 else None
-    if isinstance(raw, str) and raw.isascii() and raw.isdigit():
-        val = int(raw)
-        return val if val > 0 else None
-    return None
 
 
 def _is_reopened_by_notes(notes: list[dict[str, Any]]) -> bool:
@@ -181,14 +170,14 @@ def _normalize_color(color: str | None) -> str:
 
 def _parse_hierarchy_widget(widget: dict[str, Any]) -> tuple[int | None, list[dict[str, Any]]]:
     parent = widget.get("parent")
-    parent_iid = _positive_iid(parent.get("iid")) if isinstance(parent, dict) else None
+    parent_iid = positive_int(parent.get("iid")) if isinstance(parent, dict) else None
     children = widget.get("children")
     child_nodes = children.get("nodes") if isinstance(children, dict) else None
     parts: list[dict[str, Any]] = []
     for child in child_nodes if isinstance(child_nodes, list) else ():
         if not isinstance(child, dict):
             continue
-        c_iid = _positive_iid(child.get("iid"))
+        c_iid = positive_int(child.get("iid"))
         if c_iid is None:
             continue
         c_state = child.get("state")
@@ -202,7 +191,7 @@ def _parse_hierarchy_nodes(nodes: list[Any]) -> dict[int, tuple[int | None, list
     for node in nodes:
         if not isinstance(node, dict):
             continue
-        iid = _positive_iid(node.get("iid"))
+        iid = positive_int(node.get("iid"))
         if iid is None:
             continue
         parent_iid: int | None = None
@@ -432,7 +421,7 @@ class GitLabTracker(TrackerBase):
         include_comments: bool = False,
         hierarchy: dict[int, tuple[int | None, list[dict[str, Any]]]] | None = None,
     ) -> dict[str, Any]:
-        iid = _positive_iid(raw.get("iid"))
+        iid = positive_int(raw.get("iid"))
         if iid is None:
             raise TrackerError("GitLab issue response did not include a positive integer iid")
         repo = self._repo_slug()
@@ -622,7 +611,7 @@ class GitLabTracker(TrackerBase):
         hierarchy = self._fetch_work_item_hierarchy() if rows else None
         out: list[dict[str, Any]] = []
         for row in rows:
-            iid = _positive_iid(row.get("iid"))
+            iid = positive_int(row.get("iid"))
             notes = self._fetch_notes(iid) if (iid is not None and row.get("state") == "opened") else None
             out.append(self._normalize_issue(row, notes=notes, hierarchy=hierarchy))
         return out
@@ -848,7 +837,7 @@ class GitLabTracker(TrackerBase):
         for node in wi.get("nodes") or ():
             if not isinstance(node, dict):
                 continue
-            n_iid, n_id = _positive_iid(node.get("iid")), node.get("id")
+            n_iid, n_id = positive_int(node.get("iid")), node.get("id")
             if n_iid is not None and isinstance(n_id, str) and n_id:
                 gid_by_iid[n_iid] = n_id
         for label, num in (("parent", parent_num), *(("child", c) for c in child_nums)):

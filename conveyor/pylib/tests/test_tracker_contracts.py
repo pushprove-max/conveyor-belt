@@ -25,6 +25,7 @@ from pylib.tracker.base import (
     TrackerBase,
     UnsupportedCapabilityError,
     capabilities_for,
+    positive_int,
 )
 
 
@@ -109,6 +110,40 @@ class TrackerAndForgeContractsTests(unittest.TestCase):
         self.assertFalse(capabilities_for("local")["forge"])
         with self.assertRaises(ValueError):
             capabilities_for("jira")
+
+    def test_positive_int_parses_strict_positive_values(self):
+        # Bug caught: positive_int accepting booleans, zero, negatives, non-ASCII digits, or malformed values.
+        for raw, expected in ((1, 1), (42, 42), ("1", 1), ("007", 7), ("42", 42)):
+            with self.subTest(raw=raw):
+                self.assertEqual(positive_int(raw), expected)
+        for bad in (
+            True,
+            False,
+            0,
+            "0",
+            "00",
+            -1,
+            "-1",
+            "-42",
+            "٢",
+            "２",
+            "²",
+            None,
+            "",
+            " ",
+            " 1",
+            "1 ",
+            "+1",
+            "#1",
+            "1.0",
+            1.5,
+            1.0,
+            "abc",
+            [],
+            {},
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNone(positive_int(bad))
 
 
 class TrackerCliTests(unittest.TestCase):

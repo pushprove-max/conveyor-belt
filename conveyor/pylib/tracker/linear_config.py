@@ -13,7 +13,7 @@ from ..forge.slug import RemoteSlug, parse_remote
 from ..snapshot.cards import needs as parse_depends_on
 from . import auth
 from .azdo_config import _parse_int_header, parse_base_url
-from .base import TrackerError
+from .base import TrackerError, positive_int
 
 DEFAULT_LINEAR_HOST = "api.linear.app"
 DEFAULT_TIMEOUT = 30
@@ -370,17 +370,6 @@ def actor_identifiers(raw: object) -> set[str]:
         for k in ("displayName", "name", "email", "id", "login")
         if isinstance(raw.get(k), str) and raw[k].strip()
     }
-
-
-def positive_int(raw: object) -> int | None:
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, int):
-        return raw if raw > 0 else None
-    if isinstance(raw, str) and raw.isascii() and raw.isdigit():
-        val = int(raw)
-        return val if val > 0 else None
-    return None
 
 
 def parse_issue_ref(ref: int | str, team_key: str) -> int:
