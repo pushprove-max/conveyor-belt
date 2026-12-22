@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Tests for `conveyor.sh project create` starters (issue #3961): Node and Python starters hold the four expected
-# files with no external packages, their test commands pass in a fresh git copy, and testcheck() accepts both.
+# Tests for `conveyor.sh project create` (issue #3961): Node and Python starters hold the four expected files with
+# no external packages, their test commands pass in a fresh git copy, testcheck() accepts both, and a machine-only
+# local project finishes with failing gh, bare origin on main, and a card branch landing straight on main.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # shellcheck disable=SC2034 # SRC is read by tools/closure.sh to follow paths
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -138,4 +141,250 @@ EOF
   run_opts out
   [ "$rc" = 2 ] && [ -z "$out" ] && grep -q -- '--json' "$err" \
     || fail "options without --json should exit 2: rc=$rc out=$out err=$(cat "$err")"
+}
+
+# Bug caught: machine-only `project create --home local` called gh, failed to push the starter's first commit to a
+# bare repository in Conveyor's data folder, omitted forge=none, or could not land a card branch straight on main.
+t_projectcreatelocal() {
+  # shellcheck disable=SC2034 # PA_URL, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local ghlog dst bare first_sha ans id rc wt land_out bye_src
+  pa_fresh_sample "$CASE"
+  ghlog=$T/$CASE/gh.log
+  # stub: fail and log every gh call to prove machine-only project creation and landing never invoke gh.
+  cat > "$PA_BIN/gh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> ${ghlog@Q}
+echo "stub gh fails on every call" >&2
+exit 1
+EOF
+  chmod +x "$PA_BIN/gh" || fail "could not chmod failing gh stub"
+  dst=$T/$CASE/my-local-app
+  bare=$XDG_DATA_HOME/conveyor/repos/my-local-app.git
+  ans=$T/$CASE/answers.json
+  jq -n '{
+    setupArgs: [
+      "--owner", "Dana",
+      "--product", "src/",
+      "--test", "node --test",
+      "--file-command", "yes",
+      "--fast-lane", "no",
+      "--research-lane", "no",
+      "--spine", "no",
+      "--survey", "no"
+    ]
+  }' > "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
+    --name my-local-app --folder "$dst" --starter node --home local --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create local failed: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "done"
+    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor"])
+    and all(.steps[]; .state == "done" and .reason == null)
+  ' <<<"$PA_ST" >/dev/null || fail "local create job did not finish cleanly: $PA_ST"
+  [ ! -e "$ghlog" ] || fail "local project create invoked gh: $(cat "$ghlog")"
+  [ "$(git -C "$bare" rev-parse --is-bare-repository 2>/dev/null)" = true ] \
+    || fail "origin repository is missing or not bare: $bare"
+  [ "$(git -C "$dst" remote get-url origin)" = "$bare" ] \
+    || fail "origin does not point to $bare: $(git -C "$dst" remote get-url origin)"
+  [ "$(git -C "$bare" symbolic-ref --short HEAD)" = main ] \
+    || fail "bare origin default branch is not main: $(git -C "$bare" symbolic-ref --short HEAD)"
+  first_sha=$(git -C "$dst" rev-list --max-parents=0 HEAD)
+  [ -n "$first_sha" ] && git -C "$bare" merge-base --is-ancestor "$first_sha" refs/heads/main \
+    || fail "first commit ($first_sha) is not on origin refs/heads/main"
+  jq -e '.tracker == {"type":"local","storage":"state","forge":"none"} and .defaultBranch == "main" and (.plugin.commit | test("^[0-9a-f]{40}$"))' \
+    "$dst/.conveyor/project.json" >/dev/null \
+    || fail "project.json missing local tracker with forge=none or pinned plugin.commit: $(cat "$dst/.conveyor/project.json")"
+  jq -e --arg m "$dst" 'any(.records[]; .repo == "my-local-app" and .main == $m)' "$PA_HOST" >/dev/null \
+    || fail "missing host record for local project: $(cat "$PA_HOST")"
+  # Land a card branch straight on main through locked land() with the failing gh still first on PATH.
+  wt=$T/$CASE/card-wt
+  git -C "$dst" worktree add -q -b card-local "$wt" main || fail "could not create card worktree"
+  printf 'export function bye() { return "bye"; }\n' > "$wt/src/bye.mjs"
+  git -C "$wt" add src/bye.mjs || fail "could not stage card change"
+  rc=0
+  land_out=$(
+    cd "$dst" \
+      && export PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$dst" CONVEYOR_CARDS="$T/$CASE/cards" \
+      && mkdir -p "$CONVEYOR_CARDS" \
+      && . "$SRC/conveyor.sh" state-dir > /dev/null \
+      && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" \
+      && names \
+      && locked land c-local 0 "$wt" "Add bye helper" '{}' 2>&1
+  ) || rc=$?
+  [ "$rc" = 0 ] || fail "landing card branch on local main failed (rc $rc): $land_out"
+  bye_src=$(git -C "$dst" show HEAD:src/bye.mjs)
+  grep -qF 'export function bye()' <<<"$bye_src" \
+    || fail "landed card change not present on local main: $bye_src"
+  jq -e 'select(.card == "c-local" and .step == "landed" and .result == "ok")' \
+    "$dst/conveyor/state/cards.jsonl" >/dev/null \
+    || fail "cards.jsonl missing landed record for c-local"
+  [ ! -e "$ghlog" ] || fail "landing on local project invoked gh: $(cat "$ghlog")"
+  git -C "$dst" worktree remove --force "$wt" 2>/dev/null || :
+}
+
+# Bug caught: _pa_step_copy used `cp -p`, copying mode 0444 from a read-only installed Conveyor and failing with
+# Permission denied when retrying over a partial 0444 file.
+t_projectcreatecopyro() {
+  local fake_here=$T/$CASE/ro-install dst=$T/$CASE/dst spec out rc
+  trap 'chmod -R u+w "$T/$CASE" 2>/dev/null || :' EXIT
+  mkdir -p "$fake_here/starters/node/src" "$dst" || fail "could not create read-only starter fixture"
+  printf '# New README\n' > "$fake_here/starters/node/README.md"
+  printf 'export const ok = true;\n' > "$fake_here/starters/node/src/app.mjs"
+  chmod -R a-w "$fake_here" || fail "could not make starter read-only"
+  printf '# Old partial README\n' > "$dst/README.md"
+  chmod 444 "$dst/README.md" || fail "could not make prior destination file read-only"
+  spec=$(jq -cn --arg d "$dst" '{targetDir: $d, starter: "node"}')
+  rc=0
+  out=$(
+    HERE=$fake_here
+    # shellcheck disable=SC1091 # loaded from $SRC
+    . "$SRC/lib/projectadd.sh"
+    _pa_step_copy "$spec" 2>&1
+  ) || rc=$?
+  [ "$rc" = 0 ] || fail "_pa_step_copy failed on read-only starter or 0444 retry target (rc $rc): $out"
+  [ "$(cat "$dst/README.md")" = "# New README" ] || fail "_pa_step_copy did not replace prior 0444 README.md"
+  [ -z "$(find "$dst" -type f ! -perm -200 -print)" ] \
+    || fail "_pa_step_copy left non-owner-writable files in $dst: $(find "$dst" -type f ! -perm -200 -ls)"
+  chmod -R u+w "$fake_here" || :
+}
+
+# Bug caught: non-clone marketplace copy could not create a machine-only local project with failing gh because
+# headof() did not fall back to _su_release_git() when gh was unavailable or unauthenticated.
+t_projectcreatenoclone() {
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local encl copy plugin_src plugin_bare dst bare ans id rc first_sha ghlog
+  pa_fresh_sample "$CASE"
+  encl=$T/$CASE/encl
+  copy=$encl/cache/plugin
+  plugin_src=$T/$CASE/plugin-src
+  plugin_bare=$T/$CASE/plugin-origin.git
+  ghlog=$T/$CASE/gh.log
+  mkdir -p "$copy/.claude-plugin" "$copy/.claude/scripts" "$plugin_src/.claude-plugin" "$plugin_src/.claude/scripts" \
+    || fail "could not create marketplace copy dirs"
+  copy_engine "$copy/conveyor" || fail "copy_engine failed"
+  copy_engine "$plugin_src/conveyor" || fail "copy_engine plugin_src failed"
+  cp "$SRC/../.claude/scripts/requirements.txt" "$copy/.claude/scripts/requirements.txt" \
+    && cp "$SRC/../.claude/scripts/requirements.txt" "$plugin_src/.claude/scripts/requirements.txt" \
+    || fail "could not copy Board requirements.txt"
+  jq -n '{name: "conveyor-belt", repository: "https://github.com/example/conveyor-belt"}' \
+    > "$copy/.claude-plugin/plugin.json" || fail "could not write plugin manifest"
+  cp "$copy/.claude-plugin/plugin.json" "$plugin_src/.claude-plugin/plugin.json" || fail "could not copy manifest"
+  git -C "$plugin_src" init -q -b main && git -C "$plugin_src" add -A \
+    && git -C "$plugin_src" commit -q -m "Release v1.0.0" \
+    && git -C "$plugin_src" tag -a v1.0.0 -m "v1.0.0" \
+    && git init -q --bare -b main "$plugin_bare" \
+    && git -C "$plugin_src" push -q "$plugin_bare" main v1.0.0 \
+    || fail "could not build tagged plugin bare repository"
+  git config --global "url.file://$plugin_bare.insteadOf" "https://github.com/example/conveyor-belt" \
+    || fail "could not configure git insteadOf for plugin repository"
+  git -C "$encl" init -q -b main && git -C "$encl" add -A \
+    && git -C "$encl" commit -q -m "Enclosing repo" || fail "could not init enclosing repo"
+  # stub: fail every gh call so release lookup must fall back to git ls-remote tags via _su_release_git().
+  cat > "$PA_BIN/gh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> ${ghlog@Q}
+echo "stub gh fails on every call" >&2
+exit 1
+EOF
+  chmod +x "$PA_BIN/gh" || fail "could not chmod failing gh stub"
+  dst=$T/$CASE/noclone-app
+  bare=$XDG_DATA_HOME/conveyor/repos/noclone-app.git
+  ans=$T/$CASE/answers.json
+  jq -n '{
+    setupArgs: [
+      "--owner", "Dana",
+      "--product", "src/",
+      "--test", "node --test",
+      "--file-command", "yes",
+      "--fast-lane", "no",
+      "--research-lane", "no",
+      "--spine", "no",
+      "--survey", "no"
+    ]
+  }' > "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$copy/conveyor/conveyor.sh" project create \
+    --name noclone-app --folder "$dst" --starter node --home local --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create from non-clone copy did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "done"
+    and ([.steps[].name] == ["check", "mkdir", "copy", "first-commit", "repository", "push", "setup", "commit", "doctor"])
+    and all(.steps[]; .state == "done" and .reason == null)
+  ' <<<"$PA_ST" >/dev/null || fail "non-clone create should finish with failing gh via git tag fallback: $PA_ST"
+  ! jq -e 'any(.setupArgs[]?; . == "--pin")' "$PA_JOBS/$id.job.json" >/dev/null \
+    || fail "saved job unexpectedly injected --pin: $(cat "$PA_JOBS/$id.job.json")"
+  jq -e '.tracker == {"type":"local","storage":"state","forge":"none"} and .defaultBranch == "main" and .plugin == {"follow":"releases"}' \
+    "$dst/.conveyor/project.json" >/dev/null \
+    || fail "non-clone project.json mismatch: $(cat "$dst/.conveyor/project.json")"
+  first_sha=$(git -C "$dst" rev-list --max-parents=0 HEAD)
+  [ -n "$first_sha" ] && git -C "$bare" merge-base --is-ancestor "$first_sha" refs/heads/main \
+    || fail "first commit ($first_sha) is not on origin refs/heads/main"
+}
+
+# Bug caught: retry after a failed mkdir skipped check and let copy/first-commit overwrite user files and push an
+# existing repository instead of stopping because the target folder is no longer empty.
+t_projectcreateretrydir() {
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local parent dst bare ans id rc reason
+  pa_fresh_sample "$CASE"
+  parent=$T/$CASE/parent
+  dst=$parent/user-app
+  bare=$XDG_DATA_HOME/conveyor/repos/user-app.git
+  # A regular file at the parent path fails mkdir -p even when tests run as root, while check sees dst absent.
+  printf 'block\n' > "$parent" || fail "could not create blocking parent file"
+  ans=$T/$CASE/answers.json
+  jq -n '{setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test"]}' > "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
+    --name user-app --folder "$dst" --starter node --home local --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "project create did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "done")
+    and (.steps[] | select(.name == "mkdir") | .state == "failed")
+  ' <<<"$PA_ST" >/dev/null || fail "expected check done and mkdir failed: $PA_ST"
+  rm -f "$parent" && mkdir -p "$dst" \
+    && printf '# User work\n' > "$dst/README.md" \
+    && git -C "$dst" init -q -b main && git -C "$dst" add README.md \
+    && git -C "$dst" commit -q -m "User commit" \
+    || fail "could not seed user files in target folder"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "project retry failed to start"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "done")
+    and (.steps[] | select(.name == "mkdir") | .state == "failed")
+    and all(.steps[] | select(.name == "copy" or .name == "first-commit" or .name == "repository" or .name == "push"); .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "retry should stop in mkdir on non-empty target folder: $PA_ST"
+  reason=$(jq -r '.steps[] | select(.name == "mkdir") | .reason // ""' <<<"$PA_ST")
+  grep -qF "is not empty" <<<"$reason" || fail "unexpected mkdir refusal reason: $reason"
+  [ "$(cat "$dst/README.md")" = "# User work" ] || fail "retry overwrote user README.md"
+  [ ! -e "$bare" ] || fail "retry created bare repository $bare despite non-empty target folder"
+}
+
+# Bug caught: project_create() or _validate-create printed a Python traceback with exit 1 instead of a short message,
+# usage, and exit 2 when invoked through conveyor.sh with invalid arguments.
+t_projectcreateusage() {
+  local ans=$T/$CASE/answers.json dst=$T/$CASE/app out err=$T/$CASE/err rc
+  mkdir -p "$T/$CASE"
+  printf '{}\n' > "$ans"
+  for spec in \
+    "--name demo --folder $dst --starter node --home github --answers $ans" \
+    "--name demo --name two --folder $dst --starter node --home local --answers $ans" \
+    "--name demo --bogus" \
+    "--name" \
+    "extra"
+  do
+    # shellcheck disable=SC2086 # intentionally word-splitting fixed test argv specs
+    rc=0; out=$(bash "$SRC/conveyor.sh" project create $spec 2>"$err") || rc=$?
+    [ "$rc" = 2 ] && [ -z "$out" ] \
+      && grep -qF "conveyor: project:" "$err" \
+      && grep -qF "usage: conveyor.sh project" "$err" \
+      && ! grep -qF "Traceback" "$err" \
+      || fail "project create ($spec) bad refusal: rc=$rc out=$out err=$(cat "$err")"
+  done
 }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh project inspect|options|add|status|retry`: inspect a local git folder or https/ssh repository URL,
-# list project creation options, or add an existing project in a detached background job with saved progress and retry
+# `conveyor.sh project inspect|options|add|create|status|retry`: inspect a local git folder or https/ssh repository URL,
+# list project creation options, or add/create a project in a detached background job with saved progress and retry
 # (lib/projectadd.sh). Sourced by conveyor.sh before lib/paths.sh, handoff checks, and lib/records.sh so it works
 # in any folder without creating a state folder.
 
@@ -8,6 +8,7 @@ project_usage() {
   echo "usage: conveyor.sh project inspect <folder | address> --json" >&2
   echo "       conveyor.sh project options --json" >&2
   echo "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]" >&2
+  echo "       conveyor.sh project create --name <name> --folder <path> --starter node|python --home local --answers <file>" >&2
   echo "       conveyor.sh project status <job id> --json" >&2
   echo "       conveyor.sh project retry <job id> [--token-stdin]" >&2
 }
@@ -31,6 +32,12 @@ case ${1:-} in
     . "$HERE/lib/projectadd.sh"
     shift
     project_add "$@"
+    exit ;;
+  create)
+    # shellcheck source=../lib/projectadd.sh
+    . "$HERE/lib/projectadd.sh"
+    shift
+    project_create "$@"
     exit ;;
   status)
     # shellcheck source=../lib/projectadd.sh

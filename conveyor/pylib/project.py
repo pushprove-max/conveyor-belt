@@ -33,6 +33,7 @@ _USAGE = (
     "usage: conveyor.sh project inspect <folder | address> --json\n"
     "       conveyor.sh project options --json\n"
     "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
+    "       conveyor.sh project create --name <name> --folder <path> --starter node|python --home local --answers <file>\n"
     "       conveyor.sh project status <job id> --json\n"
     "       conveyor.sh project retry <job id> [--token-stdin]"
 )
@@ -705,6 +706,21 @@ def _validate_add_tracker(
     return tracker, check_tracker
 
 
+def _cmd_validate_create(args: list[str]) -> int:
+    from . import projectcreate
+
+    return projectcreate.cmd_validate_create(
+        args,
+        _UsageError,
+        _NAME_RE,
+        _PRESET_RE,
+        _validate_target_dir,
+        _read_answers_file,
+        _contains_key,
+        _validate_setup_args,
+    )
+
+
 def _cmd_validate_add(args: list[str]) -> int:
     target, answers_path, has_token = _parse_add_args(args)
     data = _read_answers_file(answers_path)
@@ -946,14 +962,14 @@ def _cmd_inspect(args: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for `conveyor.sh project inspect|options|add|status|retry`."""
+    """CLI entry point for `conveyor.sh project inspect|options|add|create|status|retry`."""
     args = list(sys.argv[1:] if argv is None else argv)
     try:
         if not args or args in (["--help"], ["-h"]):
             sys.stdout.write(_USAGE + "\n")
             return 0
         sub, rest = args[0], args[1:]
-        if rest in (["--help"], ["-h"]):
+        if not sub.startswith("_") and rest in (["--help"], ["-h"]):
             sys.stdout.write(_USAGE + "\n")
             return 0
         if sub == "inspect":
@@ -962,6 +978,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_options(rest)
         if sub == "_validate-add":
             return _cmd_validate_add(rest)
+        if sub == "_validate-create":
+            return _cmd_validate_create(rest)
         if sub == "_check-tracker":
             return _cmd_check_tracker(rest)
         raise _UsageError(f"unknown project subcommand {sub!r}")

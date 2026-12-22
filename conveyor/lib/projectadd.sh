@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Background job runner for `conveyor.sh project add|status|retry` (sourced by commands/project.sh before
+# Background job runner for `conveyor.sh project add|create|status|retry` (sourced by commands/project.sh before
 # lib/paths.sh and lib/records.sh). Follows selfupdateapply.sh's lock, private job file, atomic state write,
 # and detached worker pattern; uses systemd-run --user --scope on Linux with a user service manager (via
 # dashboard_term_service.sh) and p_execsid elsewhere.
@@ -111,15 +111,28 @@ _pa_last_line() { # <file>
 _pa_initial_state() { # <job_id> <spec_json>
   local id=$1 spec=$2 now steps
   now=$(_pa_now_utc)
-  steps=$(jq -c '[
-    {name: "check", state: "waiting", lastLine: "", reason: null},
-    (if .kind == "url" then {name: "clone", state: "waiting", lastLine: "", reason: null} else empty end),
-    {name: "credential", state: "waiting", lastLine: "", reason: null},
-    {name: "setup", state: "waiting", lastLine: "", reason: null},
-    (if .preset != null then {name: "preset", state: "waiting", lastLine: "", reason: null} else empty end),
-    {name: "commit", state: "waiting", lastLine: "", reason: null},
-    {name: "doctor", state: "waiting", lastLine: "", reason: null}
-  ]' <<<"$spec") || return 1
+  steps=$(jq -c '
+    if .kind == "create" then [
+      {name: "check", state: "waiting", lastLine: "", reason: null},
+      {name: "mkdir", state: "waiting", lastLine: "", reason: null},
+      {name: "copy", state: "waiting", lastLine: "", reason: null},
+      {name: "first-commit", state: "waiting", lastLine: "", reason: null},
+      {name: "repository", state: "waiting", lastLine: "", reason: null},
+      {name: "push", state: "waiting", lastLine: "", reason: null},
+      {name: "setup", state: "waiting", lastLine: "", reason: null},
+      (if .preset != null then {name: "preset", state: "waiting", lastLine: "", reason: null} else empty end),
+      {name: "commit", state: "waiting", lastLine: "", reason: null},
+      {name: "doctor", state: "waiting", lastLine: "", reason: null}
+    ] else [
+      {name: "check", state: "waiting", lastLine: "", reason: null},
+      (if .kind == "url" then {name: "clone", state: "waiting", lastLine: "", reason: null} else empty end),
+      {name: "credential", state: "waiting", lastLine: "", reason: null},
+      {name: "setup", state: "waiting", lastLine: "", reason: null},
+      (if .preset != null then {name: "preset", state: "waiting", lastLine: "", reason: null} else empty end),
+      {name: "commit", state: "waiting", lastLine: "", reason: null},
+      {name: "doctor", state: "waiting", lastLine: "", reason: null}
+    ] end
+  ' <<<"$spec") || return 1
   jq -cn \
     --arg id "$id" --arg sa "$now" --argjson sp "$spec" --argjson st "$steps" '
     {
@@ -268,6 +281,10 @@ _pa_resolve_follow_commit() { # <follow> <engine_json>
   return 1
 }
 
+_pa_auto_pin_local() { # <spec_json>
+  ownclone && jq -e '.kind == "create" and .home == "local" and (any(.setupArgs[]?; . == "--pin") | not)' <<<"$1" >/dev/null 2>&1
+}
+
 _pa_target_commit() { # <target_dir> <spec_json>
   local dir=$1 spec=$2 pm='' pc='' pf='' perr=''
   if [ -f "$dir/.conveyor/project.json" ]; then
@@ -280,7 +297,7 @@ _pa_target_commit() { # <target_dir> <spec_json>
       follow) _pa_resolve_follow_commit "$pf" "$dir/.git/conveyor-engine.json"; return $? ;;
     esac
   fi
-  if jq -e 'any(.setupArgs[]?; . == "--pin")' <<<"$spec" >/dev/null 2>&1; then
+  if jq -e 'any(.setupArgs[]?; . == "--pin")' <<<"$spec" >/dev/null 2>&1 || _pa_auto_pin_local "$spec"; then
     if [ -n "${OWN:-}" ]; then printf '%s\n' "$OWN"; return 0; fi
     [ -z "${RAN:-}" ] || printf '%s\n' "$RAN"
     return 0
@@ -336,12 +353,15 @@ _pa_check_tracker() { # <spec_json> <target_dir> <kind>
     fi
   fi
   if [ -z "$cjson" ]; then
+    if [ "$kind" = create ] && [ "$(jq -r '.home // ""' <<<"$spec")" = local ]; then
+      return 0
+    fi
     if [ -d "$dir" ] && _origin_is_local_dir "$dir"; then
       return 0
     fi
     cjson='{"type":"github"}'
   fi
-  if [ "$kind" = url ] && [ "$(jq -r '.type // ""' <<<"$cjson")" = local ]; then
+  if { [ "$kind" = url ] || [ "$kind" = create ]; } && [ "$(jq -r '.type // ""' <<<"$cjson")" = local ]; then
     return 0
   fi
   auth_json=$(jq -c '.authRef // null' <<<"$spec")
@@ -369,16 +389,23 @@ _pa_check_tracker() { # <spec_json> <target_dir> <kind>
 }
 
 _pa_step_check() { # <spec_json>
-  local spec=$1 kind source dir name root gn ge msg=''
+  local spec=$1 kind source dir name root gn ge msg='' home='' starter='' repo_dir=''
   IFS=$'\037' read -r kind source dir name < <(
     jq -r '[.kind, .source, .targetDir, .name] | join("\u001f")' <<<"$spec"
   )
   _pa_check_host_name "$name" || return 1
-  if [ "$kind" = url ]; then
-    if [ -e "$dir" ]; then
-      [ -d "$dir" ] || { echo "target folder $dir exists and is not a directory"; return 1; }
-      [ -z "$(ls -A "$dir" 2>/dev/null)" ] || { echo "target folder $dir is not empty"; return 1; }
-    fi
+  if [ "$kind" = create ]; then
+    IFS=$'\037' read -r home starter repo_dir < <(
+      jq -r '[.home // "", .starter // "", .repoDir // ""] | join("\u001f")' <<<"$spec"
+    )
+    [ "$home" = local ] || { echo "unsupported home '$home'"; return 1; }
+    [ -d "$HERE/starters/$starter" ] || { echo "starter '$starter' not found at $HERE/starters/$starter"; return 1; }
+    _pa_check_empty_dir "$dir" || return 1
+    [ ! -e "$repo_dir" ] || { echo "repository $repo_dir already exists"; return 1; }
+    gn=$(git -C "$PA_DIR" config user.name 2>/dev/null || :)
+    ge=$(git -C "$PA_DIR" config user.email 2>/dev/null || :)
+  elif [ "$kind" = url ]; then
+    _pa_check_empty_dir "$dir" || return 1
     gn=$(git -C "$PA_DIR" config user.name 2>/dev/null || :)
     ge=$(git -C "$PA_DIR" config user.email 2>/dev/null || :)
   else
@@ -436,6 +463,92 @@ _pa_clone_marker_matches() { # <job_id> <target_dir> <real_dir>
   jq -e --arg d "$2" --arg r "$3" '
     type == "object" and .targetDir == $d and .realDir == $r
   ' "$marker" >/dev/null 2>&1
+}
+
+_pa_check_empty_dir() { # <dir>
+  local dir=$1 contents=''
+  if [ -L "$dir" ] && [ ! -e "$dir" ]; then
+    echo "target folder $dir is a broken symlink"
+    return 1
+  fi
+  if [ -e "$dir" ]; then
+    [ -d "$dir" ] || { echo "target folder $dir exists and is not a directory"; return 1; }
+    contents=$(ls -A "$dir/" 2>/dev/null) || { echo "could not read target folder $dir"; return 1; }
+    [ -z "$contents" ] || { echo "target folder $dir is not empty"; return 1; }
+  fi
+}
+
+_pa_step_mkdir() { # <spec_json>
+  local dir
+  dir=$(jq -r '.targetDir' <<<"$1")
+  _pa_check_empty_dir "$dir" || return 1
+  mkdir -p "$dir" || { echo "could not create folder $dir"; return 1; }
+  echo "created $dir"
+}
+
+_pa_step_copy() { # <spec_json>
+  local dir starter src_dir f rel dst count=0
+  IFS=$'\037' read -r dir starter < <(jq -r '[.targetDir, .starter] | join("\u001f")' <<<"$1")
+  src_dir=$HERE/starters/$starter
+  [ -d "$src_dir" ] || { echo "starter '$starter' not found at $src_dir"; return 1; }
+  while IFS= read -r -d '' f; do
+    rel=${f#"$src_dir"/}
+    dst=$dir/$rel
+    mkdir -p "$(dirname "$dst")" && rm -f "$dst" && cp -- "$f" "$dst" && chmod u+w "$dst" \
+      || { echo "could not copy starter file $rel"; return 1; }
+    count=$((count + 1))
+  done < <(find "$src_dir" -type f ! -path '*/__pycache__/*' ! -name '*.py[cod]' -print0 | LC_ALL=C sort -z)
+  [ "$count" -gt 0 ] || { echo "starter '$starter' has no files"; return 1; }
+  echo "copied $count starter file(s) into $dir"
+}
+
+_pa_step_first_commit() { # <spec_json>
+  local dir
+  dir=$(jq -r '.targetDir' <<<"$1")
+  if [ ! -e "$dir/.git" ]; then
+    git -C "$dir" init -q -b main || { echo "could not initialize git repository in $dir"; return 1; }
+  fi
+  if git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    echo "first commit already exists"
+    return 0
+  fi
+  git -C "$dir" add -A && git -C "$dir" commit -q -m "Initial commit" \
+    || { echo "could not create first commit in $dir"; return 1; }
+  echo "created first commit in $dir"
+}
+
+_pa_step_repository() { # <spec_json>
+  local dir repo_dir refs='' head_sha='' cur_url=''
+  IFS=$'\037' read -r dir repo_dir < <(jq -r '[.targetDir, .repoDir] | join("\u001f")' <<<"$1")
+  if [ -e "$repo_dir" ]; then
+    [ "$(git -C "$repo_dir" rev-parse --is-bare-repository 2>/dev/null || :)" = true ] \
+      || { echo "repository $repo_dir exists and is not a bare git repository"; return 1; }
+    refs=$(git -C "$repo_dir" for-each-ref 2>/dev/null) || { echo "could not read refs of $repo_dir"; return 1; }
+    if [ -n "$refs" ]; then
+      head_sha=$(git -C "$dir" rev-parse --verify HEAD 2>/dev/null || :)
+      [ -n "$head_sha" ] && [ "$(git -C "$repo_dir" rev-parse --verify refs/heads/main 2>/dev/null || :)" = "$head_sha" ] \
+        || { echo "repository $repo_dir already has other commits"; return 1; }
+    fi
+  else
+    mkdir -p "${repo_dir%/*}" && git init -q --bare -b main "$repo_dir" \
+      || { echo "could not create bare repository $repo_dir"; return 1; }
+  fi
+  if cur_url=$(git -C "$dir" remote get-url -- origin 2>/dev/null); then
+    [ "$cur_url" = "$repo_dir" ] || { echo "remote origin already points to $cur_url, expected $repo_dir"; return 1; }
+  else
+    git -C "$dir" remote add -- origin "$repo_dir" || { echo "could not add remote origin $repo_dir"; return 1; }
+  fi
+  echo "ready bare repository $repo_dir"
+}
+
+_pa_step_push() { # <spec_json>
+  local dir repo_dir
+  IFS=$'\037' read -r dir repo_dir < <(jq -r '[.targetDir, .repoDir] | join("\u001f")' <<<"$1")
+  git -C "$dir" push -q -u origin main \
+    || { echo "push to $repo_dir failed"; return 1; }
+  git -C "$dir" remote set-head origin main \
+    || { echo "could not set origin/HEAD to main"; return 1; }
+  echo "pushed main to $repo_dir"
 }
 
 _pa_step_clone() { # <spec_json>
@@ -555,6 +668,7 @@ _pa_step_setup() { # <spec_json>
     msg=$(_pa_check_tracker "$spec" "$dir" folder) || { echo "$msg"; return 1; }
   fi
   mapfile -d '' -t sargs < <(jq -j '.setupArgs[] | . + "\u0000"' <<<"$spec")
+  ! _pa_auto_pin_local "$spec" || sargs+=(--pin)
   tjson=$(jq -c '.tracker // empty' <<<"$spec")
   if [ -n "$tjson" ]; then
     tmp=$(mktemp "$PA_DIR/tracker-setup.XXXXXX") || { echo "could not create temporary tracker config"; return 1; }
@@ -601,6 +715,11 @@ _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
   _pa_state_step "$id" "$step" running "" "" running 0 || { rm -f "$out"; return 1; }
   case $step in
     check) ( _pa_close_lock; _pa_step_check "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    mkdir) ( _pa_close_lock; _pa_step_mkdir "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    copy) ( _pa_close_lock; _pa_step_copy "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    first-commit) ( _pa_close_lock; _pa_step_first_commit "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    repository) ( _pa_close_lock; _pa_step_repository "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    push) ( _pa_close_lock; _pa_step_push "$spec" ) >"$out" 2>&1 || rc=$? ;;
     clone) ( _pa_close_lock; _pa_step_clone "$spec" ) >"$out" 2>&1 || rc=$? ;;
     credential) ( _pa_close_lock; _pa_step_credential "$spec" ) >"$out" 2>&1 || rc=$? ;;
     setup) ( _pa_close_lock; _pa_step_setup "$spec" ) >"$out" 2>&1 || rc=$? ;;
@@ -681,8 +800,29 @@ project_worker() { # <job_id> <ack_fifo> <has_tok:0|1>
   return "$rc"
 }
 
+_pa_enqueue_job() { # <spec_json> <has_tok:0|1>
+  local spec=$1 has_tok=$2 id='' job='' init=''
+  id="pa-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
+  mkdir -p "$PA_DIR" && chmod 700 "$PA_DIR" || { PA_TOKEN=''; return 1; }
+  if ! ( flock -n 9 ) 9>>"$PA_LOCK"; then
+    _pa_running_job_msg
+    PA_TOKEN=''
+    return 1
+  fi
+  job=$(_pa_job_path "$id")
+  init=$(_pa_initial_state "$id" "$spec") || { PA_TOKEN=''; return 1; }
+  (umask 077 && printf '%s\n' "$spec" > "$job") || { PA_TOKEN=''; return 1; }
+  if ! _pa_claim_and_spawn "$id" "$has_tok" "$init"; then
+    rm -f "$job" "$(_pa_state_path "$id")" "$(_pa_log_path "$id")"
+    PA_TOKEN=''
+    return 1
+  fi
+  PA_TOKEN=''
+  printf '%s\n' "$id"
+}
+
 project_add() { # <folder | address> --answers <file> [--token-stdin]
-  local target='' answers='' tok_stdin=0 has_tok=0 spec='' id='' job='' init='' rc=0
+  local target='' answers='' tok_stdin=0 has_tok=0 spec='' rc=0
   local -a vargs=()
   while [ $# -gt 0 ]; do
     case $1 in
@@ -706,23 +846,14 @@ project_add() { # <folder | address> --answers <file> [--token-stdin]
   else
     spec=$(pymod_run project pylib.project "${vargs[@]}") || return $?
   fi
-  id="pa-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
-  mkdir -p "$PA_DIR" && chmod 700 "$PA_DIR" || { PA_TOKEN=''; return 1; }
-  if ! ( flock -n 9 ) 9>>"$PA_LOCK"; then
-    _pa_running_job_msg
-    PA_TOKEN=''
-    return 1
-  fi
-  job=$(_pa_job_path "$id")
-  init=$(_pa_initial_state "$id" "$spec") || { PA_TOKEN=''; return 1; }
-  (umask 077 && printf '%s\n' "$spec" > "$job") || { PA_TOKEN=''; return 1; }
-  if ! _pa_claim_and_spawn "$id" "$has_tok" "$init"; then
-    rm -f "$job" "$(_pa_state_path "$id")" "$(_pa_log_path "$id")"
-    PA_TOKEN=''
-    return 1
-  fi
+  _pa_enqueue_job "$spec" "$has_tok"
+}
+
+project_create() { # --name <name> --folder <path> --starter node|python --home local --answers <file>
+  local spec=''
   PA_TOKEN=''
-  printf '%s\n' "$id"
+  spec=$(pymod_run project pylib.project _validate-create "$@") || return $?
+  _pa_enqueue_job "$spec" 0
 }
 
 _pa_reconcile_dead_job() { # <job_id> <state_path>

@@ -277,7 +277,7 @@ releaseof() {
 # what messages call it ("main", "release v1.2.3"); the release's tag is in the name.
 headof() { # <follow>
   local u h t
-  if [ "$1" = releases ]; then IFS=$'\t' read -r u h t < <(releaseof) && [ -n "$h" ] && printf '%s\t%s\trelease %s\n' "$u" "$h" "$t"
+  if [ "$1" = releases ]; then u=$(releaserepo) && IFS=$'\t' read -r u h t _ < <(_su_release_lookup "$u") && [ -n "$h" ] && printf '%s\t%s\trelease %s\n' "$u" "$h" "$t"
   else IFS=$'\t' read -r u h < <(mainof "$1") && [ -n "$h" ] && printf '%s\t%s\t%s\n' "$u" "$h" "$1"; fi
 }
 # The hooks the project's .claude/settings.json runs through shim.sh (the path after it in a command) that <folder>

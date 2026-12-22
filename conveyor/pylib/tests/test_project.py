@@ -259,6 +259,94 @@ class ProjectUnitTests(unittest.TestCase):
         ):
             project._list_starters()
 
+    def test_validate_create_allowlist_and_repo_dir(self):
+        # Bug caught: _validate-create accepted unsupported starter/home/tracker, unknown keys, skipped XDG_DATA_HOME,
+        # or injected --pin into setupArgs (projectadd.sh adds --pin only when ownclone() is true).
+        with tempfile.TemporaryDirectory() as tmp:
+            ans = os.path.join(tmp, "answers.json")
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({"setupArgs": ["--owner", "Dana"]}, fh)
+            data_home = os.path.join(tmp, "data")
+            folder = os.path.join(tmp, "app")
+            with (
+                mock.patch.dict(os.environ, {"XDG_DATA_HOME": data_home}),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                rc = project._cmd_validate_create(
+                    ["--name", "demo", "--folder", folder, "--starter", "python", "--home", "local", "--answers", ans]
+                )
+            self.assertEqual(rc, 0)
+            spec = json.loads(out.getvalue())
+            self.assertEqual(spec["kind"], "create")
+            self.assertEqual(spec["home"], "local")
+            self.assertEqual(spec["starter"], "python")
+            self.assertEqual(spec["setupArgs"], ["--owner", "Dana"])
+            self.assertEqual(spec["repoDir"], os.path.join(data_home, "conveyor", "repos", "demo.git"))
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({"setupArgs": ["--owner", "Dana", "--pin"]}, fh)
+            with (
+                mock.patch.dict(os.environ, {"XDG_DATA_HOME": data_home}),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                rc = project._cmd_validate_create(
+                    ["--name", "demo", "--folder", folder, "--starter", "python", "--home", "local", "--answers", ans]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out.getvalue())["setupArgs"], ["--owner", "Dana", "--pin"])
+            for bad_args in (
+                ["--name", "../evil", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "ruby", "--home", "local", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "github", "--answers", ans],
+            ):
+                with self.subTest(bad_args=bad_args), self.assertRaises(project._UsageError):
+                    project._cmd_validate_create(bad_args)
+            bad_ans = os.path.join(tmp, "bad.json")
+            with open(bad_ans, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": {"type": "github"}}, fh)
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_create(
+                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", bad_ans]
+                )
+            with open(bad_ans, "w", encoding="utf-8") as fh:
+                json.dump({"token": "secret"}, fh)
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_create(
+                    ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", bad_ans]
+                )
+
+    def test_validate_create_main_module_usage_error(self):
+        # Bug caught: projectcreate.py imported a second copy of pylib.project when run as __main__, so main() missed
+        # _UsageError from both projectcreate.py and delegated project.py helpers and printed a traceback with exit 1.
+        import runpy
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "app")
+            ans = os.path.join(tmp, "answers.json")
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({"tracker": {"type": "github"}}, fh)
+            cases = [
+                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "github", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
+                ["--name", "demo", "--name", "other", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", os.path.join(tmp, "missing.json")],
+                ["--help"],
+            ]
+            for argv in cases:
+                with (
+                    self.subTest(argv=argv),
+                    mock.patch.object(sys, "argv", ["pylib.project", "_validate-create", *argv]),
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+                    self.assertRaises(SystemExit) as ctx,
+                ):
+                    runpy.run_module("pylib.project", run_name="__main__", alter_sys=False)
+                self.assertEqual(ctx.exception.code, 2, err.getvalue())
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn("conveyor: project:", err.getvalue())
+                self.assertIn("usage: conveyor.sh project", err.getvalue())
+                self.assertNotIn("Traceback", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
