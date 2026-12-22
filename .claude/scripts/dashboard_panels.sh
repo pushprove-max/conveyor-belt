@@ -332,7 +332,9 @@ _PANELS_JQ='
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), sha: (.sha // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
        releaseRun: ([($s.suites // [])[]? | objects | select(.kind == "release")][0] // null), landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
-       open: openOf($r), readAt: ($r.readAt // null)};
+       open: openOf($r), readAt: ($r.readAt // null),
+       streamLive: ($r.live == true),
+       issuesNow: (if $r.live == true and ($r.issuesNow | type) == "object" and ($r.issuesNow.at | type) == "string" and ($r.issuesNow.issues | type) == "array" then $r.issuesNow else null end)};
   # The Rules of one record: its rules and what they produce: the queue, the held and the skipped, the cards on the
   # belt (building, how many; onBelt, their issues) and the cards blocked, and the snapshot'"'"'s forecast. The page
   # computes no queue of its own. host: the build machine the record is on (the setup copies an account or a suite

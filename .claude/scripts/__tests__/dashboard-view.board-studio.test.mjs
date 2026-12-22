@@ -926,3 +926,189 @@ test('Queue Studio bulk select: non-issue row layout, no-op inspector click, and
   assert.match(phoneBlock, /:root\s+\.sel-box::before\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px;/);
   assert.match(phoneBlock, /:root\s+\.sel-box\[aria-checked="true"\]::before\s*\{[^}]*background:\s*var\(--accent\);/);
 });
+
+// D3 (#3928): a snapshot lacking the issue draws it in Held Back from issuesNow with title, priority, and "just added",
+// moves it to Up Next at the end of its priority on the next line, and a later snapshot begun after the line's at
+// replaces both.
+test('Queue Studio issuesNow: draws in Held Back, moves to Up Next at end of priority, and later snapshot replaces both', () => {
+  const tSnap0 = '2026-12-21T12:00:00Z';
+  const tLine1 = '2026-12-21T12:01:00Z';
+  const tLine2 = '2026-12-21T12:02:00Z';
+  const tSnapAfter = '2026-12-21T12:03:00Z';
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+
+  const d1 = studioData();
+  d1.panels.board.data.readAt = tSnap0;
+  d1.panels.board.data.streamLive = true;
+  d1.panels.board.data.issuesNow = {
+    at: tLine1,
+    issues: [{ issue: 99, title: 'Fresh filed task', priority: 'P1', areas: ['area:ui'], held: true, now: false }],
+  };
+  next(w, d1);
+
+  const row99Held = bcard(w, 99);
+  assert.ok(row99Held, '#99 drawn from issuesNow');
+  assert.equal(row99Held.dataset.col, 'held', '#99 starts in Held Back when held is true');
+  assert.match(row99Held.textContent, /Fresh filed task/);
+  assert.match(row99Held.textContent, /P1/);
+  assert.match(row99Held.textContent, /just added/);
+  assert.match(row99Held.textContent, /New, not released/);
+
+  // Second line releases #99: moves to Up Next at the end of P1 (after snapshot's P1 #22, before P2 #20 and P3 #21).
+  const d2 = studioData();
+  d2.panels.board.data.readAt = tSnap0;
+  d2.panels.board.data.streamLive = true;
+  d2.panels.board.data.queue = [
+    { ...d2.panels.board.data.queue[2], priority: 'P1', followup: false }, // #22
+    { ...d2.panels.board.data.queue[0], priority: 'P2', followup: false }, // #20
+    { ...d2.panels.board.data.queue[1], priority: 'P3', followup: false }, // #21
+  ];
+  d2.panels.board.data.issuesNow = {
+    at: tLine2,
+    issues: [{ issue: 99, title: 'Fresh filed task', priority: 'P1', areas: ['area:ui'], held: false, now: false }],
+  };
+  next(w, d2);
+
+  const row99Q = bcard(w, 99);
+  assert.ok(row99Q, '#99 still drawn after move');
+  assert.equal(row99Q.dataset.col, 'queue', '#99 moved to Up Next when held became false');
+  assert.match(row99Q.textContent, /just added/);
+  assert.deepEqual(inCol(w, 'queue'), [22, 99, 20, 21], '#99 stands at the end of P1 behind snapshot P1 #22');
+
+  row99Q.click();
+  assert.match(insp(w).textContent, /just added/, 'Issue Inspector shows just added for issuesNow row');
+
+  // Later snapshot begun strictly after tLine2 replaces both lines (with or without #99 in the snapshot).
+  const d3 = studioData();
+  d3.panels.board.data.readAt = tSnapAfter;
+  d3.panels.board.data.streamLive = true;
+  d3.panels.board.data.issuesNow = null;
+  d3.panels.board.data.queue = [
+    { ...d3.panels.board.data.queue[2], priority: 'P1' },
+    { repo: 'sample', card: null, issue: 99, title: 'Fresh filed task', url: `${P}/99`, priority: 'P1', next: 2 },
+    { ...d3.panels.board.data.queue[0], priority: 'P2' },
+    { ...d3.panels.board.data.queue[1], priority: 'P3' },
+  ];
+  next(w, d3);
+
+  const row99Snap = bcard(w, 99);
+  assert.equal(row99Snap.dataset.col, 'queue');
+  assert.doesNotMatch(row99Snap.textContent, /just added/, 'snapshot begun after line replaces just added chip');
+});
+
+// D4 (#3928): a snapshot that began before the issuesNow line does not remove the row (whether it repeats or omits the
+// line); a down/stale feed shows the snapshot alone; and an existing snapshot issue moves without "just added".
+test('Queue Studio issuesNow: older snapshot keeps row, stale feed hides row, existing issue hold toggles cleanly', () => {
+  const tSnap0 = '2026-12-21T12:00:00Z';
+  const tSnapBefore = '2026-12-21T12:00:30Z';
+  const tLine = '2026-12-21T12:01:00Z';
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+
+  const d1 = studioData();
+  d1.panels.board.data.readAt = tSnap0;
+  d1.panels.board.data.streamLive = true;
+  d1.panels.board.data.issuesNow = {
+    at: tLine,
+    issues: [
+      { issue: 105, title: 'Kept across older snap', priority: 'P2', areas: [], held: true, now: false },
+      { issue: 77, title: 'Owner held', priority: 'P2', areas: [], held: false, now: false },
+    ],
+  };
+  next(w, d1);
+
+  assert.equal(bcard(w, 105).dataset.col, 'held', '#105 drawn in Held Back');
+  assert.equal(bcard(w, 77).dataset.col, 'queue', 'existing #77 moved to Up Next by issuesNow held: false');
+  assert.doesNotMatch(bcard(w, 77).textContent, /just added/, 'existing snapshot issue does not say just added');
+
+  // Snapshot begun before tLine and omitting issuesNow must not remove #105 or revert #77.
+  const dOlder = studioData();
+  dOlder.panels.board.data.readAt = tSnapBefore;
+  dOlder.panels.board.data.streamLive = true;
+  dOlder.panels.board.data.issuesNow = null;
+  next(w, dOlder);
+
+  assert.ok(bcard(w, 105), 'older snapshot begun before line did not remove #105');
+  assert.equal(bcard(w, 105).dataset.col, 'held');
+  assert.equal(bcard(w, 77).dataset.col, 'queue', 'older snapshot did not revert #77 hold change');
+
+  // Down/stale feed shows the snapshot alone without issuesNow rows.
+  const dStale = studioData();
+  dStale.panels.board.data.readAt = tSnapBefore;
+  dStale.panels.board.data.streamLive = false;
+  dStale.panels.board.data.issuesNow = d1.panels.board.data.issuesNow;
+  next(w, dStale);
+
+  assert.equal(bcard(w, 105), null, 'stale feed hides issuesNow row #105');
+  assert.equal(bcard(w, 77).dataset.col, 'held', 'stale feed falls back to snapshot hold state for #77');
+});
+
+// E1 (#3928): a pinned lower-priority issue in d.control.order (with no control answer yet) and a lower-priority
+// follow-up still precede both a justAdded P1 row and an existing P1 row released by issuesNow.
+test('Queue Studio issuesNow: new and released rows respect snapshot pins and follow-ups ahead of priority', () => {
+  const tSnap = '2026-12-21T12:00:00Z';
+  const tLine = '2026-12-21T12:01:00Z';
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+
+  const d = studioData();
+  const b = d.panels.board.data;
+  b.readAt = tSnap;
+  b.streamLive = true;
+  b.control.order = [21];
+  b.control.held = [77];
+  b.held = [
+    { repo: 'sample', card: null, issue: 77, title: 'Owner held P1', url: `${P}/77`, priority: 'P1', created: '2026-12-21T11:59:00Z', reasons: [{ kind: 'you' }] },
+  ];
+  b.open.held = b.held;
+  b.queue = [
+    { repo: 'sample', card: null, issue: 21, title: 'Pinned P3', url: `${P}/21`, priority: 'P3', created: '2026-12-20T10:00:00Z', next: 1 },
+    { repo: 'sample', card: null, issue: 50, title: 'Follow-up P3', url: `${P}/50`, priority: 'P3', followup: true, created: '2026-12-20T11:00:00Z', next: 2 },
+    { repo: 'sample', card: null, issue: 22, title: 'Snap P1', url: `${P}/22`, priority: 'P1', created: '2026-12-20T12:00:00Z', next: 3 },
+    { repo: 'sample', card: null, issue: 20, title: 'Snap P2', url: `${P}/20`, priority: 'P2', created: '2026-12-20T13:00:00Z', next: 4 },
+  ];
+  b.issuesNow = {
+    at: tLine,
+    issues: [
+      { issue: 77, title: 'Owner held P1', priority: 'P1', areas: [], held: false, now: false },
+      { issue: 99, title: 'New P1', priority: 'P1', areas: [], held: false, now: false },
+    ],
+  };
+  next(w, d);
+
+  assert.deepEqual(
+    inCol(w, 'queue'),
+    [21, 50, 22, 77, 99, 20],
+    'pinned #21 and follow-up #50 lead #22, released #77, justAdded #99, and P2 #20'
+  );
+});
+
+// E3 (#3928): a newer raw control answer (e.g. Pause) lacks unsaved start-rule holds from watchissues.py
+// (adopted()/heldnew()/filedheld()); a held issuesNow row stays in Held Back until startSeen lists the issue.
+test('Queue Studio issuesNow: newer Pause answer keeps unsaved held row in Held Back until startSeen releases it', async () => {
+  const tSnap = '2026-12-21T12:00:00Z';
+  const tLine = '2026-12-21T12:01:00Z';
+  const tPause = Date.parse('2026-12-21T12:01:30Z');
+  const tRelease = Date.parse('2026-12-21T12:01:40Z');
+  const w = v2({ list: ['board', 'board-loop'], query: '?tab=overview&view=board' });
+
+  const d = studioData();
+  d.panels.board.data.readAt = tSnap;
+  d.panels.board.data.streamLive = true;
+  d.panels.board.data.issuesNow = {
+    at: tLine,
+    issues: [{ issue: 99, title: 'Collaborator issue', priority: 'P1', areas: [], held: true, now: false }],
+  };
+  next(w, d);
+  assert.equal(bcard(w, 99).dataset.col, 'held', '#99 starts in Held Back from issuesNow');
+
+  // Pause answer is newer than tLine and its raw control.json lacks #99 in held and startSeen.
+  w.reply = record({ mode: 'pause', held: [], startSeen: [] }, tPause);
+  shown(w, 'board-loop').querySelector('[data-act="pause"]').click();
+  await settle(); await settle();
+  // Return from board-loop's view to board so the Queue panel redraws.
+  shown(w, 'board');
+  assert.equal(bcard(w, 99).dataset.col, 'held', 'newer Pause reply without startSeen keeps #99 in Held Back');
+
+  // Once the owner releases #99, startSeen includes 99 and it moves to Up Next.
+  w.DASH_APP.control.answered(null, 'sample', { ...CONTROL, mode: 'pause', held: [], startSeen: [99] }, tRelease, false);
+  assert.equal(bcard(w, 99).dataset.col, 'queue', 'newer control reply with #99 in startSeen moves #99 to Up Next');
+});

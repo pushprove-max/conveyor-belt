@@ -201,9 +201,10 @@
     const h = S.ctx.h, ctx = S.ctx, head = h('div', 'board-insp-head');
     head.append(ctx.issueLink(item));
     if (item.priority) head.append(metaChip(item.priority, item.priority === 'P0' || item.priority === 'P1' ? 'warn' : 'quiet'));
+    if (item.justAdded) head.append(metaChip('just added', 'quiet'));
     if (item.followup) head.append(ctx.chip('Follow-up', 'info'));
     if (item.retried) head.append(metaChip('Retried', 'quiet'));
-    if (col === 'queue' && num(item.next) !== null) head.append(h('span', 'board-from', item.next === 1 ? 'Next in queue' : `#${item.next} in queue`));
+    if (!item.justAdded && col === 'queue' && num(item.next) !== null) head.append(h('span', 'board-from', item.next === 1 ? 'Next in queue' : `#${item.next} in queue`));
     if (ext && !inDrawer) head.append(ext);
     return head;
   }

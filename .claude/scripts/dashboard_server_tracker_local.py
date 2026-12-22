@@ -227,9 +227,23 @@ def validate_comment_body(body, check_extra):
 # Appended to dashboard_server_tracker._HOST_COMMON (reusing out, read_pack, run_conv) and run on the Conveyor host.
 # Reuses conveyor/pylib/tracker, conveyor/pylib/foreman/filing_donewhen.py, and conveyor.sh control.
 LOCAL_HOST_BODY = r'''
+from pylib import local_checkout
 from pylib.foreman import filing_donewhen
-from pylib.tracker import get_tracker
+from pylib.tracker import get_tracker, local as tlocal
 from pylib.tracker.base import TrackerError
+
+def touch_wake(root):
+    try:
+        st = local_checkout.state_dir_for_main(root, tlocal._read_host_config(os.environ))
+        if not os.path.isdir(st):
+            return
+        fd = os.open(os.path.join(st, "loop.wake"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+        try:
+            os.utime(fd, None)
+        finally:
+            os.close(fd)
+    except (OSError, TrackerError, ValueError):
+        pass
 
 def read_tracker_cfg(root):
     exists, doc = read_pack(root)
@@ -287,6 +301,7 @@ try:
         dest = payload.get("destination", "held")
         ctl_cmd = "hold" if dest == "held" else "release"
         cr = run_conv(engine, root, ["control", ctl_cmd, str(issue["number"])], timeout=20)
+        touch_wake(root)
         if cr.returncode != 0:
             err = (cr.stderr or cr.stdout or f"control {ctl_cmd} failed").strip()
             out({"ok": False, "issue": issue, "destination": dest, "error": f"issue #{issue['number']} created, but could not place in {dest}: {err}"}, 1)

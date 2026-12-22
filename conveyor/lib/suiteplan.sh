@@ -254,6 +254,7 @@ spfileone() { # <title> <body> <area> <item desc> <plural: cards|batches> <stdou
       locked control release "$ref" > /dev/null 2>&1 \
         || { echo "conveyor: #$ref is filed, but could not be queued: release it (conveyor.sh control release $ref), as a project whose new issues start held holds it" >&2; qerr=1; }
     fi
+    waketouch
     ref=#$ref
   fi
 }

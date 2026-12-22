@@ -927,5 +927,31 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         self.assertEqual(snap_benefit.benefityes(iss, r, ["owner"], edit_history=False)[0]["benefitYes"], False)
 
 
+    def test_board_issues_now_and_stream_live_parity(self):
+        """Bug caught: panels.py and dashboard_panels.sh diverging on board.streamLive / board.issuesNow or leaking
+        issuesNow when a record is stale or the payload is malformed."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        line = {
+            "at": "2026-12-09T12:01:00Z",
+            "issues": [{"issue": 99, "title": "Just filed", "priority": "P1", "areas": ["area:ui"], "held": True, "now": False}],
+        }
+        conv["records"][0]["live"] = True
+        conv["records"][0]["issuesNow"] = line
+        conv["records"][1]["live"] = False
+        conv["records"][1]["issuesNow"] = line
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
+        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
+        py_out = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))
+        self.assertTrue(py_out["panels"]["board"]["data"]["streamLive"])
+        self.assertEqual(py_out["panels"]["board"]["data"]["issuesNow"], line)
+        self.assertFalse(py_out["panels"]["board"]["data"]["others"]["p1"]["streamLive"])
+        self.assertIsNone(py_out["panels"]["board"]["data"]["others"]["p1"]["issuesNow"])
+        # Malformed issuesNow is dropped identically on both paths.
+        conv["records"][0]["issuesNow"] = {"at": 123, "issues": []}
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
+        self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
+        self.assertIsNone(json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))["panels"]["board"]["data"]["issuesNow"])
+
+
 if __name__ == "__main__":
     unittest.main()

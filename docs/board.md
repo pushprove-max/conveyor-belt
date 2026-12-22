@@ -792,10 +792,14 @@ high". When the effort is not known, it shows the model alone. The head of the c
 measure **Cost so far** shows the card's dollars, and a count tile shows its tokens, for example **412k tokens**.
 Before Conveyor reads a token, the tile is not there.
 
-A new issue shows in Queue when the loop next asks GitHub for the open issues, before each pick. When the loop does not
-run, it shows when the Board's feed next asks GitHub. An issue that you release shows in Queue when the Board next reads
-Conveyor. A card that the loop picks shows on the belt at once, with its title, issue and step, and its issue leaves
-Queue. Until the next snapshot is made, it shows "new card: details come with the next snapshot" in place of its model, and it has no cost or track.
+A new issue shows in **Up Next** or **Held Back** within seconds of the feed reading it from GitHub or the local
+tracker, with its title and priority. An issue filed from the Board, `plan file` or `planissues` wakes the feed to read
+the open issues at once. Until a newer snapshot includes it, a new issue shows "just added" and sits at the end of its
+priority, after pinned items and follow-ups. An issue whose hold changes moves between **Up Next** and **Held Back** at
+once, without "just added". A snapshot whose build began after that update replaces it. An older snapshot keeps the row
+in place. When the feed is down or stale, the Board shows the snapshot alone, with its age. A card that the loop picks
+shows on the belt at once, with its title, issue and step, and its issue leaves Queue. Until the next snapshot is made,
+it shows "new card: details come with the next snapshot" in place of its model, and it has no cost or track.
 
 The Declined panel's heading has two buttons that dismiss lines for good. **Dismiss all shown (n)** dismisses the
 lines that the panel shows now. **Dismiss all (n)** dismisses every line that the panel counts, also the lines it does

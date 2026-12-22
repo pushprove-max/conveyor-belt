@@ -10,6 +10,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branchretry.sh" # brsetup()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh" # tasetup()
 
 # Bug it catches: a card that began its land step (capmark c9 land) left the cap count with no wake, so the loop slept
 # on to its turn's timer with a place free. The wake comes once the mark is written (wakeloop logs the mark it reads),
@@ -97,4 +98,36 @@ t_wakeretrycardheld() {
   jq -e --arg c "$BRC" 'any(.cards[]; .card == $c and .held == true)' "$ST/testactions/cards.json" > /dev/null \
     || fail "retry $BRC --fresh did not leave its entry held: $out $(cat "$ST/testactions/cards.json")"
   [ ! -e "$ST/loop.wake" ] || fail "retry $BRC --fresh, which left the card held, woke the loop: $out"
+}
+
+# Bug it catches (#3928, E2): testissue() (default start=queue, rules.testissues=true) and spfileone() (suite-plan file
+# with neither --held nor --queue), and both when held with no loop running, filed GitHub issues without touching
+# loop.wake, so watch.py waited up to GITHUB_EVERY instead of reading the issue list at once.
+t_wakefileissue() {
+  local spid=1234567890ab out
+  tasetup
+  # Default control record: start=queue, rules.testissues=true, no loop running.
+  rm -f "$ST/loop.wake"
+  out=$(CONVEYOR_FOREMAN='' CLAUDE_CODE_SESSION_ID='' loop testissue tests/x.test.sh "Speed up x" $'Body text\n\n## Done when\n- Faster.' 2>&1) \
+    || fail "testissue (start=queue) failed: $out"
+  [ -e "$ST/loop.wake" ] || fail "testissue (start=queue) did not touch loop.wake with no loop running: $out"
+
+  # start=held with no loop running: tahold runs control hold, whose wakeloop returns without touching loop.wake.
+  loop control start held > /dev/null 2>&1 || fail "start held failed"
+  rm -f "$ST/loop.wake"
+  out=$(CONVEYOR_FOREMAN='' CLAUDE_CODE_SESSION_ID='' loop testissue tests/x.test.sh "Speed up x held" $'Body text\n\n## Done when\n- Faster.' 2>&1) \
+    || fail "testissue (start=held) failed: $out"
+  [ -e "$ST/loop.wake" ] || fail "testissue (start=held) did not touch loop.wake with no loop running: $out"
+
+  # spfileone() via suite-plan file (start=queue, neither held nor queued, no loop running).
+  loop control start queue > /dev/null 2>&1 || fail "start queue failed"
+  mkdir -p "$ST/testactions"
+  jq -cn --arg id "$spid" \
+    '{id: $id, action: "suite-plan", state: "done",
+      cards: [{n: 1, wave: 1, depends: [], title: "Plan card", body: "## Cause\nSlow\n\n## Done when\n- Faster"}]}' \
+    > "$ST/testactions/$spid.json" || fail "seed suite-plan record"
+  rm -f "$ST/loop.wake"
+  out=$(CONVEYOR_FOREMAN='' CLAUDE_CODE_SESSION_ID='' loop suite-plan file "$spid" 2>&1) \
+    || fail "suite-plan file (start=queue) failed: $out"
+  [ -e "$ST/loop.wake" ] || fail "suite-plan file (start=queue) did not touch loop.wake with no loop running: $out"
 }

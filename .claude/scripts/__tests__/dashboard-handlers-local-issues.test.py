@@ -220,6 +220,20 @@ class LocalIssueRoutes(unittest.TestCase):
                              capture_output=True, text=True, check=True)
         self.assertIn('.claude/scripts/dashboard_server_tracker_local.py', res.stdout.splitlines())
 
+    def _seed_stale_wake(self, repo):
+        # Bug caught (#3928): creating an issue in the Board did not touch loop.wake when no loop ran, delaying watch.py.
+        wake_path = os.path.join(repo, 'conveyor', 'state', 'loop.wake')
+        self.assertTrue(os.path.exists(wake_path), 'create did not touch loop.wake with no loop running')
+        with open(wake_path, 'w', encoding='utf-8') as f:
+            f.write('123456\n')
+        os.utime(wake_path, (1_700_000_000, 1_700_000_000))
+        return wake_path
+
+    def _assert_wake_advanced(self, wake_path):
+        with open(wake_path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), '123456\n', 'touch_wake clobbered existing wake timestamp')
+        self.assertGreater(os.stat(wake_path).st_mtime, 1_700_000_000, 'second create did not advance loop.wake mtime')
+
     def test_host_driver_state_storage_lifecycle(self):
         # Bug caught: local-create/list/get/patch/comment failing to persist Markdown, update control.json Held/Queue, or enforce issueform on host.
         with tempfile.TemporaryDirectory() as td:
@@ -239,12 +253,14 @@ class LocalIssueRoutes(unittest.TestCase):
             self.assertEqual(held_issue['number'], 1)
             self.assertEqual(held_issue['milestone'], {'title': 'v1'})
             self.assertIn(1, _read_control(repo).get('held', []))
+            wake_path = self._seed_stale_wake(repo)
 
             r_queue = _local_driver_exec('create', {
                 'title': 'Queued item', 'body': VALID_BODY, 'labels': ['P0'], 'destination': 'queue', 'author': 'owner',
             }, repo, env_extra)
             self.assertEqual(r_queue.returncode, 0, r_queue.stdout + r_queue.stderr)
             self.assertEqual(json.loads(r_queue.stdout)['issue']['number'], 2)
+            self._assert_wake_advanced(wake_path)
             ctl = _read_control(repo)
             self.assertNotIn(2, ctl.get('held', []))
             self.assertIn(2, ctl.get('startSeen', []))
