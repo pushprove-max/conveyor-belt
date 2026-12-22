@@ -245,3 +245,124 @@ t_willchecknofold() {
   ! grep -qF '×' "$d/nofold.wc" \
     || fail "distinct or same-review findings got a recurrence count: $(cat "$d/nofold.wc")"
 }
+
+# Bug it catches (#3974): filtering findings by path before the rest of shown(), skipping record reads when no file is
+# named, or dropping non-review lines before jq changed willcheck()'s output (round numbers across archive and live
+# records, ×N folding, order, tail/reason fallback less declined, reused reviews, LIMIT CONFLICT), or read archives
+# when the issue names no file.
+t_willcheckequiv() {
+  local d iss nofile own now
+  setup '[]'
+  d=$T/$CASE
+  now=1782777600
+  iss=$(issue 10 2026-01-01 | jq -c '.body = "Update `lib/a.sh` and `lib/b.sh`.\n\n## Done when\n- Keeps state"')
+  nofile='{"title":"General cleanup","body":"No paths here.\n\n## Done when\n- Keeps state"}'
+  own='{"line":"[P2] lib/z.sh:3 `keep()` drops empty output."}'
+  mkdir -p "$ST/archive"
+  jq -cn --argjson now "$now" '
+    {card: "c0", issue: 10, step: "picked", time: ($now - 40 * 86400 | todate), result: "ok"},
+    {card: "c2", issue: 10, step: "review", time: ($now - 35 * 86400 | todate), result: "NO-GO",
+      judge: {accepted: [{n: 1, finding: "[P2] lib/a.sh:5 older archived round.", reason: "real", cost: "none"}]}},
+    {card: "c1", issue: 10, step: "review", time: ($now - 5 * 86400 | todate), result: "NO-GO",
+      judge: {accepted: [{n: 1, finding: "[P2] lib/a.sh:10 `parse()` drops blank lines.", reason: "real", cost: "none"}]}},
+    {card: "c3", issue: 10, step: "review", time: ($now - 6 * 86400 | todate), result: "NO-GO",
+      judge: {accepted: [{n: 1, finding: "[P2] lib/other.sh:9 unnamed archived finding.", reason: "real", cost: "none"}]}}' \
+    | gzip -c > "$ST/archive/cards-2026-05.jsonl.gz" || fail "cards archive could not be written"
+  {
+    printf '%s\n' '{"card":"c4","issue":10,"step":"blocked","time":"2026-06-25T00:00:00Z","result":"ok"}'
+    printf '%s\n' '{"card": "c4", "issue": 10, "step": "review", "time": "2026-06-26T00:00:00Z", "result": "NO-GO", "tail": "[P2] lib/b.sh:14 accepted from tail.\n[P2] lib/b.sh:15 declined from tail.\n[P2] lib/other.sh:8 unnamed from tail.", "judge": {"declined": [{"n": 2, "finding": "[P2] lib/b.sh:15 declined from tail."}]}}'
+  } | gzip -c > "$ST/archive/retried-2026-05.jsonl.gz" || fail "retried archive could not be written"
+  jq -cn --argjson now "$now" '
+    {card: "c5", issue: 10, step: "build", time: ($now - 3 * 86400 | todate), result: "ok"},
+    {card: "c5", issue: 10, step: "review", time: ($now - 3 * 86400 | todate), result: "NO-GO",
+      judge: {accepted: [
+        {n: 1, finding: "[P2] LIMIT CONFLICT: rule line | lib/b.sh:12 -> drops trailing slash.", reason: "real", cost: "none"},
+        {n: 2, finding: "[P2] LIMIT CONFLICT: rule line | lib/other.sh:12 -> unnamed conflict.", reason: "real", cost: "none"}]}},
+    {card: "c6", issue: 10, step: "review", time: ($now - 3 * 86400 | todate), result: "NO-GO",
+      reused: "2026-06-26T00:00:00Z", tail: "[P2] lib/b.sh:99 reused must not appear."}' \
+    >> "$ST/retried.jsonl" || fail "live retried records could not be written"
+  jq -cn --argjson now "$now" '
+    {card: "c2", issue: 10, step: "landed", time: ($now - 2 * 86400 | todate), result: "ok", reason: "saw \"step\":\"review\""},
+    {card: "c2", issue: 10, step: "review", time: ($now - 2 * 86400 | todate), result: "NO-GO",
+      judge: {accepted: [{n: 1, finding: "[P1] lib/a.sh:42 `parse()` drops blank lines.", reason: "real", cost: "none"}]}},
+    {card: "c7", issue: 10, step: "review", time: ($now - 1 * 86400 | todate), result: "NO-GO",
+      reason: "[P2] lib/a.sh:21 fallback from reason."}' \
+    >> "$ST/cards.jsonl" || fail "live card records could not be written"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    willcheck c99 "$ISS" > "$d/got.wc" || exit 11'
+  [ "$RC" = 0 ] || fail "willcheck equiv failed (exit $RC): $(cat "$d/run.out")"
+  # Compare byte for byte against the exact output captured from unmodified HEAD before #3974.
+  cat > "$d/exp.wc" <<'EOF'
+# What the review will check
+Done when (D1 first):
+- D1 (behaviour): wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in the diff before you read what the issue says the change does. Trace it with a concrete input. Show a concrete, reachable trigger path for each finding, flag harmful defenses (swallowed errors, dead shims, redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
+- reuse: Search the repo for existing equivalents before approving new helpers. A change that writes its own copy of a helper, parser, formatter or fact the project already has, in place of using it, is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).
+Accepted findings (30d; unfold: conveyor.sh history reviews|excerpts <card>):
+- lib/a.sh:21 fallback from reason. (c7 r1)
+- lib/a.sh:42 `parse()` drops blank lines. ×2 (c2 r2)
+- lib/b.sh:12 -> drops trailing slash. (c5 r1)
+- lib/b.sh:14 accepted from tail. (c4 r1)
+EOF
+  cmp -s "$d/exp.wc" "$d/got.wc" \
+    || fail "willcheck output changed: $(diff -u "$d/exp.wc" "$d/got.wc")"
+  # Issue naming no file must read no archive at all (even when an archive is corrupt) and still show $own.
+  printf 'not gzip\n' > "$ST/archive/cards-2026-06.jsonl.gz" || fail "corrupt archive could not be written"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  NOFILE=$nofile FIXOWN=$own NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    willcheck c99 "$NOFILE" "$FIXOWN" > "$d/nofile.wc" || exit 12'
+  [ "$RC" = 0 ] || fail "willcheck read archives for an issue naming no file (exit $RC): $(cat "$d/run.out")"
+  grep -qxF -- '- lib/z.sh:3 `keep()` drops empty output.' "$d/nofile.wc" \
+    || fail "willcheck dropped \$own when the issue named no file: $(cat "$d/nofile.wc")"
+}
+
+# Bug it catches (#3974): running the full text analysis (healskeys) on findings for files the card does not name, or
+# swallowing archive read errors behind the review-line prefilter (grep).
+t_willcheckskip() {
+  local d iss now
+  setup '[]'
+  d=$T/$CASE
+  now=1782777600
+  iss=$(issue 11 2026-01-01 | jq -c '.body = "Update `lib/a.sh`.\n\n## Done when\n- Keeps state"')
+  mkdir -p "$ST/archive"
+  jq -cn --argjson now "$now" '
+    {card: "c1", issue: 11, step: "review", time: ($now - 1 * 86400 | todate), result: "NO-GO",
+      judge: {accepted: [
+        {n: 1, finding: "[P2] lib/other.sh:9 UNNAMED_ANALYSED finding on other file.", reason: "real", cost: "none"},
+        {n: 2, finding: "[P2] lib/a.sh:7 kept named finding.", reason: "real", cost: "none"}]}}' \
+    >> "$ST/cards.jsonl" || fail "review records could not be written"
+  # Wrap healskeys with halt_error (not caught by try/catch) so any full analysis of an unnamed-file finding fails.
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    HEALSKEYS="${HEALSKEYS/def healskeys: exk |/def healskeys: if contains(\"UNNAMED_ANALYSED\") then (\"healskeys-ran-on-unnamed\\n\" | halt_error(99)) else exk end |}"
+    willcheck c99 "$ISS" > "$d/skip.wc" 2> "$d/skip.err" || exit 11'
+  [ "$RC" = 0 ] || fail "willcheck ran full analysis on an unnamed-file finding (exit $RC): $(cat "$d/skip.err" "$d/run.out")"
+  grep -qxF -- '- lib/a.sh:7 kept named finding. (c1 r1)' "$d/skip.wc" \
+    && ! grep -qF 'lib/other.sh' "$d/skip.wc" \
+    || fail "willcheck skip output wrong: $(cat "$d/skip.wc")"
+  # Prove the sentinel fires when healskeys actually runs (named file).
+  jq -cn --argjson now "$now" '
+    {card: "c2", issue: 11, step: "review", time: ($now - 1 * 86400 | todate), result: "NO-GO",
+      judge: {accepted: [{n: 1, finding: "[P2] lib/a.sh:8 UNNAMED_ANALYSED named sentinel.", reason: "real", cost: "none"}]}}' \
+    >> "$ST/cards.jsonl" || fail "sentinel record could not be written"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    HEALSKEYS="${HEALSKEYS/def healskeys: exk |/def healskeys: if contains(\"UNNAMED_ANALYSED\") then (\"healskeys-ran-on-unnamed\\n\" | halt_error(99)) else exk end |}"
+    willcheck c99 "$ISS" > "$d/probe.wc" 2> "$d/probe.err"'
+  [ "$RC" != 0 ] && grep -qF 'healskeys-ran-on-unnamed' "$d/probe.err" \
+    || fail "healskeys sentinel did not fire on a named-file finding (exit $RC): $(cat "$d/probe.err")"
+  # Corrupt cards and retried archives must still fail willcheck() when the issue names a file.
+  printf 'not gzip\n' > "$ST/archive/cards-2026-06.jsonl.gz" || fail "corrupt cards archive could not be written"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    willcheck c99 "$ISS" > "$d/badc.wc" 2> "$d/badc.err"'
+  [ "$RC" != 0 ] && grep -qF 'willcheck: the card records could not be read' "$d/badc.err" \
+    || fail "willcheck did not fail on corrupt cards archive (exit $RC): $(cat "$d/badc.err")"
+  rm -f "$ST/archive/cards-2026-06.jsonl.gz"
+  printf 'not gzip\n' > "$ST/archive/retried-2026-06.jsonl.gz" || fail "corrupt retried archive could not be written"
+  # shellcheck disable=SC2016 # expanded inside fx_in with the engine loaded
+  ISS=$iss NOW=$now fx_in 'd=$T/$CASE; export CONVEYOR_NOW=$NOW
+    willcheck c99 "$ISS" > "$d/badr.wc" 2> "$d/badr.err"'
+  [ "$RC" != 0 ] && grep -qF 'willcheck: the card records could not be read' "$d/badr.err" \
+    || fail "willcheck did not fail on corrupt retried archive (exit $RC): $(cat "$d/badr.err")"
+}

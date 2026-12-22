@@ -239,7 +239,8 @@ archrecs() { # [<the archive files' keys>]
 allrecs() { archrecs && recs; }
 # The archive's lines of <kind> (cards: the card records', or retried) in its files of month <YYYY-MM> and later,
 # oldest month first. A card's lines go to the month of its last line, so a line of that month or later is in one of
-# them: a reader of the last days (willcheck(), lib/willcheck.sh) reads no older file.
+# them: a reader of the last days (willcheck(), lib/willcheck.sh) reads no older file, skips the read when the issue
+# names no file, and keeps only review lines before jq parses them.
 archsince() { # <cards|retried> <YYYY-MM>
   local f m
   for f in "$ARCHIVE/$1"-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do
