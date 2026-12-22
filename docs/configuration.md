@@ -1925,8 +1925,8 @@ remote `servicecheck` passes does it install the commit on this device, refresh 
 ## Standalone terminals
 
 Browser terminals on `/terminal` default to `local` mode when `dashboard-term.json` is absent. In `local` mode,
-requests on this machine that pass normal Board auth and authenticated Board admins connecting remotely use `/terminal`
-directly with their Board session. If `dashboard-term.json` is a symlink, non-regular file, unreadable, or invalid
+signed-in Board admins use `/terminal` directly with their Board session on this machine or remotely. On this machine,
+**No login on this device** also opens `/terminal` when no non-admin session is active. If `dashboard-term.json` is a symlink, non-regular file, unreadable, or invalid
 JSON, terminals fail closed to `off`. Configure them from the command line or through the authenticated admin endpoint
 `POST /api/terms/policy`. The Board never reads terminal enablement from the host file. See
 [Standalone terminals](board.md#standalone-terminals) for page controls and the embedded Pulse dock.
@@ -1934,7 +1934,8 @@ JSON, terminals fail closed to `off`. Configure them from the command line or th
 ### CLI and HTTP enrollment
 
 The policy lives in `dashboard-term.json` beside the Board's login store with file mode `0600`. The server updates it
-atomically under a file lock. When the file is absent, `/terminal` uses `local` mode with your normal Board auth.
+atomically under a file lock. When the file is absent, `/terminal` uses `local` mode for signed-in Board admins (or
+**No login on this device** on loopback when no non-admin session is active).
 Enroll or disable terminals with `dashboard_server.py terminals`:
 
 ```bash
@@ -1945,8 +1946,8 @@ dashboard_server.py terminals admin-mfa --owner <admin> --origin <https-url>
 
 - `off` writes explicit `mode: "off"`, disables `/terminal` and hides the **Terminal** link on the Board until you
   re-enable it from the command line or via `POST /api/terms/policy`.
-- `local` reuses normal Board auth on this machine and for authenticated Board admins remotely, with no separate
-  terminal password or forced authenticator prompt. Explicit `local` mode stays enabled when the owner changes their
+- `local` allows signed-in Board admins (on this machine and remotely) and **No login on this device** on loopback
+  (when no non-admin session is active), with no separate terminal password or forced authenticator prompt. Explicit `local` mode stays enabled when the owner changes their
   password or authenticator settings (a password change still ends old Board sessions). Non-admin members receive
   `403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
   shows that notice. Same-origin and `Host` checks accept an IP literal, `localhost`, `*.local`, `*.ts.net`, `*.lan`,

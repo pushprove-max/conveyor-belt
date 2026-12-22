@@ -82,8 +82,9 @@ Admins can change terminal mode from `/terminal`. Select **Terminal policy** whe
 in the top bar when terminals are enabled.
 
 - **Off** disables browser terminals, revokes active unlock grants and hides the **Terminal** link on the Board.
-- **Local** reuses your normal Board login on this machine and for signed-in Board admins connecting remotely. When
-  you are not signed in and more than one admin account exists, pick an owner admin before saving.
+- **Local** allows signed-in Board admins on this machine and remotely, and allows **No login on this device** on
+  loopback when no non-admin session is active. When you are not signed in and more than one admin account has a
+  password, pick an owner admin before saving.
 - **Remote** (`admin-mfa`) allows remote HTTPS access on an exact origin URL. It requires a signed-in named admin
   session and a fresh authenticator code before saving.
 
@@ -94,8 +95,8 @@ and cannot edit the policy. You can also set the policy from the command line wi
 ### Access and locking
 
 In `local` mode (the default), `/terminal` reuses your normal Board session with no separate terminal password prompt
-and no 15-minute or 8-hour timeout. On this machine, requests that pass normal Board login (or **No login on this
-device**) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
+and no 15-minute or 8-hour timeout. On this machine, signed-in Board admins (or **No login on this device** when no
+non-admin session is active) open terminals directly. Remotely, signed-in Board admins open terminals with their normal Board session, and
 Board restarts leave `conveyor-term` sessions reachable without a separate terminal unlock. Non-admin members receive
 `403` with `admin access is required to use terminals` on `/api/terms` and `/api/terms/<id>/history`, and `/terminal`
 shows that notice. The **Unlock** and **Lock** button in the top bar stays hidden in `local` mode and appears only in
@@ -153,8 +154,9 @@ local and remote sessions, the rail header shows each label separated by a comma
   press `Ctrl+Shift+F` (or `Cmd+F` on macOS) to open it. Plain `Ctrl+F` passes through to the program inside the
   terminal. Press `Enter` for the next match and `Shift+Enter` for the previous match. Select `Aa` to match case, or
   `.*` to search by regular expression. The search bar limits queries to 500 characters. Invalid regular expressions
-  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar, clear
-  highlights, and return focus to the terminal.
+  show **Invalid regex** without stopping the terminal. Press `Escape` or select **×** to close the bar and clear
+  highlights. Focus returns to the terminal, or to the **Find** button on phones and touch screens when **Keyboard** is
+  off.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -233,8 +235,9 @@ local and remote sessions, the rail header shows each label separated by a comma
 - More than one window can attach to and type in the same session at the same time (up to the attachment limit in
   [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
   and writable.
-- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus out of the terminal. When embedded in the Board, it
-  moves focus back to the Board shell.
+- Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus from the terminal pane to the terminal toolbar. When
+  embedded in the Board, press `Ctrl+Shift+Escape`, `Shift+F6`, or `F6` again from that toolbar button to move focus
+  back to the Board shell.
 - Keyboard focus on the first control in the top bar shows a **Skip to terminal** link that moves focus to the
   terminal workspace.
 
@@ -254,7 +257,7 @@ inside the Board tab, the **Pulse** toggle stays hidden and a saved dock state d
 - If your Board session expires (`401`), the dock displays **Board session expired (401)** with a **Sign in again** link.
   Live terminal sessions stay connected.
 - Changing the light or dark theme updates the dock immediately. Closing Pulse removes the iframe and restores focus
-  to the active terminal.
+  to the active terminal, or to the **Pulse** button on phones and touch screens when **Keyboard** is off.
 
 ### Mermaid diagrams
 
@@ -1516,7 +1519,8 @@ When the data does not come, they say why.
 
 Through `POST /control`, you can retry a card from scratch, raise an issue's dollar limit ($1 to $10,000) and retry it,
 or retry without a decision. With `comment-retry`, the Board posts your note on the issue first.
-If the comment fails, the card stays put. A note or a written decision can have up to 500 characters on one line.
+If the comment fails, the card stays put. A `comment-retry` note can have up to 2,500 characters across multiple
+lines. A written decision can have up to 500 characters on one line.
 A number alone selects an option. Send it with `--asked` and the time of the question.
 You can also shut a card, skip its tests to land or fix it, or switch a standing rule on or off.
 Give `undo-auto` the ID of a ruling such as `release 42` to hold that issue again. For `hold 42`, it releases the issue.
@@ -1784,9 +1788,9 @@ The Board records each successful action in the ruling log.
   `updates.mode` in `host.json` is `auto` (the default setting), `updates.pin` is `null`, no update worker holds
   `self-update.lock`, the target is not skipped in `update-dismissed.json` or refused by a project, the target is not
   an ancestor of the running commit and the commit order can be read (fetching the target into `mirror.git` first when
-  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), the last automatic attempt
-  for that target in `self-update-history.jsonl` did not end `failed` (`failed-before`) or `cancelled`
-  (`cancelled-before`, or `history-invalid` when the file is unreadable or a symlink), `updates.when` allows it
+  local repositories do not hold it; otherwise it skips with `older` or `unknown-order`), the last entry for that target
+  in `self-update-history.jsonl` is not an automatic attempt that ended `failed` (`failed-before`) or `idle` with error
+  `cancelled` (`cancelled-before`, or `history-invalid` when the file is unreadable or a symlink), `updates.when` allows it
   (`idle`, or the UTC time is inside `updates.windowUtc`), and no project in `host.json` has a running card, release
   run, card waiting for a machine slot, or ready released issue or queued card (otherwise `self-update apply --auto`
   stops with state `idle` and reason `belt-busy`, writes no restart marker, and never enters the waiting drain). Outside
