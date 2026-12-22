@@ -3,6 +3,7 @@
 // fails and a draw that changes nothing: what the sub-view ribbon, Menu, the Action Dock and the Tests panel show.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { cssAt, read, full, next, tick, cases, panel, iso, settle, deliver, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, coreOf, key, $, V2 } from './dashboard-view.ct2-helpers.mjs';
 
@@ -752,10 +753,47 @@ test('timed-pause menu offers durations, gates 5h reset, and ticks countdown chi
   }
 });
 
-// Stylesheet and HTML head check: jsdom performs no layout or viewport-meta handling, so inspect the shipped text.
-// Bug it catches (#3930 D1/D5): index.html lacked viewport-fit=cover / interactive-widget=resizes-content, or
-// ct-shell.css kept fixed 100dvh without --ct-term-vvh and .term-vv-pin positioning for the embedded Terminal tab.
-test('index.html viewport meta and ct-shell.css embedded Terminal pin rules match soft-keyboard contract', () => {
+// Splits a CSS shorthand value on whitespace outside parentheses so calc(10px + env(...)) stays one token.
+function splitCssValues(val) {
+  const out = [];
+  let cur = '', depth = 0;
+  for (const ch of val.trim()) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) { out.push(cur); cur = ''; }
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+// Applies matching stylesheet rules in cascade order via CSSOM (jsdom drops env() from getComputedStyle).
+function effectiveProps(sheet, selector) {
+  const props = {};
+  for (const rule of sheet.cssRules) {
+    if (rule.type !== 1 || !rule.selectorText?.split(',').some((s) => s.trim() === selector)) continue;
+    const st = rule.style;
+    if (st.padding) {
+      const p = splitCssValues(st.padding);
+      const [t, r = t, b = t, l = r] = p;
+      props.paddingTop = t; props.paddingRight = r; props.paddingBottom = b; props.paddingLeft = l;
+    }
+    for (const k of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'right']) {
+      if (st[k]) props[k] = st[k];
+    }
+  }
+  return props;
+}
+
+// Stylesheet and HTML head check: jsdom performs no layout, viewport-meta handling, or env() in getComputedStyle.
+// Bug it catches (#3930 D1/D5 and follow-up F1): index.html lacked viewport-fit=cover / interactive-widget=resizes-content,
+// ct-shell.css kept fixed 100dvh without --ct-term-vvh and .term-vv-pin positioning for the embedded Terminal tab,
+// @media (max-width: 1400px) reset .topbar horizontal padding to 10px without side safe-area insets on 701px-1400px
+// landscape phones (e.g. 844px), and right-edge .ct-pop, .drawer, and .toast-stack lacked env(safe-area-inset-right).
+test('index.html viewport meta, Terminal pin rules, and landscape safe-area cascade hold across breakpoints', () => {
   assert.match(V2, /<meta\s+name="viewport"\s+content="[^"]*viewport-fit=cover[^"]*interactive-widget=resizes-content[^"]*">/);
   const sheet = read('ct-shell.css');
   assert.match(sheet, /\.ct\[data-ct-dest="terminal"\]\s+body\s*\{[^}]*height:\s*var\(--ct-term-vvh,\s*100dvh\);/);
@@ -766,14 +804,40 @@ test('index.html viewport meta and ct-shell.css embedded Terminal pin rules matc
   assert.match(pinBlock, /right:\s*0;/);
   assert.match(pinBlock, /width:\s*100%;/);
   assert.match(pinBlock, /height:\s*var\(--ct-term-vvh,\s*100dvh\);/);
-  // With viewport-fit=cover, edge-to-edge Board bars and content must clear horizontal safe areas in landscape.
-  for (const sel of ['\\.topbar', '\\.alert-strip', '\\.kpi-strip', '\\.subribbon', '\\.term-view', '\\.main-col']) {
-    assert.match(sheet, new RegExp(`${sel}\\s*\\{[^}]*env\\(safe-area-inset-right\\)[^}]*env\\(safe-area-inset-left\\)`));
+  const dom = new JSDOM('<!doctype html><html><head><style></style></head><body></body></html>');
+  try {
+    const st = dom.window.document.querySelector('style');
+    for (const width of [390, 700, 844, 1100, 1280, 1400, 1440]) {
+      st.textContent = cssAt(width);
+      const topbar = effectiveProps(st.sheet, '.topbar');
+      assert.match(topbar.paddingLeft || '', /env\(safe-area-inset-left\)/, `.topbar padding-left at ${width}px`);
+      assert.match(topbar.paddingRight || '', /env\(safe-area-inset-right\)/, `.topbar padding-right at ${width}px`);
+      if (width <= 1100) {
+        assert.match(topbar.paddingTop || '', /env\(safe-area-inset-top\)/, `.topbar padding-top at ${width}px`);
+      }
+    }
+    // At 844px (notched phone in landscape: matches <=1400 and <=1100, not <=700), every edge-to-edge bar and
+    // right-edge fixed shell part must keep its safe-area insets after the full cascade.
+    st.textContent = cssAt(844);
+    for (const sel of ['.topbar', '.alert-strip', '.kpi-strip', '.subribbon', '.term-view', '.main-col']) {
+      const p = effectiveProps(st.sheet, sel);
+      assert.match(p.paddingLeft || '', /env\(safe-area-inset-left\)/, `${sel} padding-left at 844px`);
+      assert.match(p.paddingRight || '', /env\(safe-area-inset-right\)/, `${sel} padding-right at 844px`);
+    }
+    for (const sel of ['.action-dock', '.drawer']) {
+      assert.match(effectiveProps(st.sheet, sel).paddingRight || '', /env\(safe-area-inset-right\)/, `${sel} padding-right at 844px`);
+    }
+    for (const sel of ['.ct-pop', '.toast-stack']) {
+      assert.match(effectiveProps(st.sheet, sel).right || '', /env\(safe-area-inset-right\)/, `${sel} right at 844px`);
+    }
+    // Phone (<=700px) keeps horizontal safe-area insets on .main-col as well.
+    st.textContent = cssAt(390);
+    const mainPhone = effectiveProps(st.sheet, '.main-col');
+    assert.match(mainPhone.paddingLeft || '', /env\(safe-area-inset-left\)/, '.main-col padding-left at 390px');
+    assert.match(mainPhone.paddingRight || '', /env\(safe-area-inset-right\)/, '.main-col padding-right at 390px');
+  } finally {
+    dom.window.close();
   }
-  assert.match(sheet, /\.action-dock\s*\{[^}]*padding-right:\s*env\(safe-area-inset-right\);/);
-  const phoneBlock = sheet.slice(sheet.indexOf('@media (max-width: 700px)'));
-  assert.match(phoneBlock, /\.topbar\s*\{[^}]*env\(safe-area-inset-top\)[^}]*env\(safe-area-inset-right\)[^}]*env\(safe-area-inset-left\)/);
-  assert.match(phoneBlock, /\.main-col\s*\{[^}]*env\(safe-area-inset-right\)[^}]*env\(safe-area-inset-left\)/);
 });
 
 async function bootTermVv() {
