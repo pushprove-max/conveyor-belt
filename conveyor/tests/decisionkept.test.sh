@@ -53,8 +53,10 @@ t_decidekept() {
   out=$(CONVEYOR_NOW=1764470580 loop decide "$DKC" 2 2>&1) && [[ $out == *"card $DKC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
     || fail "decide $DKC 2 of a card blocked by a Codex build's question failed: $out"
   out=$(loop retry "$DKC" 2>&1) || fail "retry $DKC after the decision failed: $out"
-  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
-  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC did not take a new card: $(cat "$T/$CASE/run.out")"
+  # fx_in puts both streams in run.out, while turnpick reads only pick's stdout; keep stderr (e.g. pickhist's rebuild
+  # notice after loop retry wrote retried.jsonl outside the Zygote state daemon) in pick.err so cut reads only the card.
+  fx_in 'locked pick "" "" "[]" 2> "$T/$CASE/pick.err"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC did not take a new card: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/pick.err" 2>/dev/null)"
   fx_in 'brief "'"$c2"'" "$(testcardissue "'"$c2"'")" header'
   out=$(cat "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [[ $out == *"Add a line to a.txt."*"## Owner decisions"*"### The owner's decision of 2025-11-30T02:43:00Z"*"> Put two in a.txt"* ]] \
@@ -517,8 +519,9 @@ t_answerkeepfile() {
     || fail "the entry of $DKC holds the chosen option although its filing failed: $out"
   jq -cn --arg c "$DKC" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: nothing filed"}' >> "$ST/cards.jsonl"
   out=$(loop retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
-  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
-  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out")"
+  # Same as t_decidekept: keep pick's stderr in pick.err so cut reads only the picked card id from stdout.
+  fx_in 'locked pick "" "" "[]" 2> "$T/$CASE/pick.err"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/pick.err" 2>/dev/null)"
   fx_in 'brief "'"$c2"'" "$(testcardissue "'"$c2"'")" header; . "$HERE/lib/testcardact.sh" && printf "%s\n" "$DECIDENOTE"'; out=$(cat "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [[ $out == *"Fix the long line."* && $out != *"The owner chose option 3"* ]] \
     || fail "the brief of $c2, the next card of the entry of $DKC, holds the answer whose filing failed: $out"

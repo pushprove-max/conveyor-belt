@@ -77,8 +77,10 @@ t_decidefilestale() {
 t_decidefilestale0() {
   dkfollow; dfblock; local out rc c2
   out=$(loop retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
-  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
-  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out")"
+  # Keep pick's stderr (e.g. pickhist's rebuild notice after loop retry wrote retried.jsonl outside the Zygote state
+  # daemon) in pick.err so cut reads only the picked card id from stdout.
+  fx_in 'locked pick "" "" "[]" 2> "$T/$CASE/pick.err"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out") $(cat "$T/$CASE/pick.err" 2>/dev/null)"
   out=$(loop decide "$DKC" 3 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"is in flight"*"conveyor.sh shut $c2"* ]] && [ ! -s "$STUB/filed" ] \
     || fail "decide $DKC 3 of a FILE: option, its entry's card now $c2, did not refuse before filing (exit $rc): $out $(cat "$STUB/filed" 2>/dev/null)"
