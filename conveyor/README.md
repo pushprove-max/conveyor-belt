@@ -1532,11 +1532,14 @@ limit fired is kept as a result), or a run that wrote logs in
 test file and whose output names no failing case, so its only failure is the test command itself. It is also a failed
 run that logged the line `TESTRUN host<TAB><file><TAB><why>`, also when another file of the run failed: the runner
 did not start that file because of a problem of the host, such as no room in the temp space, so the run is not whole.
-The reason is the first such why. A card's run that
-passes is also a run with no result when its list names cases of a file, the file's runner writes case records (see
-below), and no record is of that file: the filter ran no case. Nothing of a run with no result goes to main, to
-`mainred.json`, to a wait for main or to a fix session. The step's `test` line has the reason `no result: <why>`, and
-the test step runs again. This is also true for a card that a restarted loop adopted. After the third such run in a
+The reason is the first such why. A card's run that passes is also a run with no result when its list names cases of a file, the file's runner writes case
+records (see below), and no record is of that file: the filter ran no case. Before the step runs again, Conveyor records
+what that run passed in `<worktree>.rerun`, keeps its `off` lines (flaky cases and cache hits), removes that file's
+`ok`, `fail` and `pass` lines, and adds a `fail` line with no case for that file. The next try skips the files that
+passed and runs that file whole, also when only its `fail` line puts it on the list. The log says
+`its filter (<cases>) ran no case, so <file> runs whole`. A retry of a blocked card gets the changed list. Nothing of a
+run with no result goes to main, to `mainred.json`, to a wait for main or to a fix session. The step's `test` line has
+the reason `no result: <why>`, and the test step runs again. This is also true for a card that a restarted loop adopted. After the third such run in a
 row, the card is blocked with the reason "the changed tests gave no result 3 times in a row". A run that gives a
 result starts the count again. A run in which a test file could not start because of a problem of the host, such as no
 room in the temp folder, is not counted when the runner waited for room for that file (the host file's
