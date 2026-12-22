@@ -38,7 +38,7 @@
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
 # fails, spends or meets a rate limit stops no card. Sourced by commands/plan.sh.
 PLANS=$ST/plans
-PLANUSD0=5       # a plan's cap in dollars when its start gives no --usd
+PLANUSD0=20      # a plan's cap in dollars when its start gives no --usd
 PLANLIMIT=1800   # the seconds one run may take
 PLANTICK=5       # the seconds a quiet Codex run waits before its session file is read again (planwatch())
 PLANTITLE=80     # the most characters of a plan's title in plan list (plantitle())
