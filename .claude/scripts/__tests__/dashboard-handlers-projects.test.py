@@ -570,7 +570,7 @@ PY
         # Bug caught (E3): GET /api/projects/options proposed /repos/<name> instead of deriving a parent folder
         # from host.json records, or returned '/' / traversed paths.
         base_fn = ds._default_folder_base
-        self.assertEqual(base_fn({'root': '/demo', 'bad': '/a/../b', 'ok': '/home/u/work/app/'}), '/home/u/work')
+        self.assertEqual(base_fn({'root': '/demo', 'bad': '/a/../b', 'ok': '/home/dev/work/app/'}), '/home/dev/work')
         self.assertIsNone(base_fn({'root': '/demo'}))
         self.assertIsNone(base_fn({}))
 

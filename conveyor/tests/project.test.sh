@@ -363,7 +363,7 @@ t_projectinspecturl() {
   bare=$T/$CASE/remote.git
   marker=$T/$CASE/bundle-ran
   tok_url='https://glpat-user-tok@gitlab.example.com:8443/grp/sub/app.git'
-  fail_url='https://ghp_tok_9876@github.com/acme/private.git'
+  fail_url='https://ghp_tok_9876@github.example.com/acme/private.git'
 
   pj_make_repo "$seed" main
   printf 'source "https://rubygems.org"\n' > "$seed/Gemfile"
@@ -402,7 +402,7 @@ if [ "\$is_clone" = 1 ]; then
     exit 0
   fi
   if [ "\$prev" = "\$FAIL_URL" ]; then
-    echo "fatal: could not read Password for 'https://ghp_tok_9876@github.com': terminal prompts disabled" >&2
+    echo "fatal: could not read Password for 'https://ghp_tok_9876@github.example.com': terminal prompts disabled" >&2
     exit 128
   fi
 fi
@@ -430,7 +430,7 @@ EOF
   [ "$PJ_RC" = 1 ] && [ -z "$PJ_OUT" ] && [ -n "$PJ_ERR" ] \
     || fail "project inspect failing url should exit 1: rc=$PJ_RC out=$PJ_OUT err=$PJ_ERR"
   [[ $PJ_ERR != *'ghp_tok_9876'* ]] || fail "project inspect leaked token-only origin URL: $PJ_ERR"
-  [[ $PJ_ERR == *'https://github.com'* ]] || fail "project inspect did not keep redacted host in error: $PJ_ERR"
+  [[ $PJ_ERR == *'https://github.example.com'* ]] || fail "project inspect did not keep redacted host in error: $PJ_ERR"
   pj_assert_tmp_clean "failing url inspect"
   pj_assert_no_model_calls "t_projectinspecturl"
 }
@@ -442,14 +442,14 @@ t_projectinspectrefusals() {
   pj_setup_iso
 
   for bad in \
-    'https://user:s3cr3t-pass@github.com/acme/alpha.git' \
+    'https://user:s3cr3t-pass@github.example.com/acme/alpha.git' \
     'https://user:@github.com/acme/alpha.git' \
-    'https://:s3cr3t-pass@github.com/acme/alpha.git' \
-    'ssh://user:s3cr3t-pass@github.com/acme/alpha.git' \
-    'user:s3cr3t-pass@github.com:acme/alpha.git' \
+    'https://:s3cr3t-pass@github.example.com/acme/alpha.git' \
+    'ssh://user:s3cr3t-pass@github.example.com/acme/alpha.git' \
+    'user:s3cr3t-pass@github.example.com:acme/alpha.git' \
     '-u' \
     '--upload-pack=sh' \
-    '-https://user:s3cr3t-pass@github.com/acme/alpha.git' \
+    '-https://user:s3cr3t-pass@github.example.com/acme/alpha.git' \
     'http://github.com/acme/alpha.git' \
     'git://github.com/acme/alpha.git' \
     'file:///tmp/some-repo' \
@@ -469,7 +469,7 @@ t_projectinspectrefusals() {
   done
 
   # Extra argument containing credentials must not be echoed back.
-  pj_run "$PJ_NOGIT" project inspect 'https://github.com/acme/alpha.git' 'https://user:s3cr3t-pass@github.com/acme/b.git' --json
+  pj_run "$PJ_NOGIT" project inspect 'https://github.com/acme/alpha.git' 'https://user:s3cr3t-pass@github.example.com/acme/b.git' --json
   [ "$PJ_RC" = 2 ] && [ -z "$PJ_OUT" ] && [ -n "$PJ_ERR" ] && [[ $PJ_ERR != *'s3cr3t-pass'* ]] \
     || fail "extra arg refusal failed or leaked password: rc=$PJ_RC out=$PJ_OUT err=$PJ_ERR"
   pj_assert_tmp_clean "extra arg refusal"

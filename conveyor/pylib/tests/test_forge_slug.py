@@ -203,8 +203,8 @@ class ParseRemoteTests(unittest.TestCase):
         )
         # Bug caught: token-only origin URLs from git stderr or malformed IPv6 URLs with credentials failing or leaking.
         self.assertEqual(
-            slug.redact_remote_url("https://ghp_secret@github.com"),
-            "https://github.com",
+            slug.redact_remote_url("https://ghp_secret@github.example.com"),
+            "https://github.example.com",
         )
         self.assertEqual(
             slug.redact_remote_url("https://user:s3cret@[::1/acme/app.git"),
