@@ -8,8 +8,9 @@
 # record that spells its checkout another way (a trailing /., a link) is still this checkout's; each main is
 # read whole, NUL-ended, so one with a tab or a newline in it is neither cut short into another path nor passed
 # over. The file is read and replaced under one lock (<host>.lock), so two lanes made at once both stay written.
-# With no host file nothing is written; with one that has no such record, nothing is written and the line says
-# what the Board needs. A file that cannot be written fails.
+# Without a choice JSON, no host file writes nothing, and a host file with no such record writes nothing and names
+# what the Board needs. With a choice JSON, a missing host file or missing record fails without writing.
+# A file that cannot be written fails.
 # Self-contained so conveyor/lanes/research.sh can source it without loading all of conveyor/lib/lane.sh.
 # Remote-vs-local classification, SSH target validation, and canonical remote matching delegate to hostlocal.sh.
 _LANENOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -41,8 +42,8 @@ lanenote_remote_match() { # <host file> <main checkout>
   match_m=${by_idx[$match_i]}
   printf '%s\t%s\n' "$match_i" "$match_m"
 }
-lanenote_write_locked() { # <host file> <lane key> <main checkout> <lane folder> [match index] [match main]
-  local host=$1 key=$2 main=$3 lane=$4 match_i=${5:-} match_m=${6:-} i='' n m
+lanenote_write_locked() { # <host file> <lane key> <main checkout> <lane folder> [match index] [match main] [choice json]
+  local host=$1 key=$2 main=$3 lane=$4 match_i=${5:-} match_m=${6:-} choice=${7:-} i='' n m
   local -a a=()
   ( flock 9 || exit 1
     mapfile -d '' a < <(jq -j '.records | arrays | to_entries[] | select(.value | objects | .main | strings | test("\u0000") | not) | "\(.key)\u0000\(.value.main)\u0000"' "$host")
@@ -57,22 +58,36 @@ lanenote_write_locked() { # <host file> <lane key> <main checkout> <lane folder>
       i=$match_i
     fi
     [ -n "$i" ] || exit 3
-    jq --argjson i "$i" --arg k "$key" --arg w "$lane" '.records[$i].lanes[$k].worktree = $w' "$host" > "$host.lane.$$" && [ -s "$host.lane.$$" ] && mv "$host.lane.$$" "$host"
+    if [ -n "$choice" ]; then
+      jq --argjson i "$i" --arg k "$key" --arg w "$lane" --argjson c "$choice" \
+        '.records[$i].lanes[$k] = ((.records[$i].lanes[$k] // {}) + {worktree: $w} + $c | if .effort == null then del(.effort) else . end)' \
+        "$host" > "$host.lane.$$" && [ -s "$host.lane.$$" ] && mv "$host.lane.$$" "$host"
+    else
+      jq --argjson i "$i" --arg k "$key" --arg w "$lane" '.records[$i].lanes[$k].worktree = $w' "$host" > "$host.lane.$$" && [ -s "$host.lane.$$" ] && mv "$host.lane.$$" "$host"
+    fi
   ) 9>>"$host.lock"
 }
-lanenote() { # <host file> <lane key> <main checkout> <lane folder>
-  local host=$1 key=$2 main=$3 lane=$4 rc=0 match='' match_i='' match_m=''
+lanenote() { # <host file> <lane key> <main checkout> <lane folder> [choice json]
+  local host=$1 key=$2 main=$3 lane=$4 choice=${5:-} rc=0 match='' match_i='' match_m=''
   [ -d "$main" ] || return 1
-  [ -e "$host" ] || return 0
-  lanenote_write_locked "$host" "$key" "$main" "$lane" || rc=$?
+  if [ ! -e "$host" ]; then
+    [ -z "$choice" ] || { echo "conveyor: the host file $host does not exist; cannot save the $key lane choice" >&2; return 1; }
+    return 0
+  fi
+  lanenote_write_locked "$host" "$key" "$main" "$lane" "" "" "$choice" || rc=$?
   if [ "$rc" = 3 ] && match=$(lanenote_remote_match "$host" "$main"); then
     IFS=$'\t' read -r match_i match_m <<<"$match"
     rc=0
-    lanenote_write_locked "$host" "$key" "$main" "$lane" "$match_i" "$match_m" || rc=$?
+    lanenote_write_locked "$host" "$key" "$main" "$lane" "$match_i" "$match_m" "$choice" || rc=$?
   fi
   case $rc in
     0) ;;
-    3) echo "conveyor: the host file $host has no record of this checkout: the Board shows this lane once a record's lanes.$key.worktree names $lane" >&2 ;;
+    3)
+      if [ -n "$choice" ]; then
+        echo "conveyor: the host file $host has no record of this checkout; cannot save the $key lane choice" >&2
+        return 1
+      fi
+      echo "conveyor: the host file $host has no record of this checkout: the Board shows this lane once a record's lanes.$key.worktree names $lane" >&2 ;;
     *) rm -f "$host.lane.$$"; echo "conveyor: the lane's folder $lane could not be written into the host file $host: the Board does not show this lane" >&2; return 1 ;;
   esac
 }

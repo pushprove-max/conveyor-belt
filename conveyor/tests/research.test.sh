@@ -514,12 +514,15 @@ t_lanenote() {
     || fail "wrong missing-record message for research lane: $out"
 
   # 5. Write failure stderr messages (exit 1) and temp-file cleanup for both lanes.
-  # Valid top-level JSON so lanepath() and research.sh read host.json, while .records[0].lanes="bad" makes lanenote's jq write fail.
+  # Fast lane keeps lanes:"bad" so lanepath() succeeds while lanenote()'s jq write fails and removes $host.lane.$$.
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m,lanes:"bad"}]}' > "$host"
   out=$(loop lane fast create 2>&1 >/dev/null) && fail "lane fast create succeeded on unwritable lanes object: $out"
   [[ $out == *"conveyor: the lane's folder $R-fast-lane could not be written into the host file $host: the Board does not show this lane"* ]] \
     || fail "wrong write-failure message for fast lane: $out"
-  out=$(loop lane research create 2>&1 >/dev/null) && fail "lane research create succeeded on unwritable lanes object: $out"
+  compgen -G "$host.lane.*" >/dev/null && fail "left behind temp file after fast lane write failure: $(ls "$host.lane."*)"
+  # Research lane validates host.json lanes before lanenote(), so use valid host.json and a directory at $host.lock.
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host" && rm -f "$host.lock" && mkdir -p "$host.lock"
+  out=$(loop lane research create 2>&1 >/dev/null) && fail "lane research create succeeded on unwritable host lock: $out"
   [[ $out == *"conveyor: the lane's folder $R-research could not be written into the host file $host: the Board does not show this lane"* ]] \
     || fail "wrong write-failure message for research lane: $out"
   compgen -G "$host.lane.*" >/dev/null && fail "left behind temp file after write failure: $(ls "$host.lane."*)"

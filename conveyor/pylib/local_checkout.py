@@ -370,6 +370,27 @@ def _find_record(records, repo):
     return None
 
 
+def find_record(host_cfg, *, main=None, repo=None):
+    """Return the host_cfg record matching repo (when given) else local main (never probing remote records[].main)."""
+    recs = host_cfg.get("records") if isinstance(host_cfg, dict) and isinstance(host_cfg.get("records"), list) else []
+    if repo:
+        return _find_record(recs, repo)
+    if not isinstance(main, str) or not main:
+        return None
+    remote = is_remote_host(host_cfg)
+    for rec in recs:
+        if not isinstance(rec, dict):
+            continue
+        m = rec.get("main")
+        if not (isinstance(m, str) and m and "\0" not in m + main):
+            continue
+        if m == main:
+            return rec
+        if not remote and m.startswith("/") and os.path.exists(m) and os.path.exists(main) and os.path.samefile(m, main):
+            return rec
+    return None
+
+
 def lane_worktree_mains(rec):
     """Owned main checkouts resolved from rec's configured lane worktrees (in LANE_KEYS order)."""
     lanes = rec.get("lanes") if isinstance(rec, dict) else None

@@ -67,6 +67,7 @@ import sys
 import time
 
 from .. import pack as _pack
+from ..local_checkout import find_record as _find_host_record
 from .jqv import JqError, enc, isnum, loads, rx
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -659,25 +660,87 @@ def times_said(state, line):
         print(f"conveyor: {state}/snapshot.json.times could not be written; the timeout has no times line", file=sys.stderr)
 
 
-def research_worktree(host, main, home):
-    """The research lane's worktree for the host record matching main, "" with none."""
-    h = readjson(host)
-    for r in (h.get("records") if isinstance(h, dict) and isinstance(h.get("records"), list) else []):
-        if not isinstance(r, dict):
-            continue
-        m = r.get("main")
-        lanes = r.get("lanes")
-        res = lanes.get("research") if isinstance(lanes, dict) else None
-        w = res.get("worktree") if isinstance(res, dict) else None
-        if not (isinstance(m, str) and m and isinstance(w, str) and w and "\0" not in m + w):
-            continue
-        if m == main or (m.startswith("/") and os.path.exists(m) and os.path.exists(main) and os.path.samefile(m, main)):
-            return home + "/" + w[2:] if w.startswith("~/") else w
-    return ""
+_RESEARCH_CLIS = ("claude", "codex", "opencode", "antigravity")
 
 
-__all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "killed_line", "lastline", "parse", "readjson",
-           "readtext", "research_worktree", "stages_done", "times_add", "times_said", "writeatomic"]
+def _validate_research_obj(obj, *, allow_worktree=False):
+    """Validate a lanes.research mapping; return ('ok', dict) or ('invalid', None)."""
+    if not isinstance(obj, dict):
+        return "invalid", None
+    cli = obj.get("cli")
+    if cli is not None and not (isinstance(cli, str) and cli in _RESEARCH_CLIS):
+        return "invalid", None
+    for k in ("model", "effort"):
+        if k in obj and obj[k] is not None and not (isinstance(obj[k], str) and obj[k]):
+            return "invalid", None
+    if allow_worktree and "worktree" in obj and obj["worktree"] is not None and not isinstance(obj["worktree"], str):
+        return "invalid", None
+    return "ok", obj
+
+
+def _extract_research_lane(container, *, allow_worktree=False):
+    """Extract and validate container['lanes']['research']; return (obj_or_None, 'ok' | 'invalid')."""
+    if not isinstance(container, dict):
+        return None, "ok"
+    lanes = container.get("lanes")
+    if lanes is None:
+        return None, "ok"
+    if not isinstance(lanes, dict):
+        return None, "invalid"
+    res = lanes.get("research")
+    if res is None:
+        return None, "ok"
+    st, validated = _validate_research_obj(res, allow_worktree=allow_worktree)
+    return (validated, "ok") if st == "ok" else (None, "invalid")
+
+
+def _merge_research_lane(host_res, pack_res):
+    """Merge host_res over pack_res per field without carrying pack model/effort across CLIs."""
+    merged = {}
+    h_cli = host_res.get("cli") if host_res else None
+    p_cli = pack_res.get("cli") if pack_res else None
+    same_cli = h_cli is None or (pack_res is not None and h_cli == (p_cli or "claude"))
+    if h_cli is not None or p_cli is not None:
+        merged["cli"] = h_cli if h_cli is not None else p_cli
+    for k in ("model", "effort"):
+        hv = host_res.get(k) if host_res else None
+        pv = pack_res.get(k) if (pack_res and same_cli) else None
+        if hv is not None or pv is not None:
+            merged[k] = hv if hv is not None else pv
+    if not any(k in merged for k in ("cli", "model", "effort")):
+        return None, "missing"
+    if host_res and host_res.get("worktree"):
+        merged["worktree"] = host_res["worktree"]
+    return merged, None
+
+
+def read_research_lane(host_data, pack_data, *, main=None, repo=None):
+    """Read effective lanes.research from host_data record (preferred) falling back to pack_data.
+    Returns (config_dict, None) when configured, or (None, 'missing' | 'invalid-host' | 'invalid-pack')."""
+    pack_res, pack_st = _extract_research_lane(pack_data)
+    if pack_st != "ok":
+        return None, "invalid-pack"
+    rec = _find_host_record(host_data, main=main, repo=repo)
+    host_res, host_st = _extract_research_lane(rec, allow_worktree=True)
+    if host_st != "ok":
+        return None, "invalid-host"
+    return _merge_research_lane(host_res, pack_res)
+
+
+def research_worktree(host, main, home, repo=None):
+    """The research lane's worktree for the host record matching repo (when given) else main, "" with none."""
+    r = _find_host_record(readjson(host), main=main, repo=repo)
+    lanes = r.get("lanes") if isinstance(r, dict) else None
+    res = lanes.get("research") if isinstance(lanes, dict) else None
+    w = res.get("worktree") if isinstance(res, dict) else None
+    if not (isinstance(w, str) and w and "\0" not in w):
+        return ""
+    return home + "/" + w[2:] if w.startswith("~/") else w
+
+
+__all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "killed_line", "lastline", "parse",
+           "read_research_lane", "readjson", "readtext", "research_worktree", "stages_done", "times_add", "times_said",
+           "writeatomic"]
 
 if __name__ == "__main__":  # snaptimesadd (commands/snapshot.sh) runs it by PYMOD: times_add of <state> <line>...
     sys.exit(0 if times_add(*sys.argv[1:]) else 1)

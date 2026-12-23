@@ -7,6 +7,7 @@ import os
 import shlex
 import stat
 import subprocess
+import sys
 
 import dashboard_server_base as _base
 import dashboard_server_control as _control
@@ -342,29 +343,29 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
     )
 
 
-def _term_read_research(main_real):
-    """Read lanes.research dict from main_real/.conveyor/project.json.
-    Returns (research_dict, None) when configured, or (None, 'missing' | 'invalid')."""
+def _term_research_facts_mod():
+    conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+    from pylib.snapshot import facts
+    return facts
+
+
+def _term_read_research(main_real, repo=None):
+    """Read effective lanes.research dict (host record first, falling back to main_real/.conveyor/project.json).
+    Returns (research_dict, None) when configured, or (None, 'missing' | 'invalid-host' | 'invalid-pack')."""
     pack = _term_foreman._term_read_json_nofollow(os.path.join(main_real, '.conveyor', 'project.json'))
-    if not isinstance(pack, dict):
-        return None, 'missing'
-    lanes = pack.get('lanes')
-    if lanes is None:
-        return None, 'missing'
-    if not isinstance(lanes, dict):
-        return None, 'invalid'
-    research = lanes.get('research')
-    if research is None:
-        return None, 'missing'
-    if not isinstance(research, dict):
-        return None, 'invalid'
-    return research, None
+    try:
+        raw_host = _control.host_file()
+    except ValueError:
+        raw_host = {}
+    return _term_research_facts_mod().read_research_lane(raw_host, pack, main=main_real, repo=repo)
 
 
-def _term_read_research_cli(main_real):
-    """Read lanes.research.cli (default 'claude') from main_real/.conveyor/project.json.
-    Returns (cli, None) when configured and valid, or (None, 'missing' | 'invalid')."""
-    research, err = _term_read_research(main_real)
+def _term_read_research_cli(main_real, repo=None):
+    """Read effective lanes.research.cli (default 'claude') from host record or main_real/.conveyor/project.json.
+    Returns (cli, None) when configured and valid, or (None, 'missing' | 'invalid-host' | 'invalid-pack')."""
+    research, err = _term_read_research(main_real, repo=repo)
     if err is not None:
         return None, err
     raw_cli = research.get('cli')
@@ -374,9 +375,9 @@ def _term_read_research_cli(main_real):
     return lane_cli, None
 
 
-def _term_read_research_model(main_real):
-    """Read a valid lanes.research.model string from main_real/.conveyor/project.json, folding Antigravity effort suffixes."""
-    research, err = _term_read_research(main_real)
+def _term_read_research_model(main_real, repo=None):
+    """Read effective lanes.research.model string from host record or main_real/.conveyor/project.json, folding Antigravity effort suffixes."""
+    research, err = _term_read_research(main_real, repo=repo)
     if err is not None:
         return None
     raw_model = research.get('model')
@@ -411,22 +412,22 @@ def _term_local_repo_checkouts():
 
 
 def term_research_clis():
-    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research."""
+    """Return {repo: cli} for owned local main checkouts with a valid lanes.research in host file or pack."""
     _, checkouts = _term_local_repo_checkouts()
     out = {}
     for repo, main_real in checkouts:
-        cli, err = _term_read_research_cli(main_real)
+        cli, err = _term_read_research_cli(main_real, repo=repo)
         if err is None:
             out[repo] = cli
     return out
 
 
 def term_research_models():
-    """Return {repo: model} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.model."""
+    """Return {repo: model} for owned local main checkouts with a valid lanes.research.model in host file or pack."""
     _, checkouts = _term_local_repo_checkouts()
     out = {}
     for repo, main_real in checkouts:
-        model = _term_read_research_model(main_real)
+        model = _term_read_research_model(main_real, repo=repo)
         if model is not None:
             out[repo] = model
     return out
@@ -465,14 +466,20 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
-    _, cli_err = _term_read_research_cli(main_real)
+    _, cli_err = _term_read_research_cli(main_real, repo=repo)
     if cli_err == 'missing':
         raise refuse(
             f'Research lane for {repo} is not configured in .conveyor/project.json. '
             'Set lanes.research and run conveyor.sh lane research create.',
             409, 'invalid-repo',
         )
-    if cli_err == 'invalid':
+    if cli_err == 'invalid-host':
+        raise refuse(
+            f'lanes.research in conveyor/host.json for {repo} is invalid. '
+            'Fix records[].lanes.research (cli: claude, codex, opencode, or antigravity).',
+            409, 'invalid-repo',
+        )
+    if cli_err in ('invalid-pack', 'invalid'):
         raise refuse(
             f'lanes.research in .conveyor/project.json for {repo} is invalid. '
             'Set lanes.research.cli to claude, codex, opencode, or antigravity.',
