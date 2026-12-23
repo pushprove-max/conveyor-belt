@@ -192,6 +192,38 @@ t_runoldprober() {
   [ -e "$STUB/probed" ] || fail "run 1 with a moved pin ended while its machine hold look still ran: $(cat "$STUB/run.out")"
 }
 
+# Bug (1.64.0 release, runoldprober timed out at 60 s): if prober (or keeper) was still running when runends() returned
+# 1 and ended before turnwait() called p_jobruns(), turnwait() dropped it and slept the full IDLE timer (60 s by
+# default). Here machineprobe() waits on a FIFO so runends() always sees it live; the turnwait() wrapper signals it
+# and waits for it (and keeper, if started) before calling the real turnwait(), forcing the exact race without load.
+t_runendsrace() {
+  local w lim
+  setup "[]"; tune '.tunables.idle = 15 | .tunables.poll = 15'; rm -f "$STUB/probed" "$STUB/raced" "$STUB/wait.ms"
+  # run() itself: tests the handoff between runends() and turnwait() inside the loop turn.
+  serveeng "$SRC" 'nojobs; turnupkeep() { :; }
+    stale() { return 0; }; relwait() { return 1; }; machineheld() { echo "the machine hold stands"; }
+    machineprobe() { ev_signal probe_up; ev_wait probe_go 10 && : > "$STUB/probed"; }
+    eval "orig_$(declare -f turnwait)"
+    turnwait() {
+      local s rc=0
+      if [ -n "$prober" ] && [ ! -e "$STUB/raced" ]; then
+        : > "$STUB/raced"
+        ev_wait probe_up 10 && ev_signal probe_go && wait "$prober" 2>/dev/null || :
+        [ -z "${keeper:-}" ] || wait "$keeper" 2>/dev/null || :
+        s=$EPOCHREALTIME
+        orig_turnwait "$@" || rc=$?
+        echo $(( (${EPOCHREALTIME/[.,]/} - ${s/[.,]/}) / 1000 )) > "$STUB/wait.ms"
+        return "$rc"
+      fi
+      orig_turnwait "$@"
+    }
+    run 1' > "$STUB/run.out" 2>&1
+  lim=$(loadlimit 5000 10000) # under IDLE (15 s)
+  [ -e "$STUB/raced" ] && [ -e "$STUB/probed" ] || fail "runendsrace did not exercise the prober race: $(cat "$STUB/run.out")"
+  read -r w < "$STUB/wait.ms" || fail "runendsrace did not record orig_turnwait duration: $(cat "$STUB/run.out")"
+  [ "$w" -lt "$lim" ] || fail "run 1 slept ${w} ms (limit $lim ms; IDLE 15 s) when prober ended between runends() and turnwait(): $(cat "$STUB/run.out")"
+}
+
 # Self-heals entry hd54cd3108e61. Bug it catches: a wake asked for within 2 s of the last one (wakeloop(),
 # lib/control.sh: a card that ends just after a hold's wake, with the loop waiting again) sent nothing, so the loop
 # slept on to its turn's timer. The stand-in loop writes a line into a FIFO at each URG; two calls at once must reach
