@@ -71,12 +71,18 @@
     if (idx < 0 || idx >= lines.length) return -1;
     return lines.slice(0, idx).reduce((sum, s) => sum + s.length + 1, 0) + col;
   }
-  function commonAffixes(a, b) {
+  function commonAffixes(a, b, suffixFirst) {
     const minLen = Math.min(a.length, b.length);
-    let pre = 0;
-    while (pre < minLen && a.charCodeAt(pre) === b.charCodeAt(pre)) pre += 1;
-    let suf = 0;
-    while (suf < minLen - pre && a.charCodeAt(a.length - 1 - suf) === b.charCodeAt(b.length - 1 - suf)) suf += 1;
+    let pre = 0, suf = 0;
+    const matchPre = () => pre < minLen - suf && a.charCodeAt(pre) === b.charCodeAt(pre);
+    const matchSuf = () => suf < minLen - pre && a.charCodeAt(a.length - 1 - suf) === b.charCodeAt(b.length - 1 - suf);
+    if (suffixFirst) {
+      while (matchSuf()) suf += 1;
+      while (matchPre()) pre += 1;
+    } else {
+      while (matchPre()) pre += 1;
+      while (matchSuf()) suf += 1;
+    }
     return [pre, suf];
   }
   function closestInSpan(span, needle, target) {
@@ -87,18 +93,30 @@
     }
     return best;
   }
-  function relocatePrivacyHit(text, hit, baseText) {
-    const origStart = lineColToOffset(baseText, hit.line, hit.start);
-    const origEnd = origStart >= 0 ? origStart + (hit.end - hit.start) : -1;
-    if (origStart < 0 || origEnd > baseText.length || baseText.slice(origStart, origEnd) !== hit.text) return null;
-    const [pre, suf] = commonAffixes(baseText, text);
+  function relocateWithAffixes(text, hit, baseText, origStart, origEnd, [pre, suf]) {
     if (origEnd <= pre) return offsetToLineSlice(text, origStart, origEnd);
     if (origStart >= baseText.length - suf) {
       const delta = text.length - baseText.length;
       return offsetToLineSlice(text, origStart + delta, origEnd + delta);
     }
-    const best = closestInSpan(text.slice(pre, text.length - suf), hit.text, origStart - pre);
-    return best === -1 ? null : offsetToLineSlice(text, pre + best, pre + best + hit.text.length);
+    // Widen by length - 1 so a hit straddling an affix boundary is found without matching wholly unchanged affix duplicates.
+    const pad = Math.max(0, hit.text.length - 1);
+    const from = Math.max(0, pre - pad);
+    const to = Math.min(text.length, text.length - suf + pad);
+    const best = closestInSpan(text.slice(from, to), hit.text, origStart - from);
+    return best === -1 ? null : offsetToLineSlice(text, from + best, from + best + hit.text.length);
+  }
+  function relocatePrivacyHit(text, hit, baseText) {
+    const origStart = lineColToOffset(baseText, hit.line, hit.start);
+    const origEnd = origStart >= 0 ? origStart + (hit.end - hit.start) : -1;
+    if (origStart < 0 || origEnd > baseText.length || baseText.slice(origStart, origEnd) !== hit.text) return null;
+    // Try suffix-first affixes when prefix-first absorbs a surviving hit that shares leading text with a deleted earlier hit.
+    const preFirst = commonAffixes(baseText, text, false);
+    const first = relocateWithAffixes(text, hit, baseText, origStart, origEnd, preFirst);
+    if (first) return first;
+    const sufFirst = commonAffixes(baseText, text, true);
+    if (sufFirst[0] === preFirst[0] && sufFirst[1] === preFirst[1]) return null;
+    return relocateWithAffixes(text, hit, baseText, origStart, origEnd, sufFirst);
   }
   function privacyHitSlice(fieldText, hit, baseText) {
     const text = String(fieldText || '');

@@ -91,6 +91,37 @@ test('privacyHitSlice relocates untouched hits after edits when baseText is supp
   assert.equal(bothSidesEdited.slice(sMid.selStart, sMid.selEnd), home);
 });
 
+// Bug it catches (follow-up to #4010): deleting an earlier hit with its line or trailing space when the next hit
+// shares leading characters made commonAffixes() absorb the start of the surviving hit into pre, leaving an empty
+// search span so Change it selected nothing and dropped surrounding words. Also ensures widening stops before
+// wholly unchanged affix duplicates when editing one of two identical hits and deleting the space between them.
+test('privacyHitSlice finds surviving hit sharing prefix with deleted earlier hit without jumping to affix duplicates', () => {
+  const alice = `${H}/alice`, bob = `${H}/bob`;
+  const multi = `path ${alice}\npath ${bob}`;
+  const bobLine2 = { field: 'body', line: 2, start: 5, end: 5 + bob.length, text: bob, kind: 'home path' };
+  const line1Deleted = `path ${bob}`;
+  const sLine = privacyHitSlice(line1Deleted, bobLine2, multi);
+  assert.equal(line1Deleted.slice(sLine.selStart, sLine.selEnd), bob);
+  assert.deepEqual([sLine.before, sLine.match, sLine.after], ['path ', bob, '']);
+
+  const sameLine = `see ${alice} ${bob}`;
+  const bobSameLine = { field: 'body', line: 1, start: sameLine.indexOf(bob), end: sameLine.indexOf(bob) + bob.length, text: bob, kind: 'home path' };
+  const firstDeleted = `see ${bob}`;
+  const sSame = privacyHitSlice(firstDeleted, bobSameLine, sameLine);
+  assert.equal(firstDeleted.slice(sSame.selStart, sSame.selEnd), bob);
+  assert.deepEqual([sSame.before, sSame.match, sSame.after], ['see ', bob, '']);
+
+  const dup = `a ${bob} ${bob}`;
+  const dup1 = { field: 'body', line: 1, start: 2, end: 2 + bob.length, text: bob, kind: 'home path' };
+  const dup2 = { field: 'body', line: 1, start: dup.lastIndexOf(bob), end: dup.lastIndexOf(bob) + bob.length, text: bob, kind: 'home path' };
+  const dup1EditedTight = `a ${bob.slice(0, -1)}${bob}`;
+  assert.deepEqual([privacyHitSlice(dup1EditedTight, dup1, dup).selStart, privacyHitSlice(dup1EditedTight, dup1, dup).selEnd], [null, null]);
+  assert.equal(dup1EditedTight.slice(privacyHitSlice(dup1EditedTight, dup2, dup).selStart, privacyHitSlice(dup1EditedTight, dup2, dup).selEnd), bob);
+  const dup2EditedTight = `a ${bob}x`;
+  assert.deepEqual([privacyHitSlice(dup2EditedTight, dup2, dup).selStart, privacyHitSlice(dup2EditedTight, dup2, dup).selEnd], [null, null]);
+  assert.equal(dup2EditedTight.slice(privacyHitSlice(dup2EditedTight, dup1, dup).selStart, privacyHitSlice(dup2EditedTight, dup1, dup).selEnd), bob);
+});
+
 // Bug it catches (#4010 slice 2): token hits could be added to the accepted payload, duplicate hits sent twice, or
 // accepted keys for removed hits stayed sticky after a 422 re-check.
 test('accepted-hit helpers exclude tokens, deduplicate payload triples, and prune stale keys', () => {
