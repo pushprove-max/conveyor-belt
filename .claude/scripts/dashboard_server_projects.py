@@ -73,13 +73,10 @@ def fail_bad_remote(detail):
 if remote_url:
     from pylib.forge.slug import parse_remote
     from pylib.projectcheck import apply_remote_defaults
-    is_local = remote_url.startswith(("/", "./", "../", "~/")) or remote_url.lower().startswith("file://")
     try:
         parsed_remote = parse_remote(remote_url)
     except ValueError as e:
         fail_bad_remote(f"invalid remoteUrl: {e}")
-    if parsed_remote is None and not is_local:
-        fail_bad_remote("invalid remoteUrl")
     cfg = apply_remote_defaults(cfg, parsed_remote)
 
 orig_forge = cfg.get("forge", "auto")
