@@ -357,10 +357,32 @@ test('Issue Inspector: Hold and Release hold send control actions and move issue
 
   bcard(w, 77).click();
   w.reply = record({ held: [20] }, T0 + 2000);
+  assert.match(insp(w).textContent, /Release hold to move it to Up Next\./);
+  assert.equal(insp(w).querySelector('[data-act="release"]').getAttribute('aria-label'), 'Release hold on #77 and move it to Up Next');
   insp(w).querySelector('[data-act="release"]').click();
   await settle(); await settle();
   assert.deepEqual(w.posts[1].body, { action: 'release', args: ['77'], repo: 'sample' });
   assert.ok(inCol(w, 'queue').includes(77), '#77 moved into Up Next');
+});
+
+test('Issue Inspector: Release hold names the remaining label instead of promising Up Next', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d = studioData();
+  d.panels.board.data.control.held.push(78);
+  next(w, d);
+  bcard(w, 78).click();
+  const release = insp(w).querySelector('[data-act="release"]');
+  const warning = 'Release hold. It stays held: Held by a label: hold';
+  assert.ok(insp(w).textContent.includes(warning));
+  assert.equal(release.getAttribute('aria-label'), warning);
+  assert.doesNotMatch(insp(w).textContent, /Up Next/);
+  w.reply = record({ held: [77] }, T0 + 1000);
+  release.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts[0].body, { action: 'release', args: ['78'], repo: 'sample' });
+  assert.equal(insp(w).dataset.col, 'held');
+  assert.match(insp(w).textContent, /Held by a label: hold/);
+  assert.doesNotMatch(insp(w).textContent, /Up Next|Held by you/);
 });
 
 // D17: Start now arms on first click and sends POST control now on second click.

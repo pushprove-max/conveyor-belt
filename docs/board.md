@@ -2983,6 +2983,9 @@ the change**) to close them. Read
 the new text, then
 use **Release hold** in the **Issue Inspector** to release the issue again.
 
+If an issue will stay in **Held Back** after you release your hold, the **Issue Inspector** says
+“Release hold. It stays held:” and lists the remaining reasons, such as **Held by a label: hold**.
+
 **All open issues** on **Queue** (**All Open Issues**) has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
