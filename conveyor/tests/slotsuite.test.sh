@@ -59,3 +59,71 @@ t_slotsuitecaller() {
   [ "$got" = "$wantcores" ] \
     || fail "parallel test.full on slot 3 pinned to '$got', want '$wantcores' (usable: ${usable[*]})"
 }
+
+# Issue 3988. Bug it catches: testsuitecores() returned early for alone, so a rerun of a single-command test.full
+# (test.fullPerFile not true) in parallel mode ran on 1 core with thread caps instead of the first pass's core count;
+# refusing every fail line with a case also pinned a one-command suite's rerun to 1 core when its output named the
+# failing case under test.full (E3). Also checks that a single-case rerun stays on 1 core with test.fullPerFile false
+# (E4) and with test.fullPerFile true.
+t_slotsuitererun() {
+  command -v taskset >/dev/null || return 0
+  setup '[]'
+  local usable=() total pool=$T/$CASE/ownpool first rerun named single perfile
+  local probe='#!/usr/bin/env bash
+l=$(taskset -cp "$$"); l=${l##*: }; n=0; IFS=, read -ra r <<<"$l"
+for x in "${r[@]}"; do for ((i = 10#${x%-*}; i <= 10#${x#*-}; i++)); do n=$((n + 1)); done; done
+printf "count=%d GOMAXPROCS=%s\n" "$n" "${GOMAXPROCS-unset}" > "$STUB/cores"'
+  mapfile -t usable < <(slot_cpus)
+  total=${#usable[@]}
+  [ "$total" -ge 2 ] || return 0
+  fx_wt ':' a.test.sh 'exit 0' full.sh "$probe"
+  git -C "$R" update-index --chmod=+x full.sh && git -C "$R" commit -qm 'exec' \
+    && git -C "$FXWT" reset -q --hard "$(git -C "$R" rev-parse HEAD)" || fail "could not mark full.sh executable"
+  tune '.test.full = "./full.sh" | .test.fullPerFile = false'
+  local env='export CONVEYOR_TEST_POOL="'"$total:$pool"'" CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=2; unset CONVEYOR_TEST_SLOT GOMAXPROCS RAYON_NUM_THREADS OMP_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS'
+
+  # 1. Single-command test.full: first pass and rerun (non-file label) both get 2 cores with no thread cap.
+  rm -f "$STUB/cores"
+  fx_in "$env; tests '$FXWT' test.full"
+  [ "$RC" = 0 ] && [ -s "$STUB/cores" ] \
+    || fail "single-command first pass failed (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.test" 2>/dev/null)"
+  first=$(cat "$STUB/cores")
+  [ "$first" = 'count=2 GOMAXPROCS=unset' ] \
+    || fail "single-command first pass got '$first', want 'count=2 GOMAXPROCS=unset'"
+
+  rm -f "$STUB/cores"
+  fx_in "$env; fullalone '$FXWT' '{\"files\":[{\"file\":\"full-checks\",\"cases\":[]}]}' '{\"file\":\"full-checks\",\"case\":null}'"
+  [ "$RC" = 0 ] && [ -s "$STUB/cores" ] \
+    || fail "single-command rerun failed (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.test" 2>/dev/null)"
+  rerun=$(cat "$STUB/cores")
+  [ "$rerun" = "$first" ] \
+    || fail "single-command rerun got '$rerun', want same as first pass '$first'"
+
+  # 2. Single-command test.full with a failing case named under test.full (E3): rerun still gets 2 cores.
+  rm -f "$STUB/cores"
+  fx_in "$env; fullalone '$FXWT' '{\"files\":[{\"file\":\"./full.sh\",\"cases\":[{\"name\":\"loads\"}]}]}' '{\"file\":\"./full.sh\",\"case\":\"loads\"}'"
+  [ "$RC" = 0 ] && [ -s "$STUB/cores" ] \
+    || fail "single-command named-case rerun failed (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.test" 2>/dev/null)"
+  named=$(cat "$STUB/cores")
+  [ "$named" = "$first" ] \
+    || fail "single-command named-case rerun got '$named', want same as first pass '$first'"
+
+  # 3. Single-case rerun of a worktree file with test.fullPerFile false (E4): stays on 1 core with thread cap.
+  rm -f "$STUB/cores"
+  fx_in "$env; fullalone '$FXWT' '{\"files\":[{\"file\":\"a.test.sh\",\"cases\":[{\"name\":\"flips\"}]}]}' '{\"file\":\"a.test.sh\",\"case\":\"flips\"}'"
+  [ "$RC" = 0 ] && [ -s "$STUB/cores" ] \
+    || fail "single-case rerun (fullPerFile false) failed (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.test" 2>/dev/null)"
+  single=$(cat "$STUB/cores")
+  [ "$single" = 'count=1 GOMAXPROCS=1' ] \
+    || fail "single-case rerun (fullPerFile false) got '$single', want 'count=1 GOMAXPROCS=1'"
+
+  # 4. Per-file test.full (test.fullPerFile true): rerun stays on 1 core with thread cap.
+  tune '.test.fullPerFile = true'
+  rm -f "$STUB/cores"
+  fx_in "$env; fullalone '$FXWT' '{\"files\":[{\"file\":\"a.test.sh\",\"cases\":[]}],\"passed\":[\"b.test.sh\"]}' '{\"file\":\"a.test.sh\",\"case\":null}'"
+  [ "$RC" = 0 ] && [ -s "$STUB/cores" ] \
+    || fail "per-file rerun failed (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.test" 2>/dev/null)"
+  perfile=$(cat "$STUB/cores")
+  [ "$perfile" = 'count=1 GOMAXPROCS=1' ] \
+    || fail "per-file rerun got '$perfile', want 'count=1 GOMAXPROCS=1'"
+}

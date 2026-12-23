@@ -4,7 +4,11 @@
 // The box shows the newest full-suite run timed start to end (the snapshot's tests.suiteNow.run: its wall and CPU
 // seconds and its files, and how long it waited for card test runs: yieldLine), the CPU budget of the Target (min) typed (the machine's cores now, tests.suiteNow.cores, x
 // the minutes x 60, as conveyor/tools/suiteaudit.py counts it), and the tmpfs, worker pool and manifest cache chips
-// (the accelerators now, tests.suiteNow.accelerators, so a setting applied shows at once). Plan suite speedup sends POST control {action: suite-plan, args:
+// (the accelerators now, tests.suiteNow.accelerators, so a setting applied shows at once), the last 20 whole-suite
+// run sparklines (tests.suiteNow.trend) with the comparison against the previous full run (tests.suiteNow.comparison:
+// transition counts, skip/todo reporting coverage and a folded list of file changes and top 5 slower files), and a
+// folded list of the top 5 tracked test files by recorded card-test CPU over the last 7 days
+// (tests.suiteNow.weeklyCardCost). Plan suite speedup sends POST control {action: suite-plan, args:
 // [--target, <min>]} (`conveyor.sh testaction suite-plan`); with no Tests model it is disabled and says so. While a plan
 // runs, the box shows a bar of its time used, its text as it comes, Stop (suite-plan [stop, <id>]) and Copy. The newest
 // plan that ended done (tests.suitePlan) opens in a drawer: a checkbox for each TOGGLE line with Apply N settings
@@ -17,7 +21,7 @@
 (function () {
   'use strict';
   let S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, NAME;
+    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, NAME;
   const TARGET = '10';  // the target's minutes until one is typed: suiteaudit.py's default (--target)
   const MINUTES = /^[1-9][0-9]{0,3}$/, MINUTES_MAX = 1440;  // a target, as dashboard_server.py's suite_plan_ok and lib/suiteplan.sh take it
   const FILE_MAX = 4 * 8192;  // the most a filing's texts may be, as dashboard_server.py's SUITE_FILE_BODY
@@ -25,6 +29,18 @@
   const CHIPS = [['testTmpfs', 'tmpfs'], ['test.poolCommand', 'Worker pool'], ['test.cache', 'Manifest cache']];
   const now = () => obj(tests() && tests().suiteNow);
   const suite = () => obj(now() && now().run);
+  const trendRows = () => (now() && Array.isArray(now().trend) ? now().trend.filter(obj) : null);
+  const comparison = () => obj(now() && now().comparison);
+  const weekly = () => obj(now() && now().weeklyCardCost);
+  const cnt = (v) => (num(v) !== null && v >= 0 ? Math.floor(v) : null);
+  const cntText = (v) => { const n = cnt(v); return n === null ? '—' : String(n); };
+  const yieldedSec = (r) => { const y = num(r && r.yieldSec); return y !== null && y > 0 ? y : null; };
+  const BUCKETS = [
+    ['startedFailing', 'Started failing'],
+    ['passedAgain', 'Passed again'],
+    ['added', 'Newly present'],
+    ['absent', 'Absent'],
+  ];
   const plan = () => { const p = obj(tests() && tests().suitePlan); return p && typeof p.id === 'string' ? p : null; };
   const cardsOf = (p) => list(p.cards).filter((c) => obj(c) && num(c.n) !== null && typeof c.title === 'string' && typeof c.body === 'string');
   const togglesOf = (p) => list(p.toggles).filter((t) => obj(t) && typeof t.setting === 'string');
@@ -219,13 +235,217 @@
     return d;
   }
 
+  // Top 5 tracked test files by recorded card-test CPU over the last 7 days (tests.suiteNow.weeklyCardCost), folded
+  // until opened. Clicking a file opens its File Explorer row via goto(file).
+  function weeklyCostPart() {
+    const w = weekly();
+    if (!w) return null;
+    const h = S.ctx.h, d = h('details', 'tests-speed-weekly'), was = S.el && S.el.querySelector('.tests-speed-weekly');
+    d.open = !!(was && was.open);
+    d.append(h('summary', null, 'Most CPU used by card tests · 7 days'));
+    const rows = list(w.top).filter((x) => obj(x) && typeof x.file === 'string' && num(x.cpu) !== null && num(x.runs) !== null).slice(0, 5);
+    if (!rows.length) {
+      d.append(h('p', 'board-from tests-speed-weekly-empty', 'No card-test CPU was recorded in the last 7 days.'));
+    } else {
+      const wrap = h('div', 'tests-speed-weekly-wrap'), table = h('table', 'tests-speed-weekly-table');
+      const thead = h('thead'), hr = h('tr');
+      hr.append(h('th', null, 'File'), h('th', 'tests-speed-weekly-num', 'Recorded CPU'), h('th', 'tests-speed-weekly-num', 'Timed card runs'));
+      thead.append(hr);
+      const tbody = h('tbody');
+      rows.forEach((x) => {
+        const tr = h('tr'), fileTd = h('td'), fileWrap = h('div', 'tests-speed-weekly-file');
+        tr.dataset.item = `weekly:${x.file}`;
+        fileWrap.append(button(x.file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${x.file}`, () => goto(x.file)));
+        if (x.spine === true) fileWrap.append(S.ctx.chip('Spine', 'info'));
+        fileTd.append(fileWrap);
+        tr.append(fileTd, h('td', 'tests-speed-weekly-num', `${one(x.cpu)} CPU s`), h('td', 'tests-speed-weekly-num', String(x.runs)));
+        tbody.append(tr);
+      });
+      table.append(thead, tbody);
+      wrap.append(table);
+      d.append(wrap);
+    }
+    const unm = num(w.unmeasuredRuns), unmeasured = unm !== null && unm > 0 ? Math.floor(unm) : 0;
+    const note = 'Totals sum recorded card-test CPU only; surveys, hand runs, whole-suite runs, reused passes, and carried timings are excluded.'
+      + (unmeasured > 0 ? ` ${plural(unmeasured, 'card run', 'card runs')} in this window had no CPU measurement.` : '');
+    d.append(h('p', 'board-from tests-speed-weekly-note', note));
+    return d;
+  }
+
+  // A sparkline card for one metric across whole-suite runs (reusing parts/metrics-spark.js spark()), marking runs
+  // that waited for card tests (yieldSec > 0) with .spark-yield rings and accessible labels. Returns {card, hasYield}.
+  function sparkCard(runs, key, label, emptyLabel, fmt) {
+    const h = S.ctx.h, card = h('div', 'tests-speed-spark');
+    card.dataset.metric = key;
+    card.append(h('span', 'board-label', label));
+    const vals = runs.map((r) => num(r[key])), have = vals.filter((v) => v !== null);
+    if (have.length < 2) {
+      const msg = have.length === 0 ? `No ${emptyLabel} readings in these runs.` : `Needs two runs with ${emptyLabel} readings.`;
+      card.append(h('p', 'board-from tests-speed-spark-empty', msg));
+      return { card, hasYield: false };
+    }
+    const parts = runs.map((r, i) => {
+      const v = vals[i], y = yieldedSec(r), text = v === null ? 'no reading' : fmt(v);
+      return y !== null ? `run ${i + 1} ${text} (yielded ${clockTook(y)})` : `run ${i + 1} ${text}`;
+    });
+    const marks = [];
+    runs.forEach((r, i) => {
+      const y = yieldedSec(r);
+      if (vals[i] === null || y === null) return;
+      marks.push({
+        i, class: 'spark-yield', r: 3.5,
+        title: `Yielded ${clockTook(y)} for card test runs`,
+        attrs: { 'data-yield-index': String(i) },
+      });
+    });
+    const yieldCount = marks.length;
+    const aria = `${label}, last ${plural(runs.length, 'full run', 'full runs')}: ${parts.join(', ')}`
+      + (yieldCount > 0 ? `. ${plural(yieldCount, 'yielded run', 'yielded runs')} waited for card test runs.` : '');
+    const svg = window.DASH_APP.use('metrics-spark').spark(vals, {
+      class: 'tests-speed-spark-svg', 'aria-label': aria, 'data-yielded': String(yieldCount),
+    }, marks);
+    card.append(svg);
+    return { card, hasYield: yieldCount > 0 };
+  }
+  // Side-by-side Wall time and Recorded CPU sparklines for tests.suiteNow.trend (up to 20 newest eligible runs).
+  function trendPart() {
+    const runs = trendRows();
+    if (runs === null) return null;
+    const h = S.ctx.h;
+    if (runs.length < 2) {
+      const msg = runs.length === 0
+        ? 'No eligible full-suite runs yet. Trends and comparisons start after two full-suite runs.'
+        : 'One full-suite run recorded. One more full-suite run is needed for trends and a comparison.';
+      return h('p', 'tests-fact board-from tests-speed-trend-empty', msg);
+    }
+    const wrap = h('div', 'tests-speed-trend');
+    wrap.append(h('p', 'board-label', `Trend · last ${plural(runs.length, 'full run', 'full runs')}`));
+    const grid = h('div', 'tests-speed-trends');
+    const wall = sparkCard(runs, 'wall', 'Wall time', 'wall time', clockTook);
+    const cpu = sparkCard(runs, 'cpu', 'Recorded CPU', 'recorded CPU', (v) => `${one(v)} CPU s`);
+    grid.append(wall.card, cpu.card);
+    wrap.append(grid);
+    if (wall.hasYield || cpu.hasYield) {
+      wrap.append(window.DASH_APP.use('metrics-spark').legend(S.ctx, [['spark-yield-swatch', 'Yielded run (waited for card tests)']]));
+    }
+    return wrap;
+  }
+  function unknownNoteText(counts) {
+    const unk = cnt(counts.unknown) || 0, lUnk = cnt(counts.latestUnknown) || 0;
+    const bits = [];
+    if (unk > 0) bits.push(`${plural(unk, 'shared file', 'shared files')} had an unknown result and did not count as a pass or fail transition`);
+    if (lUnk > 0) bits.push(`${plural(lUnk, 'file', 'files')} in the latest run had an unknown result (not counted as passing)`);
+    return bits.length ? `${bits.join('. ')}.` : '';
+  }
+  function popNoteText(cmp, prevFiles, latestFiles, added, absent) {
+    const differs = prevFiles !== null && latestFiles !== null && prevFiles !== latestFiles;
+    if (!(cmp.populationChanged === true || differs || added > 0 || absent > 0)) return '';
+    if (differs) return `File count changed: ${prevFiles} in the previous run and ${latestFiles} in the latest run (${added} newly present, ${absent} absent).`;
+    if (prevFiles !== null && latestFiles !== null) return `File set changed: both runs had ${latestFiles} files (${added} newly present, ${absent} absent).`;
+    return `File set changed between the previous and latest runs (${added} newly present, ${absent} absent).`;
+  }
+  // Compact summary comparing the two newest eligible whole-suite runs (tests.suiteNow.comparison), keeping null
+  // skips as unknown and unknown results distinct from passes.
+  function summaryPart(cmp) {
+    const h = S.ctx.h, T = S.ctx.text, counts = obj(cmp.counts) || {}, sk = obj(cmp.skip) || {};
+    const prev = obj(cmp.previous), latest = obj(cmp.latest);
+    const prevFiles = prev ? cnt(prev.files) : null, latestFiles = latest ? cnt(latest.files) : null;
+    const box = h('div', 'tests-fact tests-speed-summary'), row = h('p', 'fact-row');
+    BUCKETS.forEach(([k, label]) => row.append(T.measure(label, cntText(counts[k]))));
+    const skipped = cnt(sk.skipped), todo = cnt(sk.todo);
+    row.append(T.measure('Skipped', skipped === null ? 'unknown' : String(skipped)),
+      T.measure('Todo', todo === null ? 'unknown' : String(todo)));
+    box.append(h('p', 'board-label', 'Since the previous full run'), row);
+    const rep = cnt(sk.reportingFiles), tot = cnt(sk.totalFiles);
+    if (rep !== null || tot !== null) {
+      box.append(h('p', 'board-from tests-speed-skip-coverage', `Counts from ${rep === null ? 'unknown' : rep} of ${tot === null ? 'unknown' : tot} files.`));
+    }
+    const unkNote = unknownNoteText(counts);
+    if (unkNote) box.append(h('p', 'board-from tests-speed-unknown-note', unkNote));
+    const popNote = popNoteText(cmp, prevFiles, latestFiles, cnt(counts.added) || 0, cnt(counts.absent) || 0);
+    if (popNote) box.append(h('p', 'board-from tests-speed-pop-note', popNote));
+    return box;
+  }
+  const activeFiles = () => new Set(list(tests() && tests().files)
+    .filter((f) => window.CT_SHELL.activeTestFile(f) && typeof f.file === 'string')
+    .map((f) => f.file));
+  // Match recent() (parts/tests-actions.js): only active File Explorer rows get a goto button; deleted or untracked
+  // files render as plain text.
+  const fileEl = (file, rows) => (rows.has(file)
+    ? button(file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${file}`, () => goto(file))
+    : S.ctx.h('span', 'tests-result-file', file));
+  function bucketPart(k, label, counts, preview, rows) {
+    const h = S.ctx.h, items = list(preview[k]).filter((f) => typeof f === 'string'), total = cnt(counts[k]);
+    if ((total === null || total === 0) && !items.length) return null;
+    const sec = h('div', 'tests-speed-diff-bucket');
+    sec.dataset.item = `diff-bucket:${k}`;
+    sec.append(h('p', 'board-label', `${label} (${total === null ? items.length : total})`));
+    if (total !== null && total > items.length) {
+      sec.append(h('p', 'board-from tests-speed-diff-more', `Showing ${items.length} of ${total}.`));
+    }
+    if (items.length) {
+      const ul = h('ul', 'tests-list tests-speed-diff-list');
+      items.forEach((file) => {
+        const li = h('li', 'tests-speed-diff-item');
+        li.dataset.item = `diff:${k}:${file}`;
+        li.append(fileEl(file, rows));
+        ul.append(li);
+      });
+      sec.append(ul);
+    }
+    return sec;
+  }
+  function slowerPart(cmp, rows) {
+    const h = S.ctx.h, slowSec = h('div', 'tests-speed-slower');
+    const slower = list(cmp.slower)
+      .filter((x) => obj(x) && typeof x.file === 'string' && num(x.previous) !== null && num(x.latest) !== null && num(x.delta) !== null)
+      .slice(0, 5);
+    slowSec.append(h('h4', 'board-head', 'Largest timing increases'));
+    if (!slower.length) { slowSec.append(h('p', 'board-from tests-speed-slower-empty', 'No comparable timing increases.')); return slowSec; }
+    const wrap = h('div', 'tests-speed-weekly-wrap'), table = h('table', 'tests-speed-weekly-table');
+    const thead = h('thead'), hr = h('tr'), tbody = h('tbody');
+    hr.append(h('th', null, 'File'), h('th', 'tests-speed-weekly-num', 'Previous'),
+      h('th', 'tests-speed-weekly-num', 'Latest'), h('th', 'tests-speed-weekly-num', 'Change'));
+    thead.append(hr);
+    slower.forEach((x) => {
+      const unit = x.metric === 'sec' ? 's' : 'CPU s', tr = h('tr'), fileTd = h('td');
+      tr.dataset.item = `slower:${x.file}`;
+      fileTd.append(fileEl(x.file, rows));
+      tr.append(fileTd, h('td', 'tests-speed-weekly-num', `${one(x.previous)} ${unit}`),
+        h('td', 'tests-speed-weekly-num', `${one(x.latest)} ${unit}`), h('td', 'tests-speed-weekly-num', `+${one(x.delta)} ${unit}`));
+      tbody.append(tr);
+    });
+    table.append(thead, tbody);
+    wrap.append(table);
+    slowSec.append(wrap);
+    return slowSec;
+  }
+  // Collapsible list of comparison buckets and top 5 comparable timing increases. File buttons use act "goto" so
+  // still() (parts/tests-rows.js) keeps them enabled while another Tests action waits for its answer.
+  function changesFold(cmp) {
+    const h = S.ctx.h, counts = obj(cmp.counts) || {}, preview = obj(cmp.preview) || {}, rows = activeFiles();
+    const d = h('details', 'tests-speed-diff'), was = S.el && S.el.querySelector('.tests-speed-diff');
+    d.open = !!(was && was.open);
+    d.append(h('summary', null, 'Changes since previous run'),
+      h('p', 'board-from tests-speed-diff-note', 'Suite outcomes are recorded before isolated reruns, so they differ from causal verdicts.'));
+    const secs = BUCKETS.map(([k, label]) => bucketPart(k, label, counts, preview, rows)).filter(Boolean);
+    if (secs.length) d.append(...secs);
+    else d.append(h('p', 'board-from tests-speed-diff-empty', 'No file transitions or population changes between these runs.'));
+    d.append(slowerPart(cmp, rows));
+    return d;
+  }
+
   function suitePart() {
-    const h = S.ctx.h, el = h('section', 'tests-speed'), a = running(), p = plan();
+    const h = S.ctx.h, el = h('section', 'tests-speed'), a = running(), p = plan(), wc = weeklyCostPart();
+    const tr = trendPart(), cmp = comparison();
     el.append(h('h3', 'board-head', 'Suite speed'), runLine());
     const waited = yieldLine();
     if (waited) el.append(waited);
+    if (tr) el.append(tr);
+    if (cmp) el.append(summaryPart(cmp), changesFold(cmp));
     el.append(targetRow(), chipsRow());
     el.append(a ? runBox(a) : planRow());
+    if (wc) el.append(wc);
     if (p) el.append(drawer(p));
     return el;
   }
@@ -274,7 +494,7 @@
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
+      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
     return { suitePart, editor, fileCards, filedOf, headChips, folded };

@@ -1216,11 +1216,13 @@ value, such as `1` from `slot_mine()`. Where `taskset` is present, the suite run
 its inherited values. A project's runner that wants more cores sources the file
 `CONVEYOR_TEST_SLOTS` names and, for each worker, calls `slot_pool` once, then `slot_take` before the worker,
 `slot_mine` in it and `slot_free` after starting it. A full-suite `test.full` run with `test.fullPerFile` not `true`
-(and no per-file cache run or rerun alone) is one command: in parallel mode on Linux, `slot_suite()` pins it to
+(and no per-file cache run) is one command: in parallel mode on Linux, `slot_suite()` pins it and a whole-suite rerun
+alone (one failed entry, no passed files, and its file equals `test.full` or is not a file in the worktree, with or without a case name) to
 `CONVEYOR_SUITE_AT_ONCE` usable cores (or all usable cores when unset, never a core kept for the user), starting with
 its own slot's core and then other usable cores (which can be other slots' cores), and sets no
 thread cap of `1`; in serial mode it stays on one core with the thread caps above. When such a run is stopped at its
-time limit on one core of a machine with more than one usable core, the cut reason adds `; ran on 1 of <N> cores`. When Conveyor runs a card's failing tests on main next to the
+time limit on one core of a machine with more than one usable core, the cut reason adds `; ran on 1 of <N> cores`. A
+per-file suite's rerun (`test.fullPerFile: true`) and a single-case or file rerun stay on one core. When Conveyor runs a card's failing tests on main next to the
 controls, it sets `CONVEYOR_TEST_ONESLOT`: `slot_take` then gives each worker the run's own slot, one at a time, so
 the controls and the failing tests use the same core. A test run that a card's build, fix or rebase session starts
 holds at most the pack's `tunables.sessionTestSlots` slots at once (default 2), so one session cannot fill the
@@ -3257,9 +3259,20 @@ until then, and with none filed) and `after` (`{time, wall, cpu}`: the newest fu
 commit that holds the landed commit of each filed card, or null). `tests.suiteNow` is what the Suite speed box shows
 now: `run` (the newest whole-suite run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took
 from start to end, `files` how many files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the
-CPU budget of a target) and `accelerators` (`testTmpfs`, `test.poolCommand` and `test.cache`, each `{value, on}`; null
-where it cannot be read). `before`, `after` and `run` count only the runs on or after the test history's start
-(`test-settings history-start`).
+CPU budget of a target), `accelerators` (`testTmpfs`, `test.poolCommand` and `test.cache`, each `{value, on}`; null
+where it cannot be read) and `weeklyCardCost` (`{days, top, unmeasuredRuns}`, the top five tracked test files by
+recorded card-test CPU seconds in the last seven days on or after the test history's start, each `{file, cpu, runs,
+spine}`, excluding surveys, hand runs, whole-suite runs, reused passes, carried timings, skipped steps and failed
+`test.checkCommand` lines; `unmeasuredRuns` counts card runs in the window with no CPU measurement). The Python
+snapshot also adds `trend` and `comparison`, built from eligible whole-suite runs (numeric `wall`, not a run by hand):
+`trend` holds up to the 20 newest runs, oldest first, each `{time, sha, wall, cpu, files, yieldSec}` with no per-file
+map; `comparison` compares the two newest runs (`previous` and `latest`, or null with fewer than two), with
+`populationChanged`, `counts` (`startedFailing`, `passedAgain`, `added`, `absent`, `unknown`, `latestUnknown`), `skip`
+(`skipped`, `todo`, `reportingFiles`, `totalFiles`; missing or null counts stay null and are left out of
+`reportingFiles`), `preview` (up to 10 names each for `startedFailing`, `passedAgain`, `added` and `absent`) and
+`slower` (up to 5 files with valid timings in both runs that got slower, `{file, previous, latest, delta, metric}`).
+`before`, `after`, `run`, `trend`, `comparison` and `weeklyCardCost` count only the runs on or after the test
+history's start (`test-settings history-start`).
 
 `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of the plan `<id>`: all of them, or the
 card numbers you give. It files them in wave order, so a card is filed after each card that it needs, and the body of

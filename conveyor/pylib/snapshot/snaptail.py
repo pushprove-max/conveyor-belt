@@ -39,6 +39,7 @@ from .parts import branch, pk
 from .release import cksum
 from .rowsio import judgedline
 from .snapcost import reviewstops
+from .suite import withweekly
 from .tests import testactions
 
 KINDS_OTHER = ("you", "rule")
@@ -182,15 +183,20 @@ def packparts(f):
 
 
 def suitein(t, sp):
-    """tests with its settings.survey, patternScan, suitePlan and suiteNow (sp's), as the shell puts them in: none in a
-    tests of null, and none with no sp."""
-    if t is None or sp is None:
-        return t
-    s = t.get("settings")
+    """tests with its settings.survey, patternScan, suitePlan and suiteNow (sp's, with weeklyCardCost from t's cached
+    _weeklyCardCost), as the shell puts them in: none in a tests of null, and none with no sp (_weeklyCardCost is
+    always stripped from tests)."""
+    if t is None:
+        return None
+    wcc = t.get("_weeklyCardCost")
+    rest = {k: v for k, v in t.items() if k != "_weeklyCardCost"} if "_weeklyCardCost" in t else t
+    if sp is None:
+        return rest
+    s = rest.get("settings")
     if s is not None and not isinstance(s, dict):
         raise JqError("cannot put the survey in the tests' settings")
-    return {**t, "settings": {**(s or {}), "survey": sp["survey"]}, "patternScan": sp["patternScan"],
-            "suitePlan": sp["suitePlan"], "suiteNow": sp["suiteNow"]}
+    return {**rest, "settings": {**(s or {}), "survey": sp["survey"]}, "patternScan": sp["patternScan"],
+            "suitePlan": sp["suitePlan"], "suiteNow": withweekly(sp["suiteNow"], wcc)}
 
 
 def nightlyin(f, r):

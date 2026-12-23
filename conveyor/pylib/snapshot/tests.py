@@ -3,8 +3,10 @@
 each test file's figures, the test settings and the totals (testspart(), lib/testfiles.sh, whose comments say what
 each field holds; spine, the Card Spine, is this part's alone: spine()), the Test map part (mapboard(), testmap.py)
 and the test actions (testacts(), testmap.py, with the Tests seat and the limits of a debug run). tests is None when the pack cannot be read or the shell's jq stops on a
-value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by snaptail.py. The tests, testMap and
-owners parts are kept between builds under keys of what they read (keys(), parts.keyed())."""
+value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by snaptail.py (with weeklyCardCost from
+weeklycardcost(), passed through the cached part as _weeklyCardCost and stripped by snaptail.suitein()). The tests,
+testMap and owners parts are kept between builds under keys of what they read (keys(), parts.keyed())."""
+import math
 import os
 
 from . import procs, testsreset
@@ -54,7 +56,7 @@ from .timesplan import cpuplan
 
 # lib/testfiles.sh TESTKEEP: the newest runs, failures with their tail and edits a file keeps; lib/testrules.sh
 # TESTRULES_SHOWN: the lines of the rules' log the part holds.
-KEEP, SHOWN = 5, 50
+KEEP, SHOWN, WEEK_DAYS, WEEKLY_TOP = 5, 50, 7, 5
 PACKED = ("test.slowIssues", "test.slower.share", "test.slower.runs", "test.slower.minRuns", "test.files")
 
 
@@ -247,6 +249,7 @@ class Part:
         files = [self.row(grp, failed, catch, flaky, ever) for grp in group_by(allr, lambda x: x.get("file"))]
         files = sort_by(files, lambda x: [-alt(x["cpu"], -1), x["file"]])
         wk = [x for x in lf if x.get("reused") is not True and jcmp(day(x.get("time")), self.since) >= 0]
+        self.wk = wk
         n, edits = {}, []
         for e in alledits(cr):
             if n.get(e["file"], 0) < KEEP:
@@ -328,10 +331,42 @@ def testspart(f, lines, ctl, since, defs, refs):
     # The last whole-suite run: a line with a number in wall only; a run of chosen files or a stopped run (wall null) never.
     w = suitetimed([x for x in p.su if fromstart(hs, x)])
     out["suite"] = None if w is None else {"time": w["time"], "cpu": w["cpu"]}
-    out["spine"] = spine(f.get("test.cardSpine"), p.su, ctl)
+    sj = f.get("test.cardSpine")
+    out["spine"] = spine(sj, p.su, ctl)
+    out["_weeklyCardCost"] = weeklycardcost(p.wk, p.tf, sj)
     if rt is not None:
         out["releaseTier"] = rt
     return out
+
+
+def weeklycardcost(wk, tracked, sj):
+    """The top WEEKLY_TOP tracked test files by summed recorded card-test CPU seconds across the 7-day card-step window
+    wk (already filtered by historyStart and reused != True). Surveys, hand runs and whole-suite runs never enter wk;
+    skipped steps (result == "skipped") and failed test.checkCommand lines (checks is True), where no test ran, and
+    carried entries (even if present in times) are skipped. Qualifying card runs in wk with no non-carried finite
+    non-negative numeric CPU entry count toward unmeasuredRuns."""
+    allow = set(tracked)
+    sp = {x for x in (sj if isinstance(sj, list) else []) if isinstance(x, str)}
+    totals, runs, unmeasured = {}, {}, 0
+    for l in wk:
+        if l.get("result") == "skipped" or l.get("checks") is True:
+            continue
+        carried = {x for x in arr(l.get("carried")) if isinstance(x, str)}
+        t = l.get("times")
+        measured = False
+        if isinstance(t, dict):
+            for fl, v in t.items():
+                if not isinstance(fl, str) or fl in carried or not isnum(v) or not math.isfinite(v) or v < 0:
+                    continue
+                measured = True
+                if fl in allow:
+                    totals[fl] = totals.get(fl, 0.0) + v
+                    runs[fl] = runs.get(fl, 0) + 1
+        if not measured:
+            unmeasured += 1
+    top = [{"file": fl, "cpu": r3(total), "runs": runs[fl], "spine": fl in sp}
+           for fl, total in sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))[:WEEKLY_TOP]]
+    return {"days": WEEK_DAYS, "top": top, "unmeasuredRuns": unmeasured}
 
 
 def spine(sj, su, ctl):

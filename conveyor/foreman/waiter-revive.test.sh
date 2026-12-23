@@ -535,7 +535,35 @@ t_nativerevive() {
   trap - EXIT
 }
 
-cases=(update stderr stalekill downkeep renew pitfalls resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff scrubenv nativerevive)
+# Bug caught: --revive checked native tick before waiter.lock. When a live waiter held the lock, native tick returned 0
+# while the lease was still valid; after expiry and waiter exit released the lock, --revive saw it free and restarted.
+t_revivelock() {
+  CASE=revivelock T=$B/revivelock SP=
+  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2 CONVEYOR_FOREMAN_REVIVE=0
+  FD=$CONVEYOR_FOREMAN_DIR V=$XDG_DATA_HOME/conveyor/versions
+  mkdir -p "$HOME" "$FD" "$T/bin" "$V/$OLD" && ln -s "$ROOT/conveyor" "$V/$OLD/conveyor" || exit 1
+  echo s1 > "$FD/session"
+  CONVEYOR_MAIN=$T/main CONVEYOR_INTERACTIVE_CLI=agy bash "$V/$OLD/conveyor/foreman/foreman.sh" native Stop s1 >/dev/null || fail "could not init delivery lease"
+  mkfifo "$T/lock_ready" "$T/lock_hold" "$T/go_tick" || exit 1
+  export REAL_PY; REAL_PY=$(type -P python3)
+  printf '#!/usr/bin/env bash\nif [ ! -e %q ] && [[ " $* " == *" native tick s1"* ]]; then\n  "$REAL_PY" "$@"; rc=$?\n  : > %q\n  read -r _ < %q\n  exit "$rc"\nfi\nexec "$REAL_PY" "$@"\n' "$T/tick.entered" "$T/tick.entered" "$T/go_tick" > "$T/bin/python3" && chmod +x "$T/bin/python3" || exit 1
+  { flock -x 7; echo held > "$T/lock_ready"; read -r _ < "$T/lock_hold"; } 7>>"$FD/waiter.lock" & local LH=$!
+  read -r _ < "$T/lock_ready" || fail "lock holder did not acquire waiter.lock"
+  echo '{"session_id":"s1"}' | PATH="$T/bin:$PATH" CONVEYOR_FOREMAN_WATCHERS="sleep 600" bash "$V/$OLD/conveyor/foreman/waiter.sh" --revive > /dev/null 2>&1 & local RV=$! # sleep: stand-in watcher waits until live() stops it
+  wait_until "[ -e $T/tick.entered ] || ! kill -0 $RV 2>/dev/null" || { kill "$RV" "$LH" 2>/dev/null; fail "--revive neither exited nor entered native tick"; }
+  if [ -e "$T/tick.entered" ]; then
+    jq '.activity -= 18000 | .heartbeat -= 18000' "$FD/delivery.json" > "$FD/delivery.json.tmp" && mv -f "$FD/delivery.json.tmp" "$FD/delivery.json"
+    echo go > "$T/lock_hold"; wait "$LH" 2>/dev/null
+    echo go > "$T/go_tick"
+    wait "$RV" 2>/dev/null
+    gone || fail "a waiter or reviver still runs after lease expired: $(cat "$FD/waiter.log")"
+    fail "--revive ran native tick while waiter.lock was held: $(cat "$FD/waiter.log")"
+  fi
+  echo go > "$T/lock_hold"; wait "$LH" 2>/dev/null; wait "$RV" 2>/dev/null
+  ! grep -q 'starts them again' "$FD/waiter.log" 2>/dev/null || fail "--revive tried to restart while waiter.lock was held: $(cat "$FD/waiter.log")"
+}
+
+cases=(update stderr stalekill downkeep renew pitfalls resumed ack startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff scrubenv nativerevive revivelock)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

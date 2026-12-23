@@ -1522,7 +1522,8 @@ Reading the belt:
   or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for
   a different reason, for example a pause or a limit) or `nopick` (the turn made no pick).
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
-- `state-dir` prints the state folder.
+- `state-dir [--dashboard|--codecache]` prints the state folder, or with `--dashboard` or `--codecache` the project's
+  Board folder or code cache folder outside the checkout (`${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/<repo>-<hash>/`).
 - `product <commit>` exits 0 when that commit changed product code.
 - `pushable` exits 0 when no follow-up of the first two priorities waits. Else it lists them.
 - `pick --dry --issues <file> --state <dir>` prints the issue a pick would take from those inputs, and writes nothing.

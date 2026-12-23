@@ -336,6 +336,50 @@ class ReleaseFix(unittest.TestCase):
             snapfix.write(os.path.join(f.st, "testactions", "cards.json"), enc({"cards": [tfix, tfu]}))
             self.assertEqual(rellimit.rellimit(f, iss30, {"held": [30]}, [enc(base_lines[0]), enc(tlines[0])], ""), rellimit.NONE)
 
+    def test_refused_release_limit_under_pause_and_running(self):
+        # Bug it catches (#3992 E1): snapshot rellimit.kind() did not recognize step=release state=refused under pause,
+        # so queue.releaseLimit was null and ordinary queued cards lost "waits for release <version>". Also verifies
+        # pausefixes parity: running belt stays off, follow-ups/land-branch/held/other-version/landed are excluded, and
+        # an active release hold returns NONE.
+        with tempfile.TemporaryDirectory() as d:
+            f = self._facts(d)
+            r = {"kind": "release", "step": "release", "version": "1.64.0", "since": "2026-12-23T06:00:00Z",
+                 "ended": "2026-12-23T07:00:00Z", "state": "refused", "restarted": None, "waitStopped": None}
+            snapfix.write(os.path.join(f.cards, "release", "run.json"), enc(r))
+            fu = [{"name": "conveyor-followup"}]
+            iss = [{"number": 5, "body": "ordinary", "authorAssociation": "OWNER", "labels": []},
+                   {"number": 20, "body": "Release fix: 1.64.0", "authorAssociation": "OWNER", "labels": [], "state": "CLOSED"},
+                   {"number": 21, "body": "Fix.\n\nRelease fix: 1.64.0", "authorAssociation": "OWNER", "labels": [], "state": "OPEN"},
+                   {"number": 22, "body": "Fix.\n\nRelease fix: 1.63.0", "authorAssociation": "OWNER", "labels": [], "state": "OPEN"},
+                   {"number": 23, "body": "Held.\n\nRelease fix: 1.64.0", "authorAssociation": "OWNER", "labels": [], "state": "OPEN"},
+                   {"number": 30, "body": "Follow-up to #20", "authorAssociation": "OWNER", "labels": fu, "state": "OPEN"}]
+            ta = [{"id": "c20261223T074500-p-0", "time": "2026-12-23T07:45:00Z", "body": "Release fix: 1.64.0", "held": False},
+                  {"id": "c20261223T074501-p-0", "time": "2026-12-23T07:45:01Z", "body": "Release fix: 1.64.0", "label": "Branch: fix", "held": False},
+                  {"id": "c20261223T074502-p-0", "time": "2026-12-23T07:45:02Z", "body": "Release fix: 1.64.0", "held": True},
+                  {"id": "c20261223T074503-p-0", "time": "2026-12-23T07:45:03Z", "body": "Release fix: 1.63.0", "held": False}]
+            snapfix.write(os.path.join(f.st, "testactions", "cards.json"), enc({"cards": ta}))
+            lines = [enc({"card": "c0-20", "issue": 20, "step": "landed", "followups": [30]})]
+            # Paused: only open unheld kind-release fixes of 1.64.0 (#21 and c20261223T074500-p-0).
+            self.assertEqual(rellimit.rellimit(f, iss, {"mode": "pause", "held": [23]}, lines, ""),
+                             {"issues": [21], "cards": ["c20261223T074500-p-0"]})
+            # Running: refused release sets no limit.
+            self.assertIsNone(rellimit.rellimit(f, iss, {"mode": "run", "held": [23]}, lines, ""))
+            # Sign-in pause (including empty string, not null): refused release sets no limit (#3992 E3).
+            self.assertIsNone(rellimit.rellimit(f, iss, {"mode": "pause", "signin": "build: failed", "held": [23]}, lines, ""))
+            self.assertIsNone(rellimit.rellimit(f, iss, {"mode": "pause", "signin": "", "held": [23]}, lines, ""))
+            # No open eligible fix (even with landed #20 and open follow-up #30): returns None, not "wait" or follow-up.
+            snapfix.write(os.path.join(f.st, "testactions", "cards.json"), enc({"cards": ta[1:]}))
+            self.assertIsNone(rellimit.rellimit(f, [x for x in iss if x["number"] != 21], {"mode": "pause", "held": [23]}, lines, ""))
+            snapfix.write(os.path.join(f.st, "testactions", "cards.json"), enc({"cards": ta}))
+            # Non-release step refused stays off.
+            snapfix.write(os.path.join(f.cards, "release", "run.json"), enc({**r, "step": "release-prep"}))
+            self.assertIsNone(rellimit.rellimit(f, iss, {"mode": "pause", "held": [23]}, lines, ""))
+            # Active release hold returns NONE even when run.json says refused.
+            snapfix.write(os.path.join(f.cards, "release", "run.json"), enc(r))
+            with mock.patch.object(rellimit, "held", return_value=True):
+                snapfix.write(os.path.join(f.st, "release.hold"), "")
+                self.assertEqual(rellimit.rellimit(f, iss, {"mode": "pause", "held": [23]}, lines, ""), rellimit.NONE)
+
 
 class Gh:
     """gh as GitHub would answer the snapshot's asks, each ask kept."""

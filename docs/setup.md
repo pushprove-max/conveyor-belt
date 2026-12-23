@@ -607,7 +607,11 @@ API, or a proxy) and checks that the service can read any required key, with no 
 Then setup writes the pack, sets the project to follow the plugin's releases, installs the newest release, adds the
 project to the host file (unless the host file names a remote build machine), adds `/conveyor/state/` to
 `.git/info/exclude` so that git does not list the state folder,
-creates the labels the pack names and runs `conveyor.sh doctor`. When the pack, `.conveyor/project.json`, is not
+creates the labels the pack names and runs `conveyor.sh doctor`. Conveyor keeps the engine code cache and the Board's
+files in a per-project folder under `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/`, outside the checkout, so
+`conveyor/state/` holds only records. When a project has an ESLint flat config (`eslint.config.js`, `.mjs`, `.cjs`,
+`.ts`, `.mts` or `.cts`) that does not leave out `conveyor/state/**`, setup and `conveyor.sh doctor` print a `note:`
+line with `{ ignores: ['conveyor/state/**'] }` to add to it. When the pack, `.conveyor/project.json`, is not
 committed or setup changed it, setup shows you the change and asks "Commit the Conveyor pack (.conveyor/project.json)
 on <default branch> now?". On yes, it commits only that file, and the exempt file of a size entry, on your default branch, in your main checkout, and
 pushes it when the Rules tab's **Push on landing** rule is On. Your other changes stay as they are. On no, the

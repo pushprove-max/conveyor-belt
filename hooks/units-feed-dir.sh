@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # The Board's folder, named as the plugin's dashboard.sh names its OUT, from the Board job installed on this
 # machine (`dashboard.sh --install`: the Mac's launchd plist, else the systemd user unit): the job's script and the
-# overrides the job keeps, never this session's. The job's CONVEYOR_DASHBOARD_DIR; else dashboard/ in the state folder
-# that the engine beside the Board's files (`conveyor.sh state-dir`) gives for the Board's primary checkout: the job's
-# CONVEYOR_MAIN, else the git common dir of the Board's scripts folder. Not this session's checkout: a Board run from
-# the plugin's checkout keeps its feed in that checkout's state folder. Prints the folder; exits 4 when it cannot be named.
+# overrides the job keeps, never this session's. The job's CONVEYOR_DASHBOARD_DIR; else the external Board folder
+# that the engine beside the Board's files (`conveyor.sh state-dir --dashboard`, or `dashboard/` from `state-dir` on
+# an older engine) gives for the Board's primary checkout: the job's CONVEYOR_MAIN, else the git common dir of the
+# Board's scripts folder. Not this session's checkout: a Board run from the plugin's checkout keeps its feed in that
+# checkout's Board folder. Prints the folder; exits 4 when it cannot be named.
 # Keep in step with dashboard.sh's PP_MAIN, OUT and install.
 # Invoked by hooks/units.tsx, desktop/units-mcp/server.py (bundled into conveyor-units.mcpb by desktopbundle()), and
 # board_feed_ in conveyor/guards/lib/board-open.sh.
@@ -32,5 +33,11 @@ if [ -z "$m" ]; then
   m=$(git -C "$h" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   case $m in */.git) m=$(dirname "$m") ;; *) exit 4 ;; esac
 fi
-d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 4
-printf '%s/dashboard\n' "$d"
+eng=$(dirname "$(dirname "$h")")/conveyor
+if grep -q -- --dashboard "$eng/commands/state-dir.sh" 2>/dev/null; then
+  d=$(CONVEYOR_MAIN=$m bash "$eng/conveyor.sh" state-dir --dashboard 2>/dev/null) && [ -n "$d" ] || exit 4
+  printf '%s\n' "$d"
+else
+  d=$(CONVEYOR_MAIN=$m bash "$eng/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 4
+  printf '%s/dashboard\n' "$d"
+fi

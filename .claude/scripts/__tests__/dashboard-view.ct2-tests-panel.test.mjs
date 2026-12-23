@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, cases, measures, P, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -808,4 +808,482 @@ test('Expanded row tabs: lazily constructs only the active pane while preserving
   assertOnlyActive('overview');
   assert.equal(detail.querySelector('[data-act="issue-body"]').value, 'Edited custom draft body',
     'Optimize draft body survives switching away from Overview and back');
+});
+
+// Bug it catches: Overview → Failures dropped retained failure output, duplicated the disclosure per verdict line
+// when partsOf() split one step, closed an opened disclosure on live redraws, or parsed tail text as HTML.
+test('File Explorer Overview → Failures: shows one collapsed text-only output disclosure per step and keeps it open on redraw', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const d = snap();
+  const f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
+  const rawTail = 'Assertion failed\n<img src=x onerror=alert(1)>\n<script>window.__xss=1</script>';
+  f.failures = [
+    { card: 'c-1', issue: 501, url: `${P}/501`, time: at(2), verdict: 'main', cases: ['main_case', 'flaky_case'],
+      caseVerdicts: { main_case: 'main', flaky_case: 'flaky' }, tail: rawTail },
+    { card: 'c-2', issue: 502, url: `${P}/502`, time: at(4), verdict: 'flaky', cases: ['old_case'], tail: null },
+    { card: 'c-3', issue: 503, url: `${P}/503`, time: at(6), verdict: 'flaky', cases: ['blank_case'], tail: '   ' },
+  ];
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const detail = TA.open(w, MERGE);
+  const steps = () => Array.from(detail.querySelectorAll('.tests-fail-step'));
+  assert.equal(steps().length, 3, 'one step wrapper per failed test step');
+
+  // Mixed-verdict step renders two verdict lines but exactly one collapsed disclosure with literal escaped text.
+  const [mixed, older, blank] = steps();
+  assert.equal(mixed.querySelectorAll('.tests-fail').length, 2, 'partsOf() splits mixed-verdict step into two lines');
+  assert.equal(mixed.querySelectorAll('details.tests-fail-out').length, 1, 'mixed-verdict step shows output disclosure once');
+  const det = mixed.querySelector('details.tests-fail-out');
+  assert.equal(det.open, false, 'output disclosure starts collapsed');
+  assert.equal(det.querySelector('summary').textContent, 'Show output · End of failed output');
+  const pre = det.querySelector('pre.tests-out');
+  assert.equal(pre.textContent, rawTail, 'output text matches raw tail verbatim');
+  assert.equal(pre.children.length, 0, 'output pre contains no parsed HTML elements');
+  assert.equal(w.__xss, undefined, 'script tag inside tail was not executed');
+  assert.ok(det.dataset.item, 'disclosure has a stable data-item key');
+
+  // Older null-tail and whitespace-tail steps show "No output kept" with no disclosure toggle.
+  for (const [label, el] of [['null tail', older], ['whitespace tail', blank]]) {
+    assert.equal(el.querySelector('details.tests-fail-out'), null, `${label} omits disclosure toggle`);
+    assert.match(el.querySelector('.tests-fail-no-out').textContent, /No output kept/, `${label} shows No output kept`);
+  }
+
+  // Opening the disclosure keeps it expanded across live redraws, including a prepended step and updated tail.
+  const key = det.dataset.item;
+  det.querySelector('summary').click();
+  assert.equal(det.open, true, 'clicking summary opens the disclosure');
+  const updatedTail = `${rawTail}\nre-run line`;
+  f.failures = [
+    { card: 'c-0', issue: 500, url: `${P}/500`, time: at(1), verdict: 'flaky', cases: ['new_case'], tail: 'new failure' },
+    { ...f.failures[0], tail: updatedTail },
+    f.failures[1],
+    f.failures[2],
+  ];
+  next(w, d);
+  const kept = detail.querySelector(`details.tests-fail-out[data-item="${key}"]`);
+  assert.ok(kept, 'disclosure keeps the same data-item after a newer failure is prepended');
+  assert.equal(kept.open, true, 'opened disclosure stays expanded across live redraw');
+  assert.equal(kept.querySelector('pre.tests-out').textContent, updatedTail, 'live redraw updates text-only output');
+  assert.equal(detail.querySelectorAll('.tests-fail-step')[0].querySelector('details.tests-fail-out').open, false,
+    'newly prepended failure disclosure starts collapsed');
+
+  // Collapsing the disclosure keeps it closed on the next live redraw.
+  kept.querySelector('summary').click();
+  assert.equal(kept.open, false, 'clicking summary again closes the disclosure');
+  next(w, d);
+  assert.equal(detail.querySelector(`details.tests-fail-out[data-item="${key}"]`).open, false,
+    'closed disclosure stays closed across live redraw');
+});
+
+// Bug it catches: historical deleted files either hid retained failure output or exposed Debug/action buttons when
+// showing it inline.
+test('History view: deleted historical file shows read-only failure output without Debug or action buttons', () => {
+  const { d, DELETED } = splitSnap();
+  const del = d.panels.tests.data.tests.files.find((x) => x.file === DELETED);
+  del.failures[0].tail = 'old fail line\n<b>not bold</b>';
+  const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
+  const hist = tp(w).querySelector('.tests-historical');
+  hist.querySelector('[data-act="open"]').click();
+  const detail = hist.querySelector('.tests-historical-open');
+  const det = detail.querySelector('details.tests-fail-out');
+  assert.ok(det, 'deleted historical file shows output disclosure for retained tail');
+  assert.equal(det.open, false, 'historical output disclosure starts collapsed');
+  det.querySelector('summary').click();
+  const pre = det.querySelector('pre.tests-out');
+  assert.equal(pre.textContent, 'old fail line\n<b>not bold</b>', 'historical output shows raw text');
+  assert.equal(pre.children.length, 0, 'historical output escapes markup as text');
+  const forbidden = ['judge', 'optimize', 'fix-failures', 'run', 'more', 'debug-case', 'flaky-back', 'optimize-verdict', 'stop'];
+  forbidden.forEach((act) => assert.equal(detail.querySelector(`[data-act="${act}"]`), null, `read-only detail must not render ${act}`));
+});
+
+// Bug it catches (#3996): Mutation tab omitted generated/noresult counts and notMutated unsupported sources, rendered
+// survivors without commit-pinned links (or risked linking to HEAD on missing/invalid sha or repoUrl), and defaulted
+// missing noresult on older snapshots.
+test('Mutation tab: shows generated/noresult counts, folds notMutated, pins survivor links to sha and falls back to plain code', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const REPO = P.replace(/\/issues$/, '');
+  const SHA = '0123456789abcdef0123456789abcdef01234567';
+  const makeSnap = ({ repoUrl = REPO, mutation, mutationPlace = null } = {}) => {
+    const d = snap();
+    const t = d.panels.tests.data;
+    t.repoUrl = repoUrl;
+    const mf = t.tests.files.find((f) => f.file === MERGE);
+    mf.mutation = mutation;
+    mf.mutationPlace = mutationPlace;
+    return d;
+  };
+  const mutPane = (w) => tp(w).querySelector('.tests-open [data-pane="mutation"]');
+  const survivor = (source = 'conveyor/lib/merge.sh', line = 42) => ({ source, line, kind: 'branch', before: 'if a', after: 'if b' });
+
+  // Full snapshot: counts, notMutated fold (stays open across refresh), commit-pinned links (including root-level file).
+  const full = makeSnap({ mutation: {
+    state: 'done', at: at(5), sha: SHA, killed: 12, of: 20, noresult: 5,
+    survived: [survivor('conveyor/lib/merge.sh', 42), survivor('root.sh', 7)],
+    notMutated: ['docs/note.md', 'scripts/tool.py', '', null],
+  } });
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, full);
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="tab-mutation"]').click();
+  const pane = mutPane(w);
+  assert.equal(pane.querySelector('.tests-mut-counts').textContent.trim(), '20 generated · 5 gave no result');
+  const fold = pane.querySelector('.tests-mut-not');
+  assert.ok(fold, 'non-empty notMutated renders fold');
+  assert.equal(fold.open, false, 'notMutated fold starts collapsed');
+  assert.equal(fold.querySelector('summary').textContent, 'Sources that could not be mutated (2)');
+  assert.deepEqual(Array.from(fold.querySelectorAll('.tests-mut-not-list code'), (c) => c.textContent), ['docs/note.md', 'scripts/tool.py']);
+  fold.open = true;
+  next(w, full);
+  assert.equal(mutPane(w).querySelector('.tests-mut-not').open, true, 'notMutated fold stays open across refresh');
+  const links = Array.from(mutPane(w).querySelectorAll('.tests-survivor a.tests-survivor-at'));
+  assert.equal(links.length, 2, 'valid repoUrl and 40-hex sha link both nested and root survivors');
+  assert.equal(links[0].getAttribute('href'), `${REPO}/blob/${SHA}/conveyor/lib/merge.sh#L42`);
+  assert.equal(links[1].getAttribute('href'), `${REPO}/blob/${SHA}/root.sh#L7`);
+
+  // Missing/short/invalid sha and missing/invalid repoUrl all fall back to plain <code> (never HEAD).
+  for (const [label, opts] of [
+    ['missing sha', { mutation: { state: 'done', at: at(5), killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['short sha', { mutation: { state: 'done', at: at(5), sha: 'abc1234', killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['invalid sha', { mutation: { state: 'done', at: at(5), sha: 'main', killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['missing repoUrl', { repoUrl: null, mutation: { state: 'done', at: at(5), sha: SHA, killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['invalid repoUrl', { repoUrl: 'javascript:alert(1)', mutation: { state: 'done', at: at(5), sha: SHA, killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+  ]) {
+    next(w, makeSnap(opts));
+    const li = mutPane(w).querySelector('.tests-survivor');
+    assert.equal(li.querySelector('a'), null, `${label} must not render an anchor link`);
+    const code = li.querySelector('code.why-code');
+    assert.ok(code, `${label} falls back to plain code element`);
+    assert.equal(code.textContent, 'conveyor/lib/merge.sh:42');
+  }
+
+  // Older snapshot without noresult or notMutated omits "gave no result" and the fold.
+  next(w, makeSnap({ mutation: { state: 'done', at: at(5), sha: SHA, killed: 3, of: 4, survived: [survivor()] } }));
+  assert.equal(mutPane(w).querySelector('.tests-mut-counts').textContent.trim(), '4 generated');
+  assert.equal(mutPane(w).querySelector('.tests-mut-not'), null, 'missing notMutated omits fold');
+  // Empty notMutated also omits the fold.
+  next(w, makeSnap({ mutation: { state: 'done', at: at(5), sha: SHA, killed: 3, of: 4, noresult: 0, notMutated: [], survived: [] } }));
+  assert.equal(mutPane(w).querySelector('.tests-mut-not'), null, 'empty notMutated omits fold');
+
+  // Bug it catches (#3996 E1): counts showed 0/0 before mutants were made (running or failed with of: 0) and placed
+  // the last check's counts beside Queued with nothing saying they came from the last check.
+  for (const [label, opts, wantState] of [
+    ['running before mutants', { mutation: { state: 'running', at: at(1), sha: SHA, tried: 0, killed: 0, of: 0, noresult: 0, survived: [] } }, /Running: it makes its mutants\./],
+    ['failed before mutants', { mutation: { state: 'failed', at: at(1), sha: SHA, reason: 'no worktree', tried: 0, killed: 0, of: 0, noresult: 0, survived: [] } }, /Failed: no worktree\./],
+    ['done file queued again', { mutationPlace: 2, mutation: { state: 'done', at: at(5), sha: SHA, killed: 12, of: 20, noresult: 5, survived: [] } }, /Queued: place 2 in the idle queue, 1 ahead\./],
+  ]) {
+    next(w, makeSnap(opts));
+    assert.match(mutPane(w).querySelector('.tests-mut-state').textContent, wantState, `${label} keeps expected state text`);
+    assert.equal(mutPane(w).querySelector('.tests-mut-counts'), null, `${label} omits generated/noresult counts`);
+  }
+  // Running after mutants were generated keeps showing counts (and wins over a stale mutationPlace).
+  next(w, makeSnap({ mutationPlace: 1, mutation: { state: 'running', at: at(1), sha: SHA, tried: 3, killed: 2, of: 20, noresult: 2, survived: [] } }));
+  assert.equal(mutPane(w).querySelector('.tests-mut-counts').textContent.trim(), '20 generated · 2 gave no result');
+});
+
+// Bug it catches (#3996): landed Optimize Timeline entries labeled legacy {at, killed, of} mutation records without
+// saying they are of generated mutants, confusing them with scorable ratios; historical deleted files must stay read-only.
+test('Timeline & historical row: label legacy Optimize mutants as (of generated) and keep deleted Mutation tab read-only', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const { d, DELETED } = splitSnap();
+  const REPO = P.replace(/\/issues$/, '');
+  const SHA = 'fedcba9876543210fedcba9876543210fedcba98';
+  d.panels.tests.data.repoUrl = REPO;
+  const mf = d.panels.tests.data.tests.files.find((f) => f.file === MERGE);
+  mf.optimize = [{
+    issue: 490, url: `${P}/490`, state: 'landed', fix: 'sped up', time: at(6), landed: at(4),
+    before: 20, after: 10, since: null, sinceRuns: 0,
+    mutantsBefore: { at: at(7), killed: 9, of: 20 },
+    mutantsAfter: { at: at(3), killed: 14, of: 20 },
+  }];
+  const df = d.panels.tests.data.tests.files.find((f) => f.file === DELETED);
+  df.mutation = {
+    state: 'done', at: at(8), sha: SHA, killed: 3, of: 5, noresult: 1,
+    survived: [{ source: 'lib/old.sh', line: 12, kind: 'branch', before: 'if a', after: 'if b' }],
+    notMutated: ['lib/old.txt'],
+  };
+
+  // Active Timeline shows explicit legacy "(of generated)" labels with their bars.
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="tab-timeline"]').click();
+  const opt = tp(w).querySelector('[data-pane="timeline"] .tests-opt');
+  assert.ok(opt, 'landed Optimize entry renders on Timeline');
+  const labels = Array.from(opt.querySelectorAll('.fact-measure .fact-label'), (el) => el.textContent);
+  assert.equal(labels.includes('Mutants caught (of generated) before'), true, `missing before label in ${labels.join(', ')}`);
+  assert.equal(labels.includes('Mutants caught (of generated) after'), true, `missing after label in ${labels.join(', ')}`);
+  assert.match(opt.textContent, /9 of 20/);
+  assert.match(opt.textContent, /14 of 20/);
+
+  // Historical deleted file keeps its Mutation tab read-only with counts, fold, and commit-pinned survivor link.
+  const w2 = v2({ query: '?tab=tests&view=history' }); deliver(w2, d);
+  const hist = tp(w2).querySelector('.tests-historical');
+  hist.querySelector('[data-act="open"]').click();
+  hist.querySelector('[data-act="tab-mutation"]').click();
+  const hMut = hist.querySelector('.tests-historical-open [data-pane="mutation"]');
+  assert.equal(hMut.querySelector('.tests-mut-counts').textContent.trim(), '5 generated · 1 gave no result');
+  assert.equal(hMut.querySelector('.tests-mut-not summary').textContent, 'Sources that could not be mutated (1)');
+  assert.equal(hMut.querySelector('.tests-survivor a.tests-survivor-at').getAttribute('href'), `${REPO}/blob/${SHA}/lib/old.sh#L12`);
+  ['judge', 'optimize', 'run', 'more', 'mutate'].forEach((act) => assert.equal(hMut.querySelector(`[data-act="${act}"]`), null));
+});
+
+// Bug it catches: Suite speed's weekly card-test CPU list opened by default, hid the Spine chip, exclusions note or
+// unmeasuredRuns count, collapsed on refresh, disabled its file buttons while another Tests action waited for its answer
+// (because it used a custom act name instead of goto, which still() keeps enabled), or failed to navigate to the
+// file's row in File Explorer via goto(file).
+test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spine/note, stays open, stays enabled while busy, and opens File Explorer', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 40, yieldSec: null, cpu: 12.5, files: 3 },
+    cores: 8,
+    accelerators: {},
+    weeklyCardCost: {
+      days: 7,
+      top: [
+        { file: MERGE, cpu: 18.2, runs: 4, spine: true },
+        { file: TA.X, cpu: 5.5, runs: 2, spine: false },
+      ],
+      unmeasuredRuns: 3,
+    },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
+  const fold = () => tp(w).querySelector('.tests-speed-weekly');
+  assert.ok(fold(), 'Suite speed renders the weekly card-test CPU fold');
+  assert.equal(fold().open, false, 'the weekly CPU fold starts collapsed');
+  assert.equal(fold().querySelector('summary').textContent, 'Most CPU used by card tests · 7 days');
+  assert.deepEqual(Array.from(fold().querySelectorAll('thead th'), (th) => th.textContent), ['File', 'Recorded CPU', 'Timed card runs']);
+  const rows = Array.from(fold().querySelectorAll('tbody tr'));
+  assert.equal(rows.length, 2, 'renders one row per weekly consumer');
+  assert.match(rows[0].textContent, /Spine/, 'marks a Spine file with the Spine chip');
+  assert.doesNotMatch(rows[1].textContent, /Spine/, 'does not mark a non-Spine file as Spine');
+  assert.match(rows[0].textContent, /18\.2 CPU s/, 'renders recorded CPU seconds');
+  assert.equal(rows[0].children[2].textContent, '4', 'renders timed card runs count');
+  const note = fold().querySelector('.tests-speed-weekly-note').textContent;
+  assert.match(note, /surveys, hand runs, whole-suite runs, reused passes, and carried timings are excluded/);
+  assert.match(note, /3 card runs in this window had no CPU measurement/);
+  // Open the fold and ensure a snapshot refresh preserves its open state.
+  fold().open = true;
+  next(w, d);
+  assert.equal(fold().open, true, 'weekly CPU fold stays open across refresh');
+  // Start a Tests page action and hold its reply so S.busy is true; the file button must stay enabled (act "goto").
+  w.replies = { control: new Promise(() => {}) };
+  tp(w).querySelector('[data-act="suite-plan"]').click();
+  await settle();
+  assert.equal(tp(w).querySelector('[data-act="suite-plan"]').disabled, true, 'panel is busy: Plan suite speedup is disabled');
+  const goBtn = fold().querySelector('tbody [data-act="goto"]');
+  assert.ok(goBtn, 'weekly CPU file button uses the shared goto action name');
+  assert.equal(goBtn.disabled, false, 'weekly CPU file button stays enabled while a Tests action waits for its answer');
+  // Click the first file to navigate to File Explorer and open its row via goto(file).
+  goBtn.click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctSub, 'explorer', 'clicking a file switches to File Explorer');
+  assert.ok(rowOf(w, MERGE), 'File Explorer renders the clicked file row');
+  assert.ok(tp(w).querySelector(`tr[data-detail][data-file="${MERGE}"]`), 'File Explorer opens the clicked file row');
+});
+
+// Bug it catches: an empty 7-day window rendered an empty table or hid unmeasuredRuns, or a missing weeklyCardCost
+// object from an older snapshot falsely showed zero card-test CPU recorded; or the change added an Explorer column/chart.
+test('Suite speed: empty weekly CPU window shows empty-state line; missing field omits fold; Explorer has no new column or chart', () => {
+  const empty = snap();
+  empty.panels.tests.data.tests.suiteNow = {
+    run: null, cores: 4, accelerators: {},
+    weeklyCardCost: { days: 7, top: [], unmeasuredRuns: 1 },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, empty);
+  const fold = tp(w).querySelector('.tests-speed-weekly');
+  assert.ok(fold, 'empty weeklyCardCost renders the fold');
+  assert.equal(fold.querySelector('table'), null, 'empty weeklyCardCost renders no table');
+  assert.equal(fold.querySelector('.tests-speed-weekly-empty').textContent, 'No card-test CPU was recorded in the last 7 days.');
+  assert.match(fold.querySelector('.tests-speed-weekly-note').textContent, /1 card run in this window had no CPU measurement/);
+
+  const older = snap();
+  older.panels.tests.data.tests.suiteNow = { run: null, cores: 4, accelerators: {} };
+  const wOld = v2({ query: '?tab=tests&view=map' }); deliver(wOld, older);
+  assert.equal(tp(wOld).querySelector('.tests-speed-weekly'), null, 'missing weeklyCardCost omits the fold');
+
+  const wExp = v2({ query: '?tab=tests&view=explorer' }); deliver(wExp, empty);
+  const heads = Array.from(tp(wExp).querySelectorAll('.tests-table thead th'), (th) => th.textContent.trim());
+  assert.ok(!heads.some((h) => /7 days|weekly/i.test(h)), `File Explorer must not add a weekly column: ${heads.join(', ')}`);
+  assert.equal(tp(wExp).querySelector('.tests-files .tests-speed-weekly, .tests-files svg circle, .tests-files canvas'), null, 'File Explorer must not add a scatter chart');
+});
+
+// Bug it catches: Suite speed omitted Wall/CPU sparklines or yielded-run markers/labels, mis-positioned yield rings off
+// the sparkline geometry, mis-ordered them above runLine(), hid skip coverage or the outcome-vs-verdict note, opened
+// the diff fold by default or collapsed it on refresh, disabled goto buttons while another Tests action waited for its
+// answer, rendered deleted/untracked files as broken Explorer jump buttons, or failed to open active files in Explorer.
+test('Suite speed: trend sparklines mark yielded runs; previous-run summary and folded diff list work end to end', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.files.push({ file: 'tests/old.test.sh', tracked: false, removed: false, runs: [] });
+  d.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 60, yieldSec: 12, cpu: 25.0, files: 12 },
+    cores: 8,
+    accelerators: {},
+    trend: [
+      { time: new Date(T0 - 10800000).toISOString(), sha: 'aaa1111', wall: 40, cpu: 15.0, files: 11, yieldSec: 0 },
+      { time: new Date(T0 - 7200000).toISOString(), sha: 'bbb2222', wall: 50, cpu: 20.0, files: 11, yieldSec: 15 },
+      { time: new Date(T0 - 3600000).toISOString(), sha: 'ccc3333', wall: 60, cpu: 25.0, files: 12, yieldSec: 12 },
+    ],
+    comparison: {
+      previous: { time: new Date(T0 - 7200000).toISOString(), sha: 'bbb2222', wall: 50, cpu: 20.0, files: 11, yieldSec: 15 },
+      latest: { time: new Date(T0 - 3600000).toISOString(), sha: 'ccc3333', wall: 60, cpu: 25.0, files: 12, yieldSec: 12 },
+      populationChanged: true,
+      counts: { startedFailing: 12, passedAgain: 1, added: 2, absent: 1, unknown: 0, latestUnknown: 0 },
+      skip: { skipped: 4, todo: 1, reportingFiles: 10, totalFiles: 12 },
+      preview: {
+        startedFailing: [MERGE, TA.X],
+        passedAgain: [TA.Y],
+        added: ['tests/new.test.sh'],
+        absent: ['tests/old.test.sh'],
+      },
+      slower: [
+        { file: MERGE, previous: 2.0, latest: 12.0, delta: 10.0, metric: 'sec' },
+        { file: TA.X, previous: 1.0, latest: 4.5, delta: 3.5, metric: 'cpu' },
+        { file: 't/s3', previous: 1.0, latest: 3.0, delta: 2.0, metric: 'cpu' },
+        { file: 't/s4', previous: 1.0, latest: 2.5, delta: 1.5, metric: 'cpu' },
+        { file: 't/s5', previous: 1.0, latest: 2.0, delta: 1.0, metric: 'cpu' },
+        { file: 't/s6', previous: 1.0, latest: 1.5, delta: 0.5, metric: 'cpu' },
+      ],
+    },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
+  const runEl = tp(w).querySelector('.tests-speed-run');
+  const trendEl = tp(w).querySelector('.tests-speed-trend');
+  assert.ok(runEl && trendEl, 'renders run line and trend block');
+  assert.ok(runEl.compareDocumentPosition(trendEl) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'trend renders under runLine()');
+
+  const wallCard = trendEl.querySelector('[data-metric="wall"]');
+  const cpuCard = trendEl.querySelector('[data-metric="cpu"]');
+  assert.ok(wallCard && cpuCard, 'renders Wall time and Recorded CPU sparkline cards');
+  assert.equal(wallCard.querySelector('.board-label').textContent, 'Wall time');
+  assert.equal(cpuCard.querySelector('.board-label').textContent, 'Recorded CPU');
+  const wallSvg = wallCard.querySelector('svg.spark');
+  const cpuSvg = cpuCard.querySelector('svg.spark');
+  assert.ok(wallSvg && cpuSvg, 'reuses metrics-spark.js .spark inline SVGs');
+  assert.equal(wallSvg.querySelectorAll('circle.spark-yield').length, 2, 'marks only runs with yieldSec > 0 on Wall sparkline');
+  assert.equal(cpuSvg.querySelectorAll('circle.spark-yield').length, 2, 'marks only runs with yieldSec > 0 on CPU sparkline');
+  assert.deepEqual(Array.from(wallSvg.querySelectorAll('circle.spark-yield'), (c) => c.dataset.yieldIndex), ['1', '2']);
+  const linePts = Array.from(wallSvg.querySelector('path.spark-line').getAttribute('d').matchAll(/[ML]([\d.]+) ([\d.]+)/g), (m) => [m[1], m[2]]);
+  Array.from(wallSvg.querySelectorAll('circle.spark-yield')).forEach((c) => {
+    const [lx, ly] = linePts[Number(c.dataset.yieldIndex)];
+    assert.deepEqual([c.getAttribute('cx'), c.getAttribute('cy')], [lx, ly], 'yield ring matches metrics-spark.js line vertex');
+  });
+  assert.match(wallSvg.getAttribute('aria-label'), /Wall time.*yielded 15 s.*yielded 12 s/);
+  assert.match(cpuSvg.getAttribute('aria-label'), /Recorded CPU.*20\.0 CPU s.*yielded 15 s/);
+  assert.match(trendEl.querySelector('.legend').textContent, /Yielded run/);
+
+  const summary = tp(w).querySelector('.tests-speed-summary');
+  assert.ok(summary, 'renders Since the previous full run summary');
+  assert.equal(summary.querySelector('.board-label').textContent, 'Since the previous full run');
+  assert.deepEqual(Object.fromEntries(measures(summary)), {
+    'Started failing': '12',
+    'Passed again': '1',
+    'Newly present': '2',
+    'Absent': '1',
+    'Skipped': '4',
+    'Todo': '1',
+  });
+  assert.equal(summary.querySelector('.tests-speed-skip-coverage').textContent, 'Counts from 10 of 12 files.');
+  assert.match(summary.querySelector('.tests-speed-pop-note').textContent, /11 in the previous run and 12 in the latest run/);
+
+  const fold = () => tp(w).querySelector('.tests-speed-diff');
+  assert.ok(fold(), 'renders Changes since previous run disclosure');
+  assert.equal(fold().open, false, 'diff disclosure starts collapsed');
+  assert.equal(fold().querySelector('summary').textContent, 'Changes since previous run');
+  assert.match(fold().querySelector('.tests-speed-diff-note').textContent, /before isolated reruns.*causal verdicts/);
+  assert.match(fold().querySelector('[data-item="diff-bucket:startedFailing"] .tests-speed-diff-more').textContent, /Showing 2 of 12\./);
+  const absentItem = fold().querySelector('[data-item="diff:absent:tests/old.test.sh"]');
+  assert.equal(absentItem.querySelector('button'), null, 'deleted file in Absent bucket gets no goto button');
+  assert.equal(absentItem.querySelector('span.tests-result-file').textContent, 'tests/old.test.sh', 'deleted file renders as plain text');
+  const slowerRows = Array.from(fold().querySelectorAll('.tests-speed-slower tbody tr'));
+  assert.equal(slowerRows.length, 5, 'caps timing increases at top 5');
+  assert.match(slowerRows[0].textContent, /2\.0 s.*12\.0 s.*\+10\.0 s/, 'shows sec fallback unit');
+  assert.match(slowerRows[1].textContent, /1\.0 CPU s.*4\.5 CPU s.*\+3\.5 CPU s/, 'shows CPU s unit');
+  assert.equal(slowerRows[2].querySelector('button'), null, 'untracked file in slower table gets no goto button');
+  assert.equal(slowerRows[2].querySelector('span.tests-result-file').textContent, 't/s3');
+
+  // Preserve open state across refresh.
+  fold().open = true;
+  next(w, d);
+  assert.equal(fold().open, true, 'diff disclosure stays open across refresh');
+
+  // Keep goto buttons enabled while another Tests action waits for its answer.
+  w.replies = { control: new Promise(() => {}) };
+  tp(w).querySelector('[data-act="suite-plan"]').click();
+  await settle();
+  const goBtn = fold().querySelector('[data-item="slower:' + MERGE + '"] [data-act="goto"]');
+  assert.ok(goBtn, 'diff file button uses shared goto act');
+  assert.equal(goBtn.disabled, false, 'diff file button stays enabled while panel is busy');
+  goBtn.click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctSub, 'explorer', 'clicking a diff file opens File Explorer');
+  assert.ok(tp(w).querySelector(`tr[data-detail][data-file="${MERGE}"]`), 'File Explorer opens the clicked row');
+});
+
+// Bug it catches: zero-run and single-run states rendered empty SVGs or broken comparisons, or an older snapshot
+// without trend/comparison rendered spurious empty-state text.
+test('Suite speed: zero-run and single-run show notes without SVGs or comparison; older snapshot omits section', () => {
+  const zero = snap();
+  zero.panels.tests.data.tests.suiteNow = { run: null, cores: 4, accelerators: {}, trend: [], comparison: null };
+  const w0 = v2({ query: '?tab=tests&view=map' }); deliver(w0, zero);
+  assert.match(tp(w0).querySelector('.tests-speed-trend-empty').textContent, /No eligible full-suite runs yet/);
+  assert.equal(tp(w0).querySelector('.tests-speed svg.spark, .tests-speed-trend svg, .tests-speed-trend-empty svg'), null, 'zero runs renders no sparkline SVG');
+  assert.equal(tp(w0).querySelector('.tests-speed-summary, .tests-speed-diff'), null, 'zero runs renders no comparison');
+
+  const one = snap();
+  one.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 20, yieldSec: 0, cpu: 10, files: 4 },
+    cores: 4, accelerators: {},
+    trend: [{ time: new Date(T0 - 3600000).toISOString(), sha: 'aaa1111', wall: 20, cpu: 10, files: 4, yieldSec: 0 }],
+    comparison: null,
+  };
+  const w1 = v2({ query: '?tab=tests&view=map' }); deliver(w1, one);
+  assert.match(tp(w1).querySelector('.tests-speed-trend-empty').textContent, /One full-suite run recorded/);
+  assert.equal(tp(w1).querySelector('.tests-speed svg.spark, .tests-speed-trend svg, .tests-speed-trend-empty svg'), null, 'single run renders no sparkline SVG');
+  assert.equal(tp(w1).querySelector('.tests-speed-summary, .tests-speed-diff'), null, 'single run renders no comparison');
+
+  const older = snap();
+  older.panels.tests.data.tests.suiteNow = { run: null, cores: 4, accelerators: {} };
+  const wOld = v2({ query: '?tab=tests&view=map' }); deliver(wOld, older);
+  assert.equal(tp(wOld).querySelector('.tests-speed-trend, .tests-speed-trend-empty, .tests-speed-summary, .tests-speed-diff'), null);
+});
+
+// Bug it catches: null skips rendered as 0, unknown results worded as passes, wall-only CPU rendered an empty SVG,
+// or same-count swapped file sets hid the population-difference note.
+test('Suite speed: unknown results, null skips, wall-only CPU, and same-count swapped files render cleanly', () => {
+  const d = snap();
+  d.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 25, yieldSec: 0, cpu: null, files: 5 },
+    cores: 4, accelerators: {},
+    trend: [
+      { time: new Date(T0 - 7200000).toISOString(), sha: 'aaa1111', wall: 22, cpu: null, files: 5, yieldSec: 0 },
+      { time: new Date(T0 - 3600000).toISOString(), sha: 'bbb2222', wall: 25, cpu: null, files: 5, yieldSec: 0 },
+    ],
+    comparison: {
+      previous: { time: new Date(T0 - 7200000).toISOString(), sha: 'aaa1111', wall: 22, cpu: null, files: 5, yieldSec: 0 },
+      latest: { time: new Date(T0 - 3600000).toISOString(), sha: 'bbb2222', wall: 25, cpu: null, files: 5, yieldSec: 0 },
+      populationChanged: true,
+      counts: { startedFailing: 0, passedAgain: 0, added: 1, absent: 1, unknown: 2, latestUnknown: 1 },
+      skip: { skipped: null, todo: 0, reportingFiles: 1, totalFiles: 5 },
+      preview: { startedFailing: [], passedAgain: [], added: ['a'], absent: ['b'] },
+      slower: [],
+    },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
+  assert.ok(tp(w).querySelector('[data-metric="wall"] svg.spark'), 'wall sparkline still renders when CPU is absent');
+  assert.equal(tp(w).querySelector('[data-metric="cpu"] svg'), null, 'absent CPU readings render no empty SVG');
+  assert.match(tp(w).querySelector('[data-metric="cpu"] .tests-speed-spark-empty').textContent, /No recorded CPU readings/);
+  const summary = tp(w).querySelector('.tests-speed-summary');
+  const got = Object.fromEntries(measures(summary));
+  assert.equal(got.Skipped, 'unknown', 'null skipped renders as unknown, not 0');
+  assert.equal(got.Todo, '0', 'explicit 0 todo still renders as 0');
+  assert.equal(summary.querySelector('.tests-speed-skip-coverage').textContent, 'Counts from 1 of 5 files.');
+  assert.match(summary.querySelector('.tests-speed-unknown-note').textContent, /2 shared files had an unknown result.*not counted as passing/);
+  assert.match(summary.querySelector('.tests-speed-pop-note').textContent, /File set changed: both runs had 5 files/);
+  const fold = tp(w).querySelector('.tests-speed-diff');
+  assert.match(fold.querySelector('.tests-speed-slower-empty').textContent, /No comparable timing increases/);
+
+  // Non-dict files map: totalFiles null preserves "unknown" instead of fabricating 0.
+  d.panels.tests.data.tests.suiteNow.comparison.skip = { skipped: null, todo: null, reportingFiles: 0, totalFiles: null };
+  d.panels.tests.data.tests.suiteNow.comparison.previous.files = null;
+  d.panels.tests.data.tests.suiteNow.comparison.latest.files = null;
+  next(w, d);
+  assert.equal(tp(w).querySelector('.tests-speed-skip-coverage').textContent, 'Counts from 0 of unknown files.');
+  assert.match(tp(w).querySelector('.tests-speed-pop-note').textContent, /File set changed between the previous and latest runs/);
 });

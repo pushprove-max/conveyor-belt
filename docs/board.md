@@ -181,10 +181,12 @@ local and remote sessions, the rail header shows each label separated by a comma
 - In a full-screen program that turns on mouse reporting (such as tmux with mouse on, vim or less), the mouse wheel
   sends wheel events to the program instead of arrow keys. When mouse reporting is off, the wheel sends Up or Down
   arrow keys.
-- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. A `file://` link that a CLI
-  prints opens the file from that session's machine in a new tab through the Board when its host is empty, `localhost`,
-  or the session's host name. Dragging to select text does not open the link, and links with `javascript:`, `data:` or
-  other schemes are ignored.
+- A plain click opens `http:` and `https:` links in a new tab with `noopener noreferrer`. Both OSC 8 and plain-text
+  `file://` links open the file from that session's machine in a new tab through the Board when the host is empty,
+  `localhost`, or the session's host name. When a full-screen program or tmux turns on mouse reporting, hold `Shift`
+  while you click on Linux or Windows so xterm handles the link, or use a plain shell pane. On macOS, use a plain
+  shell pane. Dragging to select text does not open the link, and links with `javascript:`, `data:` or other schemes
+  are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
@@ -3531,10 +3533,39 @@ the measure Ran again, with the number of test files it ran again. Only an admin
 The Suite speed box shows the newest full-suite run that ran every file, under the label "Latest full-suite run", as
 four measures: Wall time (the time it took from start to end), CPU (its CPU seconds), Files and Ended. A run again of only some files does not count. With no such run, it shows "No
 full-suite run timed yet." When that run is a Board full test run that waited for card tests, the box shows "Waited
-<time> for card test runs to get a test slot" below it. Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
+<time> for card test runs to get a test slot" below it.
+
+Under the latest run, two side-by-side sparklines show **Wall time** and **Recorded CPU** for up to the 20 newest
+eligible full-suite runs (hand runs, partial runs, runs without numeric wall time and runs before `testsFrom` do not
+count). A hollow amber ring marks a run that waited for card test runs. When fewer than two eligible runs exist, the
+box shows a short note instead of sparklines or a comparison. When a metric has fewer than two recorded values, that
+card shows a note instead of an empty chart.
+
+With at least two eligible full-suite runs, **Since the previous full run** shows counts for **Started failing**,
+**Passed again**, **Newly present**, **Absent**, **Skipped** and **Todo**. Missing or null skip and todo counts show
+as `unknown`, not `0`. A line below states `Counts from X of Y files.` so you can see reporting coverage. When file
+results are unknown, a note says that they did not count as passing or as pass/fail transitions. When the file sets
+differ between the two runs, a note names the change.
+
+Open **Changes since previous run** to list the bounded preview of files in each bucket (up to ten per bucket, with
+`Showing X of Y.` when truncated) and **Largest timing increases** (up to five files with valid timings in both runs).
+A note explains that suite outcomes are recorded before isolated reruns, so they differ from causal verdicts. Click an
+active tracked file name to open its row in **File Explorer**. Files no longer tracked there (such as deleted or renamed
+tests) show as plain text; deleted tests appear under **Deleted from main**, or **Removed by Optimize** if a landed
+Optimize card deleted or merged them, in the view of the edits.
+
+Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
 that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
 minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
 shows in its chip at once.
+
+In the Suite speed box, the folded list **Most CPU used by card tests · 7 days** shows up to five tracked test files
+ranked by summed recorded card-test CPU seconds over the last seven days (bounded by `testsFrom` when set). It has three
+columns: **File** (with the **Spine** chip when the file is in the Card Spine), **Recorded CPU** and **Timed card
+runs**. Click a file name to open its row in **File Explorer**. The totals sum recorded card-test CPU only: surveys,
+hand runs, whole-suite runs, reused passes and carried timings are excluded. When card runs in the window had no CPU
+measurement (wall-only or untimed runs), the note under the table states how many. When no card-test CPU was recorded
+in the last seven days, the list shows "No card-test CPU was recorded in the last 7 days."
 
 **Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
 change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
@@ -3792,6 +3823,10 @@ control tests on the same build machine failed with it and no change on main to 
 to it, explains the failure. Fails often does not count it. Overview of an open row lists the failed steps, each row
 with its time, its card, and a verdict with the cases that have it. A step whose cases have several verdicts can show
 as several rows, for example one case as "failed on main too" and another as "caught a card change".
+Each failed step with kept output has a collapsed **Show output · End of failed output** toggle that opens the end of
+that step's failed output in a scrollable text box. A step split into several verdict rows shows that toggle once.
+The box stays open when the Board refreshes. It can include output from another file in the same step when no output
+was kept for this file alone. Older failures with no kept output show "No output kept" and no toggle.
 
 To fix a file that fails often, open its row and click **Fix failures**. The button shows when the file has a flaky or
 main failure. It opens the same issue preview as Optimize, with the title "Fix the failures of the test file
@@ -3878,9 +3913,13 @@ The Mutants caught column shows the newest mutation check of a file, as "14 / 20
 the file finishes with at least one mutant. It also shows a dash after a failed check or a check that ends with no
 mutants. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
 queue or is paused also shows "running", "queued" or "paused". The Mutation tab of an open row shows the state of its check: queued, with
-its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. It
-lists each mutant that survived: the source file and line, the line before and after the change, and "tests still
-passed". A surviving mutant shows a change that the tests do not see.
+its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. Once a check
+has generated mutants and is not queued, the tab shows the generated and no-result counts beside the state (such as
+"20 generated · 3 gave no result"). Older snapshots without `noresult` show only the generated count. When the check could not mutate one or more source files, the tab shows them
+in a folded **Sources that could not be mutated (N)** list. It lists each mutant that survived: the source file and
+line, the line before and after the change, and "tests still passed". When the project has a valid repository URL and
+the check records a full 40-character commit SHA, the source file and line link to that exact line at that commit.
+Otherwise they show as plain code. A surviving mutant shows a change that the tests do not see.
 
 Point at a column heading, or move the keyboard focus to it, to see what the column shows. Click a column heading to
 sort the table by that column. Click it again to reverse the order. An arrow shows the column and the direction. Until
@@ -4027,8 +4066,9 @@ split, merged into a file, or deleted, with each file that took its cases as cod
 change as a percentage), and "Helped" or "Did not help". When the file ran since the fix landed, the measure Since it
 landed shows the median CPU seconds of those runs. The first run after the fix has a mark in the table's Last runs and
 in the Timeline, while the row still shows that run. When a mutation check of the file ended before the fix landed and
-another ended after it, the Timeline also shows the measures Mutants caught before and Mutants caught after, such as
-9 of 20, each with a bar.
+another ended after it, the Timeline also shows the measures **Mutants caught (of generated) before** and **Mutants
+caught (of generated) after**, such as 9 of 20, each with a bar. Those historical records store only caught and
+generated counts.
 
 Test edits by cards shows what each landed card did to a test file that the project already had, newest first. A
 new test file is not in it. Each entry shows the issue of the card, the file, when the card landed and the counts as
@@ -4048,7 +4088,7 @@ these are the test files that the review of its card named.
 A test file deleted from `main` outside Optimize is not in the File Explorer table. It does not count in the Explorer
 figures or the Tests tab badge, and it has no selection checkbox. It appears under **Deleted from main** in the view of
 the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
-runs, Timeline, test edits, past Judge reports and mutation records, with no action buttons that run or change the file.
+runs, Timeline, test edits, past Judge reports, mutation records and kept failure output, with no action buttons that run or change the file.
 
 Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
 the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test

@@ -72,8 +72,11 @@ def _cut(v):
 
 
 def _testpart(l, out):
-    """TESTLINE's fields of a test line l, added to out."""
+    """TESTLINE's fields of a test line l, added to out (plus checks: true so weeklycardcost() skips failed
+    test.checkCommand lines where no test file ran)."""
     out.update({k: l.get(k) for k in ("times", "clocks", "timed", "carried", "partial", "reused", "wait", "run")})
+    if l.get("checks") is True:
+        out["checks"] = True
     if l.get("result") == "fail" or l.get("rerun") is not None:
         rr = l.get("rerun")
         if isinstance(rr, dict) and "tail" in rr:

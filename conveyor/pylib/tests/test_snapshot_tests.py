@@ -529,5 +529,61 @@ class Reset(unittest.TestCase):
             self.assertEqual(row["mutation"].get("runs"), 2)
 
 
+class WeeklyCardCost(unittest.TestCase):
+    def test_weekly_card_cost_excludes_non_card_caps_five_and_counts_unmeasured(self):
+        """Bug caught: weeklyCardCost leaked surveys, hand runs, whole-suite runs, reused passes, carried timings
+        (even when duplicated inside times), untracked files, or lines before historyStart into the top-5 sum; failed
+        to cap at 5 or break ties deterministically; dropped the Spine flag; failed to count wall-only/untimed/carried-only
+        card runs in unmeasuredRuns (or treated a recorded 0 CPU run as unmeasured); counted skipped steps or failed
+        test.checkCommand lines (where no test ran) in unmeasuredRuns or totals; or leaked _weeklyCardCost on tests."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            extra = {f"t/{c}.test.sh": f"t_{c}() {{ true; }}\n" for c in "cdefg"}
+            commit(main, "extra", extra)
+            pack = json.loads(json.dumps(PACK))
+            pack["test"]["cardSpine"] = ["t/a.test.sh"]
+            write(os.path.join(main, ".conveyor", "project.json"), json.dumps(pack))
+            write(os.path.join(st, "control.json"), json.dumps({"testsFrom": "2026-11-05T00:00:00Z"}))
+            # Whole-suite and hand runs must be excluded (and never counted in unmeasuredRuns).
+            write(os.path.join(st, "suiteruns.jsonl"), jl(
+                {"time": "2026-11-09T00:00:00Z", "wall": 40, "files": {"t/a.test.sh": {"cpu": 40.0, "sec": 45, "result": "ok"}}},
+                {"time": "2026-11-09T01:00:00Z", "how": "hand", "wall": None, "files": {"t/a.test.sh": {"cpu": 30.0, "sec": 35, "result": "ok"}}},
+                {"time": "2026-11-09T02:00:00Z", "how": "hand", "wall": None, "files": {"t/a.test.sh": {"result": "ok"}}}))
+            # Survey (.conveyor/test-times.json) is committed at 2026-12-01 with t/a.test.sh cpu 1.5; must be excluded.
+            write(os.path.join(st, "cards.jsonl"), jl(
+                line("c0", 0, "test", "03T12:00:00", times={"t/a.test.sh": 99.0}),  # before 7d window and historyStart
+                line("c1", 1, "test", "04T12:00:00", times={"t/a.test.sh": 88.0}),  # inside 7d, before historyStart
+                line("c1b", 1, "test", "04T13:00:00"),  # untimed, before historyStart -> excluded from unmeasuredRuns
+                line("c2", 2, "test", "06T01:00:00", times={"t/a.test.sh": 2.0, "t/b.test.mjs": 4.0}),
+                line("c3", 3, "test", "06T02:00:00", times={"t/a.test.sh": 3.0, "t/c.test.sh": 3.0, "t/d.test.sh": 2.5}),
+                line("c4", 4, "test", "07T01:00:00", times={"t/e.test.sh": 2.5, "t/f.test.sh": 1.0, "t/g.test.sh": 0}),
+                line("c5", 5, "test", "07T02:00:00", reused=True, times={"t/a.test.sh": 100.0}),  # reused pass excluded
+                line("c6", 6, "test", "07T03:00:00", reused=True),  # reused untimed excluded from unmeasuredRuns
+                line("c7", 7, "test", "08T01:00:00", times={"t/a.test.sh": 50.0}, carried=["t/a.test.sh"]),  # carried-only -> unmeasured
+                line("c8", 8, "test", "08T02:00:00", clocks={"t/b.test.mjs": 4.0}),  # wall-only -> unmeasured
+                line("c9", 9, "test", "08T03:00:00"),  # untimed -> unmeasured
+                line("c10", 10, "test", "08T04:00:00", times={"t/untracked.test.sh": 99.0}),  # measured, but untracked
+                line("c11", 11, "test", "08T05:00:00", result="skipped"),  # skipped step (no test ran) -> excluded
+                line("c12", 12, "test", "08T06:00:00", result="skipped", skipped="owner", times={"t/a.test.sh": 12.0}),  # skipped -> excluded
+                line("c13", 13, "test", "08T07:00:00", result="fail", checks=True)))  # failed test.checkCommand (no test ran) -> excluded
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
+            self.assertEqual(rc, 0, err.getvalue()[-2000:])
+            t = jqv.loads(out.getvalue())["tests"]
+            self.assertNotIn("_weeklyCardCost", t)
+            self.assertEqual(enc(t["suiteNow"]["weeklyCardCost"]), enc({
+                "days": 7,
+                "top": [
+                    {"file": "t/a.test.sh", "cpu": 5.0, "runs": 2, "spine": True},
+                    {"file": "t/b.test.mjs", "cpu": 4.0, "runs": 1, "spine": False},
+                    {"file": "t/c.test.sh", "cpu": 3.0, "runs": 1, "spine": False},
+                    {"file": "t/d.test.sh", "cpu": 2.5, "runs": 1, "spine": False},
+                    {"file": "t/e.test.sh", "cpu": 2.5, "runs": 1, "spine": False},
+                ],
+                "unmeasuredRuns": 3,
+            }))
+
+
 if __name__ == "__main__":
     unittest.main()

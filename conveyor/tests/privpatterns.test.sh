@@ -20,15 +20,29 @@ t_privswebench() {
 }
 
 # Bug: the release was refused on docs that name git${AT}github.com, a git SSH address, not a person's email. A git SSH
-# address (lines 1 to 4) is not a hit; a person's address at those hosts (5, 6), and git${AT} at another host with no
-# colon or ssh:// (7), still are, as is an address beside an SSH address on its line (8). An example address before a
-# colon (9) still passes.
+# address (lines 1 to 4) and a <scheme>:// login (6, issue #3989) are not hits; a bare address at those hosts (5),
+# git${AT} at another host with no colon or scheme (7), and an address beside an SSH address on its line (8) still are.
+# An example address before a colon (9) still passes.
 t_privssh() {
   local c=$SRC/privacy/check.sh f=$T/$CASE/f out; mkdir -p "$T/$CASE"
   printf '%s\n' "fails with git${AT}github.com: Permission denied" "clone git${AT}codeberg.org:o/r.git" "ssh://git${AT}git.sr.ht/~o/r" \
     "git${AT}gitlab.com" "someone${AT}github.com" "ssh://someone${AT}gitlab.com/o/r" "git${AT}corp.io" \
     "git${AT}github.com:o/r by someone${AT}gmail.com" "t${AT}example.com: the test user" > "$f"
-  out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:5: email" "$f:6: email" "$f:7: email" "$f:8: email")" ] || fail "hits: $out"
+  out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:5: email" "$f:7: email" "$f:8: email")" ] || fail "hits: $out"
+}
+
+# Bug (#3989): releases were refused on made-up user:pass logins in web addresses. A plain <scheme>:// login (1, 2) is
+# not a hit; an email login (plain @ on 3, %40 on 4), path (5), query (6), mailto (7), scheme-less user:pass (8), and
+# an email beside a URL login (9) still are. A real-length token in a login (10) is a token hit, not an email hit.
+t_privurl() {
+  local c=$SRC/privacy/check.sh f=$T/$CASE/f out tok
+  tok="ghp_$(printf 'a%.0s' $(seq 36))"; mkdir -p "$T/$CASE"
+  printf '%s\n' "https://user${AT}github.com/o/r" "https://user:pass${AT}github.com/o/r.git" \
+    "https://alice${AT}corp.io${AT}github.com/o/r" "https://alice%40corp.io:pass${AT}github.com/o/r" \
+    "https://user:pass${AT}github.com/alice${AT}gmail.com" "https://user:pass${AT}github.com?to=alice${AT}gmail.com" \
+    "mailto:alice${AT}gmail.com" "user:pass${AT}github.com:o/r" \
+    "https://user:pass${AT}github.com/o/r by alice${AT}gmail.com" "https://user:$tok${AT}github.com/o/r" > "$f"
+  out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:3: email" "$f:4: email" "$f:5: email" "$f:6: email" "$f:7: email" "$f:8: email" "$f:9: email" "$f:10: token")" ] || fail "hits: $out"
 }
 
 # Bug (#2581): the 1.20.0 release was refused on a Dependabot commit's Signed-off-by line, as GitHub's fixed bot

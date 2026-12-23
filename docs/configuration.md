@@ -170,8 +170,10 @@ Some pack settings that this site names:
   commit's files from that copy: its Python, jq, JSON, schema and tools files, its core card rules and its guard hooks.
   A later commit of the checkout does not change them, even when it moves or removes one. When the card takes a newer
   commit of the checkout, a copy of that commit replaces the old copy. The copy goes when the card ends. Cards that
-  load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` in the state
-  folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. When a card reads these
+  load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` under
+  `${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects/` outside the checkout. A loop start keeps the copies of the
+  20 newest commits there and removes the rest. It also removes any old `codecache` folder left in `conveyor/state/`
+  once no card is live and no lock is held. When a card reads these
   copies at that time, when a running card started to load its code less than 10 minutes before, or when a card was
   picked less than 10 minutes before with no worktree or closing line yet, the loop start removes none. It also removes
   none when the card records cannot be read. If any of those
@@ -2888,6 +2890,10 @@ Before the engine or the Board writes to GitHub, the privacy check (`conveyor/pr
 looks for email addresses, home paths, access tokens and keys, and every word of your terms
 file, when you have one. An address at `example.com`, `example.org` or `example.net` (or a subdomain of one), an address containing `noreply`
 (in any case), a git SSH address such as `git@github.com`, and a home path of the user `dev` are not hits.
+A login inside a web address after `<scheme>://` (with no `/`, `?`, `#`, space, quote or separator between the scheme
+and `@`) is not an email hit either. A login that holds `@` or `%40` is still a hit. An email in the path,
+query or fragment of a web address, a `mailto:` address, and `user:pass@host:path` with no scheme are still hits. The
+token pattern still checks the login of a web address.
 `support@github.com`, the sign-off address that GitHub's bots write in a commit
 (`Signed-off-by: dependabot[bot] <support@github.com>`), is not a hit either. Any other address at `github.com` that
 does not contain `noreply` is still a hit. The repository's visibility on GitHub decides what a hit does: `public`, or `private` for a private or

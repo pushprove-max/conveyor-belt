@@ -16,9 +16,11 @@ import tempfile
 USAGE = "usage: check.sh [--terms <file>] [<file>...] | check.sh --terms <file> --mask <key>..."
 MEDIA_RE = re.compile(r"\.(gif|mp4|png|jpe?g|webm|webp)$", re.IGNORECASE)
 
-# name, extended regular expression, matched with grep -E. An email is a hit unless it holds "noreply" or is at a domain
-# reserved for examples (example.com, example.org, example.net or a subdomain of one, RFC 2606) or is a git SSH address,
-# not a person's: git@ after ssh://, git@<host> before a colon, or git@<host> alone where the host is github.com or
+# name, extended regular expression, matched with grep -E. An email is a hit unless it is the login of a web address
+# (<scheme>://<user>[:<pass>]@<host>, with only RFC 3986 userinfo characters minus ' ( ) , ; between :// and @; a
+# login that holds another @ in the authority or literal %40 stays a hit), or holds "noreply", or is at a domain reserved
+# for examples (example.com, example.org, example.net or a subdomain of one, RFC 2606), or is a git SSH address, not a
+# person's: git@ after ssh://, git@<host> before a colon, or git@<host> alone where the host is github.com or
 # gitlab.com (any other user at those hosts is still a hit), or is support@github.com (any case), the fixed address
 # GitHub's bots write in a Signed-off-by line, or is a systemd instance unit name (<name>@<instance>.service, also
 # .slice, .socket, .scope, .target, .mount, .timer or .path), not an address. A home path is a hit unless its user is
@@ -29,6 +31,16 @@ MEDIA_RE = re.compile(r"\.(gif|mp4|png|jpe?g|webm|webp)$", re.IGNORECASE)
 # An sk- key starts a word: sk- right after a letter or digit is part of another word, as in a SWE-bench task ID
 # (task-django__django-15347), not a key.
 EMAIL_RX = r"[A-Za-z0-9._%+-]*[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+# Allow only RFC 3986 userinfo characters (minus common prose/code separators ' ( ) , ;) so a URL login cannot cross
+# |, \, ^, quotes, brackets, whitespace or non-ASCII separators into a following email.
+_EMAIL_URL_USERINFO = r"[A-Za-z0-9._~:%!$&*+=-]*"
+_EMAIL_URL_PRE = rf"[A-Za-z][A-Za-z0-9+.-]*://{_EMAIL_URL_USERINFO}"
+_EMAIL_URL_TAIL = r"""([^]/?#[:space:]"'`,;()<>{}[]*@|:)?"""
+_EMAIL_URL_RE = re.compile(rf"^[A-Za-z][A-Za-z0-9+.-]*://({_EMAIL_URL_USERINFO})@".encode("ascii"))
+_EMAIL_EXAMPLE_RE = re.compile(rb"@([a-z0-9-]+\.)*example\.(com|org|net):?$", re.IGNORECASE)
+_EMAIL_GIT_SSH_RE = re.compile(rb"^(git@[^:]+:$|git@(github\.com|gitlab\.com)$)")
+_EMAIL_SUPPORT_RE = re.compile(rb"^support@github\.com:?$", re.IGNORECASE)
+_EMAIL_UNIT_RE = re.compile(rb"^[^@]+@[^@]*\.(service|slice|socket|scope|target|mount|timer|path):?$")
 HOME_RX = r"/(Users|home)/[^./[:space:]][^/[:space:]]*"
 TOKEN_RX = (r"(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}"
             r"|(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
@@ -163,21 +175,39 @@ def _run_pipeline(stages, src_path=None):
         raise
 
 
+def _keep_email_match(match):
+    # A trailing @ means another @ follows in the same authority or token, so keep it as a hit before any exemption
+    # (including noreply in an adjacent user or password) can hide a real address.
+    if match.endswith(b"@"):
+        return True
+    url_m = _EMAIL_URL_RE.match(match)
+    if url_m is not None:
+        return b"%40" in url_m.group(1)
+    if b"noreply" in match.lower():
+        return False
+    if _EMAIL_EXAMPLE_RE.search(match):
+        return False
+    if _EMAIL_GIT_SSH_RE.match(match):
+        return False
+    if _EMAIL_SUPPORT_RE.match(match):
+        return False
+    return not _EMAIL_UNIT_RE.match(match)
+
+
 # grep -a: a file holding a NUL or bytes that are not text is still searched line by line; without it grep reports
 # only "binary file matches", and every hit in the file is missed.
 def _scan_pattern(name, rx, src):
     # Each match alone (grep -o, as <line>:<match>), so an exception passes over that match, never its whole line.
     if name == "email":
-        # Each match is taken with the ssh:// before it and the colon after it, where there is one, to tell an SSH address.
-        stages = [
-            (["grep", "-anoE", "--", f"(ssh://)?{rx}:?", src], None),
-            (["grep", "-vi", "noreply"], None),
-            (["grep", "-viE", r"@([a-z0-9-]+\.)*example\.(com|org|net):?$"], None),
-            (["grep", "-vE", r"^[0-9]+:(ssh://git@|git@[^:]+:$|git@(github\.com|gitlab\.com)$)"], None),
-            (["grep", "-viE", r"^[0-9]+:support@github\.com:?$"], None),
-            (["grep", "-vE", r"^[0-9]+:[^@]+@[^@]*\.(service|slice|socket|scope|target|mount|timer|path):?$"], None),
-        ]
-        raw = _run_pipeline(stages)
+        # Take any <scheme>://<userinfo> prefix and trailing : or ...@ with each match so URL logins and git SSH
+        # addresses can be told apart from real email addresses without scanning the rest of the line.
+        raw = _run_pipeline([(["grep", "-anoE", "--", f"({_EMAIL_URL_PRE})?{rx}{_EMAIL_URL_TAIL}", src], None)])
+        found = set()
+        for line in raw.split(b"\n"):
+            head, sep, match = line.partition(b":")
+            if sep and head.isdigit() and _keep_email_match(match):
+                found.add(int(head))
+        return [f"{n}: {name}" for n in sorted(found)]
     elif name == "home path":
         # A nested home or Users folder is renamed (home_) first, so the pattern needs no character before the slash:
         # a match that took that character would take it from the next path too (the : between the exempt dev home and

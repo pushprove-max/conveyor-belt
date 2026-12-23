@@ -569,6 +569,96 @@ write_update() {
     && mv -f "$OUT/.update.json.$$" "$OUT/update.json"
 }
 
+# legacy_dashboard_dir -- prints the pre-#3990 <state-dir>/dashboard path for $PP_MAIN, or returns 1 if unavailable.
+legacy_dashboard_dir() {
+  local s
+  s=$(CONVEYOR_MAIN=$PP_MAIN bash "${HERE%/*/*}/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$s" ] || return 1
+  printf '%s/dashboard\n' "${s%/}"
+}
+
+# drop_legacy_dashboard_env -- clears CONVEYOR_DASHBOARD_DIR (and cached OUT/CACHE) when it points at the legacy
+# <state-dir>/dashboard folder, so dashboard.sh --install does not pin a self-updated Board back into the checkout.
+drop_legacy_dashboard_env() {
+  local cur=${CONVEYOR_DASHBOARD_DIR:-} old a b
+  [ -n "$cur" ] || return 0
+  old=$(legacy_dashboard_dir) || return 0
+  a=${cur%/}; [ -n "$a" ] || a=/
+  b=${old%/}; [ -n "$b" ] || b=/
+  if [ "$a" = "$b" ] || { [ -e "$cur" ] && [ -e "$old" ] && [ "$cur" -ef "$old" ]; }; then
+    unset CONVEYOR_DASHBOARD_DIR
+    OUT=''
+    CACHE=''
+  fi
+}
+
+# _copy_if_missing <src> <dst> -- copies a regular non-symlink file to <dst> without overwriting an existing file.
+_copy_if_missing() {
+  local src=$1 dst=$2 dir tmp
+  [ -f "$src" ] && [ ! -L "$src" ] && [ ! -e "$dst" ] && [ ! -L "$dst" ] || return 0
+  dir=${dst%/*}
+  mkdir -p "$dir" || return 1
+  tmp=$(mktemp "$dir/.${dst##*/}.migrate.XXXXXX") || return 1
+  if ! cp -p -- "$src" "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if mv -n -- "$tmp" "$dst"; then
+    rm -f -- "$tmp"
+    [ -e "$dst" ] || return 1
+  else
+    rm -f -- "$tmp"
+    [ -e "$dst" ] || return 1
+  fi
+}
+
+# migrate_legacy_dashboard [<old>] [<dst>] -- copies saved Board settings, usage history, and Foreman notes from the
+# legacy <state-dir>/dashboard folder into <dst> (default $OUT) without overwriting newer files already in <dst>.
+# Returns 1 if any copy fails so callers never delete unmigrated data.
+migrate_legacy_dashboard() {
+  local old=${1:-} dst=${2:-$OUT} rel rc=0 ffiles=() f
+  if [ -z "$old" ]; then
+    old=$(legacy_dashboard_dir) || return 0
+  fi
+  [ -d "$old" ] && [ ! -L "$old" ] && [ ! "$old" -ef "$dst" ] || return 0
+  for rel in open.json time.json billing.json update-dismissed.json \
+    cache/limit-history.jsonl cache/limit-5h-history.jsonl cache/codex-limit-history.jsonl \
+    cache/foreman-notes.json; do
+    _copy_if_missing "$old/$rel" "$dst/$rel" || { echo "dashboard: could not migrate $old/$rel to $dst/$rel" >&2; rc=1; }
+  done
+  if [ -d "$old/foremen" ] && [ ! -L "$old/foremen" ]; then
+    mapfile -d '' ffiles < <(find "$old/foremen" -type f -print0)
+    wait "$!" || { echo "dashboard: could not list $old/foremen" >&2; rc=1; }
+    for f in "${ffiles[@]}"; do
+      _copy_if_missing "$f" "$dst/${f#"$old"/}" || { echo "dashboard: could not migrate $f to $dst/${f#"$old"/}" >&2; rc=1; }
+    done
+  fi
+  return "$rc"
+}
+
+# drop_legacy_dashboard <is-default> -- migrates saved data from the legacy <state-dir>/dashboard folder and removes it
+# once the external default Board folder is populated (arg is 1 and $OUT/index.html exists) and no running dashboard
+# server, stream, or .publish.lock holder reads it. Leaves overrides, symlinks, missing folders, and failed migrations
+# untouched.
+drop_legacy_dashboard() { # <1 when OUT uses default external path>
+  local old
+  [ "${1:-0}" = 1 ] && [ -s "$OUT/index.html" ] || return 0
+  old=$(legacy_dashboard_dir) || return 0
+  [ -d "$old" ] && [ ! -L "$old" ] && [ ! "$old" -ef "$OUT" ] || return 0
+  if ps -eo args= 2>/dev/null | OLD=$old awk '
+    $0 ~ /(^|\/)(dashboard_server|dashboard_stream)\.py([[:space:]]|$)/ {
+      s = " " ENVIRON["OLD"]; n = length(s); p = index($0, s)
+      if (p && (p + n - 1 == length($0) || substr($0, p + n, 1) == " ")) f = 1
+    }
+    END { exit !f }'; then
+    return 0
+  fi
+  if [ -f "$old/cache/.publish.lock" ]; then
+    ( flock -n 9 || exit 0; migrate_legacy_dashboard "$old" "$OUT" && rm -rf -- "$old" ) 9<"$old/cache/.publish.lock" || return 0
+  else
+    migrate_legacy_dashboard "$old" "$OUT" && rm -rf -- "$old" || return 0
+  fi
+}
+
 uninstall() {
   if [ "$(host_os)" = Darwin ]; then
     launchctl bootout "gui/$(id -u)/$LABEL_PREFIX$NAME" 2>/dev/null || true

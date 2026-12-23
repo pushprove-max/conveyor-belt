@@ -157,6 +157,9 @@ native_session() {
 if [ "$MODE" = --revive ]; then
   for n in $(seq 0 10); do
     sleep "${CONVEYOR_FOREMAN_REVIVE:-30}"
+    # Check waiter.lock before the slow liveness probe (native tick): otherwise a live waiter can expire and exit
+    # while the probe returns 0 for the old lease, letting this reviver see the lock free and restart after expiry.
+    [ -e "$FD/waiter.lock" ] && ! flock -n "$FD/waiter.lock" true 2>/dev/null && exit 0
     if native_session; then
       foreman "$SID" && bash "$FHERE/foreman.sh" native tick "$SID" >/dev/null 2>&1 || exit 0
     else

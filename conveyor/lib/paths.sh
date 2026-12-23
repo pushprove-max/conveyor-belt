@@ -102,6 +102,32 @@ REPO=$(jq -r '.records | arrays | .[] | objects | select((.repo | type == "strin
   | while IFS=$'\t' read -r r m; do [ "$m" = "$MAIN" ] || [ "$(cd "$m" 2>/dev/null && pwd -P)" = "$(cd "$MAIN" 2>/dev/null && pwd -P)" ] && { echo "$r"; break; }; done)
 REPO=${REPO:-${MAIN##*/}}
 RTAG=${REPO//[^A-Za-z0-9._-]/-} # the name as a file name
+# Per-project folder outside the checkout for cached engine code and Board files (issue #3990), so conveyor/state/
+# holds only records and no .js/.mjs/.cjs/.ts file inside the checkout. Keyed by the resolved checkout path so two
+# checkouts with the same repo name never share a folder. Computed lazily so other commands add no process spawns.
+projectdata() {
+  local mp h base=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/projects
+  mp=$(p_realpath "$MAIN") || return 1
+  h=$(printf '%s' "$mp" | p_sha256) || return 1
+  printf '%s/%s-%s\n' "$base" "$RTAG" "${h:0:12}"
+}
+codecachedir() { local d; d=$(projectdata) && printf '%s/codecache\n' "$d"; }
+dashboarddir() { local d; d=$(projectdata) && printf '%s/dashboard\n' "$d"; }
+# Removes the legacy $ST/codecache folder inside the checkout once no card reads or writes it. Leaves a symlink alone
+# and skips removal when .use or .lock is held.
+legacy_codecache_drop() {
+  local d=$ST/codecache
+  [ -d "$d" ] && [ ! -L "$d" ] || return 0
+  if [ -f "$d/.use" ] && [ -f "$d/.lock" ]; then
+    ( flock -n 8 && flock -n 9 || exit 1; rm -rf -- "$d" ) 8<"$d/.use" 9<"$d/.lock" 2>/dev/null || :
+  elif [ -f "$d/.use" ]; then
+    ( flock -n 9 || exit 1; rm -rf -- "$d" ) 9<"$d/.use" 2>/dev/null || :
+  elif [ -f "$d/.lock" ]; then
+    ( flock -n 9 || exit 1; rm -rf -- "$d" ) 9<"$d/.lock" 2>/dev/null || :
+  else
+    rm -rf -- "$d" || :
+  fi
+}
 # The name in a card id (c<second>-<CTAG>-<issue>): letters, digits and hyphens only, as every reader of a card id
 # takes it (jq/rows.jq, from: the blocked card a card resumes, and with it the time of its earlier tries).
 CTAG=${REPO//[^A-Za-z0-9]/-}

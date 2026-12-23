@@ -350,8 +350,8 @@
   // An Optimize issue's facts after its link, as parts: its state as a chip ("filed, " before a state other than
   // landed on the Timeline, a blocked one's reason after it); landed, its fix, its CPU s before → after with the
   // change, Helped or Did not help, the median of the file's runs since it landed, and on the Timeline (timeline) the
-  // mutants its file's tests caught before it landed and after (#79: the newest done mutation check of each, when both
-  // are on record) as measures with a bar.
+  // mutants its file's tests caught of those generated before it landed and after (#79: historical {at, killed, of}
+  // records, when both are on record) as measures with a bar.
   function optParts(o, timeline) {
     const h = S.ctx.h, T = S.ctx.text, landed = o.state === 'landed', blocked = o.state === 'blocked';
     const out = [S.ctx.chip(`${timeline && !landed ? 'filed, ' : ''}${blocked ? 'blocked' : stateSaid(o)}`, STATE_TONE[o.state] || 'info')];
@@ -365,7 +365,7 @@
       if (num(o.since) !== null && num(o.after) !== null) out.push(T.measure('Since it landed', `${one(o.since)} CPU s, the median of ${n} ${n === 1 ? 'run' : 'runs'}`));
     }
     const b = obj(o.mutantsBefore), a = obj(o.mutantsAfter), ok = (m) => m && num(m.killed) !== null && num(m.of) !== null;
-    if (timeline && ok(b) && ok(a)) out.push(T.measure('Mutants caught before', b.killed, b.of), T.measure('Mutants caught after', a.killed, a.of));
+    if (timeline && ok(b) && ok(a)) out.push(T.measure('Mutants caught (of generated) before', b.killed, b.of), T.measure('Mutants caught (of generated) after', a.killed, a.of));
     return out;
   }
   // The runs where a landed Optimize took effect: the first timed run of the file after it landed, to its issue. The
@@ -712,6 +712,6 @@
       copy, actArgs, actSaid, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
     return { actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
-      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect, viewHas };
+      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect, viewHas, goto };
   });
 })();

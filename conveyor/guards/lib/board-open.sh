@@ -31,7 +31,7 @@ board_cc_pid_() {
 # board_dir_: the folder of the Board installed on this machine (`dashboard.sh --install`: the Mac's launchd plist, else
 # the systemd user unit), where its server keeps open.json beside time.json. One Board serves every project here, so
 # this is never the calling project's state folder. Named from the job's script and the overrides the job keeps, never
-# this session's: the job's CONVEYOR_DASHBOARD_DIR, else dashboard/ in the state folder of the job's CONVEYOR_MAIN, else
+# this session's: the job's CONVEYOR_DASHBOARD_DIR, else the external Board folder (`state-dir --dashboard`, or `dashboard/` in the state folder on an older engine) of the job's CONVEYOR_MAIN, else
 # of the git common dir of the job's scripts folder. Prints nothing when it cannot be named. It runs the shared
 # hooks/units-feed-dir.sh helper, as hooks/units.tsx and desktop/units-mcp/server.py do, so the three never drift.
 # The Foreman's Conveyor watcher reads the Board's idle.json from it too (conveyor/foreman/pollwait.sh).

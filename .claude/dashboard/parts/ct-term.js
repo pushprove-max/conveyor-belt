@@ -21,6 +21,9 @@
   const DEFAULT_ROWS = 24;
   const ESC = '\u001b';
   const LINK_WINDOW_FEATURES = 'noopener,noreferrer';
+  // Matches vendored addon-web-links.js default regex with file: added so plain-text file:// URLs
+  // (including inside Markdown parentheses) route through openSafeLink().
+  const LINK_URL_REGEX = /(https?|HTTPS?|file|FILE):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
   const DRAG_THRESHOLD_PX = 4;
   const TOUCH_SCROLL_MAX_STEPS = 10;
   const MAX_KITTY_STACK = 16;
@@ -652,7 +655,7 @@
     }
     addons.programStatusAddon = mountProgramStatusAddon(state, term, runtime.ProgramStatusAddon);
     if (runtime.WebLinksAddon) {
-      addons.webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri));
+      addons.webLinksAddon = new runtime.WebLinksAddon((ev, uri) => openSafeLink(state, ev, uri), { urlRegex: LINK_URL_REGEX });
       loadAddon(term, addons.webLinksAddon);
     }
     if (runtime.FitAddon) {
