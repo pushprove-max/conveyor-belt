@@ -63,12 +63,20 @@ caller_hunt() {
 }
 
 root_like() { # $1 = normalized absolute path
-  local P=$1 R Q=${1%/*}
+  local P=$1 R Q=${1%/*} PRE G='[*?[{]*'
   [ "$P" = / ] && return 0
   # Home holds every checkout even when this one lives elsewhere (a Mac /tmp checkout).
   [ -n "$SEARCH_HOME" ] || SEARCH_HOME=$(p_realpath "$HOME") # once per hook run, not once per call
   [ "$P" = "$SEARCH_HOME" ] && return 0
-  case "$Q" in *[*?[\{]*) return 0 ;; esac
+  # Judge a multi-level glob by the fixed folders in front of its first wildcard segment.
+  case "$Q" in *$G)
+    PRE=${P%%$G}
+    case "$PRE" in */) ;; *) PRE=${PRE%/*} ;; esac
+    [ -n "$PRE" ] || PRE=/
+    while [ "$PRE" != / ] && [ "${PRE%/}" != "$PRE" ]; do PRE=${PRE%/}; done
+    root_like "$PRE" && return 0
+    return 1 ;;
+  esac
   # A bare wildcard is every entry of its folder: as wide as that folder.
   case "${P##*/}" in *[!*?]*) ;; *) root_like "${Q:-/}"; return ;; esac
   [ -e "$P/.git" ] && return 0
@@ -101,6 +109,16 @@ search_bounded() {
     OP=${OP%%[\$\`]*}
     [ -n "$OP" ] || return 1
     OP="$OP*"
+  esac
+  local G='[*?[{]*' TAIL
+  case "$OP" in *$G)
+    TAIL=${OP#"${OP%%$G}"}
+    # Refuse `.` or `..` (including brace alternatives and brace-adjacent dots) after the first glob/brace,
+    # and leading braces that can expand to the base folder, `/`, or `~`.
+    [[ $TAIL =~ (^|[/,{])\.\.?($|[/,{}])|[{}]\.\.?($|[/,{}]) ]] && return 1
+    case "$OP" in '{'*)
+      [[ $OP =~ (^|[{,])([/~]|[,}]) ]] && return 1 ;;
+    esac ;;
   esac
   case "$OP" in
     /*) P=$OP ;;

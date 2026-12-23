@@ -23,11 +23,11 @@ mkdir "$T/p/out"; echo 'new out/x.png' > "$T/p/out/x.png"; echo text > "$T/p/out
 FAIL=0
 N=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input
-# <expected exit> <command> <why it matters> [AGENT_KIND]; OUT = the command the hook has the tool run ('' for none)
+# <expected exit> <command> <why it matters> [AGENT_KIND] [dir]; OUT = the command the hook has the tool run ('' for none)
 check() {
-  local rc=0; N=$((N + 1))
-  jq -cn --arg c "$2" --arg d "$T/p" --arg s "s$N" '{tool_input: {command: $c}, cwd: $d, session_id: $s}' | said_tee \
-    | (cd "$T/p" && AGENT_KIND=${4-} CONVEYOR_DEADLINE='' CONVEYOR_CARD=c1 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  local rc=0 d=${5-$T/p}; N=$((N + 1))
+  jq -cn --arg c "$2" --arg d "$d" --arg s "s$N" '{tool_input: {command: $c}, cwd: $d, session_id: $s}' | said_tee \
+    | (cd "$d" && AGENT_KIND=${4-} CONVEYOR_DEADLINE='' CONVEYOR_CARD=c1 CLAUDE_PROJECT_DIR=$d CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
   OUT=$(jq -r '.hookSpecificOutput.updatedInput.command // empty' "$T/out" 2>/dev/null)
   if [ "$rc" = "$1" ] && { [ "$1" = 0 ] || grep -qF 'an in-place write to' "$T/err"; }; then echo "ok   $2"
   else echo "FAIL $2 (exit $rc, wanted $1): $3$(said)"; sed 's/^/     /' "$T/err"; FAIL=1; fi
@@ -193,10 +193,10 @@ check 2 'cp pkg/a.js conveyor/' 'vendor asset into non-vendor tracked folder sta
 check 2 'cp pkg/ghostty-vt.wasm .claude/scripts/' 'wasm into non-vendor tracked folder stays blocked'
 check 2 'cp pkg/a.js .claude/dashboard/myvendor/' 'substring lookalike myvendor/ is not a vendor/ path component'
 # Bug caught: .. traversal, directory symlink escape, and .codex/.git destinations inside vendor/ must stay blocked.
-# Run .. traversal against $SRC's vendor/ folder because src_form treats resolved /tmp paths as scratch; $T/p's tracked
-# roots (.claude, conveyor) still judge the resolved paths outside /tmp without reading $SRC/.git.
-check 2 "cp pkg/a.js $SRC/.claude/dashboard/vendor/../../scripts/a.js" '.. traversal out of vendor/ into .claude/scripts stays blocked'
-check 2 "cp pkg/a.js $SRC/.claude/dashboard/vendor/../../../conveyor/a.js" '.. traversal out of vendor/ into conveyor stays blocked'
+# Run .. traversal against $SRC's vendor/ folder with cwd=$SRC because src_form treats explicit /tmp paths as scratch
+# and matches non-tmp targets only against worktrees of the active repository.
+check 2 "cp pkg/a.js $SRC/.claude/dashboard/vendor/../../scripts/a.js" '.. traversal out of vendor/ into .claude/scripts stays blocked' '' "$SRC"
+check 2 "cp pkg/a.js $SRC/.claude/dashboard/vendor/../../../conveyor/a.js" '.. traversal out of vendor/ into conveyor stays blocked' '' "$SRC"
 # Bug caught: src_form must keep allowing explicit temp-folder paths even when the checkout lives under a temp folder.
 case "$T" in /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*)
   check 0 "cp pkg/a.js $T/p/.claude/scripts/a.js" 'explicit temp-folder path stays allowed by src_form' ;;

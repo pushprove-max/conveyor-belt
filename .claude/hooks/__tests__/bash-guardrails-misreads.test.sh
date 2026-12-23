@@ -163,4 +163,127 @@ ESC_DQ='echo "'"$(printf 'abc\\n%.0s' $(seq 1 4800))"'"; after'
 ESC_OUT=$(timeout 3 bash -c '. "$1"; strip_quoted "$2"' _ "$(dirname "$0")/../../../conveyor/guards/lib/strip-quoted.sh" "$ESC_DQ") && [ "$ESC_OUT" = 'echo ; after' ] \
   && echo "ok   #3840 24 KB escaped double-quoted string (${#ESC_DQ} B)" \
   || { echo "FAIL #3840 24 KB escaped double-quoted string (out: ${ESC_OUT:0:80})"; FAIL=1; }
+# Bug (#4046): harmless fd dups, writes outside any worktree (after cd or by absolute path), and multi-level globs
+# under a fixed folder were refused, while `>& file` slipped past RD_RE.
+SRC_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+mkdir -p "$T/p/conveyor/tests/a/b" "$T/other/conveyor"
+: > "$T/p/conveyor/tests/a/b/f.sh"
+git -C "$T/p" -c user.name=test -c user.email=test@example.com commit -qm base --allow-empty
+git -C "$T/p" worktree add -q -b other "$T/wt"
+mkdir -p "$T/wt/conveyor"
+check_4046() { # <dir> <proj> <expected exit> <command> <why> [stderr substring]
+  local d=$1 proj=$2 want=$3 cmd=$4 why=$5 match=${6-} rc=0
+  jq -cn --arg c "$cmd" --arg d "$d" --arg sid "$sid" '{tool_input: {command: $c}, cwd: $d, session_id: $sid}' \
+    | (cd "$d" && env -u AWS_PROFILE -u CDPATH CONVEYOR_CARD='' CONVEYOR_PROJECT_DIR="$proj" CLAUDE_CONFIG_DIR="$T" bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  if [ "$rc" = "$want" ] && { [ -z "$match" ] || grep -qF "$match" "$T/err"; } && { [ "$want" != 0 ] || [ ! -s "$T/out" ]; }; then
+    echo "ok   #4046 (${d#"$T/p"}) $cmd"
+  else
+    echo "FAIL #4046 ($d) $cmd (exit $rc, wanted $want, out: $(head -c 200 "$T/out")): $why"; sed 's/^/     /' "$T/err"; FAIL=1
+  fi
+}
+for d in "$T/p" "$T/p/conveyor/tests"; do
+  check_4046 "$d" "$T/p" 0 'ls 2>&1' 'fd dup 2>&1 is not a file write'
+  check_4046 "$d" "$T/p" 0 'ls 2>&-' 'fd close 2>&- is not a file write'
+  check_4046 "$d" "$T/p" 0 'ls >&2' 'fd dup >&2 is not a file write'
+  check_4046 "$d" "$T/p" 0 'echo a >&1' 'fd dup >&1 is not a file write'
+  check_4046 "$d" "$T/p" 0 'echo a >& 1' 'fd dup >& 1 is not a file write'
+  check_4046 "$d" "$T/p" 0 'cd /tmp && echo a > conveyor/a.sh' 'relative write after cd /tmp is outside the repo'
+  check_4046 "$d" "$T/p" 0 'cd /tmp; echo a > conveyor/a.sh' 'relative write after cd /tmp; is outside the repo'
+  check_4046 "$d" "$T/p" 0 "cd $T/other && echo a > conveyor/a.sh" 'non-worktree dir named conveyor is outside the repo'
+  check_4046 "$d" "$T/p" 0 'echo a >> ~/.config/conveyor/terms' 'absolute path outside repo matching top folder name'
+  check_4046 "$d" "$T/p" 0 'echo a > /opt/x/docs/a.txt' 'absolute path outside repo matching docs folder name'
+  check_4046 "$d" "$T/p" 0 'grep -rn x conveyor/tests/*/* | head' 'multi-level glob under fixed subfolder'
+done
+# Refused writes: tracked folder of checkout or linked worktree, >& file, &> file, literal '&1', and non-leaking cd.
+check_4046 "$T/p" "$T/p" 2 'echo a > conveyor/a.sh' 'direct write to tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd conveyor && echo a > a.sh' 'relative write after cd into tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'echo a >& conveyor/a.sh' '>& with space to file in tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'echo a >&conveyor/a.sh' '>& attached to file in tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'echo a &> conveyor/a.sh' '&> to file in tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'echo a &>> conveyor/a.sh' '&>> to file in tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'echo a >| conveyor/a.sh' '>| to file in tracked folder' 'an in-place write to'
+check_4046 "$T/p/conveyor/tests" "$T/p" 2 "echo a > '&1'" 'quoted literal file named &1 in tracked folder' 'an in-place write to'
+check_4046 "$T/p/conveyor/tests" "$T/p" 2 'cd .. && echo a > a.sh' 'cd .. into tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 "cd $T/wt && echo a > conveyor/a.sh" 'write into linked worktree of same repo' 'an in-place write to'
+check_4046 "$SRC_ROOT" "$SRC_ROOT" 2 "echo a > $SRC_ROOT/conveyor/a.sh" 'absolute path to file in repo outside /tmp' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd /tmp | echo a > conveyor/a.sh' 'cd in pipe must not hide write in original dir' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd /tmp & echo a > conveyor/a.sh' 'background cd must not hide write in original dir' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'false && cd /tmp; echo a > conveyor/a.sh' 'conditional cd must not leak past ;' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 '(cd /tmp && echo a > /tmp/x); echo a > conveyor/a.sh' 'subshell cd must not leak past )' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd "$UNKNOWN_DIR" && echo a > conveyor/a.sh' 'unreadable cd falls back to hook cwd' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd /tmp && cd - && echo a > conveyor/a.sh' 'cd - falls back to hook cwd' 'an in-place write to'
+# Bug (E1): a cd that may not run (in if/for/case/function or before ||) must not move CD_BASE for later commands.
+check_4046 "$T/p" "$T/p" 2 'if [ -n "$CI" ]; then cd /tmp; fi; echo a > conveyor/a.sh' 'if/then cd must not leak past fi' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 $'if [ -n "$CI" ]; then\n  cd /tmp\nfi\necho a > conveyor/a.sh' 'multiline if cd must not leak past fi' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'if [ -n "$CI" ]; then cd /tmp; else echo a > conveyor/a.sh; fi' 'then cd must not hide else write' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'for x in a; do cd /tmp; done; echo a > conveyor/a.sh' 'loop cd must not leak past done' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 $'f() {\n  cd /tmp\n}\necho a > conveyor/a.sh' 'function cd must not leak past }' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 $'case x in\n  a) cd /tmp ;;\n  b) echo a > conveyor/a.sh ;;\nesac' 'case arm cd must not leak to sibling arm' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd /tmp || echo a > conveyor/a.sh' 'cd before || runs fallback in original dir' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd /tmp && echo a > /tmp/x || echo b > conveyor/b.sh' '|| after && runs fallback in original dir' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd /tmp || true; echo a > conveyor/a.sh' 'cd || true must not leak past ;' 'an in-place write to'
+# Bug (E11): subshell/cmdsub/procsub/backtick cds and backgrounded && lists must not move CD_BASE for later commands.
+check_4046 "$T/p" "$T/p" 2 'cd /tmp && ls & echo a > conveyor/a.sh' 'backgrounded && list must not move CD_BASE' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'V=$(true; cd /tmp; ls); echo a > conveyor/a.sh' 'cmdsub cd must not leak past )' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'echo $(true; cd /tmp; ls) > conveyor/a.sh' 'cmdsub cd must not hide outer redirect on closing segment' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'V="$(echo "a"; cd /tmp; ls)"; echo a > conveyor/a.sh' 'quoted cmdsub with inner quotes must not leak cd' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'V=`true; cd /tmp; ls`; echo a > conveyor/a.sh' 'backtick cd must not leak past closing backtick' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cat <(true; cd /tmp; ls); echo a > conveyor/a.sh' 'process substitution <( cd must not leak' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cat >(true; cd /tmp; ls); echo a > conveyor/a.sh' 'process substitution >( cd must not leak' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'V=$(case x in a) true; cd /tmp ;; esac); echo a > conveyor/a.sh' 'case pattern ) inside cmdsub must not pop subshell' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 0 'cd /tmp && echo a > /tmp/x && echo b > conveyor/b.sh' 'cd stays active along the same && chain'
+check_4046 "$T/p" "$T/p" 0 'cd /tmp; V=$(true; cd "'"$T/p"'"; ls); echo a > conveyor/a.sh' 'subshell cd back to repo must not disturb outer /tmp'
+# Bug (E12): fd dup touching closing ) or backtick in a tracked subfolder must not be read as a file write.
+check_4046 "$T/p" "$T/p" 0 'cd conveyor && out=$(ls 2>&1)' '2>&1 touching closing ) is an fd dup'
+check_4046 "$T/p" "$T/p" 0 'cd conveyor && out=$(ls 2>&-)' '2>&- touching closing ) is an fd close'
+check_4046 "$T/p" "$T/p" 0 'cd conveyor && out=`ls 2>&1`' '2>&1 touching closing backtick is an fd dup'
+check_4046 "$T/p" "$T/p" 0 'cd conveyor && (ls 2>&1)' '2>&1 inside subshell parens is an fd dup'
+check_4046 "$T/p" "$T/p" 2 "cd conveyor && echo a >& '1)'" 'quoted literal 1) stays a file write' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd conveyor && echo a >&1\)' 'escaped literal 1) stays a file write' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd conveyor && echo a >&"1)"' 'double-quoted literal 1) stays a file write' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 "cd conveyor && echo a >&'1\`'" 'quoted literal 1 backtick stays a file write' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 "cd conveyor && echo a > '1)'" '> to 1) stays a file write' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'cd conveyor && echo a >&1) > a.sh' 'redirect after fd dup closing ) stays blocked' 'an in-place write to'
+# Bug (E13): cd_seg_leave and _cd_read_tok must jump over large quoted arguments under LC_ALL=C.
+LC_BIG="python3 -c '$(printf 'x%.0s' $(seq 1 45000))'"
+LC_ALL=C.UTF-8 check_large_heredoc '45 KB quoted arg in UTF-8 locale passes quickly' 0 "$LC_BIG"
+# Bug (E3): sed -i / perl -i operand loop must ignore unquoted redirect words after cd, while still checking quoted names.
+check_4046 "$T/p" "$T/p" 0 "cd conveyor/tests && sed -i 's/a/b/' /tmp/x.txt 2>&1" 'sed -i ignores 2>&1 after cd'
+check_4046 "$T/p" "$T/p" 0 "cd conveyor/tests && sed -i 's/a/b/' /tmp/x.txt 2>/dev/null" 'sed -i ignores 2>/dev/null after cd'
+check_4046 "$T/p" "$T/p" 0 "cd conveyor/tests && sed -i 's/a/b/' /tmp/x.txt 2> /dev/null" 'sed -i ignores separate 2> /dev/null after cd'
+check_4046 "$T/p" "$T/p" 0 "cd conveyor/tests && perl -i -pe 's/a/b/' /tmp/x.txt 2>&1" 'perl -i ignores 2>&1 after cd'
+check_4046 "$T/p" "$T/p" 2 "cd conveyor/tests && sed -i 's/a/b/' '2>&1'" 'quoted literal 2>&1 in tracked folder stays blocked' 'an in-place write to'
+# Bug (E5): a nested worktree inside an ignored folder of the main checkout must be judged as itself, not the parent.
+echo '.claude/worktrees/' > "$T/p/.gitignore"
+git -C "$T/p" add .gitignore && git -C "$T/p" -c user.name=test -c user.email=test@example.com commit -qm ignore
+git -C "$T/p" worktree add -q -b nwa "$T/p/.claude/worktrees/A"
+git -C "$T/p" worktree add -q -b nwb "$T/p/.claude/worktrees/B"
+mkdir -p "$T/p/.claude/worktrees/B/conveyor"
+# Relative paths hit src_form's worktrees() deepest-match check even when $T lives under /tmp.
+check_4046 "$T/p/.claude/worktrees/A" "$T/p/.claude/worktrees/A" 2 'echo a > ../B/conveyor/a.sh' 'nested worktree B write from A stays blocked' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 2 'echo a > .claude/worktrees/B/conveyor/a.sh' 'nested worktree B write from main stays blocked' 'an in-place write to'
+# Unbounded search refusals at checkout root, partial last-segment globs/braces (E7), and .. in braces (E9).
+check_4046 "$T/p" "$T/p" 2 'grep -rn x . | head' 'root search with .' 'unbounded path: .'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x */*' 'two-level glob with no fixed folder' 'unbounded path: */*'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x /*/*' 'glob at filesystem root' 'unbounded path: /*/*'
+check_4046 "$T/p" "$T/p" 0 'rg -n foo *.md' 'non-bare glob at checkout root passes as on main'
+check_4046 "$T/p" "$T/p" 0 'rg -n foo {conveyor,docs}' 'plain brace list at checkout root passes as on main'
+check_4046 "$T/p" "$T/p" 0 'grep -rn x foo*' 'prefixed glob at checkout root passes as on main'
+check_4046 "$T/p" "$T/p" 0 'rg -n foo *.{sh,md}' 'extension brace glob at checkout root passes'
+check_4046 "$T/p" "$T/p" 0 'grep -rn x conveyor/{tests,docs}' 'plain brace list under subfolder passes'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x conveyor/*/../*' '.. after glob escapes fixed prefix' 'unbounded path: conveyor/*/../*'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x conveyor/{tests,../..}' '.. ending a brace alternative escapes subfolder' 'unbounded path:'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x {conveyor,..}' '.. in brace at root escapes checkout' 'unbounded path:'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x {.,conveyor}' '. in brace at root searches checkout' 'unbounded path:'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x {conveyor,/}' '/ in brace at root searches filesystem root' 'unbounded path:'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x {conveyor,}' 'empty brace alternative at root searches checkout' 'unbounded path:'
+check_4046 "$T/p" "$T/p" 2 'grep -rn x conveyor/tests/../../*/*' '.. resolving to checkout root' 'unbounded path:'
+check_4046 "$T/p" "$T/p" 0 'grep -rn x conveyor/tests/../*/*' '.. resolving to tracked subfolder'
+# Simple bare `grep -rn x .` in a checkout is rewritten as unbounded path rather than passing raw.
+rc_dot=0
+jq -cn --arg c 'grep -rn x .' --arg d "$T/p" --arg sid "$sid" '{tool_input: {command: $c}, cwd: $d, session_id: $sid}' \
+  | (cd "$T/p" && env -u AWS_PROFILE CONVEYOR_CARD='' CONVEYOR_PROJECT_DIR="$T/p" CLAUDE_CONFIG_DIR="$T" bash "$HOOK") > "$T/out" 2> "$T/err" || rc_dot=$?
+if [ "$rc_dot" = 2 ] && grep -qF 'unbounded path: .' "$T/err"; then echo 'ok   #4046 grep -rn x . blocked'
+elif [ "$rc_dot" = 0 ] && jq -e '.hookSpecificOutput.permissionDecisionReason | contains("unbounded path (.)")' "$T/out" >/dev/null; then echo 'ok   #4046 grep -rn x . rewritten as unbounded'
+else echo "FAIL #4046 grep -rn x . (exit $rc_dot, out: $(cat "$T/out"), err: $(cat "$T/err"))"; FAIL=1; fi
 exit $FAIL

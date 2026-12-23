@@ -26,6 +26,10 @@ Instead: git checkout conveyor/lib/portable.sh, then run the command again." >&2
 . "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" 2>/dev/null
 type load_words >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/shell-words.sh, so it cannot screen this command. Restore it (git checkout conveyor/guards/lib/shell-words.sh) and retry.
 Instead: git checkout conveyor/guards/lib/shell-words.sh, then run the command again." >&2; exit 2; }
+# cd_target (shared with git-safety.sh, which also calls gs_dir and gs_cd), plus cd_resolve, cd_seg_enter and cd_seg_leave.
+. "${BASH_SOURCE[0]%/*}/lib/cd-dir.sh" 2>/dev/null
+type cd_resolve >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/cd-dir.sh, so it cannot follow cd. Restore it (git checkout conveyor/guards/lib/cd-dir.sh) and retry.
+Instead: git checkout conveyor/guards/lib/cd-dir.sh, then run the command again." >&2; exit 2; }
 # Each git call of this guard runs under GIT_LIMIT seconds (guard_git), well inside the hook's own limit
 # (hooks/hooks.json): a git call that hangs, or is slow on a busy machine, otherwise uses all of it, and Claude Code
 # then blocks the command with no reason.
@@ -235,57 +239,9 @@ fi
 # a tracked folder, such as .claude.
 # shortcut: judges the command text only: a `find .` root or a target computed
 # at run time (`$(...)`, a bare variable) passes; widen when one shows up.
-# roots: the checkout's own tracked top-level folders, so no host project's folder names are written here. Read at
-# most once a hook call, and only when a check needs them, into this shell: ROOTS_DIRS keeps them one a line and
-# ROOTS_TOP the checkout top. Outside a git checkout both stay empty.
-ROOTS_READ=0 ROOTS_DIRS="" ROOTS_TOP=""
-roots() {
-  [ "$ROOTS_READ" = 1 ] && return 0
-  ROOTS_READ=1
-  ROOTS_TOP=$(guard_git rev-parse --show-toplevel) || { ROOTS_TOP=""; return 0; }
-  ROOTS_DIRS=$(guard_git -C "$ROOTS_TOP" -c core.quotePath=false ls-files | awk -F/ 'NF>1{print $1}' | sort -u)
-}
-is_root() { roots; [ -n "$1" ] && [[ $'\n'$ROOTS_DIRS$'\n' == *$'\n'"$1"$'\n'* ]]; } # $1 = a first path part
-# A write through a symlink changes its target, and an mv or cp onto the link replaces the link itself: the path is
-# code when either the target or the link is.
-src_path() { src_form "$1" p_realpath || src_form "$1" link_path; } # $1 = a path word, quotes allowed
-# link_path: the path with its folder resolved and its last part kept, so a symlink there stays the link.
-link_path() {
-  local p=${1%/} b d
-  b=${p##*/}
-  case "$b" in '' | . | ..) p_realpath "$1"; return ;; esac
-  d=${p%/*}; [ "$b" = "$p" ] && d=.
-  d=$(p_realpath "${d:-/}")
-  printf '%s/%s\n' "${d%/}" "$b"
-}
-src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realpath or link_path)
-  local P=${1//[\'\"]/} V R D
-  case "$P" in /*|\~/*|\$*) ;; *) [ -n "${ENV_DIR-}" ] && P=$ENV_DIR/$P ;; esac # env -C ENV_DIR (unwrap)
-  case "$P" in \~/*) P=$HOME/${P#\~/} ;; esac
-  case "$P" in /*) P=$("$2" "$P") ;; *) [[ /$P/ == */../* ]] && P=$("$2" "$P") ;; esac
-  if [[ $P =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/ ]]; then
-    V="(^|[^A-Za-z0-9_])${BASH_REMATCH[1]}="
-    [ "$(grep -oE "$V" <<<"$CMD" | wc -l)" -eq 1 ] && grep -qE "$V\"?\\\$\(mktemp[[:space:])]" <<<"$CMD" && return 1
-  fi
-  # A markdown file is prose (G3): the Edit-time hooks that a shell write skips matter for code, not for a plan or a doc.
-  case "$P" in *.md) return 1 ;; esac
-  case "$P" in /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*|"$HOME"/.claude/*|*/.claude/briefs/*|.claude/briefs/*) return 1 ;; esac
-  case "$P" in */.claude/routing-log|.claude/routing-log|*/.claude/approvals/*|.claude/approvals/*) return 1 ;; esac
-  # Code is a path under one of the checkout's tracked top-level folders that git does not ignore: an ignored
-  # path there (state, logs) never ships, so no Edit hook guards it. A path behind a variable is read from the
-  # checkout top.
-  roots; [ -n "$ROOTS_TOP" ] || return 1
-  case "$P" in \$*/*) R=${P#*/} ;; /*) R=$P ;; *) R=$("$2" "$P") ;; esac
-  # A folder given with its trailing slash (find's roots) is code when the folder is a root, as before.
-  case "$1" in */|*/[\'\"]) R=${R%/}/ ;; esac
-  # A path outside the checkout (another checkout of the same project, such as main's) is code when any folder on
-  # it has the name of one of this checkout's roots: git cannot say more about it from here.
-  case "$R" in
-    "$ROOTS_TOP"/*) R=${R#"$ROOTS_TOP"/} ;;
-    /*) while IFS= read -r D; do [ -n "$D" ] && [[ $R == */"$D"/* ]] && return 0; done <<<"$ROOTS_DIRS"; return 1 ;;
-  esac
-  is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! guard_git -C "$ROOTS_TOP" check-ignore -q -- "$R"
-}
+. "${BASH_SOURCE[0]%/*}/lib/src-path.sh" 2>/dev/null
+type src_path >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/src-path.sh, so it cannot judge a path. Restore it (git checkout conveyor/guards/lib/src-path.sh) and retry.
+Instead: git checkout conveyor/guards/lib/src-path.sh, then run the command again." >&2; exit 2; }
 # image_copy: a plain cp of image files (#3040) passes into any folder, and a plain cp of vendored static assets or
 # license files (#3716) passes into an existing physically resolved vendor/ folder (outside .git and .codex), as the
 # Edit tool writes no binary files. An allowlist: the only options are -t/--target-directory; each source is an
@@ -727,28 +683,77 @@ while IFS= read -r LINE; do
     KEEP_DIRS=() PIPED=1; stdin_runner "${SEG:1}" && { KEEP_DIRS=("$SH_DIR"); PIPED=0; }
   done < <(split_search_segments "$LINE")
 done <<<"$CMD"
-RD_RE='^[0-9&]?>>?[|]?(.*)$' # a redirect's target. Shell text only: heredoc bodies, quoted or escaped `>` are data.
+RD_RE='^(&>>?|[0-9]*(>&|>>|>[|]?))(.*)$' # a redirect's operator and target. Shell text only.
+RD_WORD_RE='^(&>>?|[0-9]*(>&|>>|>[|]?|<<<?|<>|<&|<))(.*)$'
+RD_DUP_RE='^([0-9]+-?|-)[)`]+$'
+CD_HOME=$HOME; [[ $CMD =~ (^|[^A-Za-z0-9_])HOME([^A-Za-z0-9_]|$) ]] && CD_HOME=""
+CD_BARE_OK=0; [ -z "${CDPATH-}" ] && ! [[ $CMD =~ (^|[^A-Za-z0-9_])CDPATH([^A-Za-z0-9_]|$) ]] && CD_BARE_OK=1
+CD_BASE=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); CD_BASE=${CD_BASE:-$PWD}
+CD_CUR=$CD_BASE CD_OFF=0
+cd_seg_reset
 mapfile -d '' SH_SEGS < <(split_search_segments "$SHELL_TEXT" '\0')
 for i in "${!SH_SEGS[@]}"; do
-  SEG=${SH_SEGS[i]} ENV_DIR=''
-  script_head "${SEG:1}" && SCRIPTS[d$SH_DIR]+=${SEG:1}$'\n'
-  # One left-to-right pass, escape pairs before quotes: `\\>` keeps its redirect, `\'` opens no quote.
-  # A data `>` becomes `_`, never nothing: deleting it turned `"\>"` into `"\"`, whose escaped quote swallowed a later redirect.
-  # A segment with no `>` has no redirect, so perl is not started for it.
-  if [[ ${SEG:1} == *'>'* ]]; then
-    load_words "$(perl -0pe 's/(\\.)|(\x27[^\x27]*\x27|"(?:\\.|[^"\\])*")/defined $1 ? ($1 eq "\\>" ? "_" : $1) : ($2 =~ tr|>|_|r)/gse' <<<"${SEG:1}")"
-    for ((K=0; K<${#WORDS[@]}; K++)); do
-      [[ ${WORDS[K]} =~ $RD_RE ]] && T=${BASH_REMATCH[1]:-${WORDS[K+1]-}} && src_path "$T" && write_block "$T"
-    done
+  SEG=${SH_SEGS[i]} ENV_DIR='' RD_WORDS=() RD_DUP_WORDS=()
+  CD_PIPE=${SEG:0:1} CD_NEXT=${SH_SEGS[i+1]:0:1} CD_BG=0
+  CD_OFF=$((CD_OFF + ${#SEG} - 1))
+  [ "${SHELL_TEXT:CD_OFF:1}" = '&' ] && [ "${SHELL_TEXT:CD_OFF+1:1}" != '&' ] && CD_BG=1
+  case "${SHELL_TEXT:CD_OFF:2}" in '&&'|'||'|'|&') CD_OFF=$((CD_OFF + 2)) ;; *) CD_OFF=$((CD_OFF + 1)) ;; esac
+  case "$CD_PIPE" in
+    0|2) CD_CUR=$CD_BASE ;;
+  esac
+  cd_seg_enter "${SEG:1}"
+  if script_head "${SEG:1}"; then
+    case "$SH_DIR" in '') SH_DIR=$CD_CUR ;; /*|\~/*|\$*) ;; *) [ -n "$CD_CUR" ] && SH_DIR=$CD_CUR/$SH_DIR ;; esac
+    SCRIPTS[d$SH_DIR]+=${SEG:1}$'\n'
+  fi
+  # Mask < and > inside quotes/escapes with `_` so redirect checks ignore data.
+  if [[ ${SEG:1} == *['><']* ]]; then
+    load_words "$(perl -0pe 's/(\\.)|(\x27[^\x27]*\x27|"(?:\\.|[^"\\])*")/defined $1 ? ($1 eq "\\>" || $1 eq "\\<" ? "_" : $1) : ($2 =~ tr|><|__|r)/gse' <<<"${SEG:1}")"
+    RD_WORDS=("${WORDS[@]}")
+    if [[ ${SEG:1} == *'>'* ]]; then
+      for ((K=0; K<${#RD_WORDS[@]}; K++)); do
+        if [[ ${RD_WORDS[K]} =~ $RD_RE ]]; then
+          RD_OP=${BASH_REMATCH[1]} T=${BASH_REMATCH[3]:-${RD_WORDS[K+1]-}}
+          if [[ $RD_OP == *'>&' ]]; then
+            [[ $T =~ ^([0-9]+-?|-)$ ]] && continue
+            if [[ $T =~ $RD_DUP_RE ]]; then
+              # Only unquoted closing `)` or `` ` `` ends an fd dup (`out=$(ls 2>&1)`); quoted/escaped ones are file names.
+              if [ "${#RD_DUP_WORDS[@]}" -eq 0 ]; then
+                load_words "$(perl -0pe 's/(\\.)|(\x27[^\x27]*\x27|"(?:\\.|[^"\\])*")/defined $1 ? ($1 =~ m{^\\[><)\`]$} ? "_" : $1) : ($2 =~ tr|><)\`|____|r)/gse' <<<"${SEG:1}")"
+                RD_DUP_WORDS=("${WORDS[@]}")
+              fi
+              DT=${RD_DUP_WORDS[K]}; [[ $DT =~ $RD_RE ]] && DT=${BASH_REMATCH[3]:-${RD_DUP_WORDS[K+1]-}}
+              [[ $DT =~ $RD_DUP_RE ]] && continue
+            fi
+          fi
+          [ -n "$T" ] && src_path "$T" && write_block "$T"
+        fi
+      done
+    fi
   fi
   load_words "${SEG:1}"
-  unwrap write "${WORDS[@]}"; set -- "${WRAP[@]}"
+  # Track cd/pushd/popd after redirects on the cd itself have been checked against the old folder.
+  CD_CW=("${WORDS[@]}"); while [ ${#CD_CW[@]} -gt 0 ] && [[ ${CD_CW[0]} == builtin || ${CD_CW[0]} == command ]]; do CD_CW=("${CD_CW[@]:1}"); done
+  if CD_TARGET=$(cd_target "${CD_CW[@]}"); then
+    cd_seg_apply "$CD_PIPE" "$CD_NEXT" "$CD_BG" "$CD_TARGET" "$CD_BARE_OK" "$CD_HOME"
+    cd_seg_leave "${SEG:1}"; continue
+  fi
+  # Drop unquoted redirect operators (and separate targets) before operand checks such as sed -i / perl -i.
+  NO_RD_WORDS=() SEG_HAS_RD=0 RD_SKIP=0
+  for ((K=0; K<${#WORDS[@]}; K++)); do
+    [ "$RD_SKIP" = 1 ] && { RD_SKIP=0; continue; }
+    if [ "${#RD_WORDS[@]}" -eq "${#WORDS[@]}" ] && [[ ${RD_WORDS[K]} =~ $RD_WORD_RE ]]; then
+      SEG_HAS_RD=1; [ -n "${BASH_REMATCH[3]}" ] || RD_SKIP=1; continue
+    fi
+    NO_RD_WORDS+=("${WORDS[K]}")
+  done
+  unwrap write "${NO_RD_WORDS[@]}"; set -- "${WRAP[@]}"
   # A copy onto a source file skips the same hooks as a redirect does: tee writes
   # every operand, the others the -t folder or else the last of two operands.
   # Not followed: dd, rsync, ln, an archive unpacked or a patch applied over the
   # tree, and a copy behind a wrapper unwrap does not know (sudo).
   case "${1##*/}" in cp|mv|install|tee)
-    HEAD=${1##*/} OPS=() DIR="" SKIP=0 HAS_T=0 PLAIN_COPY=1; shift
+    HEAD=${1##*/} OPS=() DIR="" SKIP=0 HAS_T=0 PLAIN_COPY=$((1 - SEG_HAS_RD)); shift
     for W in "$@"; do
       [ "$SKIP" = 1 ] && { SKIP=0; continue; }
       [ "$SKIP" = 2 ] && { SKIP=0 DIR=$W; continue; }
@@ -790,7 +795,7 @@ for i in "${!SH_SEGS[@]}"; do
       { src_path "$W" || src_path "${W%/}/x"; } \
         && write_block "$W" "$(case "$HEAD" in cp|mv) echo "And to rename or move a tracked file use git mv${IMG_HINT:+. $IMG_HINT}" ;; esac)"
     done
-    continue ;;
+    cd_seg_leave "${SEG:1}"; continue ;;
   esac
   # sed's files from find's roots, or xargs' producer operands less rg/grep's patterns (each -e/-f value, else the first operand unless `--files` sits anywhere).
   TGT=(); case "${1##*/}" in
@@ -802,10 +807,10 @@ for i in "${!SH_SEGS[@]}"; do
   case "${1##*/}" in
     sed) CODE_FLAGS=ef ;;
     perl) CODE_FLAGS=eE ;;
-    *) continue ;;
+    *) cd_seg_leave "${SEG:1}"; continue ;;
   esac
   shift
-  word_match '^-[A-Za-z0-9]*i|^--in-place' "$@" || continue
+  word_match '^-[A-Za-z0-9]*i|^--in-place' "$@" || { cd_seg_leave "${SEG:1}"; continue; }
   for W in "${TGT[@]}"; do src_path "$W" && write_block "${W%/}"; done
   # The script is text, not a target: `s|/app/|/dist/|` on a /tmp file is fine.
   HAVE_CODE=0 SKIP=0
@@ -827,7 +832,9 @@ for i in "${!SH_SEGS[@]}"; do
     [ "$HAVE_CODE" = 0 ] && { HAVE_CODE=1; continue; }
     src_path "$W" && write_block "$W"
   done
+  cd_seg_leave "${SEG:1}"
 done
+CD_CUR=''
 # $SCRIPT = the scripts that run in the folder $ENV_DIR; a relative path they write is judged from there.
 script_check() {
   # A write's target is judged as written when literal; a variable by its literal
