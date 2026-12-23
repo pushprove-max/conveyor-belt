@@ -293,6 +293,9 @@ a:hover { text-decoration: underline; }
 .stack .grow { font-weight: 600; }
 .owned { box-shadow: inset 3px 0 var(--accent); }
 .tag.subdued { color: var(--muted); background: var(--bg-alt); border: 1px solid var(--hair); }
+.row.pick-row { justify-content: flex-start; flex-wrap: wrap; row-gap: 3px; }
+.row.pick-row > .tag { flex-shrink: 0; white-space: nowrap; }
+.row.pick-row > .tag.pick-repo { flex: none; max-width: none; }
 .tag.info { color: var(--accent); background: var(--hover); }
 .row > .mono.grow { font-size: 10.5px; }
 .ok { color: var(--ok); }
@@ -345,6 +348,7 @@ a:hover { text-decoration: underline; }
   .row.landed-row > .ident, .row.landed-row > .tag { max-width: none; }
   .row.landed-row > .grow { order: 10; flex: 1 0 100%; }
   .row.landed-row > .cost { margin-left: auto; }
+  .row.pick-row > .grow { order: 10; flex: 1 0 100%; }
 }
 .stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .stepper > span { width: 11px; text-align: center; }

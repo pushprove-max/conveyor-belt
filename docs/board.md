@@ -34,7 +34,8 @@ the bar counts finished files and the label shows the current file number. The s
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 In card titles and section headings, the pane shows text between backticks as code.
-Choose **Ready** or **Wait** to see Pick order. You can undo Pause or resume a paused project and undo that.
+Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
+project tag. You can undo Pause or resume a paused project and undo that.
 You cannot undo Resume on a stopped project. To push now, press **Push**
 twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
 To merge it, press that button, then **Confirm merge** within five seconds.
