@@ -77,8 +77,8 @@ t_completionoutside() {
   cm_assert_clean
 }
 
-# Bug caught: completion dropped public cmd-table commands (including help, status, completion, or newly added ones),
-# exposed internal `-` commands, or omitted control actions, preset/lane subcommands, or login CLIs.
+# Bug caught: completion dropped or duplicated public cmd-table commands (including help, status, completion, project,
+# or newly added ones), exposed internal `-` commands, or omitted control actions, preset/lane subcommands, or login CLIs.
 t_completionstatic() {
   local CM_NOGIT CM_HOME CM_DATA CM_CFG CM_OUT CM_ERR CM_RC bash_out zsh_out shell out cmds_list cmd tok copy
   cm_iso
@@ -101,11 +101,11 @@ t_completionstatic() {
         *) fail "completion $shell missing public command '$cmd'" ;;
       esac
     done < <(sed -nE "s/^cmd ([a-z][a-z-]*) [a-z0-9-]+\\.sh '.*$/\\1/p" "$SRC/conveyor.sh" | sort -u)
-    for cmd in help status completion; do
-      case " $cmds_list " in
-        *" $cmd "*) ;;
-        *) fail "completion $shell missing '$cmd'" ;;
-      esac
+    for cmd in help status completion project; do
+      local count
+      count=$(tr ' ' '\n' <<<"$cmds_list" | grep -cxF "$cmd" || true)
+      [ "$count" = 1 ] \
+        || fail "completion $shell expected '$cmd' once in cmds, got $count: $cmds_list"
     done
     # Internal `-` commands stay out of the top-level command list
     while IFS= read -r cmd; do
