@@ -616,7 +616,9 @@ class Updates:
         self.wfile.flush()
         self._run_async_switch(action, data, user, host, target, engine, run_main)
 
-    def _authorize_update_post(self, action):
+    def _authorize_update_post(self, action=None, *, max_body=MAX_UPDATE_BODY,
+                               login_msg='log in to manage Conveyor updates',
+                               admin_msg=UPDATE_ADMIN_MSG, validator=None):
         """Enforce own_page(), authed(), is_admin(), body size/schema validation, and post-read auth re-check.
         Returns (user, validated_data) or None after sending the error reply."""
         if not self.own_page():
@@ -624,23 +626,23 @@ class Updates:
             return None
         user = self.authed()
         if not user:
-            self.reply(401, 'log in to manage Conveyor updates')
+            self.reply(401, login_msg)
             return None
         if not _auth.is_admin(user):
-            self.reply(403, UPDATE_ADMIN_MSG)
+            self.reply(403, admin_msg)
             return None
-        body = self.json_body(MAX_UPDATE_BODY)
+        body = self.json_body(max_body)
         if body is None:
             return None
-        data, err = validate_update_body(action, body)
+        data, err = validator(body) if validator is not None else validate_update_body(action, body)
         if err:
             self.reply(400, err)
             return None
         if self.authed() != user:
-            self.reply(401, 'log in to manage Conveyor updates')
+            self.reply(401, login_msg)
             return None
         if not _auth.is_admin(user):
-            self.reply(403, UPDATE_ADMIN_MSG)
+            self.reply(403, admin_msg)
             return None
         return user, data
 

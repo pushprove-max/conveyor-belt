@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for GET /api/clis (dashboard_server_clis.py) through Handler in-process (dashboard_handlers.py):
-auth (401), role-based outputTail filtering (member vs admin), parallel two-machine SSH probing with
-portable_path, drift and merged machine-tagged history shaping, single-machine mode, completed-worker
-sanitized cli-versions.json write + drop_reads() + dashboard.sh --publish refresh, symlink refusal,
-error handling, and RESTART_FILES tracking."""
+"""Tests for GET /api/clis, POST /api/clis/check, and POST /api/clis/update (dashboard_server_clis.py) through
+Handler in-process (dashboard_handlers.py): auth (401/403), origin checks (403), strict body validation (400/413),
+post-body auth re-check, role-based outputTail filtering, parallel two-machine SSH probing with portable_path,
+sanitized cli-versions.json write + drop_reads() + dashboard.sh --publish refresh, symlink refusal, log-first
+ruling audit ordering, 409/400/502/504 forwarding, async 202 launch, and RESTART_FILES tracking."""
 import copy
 import json
 import os
@@ -112,7 +112,14 @@ def _read_restart_files():
     return set(res.stdout.splitlines())
 
 
-class ClisGetRoute(unittest.TestCase):
+def _read_rulings():
+    if not os.path.exists(dh.RULINGS):
+        return []
+    with open(dh.RULINGS, encoding='utf-8') as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+class _ClisTestCase(unittest.TestCase):
     def setUp(self):
         dh.fresh()
         dh.control_setup()
@@ -131,6 +138,9 @@ class ClisGetRoute(unittest.TestCase):
         p = mock.patch.object(ds, 'run_script', side_effect=fn)
         p.start()
         self.addCleanup(p.stop)
+
+
+class ClisGetRoute(_ClisTestCase):
 
     def test_unauthenticated_get_returns_401_without_running_command(self):
         # Bug caught: GET /api/clis bypassing authed() and probing the host for anonymous callers.
@@ -377,6 +387,321 @@ class ClisGetRoute(unittest.TestCase):
     def test_restart_files_includes_dashboard_server_clis(self):
         # Bug caught: omitting dashboard_server_clis.py from RESTART_FILES leaves running servers stale after update.
         self.assertIn('.claude/scripts/dashboard_server_clis.py', _read_restart_files())
+
+
+class ClisPostRoutes(_ClisTestCase):
+    def test_check_rejects_unauthenticated_non_admin_and_missing_origin(self):
+        # Bug caught: POST /api/clis/check running without valid origin, session, or admin role.
+        self._mock_host(target=None, host='local', engine=dh.M)
+        calls = []
+        self._mock_run(lambda argv, _t, **_k: (calls.append(argv), _cp(argv, 0, '{}'))[1])
+        self.assertEqual(dh.post('/api/clis/check', {}, self.adm, origin=None).status, 403)
+        self.assertEqual(dh.post('/api/clis/check', {}, None).status, 401)
+        self.assertEqual(dh.post('/api/clis/check', {}, self.mem).status, 403)
+        self.assertEqual(calls, [])
+
+    def test_check_rejects_invalid_body_and_oversized_body(self):
+        # Bug caught: POST /api/clis/check accepting non-boolean force, unknown keys, or oversized bodies.
+        self._mock_host(target=None, host='local', engine=dh.M)
+        calls = []
+        self._mock_run(lambda argv, _t, **_k: (calls.append(argv), _cp(argv, 0, '{}'))[1])
+        self.assertEqual(dh.post('/api/clis/check', {'force': 'yes'}, self.adm).status, 400)
+        self.assertEqual(dh.post('/api/clis/check', {'force': 1}, self.adm).status, 400)
+        self.assertEqual(dh.post('/api/clis/check', {'cli': 'claude'}, self.adm).status, 400)
+        self.assertEqual(dh.post('/api/clis/check', {'x': 'a' * (ds.MAX_CLIS_BODY + 1)}, self.adm).status, 413)
+        self.assertEqual(calls, [])
+
+    def test_post_body_auth_recheck_blocks_revoked_or_demoted_caller(self):
+        # Bug caught: caller revoked or demoted while request body arrives still launching check or update.
+        self._mock_host(target=None, host='local', engine=dh.M)
+        calls = []
+        self._mock_run(lambda argv, _t, **_k: (calls.append(argv), _cp(argv, 0, '{}'))[1])
+        # Revoked between pre-body and post-body authed() -> 401.
+        with mock.patch.object(ds.Handler, 'authed', side_effect=['max', None]):
+            r = dh.post('/api/clis/check', {}, self.adm)
+        self.assertEqual(r.status, 401, r.text)
+        # Demoted between pre-body and post-body is_admin() -> 403.
+        with mock.patch.object(ds, 'is_admin', side_effect=[True, False]):
+            r = dh.post('/api/clis/update', {'cli': 'claude'}, self.adm)
+        self.assertEqual(r.status, 403, r.text)
+        self.assertEqual(calls, [])
+        self.assertEqual(_read_rulings(), [])
+
+    def test_admin_check_two_machine_publishes_sanitized_versions_and_returns_full_json(self):
+        # Bug caught: POST /api/clis/check not running --force --json in parallel with portable_path and
+        # CLIS_CHECK_LIMIT=90, leaking outputTail into cli-versions.json, skipping drop_reads() / --publish
+        # with dash_env(), or stripping outputTail from the admin reply.
+        self._mock_host(target='user@buildbox', host='buildbox', engine='/remote/main')
+        barrier = threading.Barrier(2, timeout=5)
+        seen = []
+        pub_calls = []
+        lock = threading.Lock()
+
+        def fake_run(argv, timeout, env=None, **_kw):
+            if argv[0] == 'bash' and '--publish' in argv:
+                pub_calls.append((argv, env))
+                return _cp(argv, 0, '')
+            with lock:
+                seen.append((argv, timeout))
+            barrier.wait()
+            return _cp(argv, 0, json.dumps(_host_fixture() if argv[0] == 'ssh' else _local_fixture()))
+
+        self._mock_run(fake_run)
+        cv_path = os.path.join(OUT, 'cli-versions.json')
+        with mock.patch.object(ds, 'drop_reads') as drop_mock:
+            r = dh.post('/api/clis/check', {}, self.adm)
+        self.assertEqual(r.status, 200, r.text)
+        self.assertEqual(r.headers.get('Cache-Control'), 'no-store')
+        data = r.json()
+        self.assertTrue(data['twoMachine'])
+        self.assertEqual(data['host']['worker']['outputTail'], TAIL_HOST)
+        self.assertEqual(data['local']['worker']['outputTail'], TAIL_LOCAL)
+        self.assertEqual(data['host']['history'][0]['outputTail'], TAIL_HOST)
+        self.assertEqual(data['local']['history'][0]['outputTail'], TAIL_LOCAL)
+
+        ssh_calls = [(a, t) for a, t in seen if a[0] == 'ssh']
+        local_calls = [(a, t) for a, t in seen if a[0] == 'bash']
+        self.assertEqual(len(ssh_calls), 1)
+        self.assertEqual(len(local_calls), 1)
+        self.assertEqual(ssh_calls[0][1], ds.CLIS_CHECK_LIMIT)
+        self.assertEqual(local_calls[0][1], ds.CLIS_CHECK_LIMIT)
+        self.assertIn('/remote/main/conveyor/lib/portable.sh', ssh_calls[0][0][-1])
+        self.assertIn('p_path', ssh_calls[0][0][-1])
+        self.assertIn('clis check --force --json', ssh_calls[0][0][-1])
+        self.assertIn('clis check --force --json', local_calls[0][0][-1])
+
+        drop_mock.assert_called_once_with()
+        self.assertEqual(len(pub_calls), 1)
+        pub_argv, pub_env = pub_calls[0]
+        self.assertEqual(pub_argv, ['bash', os.path.join(dh.SCRIPTS, 'dashboard.sh'), '--publish'])
+        self.assertEqual(pub_env['CONVEYOR_DASHBOARD_DIR'], OUT)
+        self.assertTrue(pub_env.get('CONVEYOR_MAIN'))
+
+        saved = json.loads(dh.read(cv_path))
+        self.assertTrue(saved['twoMachine'])
+        self.assertNotIn('outputTail', saved['host']['worker'])
+        self.assertNotIn('outputTail', saved['local']['worker'])
+        for entry in (*saved['host']['history'], *saved['local']['history'], *saved['history']):
+            self.assertNotIn('outputTail', entry)
+
+    def test_admin_check_force_false_and_symlink_protection(self):
+        # Bug caught: force=false still passing --force, or POST /api/clis/check overwriting a symlinked cli-versions.json.
+        self._mock_host(target=None, host='local', engine=dh.M)
+        real_target = os.path.join(dh.F, 'keep-check.json')
+        dh.write(real_target, '{"keep":true}\n')
+        os.symlink(real_target, os.path.join(OUT, 'cli-versions.json'))
+        seen = []
+
+        def fake_run(argv, _timeout, **_kw):
+            seen.append(argv)
+            return _cp(argv, 0, json.dumps(_host_fixture()))
+
+        self._mock_run(fake_run)
+        r = dh.post('/api/clis/check', {'force': False}, self.adm)
+        self.assertEqual(r.status, 200, r.text)
+        self.assertEqual(len(seen), 1)
+        self.assertIn('clis check --json', seen[0][-1])
+        self.assertNotIn('--force', seen[0][-1])
+        self.assertEqual(dh.read(real_target), '{"keep":true}\n')
+        self.assertTrue(os.path.islink(os.path.join(OUT, 'cli-versions.json')))
+
+    def test_check_partial_local_failure_skips_publish_and_keeps_host(self):
+        # Bug caught: partial local failure on POST /api/clis/check persisting broken local error into cli-versions.json.
+        self._mock_host(target='user@buildbox', host='buildbox', engine='/remote/main')
+        self._mock_run(lambda argv, _t, **_k: _cp(argv, 0, json.dumps(_host_fixture())) if argv[0] == 'ssh'
+                       else _cp(argv, 1, '', 'local check failed'))
+        r = dh.post('/api/clis/check', {}, self.adm)
+        self.assertEqual(r.status, 200, r.text)
+        self.assertIn('local check failed', r.json()['local']['error'])
+        self.assertFalse(os.path.exists(os.path.join(OUT, 'cli-versions.json')))
+
+    def test_update_rejects_auth_origin_and_schema_errors(self):
+        # Bug caught: POST /api/clis/update accepting bad cli/machine/force, local on single-machine, or unauthorized calls.
+        self._mock_host(target=None, host='local', engine=dh.M)
+        calls = []
+        self._mock_run(lambda argv, _t, **_k: (calls.append(argv), _cp(argv, 0, '{}'))[1])
+        self.assertEqual(dh.post('/api/clis/update', {'cli': 'claude'}, self.adm, origin=None).status, 403)
+        self.assertEqual(dh.post('/api/clis/update', {'cli': 'claude'}, None).status, 401)
+        self.assertEqual(dh.post('/api/clis/update', {'cli': 'claude'}, self.mem).status, 403)
+        for bad in (
+            {},
+            {'cli': 'bash'},
+            {'cli': 123},
+            {'cli': 'claude', 'machine': 'remote'},
+            {'cli': 'claude', 'machine': None},
+            {'cli': 'claude', 'force': 'true'},
+            {'cli': 'claude', 'force': 1},
+            {'cli': 'claude', 'extra': True},
+            {'cli': 'claude', 'machine': 'local'},
+        ):
+            r = dh.post('/api/clis/update', bad, self.adm)
+            self.assertEqual(r.status, 400, f'{bad} -> {r!r}')
+        self.assertEqual(dh.post('/api/clis/update', {'cli': 'claude', 'x': 'a' * (ds.MAX_CLIS_BODY + 1)}, self.adm).status, 413)
+        self.assertEqual(calls, [])
+        self.assertEqual(_read_rulings(), [])
+
+    def test_update_ruling_log_failure_returns_500_without_launching(self):
+        # Bug caught: launching `conveyor.sh clis update` even when ruling audit logging fails.
+        self._mock_host(target=None, host='local', engine=dh.M)
+        calls = []
+        self._mock_run(lambda argv, _t, **_k: (calls.append(argv), _cp(argv, 0, '{}'))[1])
+        with mock.patch.object(ds, 'log_ruling', side_effect=OSError('disk full')):
+            r = dh.post('/api/clis/update', {'cli': 'claude'}, self.adm)
+        self.assertEqual(r.status, 500, r.text)
+        self.assertIn('ruling NOT logged', r.text)
+        self.assertEqual(calls, [])
+
+    def test_update_forwards_busy_locked_manual_and_invalid_launch_replies(self):
+        # Bug caught: swallowing exit 3/4 busy/lock JSON as 502 instead of 409, exit 2 as 502 instead of 400,
+        # or accepting exit 0 without a valid jobId as HTTP 202.
+        self._mock_host(target=None, host='local', engine=dh.M)
+        busy = {
+            'ok': False, 'error': 'busy', 'cli': 'claude', 'busyUnknown': False,
+            'busyCards': [{'card': 'c1', 'project': 'sample'}],
+            'busyProcesses': [{'pid': 42, 'role': 'foreman', 'command': 'claude'}],
+            'requiresForce': True,
+        }
+        locked = {
+            'ok': False, 'error': 'locked', 'cli': 'claude',
+            'lockFile': '/tmp/cli-update.lock', 'worker': {'jobId': 'cu-old', 'state': 'updating'},
+        }
+        manual = {
+            'ok': False, 'error': 'manual', 'cli': 'antigravity',
+            'method': 'manual', 'manualReason': 'unsupported',
+        }
+        for rc, out, err, want_code, want_body in (
+            (3, json.dumps(busy), '', 409, busy),
+            (4, json.dumps(locked), '', 409, locked),
+            (2, json.dumps(manual), '', 400, manual),
+            (1, '', 'boom on host', 502, {'ok': False, 'error': 'boom on host'}),
+        ):
+            self._mock_run(lambda argv, _t, rc=rc, out=out, err=err, **_k: _cp(argv, rc, out, err))
+            r = dh.post('/api/clis/update', {'cli': 'claude'}, self.adm)
+            self.assertEqual(r.status, want_code, r.text)
+            self.assertEqual(r.headers.get('Cache-Control'), 'no-store')
+            self.assertEqual(r.json(), want_body)
+
+        for bad_out in (
+            'not json',
+            json.dumps({'ok': False}),
+            json.dumps({'ok': True, 'cli': 'claude'}),
+            json.dumps({'ok': True, 'worker': {'jobId': 'cu-nested'}}),
+        ):
+            self._mock_run(lambda argv, _t, out=bad_out, **_k: _cp(argv, 0, out))
+            r = dh.post('/api/clis/update', {'cli': 'claude'}, self.adm)
+            self.assertEqual(r.status, 502, f'{bad_out} -> {r!r}')
+
+    def test_admin_update_logs_ruling_before_launch_and_returns_202(self):
+        # Bug caught: logging the ruling after launching `clis update`, omitting portable_path/force/--json,
+        # using wrong timeout, or returning wrong 202 payload shape.
+        self._mock_host(target='user@buildbox', host='buildbox', engine='/remote/main')
+        events = []
+
+        def fake_run(argv, timeout, **_kw):
+            # Assert ruling row is already flushed to disk before run_script executes.
+            self.assertEqual(len(_read_rulings()), 1)
+            events.append(('run', argv, timeout))
+            return _cp(argv, 0, json.dumps({
+                'ok': True, 'jobId': 'cu-job-1', 'cli': 'claude', 'state': 'starting',
+                'path': '/usr/local/bin/claude', 'fromVersion': '1.0.0',
+                'method': 'npm', 'forced': True,
+                'lockFile': '/remote/lock', 'stateFile': '/remote/state', 'historyFile': '/remote/hist',
+            }))
+
+        self._mock_run(fake_run)
+        r = dh.post('/api/clis/update', {'cli': 'claude', 'machine': 'host', 'force': True}, self.adm)
+        self.assertEqual(r.status, 202, r.text)
+        self.assertEqual(r.headers.get('Cache-Control'), 'no-store')
+        self.assertEqual(r.json(), {
+            'status': 'started',
+            'machine': 'host',
+            'cli': 'claude',
+            'jobId': 'cu-job-1',
+            'worker': {
+                'jobId': 'cu-job-1', 'cli': 'claude', 'state': 'starting',
+                'path': '/usr/local/bin/claude', 'fromVersion': '1.0.0',
+                'method': 'npm', 'forced': True,
+            },
+        })
+        self.assertEqual(len(events), 1)
+        _, argv, timeout = events[0]
+        self.assertEqual(argv[0], 'ssh')
+        self.assertEqual(timeout, ds.CLIS_LAUNCH_LIMIT)
+        self.assertIn('/remote/main/conveyor/lib/portable.sh', argv[-1])
+        self.assertIn('p_path', argv[-1])
+        self.assertIn('clis update claude --force --json', argv[-1])
+
+        rulings = _read_rulings()
+        self.assertEqual(len(rulings), 1)
+        self.assertEqual(rulings[0]['user'], 'max')
+        self.assertEqual(rulings[0]['answer'], 'claude on host (force)')
+
+        # Two-machine machine='local' runs locally without ssh.
+        local_calls = []
+        self._mock_run(lambda argv, timeout, **_kw: (
+            local_calls.append((argv, timeout)),
+            _cp(argv, 0, json.dumps({'ok': True, 'jobId': 'cu-loc-1', 'cli': 'codex', 'state': 'starting'})),
+        )[1])
+        r2 = dh.post('/api/clis/update', {'cli': 'codex', 'machine': 'local'}, self.adm)
+        self.assertEqual(r2.status, 202, r2.text)
+        self.assertEqual(r2.json()['machine'], 'local')
+        self.assertEqual(r2.json()['jobId'], 'cu-loc-1')
+        self.assertEqual(local_calls[0][0][0], 'bash')
+        self.assertEqual(local_calls[0][1], ds.CLIS_LAUNCH_LIMIT)
+        self.assertIn('clis update codex --json', local_calls[0][0][-1])
+        self.assertNotIn('--force', local_calls[0][0][-1])
+
+    def test_timeout_and_dropped_ssh_preserve_ruling_and_get_returns_completed_worker(self):
+        # Bug caught: timed-out or dropped-SSH update launch losing its audit row, or subsequent GET /api/clis
+        # failing to return the detached worker's completion and history.
+        self._mock_host(target='user@buildbox', host='buildbox', engine='/remote/main')
+
+        # 1. Timeout -> 504, audit row preserved.
+        def timeout_run(argv, timeout, **_kw):
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        self._mock_run(timeout_run)
+        r_to = dh.post('/api/clis/update', {'cli': 'claude', 'machine': 'host'}, self.adm)
+        self.assertEqual(r_to.status, 504, r_to.text)
+        self.assertEqual(len(_read_rulings()), 1)
+        self.assertEqual(_read_rulings()[0]['answer'], 'claude on host')
+
+        # 2. Dropped SSH (exit 255) -> 502, second audit row preserved.
+        self._mock_run(lambda argv, _t, **_k: _cp(argv, 255, '', 'Connection reset'))
+        r_drop = dh.post('/api/clis/update', {'cli': 'codex', 'machine': 'host'}, self.adm)
+        self.assertEqual(r_drop.status, 502, r_drop.text)
+        self.assertEqual(len(_read_rulings()), 2)
+        self.assertEqual(_read_rulings()[1]['answer'], 'codex on host')
+
+        # 3. Subsequent GET /api/clis observes the detached worker's terminal state and history.
+        completed = _status(
+            claude_ver='1.2.0',
+            worker={
+                'jobId': 'cu-job-after', 'cli': 'claude', 'state': 'done',
+                'fromVersion': '1.1.0', 'toVersion': '1.2.0',
+                'completedAt': '2026-12-23T19:00:00Z', 'outputTail': TAIL_HOST,
+            },
+            history=[{
+                'jobId': 'cu-job-after', 'ts': '2026-12-23T19:00:00Z', 'cli': 'claude',
+                'fromVersion': '1.1.0', 'toVersion': '1.2.0', 'status': 'done',
+                'smokeOk': True, 'outputTail': TAIL_HOST,
+            }],
+        )
+        self._mock_run(lambda argv, _t, **_k: _cp(argv, 0, json.dumps(completed if argv[0] == 'ssh' else _local_fixture())))
+        r_adm = dh.get('/api/clis', self.adm)
+        self.assertEqual(r_adm.status, 200, r_adm.text)
+        adm_data = r_adm.json()
+        self.assertEqual(adm_data['host']['worker']['state'], 'done')
+        self.assertEqual(adm_data['host']['worker']['outputTail'], TAIL_HOST)
+        self.assertEqual(adm_data['host']['history'][0]['jobId'], 'cu-job-after')
+        self.assertEqual(adm_data['host']['history'][0]['outputTail'], TAIL_HOST)
+
+        r_mem = dh.get('/api/clis', self.mem)
+        self.assertEqual(r_mem.status, 200, r_mem.text)
+        mem_data = r_mem.json()
+        self.assertEqual(mem_data['host']['worker']['state'], 'done')
+        self.assertNotIn('outputTail', mem_data['host']['worker'])
+        self.assertNotIn('outputTail', mem_data['host']['history'][0])
 
 
 if __name__ == '__main__':
