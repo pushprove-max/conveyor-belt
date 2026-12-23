@@ -364,7 +364,7 @@
   const NEXT = 5;
   const STATES = [['next', 'Builds next'], ['queued', 'Queued'], ['split', 'Split into parts'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
     ['blocked', 'Blocked'], ['rule', 'Skipped by a rule'], ['approve', 'Waits for your yes'], ['landed', 'Landed, not pushed']];
-  const ISORTS = [['priority', 'Priority'], ['number', 'Number'], ['age', 'Age'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
+  const ISORTS = [['age', 'Age'], ['number', 'Issue #'], ['priority', 'Priority'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
   // Opened by (the snapshot's by.role): the filter's choices, and the sort's order (outside, collaborators, you, then
   // one the snapshot does not say it of).
   const IBY = [['', 'Opened by anyone'], ['outside', 'Outside'], ['collaborator', 'Collaborators'], ['you', 'You']];
@@ -414,28 +414,37 @@
   }
   const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}` : STATES.find(([k]) => k === x.state)[1]);
   function issueChoice() {
-    const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'priority';
+    const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'age';
     const dir = p('idir') === 'desc' ? 'desc' : 'asc';
     const by = IBY.some(([k]) => k && k === p('iby')) ? p('iby') : '';
     return { q: p('iq') || '', state: p('istate') || '', pri: p('iprio') || '', area: p('iarea') || '', label: p('ilabel') || '', by, sort, dir };
   }
   function shownIssues(all) {
     const v = issueChoice(), q = v.q.trim().toLowerCase().replace(/^#/, '');
-    // The sort's groups in one fixed order (P0 to P3, oldest first, area A to Z with none last, STATES, IBY); the
-    // direction is the issue number order inside a group (Ascending: the lowest first). Number: a group a row.
+    const s = v.dir === 'desc' ? -1 : 1;
+    // Ascending goes smallest to largest and Descending reverses the whole list. Missing opening time stays last in
+    // Age (and in age tie-breaks) and missing area stays last in Area, in both directions.
+    const byAge = (a, b) => {
+      if (a.t === null || b.t === null) return a.t === b.t ? (b.x.issue - a.x.issue) * s : a.t === null ? 1 : -1;
+      return a.t === b.t ? (b.x.issue - a.x.issue) * s : (b.t - a.t) * s;
+    };
     const key = (x) => {
       if (v.sort === 'priority') return prio(x);
-      if (v.sort === 'number') return 0;
-      if (v.sort === 'age') { const t = Date.parse(x.created || ''); return Number.isNaN(t) ? Infinity : t; }
-      if (v.sort === 'area') return x.areas[0] || '~';
+      if (v.sort === 'number') return x.issue;
+      if (v.sort === 'area') return x.areas[0] || null;
       if (v.sort === 'opened') { const r = byRole(x); return r ? IBY.findIndex(([k]) => k === r) : IBY.length; }
       return STATES.findIndex(([k]) => k === x.state);
     };
-    const s = v.dir === 'desc' ? -1 : 1;
+    const cmp = (a, b) => {
+      if (v.sort === 'age') return byAge(a, b);
+      if (a.k === null || b.k === null) return a.k === b.k ? byAge(a, b) : a.k === null ? 1 : -1;
+      return a.k === b.k ? byAge(a, b) : (a.k < b.k ? -1 : 1) * s;
+    };
     return all.filter((x) => (!q || String(x.issue).includes(q) || String(x.title || '').toLowerCase().includes(q))
         && (!v.state || x.state === v.state) && (!v.pri || prio(x) === v.pri) && (!v.area || x.areas.includes(v.area)) && (!v.label || list(x.labels).includes(v.label))
         && (!v.by || byRole(x) === v.by))
-      .map((x) => [x, key(x)]).sort((a, b) => (a[1] === b[1] ? (a[0].issue - b[0].issue) * s : a[1] < b[1] ? -1 : 1)).map((x) => x[0]);
+      .map((x) => { const t = Date.parse(x.created || ''); return { x, k: v.sort === 'age' ? 0 : key(x), t: Number.isNaN(t) ? null : t }; })
+      .sort(cmp).map((r) => r.x);
   }
   // The pinned order with these issues first, ahead of the pins already there.
   const pinnedFirst = (ns) => ns.concat(list((ctl() || {}).order).map(String).filter((n) => !ns.includes(n)));

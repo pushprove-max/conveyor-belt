@@ -2932,11 +2932,14 @@ use **Release hold** in the **Issue Inspector** to release the issue again.
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
-The sort of **All open issues** puts the issues in groups, always in the same order: **Priority** P0 to P3, **Age**
-oldest first, **Area** A to Z with no area last, **State** and **Opened by** in the order of their filters. The sort
-direction sets the issue number order in each group: **Ascending** shows the lowest number first, and **Descending**
-shows the highest (newest) number first. With **Number**, the direction is the order of the whole list. A new sort
-starts at **Ascending**.
+The sort of **All open issues** opens on **Age**, newest first. Its choices are **Age**, **Issue #**, **Priority**,
+**Area**, **State** and **Opened by**. **Ascending** lists the whole view: **Age** newest first, **Issue #** lowest
+number first, **Priority** P0 to P3 and **Area** A to Z. It lists **State** and **Opened by** in the order of their
+filters. **Descending** reverses the whole list, including the groups. A new sort starts at **Ascending**.
+
+Rows with the same key sort by age in the same direction: newest first in **Ascending**, oldest first in **Descending**.
+Rows with the same time sort by issue number: highest first in **Ascending**, lowest first in **Descending**. A row with
+no opening time stays last in **Age** in both directions. A row with no area stays last in **Area** in both directions.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
