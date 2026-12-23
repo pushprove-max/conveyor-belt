@@ -2888,6 +2888,10 @@ Before the engine or the Board writes to GitHub, the privacy check (`conveyor/pr
 looks for email addresses, home paths, access tokens and keys, and every word of your terms
 file, when you have one. An address at `example.com`, `example.org` or `example.net` (or a subdomain of one), an address containing `noreply`
 (in any case), a git SSH address such as `git@github.com`, and a home path of the user `dev` are not hits.
+A login inside a web address after `<scheme>://` (with no `/`, `?`, `#`, space, quote or separator between the scheme
+and `@`) is not an email hit either. A login that holds `@` or `%40` is still a hit. An email in the path,
+query or fragment of a web address, a `mailto:` address, and `user:pass@host:path` with no scheme are still hits. The
+token pattern still checks the login of a web address.
 `support@github.com`, the sign-off address that GitHub's bots write in a commit
 (`Signed-off-by: dependabot[bot] <support@github.com>`), is not a hit either. Any other address at `github.com` that
 does not contain `noreply` is still a hit. The repository's visibility on GitHub decides what a hit does: `public`, or `private` for a private or

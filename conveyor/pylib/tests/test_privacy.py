@@ -97,6 +97,55 @@ class PrivacyTests(unittest.TestCase):
             self.assertNotIn("Zed", out.decode("utf-8"))
             self.assertNotIn(tok, out.decode("utf-8"))
 
+    def test_url_userinfo_email_exception(self):
+        # Bug (#3989): URL logins after <scheme>:// read as emails, blocking releases on made-up user:pass URLs.
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "u.txt")
+            tok = "ghp_" + "a" * 36
+            lines = [
+                f"https://user{AT}github.com/org/repo",
+                f"https://user:pass{AT}github.com/org/repo.git",
+                f"http://user:pass{AT}real.host.io:8080/org/repo",
+                f"git+https://user:pass{AT}github.com/org/repo",
+                f"ssh://user:pass{AT}github.com/org/repo",
+                f"https://:pass{AT}github.com/org/repo",
+                f"https://alice{AT}corp.io{AT}github.com/org/repo",
+                f"https://alice{AT}corp.io:pass{AT}github.com/org/repo",
+                f"https://user:alice{AT}corp.io{AT}github.com/org/repo",
+                f"https://alice{AT}gmail.com{AT}example.com/org/repo",
+                f"https://noreply:alice{AT}gmail.com{AT}github.com/org/repo",
+                f"https://alice{AT}gmail.com:noreply{AT}github.com/org/repo",
+                f"https://alice%40corp.io{AT}github.com/org/repo",
+                f"https://alice%40corp.io:pass{AT}github.com/org/repo",
+                f"https://user:alice%40corp.io{AT}github.com/org/repo",
+                f"https://user%%40:pass{AT}github.com/org/repo",
+                f"https://user:pass{AT}github.com/alice{AT}gmail.com",
+                f"https://user:pass{AT}github.com?to=alice{AT}gmail.com",
+                f"https://user:pass{AT}github.com#alice{AT}gmail.com",
+                f"https://example.com?to=alice{AT}gmail.com",
+                f"mailto:alice{AT}gmail.com",
+                f"user:pass{AT}github.com:org/repo.git",
+                f"https://user:pass{AT}github.com/org/repo by alice{AT}gmail.com",
+                f"https://user:pass{AT}github.com,alice{AT}gmail.com",
+                f"https://corp.io|alice{AT}gmail.com",
+                f"https://corp.io\\nalice{AT}gmail.com",
+                f"https://corp.io^alice{AT}gmail.com",
+                f"https://corp.io—alice{AT}gmail.com",
+                f"alice{AT}gmail.com:noreply{AT}corp.io",
+                f"https://user:{tok}{AT}github.com/org/repo",
+            ]
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+
+            rc, out, err = self._run_main([f])
+            self.assertEqual(rc, 1)
+            self.assertEqual(err, b"")
+            want = [f"{f}:{n}: email" for n in range(7, 30)] + [f"{f}:30: token"]
+            self.assertEqual(out.decode("utf-8"), "\n".join(want) + "\n")
+            for sep in ("|", "\\n", "^", "—"):
+                with self.subTest(sep=sep):
+                    self.assertTrue(privacy._keep_email_match(f"https://corp.io{sep}alice{AT}gmail.com".encode()))
+
     def test_binary_nul_home_and_media_exemption(self):
         # Bug it catches: non-binary-safe grep dropping hits after NUL, or media exemption applying to stdin.
         with tempfile.TemporaryDirectory() as d:
