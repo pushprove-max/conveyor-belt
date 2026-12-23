@@ -119,7 +119,7 @@ with registry.with_suffix(".lock").open("a") as lock:
 PY
       fi
       same_process_holder && pass
-      emit_state idle
+      emit_state --start idle
     elif jq -e '.invocationNum == 0' <<<"$input" >/dev/null; then
       emit_state working
       action=words

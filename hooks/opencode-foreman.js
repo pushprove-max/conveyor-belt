@@ -38,7 +38,10 @@ async function setup(ctx) {
   const cwd = ctx.location?.directory || ctx.directory || process.cwd()
   const queued = new Map()
   const waiters = new Map()
-  const children = new Set()
+  const topLevel = new Set()
+  const initialID = ctx.session?.id ?? ctx.sessionID ?? ctx.session_id
+  const initialParent = ctx.session?.parentID ?? ctx.parentID ?? ctx.info?.parentID
+  let stateQueue = null
 
   function exec(action, session_id, fields, waiter) {
     return new Promise(resolve => {
@@ -52,14 +55,25 @@ async function setup(ctx) {
     })
   }
 
-  function emitState(id, state, detail = '', parentID) {
+  function emitState(id, state, detail = '', parentID, isStart = false) {
     if (!id) return
     if (parentID) {
-      children.add(id)
+      topLevel.delete(id)
       return
     }
-    if (children.has(id) || !process.env.TMUX || !process.env.TMUX_PANE) return
-    exec('state', id, { state, detail }).catch(() => {})
+    if (!topLevel.has(id) || !process.env.TMUX || !process.env.TMUX_PANE) return
+    const fields = isStart ? { state, detail, start: true } : { state, detail }
+    const send = () => exec('state', id, fields).catch(() => {})
+    // Serialize state writes so a startup claim finishes before later events check @conveyor_agent_session.
+    const p = (stateQueue ? stateQueue.then(send) : send()).finally(() => {
+      if (stateQueue === p) stateQueue = null
+    })
+    stateQueue = p
+  }
+
+  if (typeof initialID === 'string' && initialID !== '' && !initialParent) {
+    topLevel.add(initialID)
+    emitState(initialID, 'idle', '', initialParent, true)
   }
 
   async function run(action, id, prompt) {
@@ -246,10 +260,10 @@ async function setup(ctx) {
       const parentID = props.parentID ?? info.parentID
       switch (event.type) {
         case 'session.created':
-          if (parentID) children.add(id)
+          if (parentID) topLevel.delete(id)
           else {
-            children.delete(id)
-            emitState(id, 'idle', '', parentID)
+            topLevel.add(id)
+            emitState(id, 'idle', '', parentID, true)
             enqueue(id, run('start', id))
           }
           break
@@ -294,7 +308,7 @@ async function setup(ctx) {
           stop(id)
           queued.delete(id)
           emitState(id, 'clear', '', parentID)
-          children.delete(id)
+          topLevel.delete(id)
           break
       }
     }

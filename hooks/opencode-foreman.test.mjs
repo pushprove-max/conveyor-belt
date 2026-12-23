@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -528,14 +528,16 @@ test('read-only tools skip guard subprocesses, rewrites update shell input, and 
   assert.equal(typeof emptyToolHooks.prompt, 'function')
 })
 
-// Bug caught (#4005): opencode-foreman.js must emit idle/working/waiting/clear state across all events for top-level
-// sessions and ignore subagent sessions (even when session.deleted omits parentID).
-test('opencode-foreman emits live state transitions and ignores child sessions', async t => {
+// Bug caught (#4005, #4015 D1): opencode-foreman.js must track top-level session IDs as an allowlist
+// from plugin start and session.created, emit state only for those IDs (with start:true on session.created),
+// ignore known child AND unannounced other sessions on every state-writing event, and drop IDs on session.deleted.
+test('opencode-foreman emits live state transitions only for top-level sessions', async t => {
   withTmux(t)
   const states = [], hooks = {}, toolHooks = {}
   let drainReply = ''
   let promptThrows = false
   const session = {
+    id: 'ses_boot',
     hook(name, fn) { hooks[name] = fn },
     prompt() { if (promptThrows) throw new Error('busy') },
   }
@@ -546,7 +548,7 @@ test('opencode-foreman emits live state transitions and ignores child sessions',
       on() {},
       end(input) {
         const body = JSON.parse(input)
-        if (action === 'state') states.push([body.session_id, body.state, body.detail])
+        if (action === 'state') states.push([body.session_id, body.state, body.detail, Boolean(body.start)])
         if (action === 'wait') return
         done(null, action === 'drain' ? drainReply : '')
       },
@@ -555,20 +557,21 @@ test('opencode-foreman emits live state transitions and ignores child sessions',
   const finished = Promise.withResolvers()
   async function* subscribe() {
     try {
+      // Session present at plugin startup is top-level until deleted.
+      await hooks.prompt({ sessionID: 'ses_boot', text: 'boot' })
+      yield { type: 'session.deleted', properties: { sessionID: 'ses_boot' } }
+      yield { type: 'session.idle', properties: { sessionID: 'ses_boot' } }
+      await toolHooks['execute.before']({ sessionID: 'ses_boot', callID: 'b0', tool: 'read', input: {} })
+
       yield { type: 'session.created', properties: { info: { id: 'ses_child', parentID: 'ses_top' } } }
       yield { type: 'session.created', properties: { info: { id: 'ses_top' } } }
       await hooks.prompt({ sessionID: 'ses_top', text: 'go' })
-      await hooks.prompt({ sessionID: 'ses_child', text: 'child work' })
       await toolHooks['execute.before']({ sessionID: 'ses_top', callID: 'c1', tool: 'read', input: {} })
       await toolHooks['execute.after']({ sessionID: 'ses_top', callID: 'c1', tool: 'read', input: {} })
-      await toolHooks['execute.before']({ sessionID: 'ses_child', callID: 'c2', tool: 'read', input: {} })
-      await toolHooks['execute.after']({ sessionID: 'ses_child', callID: 'c2', tool: 'read', input: {} })
       yield { type: 'permission.asked', properties: { sessionID: 'ses_top' } }
-      yield { type: 'permission.asked', properties: { sessionID: 'ses_child' } }
       yield { type: 'permission.replied', properties: { sessionID: 'ses_top' } }
       yield { type: 'permission.updated', properties: { sessionID: 'ses_top' } }
       yield { type: 'question.asked', properties: { sessionID: 'ses_top' } }
-      yield { type: 'question.asked', properties: { sessionID: 'ses_late_child', parentID: 'ses_top' } }
       yield { type: 'question.replied', properties: { sessionID: 'ses_top' } }
       drainReply = ''
       yield { type: 'session.idle', properties: { sessionID: 'ses_top' } }
@@ -576,10 +579,27 @@ test('opencode-foreman emits live state transitions and ignores child sessions',
       yield { type: 'session.idle', properties: { sessionID: 'ses_top' } }
       promptThrows = true
       yield { type: 'session.idle', properties: { sessionID: 'ses_top' } }
-      yield { type: 'session.idle', properties: { sessionID: 'ses_child' } }
-      // Delete events may omit parentID; remembered child IDs must still skip clear.
-      yield { type: 'session.deleted', properties: { sessionID: 'ses_child' } }
+
+      // Known child and unannounced child (no parentID on events) must both be ignored on every event.
+      for (const otherID of ['ses_child', 'ses_unknown']) {
+        await hooks.prompt({ sessionID: otherID, text: 'child work' })
+        await toolHooks['execute.before']({ sessionID: otherID, callID: 'c2', tool: 'read', input: {} })
+        await toolHooks['execute.after']({ sessionID: otherID, callID: 'c2', tool: 'read', input: {} })
+        for (const type of [
+          'session.next.tool.called', 'session.next.step.started', 'session.tool.called', 'session.step.started',
+          'permission.asked', 'permission.updated', 'permission.replied',
+          'question.asked', 'question.replied', 'session.idle', 'session.deleted',
+        ]) {
+          yield { type, properties: { sessionID: otherID } }
+        }
+      }
+      yield { type: 'question.asked', properties: { sessionID: 'ses_late_child', parentID: 'ses_top' } }
+
+      // Top-level deletion emits clear and removes the ID so subsequent events write nothing.
       yield { type: 'session.deleted', properties: { sessionID: 'ses_top' } }
+      yield { type: 'session.idle', properties: { sessionID: 'ses_top' } }
+      yield { type: 'permission.asked', properties: { sessionID: 'ses_top' } }
+      await toolHooks['execute.before']({ sessionID: 'ses_top', callID: 'c3', tool: 'read', input: {} })
       finished.resolve()
     } catch (error) {
       finished.reject(error)
@@ -590,59 +610,89 @@ test('opencode-foreman emits live state transitions and ignores child sessions',
   await plugin.setup({ location: { directory: '/project' }, signal: controller.signal, session, tool, event: { subscribe } })
   await finished.promise
   assert.deepEqual(states, [
-    ['ses_top', 'idle', ''],
-    ['ses_top', 'working', ''],
-    ['ses_top', 'working', ''],
-    ['ses_top', 'working', ''],
-    ['ses_top', 'waiting', 'permission'],
-    ['ses_top', 'working', ''],
-    ['ses_top', 'waiting', 'permission'],
-    ['ses_top', 'waiting', 'question'],
-    ['ses_top', 'working', ''],
-    ['ses_top', 'idle', ''],
-    ['ses_top', 'working', ''],
-    ['ses_top', 'idle', ''],
-    ['ses_top', 'clear', ''],
+    ['ses_boot', 'idle', '', true],
+    ['ses_boot', 'working', '', false],
+    ['ses_boot', 'clear', '', false],
+    ['ses_top', 'idle', '', true],
+    ['ses_top', 'working', '', false],
+    ['ses_top', 'working', '', false],
+    ['ses_top', 'working', '', false],
+    ['ses_top', 'waiting', 'permission', false],
+    ['ses_top', 'working', '', false],
+    ['ses_top', 'waiting', 'permission', false],
+    ['ses_top', 'waiting', 'question', false],
+    ['ses_top', 'working', '', false],
+    ['ses_top', 'idle', '', false],
+    ['ses_top', 'working', '', false],
+    ['ses_top', 'idle', '', false],
+    ['ses_top', 'clear', '', false],
   ])
 })
 
 // Bug caught (#4005, #4015): opencode-hook.sh state must run before interactive.sh (working outside Foreman/repo pack),
-// preserve allowlisted details, clear non-allowlisted details, clear options, and be a zero-write no-op when TMUX is unset.
+// preserve allowlisted details, clear non-allowlisted details, enforce @conveyor_agent_session ownership,
+// reject control-char session IDs, clear options, and be a zero-write no-op when TMUX is unset.
 test('opencode-hook.sh state writes to conveyor-term tmux socket before sourcing interactive.sh', t => {
   const tmp = mkdtempSync(join(tmpdir(), 'oc-state-'))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
   const sockDir = join(tmp, 'conveyor-term')
   const sock = join(sockDir, 'tmux.sock')
   const log = join(tmp, 'tmux.log')
-  const bin = join(tmp, 'bin')
+  const optsDir = join(tmp, 'opts')
   mkdirSync(sockDir, { recursive: true })
-  mkdirSync(bin, { recursive: true })
+  mkdirSync(optsDir, { recursive: true })
   childProcess.execFileSync('python3', [
     '-S', '-c',
     'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()',
     sock,
   ])
-  const tmuxStub = join(bin, 'tmux')
-  writeFileSync(tmuxStub, `#!/usr/bin/env bash\n{ printf 'CALL\\n'; for a in "$@"; do printf 'ARG:%s\\n' "$a"; done; printf 'END\\n'; } >> ${JSON.stringify(log)}\n`)
-  chmodSync(tmuxStub, 0o755)
+  const tmuxStub = join(REPO_ROOT, 'hooks/term-state-tmux.helpers.sh')
   const hookScript = join(REPO_ROOT, 'hooks/opencode-hook.sh')
-  const runState = (env, payload) => childProcess.execFileSync('bash', [hookScript, 'state'], {
-    env: { ...process.env, CONVEYOR_TERM_TMUX_BIN: tmuxStub, ...env },
-    input: JSON.stringify(payload),
-    encoding: 'utf8',
-  })
+  const runState = (env, payload) => {
+    const res = childProcess.spawnSync('bash', [hookScript, 'state'], {
+      env: {
+        ...process.env,
+        CONVEYOR_TERM_TMUX_BIN: tmuxStub,
+        TERM_STATE_TEST_OPTS: optsDir,
+        TERM_STATE_TEST_LOG: log,
+        ...env,
+      },
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+    })
+    if (res.error && res.error.code !== 'EPIPE') throw res.error
+    assert.equal(res.status, 0, res.stderr)
+    return res.stdout
+  }
 
   assert.equal(runState({ TMUX: '', TMUX_PANE: '%1' }, { state: 'working', detail: '' }), '')
   assert.equal(childProcess.execFileSync('test', ['!', '-e', log]).length, 0)
 
-  // Non-repo cwd proves interactive.sh was bypassed; unknown/multiline detail becomes empty.
+  // Non-repo cwd proves interactive.sh was bypassed; unknown/multiline detail becomes empty and owner is saved.
   assert.equal(
-    runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_1', cwd: tmp, state: 'waiting', detail: 'perm\nline\t2' }),
+    runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_1', cwd: tmp, state: 'waiting', detail: 'perm\nline\t2', start: true }),
     '',
   )
   const waitingLog = readFileSync(log, 'utf8')
   assert.match(waitingLog, /ARG:@conveyor_agent_state\nARG:waiting\n/)
   assert.match(waitingLog, /ARG:@conveyor_agent_detail\nARG:\n/)
+  assert.match(waitingLog, /ARG:@conveyor_agent_session\nARG:ses_1\n/)
+
+  // Another session ID or a session ID containing control chars cannot overwrite or clear the owning session.
+  writeFileSync(log, '')
+  assert.equal(
+    runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_other', cwd: tmp, state: 'idle', detail: '' }),
+    '',
+  )
+  assert.equal(
+    runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_other', cwd: tmp, state: 'clear' }),
+    '',
+  )
+  assert.equal(
+    runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_1\nbad', cwd: tmp, state: 'idle' }),
+    '',
+  )
+  assert.equal(readFileSync(log, 'utf8'), '')
 
   writeFileSync(log, '')
   assert.equal(
@@ -654,6 +704,124 @@ test('opencode-hook.sh state writes to conveyor-term tmux socket before sourcing
   assert.match(permLog, /ARG:@conveyor_agent_detail\nARG:permission\n/)
 
   writeFileSync(log, '')
-  assert.equal(runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { state: 'clear' }), '')
-  assert.match(readFileSync(log, 'utf8'), /ARG:-u\nARG:-t\nARG:%8\nARG:@conveyor_agent_state\n/)
+  assert.equal(runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_1', state: 'clear' }), '')
+  const clearLog = readFileSync(log, 'utf8')
+  assert.match(clearLog, /ARG:-u\nARG:-t\nARG:%8\nARG:@conveyor_agent_state\n/)
+  assert.match(clearLog, /ARG:-u\nARG:-t\nARG:%8\nARG:@conveyor_agent_session\n/)
+})
+
+// Bug caught (E1, E2): through the real opencode-hook.sh -> term-state.sh handoff in a pane owned by claude-1,
+// a nested headless `opencode run` must leave state and owner unchanged, while a resumed interactive
+// `opencode --continue` (with initial ctx.session.id and no session.created) must claim the pane and write working.
+test('opencode-foreman blocks nested opencode run and claims pane on resumed interactive session', async t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'oc-e1e2-'))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const sock = join(tmp, 'conveyor-term', 'tmux.sock')
+  const optsDir = join(tmp, 'opts')
+  const log = join(tmp, 'tmux.log')
+  const data = join(tmp, 'data')
+  const psDir = join(tmp, 'psbin')
+  mkdirSync(join(tmp, 'conveyor-term'), { recursive: true })
+  mkdirSync(optsDir, { recursive: true })
+  mkdirSync(join(data, 'conveyor'), { recursive: true })
+  mkdirSync(psDir, { recursive: true })
+  childProcess.execFileSync('python3', [
+    '-S', '-c',
+    'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()',
+    sock,
+  ])
+  const tmuxStub = join(REPO_ROOT, 'hooks/term-state-tmux.helpers.sh')
+  const psStub = join(psDir, 'ps')
+  writeFileSync(psStub, '#!/usr/bin/env bash\nprintf \'%s\\n\' "${TEST_PS_LINE}"\n')
+  chmodSync(psStub, 0o755)
+  const launcherPath = join(data, 'conveyor/opencode-hook.sh')
+  writeFileSync(launcherPath, `#!/usr/bin/env bash\nexec bash ${JSON.stringify(join(REPO_ROOT, 'hooks/opencode-hook.sh'))} "$@"\n`)
+  chmodSync(launcherPath, 0o755)
+
+  const saved = {
+    XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+    CONVEYOR_TERM_TMUX_BIN: process.env.CONVEYOR_TERM_TMUX_BIN,
+    TERM_STATE_TEST_OPTS: process.env.TERM_STATE_TEST_OPTS,
+    TERM_STATE_TEST_LOG: process.env.TERM_STATE_TEST_LOG,
+    PATH: process.env.PATH,
+    TEST_PS_LINE: process.env.TEST_PS_LINE,
+  }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  withTmux(t, `${sock},1,0`, '%9')
+  process.env.XDG_DATA_HOME = data
+  process.env.CONVEYOR_TERM_TMUX_BIN = tmuxStub
+  process.env.TERM_STATE_TEST_OPTS = optsDir
+  process.env.TERM_STATE_TEST_LOG = log
+  process.env.PATH = `${psDir}:${saved.PATH}`
+
+  const origExecFile = childProcess.execFile
+  const pending = []
+  let stateCalls = 0
+  t.mock.method(childProcess, 'execFile', (file, args, options, done) => {
+    if (args?.[0] !== 'state') {
+      return { kill() {}, stdin: { on() {}, end() { done(null, '') } } }
+    }
+    const p = Promise.withResolvers()
+    pending.push(p.promise)
+    stateCalls += 1
+    return origExecFile(file, args, options, (err, stdout, stderr) => {
+      p.resolve()
+      done(err, stdout, stderr)
+    })
+  })
+  const drainState = async () => {
+    while (pending.length) {
+      await pending.shift()
+      await setImmediate()
+    }
+  }
+  const opt = name => (existsSync(join(optsDir, name)) ? readFileSync(join(optsDir, name), 'utf8').trim() : '')
+
+  // Seed pane as owned by an active Claude Code session.
+  writeFileSync(join(optsDir, '@conveyor_agent_session'), 'claude-1\n')
+  writeFileSync(join(optsDir, '@conveyor_agent_state'), 'working\n')
+
+  // E1: nested headless `opencode run` receives both startup initialID and session.created without parentID.
+  process.env.TEST_PS_LINE = '1 pts/1 opencode run "x"'
+  const headlessCtl = new AbortController()
+  t.after(() => headlessCtl.abort())
+  const headlessDone = Promise.withResolvers()
+  await plugin.setup({
+    location: { directory: tmp },
+    signal: headlessCtl.signal,
+    session: { id: 'oc_nested', hook() {} },
+    event: {
+      async *subscribe() {
+        yield { type: 'session.created', properties: { info: { id: 'oc_nested_2' } } }
+        headlessDone.resolve()
+      },
+    },
+  })
+  await headlessDone.promise
+  await drainState()
+  assert.equal(stateCalls, 2)
+  assert.equal(opt('@conveyor_agent_session'), 'claude-1')
+  assert.equal(opt('@conveyor_agent_state'), 'working')
+  assert.equal(existsSync(log), false)
+
+  // E2: resumed interactive `opencode --continue` claims the pane from claude-1 and subsequent prompt writes working.
+  process.env.TEST_PS_LINE = '1 pts/1 opencode --continue'
+  const resumedHooks = {}
+  const resumedCtl = new AbortController()
+  t.after(() => resumedCtl.abort())
+  await plugin.setup({
+    location: { directory: tmp },
+    signal: resumedCtl.signal,
+    session: { id: 'ses_resumed', hook(name, fn) { resumedHooks[name] = fn } },
+    event: { async *subscribe() {} },
+  })
+  await resumedHooks.prompt({ sessionID: 'ses_resumed', text: 'continue' })
+  await drainState()
+  assert.equal(opt('@conveyor_agent_session'), 'ses_resumed')
+  assert.equal(opt('@conveyor_agent_state'), 'working')
 })

@@ -21,7 +21,7 @@ eq() { [ "$1" = "$2" ] || fail "$3: got [$1], want [$2]"; }
 
 git init -q "$T/repo"
 pin=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-mkdir -p "$T/home" "$T/config" "$T/repo/.conveyor" "$T/data/conveyor/versions" "$T/state" "$T/fd" "$T/shm" "$T/bin" "$T/conveyor-term"
+mkdir -p "$T/home" "$T/config" "$T/repo/.conveyor" "$T/data/conveyor/versions" "$T/state" "$T/fd" "$T/shm" "$T/conveyor-term"
 ln -s "$root" "$T/data/conveyor/versions/$pin"
 printf '{"plugin":{"commit":"%s"}}\n' "$pin" > "$T/repo/.conveyor/project.json"
 # Avoid reading host config or starting real watchers during SessionStart/PreInvocation tests.
@@ -35,22 +35,13 @@ unset CONVEYOR_CARD CONVEYOR_LANE CONVEYOR_DEADLINE CONVEYOR_TESTSTEPONLY CONVEY
 ct_sock=$T/conveyor-term/tmux.sock
 python3 -S -c 'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()' "$ct_sock"
 
-cat > "$T/bin/tmux" <<EOF
-#!/usr/bin/env bash
-{
-  printf 'CALL\n'
-  for a in "\$@"; do printf 'ARG:%s\n' "\$a"; done
-  printf 'END\n'
-} >> "$T/tmux.log"
-exit 0
-EOF
-chmod +x "$T/bin/tmux"
-
-export CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux"
+export CONVEYOR_TERM_TMUX_BIN="${bridge%/*}/term-state-tmux.helpers.sh"
+export TERM_STATE_TEST_OPTS="$T/opts" TERM_STATE_TEST_LOG="$T/tmux.log"
 export TMUX="$ct_sock,1,0"
 export TMUX_PANE=%5
 
 reset_log() { rm -f "$T/tmux.log"; }
+opt_get() { [ -f "$T/opts/$1" ] && cat "$T/opts/$1" || printf ''; }
 expect_state() {
   local label=$1 want_s=$2 want_d=$3 got_s got_d
   if [ -z "$want_s" ]; then
@@ -58,7 +49,7 @@ expect_state() {
     return 0
   fi
   [ -s "$T/tmux.log" ] || fail "$label did not write tmux state"
-  eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "$label tmux call count"
+  eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "$label tmux write count"
   got_s=$(awk '/^ARG:@conveyor_agent_state$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
   got_d=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
   eq "$got_s" "$want_s" "$label state"
@@ -73,9 +64,11 @@ run_agy() {
 # Bug caught: agy-hook.sh must emit idle/working/waiting transitions before foreman "$sid" early returns
 # (Fast/Research lanes have no foreman session) and keep stdout strictly clean JSON.
 reset_log
+rm -rf "$T/opts"
 out=$(run_agy SessionStart "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:""}')")
 jq -e 'type == "object"' <<<"$out" >/dev/null || fail "SessionStart stdout not JSON: $out"
 expect_state SessionStart idle ''
+eq "$(opt_get @conveyor_agent_session)" "s1" "SessionStart records owner"
 stop_waiter
 rm -f "$T/fd/session"
 
@@ -142,24 +135,62 @@ eq "$out" '{"decision":""}' "Stop foreman pass reply"
 expect_state Stop-foreman-pass idle ''
 rm -f "$T/fd/session"
 
-# Bug caught: subagent hooks (parentConversationId or rootConversationId != conversationId or ANTIGRAVITY_ROOT_CONVERSATION_ID)
-# must not overwrite the parent pane's tmux state on any event, including PreToolUse and PostToolUse.
+# Bug caught (#4015 D1): subagent hooks (parentConversationId, rootConversationId != conversationId, or
+# ANTIGRAVITY_ROOT_CONVERSATION_ID), other conversation IDs, and headless agy -p/--print runs must leave
+# the parent pane's state, detail, and @conveyor_agent_session unchanged across every event.
+reset_log
+run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q0",args:{questions:[]}}}')" >/dev/null
+expect_state seed-parent-waiting waiting question
+assert_parent_unchanged() {
+  expect_state "$1" '' ''
+  eq "$(opt_get @conveyor_agent_state)" "waiting" "$1 kept state"
+  eq "$(opt_get @conveyor_agent_detail)" "question" "$1 kept detail"
+  eq "$(opt_get @conveyor_agent_session)" "s1" "$1 kept owner"
+}
+
 for ev_payload in \
   "SessionStart:$(jq -cn --arg d "$T/repo" '{conversationId:"child",parentConversationId:"s1",cwd:$d,transcriptPath:""}')" \
   "PreInvocation:$(jq -cn --arg d "$T/repo" '{conversationId:"child",parentConversationId:"s1",cwd:$d,transcriptPath:"",invocationNum:0}')" \
-  "PreToolUse:$(jq -cn --arg d "$T/repo" '{conversationId:"child",parentConversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q1",args:{}}}')" \
-  "PostToolUse:$(jq -cn --arg d "$T/repo" '{conversationId:"child",rootConversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"run_command",id:"b1",args:{CommandLine:"echo ok"}}}')" \
+  "PreToolUse:$(jq -cn --arg d "$T/repo" '{conversationId:"child",parentConversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"run_command",id:"b1",args:{CommandLine:"echo ok"}}}')" \
+  "PostToolUse:$(jq -cn --arg d "$T/repo" '{conversationId:"child",parentConversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"run_command",id:"b1",args:{CommandLine:"echo ok"}}}')" \
   "Stop:$(jq -cn --arg d "$T/repo" '{conversationId:"child",parentConversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')"; do
   ev=${ev_payload%%:*}
   pl=${ev_payload#*:}
   reset_log
   run_agy "$ev" "$pl" >/dev/null
-  expect_state "subagent-$ev" '' ''
+  assert_parent_unchanged "subagent-parent-$ev"
+  reset_log
+  run_agy "$ev" "$(jq -c 'del(.parentConversationId) + {rootConversationId:"s1"}' <<<"$pl")" >/dev/null
+  assert_parent_unchanged "subagent-root-$ev"
+  reset_log
+  ANTIGRAVITY_ROOT_CONVERSATION_ID=s1 run_agy "$ev" "$(jq -c 'del(.parentConversationId)' <<<"$pl")" >/dev/null
+  assert_parent_unchanged "subagent-env-root-$ev"
+  if [ "$ev" != SessionStart ]; then
+    reset_log
+    run_agy "$ev" "$(jq -c 'del(.parentConversationId) + {conversationId:"other"}' <<<"$pl")" >/dev/null
+    assert_parent_unchanged "other-conv-$ev"
+  fi
 done
 
-reset_log
-ANTIGRAVITY_ROOT_CONVERSATION_ID=s1 run_agy PreToolUse \
-  "$(jq -cn --arg d "$T/repo" '{conversationId:"child",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q2",args:{}}}')" >/dev/null
-expect_state subagent-env-root '' ''
+mkdir -p "$T/psbin"
+cat > "$T/psbin/ps" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${TEST_PS_LINE:-1 pts/1 bash}"
+EOF
+chmod +x "$T/psbin/ps"
+for ps_line in '1 pts/1 /bin/agy -p ""' '1 pts/1 agy --print ""'; do
+  for ev_payload in \
+    "SessionStart:$(jq -cn --arg d "$T/repo" '{conversationId:"headless",cwd:$d,transcriptPath:""}')" \
+    "PreInvocation:$(jq -cn --arg d "$T/repo" '{conversationId:"headless",cwd:$d,transcriptPath:"",invocationNum:0}')" \
+    "PreToolUse:$(jq -cn --arg d "$T/repo" '{conversationId:"headless",cwd:$d,transcriptPath:"",toolCall:{name:"run_command",id:"b1",args:{CommandLine:"echo ok"}}}')" \
+    "PostToolUse:$(jq -cn --arg d "$T/repo" '{conversationId:"headless",cwd:$d,transcriptPath:"",toolCall:{name:"run_command",id:"b1",args:{CommandLine:"echo ok"}}}')" \
+    "Stop:$(jq -cn --arg d "$T/repo" '{conversationId:"headless",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')"; do
+    ev=${ev_payload%%:*}
+    pl=${ev_payload#*:}
+    reset_log
+    PATH="$T/psbin:$PATH" TEST_PS_LINE="$ps_line" CONVEYOR_FOREMAN_SESSION_PID=99999 run_agy "$ev" "$pl" >/dev/null
+    assert_parent_unchanged "headless-$ev-$ps_line"
+  done
+done
 
 echo "ok"
