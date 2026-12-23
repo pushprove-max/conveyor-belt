@@ -12,6 +12,7 @@ CLI (invoked by conveyor/commands/tracker.sh with sys.path[0] stripped):
   auth remove <ref>
 """
 import contextlib
+import contextvars
 import errno
 import fcntl
 import json
@@ -321,20 +322,45 @@ def set_ref(
     return mask_entry(entry)
 
 
+_SCOPED_REFS: contextvars.ContextVar[dict[str, dict] | None] = contextvars.ContextVar("_SCOPED_REFS", default=None)
+
+
+@contextlib.contextmanager
+def scoped_entry(ref: str, entry: dict):
+    """Temporarily expose a validated unsaved authRef to in-process get_ref/list_refs calls."""
+    clean_ref = _validate_ref(ref)
+    clean = _validate_entry(entry, f"authRef.{clean_ref}")
+    prev = _SCOPED_REFS.get()
+    merged = dict(prev) if prev else {}
+    merged[clean_ref] = clean
+    tok = _SCOPED_REFS.set(merged)
+    try:
+        yield
+    finally:
+        _SCOPED_REFS.reset(tok)
+
+
 def list_refs(*, path: str | None = None) -> list[dict]:
     """Return all configured auth refs sorted by name with tokens masked; creates nothing if absent."""
     target, folder, name = _resolve_target(path)
     try:
         with _open_dir(folder, create=False, label=target) as dir_fd:
             doc = _read_store(dir_fd, name, target)
+        refs = dict(doc["refs"])
     except FileNotFoundError:
-        return []
-    return [{"ref": key, **mask_entry(doc["refs"][key])} for key in sorted(doc["refs"])]
+        refs = {}
+    scoped = _SCOPED_REFS.get()
+    if scoped:
+        refs.update(scoped)
+    return [{"ref": key, **mask_entry(refs[key])} for key in sorted(refs)]
 
 
 def get_ref(ref: str, *, path: str | None = None) -> dict:
     """Return the unmasked auth entry for trusted in-process drivers; raises AuthError if absent."""
     clean_ref = _validate_ref(ref)
+    scoped = _SCOPED_REFS.get()
+    if scoped is not None and clean_ref in scoped:
+        return dict(scoped[clean_ref])
     target, folder, name = _resolve_target(path)
     try:
         with _open_dir(folder, create=False, label=target) as dir_fd:

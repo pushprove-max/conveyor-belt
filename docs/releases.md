@@ -411,7 +411,7 @@ When the suite of step 4 fails, run `conveyor.sh release-run fixcards <version>`
 failed test files, bundled by area: one card holds at most 10 failed test files of one area. The card's title is
 "Release fix: <n> failed test files in <area> (<version>)". Its body names each file with its failure line, has one
 Done-when line for each file, and has the line `Release fix: <version>`. The command files no card for a file that
-an open fix card names, if that card was filed after that run ended. So you can run it again. A fix card that waits
+an open fix card of that version names. So you can run it again. A fix card that waits
 for your release does not count, such as an issue from someone outside the project that you have not released. An
 issue that you hold with `conveyor.sh control hold` does not count either, unless `release-run fixcards` filed it and
 you held it before it was released or recorded as a held new issue (for example, when new issues start held and the
@@ -421,8 +421,9 @@ privacy hit, gets a fix card of its own: put the line `Release fix: <version>` i
 this for you when the `release-check` kind of standing yes is on.
 With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`conveyor.sh card --release <version> <title> <body>`). Conveyor reads its `Release fix: <version>` line, and the record of the run lists it by its card id.
 
-`conveyor.sh serve` reads these cards again after each wait of the `tunables.idle` setting in the pack. It reads only
-the issues filed after the failed suite ended. The record of the run (`release/run.json` in the cards folder) lists
+`conveyor.sh serve` reads these cards again after each wait of the `tunables.idle` setting in the pack. It reads every
+open fix issue or card with the version's line, whenever it was filed, and any fix filed, landed or closed after the
+failed suite started. The record of the run (`release/run.json` in the cards folder) lists
 them under `fixes`, each with its state: `open`, `landed`, or `closed` (closed with no landed card). When each fix
 card has landed, its commit is in the commit that step 4 tests, and no card is on the belt, Conveyor starts a new run
 itself, one time. The kind of new run comes from the kind of failed run:
@@ -497,8 +498,9 @@ once setting, the usage guard and the machine's slots still apply, as on a runni
 land-branch card and every other card wait for `conveyor.sh control resume`. A pause that the loop set itself after a
 failed sign-in holds the fix cards too. `conveyor.sh pick --dry` names the fix issue that the paused loop would start.
 
-Other issues and cards stay in the queue. Each issue that waits shows `waits for release <version>` on its line in
-the Queue on the Board, in /pulse and in `conveyor.sh foreman status`. A fix that you file holds the queue at the next loop turn, also before the
+Other issues and cards stay in the queue. Each issue or card that waits shows `waits for release <version>` on its line
+in the Queue on the Board and in /pulse. `conveyor.sh foreman status` lists both on the `waits for release <version>:`
+line. A fix that you file holds the queue at the next loop turn, also before the
 run's `fixes` list shows it. When you remove the line `Release fix: <version>` from an open issue or card, the next
 loop turn does not start it as a fix. A card that is already on the belt continues. When the release goes out,
 when the next run starts and ends, or when you stop the run with `conveyor.sh release-run stop`, the next loop turn

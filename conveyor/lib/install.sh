@@ -277,7 +277,7 @@ releaseof() {
 # what messages call it ("main", "release v1.2.3"); the release's tag is in the name.
 headof() { # <follow>
   local u h t
-  if [ "$1" = releases ]; then IFS=$'\t' read -r u h t < <(releaseof) && [ -n "$h" ] && printf '%s\t%s\trelease %s\n' "$u" "$h" "$t"
+  if [ "$1" = releases ]; then u=$(releaserepo) && IFS=$'\t' read -r u h t _ < <(_su_release_lookup "$u") && [ -n "$h" ] && printf '%s\t%s\trelease %s\n' "$u" "$h" "$t"
   else IFS=$'\t' read -r u h < <(mainof "$1") && [ -n "$h" ] && printf '%s\t%s\t%s\n' "$u" "$h" "$1"; fi
 }
 # The hooks the project's .claude/settings.json runs through shim.sh (the path after it in a command) that <folder>
@@ -318,15 +318,24 @@ take() { # [wait] [--force]
 # Whether a take of this project runs now (holds ENGINE's lock). The probe holds the lock for an instant: a take that
 # starts in that instant ends at once, and the next look takes the commit.
 taking() { [ -f "$ENGINE.lock" ] && ! ( flock -n 9 ) 9<"$ENGINE.lock" 2>/dev/null; }
-taken() { # [force: 1] [wait: 1]
-  local f h u n why t c pol mode pin_c chan force=${1:-} wait=${2:-} cur held='' tc tn rel
-  packget plugin.follow f || return 1; [ -n "$f" ] || return 0
-  pol=$(selfupdate_policy) || return $?
-  IFS=$'\t' read -r mode pin_c < <(jq -r '[.mode, (.pin.commit // "")] | @tsv' <<<"$pol") || return 1
-  if [ -z "$pin_c" ] && ! p_absent "$HOST"; then
-    chan=$(jq -r '(.updates | objects | .channel | strings) // empty' "$HOST" 2>/dev/null) || chan=''
-    [ -z "$chan" ] || f=$chan
+# Read update policy, pin commit, and effective follow channel (updates.channel overrides <follow> when unpinned).
+# Sets <mode var>, <pin var>, and <follow var> (empty var names skipped). Returns selfupdate_policy()'s status on error.
+followpolicy() { # <follow> <mode var> <pin var> <effective follow var>
+  local fp_f=$1 fp_pol fp_mode='' fp_pin='' fp_chan=''
+  fp_pol=$(selfupdate_policy) || return $?
+  IFS=$'\t' read -r fp_mode fp_pin < <(jq -r '[.mode, (.pin.commit // "")] | @tsv' <<<"$fp_pol") || return 1
+  if [ -z "$fp_pin" ] && ! p_absent "$HOST"; then
+    fp_chan=$(jq -r '(.updates | objects | .channel | strings) // empty' "$HOST" 2>/dev/null) || fp_chan=''
+    [ -z "$fp_chan" ] || fp_f=$fp_chan
   fi
+  [ -z "${2:-}" ] || printf -v "$2" %s "$fp_mode"
+  [ -z "${3:-}" ] || printf -v "$3" %s "$fp_pin"
+  [ -z "${4:-}" ] || printf -v "$4" %s "$fp_f"
+}
+taken() { # [force: 1] [wait: 1]
+  local f h u n why t c mode pin_c force=${1:-} wait=${2:-} cur held='' tc tn rel
+  packget plugin.follow f || return 1; [ -n "$f" ] || return 0
+  followpolicy "$f" mode pin_c f || return $?
   # Listed for the prune of every other project of this machine, whose host file may not name this one.
   grep -qxF "$MAIN" "$FOLLOWERS" 2>/dev/null || { mkdir -p "${FOLLOWERS%/*}" && echo "$MAIN" >> "$FOLLOWERS"; } || return 1
   # ENGINE's lock (emptied by take()) gets the commit this take read and its name, for stalenote().

@@ -14,7 +14,14 @@ from typing import Any
 from .. import local_checkout, nofollow
 from ..forge import github as forge_github
 from ..forge.slug import parse_remote, redact_remote_url
-from .auth import AUTH_TYPES, TOKEN_HOST_ENV, AuthError, _read_token_stdin, list_refs
+from .auth import (
+    AUTH_TYPES,
+    TOKEN_HOST_ENV,
+    AuthError,
+    _read_token_stdin,
+    get_ref,
+    list_refs,
+)
 from .base import TrackerError, capabilities_for
 
 _USAGE = (
@@ -350,11 +357,22 @@ def _driver_reach(
     include_auth: bool,
     remote: str | None = None,
     env: Mapping[str, str] | None = None,
+    auth_only: bool = False,
 ) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
     from . import get_tracker
 
     cfg = tracker if remote is None or "remote" in tracker else {**tracker, "remote": remote}
-    reach = get_tracker(cfg, repo_root=root, env=env).reach_check()
+    drv = get_tracker(cfg, repo_root=root, env=env)
+    if auth_only:
+        auth = drv.auth_status()
+        items = [{"name": "auth", **auth}] if (include_auth or not auth["ok"]) else []
+        return (
+            getattr(drv, "host", None) or tracker.get("host"),
+            tracker.get("repo"),
+            None,
+            items,
+        )
+    reach = drv.reach_check()
     items = reach.get("checks", [])
     if not include_auth:
         items = [item for item in items if item.get("name") != "auth" or not item.get("ok")]
@@ -366,12 +384,129 @@ def _driver_reach(
     )
 
 
+def _github_auth_driver_env(
+    tracker: Mapping[str, Any], auth_ref: str, method: str, env: Mapping[str, str]
+) -> tuple[dict[str, str] | None, str | None, dict[str, Any] | None]:
+    """Resolve a GitHub env/token authRef into a scoped driver env, secret to redact, or failure check."""
+    try:
+        entry = get_ref(auth_ref)
+    except AuthError as err:
+        return None, None, {"name": "auth", "ok": False, "authRef": auth_ref, "method": method, "detail": str(err)}
+    entry_host = entry.get("host")
+    if entry_host is not None:
+        try:
+            target_host = forge_github.resolve_host(tracker.get("host"), env)
+            allowed_host = forge_github.validate_host(entry_host)
+        except (TypeError, ValueError) as err:
+            return None, None, {"name": "auth", "ok": False, "authRef": auth_ref, "method": method, "detail": str(err)}
+        if allowed_host != target_host:
+            return (
+                None,
+                None,
+                {
+                    "name": "auth",
+                    "ok": False,
+                    "authRef": auth_ref,
+                    "method": method,
+                    "detail": f"authRef {auth_ref!r} is scoped to {allowed_host!r}, not {target_host!r}",
+                },
+            )
+    if method == "token":
+        tok = entry.get("token", "")
+    else:
+        env_var = entry.get("envVar", "")
+        tok = env.get(env_var, "") if isinstance(env_var, str) else ""
+    if not tok:
+        return (
+            None,
+            None,
+            {
+                "name": "auth",
+                "ok": False,
+                "authRef": auth_ref,
+                "method": method,
+                "detail": f"authRef {auth_ref!r} resolved an empty token",
+            },
+        )
+    return _token_env(tracker, tok, base_env=env), tok, None
+
+
+def _redact_reach(
+    host: str | None,
+    repo: str | None,
+    visibility: str | None,
+    extra: list[dict[str, Any]],
+    secret: str,
+) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
+    return (
+        _redact_secret(host, secret) if isinstance(host, str) else host,
+        _redact_secret(repo, secret) if isinstance(repo, str) else repo,
+        _redact_secret(visibility, secret) if isinstance(visibility, str) else visibility,
+        _redact_checks(extra, secret),
+    )
+
+
+def _run_auth_ref_driver_checks(
+    tracker: dict[str, Any],
+    root: str | None,
+    auth_ref: str,
+    auth_check: dict[str, Any],
+    checks: list[dict[str, Any]],
+    *,
+    remote: str | None,
+    env: Mapping[str, str] | None,
+    auth_only: bool = False,
+) -> tuple[str | None, str | None, str | None]:
+    tracker_type = tracker["type"]
+    driver_env: Mapping[str, str] | None = env
+    gh_secret: str | None = None
+    if tracker_type == "github" and auth_check.get("method") in ("env", "token"):
+        environ = os.environ if env is None else env
+        driver_env, gh_secret, fail_check = _github_auth_driver_env(
+            tracker, auth_ref, auth_check["method"], environ
+        )
+        if fail_check is not None or driver_env is None:
+            checks[-1] = fail_check or {
+                "name": "auth",
+                "ok": False,
+                "authRef": auth_ref,
+                "detail": "could not resolve GitHub authRef token",
+            }
+            return tracker.get("host"), tracker.get("repo"), None
+    include_auth = tracker_type in ("gitlab", "linear")
+    try:
+        if auth_only:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=include_auth, remote=remote, env=driver_env, auth_only=True
+            )
+        else:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=include_auth, remote=remote, env=driver_env
+            )
+    except (TrackerError, AuthError) as err:
+        if gh_secret:
+            raise type(err)(_redact_secret(str(err), gh_secret)) from None
+        raise
+    if gh_secret:
+        resolved_host, resolved_repo, visibility, extra = _redact_reach(
+            resolved_host, resolved_repo, visibility, extra, gh_secret
+        )
+    for item in extra:
+        if item.get("name") == "auth":
+            if not item["ok"]:
+                checks[-1] = {**item, "authRef": auth_ref}
+        else:
+            checks.append(item)
+    return resolved_host, resolved_repo, visibility
+
+
 def _run_test_checks(
     tracker: dict[str, Any],
     root: str | None,
     *,
     remote: str | None = None,
     env: Mapping[str, str] | None = None,
+    auth_only: bool = False,
 ) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
     tracker_type = tracker["type"]
     auth_ref = tracker.get("authRef")
@@ -386,25 +521,25 @@ def _run_test_checks(
             raise TrackerError("invalid tracker.authRef: expected a non-empty string")
         auth_check = _check_auth_ref(tracker_type, auth_ref, env=env)
         checks.append(auth_check)
-        use_driver = auth_check["ok"] and (
-            (tracker_type == "github" and auth_check.get("method") == "cli")
-            or tracker_type in ("gitlab", "azure-devops", "linear")
-        )
+        use_driver = auth_check["ok"] and tracker_type in ("github", "gitlab", "azure-devops", "linear")
         if use_driver:
-            include_auth = tracker_type in ("gitlab", "linear")
-            resolved_host, resolved_repo, visibility, extra = _driver_reach(
-                tracker, root, include_auth=include_auth, remote=remote, env=env
-            )
-            for item in extra:
-                if item.get("name") == "auth":
-                    if not item["ok"]:
-                        checks[-1] = {**item, "authRef": auth_ref}
-                else:
-                    checks.append(item)
+            if auth_only:
+                resolved_host, resolved_repo, visibility = _run_auth_ref_driver_checks(
+                    tracker, root, auth_ref, auth_check, checks, remote=remote, env=env, auth_only=True
+                )
+            else:
+                resolved_host, resolved_repo, visibility = _run_auth_ref_driver_checks(
+                    tracker, root, auth_ref, auth_check, checks, remote=remote, env=env
+                )
     elif tracker_type in ("github", "gitlab", "azure-devops", "linear"):
-        resolved_host, resolved_repo, visibility, extra = _driver_reach(
-            tracker, root, include_auth=True, remote=remote, env=env
-        )
+        if auth_only:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=True, remote=remote, env=env, auth_only=True
+            )
+        else:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=True, remote=remote, env=env
+            )
         checks.extend(extra)
     else:
         checks.append(_check_cli(tracker_type))
@@ -474,10 +609,9 @@ def _cmd_test(args: list[str]) -> int:
             raise type(err)(_redact_secret(str(err), token)) from None
         raise
     if token is not None:
-        resolved_host = _redact_secret(resolved_host, token) if isinstance(resolved_host, str) else resolved_host
-        resolved_repo = _redact_secret(resolved_repo, token) if isinstance(resolved_repo, str) else resolved_repo
-        visibility = _redact_secret(visibility, token) if isinstance(visibility, str) else visibility
-        checks = _redact_checks(checks, token)
+        resolved_host, resolved_repo, visibility, checks = _redact_reach(
+            resolved_host, resolved_repo, visibility, checks, token
+        )
     ok = all(item["ok"] for item in checks)
     payload: dict[str, Any] = {
         "ok": ok,

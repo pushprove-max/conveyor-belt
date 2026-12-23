@@ -416,6 +416,40 @@ beforemark() { jq -c --arg b "${tbefore:-}" 'if $b == "" then . else . + {before
 # The step a fit onto main in a failed run (cardfailed(): settle()) waits to begin: test while pretest() runs (tbefore),
 # as the card has had no review yet and its start lines must not show it landing; else land.
 tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
+# For a void run caused by a file's filter running no case (nocasewhy(), lib/zerotests.sh: <worktree>.noresult with no
+# <worktree>.zerocase), records what the run passed (rerunlist()) so its changed/main lines do not force passed files
+# to run again, keeps off lines (flaky and cache-off), and replaces every ok, fail and pass line of each file nocases()
+# names with cases with a bare fail line (`fail<TAB><file>`) so the next try runs that file whole even when only its
+# fail line puts it on the list (failsleft(), lib/testlist.sh).
+# Rewrites <worktree>.rerun before logging so a failed write does not claim the file runs whole.
+dropfilter() { # <card> <worktree> <exit>
+  local z zf zcs ch b t off='' f tmp
+  [ "$3" -le 128 ] && [ -s "$2.noresult" ] && [ -s "$2.rerun" ] || return 0
+  z=$(nocases "$2" | grep $'\t') || return 0
+  ch=$(sed -n '1s/^change\t//p' "$2.rerun")
+  b=$(sed -n 's/^base\t//p' "$2.rerun")
+  t=$(sed -n 's/^tree\t//p' "$2.rerun")
+  if [ -n "$ch" ] && [ -n "$b" ] && [ -n "$t" ] && f=$(testfails "$2.test" 0) && f=$(nopass "$2" "$f"); then
+    off=$(grep $'^off\t' "$2.rerun" 2>/dev/null || :)
+    if ! { rerunlist "$2" "$ch" "$f" "$b" "$t" && { [ -z "$off" ] || printf '%s\n' "$off" >> "$2.rerun"; }; }; then
+      echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
+      return 0
+    fi
+  fi
+  tmp=$2.rerun.new
+  if { awk -F'\t' 'FILENAME == ARGV[1] { if ($1 != "") f[$1] = 1; next }
+      ($1 == "ok" || $1 == "fail" || $1 == "pass") && ($2 in f) { next } 1' \
+      <(printf '%s\n' "$z") "$2.rerun"
+    awk -F'\t' '$1 != "" && !s[$1]++ { print "fail\t" $1 }' <<<"$z"; } > "$tmp" && mv -f "$tmp" "$2.rerun"; then
+    while IFS=$'\t' read -r zf zcs; do
+      [ -n "$zf" ] && [ -n "$zcs" ] || continue
+      echo "conveyor: card $1: its filter (${zcs//$'\t'/, }) ran no case, so $zf runs whole"
+    done <<<"$z"
+  else
+    rm -f "$tmp"
+    echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
+  fi
+}
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
 # moved), next (a fix round, one of TESTFIXES, or a fit onto main that went back) or landed; '' when the repair lane passed it,
 # or when it is a main-red fix card whose failures are other entries' (redelse()). A main-red fix card whose failures
@@ -445,6 +479,7 @@ cardfailed() {
     [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] && hostwaited "$wt" || voids=$((voids + 1))
     record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
       '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
+    dropfilter "$c" "$wt" "$rc"
     [ "$voids" -lt 3 ] || { keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests gave no result 3 times in a row ($t); nothing landed."; return; }
     echo "conveyor: card $c: its test run gave no result ($t): the test step runs again"
     go=again; return

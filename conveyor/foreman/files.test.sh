@@ -211,6 +211,136 @@ allowed "curl https://api.github.com/repos/o/n/issues --get --data-urlencode ${q
 filing "curl -H -G https://api.github.com/repos/o/n/issues -d title=x"
 }
 
+# Bug caught (#3981): `curl -K -` piped from a literal `printf` or `echo` with safe config directives (no `url`,
+# `config` or `next` line) to a non-GitHub host was refused as a filing, and a `curl` to a computed address gave a
+# generic "command list (;)" refusal that did not name the curl part.
+t_curl_cfg() {
+case_ curl_cfg
+local q="'" c
+local k1="printf 'header = \"Authorization: Bearer %s\"\\n' \"\$K\" | curl -sS -K - https://api.resend.com/webhooks | jq '...'"
+allowed "$k1"
+allowed "echo start; $k1; echo end"
+allowed "echo 'header = \"Authorization: Bearer abc\"' | curl -sS -K - https://api.resend.com/webhooks"
+allowed "echo \"header = \\\"Authorization: Bearer \$K\\\"\" | curl -sS -K - https://api.resend.com/webhooks"
+allowed "printf 'header = \"x: %s\"\\n' \"\$K\" | curl -sS --config=- https://api.resend.com/webhooks"
+allowed "printf 'header = \"x: %s\"\\n' \"\$K\" | curl -sSK- https://api.resend.com/webhooks"
+jq -cn --arg c "$k1" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
+  && fail "the strict read (foreman.sh filed) read a safe curl -K - pipe as a filing; command: $k1"
+# `curl -K` with a GitHub url line, an unreadable config or a non-pipe link stays a filing.
+for c in \
+  "curl -sS -K - https://api.resend.com/webhooks" \
+  "curl -sS -K /tmp/c https://api.resend.com/webhooks" \
+  "printf 'url = \"https://api.github.com/repos/o/n/issues\"\\n' | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: 1\"\\nurl = \"https://api.github.com/repos/o/n/issues\"\\n' | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'config = \"/tmp/x\"\\n' | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: 1\"\\nnext\\nurl = \"https://api.github.com/repos/o/n/issues\"\\n' | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf '%s\\n' \"url = https://api.github.com/repos/o/n/issues\" | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: %b\"\\n' \"\$K\" | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: 1\"\\012url = \"https://api.github.com/repos/o/n/issues\"\\n' | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: 1\"%0aurl = \"https://api.github.com/repos/o/n/issues\"\\n' | curl -sS -K - https://api.resend.com/webhooks" \
+  "echo -e 'header = \"x: 1\"\\nurl = \"https://api.github.com/repos/o/n/issues\"' | curl -sS -K - https://api.resend.com/webhooks" \
+  "cat cfg | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: %s\"\\n' \"\$K\"; curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: %s\"\\n' \"\$K\" || curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: %s\"\\n' \"\$K\" | cat | curl -sS -K - https://api.resend.com/webhooks" \
+  "printf 'header = \"x: %s\"\\n' \"\$K\" | curl -sS -K - https://api.github.com/repos/o/n/issues" \
+  "printf 'header = \"x: %s\"\\n' \"\$K\" | curl -sS -K - -K /tmp/x https://api.resend.com/webhooks" \
+  "printf 'header = \"x: %s\"\\n' \"\$K\" | curl -sS -K - https://api.resend.com/webhooks; gh issue create --title x --body-file b.md"; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
+    || fail "files.jq dropped a curl -K command it must refuse; command: $c"
+done
+# Bug caught (follow-up F1 of #3981): line-continuation stripping ran after decoded, turning \\x0a, \\u000a or \\%0a
+# into a backslash+newline that collapsed a url line into a # comment, and also stripped single-quoted \<LF>.
+for c in \
+  'printf "# key\\x0aurl = \"https://api.github.com/repos/o/n/issues\"\\ndata = \"{}\"\\n" | curl -sS -K - https://api.resend.com/webhooks' \
+  'printf "# key\\u000aurl = \"https://api.github.com/repos/o/n/issues\"\\ndata = \"{}\"\\n" | curl -sS -K - https://api.resend.com/webhooks' \
+  'printf "# key\\%0aurl = \"https://api.github.com/repos/o/n/issues\"\\ndata = \"{}\"\\n" | curl -sS -K - https://api.resend.com/webhooks' \
+  $'printf \'# key\\\nurl = "https://api.github.com/repos/o/n/issues"\' | curl -sS -K - https://api.resend.com/webhooks'; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
+    || fail "files.jq dropped a curl -K command with escaped newline; command: $c"
+done
+# End-to-end hook check: Case 2 is refused with a message quoting the curl part and saying its address is computed.
+local k2="curl -s -m 20 -X POST \"\$(cat \$D/sink.url)\" -d ${q}{\"t\":1}${q}"
+for c in "$k2" "echo setup; $k2"; do
+  out=$(hook "$c")
+  jq -e --arg p "$k2" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains($p) and contains("address is computed"))' <<<"$out" >/dev/null \
+    || fail "computed-address curl was not refused naming the curl part and computed address; command: $c; output: $out"
+done
+# A real filing in a command list keeps its existing refusal.
+c="echo hi; gh issue create --title x --body-file b.md"
+out=$(hook "$c")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("has a command list (;)"))' <<<"$out" >/dev/null \
+  || fail "a real filing in a command list did not keep its existing refusal; command: $c; output: $out"
+# Bug caught (follow-up F2 of #3981): kept_filing and cmd_why omitted decode_sep for issues_re, curl_k_re,
+# wget_cfg_re, curl/wget writes and expand_re, so \x3b hid curl filings and broke cmd_why.
+for c in \
+  "bash -c \$${q}curl -d @b.json https://api.github.com/repos/o/n/issues\\x3btrue${q}" \
+  "bash -c \$${q}cd /tmp\\x3bcurl -K c${q}" \
+  "curl%3b -d x \$U"; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
+    || fail "files.jq dropped a curl command with an encoded delimiter; command: $c"
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg why 1 -f "$SRC/files.jq" | jq -e '.kind == "other"' >/dev/null \
+    || fail "files.jq --arg why 1 gave no reason for a curl command with an encoded delimiter; command: $c"
+done
+for c in \
+  "bash -c \$${q}curl -d @b.json https://api.github.com/repos/o/n/issues\\x3btrue${q}" \
+  'cd /tmp\x3bcurl -K c'; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
+    || fail "the strict read dropped a curl command with an encoded delimiter; command: $c"
+done
+}
+
+# Bug caught (#3981): `foreman check-issue` matched `\bissue ... $f.md` after the hyphen in `check-issue`, so the draft
+# check in a loop was refused as a filing. It files nothing in any shape, unless its args hold a substitution or heredoc.
+t_checkissue() {
+case_ checkissue
+local c ci='foreman.sh ask alpha-platform foreman check-issue /tmp/iss/$f.md --kind fix 2>&1 | head -5'
+allowed "$ci"
+allowed "for f in a b; do $ci; done"
+allowed "out=\"\$($ci)\""
+allowed 'out="$(foreman check-issue /tmp/iss/$f.md --kind fix)"'
+allowed 'conveyor.sh foreman check-issue /tmp/iss/$f.md --kind fix'
+allowed 'bash /opt/conveyor/foreman.sh ask alpha foreman check-issue "$f" --kind fix'
+allowed 'foreman check-issue /tmp/iss/$f.md --kind fix'
+# Bug caught (follow-ups of #3981: F1, F2, F3, F4): # comments and $'...' quotes broke quote pairing in qtokens/args_unsafe/scan,
+# bare ( inside ${...} popped P context so # hid the rest of the line, decoded %0a must not end a comment before qtokens,
+# and checkissue_ok ignored commands after the closing `)` of `out=$(...)` or `out="$(...)"`.
+for c in \
+  'foreman.sh ask alpha foreman check-issue "$(gh issue create --title x --body-file b.md)"' \
+  'foreman.sh ask alpha foreman check-issue <(gh issue create --title x --body-file b.md)' \
+  $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF' \
+  'foreman.sh ask alpha foreman check-issue /tmp/a.md && gh issue create --title x --body-file b.md' \
+  $'foreman check-issue b.md # it\'s a draft\ngh issue create --title \'x\' --body-file b.md' \
+  $'foreman check-issue b.md # %0aforeman check-issue \'\ngh issue create --title it\\\'s --body-file b.md' \
+  'foreman check-issue ${x:- ( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- (( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- $((1+2)) # } ; gh issue create --title x --body-file b.md' \
+  "foreman check-issue \$'\\'' \$(gh issue create --title x --body-file b.md) \$'\\''" \
+  'out=$(foreman check-issue a.md) gh issue create --title x --body-file b.md' \
+  'out=$(foreman check-issue a.md) "gh issue create"' \
+  'out="$(foreman check-issue a.md)" gh issue create --title x --body-file b.md' \
+  'out="$(foreman check-issue a.md 2>&1 | gh issue create --title x --body-file b.md)"' \
+  'out="$(foreman check-issue a.md; gh issue create --title x --body-file b.md)"' \
+  'out="$(foreman check-issue a.md) $(gh issue create --title x --body-file b.md)"'; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
+    || fail "files.jq dropped a check-issue command with a filing or substitution; command: $c"
+done
+# The strict read (foreman.sh filed) catches F1 (bare ( inside ${...}), F2b ($'\''...), F3 (%0a in comment and command after closing paren) too.
+for c in \
+  $'foreman check-issue b.md # it\'s a draft\ngh issue create --title \'x\' --body-file b.md' \
+  $'foreman check-issue b.md # %0aforeman check-issue \'\ngh issue create --title it\\\'s --body-file b.md' \
+  'foreman check-issue ${x:- ( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- (( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- $((1+2)) # } ; gh issue create --title x --body-file b.md' \
+  "foreman check-issue \$'\\'' \$(gh issue create --title x --body-file b.md) \$'\\''" \
+  'out=$(foreman check-issue a.md) gh issue create --title x --body-file b.md' \
+  'out="$(foreman check-issue a.md)" gh issue create --title x --body-file b.md' \
+  'out="$(foreman check-issue a.md; gh issue create --title x --body-file b.md)"'; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
+    || fail "the strict read dropped a check-issue command with a filing; command: $c"
+done
+}
+
 # Bug caught: the strict read (foreman.sh filed) read each line of a quoted here-document fed to cat as a command, so
 # an example of a filing shown to the owner, which files nothing, made filed tell the Foreman to hold the issues it
 # filed. A here-document that bash runs (bash <<'EOF', cat piped to bash) or a line after its end still files.
@@ -237,7 +367,7 @@ printf '%s\n' '#!/usr/bin/env bash' "exec bash $(printf %q "$SRC/foreman.sh") \"
 grep -qF '"permissionDecision":"deny"' "$T/err" || fail "the hook gave no deny on stderr, so the case proves nothing; command: $c; stderr: $(cat "$T/err" 2>/dev/null); calls: $(cat "$T/calls" 2>/dev/null)"
 }
 
-cases=(edit api settings search comment curl heredoc stderr)
+cases=(edit api settings search comment curl curl_cfg checkissue heredoc stderr)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

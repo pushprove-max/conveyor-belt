@@ -14,13 +14,15 @@
 # body naming each file with its failure line, a Done-when line a file and the `Release fix: 1.1.0` line. A second run,
 # with one more failed file of area:y, files one card for that file alone. The command is run whole, as the Foreman
 # and the docs run it: the card each bundle files is the real `conveyor.sh card --release`.
-# Also caught: an open fix card of an older run of 1.1.0 (#50, opened before this run ended) kept x/a1.test.sh off a
-# card, though the run's fix list (relfixes()) does not count it, so its landing never started the suite again; an
+# Also caught: a closed fix card of an older run of 1.1.0 (#50, opened before this run started) kept x/a1.test.sh off a
+# card, though the run's fix list (relfixes()) does not count it; an open fix card of 1.1.0 (#55, opened before this run
+# started) is counted by relfixes(), so x/a0.test.sh gets no card (#3985); an
 # issue the owner released for other work (#51), whose author then added y/b1.test.sh and the Release fix line, kept
 # y/b1.test.sh off a card, though the release limit reads it by the text of the yes; the failure line `release` saved
 # in the record's reasons was dropped; and a second run before GitHub's search finds the new issues filed them all again.
 t_relfixcardsbundle() {
-  setup "$(jq -cn '[{number: 50, title: "old fix", body: "File: x/a1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-11-29T00:00:00Z", labels: []},
+  setup "$(jq -cn '[{number: 50, title: "old closed fix", body: "File: x/a1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-11-29T00:00:00Z", state: "CLOSED", labels: []},
+    {number: 55, title: "old open fix", body: "File: x/a0.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-11-29T00:00:00Z", state: "OPEN", labels: []},
     {number: 51, title: "other work", body: "Other work. File: y/b1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-12-01T00:00:00Z", labels: [], authorAssociation: "NONE"}]')"
   tune '.labels.areaPaths = {paths: {"x/": "area:x", "y/": "area:y"}, other: "area:other"}'
   mkdir -p "$ST/released-bodies" && printf '%s' 'Other work.' > "$ST/released-bodies/51.md" \
@@ -29,11 +31,12 @@ t_relfixcardsbundle() {
   local run=$T/$CASE/cards/release/run.json
   mkdir -p "${run%/*}"
   jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", state: "failed", ended: "2026-11-30T10:00:00Z", sha: $s,
-    files: {failed: ["x/a1.test.sh", "x/a2.test.sh", "y/b1.test.sh", "x/a3.test.sh"]}, cases: ["x/a1.test.sh: one"], reasons: ["failed: y/b1.test.sh (at y/b1.test.sh:9)"],
+    files: {failed: ["x/a0.test.sh", "x/a1.test.sh", "x/a2.test.sh", "y/b1.test.sh", "x/a3.test.sh"]}, cases: ["x/a1.test.sh: one"], reasons: ["failed: y/b1.test.sh (at y/b1.test.sh:9)"],
     alone: [{case: "x/a2.test.sh: two", line: "x/a2.test.sh:5: expected 2", runs: ["failed"], verdict: "failed"}]}' > "$run"
   loop release-run fixcards 1.1.0 > "$T/$CASE/out1" 2>&1 || fail "the first run failed: $(cat "$T/$CASE/out1")"
   [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["Release fix: 3 failed test files in area:x (1.1.0)","Release fix: 1 failed test files in area:y (1.1.0)"]' ] \
-    || fail "4 failed files of 2 areas did not give 2 cards by area, with #50 of an older run and #51 edited after its release not counted: $(cat "$STUB/filed" "$T/$CASE/out1" 2>&1)"
+    && grep -qF 'x/a0.test.sh is named by an open fix card of 1.1.0: no card for it' "$T/$CASE/out1" \
+    || fail "5 failed files of 2 areas did not skip open #55 and give 2 cards by area, with closed #50 of an older run and #51 edited after its release not counted: $(cat "$STUB/filed" "$T/$CASE/out1" 2>&1)"
   [ "$(jq -sc 'map([.body | scan("(?m)^File: (.*)\nFailure: (.*)$")])' "$STUB/filed")" = "$(jq -nc --arg n "the run's record has no failure line for it: read the suite's output (release/run.log in the cards folder)" \
     '[[["x/a1.test.sh", "x/a1.test.sh: one failed"], ["x/a2.test.sh", "x/a2.test.sh:5: expected 2"], ["x/a3.test.sh", $n]], [["y/b1.test.sh", "y/b1.test.sh (at y/b1.test.sh:9)"]]]')" ] \
     || fail "a card's body did not name each of its files with its failure line: $(cat "$STUB/filed")"

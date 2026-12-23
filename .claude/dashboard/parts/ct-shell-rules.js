@@ -34,7 +34,7 @@
     telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
     rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
-      ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']]],
+      ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']], ['add-project', 'Add project', []]],
   };
   // The destinations whose page part picks the view when the address names none (Rules: Setup or Rules; Benchmarks:
   // the Live Run while a run goes, else the Scoreboard).
@@ -63,8 +63,8 @@
   }
   // The address of destination dest at view sub, made from address href: the tab and the view (?view=; Rules and
   // Benchmarks keep their own while they stay on it: OWN). Every other parameter stays, but Rules' ?rule= and ?group= on
-  // another tab and Self-heals' legacy ?list=docs once mapped to ?view=. The hash goes, but #release-notes on Release. A
-  // destination that is not one gives href as it was.
+  // another tab, ?job= outside Rules' add-project view, and Self-heals' legacy ?list=docs once mapped to ?view=. The hash
+  // goes, but #release-notes on Release. A destination that is not one gives href as it was.
   function addressOf(href, dest, sub) {
     const u = new URL(href), d = destOf(dest);
     if (!d) return u.toString();
@@ -74,6 +74,7 @@
     else if (!(stays && OWN.has(dest))) u.searchParams.delete('view');
     // ?rule= and ?group= are Rules' one-time asks (rules-rows.js reads them once a project shows): no other tab keeps them.
     if (d[2] !== 'rules') ['rule', 'group'].forEach((k) => u.searchParams.delete(k));
+    if (!(d[2] === 'rules' && u.searchParams.get('view') === 'add-project')) u.searchParams.delete('job');
     if (d[2] === 'selfheals' || u.searchParams.get('list') === 'docs') u.searchParams.delete('list');
     if (!(dest === 'live' && sub === 'release' && u.hash === '#release-notes')) u.hash = '';
     return u.toString();
@@ -331,7 +332,7 @@
   // destination with no views by its name), and the actions. Group: the chip.
   const GROUPS = { terminal: 'Operate', live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
-    ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
+    ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).filter(([s]) => !(k === 'rules' && s === 'add-project')).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
     { label: 'Open Pulse', group: 'Observe', act: 'pulse' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
     { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },

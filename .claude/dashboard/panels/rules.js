@@ -936,4 +936,5 @@
     },
   });
   window.DASH_APP.use('rules-studio', shared);  // the tab's views, an overlay after the setup's: each draw reads the project it took (parts/rules-studio.js)
+  window.DASH_APP.use('project-wizard', shared);  // the Add project wizard (?tab=rules&view=add-project, parts/project-wizard.js)
 }());

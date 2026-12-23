@@ -257,6 +257,27 @@ _su_release_git() { # <src>
   printf '%s\t%s\t%s\n' "$src" "$h" "$t"
 }
 
+# Resolve newest release "<src>\t<commit>\t<tag>\t<gh|git>" via gh, falling back to _su_release_git() only when gh is
+# missing or unauthenticated. Returns 1 when gh fails while authenticated, 2 when the git tag fallback fails.
+_su_release_lookup() { # <src>
+  local src=$1 raw='' commit='' tag=''
+  if command -v gh >/dev/null 2>&1 && raw=$(releaseof 2>/dev/null) \
+    && IFS=$'\t' read -r src commit tag <<<"$raw" && [ -n "$src" ] \
+    && [[ $commit =~ ^[0-9a-f]{40}$ ]] && [ -n "$tag" ]; then
+    printf '%s\t%s\t%s\tgh\n' "$src" "$commit" "$tag"
+    return 0
+  fi
+  if ! command -v gh >/dev/null 2>&1 || ! timeout 15 gh auth status >/dev/null 2>&1; then
+    if raw=$(_su_release_git "$src" 2>/dev/null) && IFS=$'\t' read -r src commit tag <<<"$raw" \
+      && [[ $commit =~ ^[0-9a-f]{40}$ ]] && [ -n "$tag" ]; then
+      printf '%s\t%s\t%s\tgit\n' "$src" "$commit" "$tag"
+      return 0
+    fi
+    return 2
+  fi
+  return 1
+}
+
 # Normalizes `gh release view --json body,publishedAt,url` on stdin and caps notes at 16384 valid UTF-8 bytes.
 _su_notes_json() {
   python3 -S -c '
@@ -373,21 +394,19 @@ _su_fetch_latest() { # <channel> <cached json or empty>
       err='could not resolve main branch from remote'
     fi
   else
-    if command -v gh >/dev/null 2>&1 && raw=$(releaseof 2>/dev/null) \
-      && IFS=$'\t' read -r src commit tag <<<"$raw" && [ -n "$src" ] \
-      && [[ $commit =~ ^[0-9a-f]{40}$ ]] && [ -n "$tag" ]; then
-      used_gh=1
-    elif ! src=$(releaserepo 2>/dev/null); then
+    local via='' lrc=0
+    if ! src=$(releaserepo 2>/dev/null); then
       err='cannot determine plugin repository URL'
-    elif ! command -v gh >/dev/null 2>&1 || ! timeout 15 gh auth status >/dev/null 2>&1; then
-      if raw=$(_su_release_git "$src" 2>/dev/null) && IFS=$'\t' read -r src commit tag <<<"$raw" \
-        && [[ $commit =~ ^[0-9a-f]{40}$ ]] && [ -n "$tag" ]; then
-        :
-      else
-        err='could not resolve latest release tag from git remote'
-      fi
+    elif raw=$(_su_release_lookup "$src"); then
+      IFS=$'\t' read -r src commit tag via <<<"$raw"
+      [ "$via" != gh ] || used_gh=1
     else
-      err='could not resolve latest published release via gh'
+      lrc=$?
+      if [ "$lrc" = 2 ]; then
+        err='could not resolve latest release tag from git remote'
+      else
+        err='could not resolve latest published release via gh'
+      fi
     fi
     if [ -z "$err" ]; then
       meta=$( [ -n "$cached" ] && jq -ce --arg t "$tag" --arg c "$commit" \

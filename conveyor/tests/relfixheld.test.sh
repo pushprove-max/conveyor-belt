@@ -12,6 +12,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaselimit.sh"
 
 # Bug (issue 3122): a look of the loop that held the restart of release-prep 1.1.0 for fix #20's commit, which the
 # remote did not have yet, wrote no hold and printed nothing, so nobody could tell why the run did not start or that it
@@ -416,4 +417,144 @@ t_relfixwhole() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
     && jq -e '(.restarted | type) == "string" and has("held") == false' "$run" > /dev/null \
     || fail "with fix #20 landed and only failed whole-3801 remaining, relfixes (exit $RC) stayed busy or did not restart release-prep 1.1.0: $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+}
+
+# Issue 3984. Bug it catches: testonce() always called slot_mine() even for a single-command release suite
+# (test.fullPerFile not true), pinning it to 1 core with thread caps of 1 regardless of suiteAtOnce in parallel mode.
+# Checks parallel (chosen core count, no thread caps, reserveCores respected), serial (1 core, thread caps, cut reason
+# names cores), test.fullPerFile true (still 1 core, no false cut note), and a card's own test step (still 1 core).
+t_relsuitecores() {
+  command -v taskset >/dev/null || return 0
+  local lock=$T/$CASE/cards/release/lock log=$T/$CASE/cards/release/run.log usable=() total want gotcaps ncpu host hostbak=''
+  local probe='l=$(taskset -cp "$$"); l=${l##*: }; n=0; IFS=, read -ra r <<<"$l"; cs=""
+    for x in "${r[@]}"; do for ((i = 10#${x%-*}; i <= 10#${x#*-}; i++)); do cs="$cs $i"; n=$((n + 1)); done; done
+    printf "count=%d\ncores=%s\nGOMAXPROCS=%s\nRAYON_NUM_THREADS=%s\nOMP_NUM_THREADS=%s\nOPENBLAS_NUM_THREADS=%s\nUV_THREADPOOL_SIZE=%s\nCONVEYOR_WORKER_THREADS=%s\n" \
+      "$n" "${cs# }" "${GOMAXPROCS-unset}" "${RAYON_NUM_THREADS-unset}" "${OMP_NUM_THREADS-unset}" \
+      "${OPENBLAS_NUM_THREADS-unset}" "${UV_THREADPOOL_SIZE-unset}" "${CONVEYOR_WORKER_THREADS-unset}" > "$STUB/env"'
+  runsetup "$probe"$'\nexit "$(cat "$STUB/exit" 2>/dev/null || echo 0)"'
+  host=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "${host%/*}"
+  [ ! -f "$host" ] || hostbak=$(cat "$host")
+  mapfile -t usable < <(slot_cpus)
+  total=${#usable[@]}
+  ncpu=$(p_ncpu)
+  # Use a private pool with no inherited CONVEYOR_TEST_SLOT so SLOT_HOME is empty and testonce() runs the real
+  # production slot_mine() / slot_suite() branch (never touches the machine's /tmp/conveyor-test-slots pool).
+  local pool=$T/$CASE/ownpool
+  export CONVEYOR_TEST_POOL="$total:$pool"
+  unset CONVEYOR_TEST_SLOT
+  unset GOMAXPROCS RAYON_NUM_THREADS OMP_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS
+
+  # 1. Parallel mode with suiteAtOnce=4 (single-command test.full, test.fullPerFile not true).
+  want=$((total < 4 ? total : 4))
+  loop control atonce 4 > /dev/null 2>&1 || fail "could not set suiteAtOnce 4"
+  rm -f "$ST/suites.jsonl" "$STUB/env" "$STUB/exit"
+  loop release-run prep 1.1.0 --parallel > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    || fail "parallel release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
+  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+  grep -qx "count=$want" <<<"$gotcaps" \
+    && grep -qx 'GOMAXPROCS=unset' <<<"$gotcaps" && grep -qx 'RAYON_NUM_THREADS=unset' <<<"$gotcaps" \
+    && grep -qx 'OMP_NUM_THREADS=unset' <<<"$gotcaps" && grep -qx 'OPENBLAS_NUM_THREADS=unset' <<<"$gotcaps" \
+    && grep -qx 'UV_THREADPOOL_SIZE=unset' <<<"$gotcaps" && grep -qx 'CONVEYOR_WORKER_THREADS=unset' <<<"$gotcaps" \
+    || fail "parallel single-command suite did not get $want cores with no thread caps: $gotcaps"
+
+  # 2. reserveCores caps usable cores below suiteAtOnce: never pins to a reserved core.
+  if [ "$ncpu" -ge 3 ]; then
+    jq -cn --argjson r "$((ncpu - 2))" '($h // {}) + {reserveCores: $r}' --argjson h "${hostbak:-null}" > "$host"
+    loop control atonce 8 > /dev/null 2>&1 || fail "could not set suiteAtOnce 8"
+    rm -f "$ST/suites.jsonl" "$STUB/env" "$STUB/exit"
+    loop release-run prep 1.1.0 --parallel > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+      || fail "reserved-core release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
+    gotcaps=$(cat "$STUB/env" 2>/dev/null)
+    grep -qx 'count=2' <<<"$gotcaps" && grep -qx 'cores=0 1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=unset' <<<"$gotcaps" \
+      || fail "parallel suite did not respect reserveCores (expected 2 cores: 0 1, no caps): $gotcaps"
+    if [ -n "$hostbak" ]; then printf '%s\n' "$hostbak" > "$host"; else rm -f "$host"; fi
+  fi
+
+  # 3. Serial mode keeps 1 core with thread caps and reports core count when cut at time limit (exit 124).
+  rm -f "$ST/suites.jsonl" "$STUB/env"
+  echo 124 > "$STUB/exit"
+  loop release-run prep 1.1.0 --serial > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    || fail "serial cut release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
+  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+  grep -qx 'count=1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=1' <<<"$gotcaps" && grep -qx 'CONVEYOR_WORKER_THREADS=1' <<<"$gotcaps" \
+    || fail "serial single-command suite did not keep 1 core with thread caps: $gotcaps"
+  if [ "$total" -gt 1 ]; then
+    grep -qF "; ran on 1 of $total cores" "$log" \
+      || fail "serial cut suite did not report 1 of $total cores: $(cat "$log" 2>/dev/null)"
+  fi
+
+  # 4. test.fullPerFile true in parallel mode stays on 1 core with thread caps and does not falsely note 1 core on cut.
+  tune '.test.fullPerFile = true'
+  loop control atonce 4 > /dev/null 2>&1 || fail "could not set suiteAtOnce 4"
+  rm -f "$ST/suites.jsonl" "$STUB/env"
+  echo 124 > "$STUB/exit"
+  loop release-run prep 1.1.0 --parallel > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    || fail "fullPerFile release-prep did not finish: $(cat "$T/$CASE/out" "$log" 2>/dev/null)"
+  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+  grep -qx 'count=1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=1' <<<"$gotcaps" \
+    || fail "fullPerFile suite did not keep slot_mine 1 core with thread caps: $gotcaps"
+  ! grep -qF 'ran on 1 of' "$log" \
+    || fail "fullPerFile suite falsely reported ran on 1 of N cores: $(cat "$log" 2>/dev/null)"
+
+  # 5. A card's own test step still runs on 1 core with slot_mine thread caps.
+  tune '.test.fullPerFile = false | .test.fileCommand = ". \"$STUB/full-cmd\""'
+  mkdir -p "$R/t" && fx_wt 'echo "# change" >> t/a.test.sh' t/a.test.sh 'exit 0'
+  rm -f "$STUB/env" "$STUB/exit"
+  fx_in "export CONVEYOR_TEST_POOL='$total:$pool'; unset CONVEYOR_TEST_SLOT GOMAXPROCS RAYON_NUM_THREADS OMP_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS; tests '$FXWT'"
+  [ "$RC" = 0 ] && [ -s "$STUB/env" ] || fail "card test step failed or did not run (exit $RC): $(cat "$T/$CASE/run.out" "$FXWT.test" 2>/dev/null)"
+  gotcaps=$(cat "$STUB/env" 2>/dev/null)
+  grep -qx 'count=1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=1' <<<"$gotcaps" \
+    || fail "card test step did not keep slot_mine 1 core with thread caps: $gotcaps"
+}
+
+# Issue 3985. Bug it catches: relfixlist() compared issue createdAt and card time against the run's end (.ended)
+# instead of its start (.since) and required a time test even for open fixes, so fixes filed during the run (or open
+# issues tagged during the run) were omitted from fixes, never started under the release limit, and risked a restart
+# without them. Also checks that fixes landed before .since (including one still OPEN on GitHub) are not listed, and
+# that a pre-start open issue stays in fixes once it lands after .since so the restart runs.
+t_relfixduringrun() {
+  local run=$T/$CASE/cards/release/run.json c_dur=c20261119T093000-p-0 c_old=c20261119T080000-p-0 c_oldr=c20261119T080500-p-0 go fix got n
+  setup "$(jq -cs . \
+    <(issue 5 2026-01-01 P1) \
+    <(issue 21 2026-11-19T08:00:00Z P1 | jq -c '.body = "Old.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 22 2026-11-19T08:10:00Z P1 | jq -c '.body = "Old open.\n\nRelease fix: 1.1.0" | .state = "OPEN"') \
+    <(issue 24 2026-11-19T07:00:00Z P1 | jq -c '.body = "Tagged during run.\n\nRelease fix: 1.1.0" | .state = "OPEN"') \
+    <(issue 25 2026-11-19T09:20:00Z P1 | jq -c '.body = "Filed during run.\n\nRelease fix: 1.1.0" | .state = "OPEN"'))"
+  mkdir -p "${run%/*}" "$ST/testactions" \
+    && jq -n --arg c "$c_dur" --arg o "$c_old" --arg r "$c_oldr" '{cards: [
+      {file: null, label: "Release fix", labels: [], parent: null, title: "Old card", body: "Old.\n\nRelease fix: 1.1.0", time: "2026-11-19T08:00:00Z", id: $o, card: $r, held: false},
+      {file: null, label: "Release fix", labels: [], parent: null, title: "During run card", body: "During.\n\nRelease fix: 1.1.0", time: "2026-11-19T09:30:00Z", id: $c, card: null, held: false}]}' \
+      > "$ST/testactions/cards.json" \
+    && jq -cn --arg r "$c_oldr" '
+      {card: "c20261119T080100-p-21", issue: 21, step: "landed", time: "2026-11-19T08:20:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "old1", reason: "", product: false},
+      {card: "c20261119T081100-p-22", issue: 22, step: "landed", time: "2026-11-19T08:25:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "old2", reason: "", product: false},
+      {card: $r, issue: 0, step: "landed", time: "2026-11-19T08:30:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "old3", reason: "", product: false}' \
+      >> "$ST/cards.jsonl" \
+    && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: []}' > "$run" || fail "the fixture could not be made"
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg c "$c_dur" '.restarted == null and .fixes == [{issue: 24, state: "open"}, {issue: 25, state: "open"}, {issue: null, card: $c, ids: [$c], state: "open"}]' "$run" > /dev/null \
+    || fail "relfixes did not list #24, #25 and $c_dur open (without old #21, #22 or $c_old) or restarted early (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+  # Pick starts the during-run fix card and both open fix issues, never unrelated #5.
+  local picked=()
+  for n in "0 $c_dur" 24 25 ''; do
+    got=$(rlpick) || exit 1
+    [ "$(if [ "${n%% *}" = 0 ]; then echo "$got"; else echo "${got%% *}"; fi)" = "$n" ] \
+      || fail "expected pick '$n', got '$got': $(cat "$T/$CASE/run.out")"
+    [ -z "$got" ] || picked+=("${got#* }")
+  done
+  # Land all three after the run's end; relfixes must keep all three (including pre-start #24) as landed and restart.
+  git -C "$R" commit -q --allow-empty -m 'fixes' && git -C "$R" push -q origin main && fix=$(git -C "$R" rev-parse HEAD) || fail "could not commit fix"
+  jq -cn --arg c0 "${picked[0]}" --arg c1 "${picked[1]}" --arg c2 "${picked[2]}" --arg s "$fix" '
+    {card: $c0, issue: 0, step: "landed", time: "2026-11-19T10:30:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false},
+    {card: $c1, issue: 24, step: "landed", time: "2026-11-19T10:31:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false},
+    {card: $c2, issue: 25, step: "landed", time: "2026-11-19T10:32:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl"
+  jq -c 'map(if .number | IN(24, 25) then .state = "CLOSED" else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" || fail "could not close issues"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e --arg c "$c_dur" --arg r "${picked[0]}" '(.restarted | type) == "string" and .fixes == [{issue: 24, state: "landed"}, {issue: 25, state: "landed"}, {issue: null, card: $c, ids: [$c, $r], state: "landed"}]' "$run" > /dev/null \
+    || fail "after #24, #25 and $c_dur landed, relfixes did not keep all three landed and restart release-prep 1.1.0 (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
 }

@@ -58,6 +58,7 @@ from .linear_config import (
     extract_label_events,
     extract_relations,
     extract_reopen_events,
+    forge_pairing_check,
     label_names_from_node,
     merge_depends_on_body,
     merge_label_names,
@@ -68,7 +69,6 @@ from .linear_config import (
     parse_issue_ref,
     parse_linear_endpoint,
     parse_rate_limit_headers,
-    resolve_paired_forge,
     resolve_priority_update,
     resolve_state_map,
     validate_forge_mode,
@@ -581,22 +581,7 @@ class LinearTracker(TrackerBase):
         return out
 
     def _check_forge_pairing(self) -> dict[str, Any]:
-        if self.forge_mode == "none":
-            return {"name": "forge", "ok": True, "mode": "none", "detail": "forge disabled (tracker.forge=none)"}
-        try:
-            _root, parsed = resolve_paired_forge(self._remote, self.repo_root)
-        except TrackerError as err:
-            return {"name": "forge", "ok": False, "mode": self.forge_mode, "remote": self._remote, "detail": str(err)}
-        return {
-            "name": "forge",
-            "ok": True,
-            "mode": self.forge_mode,
-            "remote": self._remote,
-            "provider": parsed.provider,
-            "host": parsed.host,
-            "slug": parsed.slug,
-            "detail": f"paired {parsed.provider} forge ({parsed.host}/{parsed.slug}) via remote {self._remote}",
-        }
+        return forge_pairing_check(self.forge_mode, self._remote, repo_root=self.repo_root)
 
     def capabilities(self) -> dict[str, bool]:
         """Return Linear capability flags (`edit_history: False`, `close_on_push: False`)."""

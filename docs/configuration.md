@@ -1785,6 +1785,43 @@ the machine's `cap` and pause, `testSlots`, `reserveCores`, the Claude accounts 
 groups. Setup writes it. [Setup](setup.md#the-host-file) lists its keys, and [Run](setup.md#run) says what each
 machine setting does.
 
+### Adding projects and project job state
+
+Set up the first project on a machine with `conveyor setup`, which creates `~/.config/conveyor/host.json` and prepares
+the machine for the Board. After that, a Board admin can add existing projects or create new ones with **Add project**
+on the Board ([Add a project](board.md#add-a-project)), or with `conveyor.sh project add` and
+`conveyor.sh project create` ([Commands](commands.md)).
+
+The wizard changes nothing until you confirm **Review** and start the background job. Here is what each job phase
+changes on disk and in configuration:
+
+- **Inspect (`project inspect`)**: reads a private temporary copy and removes it on exit or failure. Leaves a given
+  folder unchanged.
+- **Test connection (`tracker test`)**: checks access in memory without writing credentials to disk.
+- **Repository setup (`mkdir`, `copy`, `first-commit`, `repository`, `push`, or `clone`)**: creates the target folder
+  or clones into it, writes starter or validated template files without `.git`, commits `main`, creates or connects
+  `origin`, and pushes `main`.
+- **Credential (`credential`)**: writes `tracker.authRef` entries to `$XDG_CONFIG_HOME/conveyor/tracker-auth.json`
+  (fallback `$HOME/.config/conveyor/tracker-auth.json`, mode `0600`). Tokens arrive on stdin and are never stored in
+  job, state, or log files.
+- **Configure (`setup`, `preset`, `commit`)**: writes `.conveyor/project.json`, registers the project in `records`
+  inside `host.json`, holds existing open issues so nothing builds until released, and commits the pack. The Board
+  wizard has no control for a starting preset or skipping the pack commit; only the CLI `--answers` file can set
+  `preset` (adding a `preset` step) or `commitPack: false` (skipping the commit in `commit`). On a remote build
+  machine, finishing the job adds `{repo, main}` to the Board's own `host.json`.
+- **Verify (`doctor`)**: reads project state without changing configuration and reports faults, build readiness, and
+  held open issues.
+
+Job metadata, step state, and logs live under `$XDG_CONFIG_HOME/conveyor/machine/project-jobs` (fallback
+`$HOME/.config/conveyor/machine/project-jobs`). One job runs at a time, guarded by `project-add.lock`.
+
+A machine-only project (**Keep on this machine only**, or `--home local`) stores a bare repository at
+`$XDG_DATA_HOME/conveyor/repos/<name>.git` (fallback `$HOME/.local/share/conveyor/repos/<name>.git`) and sets
+`tracker.type` to `"local"` (`storage: "state"` by default, or `storage: "repo"`) and `tracker.forge` to `"none"`. It has no remote account, no backup
+off this machine, and no pull requests. Cards land straight on `main` without calling `gh`. When the running Conveyor
+is its own Git clone and `setupArgs` omits `--pin`, `project create` adds `--pin` so it does not call `gh` to look up
+releases.
+
 ### A notice to a webhook
 
 When a card waits for you, the Board and the Foreman show it. To also get a message when you are away from both, set

@@ -211,6 +211,48 @@ class ReleaseFix(unittest.TestCase):
         rx = re.compile(rellimit.relfixre("1.2.3"))
         self.assertEqual(enc([rx.search(b) is not None for b in bodies]), want)
 
+    def test_fixlist_matches_jq_during_run(self):
+        # Bug it catches (#3985): relfixlist() and rellimit.fixlist() filtered by ended instead of since and dropped
+        # open fixes created before the cutoff, pre-start fixes landed after since, and fixes filed during the run.
+        m = re.search(r"^RELFIXJQ='([^']*)'", source("lib/fulltest.sh"), re.MULTILINE)
+        if m is None:
+            self.fail("no RELFIXJQ in lib/fulltest.sh")
+        s = "2026-11-19T09:00:00Z"
+        issues = [
+            {"number": 10, "body": "Release fix: 1.1.0", "createdAt": "2026-11-19T08:00:00Z", "state": "CLOSED"},
+            {"number": 11, "body": "Release fix: 1.1.0", "createdAt": "2026-11-19T08:10:00Z", "state": "OPEN"},
+            {"number": 12, "body": "Release fix: 1.1.0", "createdAt": "2026-11-19T07:00:00Z", "state": "OPEN"},
+            {"number": 13, "body": "Release fix: 1.1.0", "createdAt": "2026-11-19T07:30:00Z", "state": "CLOSED"},
+            {"number": 14, "body": "Release fix: 1.1.0", "createdAt": "2026-11-19T07:40:00Z", "state": "CLOSED"},
+            {"number": 15, "body": "Release fix: 1.1.0", "createdAt": "2026-11-19T09:20:00Z", "state": "OPEN"},
+        ]
+        lines = [
+            {"card": "c10", "issue": 10, "step": "landed", "time": "2026-11-19T08:20:00Z"},
+            {"card": "c11", "issue": 11, "step": "landed", "time": "2026-11-19T08:25:00Z"},
+            {"card": "c13", "issue": 13, "step": "landed", "time": "2026-11-19T10:10:00Z"},
+            {"card": "c14", "issue": 14, "step": "closed", "time": "2026-11-19T10:15:00Z"},
+            {"card": "c20r", "issue": 0, "step": "landed", "time": "2026-11-19T08:30:00Z"},
+            {"card": "c21r", "issue": 0, "step": "landed", "time": "2026-11-19T10:20:00Z"},
+        ]
+        ta = [
+            {"id": "c20", "card": "c20r", "time": "2026-11-19T08:00:00Z", "body": "Release fix: 1.1.0"},
+            {"id": "c21", "card": "c21r", "time": "2026-11-19T07:50:00Z", "body": "Release fix: 1.1.0"},
+            {"id": "c22", "card": None, "time": "2026-11-19T07:45:00Z", "body": "Release fix: 1.1.0"},
+            {"id": "c23", "card": None, "time": "2026-11-19T09:30:00Z", "body": "Release fix: 1.1.0"},
+        ]
+        want = jq(
+            m[1] + ' relfixlist("1.1.0"; $s; ""; $c; $t; [])',
+            issues,
+            "--arg", "s", s, "--argjson", "c", enc(lines), "--argjson", "t", enc(ta),
+        )
+        got = rellimit.fixlist(issues, "1.1.0", s, "", lines, ta, [])
+        self.assertEqual(enc(got), want)
+        self.assertEqual(
+            [(o["issue"], o.get("card"), o["state"]) for o in got],
+            [(12, None, "open"), (13, None, "landed"), (14, None, "closed"), (15, None, "open"),
+             (None, "c21", "landed"), (None, "c22", "open"), (None, "c23", "open")],
+        )
+
     def _facts(self, d):
         f = mock.Mock(st=d, cards=os.path.join(d, "cards"), o={"owner": "boss"}, repo="repo", main=d)
         f.get.side_effect = lambda k: [] if k == "owners" else None

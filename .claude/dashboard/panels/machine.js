@@ -163,13 +163,25 @@
     return li;
   }
 
+  function addProjectBtn(ctx) {
+    const api = updApiOf();
+    if (!api || !api.isAdmin()) return null;
+    const b = ctx.h('button', 'btn btn-quiet', 'Add project');
+    b.type = 'button'; b.dataset.act = 'add-project';
+    b.addEventListener('click', () => {
+      if (typeof window.DASH_APP.openAddProject === 'function') window.DASH_APP.openAddProject();
+      else ctx.setTab('rules', true, { view: 'add-project' });
+    });
+    return b;
+  }
+
   function render(el, d, ctx) {
     const h = ctx.h, doc = el.ownerDocument, at = doc.activeElement;
     const held = at && el.contains(at) && at.dataset.act ? [at.closest('[data-project]') && at.closest('[data-project]').dataset.project, at.dataset.act] : null;
     const projects = h('ul', 'projects');
     (d.projects || []).forEach((p) => projects.append(project(p, ctx)));
     // The Foremen heading is marked (data-shown) only while it has Foremen under it: its help line goes under it then.
-    const fhead = h('h3', 'group-title', 'Foremen'), out = [projects, fhead];
+    const fhead = h('h3', 'group-title', 'Foremen'), addBtn = addProjectBtn(ctx), out = [...(addBtn ? [addBtn] : []), projects, fhead];
     if (!Array.isArray(d.foremen)) out.push(ctx.unread('The Board could not read the Foremen, so it shows none. It reads them again in about a minute.', d.foremenError));
     else {
       // Filtered to one project, its Foreman only (its own, or its group's).
@@ -199,7 +211,11 @@
     projects: true,
     count: (d) => (Array.isArray(d.projects) ? d.projects.length : null),
     isEmpty: (d) => !Array.isArray(d.projects) || d.projects.length === 0,
-    empty(el, ctx) { el.append(ctx.state('empty', `No project on ${ctx.machine}`, `Nobody set up Conveyor for a project there yet: add one on ${ctx.machine}, and it shows here.`)); },
+    empty(el, ctx) {
+      el.append(ctx.state('empty', `No project on ${ctx.machine}`, `Nobody set up Conveyor for a project there yet: add one on ${ctx.machine}, and it shows here.`));
+      const addBtn = addProjectBtn(ctx);
+      if (addBtn) el.append(addBtn);
+    },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the projects', message)); },
     render,
   });
@@ -580,8 +596,8 @@
       const last = AP_LAST.get(el);
       allProjects(el, last ? last.d : d, last ? last.ctx : ctx, true);
     };
-    const top = h('p', 'allp-top'), box = h('div', 'allp');
-    top.append(ctx.chip('This machine', 'info'), h('span', 'board-from', 'Settings for every project this machine runs'));
+    const top = h('p', 'allp-top'), box = h('div', 'allp'), addBtn = addProjectBtn(ctx);
+    top.append(ctx.chip('This machine', 'info'), h('span', 'board-from', 'Settings for every project this machine runs'), ...(addBtn ? [addBtn] : []));
     box.append(apLimit(d, ctx, again));
     if (cu && R) box.append(updPolicyRow(cu, R, ctx, admin, again), updPinRow(cu, R, ctx, admin, again));
     box.append(apOwn(d, ctx),

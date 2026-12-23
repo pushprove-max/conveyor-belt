@@ -279,6 +279,10 @@ and `main` in the host file on the Board's machine.
 ## Setup
 
 Run `conveyor setup` in your project's checkout (or `/conveyor-belt:setup` inside the optional Claude Code plugin).
+Set up the first project on a machine with `conveyor setup` so the host file and the Board are ready. After that, a
+Board admin can add existing projects or create new ones on the Board with **Add project**
+([Add a project](board.md#add-a-project)), or from a shell with `conveyor.sh project add` and
+`conveyor.sh project create` ([Commands](commands.md)).
 On an interactive terminal, bare `conveyor setup` prompts for each unanswered value without making model calls. Sign
 in to GitHub or an AI CLI with `conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. To run only the
 Board with no AI CLI signed in, pass `--board-only`. To start and open the Board, run `conveyor board --open`. It
@@ -676,6 +680,65 @@ For one project, replace `sample` in `/pulse?project=sample` with the project na
 
 To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup desktop` in your project's checkout
 ([In Claude Desktop](units.md#in-claude-desktop)).
+
+### Adding a project from the Board
+
+Set up the first project on a machine with `conveyor setup` (or `/conveyor-belt:setup`). Once the Board is running, an
+admin can open **Add project** from the **Show** menu in the top bar or from **Telemetry › Projects & Foremen**
+(`?tab=rules&view=add-project`).
+
+The wizard has six steps. Nothing changes on the build machine, in Git, or on your issue tracker until you confirm
+**Review** and click **Set up project**.
+
+1. **Start**: choose **Add an existing project** or **Create a new project**. Existing open issues start held so
+   Conveyor builds nothing until you release them. This step changes nothing.
+2. **Repository**: for an existing project, pick a folder on the build machine or an `https` or `ssh` address to clone
+   with a target folder. On **Next**, Conveyor inspects a private temporary copy without changing your folder and
+   removes the copy when done. For a new project, choose a name, a folder on the build machine, a starter (built-in
+   `Node starter`, `Python starter`, or **My template**), and where the repository lives (**Create on GitHub**,
+   **Use an empty repository**, or **Keep on this machine only**). This step changes nothing.
+3. **Issue tracker**: choose a tracker, enter connection details and authentication, and run **Test connection** if you
+   want to check access. Tokens are not saved during the test or kept in browser session storage. **Keep on this
+   machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
+   **Local Markdown**. This step changes nothing.
+4. **Project**: confirm the project name. For an existing project, answer any setup questions that need input (detected
+   answers are filled in). Questions with safe defaults appear under **Advanced**. This step changes nothing.
+5. **Review**: check the summary and click **Set up project**. If you reloaded the page and chose token
+   authentication, enter the token again here. Clicking **Set up project** starts a background job.
+6. **Set up**: follows each job step and shows the finish page when done or when `doctor` fails.
+   - Adding an existing project runs `check` (verifies the record name, folder or clean checkout, Git name and email,
+     Conveyor commit, and tracker before changing anything), `clone` (for a repository address), `credential` (saves
+     the tracker `authRef` in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and
+     registers the project in `host.json`), `commit` (commits the pack), and `doctor` (checks readiness, faults, and
+     held open issues).
+   - Creating a new project runs `check`, `mkdir` (creates the target folder), `copy` (copies starter files or
+     validated template files without `.git`), `first-commit` (initializes `main` and commits the files), `repository`
+     (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
+     **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
+     `credential` (only for an empty repository address with `authRef`), `setup`, `commit`, and `doctor`.
+
+The Board wizard has no control for a starting preset or skipping the pack commit. Only the `--answers` file of
+`conveyor.sh project add` and `conveyor.sh project create` can set `preset` (adding a `preset` step) or
+`commitPack: false` (skipping the commit in `commit`).
+
+On a remote build machine, finishing the job adds the project to the Board's own `host.json`. If a step fails, the
+folder and any files or repository created so far stay in place. Click **Try again** to resume from the first
+unfinished step. The finish page lists what was created, any `doctor` faults with their fixes (marking the project not
+ready to build when faults exist), how many open issues are held with a link to **Queue**, and links to
+**Set up rules** (the Setup Wizard in Rules) and **Open Plan**.
+
+A machine-only project (**Keep on this machine only**, or `--home local`) needs no remote account, and it lacks
+these features:
+
+- Any backup off this machine.
+- Pull requests. Cards land straight on `main` without calling `gh`.
+- Remote issue trackers. It must use **Local Markdown** (`storage: "state"` by default, or `storage: "repo"`, with
+  `forge: "none"`).
+- Support for the `--public` or `--token-stdin` options.
+
+Its bare repository lives at `$XDG_DATA_HOME/conveyor/repos/<name>.git` (or `$HOME/.local/share/conveyor/repos/<name>.git`).
+When the running Conveyor is its own Git clone and `setupArgs` omits `--pin`, `project create` adds `--pin` so it does
+not call `gh` to look up releases.
 
 ### Choosing an issue tracker
 

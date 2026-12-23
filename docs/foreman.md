@@ -677,11 +677,17 @@ another path of a repository, written out with no `issues` part (such as `repos/
 with `--input <file>`), a `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl -G` (or `--get`) read of one URL that
 puts its `-d` values in the query, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
-quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. Each of these calls can
+quotes), a `curl -K -` (or `--config -`) to one non-GitHub host piped directly from a literal `printf` or `echo` whose
+lines are safe config directives (no `url`, `config` or `next` line), `foreman check-issue` (including
+`ask <project> foreman check-issue` and `conveyor.sh foreman check-issue`, with no command substitution, process
+substitution or here-document in its arguments), and a search such as `rg` or `grep` whose quoted pattern has
+`gh issue create` in it. Each of these calls can
 send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with an unescaped `$` or backtick in double
 quotes or out of quotes in a flag value, or with a glob or a brace list out of quotes in any word, counts as a filing,
 as the shell can change that word or split it into more words. A filing command that is
-not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is
+not one plain `gh issue create` (see below) does not run, also when the host file has only one record. When a refused
+command has no plain filing in it (such as a `curl` with a computed address or an unreadable `-K` config), the refusal
+quotes that part and says why. The Foreman is
 told the part it could not read, and files the issue with `gh issue create` in the checkout of its project or with
 `-R <owner>/<name>`. A filing command run in the background does not run, including an Antigravity `run_command` call
 with `IsDaemon` set to `true`. When the last filing in progress ends,

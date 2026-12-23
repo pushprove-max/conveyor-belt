@@ -79,28 +79,44 @@ relfixtexts() { # <issues json, with body>
   jq -c --slurpfile o <(printf '%s' "$out") '$o[0] as $o | map((.number | tostring) as $k | if $o | has($k) | not then . elif $o[$k] == null then empty else .body = $o[$k] end)' <<<"$1"
 }
 # The issues relfixes() (lib/fulltest.sh) found by GitHub's search for `Release fix: <version>`, and each issue the
-# search left out that the owner released with its sum after the red run ended (released {at, sum}) and whose kept text
-# (RELBODIES) has that line: the search reads the body now, so an edit that took the line out after the yes would
-# leave out a fix whose card builds the text of the yes (relbody()). An issue released before the run ended was opened
-# before it too, so it is no fix (relfixlist()), and is not asked. An issue the pick held again after an edit (its
-# entry has changed, or the record holds it: edited(), lib/pick.sh) is no fix when its body now has no such line, found
-# by the search (which also finds the words inside other text) or not: no card builds the text of the yes, and the
-# owner's next release keeps the body now, so it would be an open fix no card can close. One whose body now still has
-# the line is left to relfixtexts(), as found. Each is asked of GitHub (relissue()), as gh issue list
-# gives it, with who opened it; relfixtexts() then reads it by the text of the yes. Such an issue deleted on GitHub
-# (GitHub answers NOT_FOUND) is a closed fix with its kept text when the last read of the fixes (the run record's fixes)
-# found it, as that read found it opened after the run's end (its createdAt here is its release time, also after the
-# end); one that read did not find is left out, as when the time it was opened is not known. Fails when the control
-# record, the last read's fixes or such an issue cannot be read (another gh failure), or the issues given are not an array.
-relkept() { # <version> <the run's end> <issues json> [the last read's fixes json, as the run record keeps them]
-  local c is ns n i add='' t e f at rc
+# search left out that the owner released with its sum (released {at, sum}) and whose kept text (RELBODIES) has that
+# line: the search reads the body now, so an edit that took the line out after the yes would leave out a fix whose
+# card builds the text of the yes (relbody()). An issue released after the run started is always asked; one released
+# before the start is asked when the last read's fixes list it, when a card for it landed or closed after the start,
+# or when a card for it has not landed or closed yet (active or blocked). One released before the start with no such
+# card and not in the last read's fixes is skipped. An issue the pick held again after an edit (its entry has changed,
+# or the record holds it: edited(), lib/pick.sh) is no fix when its body now has no such line, found by the search
+# (which also finds the words inside other text) or not: no card builds the text of the yes, and the owner's next
+# release keeps the body now, so it would be an open fix no card can close. One whose body now still has the line is
+# left to relfixtexts(), as found. Each is asked of GitHub (relissue()), as gh issue list gives it, with who opened
+# it; relfixtexts() then reads it by the text of the yes. Such an issue deleted on GitHub (GitHub answers NOT_FOUND)
+# is emitted as a closed fix with its kept text and release time when the last read of the fixes (the run record's
+# fixes) found it, so relfixlist() keeps it via that list even when released before the run's start; one that read
+# did not find is left out. Fails when the control record, the card records, the last read's fixes or such an issue
+# cannot be read (another gh failure), or the issues given are not an array.
+relkept() { # <version> <the run's start> <issues json> [the last read's fixes json, as the run record keeps them]
+  local c is ns n i add='' t e f at rc cs ce seen
   c=$(ctl) && is=$(jq -ce --arg v "$1" --slurpfile c <(printf '%s' "$c") "$RELFIXJQ"'$c[0] as $c | ($c.held // []) as $held | arrays
       | map(select((($c.released[.number | tostring] // null) as $r | ($r | type) == "object" and ($r.changed != null or (.number | IN($held[]))))
         and ((.body // "") | test(relfixre($v)) | not) | not))' <<<"$3") \
-    && ns=$(jq -r --arg e "$2" --slurpfile is <(printf '%s' "$is") '($is[0] | arrays | map(.number)) as $have | (.held // []) as $held | .released | to_entries[]
-      | select((.value | type) == "object" and .value.at > $e and .value.changed == null and (.key | tonumber | IN($have[], $held[]) | not)) | .key' <<<"$c") || return 1
-  for n in $ns; do
+    && ns=$(jq -r --slurpfile is <(printf '%s' "$is") '($is[0] | arrays | map(.number)) as $have | (.held // []) as $held | .released | to_entries[]
+      | select((.value | type) == "object" and .value.changed == null and (.key | tonumber | IN($have[], $held[]) | not))
+      | "\(.key)\t\(.value.at // "")"' <<<"$c") || return 1
+  while IFS=$'\t' read -r n at; do
+    [ -n "$n" ] || continue
     [ -f "$RELBODIES/$n.md" ] && jq -en --arg v "$1" --rawfile b "$RELBODIES/$n.md" "$RELFIXJQ"'$b | test(relfixre($v))' > /dev/null || continue
+    if [ -z "$at" ] || [[ ! "$at" > "$2" ]]; then
+      if [ -z "${seen+x}" ]; then
+        f=$(jq -c 'if type == "array" and all(.[]; type == "object") then map(.issue | numbers) else error("not a list of fixes") end' <<<"${4:-[]}") \
+          || { echo "conveyor: the last read of release $1's fixes (the run record's fixes) is not a list of fixes: ${4:0:200}" >&2; return 1; }
+        cs=$(stdb ask lines cards) && ce=$(endedrecs) || return 1
+        seen=$(printf '%s\n%s' "$ce" "$cs" | jq -cs --arg s "$2" --argjson f "$f" '($f
+          + map(select((.step | IN("landed", "closed")) and (.time // "") > $s) | .issue | numbers)
+          + (map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)
+            | map(select(any(.[]; .step | IN("filed", "landed", "closed")) | not) | .[].issue | numbers))) | unique') || return 1
+      fi
+      jq -en --argjson n "$n" --argjson s "$seen" '$n | IN($s[])' > /dev/null || continue
+    fi
     t=$(mktemp) || return 1
     i=$(relissue "$n" 2>"$t"); rc=$?
     e=$(cat "$t" 2>/dev/null); rm -f "$t"
@@ -113,7 +129,7 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
     fi
     [ -n "$i" ] || { echo "conveyor: #$n, released with the line Release fix: $1, cannot be read (gh api graphql)${e:+: $e}" >&2; return 1; }
     add+=$i$'\n'
-  done
+  done <<<"$ns"
   [ -n "$add" ] || { printf '%s\n' "$is"; return 0; }
   printf '%s\n%s' "$is" "$add" | jq -cs '.[0] + .[1:]'
 }
@@ -351,11 +367,11 @@ relfixset() { # <the release record file> <the open issues> <the open issues, by
     | (reduce ($lines[] | select((.issue | type) == "number" and (.card | type) == "string" and .card != "" and (.step | IN("push", "pushed", "issue", "bugproof") | not))) as $l ({};
         ($l.issue | tostring) as $k | if .[$k].s[$l.card] then . else .[$k].s[$l.card] = true | .[$k].c = $l.card end)
       | map_values(.c)) as $curc
-    | .version as $v | .ended as $e | (.notes.card // "") as $n
+    | .version as $v | (.since // .ended) as $s | (.notes.card // "") as $n
     | (.fixesOwn // [] | if type == "array" and all(.[]; type == "number") then . else error("its fixesOwn is not a list of issue numbers") end) as $own
-    | (if .fixes | type == "array" then .fixes else [] end
-      | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
-    | (if $n != "" then [] else $ys[0] | map(.state = "OPEN") end | relfixlist($v; $e; $n; $lines; $ta)) as $now
+    | (if .fixes | type == "array" then .fixes else [] end) as $prev
+    | ($prev | map(select(if .issue | type == "number" then .issue | IN($open[]) | not else [.card, (.ids // [])[] | strings] | any(IN($tids[])) | not end))) as $old
+    | (if $n != "" then [] else $ys[0] | map(.state = "OPEN") end | relfixlist($v; $s; $n; $lines; $ta; $prev)) as $now
     | ($old + $now) as $all
     | def seed: {issues: ([.[].issue | numbers] | unique), cards: ([.[] | .card, (.ids // [])[] | strings] | unique)} | grow;
     if any($now[]; .state == "open" and (.issue | IN($held[]) | not)) then $all | seed
@@ -374,8 +390,8 @@ relfixset() { # <the release record file> <the open issues> <the open issues, by
 pausefixes() { # <the release record file> <the open issues, by the text of the yes> <the cards with no GitHub issue> <the held issues> <the card records' lines>
   jq -ce --arg fu "$FOLLOWUP" --argjson held "$4" --slurpfile ys <(printf '%s' "$2") --slurpfile ta <(printf '%s' "$3") --slurpfile lines <(printf '%s' "$5") "$RELFIXJQ$CARDKIND"'
     def fix: (.held | not) and cardkind($fu) == "release";
-    .version as $v | .ended as $e
-    | ($ys[0] | map(select(fix and (.number | IN($held[]) | not)) | .state = "OPEN") | relfixlist($v; $e; ""; $lines; [$ta[0][] | select(fix)]))
+    .version as $v | (.since // .ended) as $s
+    | ($ys[0] | map(select(fix and (.number | IN($held[]) | not)) | .state = "OPEN") | relfixlist($v; $s; ""; $lines; [$ta[0][] | select(fix)]; []))
     | map(select(.state == "open")) | {issues: ([.[].issue | numbers] | unique), cards: ([.[] | (.ids // [])[] | strings] | unique)}' "$1"
 }
 # pick()'s pick (lib/pick.sh) while the control record says paused (`control pause`; a stop, a guard or a full disk

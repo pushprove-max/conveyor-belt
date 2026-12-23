@@ -252,6 +252,11 @@ cmd completion completion.sh 'completion <bash|zsh>'
 cmd tuning tuning.sh 'tuning --json'
 cmd tracker tracker.sh 'tracker detect [--json] [--remote <name>] | tracker capabilities [--type <type>] [--json] | tracker test [--config <file>] [--token-stdin] [--json] | tracker auth set|list|remove'
 cmd project project.sh 'project inspect <folder | address> --json'
+cmd project project.sh 'project options --json'
+cmd project project.sh 'project add <folder | address> --answers <file> [--token-stdin]'
+cmd project project.sh 'project create --name <name> --folder <path> --starter node|python|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]'
+cmd project project.sh 'project status <job id> --json'
+cmd project project.sh 'project retry <job id> [--token-stdin]'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }
 # The Board's Setup box's rules (CONVEYOR_SETUP_KEYS, setupkept() in lib/control.sh): read here and kept from the

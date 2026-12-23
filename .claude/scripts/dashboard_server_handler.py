@@ -27,6 +27,7 @@ import dashboard_server_history as _history
 import dashboard_server_pages as _pages
 import dashboard_server_patterns as _patterns
 import dashboard_server_plans as _plans
+import dashboard_server_projects as _projects
 import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
@@ -83,6 +84,7 @@ from dashboard_server_control import (
     control_ok,
     control_script,
     conveyor_host,
+    dash_env,
     drop_unsent,
     log_ruling,
     machine_ok,
@@ -92,20 +94,7 @@ from dashboard_server_control import (
 )
 
 
-def dash_env(directory):
-    """Environment for dashboard.sh subprocesses: propagate CONVEYOR_MAIN (resolved via board_main() when unset) and
-    CONVEYOR_DASHBOARD_DIR (the served directory) so child calls skip git rev-parse and state-dir."""
-    env = dict(os.environ)
-    if not env.get('CONVEYOR_MAIN'):
-        try:
-            env['CONVEYOR_MAIN'] = _control.board_main()
-        except ValueError:
-            pass
-    env['CONVEYOR_DASHBOARD_DIR'] = directory
-    return env
-
-
-class Handler(_pages.Pages, _term.Terms, _plans.Plans, _update.Updates, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Plans: /api/plans; Updates: /api/update; Trackers: /api/tracker
+class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _update.Updates, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Projects: /api/projects; Plans: /api/plans; Updates: /api/update; Trackers: /api/tracker
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
     # own table of types says; WebAssembly.instantiateStreaming() likewise requires application/wasm.

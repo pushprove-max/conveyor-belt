@@ -202,18 +202,8 @@ setup_ask_spine() { # <array var> <proposal>
     setup_ask_list "$_sa_name" "Card Spine test files (comma-separated)" required || return 1
   fi
 }
-# True when git remote `origin` in $MAIN points to a directory on this machine (path or file:// URL).
-_origin_is_local_dir() {
-  local url
-  url=$(git -C "$MAIN" remote get-url -- origin 2>/dev/null) || return 1
-  [ -n "$url" ] || return 1
-  python3 -IS -c '
-import sys
-sys.path.insert(0, sys.argv[1])
-from pylib import local_checkout
-sys.exit(0 if local_checkout.is_local_dir_remote(sys.argv[2], sys.argv[3]) else 1)
-' "$HERE" "$url" "$MAIN"
-}
+# shellcheck source=pymod.sh
+declare -F _origin_is_local_dir >/dev/null || . "${BASH_SOURCE[0]%/*}/pymod.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/setupquestions.sh" || return 1
 setup() { # as SETUP_USAGE
   local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_route_mode=''
@@ -1460,8 +1450,9 @@ testcheck() {
   echo "ok: the pack's tests.patterns match $n tracked file$([ "$n" = 1 ] || echo s)"
 }
 # The project joins the machine's Conveyor: a record {repo, main} in the host file (made, as {}, when there is none),
-# named for its checkout's folder, unless a record already names this checkout. A name another record has is not
-# taken: setup stops and says so. Records are only added, never reordered, so no project's state folder moves.
+# named from CONVEYOR_HOST_NAME when set else its checkout's folder, unless a record already names this checkout. A name
+# another record has is not taken: setup stops and says so. Records are only added, never reordered, so no project's
+# state folder moves.
 # Under the machine's lock, read and written whole through a file of its own: two at once never lose one's record.
 # With `checkout`, the project runs from its own checkout's code (the plugin's own belt: lib/machine.sh, projects):
 # its record says so ("engine": "checkout"), the record already there too.
@@ -1493,7 +1484,7 @@ hostput() { # [checkout]
     t=$(mktemp "$HOST.XXXXXX") && jq --argjson i "$i" '.records[$i].engine = "checkout"' "$HOST" > "$t" && mv "$t" "$HOST" || { rm -f "$t"; return 1; }
     echo "conveyor: $(jq -r --argjson i "$i" '.records[$i].repo' "$HOST") runs from its own checkout on the machine's Conveyor (its record of $HOST)"; return 0
   done < <(jq -r '.records // [] | to_entries[] | select(.value | objects | .main | strings) | "\(.key)\t\(.value.main)"' "$HOST")
-  n=${MAIN##*/}; n=${n//[^A-Za-z0-9._-]/-}
+  n=${CONVEYOR_HOST_NAME:-${MAIN##*/}}; n=${n//[^A-Za-z0-9._-]/-}
   ! jq -e --arg n "$n" 'any(.records // [] | .[]; .repo == $n)' "$HOST" >/dev/null \
     || { echo "conveyor: another record of $HOST is named $n: add this project's record ({\"repo\": \"<name>\", \"main\": \"$MAIN\"${e:+, \"engine\": \"checkout\"}}) by hand" >&2; return 1; }
   t=$(mktemp "$HOST.XXXXXX") || return 1

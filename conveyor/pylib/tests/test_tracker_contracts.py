@@ -344,6 +344,63 @@ class TrackerCliTests(unittest.TestCase):
         self.assertFalse(auth_checks[0]["ok"])
         self.assertEqual(auth_checks[0]["authRef"], "ado-tok")
 
+    def test_github_auth_ref_env_and_token_call_driver_reach(self):
+        # Bug caught: F3 _run_test_checks skipped GitHub driver reach check for env and saved token authRefs.
+        repo = os.path.join(self.tmp.name, "gh-auth-repo")
+        _init_git_repo(repo, pack={"tracker": {"type": "github", "repo": "acme/app"}})
+        env_tok = "ghp_env_secret_1234"
+        saved_tok = "ghp_saved_secret_5678"
+        auth.set_ref("gh-env", tracker_type="github", method="env", env_var="TEST_GH_PAT")
+        auth.set_ref("gh-tok", tracker_type="github", method="token", host="ghe.example.com", token=saved_tok)
+
+        seen_envs: list[dict] = []
+
+        def fake_reach(tracker, root, *, include_auth=False, remote=None, env=None):
+            seen_envs.append(dict(env or {}))
+            tok = (env or {}).get("GH_ENTERPRISE_TOKEN") or (env or {}).get("GH_TOKEN") or ""
+            return "github.com", "acme/app", "private", [
+                {"name": "repo", "ok": False, "detail": f"HTTP 401 bad {tok}"},
+            ]
+
+        with mock.patch.object(cli, "_driver_reach", side_effect=fake_reach):
+            _h, _r, _v, checks_env = cli._run_test_checks(
+                {"type": "github", "repo": "acme/app", "authRef": "gh-env"},
+                repo,
+                env={"PATH": "/usr/bin", "TEST_GH_PAT": env_tok},
+            )
+            self.assertEqual(seen_envs[-1]["GH_TOKEN"], env_tok)
+            self.assertFalse(any(c["name"] == "repo" and c["ok"] for c in checks_env))
+            self.assertNotIn(env_tok, json.dumps(checks_env))
+
+            _h, _r, _v, checks_tok = cli._run_test_checks(
+                {"type": "github", "host": "ghe.example.com", "repo": "acme/app", "authRef": "gh-tok"},
+                repo,
+                env={"PATH": "/usr/bin"},
+            )
+            self.assertEqual(seen_envs[-1]["GH_ENTERPRISE_TOKEN"], saved_tok)
+            self.assertEqual(seen_envs[-1]["GH_HOST"], "ghe.example.com")
+            self.assertNotIn(saved_tok, json.dumps(checks_tok))
+
+            # Host mismatch on GitHub token authRef fails closed without calling the driver.
+            calls_before = len(seen_envs)
+            _h, _r, _v, checks_bad = cli._run_test_checks(
+                {"type": "github", "host": "github.com", "repo": "acme/app", "authRef": "gh-tok"},
+                repo,
+                env={"PATH": "/usr/bin"},
+            )
+            self.assertEqual(len(seen_envs), calls_before)
+            self.assertFalse(checks_bad[-1]["ok"])
+            self.assertIn("scoped to", checks_bad[-1]["detail"])
+
+        with mock.patch.object(cli, "_driver_reach", side_effect=cli.TrackerError(f"boom {env_tok}")):
+            with self.assertRaises(cli.TrackerError) as ctx:
+                cli._run_test_checks(
+                    {"type": "github", "repo": "acme/app", "authRef": "gh-env"},
+                    repo,
+                    env={"PATH": "/usr/bin", "TEST_GH_PAT": env_tok},
+                )
+            self.assertNotIn(env_tok, str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

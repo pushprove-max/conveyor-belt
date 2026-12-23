@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Helpers of releaselimit.test.sh (kept here so releaselimit.test.sh stays within the 600-line test file limit).
 
+# rlpick: one pick, as the loop's turn asks it, of the open issues of the stub; prints the number of the issue it took
+# (0 for a card with no issue) and its card id, or nothing. A pick that fails fails the case. Its log lines are in $T/$CASE/run.out.
+# RLPRE, when the case sets it: shell run first in the pick's shell (the loop's tunables, as IDLE).
+rlpick() {
+  fx_in "${RLPRE:-}"'cd "$R" && locked pick "" "" "$(jq -c "map(select(.state != \"CLOSED\"))" "$STUB/issues.json")"'
+  [ "$RC" = 0 ] || fail "the pick failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  sed -n 's/^\(c[0-9]\{8\}T[0-9]\{6\}-[^ ]*\) \([0-9]*\) .*/\2 \1/p' "$T/$CASE/run.out"
+}
+
 # rlrun <jq changes>: the record of release-prep 1.1.0, red, ended at 10:00, with the changes made to it (RUN).
 rlrun() {
   RUN=$T/$CASE/cards/release/run.json

@@ -12,14 +12,6 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaselimit.sh"
-# rlpick: one pick, as the loop's turn asks it, of the open issues of the stub; prints the number of the issue it took
-# (0 for a card with no issue) and its card id, or nothing. A pick that fails fails the case. Its log lines are in $T/$CASE/run.out.
-# RLPRE, when the case sets it: shell run first in the pick's shell (the loop's tunables, as IDLE).
-rlpick() {
-  fx_in "${RLPRE:-}"'cd "$R" && locked pick "" "" "$(jq -c "map(select(.state != \"CLOSED\"))" "$STUB/issues.json")"'
-  [ "$RC" = 0 ] || fail "the pick failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  sed -n 's/^\(c[0-9]\{8\}T[0-9]\{6\}-[^ ]*\) \([0-9]*\) .*/\2 \1/p' "$T/$CASE/run.out"
-}
 
 # Bug: while a red release waited on its fix issue #21, the pick took the oldest queued issue (#5), and the next one
 # (#31, a review follow-up of #41, a card of no release), so the fix waited behind the queue. Also when the record had
@@ -70,9 +62,9 @@ t_rellimitheld() {
 t_rellimitunfix() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 21 OPEN | jq -c '.body = "Fix it."') <(rlfix 22 OPEN))"
   rlrun ".fixes = [{issue: 21, state: \"open\"}, {issue: 22, state: \"open\"}] | .fixesRead = $(date +%s)"
-  local got n RLPRE='IDLE=3600; '
+  local got n
   for n in 22 ''; do
-    got=$(rlpick) || exit 1; [ "${got%% *}" = "$n" ] || fail "#21 no longer says Release fix: 1.1.0, and #22 does: the pick took '${got%% *}', not '$n': $(cat "$T/$CASE/run.out")"
+    got=$(RLPRE='IDLE=3600; ' rlpick) || exit 1; [ "${got%% *}" = "$n" ] || fail "#21 no longer says Release fix: 1.1.0, and #22 does: the pick took '${got%% *}', not '$n': $(cat "$T/$CASE/run.out")"
   done
 }
 
@@ -189,9 +181,9 @@ t_rellimitfresh() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 21 OPEN))"
   rlcards 'c20261119T100000-p-0|another card|Do it.||2026-11-19T09:30:00Z' 'c20261119T110000-p-0|fix a|Fix a.\n\nRelease fix: 1.1.0||2026-11-19T11:00:00Z'
   rlrun ".fixes = [] | .fixesRead = $(date +%s)"
-  local got n RLPRE='IDLE=3600; '
+  local got n
   for n in '0 c20261119T110000-p-0' 21 ''; do
-    got=$(rlpick) || exit 1; [ "$(if [ "${n%% *}" = 0 ]; then echo "$got"; else echo "${got%% *}"; fi)" = "$n" ] \
+    got=$(RLPRE='IDLE=3600; ' rlpick) || exit 1; [ "$(if [ "${n%% *}" = 0 ]; then echo "$got"; else echo "${got%% *}"; fi)" = "$n" ] \
       || fail "release 1.1.0's fixes were read with none open just before fix card c20261119T110000-p-0 and #21 were filed: the pick took '$got', not '$n': $(cat "$T/$CASE/run.out")"
   done
 }
@@ -276,8 +268,8 @@ t_rellimitownbetween() {
     || fail "with the owner's #20 open, the release limit did not go on (exit $RC): $(cat "$T/$CASE/run.out")"
   jq -c 'map(if .number == 20 then .state = "CLOSED" else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" \
     || fail "the fixture could not be changed"
-  local got; RLPRE='IDLE=100000; '
-  got=$(rlpick) || exit 1
+  local got
+  got=$(RLPRE='IDLE=100000; ' rlpick) || exit 1
   [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
     && jq -e '.fixes == [{issue: 20, state: "closed"}] and .fixesOwn == [20]' "$RUN" > /dev/null \
     || fail "with the owner's #20 closed between two reads of release 1.1.0's fixes, the pick took '$got', or the record is wrong: $(cat "$RUN" "$T/$CASE/run.out")"
@@ -290,8 +282,8 @@ t_rellimitownbetween() {
 t_rellimitownrecorded() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 20 CLOSED))"
   rlrun '.fixes = [{issue: 20, state: "open"}] | .fixesOwn = [] | .fixesRead = (now | floor)'
-  local got; RLPRE='IDLE=100000; '
-  got=$(rlpick) || exit 1
+  local got
+  got=$(RLPRE='IDLE=100000; ' rlpick) || exit 1
   [ -z "$got" ] && grep -q 'the release limit is on: release-prep 1.1.0 waits to run again after its fix cards' "$T/$CASE/run.out" \
     && jq -e '.fixes == [{issue: 20, state: "closed"}] and .fixesOwn == [20]' "$RUN" > /dev/null \
     || fail "with the owner's #20 recorded open by a background read and closed before the next, the pick took '$got', or the record is wrong: $(cat "$RUN" "$T/$CASE/run.out")"
@@ -417,9 +409,9 @@ t_rellimityesheldfound() {
 }
 
 # relkept() on odd input. Bug it catches: a reader that asked GitHub of an issue the search already found, of one
-# released before the run ended (no fix), or of one whose kept text has no such line, or that added only one of two.
-# Of #31 and #32 (released after the run ended, the line in their kept text, not found), #33 (kept text with no line),
-# #34 (released before the end) and #35 (found already), it adds #31 and #32 as GitHub gives them, and asks of no
+# released before the run started with no card or last-read entry, of one whose kept text has no such line, or that
+# added only one of two. Of #31 and #32 (released after start, line kept, not found), #33 (no line), #34 (released
+# before start, no card or entry) and #35 (found already), it adds #31 and #32 as GitHub gives them, and asks of no
 # other. No issues found give #31, #32 and #35; issues that are not json, and a kept fix GitHub cannot give (#36), fail.
 t_relkept() {
   local n; setup "$(for n in 31 32 33 34 35; do rlfix "$n" CLOSED; done | jq -cs 'map(.body = "now")')"
@@ -503,10 +495,10 @@ t_rellimitstop() {
 
 # Bug (#1711): while release 1.1.0 waited on its fix #21, the pick left #5 alone, but the snapshot listed #5 as queued
 # with no reason, so the Board, /units and `foreman status` did not say why it was not built. The snapshot gives #5
-# release "1.1.0" in order and next (#21, the release's own fix, none), and `foreman status` says it waits for the
-# release. Once `release-run stop` ends the wait, no issue has release, and the status no longer says so. A card with no
-# GitHub issue that is not the release's gets release too (queue.cards): the Rules tab's lanes leave it out of the queue
-# while the pick does (#1839).
+# release "1.1.0" in order and next (#21, the release's own fix, none), and `foreman status` says it and the waiting
+# ordinary card wait for the release. Once `release-run stop` ends the wait, no issue or card has release, and the
+# status no longer says so. A card with no GitHub issue that is not the release's gets release too (queue.cards): the
+# Rules tab's lanes leave it out of the queue while the pick does (#1839).
 t_rellimitsnap() {
   setup "$(jq -cs . <(issue 5 2026-01-01 P1) <(rlfix 21 OPEN))"
   mkdir -p "$ST/testactions" && jq -n '{cards: [{file: null, label: "Card", labels: [], parent: null, title: "ordinary card", body: "Do it.", time: "2026-11-19T11:00:00Z",
@@ -523,7 +515,7 @@ t_rellimitsnap() {
     out=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $snap" CONVEYOR_MAIN=$R bash "$SRC/foreman/watch-conveyor.sh" --status 2>&1)
     if [ "$state" = waiting ]; then
       [ "$got" = '[[[5,"1.1.0"],[21,null]],[[5,"1.1.0"],[21,null]]]' ] || fail "release 1.1.0 waits on fix #21: the snapshot's queue (order, next) does not say #5 alone waits for it: $got"
-      grep -qxF 'waits for release 1.1.0: #5' <<<"$out" || fail "release 1.1.0 waits on fix #21: foreman status (watch-conveyor.sh --status on the snapshot) does not say #5 waits for it: $out"
+      grep -qxF 'waits for release 1.1.0: #5 c20261119T110300-p-0' <<<"$out" || fail "release 1.1.0 waits on fix #21: foreman status (watch-conveyor.sh --status on the snapshot) does not say #5 and c20261119T110300-p-0 wait for it: $out"
     else
       [ "$got" = '[[[5,null],[21,null]],[[5,null],[21,null]]]' ] || fail "release 1.1.0's wait stopped: the snapshot's queue (order, next) still says an issue waits for it: $got"
       ! grep -qF 'waits for release' <<<"$out" || fail "release 1.1.0's wait stopped: foreman status (watch-conveyor.sh --status on the snapshot) still says an issue waits for it: $out"

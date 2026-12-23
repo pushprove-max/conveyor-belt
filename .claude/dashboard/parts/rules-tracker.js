@@ -338,9 +338,18 @@
     else st.snapKey = curKey;
   }
 
-  function redrawTracker() {
+  function redrawTracker(st) {
+    if (st && typeof st.onChange === 'function') { st.onChange(); return; }
     if (S && S.ruleSet === 'tracker') { draw('rules', false); relength('rules'); }
   }
+  const chipOf = (st, label, tone) => (st && typeof st.chip === 'function' ? st.chip(label, tone) : S.ctx.chip(label, tone));
+  const btnOf = (st, h, label, cls, act, title, fn) => {
+    if (typeof button === 'function') return button(label, cls, act, title, fn);
+    const b = h('button', `btn ${cls || ''}`.trim(), label);
+    b.type = 'button'; if (act) b.dataset.act = act; if (title) b.title = title;
+    if (fn) b.addEventListener('click', fn);
+    return b;
+  };
 
   function runDetect(repo) {
     const st = stateOf(repo);
@@ -537,6 +546,7 @@
   }
 
   function syncLive(el, repo, st) {
+    if (st && typeof st.onInput === 'function') { st.onInput(el); return; }
     const root = el && el.closest ? el.closest('.tracker-set') : null;
     if (!root) return;
     const pre = root.querySelector('.tracker-code-block');
@@ -572,7 +582,10 @@
   function authControls(h, repo, st) {
     const d = st.draft, p = provOf(d.type);
     const box = h('div', 'tracker-form-grid tracker-auth-block');
-    if (d.type === 'local') return box;
+    if (d.type === 'local') {
+      box.append(makeField(h, 'Account', h('span', 'tracker-hint', 'No account is needed for Local issues.'), null, true));
+      return box;
+    }
     if (!st.isAdmin) {
       const refEntry = st.authRefs.find((r) => r.ref === d.authRef);
       const summary = refEntry
@@ -586,7 +599,7 @@
     seg.setAttribute('aria-label', 'Authentication method');
     const methods = [...(p.cliLabel ? [['cli', p.cliLabel]] : []), ['token', 'Local token store (0600)'], ['env', 'Environment variable']];
     methods.forEach(([m, label]) => {
-      const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-auth-${m}`, label, () => {
+      const b = btnOf(st, h, label, 'btn-quiet tracker-seg-btn', `tracker-auth-${m}`, label, () => {
         st.authMethod = m;
         if (m === 'cli') { st.tokenDraft = ''; st.authRef = ''; delete st.draft.authRef; }
         else {
@@ -594,7 +607,8 @@
           if (!st.authRef) { st.authRef = d.authRef || p.defaultRef; st.draft.authRef = st.authRef; }
         }
         clearArm(st);
-        redrawTracker();
+        if (st.clearTestOnChange) { st.testResult = null; st.testTime = null; }
+        redrawTracker(st);
       });
       b.setAttribute('aria-pressed', String(st.authMethod === m));
       seg.append(b);
@@ -622,7 +636,7 @@
     if (d.type === 'github') {
       grid.append(
         makeField(h, 'GitHub host', textInput(h, repo, st, 'tracker-host', d.host, 'github.com', ro, (v) => { d.host = v; clearArm(st); }), 'Leave as `github.com` or enter your GitHub Enterprise Server hostname.'),
-        makeField(h, 'Repository (owner/name)', textInput(h, repo, st, 'tracker-repo', d.repo, 'owner/repo', ro, (v) => { d.repo = v; clearArm(st); }), 'Auto-resolved from `origin` if left blank.'),
+        makeField(h, 'Repository (owner/name)', textInput(h, repo, st, 'tracker-repo', d.repo, 'owner/repository', ro, (v) => { d.repo = v; clearArm(st); }), 'Auto-resolved from `origin` if left blank.'),
       );
     } else if (d.type === 'gitlab') {
       grid.append(
@@ -642,12 +656,12 @@
     } else {
       const seg = h('div', 'tracker-seg');
       [['state', 'State folder (<state>/local-issues)'], ['repo', 'Inside repository (.conveyor/issues/)']].forEach(([val, label]) => {
-        const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-storage-${val}`, label, () => {
+        const b = btnOf(st, h, label, 'btn-quiet tracker-seg-btn', `tracker-storage-${val}`, label, () => {
           if (ro) return;
           d.storage = val;
           if (val === 'repo' && !d.path) d.path = '.conveyor/issues';
           clearArm(st);
-          redrawTracker();
+          redrawTracker(st);
         });
         b.disabled = ro;
         b.setAttribute('aria-pressed', String((d.storage || 'state') === val));
@@ -671,7 +685,7 @@
     det.addEventListener('toggle', () => { st.advOpen = det.open; });
     const sum = h('summary', null, 'Advanced mapping & defaults');
     const chipTxt = d.type === 'azure-devops' ? `${st.template} workflow` : d.type === 'linear' ? `Done: ${(d.stateMap && d.stateMap.done) || 'Done'}` : d.type === 'local' ? 'Zero network calls' : 'Defaults active';
-    sum.append(S.ctx.chip(chipTxt, 'quiet'));
+    sum.append(chipOf(st, chipTxt, 'quiet'));
     const body = h('div', 'tracker-adv-body tracker-form-grid');
     if (d.type === 'github') {
       body.append(
@@ -686,7 +700,7 @@
     } else if (d.type === 'azure-devops') {
       const sm = d.stateMap || (d.stateMap = Object.assign({}, ADO_PRESETS.Agile));
       body.append(
-        makeField(h, 'Process template preset', selectInput(h, repo, st, 'tracker-ado-preset', [['Agile', 'Agile (New / Active -> Closed / Removed)'], ['Basic', 'Basic (To Do / Doing -> Done)'], ['Scrum', 'Scrum (New / Approved / Committed -> Done / Removed)']], st.template, ro, (v) => { st.template = v; d.stateMap = Object.assign({}, ADO_PRESETS[v]); clearArm(st); redrawTracker(); })),
+        makeField(h, 'Process template preset', selectInput(h, repo, st, 'tracker-ado-preset', [['Agile', 'Agile (New / Active -> Closed / Removed)'], ['Basic', 'Basic (To Do / Doing -> Done)'], ['Scrum', 'Scrum (New / Approved / Committed -> Done / Removed)']], st.template, ro, (v) => { st.template = v; d.stateMap = Object.assign({}, ADO_PRESETS[v]); clearArm(st); redrawTracker(st); })),
         makeField(h, 'Work item type', textInput(h, repo, st, 'tracker-wit', d.workItemType, 'Issue', ro, (v) => { d.workItemType = v; clearArm(st); })),
         makeField(h, 'Open states (comma-separated)', textInput(h, repo, st, 'tracker-sm-open', sm.open, 'New, Active', ro, (v) => { sm.open = v; clearArm(st); })),
         makeField(h, 'Closed state', textInput(h, repo, st, 'tracker-sm-closed', sm.closed, 'Closed', ro, (v) => { sm.closed = v; clearArm(st); })),
@@ -740,17 +754,28 @@
     title.append(h('strong', null, 'Connection verification'), h('span', 'tracker-hint tracker-ts', st.testing ? 'Running tracker test…' : st.testTime ? `Last checked ${st.testTime}` : 'Not checked yet'));
     head.append(title);
     if (st.isAdmin) {
-      const btn = button(st.testing ? 'Testing…' : 'Test connection', 'btn tracker-btn-primary', 'tracker-test', 'Test tracker connection without saving', () => runTest(repo));
+      const onTest = typeof st.onTest === 'function' ? st.onTest : () => runTest(repo);
+      const btn = btnOf(st, h, st.testing ? 'Testing…' : 'Test connection', 'tracker-btn-primary', 'tracker-test', 'Test tracker connection without saving', onTest);
       btn.disabled = st.testing;
       head.append(btn);
     }
     box.append(head);
+    if (st.testError) {
+      const er = h('div', 'tracker-banner tracker-banner-bad', st.testError);
+      er.setAttribute('role', 'alert');
+      box.append(er);
+    }
+    if (st.showTestOk && st.testResult && st.testResult.ok) {
+      const ok = h('p', 'tracker-banner tracker-banner-ok pw-test-ok', 'Connection works');
+      ok.setAttribute('role', 'status');
+      box.append(ok);
+    }
     const checks = st.testResult && Array.isArray(st.testResult.checks) ? st.testResult.checks : [];
     if (checks.length) {
       const listEl = h('div', 'tracker-test-list');
       checks.forEach((c) => {
         const item = h('div', 'tracker-test-item');
-        item.append(S.ctx.chip(c.ok ? 'OK' : 'Fail', c.ok ? 'ok' : 'bad'));
+        item.append(chipOf(st, c.ok ? 'OK' : 'Fail', c.ok ? 'ok' : 'bad'));
         const txt = h('div');
         txt.append(h('strong', null, c.name), h('span', null, c.detail || ''));
         item.append(txt);
@@ -860,14 +885,14 @@
     card.disabled = !st.isAdmin && !picked;
     const top = h('div', 'tracker-prov-top');
     top.append(h('span', 'tracker-prov-icon', p.icon));
-    if (st.saved.type === p.id) top.append(S.ctx.chip(st.configured ? 'Active' : 'Active (default)', 'ok'));
+    if (st.saved && st.saved.type === p.id) top.append(chipOf(st, st.configured ? 'Active' : 'Active (default)', 'ok'));
     const badges = h('div', 'tracker-prov-badges');
     p.badges.forEach((b) => badges.append(h('span', 'tracker-mini-badge', b)));
     card.append(top, h('div', 'tracker-prov-name', p.name), h('div', 'tracker-prov-tag', p.tagline), badges);
     card.addEventListener('click', () => {
       if (!st.isAdmin || st.draft.type === p.id) return;
-      st.draft = p.id === st.saved.type ? clone(st.saved) : defaultDraftFor(p.id, st, repo);
-      syncAuthFromSaved(st); clearArm(st); st.testResult = null; redrawTracker();
+      st.draft = st.saved && p.id === st.saved.type ? clone(st.saved) : defaultDraftFor(p.id, st, repo);
+      syncAuthFromSaved(st); clearArm(st); st.testResult = null; st.testTime = null; redrawTracker(st);
     });
     return card;
   }
@@ -946,6 +971,7 @@
 
   window.DASH_APP.part('rules-tracker', (shared) => {
     ({ S, ARM_MS, button, draw, relength } = shared);
-    return { rulesTracker, ensureTrackerLoaded, trackerToPack: toPackTracker };
+    return { rulesTracker, ensureTrackerLoaded, trackerToPack: toPackTracker,
+      trackerForm: { PROVIDERS, provOf, fromTracker, defaultDraftFor, syncAuthFromSaved, toPackTracker, buildAuthPayload, renderProviderCard, renderConnection, authControls, renderAdvanced, renderTestBox, clearArm, apiJson } };
   });
 })();

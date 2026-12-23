@@ -695,8 +695,8 @@ def status(want):
     title cut to 60 characters), the cards waiting on other issues, each queued review follow-up its parent issue's
     `Depends on:` lines hold (queue.cards fromParent: "waiting: <card> on #<n> (from #<parent>)", or "<card> on the
     Depends on: lines of #<parent>, which do not read"), each queued kind no lane takes (queue.unserved: "no lane takes
-    <kind> cards: <count> queued (Rules, Lanes)"), the queued issues the release limit keeps off the belt (queue.order
-    release, snapshot.sh: "waits for release <version>: #N ..."), the pinned order (control order: "pinned: #N <card
+    <kind> cards: <count> queued (Rules, Lanes)"), the queued issues and unheld cards the release limit keeps off the belt (queue.order
+    and queue.cards release, snapshot.sh: "waits for release <version>: #N <card id> ..."), the pinned order (control order: "pinned: #N <card
     id> ..."), the now list (control now: "now: #N <card id> ..."; both as the control record holds them now, also in a
     kept snapshot built before its last change: snapheld(), commands/snapshot.sh), "the control record changed after
     the snapshot (as of <snapshotAt>): its pinned and now lines can be behind" while controlNewer (the kept lists

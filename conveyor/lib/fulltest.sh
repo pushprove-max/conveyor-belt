@@ -749,7 +749,8 @@ relstopwaiting() { # [<version> | <since>]
 }
 # The fix cards of a red release run: the issues, and the cards with no GitHub issue (rules.releaseissues false: `conveyor.sh card
 # --release`, cardnew(), lib/testaction.sh; their fixes entry has card and ids in place of issue), whose body has the line `Release fix: <version>` for the version of
-# the failed release-prep in $CARDS/release/run.json (commands/release-prep.sh), filed after that run ended. An issue
+# the failed release-prep in $CARDS/release/run.json (commands/release-prep.sh): every open one whenever it was filed,
+# and any one filed, landed or closed after that run started. An issue
 # the Board's File on GitHub filed from a landed one of those cards (cardissue(): filed in its entry) is not a fix of its own. The
 # record's fixes lists them by number, each with its state: landed (a card of it landed), open, or closed (closed with
 # no landed card). When there is at least one, each one has landed and no card in the card records is open, it starts
@@ -769,8 +770,12 @@ relstopwaiting() { # [<version> | <since>]
 # ended list (endedrecs(), lib/records.sh) both: one whose lines went to the archive is landed, not open or closed.
 # When `gh issue list` fails while rules.releaseissues is false and the record's fixes list no GitHub issue, a warning
 # is logged and local no-issue fix cards ($TACARDS) are still read; any other failure fails closed naming the step.
-# The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state), $n a notes card
-# (rellimit()'s, of a run that waits on one; "" here), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
+# The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state), $s the run's
+# start time (or its end on a record with no .since), $n a notes card (rellimit()'s, of a run that waits on one; ""
+# here), $c the card records' lines, $t the Tests page's cards, $p the run record's last fixes; rellimit() reads it
+# the same way. An open fix needs no time test; a landed or closed one is kept when filed after $s, when its
+# landed/closed record is dated after $s, or (for a closed one) when $p already lists it (so a close on GitHub with no
+# card record does not drop it).
 # fixesOwn (relfixown(), lib/relfix.sh): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
 # A red run whose wait the owner stopped (waitStopped: relstopwaiting()) never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
@@ -780,12 +785,24 @@ relstopwaiting() { # [<version> | <since>]
 # card (the landing the record has not read yet); once none of these holds, it no longer reads it.
 # onbelt: the card records' cards still on the belt, each as its lines, from the lines as `stdb ask lines cards` gives them.
 RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)";
-  def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
-  | ([.[] | select(.createdAt > $e and ((.body // "") | test($re)) and (.number | IN($filed[]) | not))
-    | {issue: .number, state: (if .number | IN($landed[]) then "landed" elif .state == "OPEN" then "open" else "closed" end)}] | sort_by(.issue))
-  + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
+  def relfixlist($v; $s; $n; $c; $t; $p): ($c | map(select(.step == "landed") | .issue)) as $landed
+  | ($c | map(select(.step == "landed" and (.time // "") > $s) | .issue)) as $landedAfter
+  | ($c | map(select(.step == "closed" and (.time // "") > $s) | .issue)) as $closedAfter
+  | ($p | map(select(type == "object") | .issue | numbers)) as $prevIssues
+  | ($p | map(select(type == "object" and .issue == null) | .card | strings)) as $prevCards
+  | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
+  | ([.[] | select(((.body // "") | test($re)) and (.number | IN($filed[]) | not))
+    | {issue: .number, state: (if .number | IN($landed[]) then "landed" elif .state == "OPEN" then "open" else "closed" end)} as $x
+    | select($x.state == "open" or .createdAt > $s or ($x.state == "landed" and ($x.issue | IN($landedAfter[]))) or ($x.state == "closed" and (($x.issue | IN($closedAfter[])) or ($x.issue | IN($prevIssues[])))))
+    | $x] | sort_by(.issue))
+  + ([$t[] | select(if $n != "" then .id == $n else ((.body // "") | test($re)) end)
+    | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
-        elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));
+        elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)} as $x
+    | select($n != "" or $x.state == "open" or .time > $s
+        or ($x.state == "landed" and any($c[]; .step == "landed" and (.card | IN($ids[])) and (.time // "") > $s))
+        or ($x.state == "closed" and (any($c[]; .step == "closed" and .card == $now and (.time // "") > $s) or ($x.card | IN($prevCards[])))))
+    | $x] | sort_by(.card));
   def onbelt: map(select(.step | IN("push", "pushed", "issue", "bugproof", "whole") | not)) | group_by(.card)
     | map(select(any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not));'
 # Trim a step's stderr file to one concise line (up to 300 chars) and report the failing relfixes() step.
@@ -802,7 +819,7 @@ relfixfail() { # <version> <step> <stderr file> [fallback msg]
   return 1
 }
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-} ef tc='[]' rc=0 m=''
+  local f=$CARDS/release/run.json r v s fs is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-} ef tc='[]' rc=0 m=''
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   # A record whose wait the owner stopped never starts again by itself: the loop's look reads it only before its first
@@ -821,7 +838,7 @@ relfixes() { # [record]
         fi ;;
     esac
   fi
-  v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
+  v=$(jq -r .version <<<"$r") && s=$(jq -r .since <<<"$r") && fs=$(jq -r '.since // .ended' <<<"$r") || return 1
   ef=$(mktemp) || { echo "conveyor: the fix cards of release $v's failed suite could not be read (mktemp)" >&2; return 1; }
   names 2>"$ef" || { relfixfail "$v" names "$ef"; return 1; }
   ct=$(ctl 2>"$ef") || { relfixfail "$v" ctl "$ef"; return 1; }
@@ -837,7 +854,7 @@ relfixes() { # [record]
       relfixfail "$v" 'gh issue list' "$ef" "$m"; return 1
     fi
   fi
-  is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")" 2>"$ef") || { relfixfail "$v" relkept "$ef"; return 1; }
+  is=$(relkept "$v" "$fs" "$is" "$(jq -c '.fixes // []' <<<"$r")" 2>"$ef") || { relfixfail "$v" relkept "$ef"; return 1; }
   [ ! -s "$ef" ] || cat "$ef" >&2
   is=$(relfixtexts "$is" 2>"$ef") || { relfixfail "$v" relfixtexts "$ef"; return 1; }
   cs=$(stdb ask lines cards 2>"$ef") || { relfixfail "$v" stdb "$ef"; return 1; }
@@ -846,8 +863,8 @@ relfixes() { # [record]
   if [ -n "${TACARDS:-}" ] && [ -s "$TACARDS" ]; then
     tc=$(jq -ce '.cards | arrays' "$TACARDS" 2>"$ef") || { relfixfail "$v" TACARDS "$ef"; return 1; }
   fi
-  fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") \
-    "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is" 2>"$ef") || { relfixfail "$v" relfixlist "$ef"; return 1; }
+  fx=$(jq -c --arg v "$v" --arg s "$fs" --arg n "" --argjson p "$(jq -c '.fixes // []' <<<"$r")" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") \
+    "$RELFIXJQ"'relfixlist($v; $s; $n; $c; $t[0] // []; $p)' <<<"$is" 2>"$ef") || { relfixfail "$v" relfixlist "$ef"; return 1; }
   own=$(relfixown "$fx" "$ct" 2>"$ef") || { relfixfail "$v" relfixown "$ef"; return 1; }
   busy=$(printf '%s' "$cs" | jq -s "$RELFIXJQ"'onbelt | length > 0' 2>"$ef") || { relfixfail "$v" onbelt "$ef"; return 1; }
   rm -f "$ef"

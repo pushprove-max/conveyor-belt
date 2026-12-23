@@ -385,6 +385,27 @@ class Command(Base):
         f = filing_cause.filing_read(hook("bash foreman.sh ask alpha testissue t.test.sh 'Title' 'body'"))
         self.assertTrue(f is not None and f.ti, "the testissue ask")
 
+    def test_non_gh_refusal_names_part_and_reason(self):
+        # Bug caught (#3981): filing_read returned the generic FS_REFUSAL blaming `;` or `$(...)` for commands with no
+        # plain filing, hiding which curl part triggered files.jq and why.
+        k2 = "curl -s -m 20 -X POST \"$(cat $D/sink.url)\" -d '{\"t\":1}'"
+        for cmd in (k2, f"echo setup; {k2}"):
+            f = filing_cause.filing_read(hook(cmd))
+            self.assertIsNotNone(f, cmd)
+            self.assertTrue(k2 in f.refuse and "address is computed" in f.refuse and "command list (;)" not in f.refuse,
+                            f"unexpected refusal for {cmd!r}: {f.refuse}")
+        bt = "curl -s -m 20 -X POST \"`cat $D/sink.url`\" -d '{\"t\":1}'"
+        f = filing_cause.filing_read(hook(bt))
+        self.assertTrue(f is not None and f'"{bt}"' in f.refuse and "address is computed" in f.refuse, f"refusal: {f and f.refuse}")
+        f = filing_cause.filing_read(hook("curl -sS -K - https://api.resend.com/webhooks"))
+        self.assertTrue(f is not None and "(-K -)" in f.refuse and "https://api.resend.com/webhooks" in f.refuse,
+                        f"refusal: {f and f.refuse}")
+        f = filing_cause.filing_read(hook('curl -s -H "Authorization: token $K" -d \'{"t":1}\' https://api.github.com/repos/o/n/issues'))
+        self.assertTrue(f is not None and "GitHub issues" in f.refuse and "address is computed" not in f.refuse,
+                        f"refusal: {f and f.refuse}")
+        f = filing_cause.filing_read(hook("echo hi; gh issue create --title x --body-file b.md"))
+        self.assertTrue(f is not None and "has a command list (;)" in f.refuse, f"refusal: {f and f.refuse}")
+
 
 class FencedDoneWhen(Base):
     def test_fenced_done_when_is_no_section(self):

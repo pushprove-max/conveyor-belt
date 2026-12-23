@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pure state, draft persistence, validation, and request payload helpers for the project wizard
+// (parts/project-wizard.js). Loaded right before parts/project-wizard.js via DASH_PARTS in
+// panels/index.js. Tokens are never persisted in sessionStorage or included in answers JSON.
+(() => {
+  'use strict';
+
+  const DRAFT_KEY = 'conveyor-project-wizard-draft';
+  const NAME_RE = /^[A-Za-z0-9._-]+$/;
+
+  const intIn = (v, min, max, fallback) => (Number.isInteger(v) && v >= min && v <= max ? v : fallback);
+  const strOr = (v, fallback = '') => (typeof v === 'string' ? v : fallback);
+  const objOrNull = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
+  function normalizeDetected(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.tracker && typeof raw.tracker === 'object') return raw;
+    const type = raw.provider || raw.type;
+    if (!type) return null;
+    return { provider: type, host: raw.host, slug: raw.repo || raw.slug, tracker: raw };
+  }
+
+  function looksLikeUrl(raw) {
+    if (typeof raw !== 'string') return false;
+    return raw.includes('://') || (raw.includes('@') && !raw.startsWith('/') && !raw.startsWith('./') && !raw.startsWith('../'));
+  }
+
+  const usesTargetDir = (W) => W.mode === 'url' || looksLikeUrl(W.target);
+  const starterLabel = (id) => {
+    const s = strOr(id).trim();
+    return s ? `${s.charAt(0).toUpperCase()}${s.slice(1)} starter` : '';
+  };
+  const proposeCreateFolder = (name, folderBase) => {
+    const clean = strOr(name).trim();
+    const base = strOr(folderBase).trim().replace(/\/+$/, '');
+    if (!clean || !NAME_RE.test(clean) || clean === '.' || clean === '..') return '';
+    if (!base || !isAbsPathNoDotDot(base)) return '';
+    return `${base}/${clean}`;
+  };
+  const usesAuthPayload = (W, st) => Boolean(
+    st && st.draft && st.draft.type !== 'local'
+    && !(W && W.flow === 'create' && (W.homeChoice === 'github' || W.homeChoice === 'local'))
+  );
+  const hasCtrl = (raw) => {
+    for (let i = 0; i < raw.length; i += 1) {
+      const c = raw.charCodeAt(i);
+      if (c < 32 || c === 127) return true;
+    }
+    return false;
+  };
+  const isAbsPathNoDotDot = (raw) => (
+    typeof raw === 'string' && raw.startsWith('/') && !raw.split('/').includes('..') && !hasCtrl(raw)
+  );
+
+  function safeTrackerDraft(st) {
+    return {
+      draft: st.draft,
+      authMethod: st.authMethod,
+      authRef: st.authRef,
+      envVar: st.envVar,
+      template: st.template,
+      advOpen: Boolean(st.advOpen),
+    };
+  }
+
+  // Persist wizard answers across reloads before Review; NEVER persist tokens.
+  function saveDraft(W, st) {
+    if (W.step >= 5 || W.jobId) return;
+    const payload = {
+      step: W.step,
+      maxStep: W.maxStep,
+      flow: W.flow === 'create' ? 'create' : 'add',
+      target: W.target,
+      targetDir: W.targetDir,
+      mode: W.mode,
+      createName: W.createName,
+      createFolder: W.createFolder,
+      createFolderTouched: Boolean(W.createFolderTouched),
+      folderBase: strOr(W.folderBase),
+      starterChoice: W.starterChoice,
+      templateUrl: W.templateUrl,
+      homeChoice: W.homeChoice,
+      homeUrl: W.homeUrl,
+      repoPublic: Boolean(W.repoPublic),
+      trackerHomeSynced: W.trackerHomeSynced || null,
+      lastAutoRepo: strOr(W.lastAutoRepo),
+      inspectResult: W.inspectResult,
+      inspectedTarget: W.inspectedTarget,
+      projectName: W.projectName,
+      qAnswers: W.qAnswers,
+      tracker: safeTrackerDraft(st),
+      needsToken: st.authMethod === 'token' && usesAuthPayload(W, st),
+    };
+    try {
+      window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
+    } catch { /* storage unavailable */ }
+  }
+
+  function clearDraft() {
+    try { window.sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+  }
+
+  function restoreTracker(st, dt, inspectResult, tf) {
+    if (dt) {
+      if (dt.draft) st.draft = tf ? tf.fromTracker(dt.draft) : dt.draft;
+      st.authMethod = dt.authMethod === 'token' || dt.authMethod === 'env' ? dt.authMethod : 'cli';
+      st.authRef = strOr(dt.authRef);
+      st.envVar = strOr(dt.envVar);
+      st.template = strOr(dt.template, 'Agile');
+      st.advOpen = Boolean(dt.advOpen);
+      st.detected = normalizeDetected(inspectResult && inspectResult.tracker);
+      st.remoteUrl = inspectResult && inspectResult.remoteUrl ? inspectResult.remoteUrl : null;
+    }
+    st.tokenDraft = '';
+    return st;
+  }
+
+  function loadDraft(W, urlJob, makeTracker, tf) {
+    if (W.draftLoaded) return false;
+    W.draftLoaded = true;
+    if (urlJob) {
+      W.jobId = urlJob;
+      W.step = 5;
+      W.maxStep = 5;
+      W.tracker = makeTracker();
+      return false;
+    }
+    let data = null;
+    try {
+      const raw = window.sessionStorage.getItem(DRAFT_KEY);
+      data = raw ? objOrNull(JSON.parse(raw)) : null;
+    } catch { /* ignore corrupt draft */ }
+    if (!data) return false;
+    W.step = intIn(data.step, 0, 4, 0);
+    W.maxStep = intIn(data.maxStep, W.step, 4, W.step);
+    W.flow = data.flow === 'create' ? 'create' : 'add';
+    W.target = strOr(data.target);
+    W.targetDir = strOr(data.targetDir);
+    W.mode = data.mode === 'url' ? 'url' : 'folder';
+    W.createName = strOr(data.createName);
+    W.createFolder = strOr(data.createFolder);
+    W.createFolderTouched = Boolean(data.createFolderTouched);
+    W.folderBase = strOr(data.folderBase);
+    W.starterChoice = strOr(data.starterChoice);
+    W.templateUrl = strOr(data.templateUrl);
+    W.homeChoice = data.homeChoice === 'url' || data.homeChoice === 'local' ? data.homeChoice : 'github';
+    W.homeUrl = strOr(data.homeUrl);
+    W.repoPublic = Boolean(data.repoPublic);
+    W.trackerHomeSynced = data.trackerHomeSynced ? strOr(data.trackerHomeSynced) : null;
+    W.lastAutoRepo = strOr(data.lastAutoRepo);
+    W.inspectResult = objOrNull(data.inspectResult);
+    W.inspectedTarget = strOr(data.inspectedTarget);
+    if (W.flow === 'create') {
+      if (!W.createName.trim() || !W.createFolder.trim()) {
+        W.maxStep = Math.min(W.maxStep, 1);
+        W.step = Math.min(W.step, W.maxStep);
+      }
+    } else if (!W.inspectResult || W.target.trim() !== W.inspectedTarget) {
+      W.maxStep = Math.min(W.maxStep, 1);
+      W.step = Math.min(W.step, W.maxStep);
+    }
+    W.projectName = strOr(data.projectName);
+    W.qAnswers = objOrNull(data.qAnswers) || {};
+    W.tracker = restoreTracker(makeTracker(), objOrNull(data.tracker), W.inspectResult, tf);
+    W.needsToken = Boolean(data.needsToken) || (W.tracker.authMethod === 'token' && usesAuthPayload(W, W.tracker));
+    return true;
+  }
+
+  function validateCreateStarter(W, fieldErrors) {
+    if (W.starterChoice === 'template') {
+      const tpl = strOr(W.templateUrl).trim();
+      if (!tpl) { fieldErrors.set('templateUrl', 'Enter a template repository address.'); return false; }
+      if (!looksLikeUrl(tpl)) { fieldErrors.set('templateUrl', 'Enter an https or ssh template address.'); return false; }
+      return true;
+    }
+    if (!W.starterChoice) { fieldErrors.set('starter', 'Choose a starter or template.'); return false; }
+    return true;
+  }
+
+  function validateCreateHome(W, fieldErrors) {
+    if (W.homeChoice === 'url') {
+      const homeUrl = strOr(W.homeUrl).trim();
+      if (!homeUrl) { fieldErrors.set('homeUrl', 'Enter the empty repository address.'); return false; }
+      if (!looksLikeUrl(homeUrl)) { fieldErrors.set('homeUrl', 'Enter an https or ssh repository address.'); return false; }
+      return true;
+    }
+    if (W.homeChoice === 'github') {
+      if (W.githubLoading) { fieldErrors.set('home', 'Checking GitHub sign-in…'); return false; }
+      if (W.optionsError) { fieldErrors.set('home', W.optionsError); return false; }
+      if (!W.github || W.github.signedIn !== true) {
+        fieldErrors.set('home', W.github && W.github.installed === false
+          ? 'Install the GitHub CLI and run conveyor login gh before continuing.'
+          : 'Sign in to GitHub with conveyor login gh before continuing.');
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function validateCreateFolder(W, fieldErrors, msgPrefix = '') {
+    const folder = strOr(W.createFolder).trim();
+    if (!folder) {
+      fieldErrors.set('createFolder', `${msgPrefix}Enter a folder path on the build machine.`);
+      return false;
+    }
+    if (!isAbsPathNoDotDot(folder)) {
+      fieldErrors.set('createFolder', `${msgPrefix}Enter an absolute folder path without .. segments.`);
+      return false;
+    }
+    return true;
+  }
+
+  function validateCreateRepo(W, fieldErrors) {
+    let ok = true;
+    fieldErrors.clear();
+    const name = strOr(W.createName).trim();
+    if (!name) {
+      fieldErrors.set('createName', 'Enter a project name.');
+      ok = false;
+    } else if (!NAME_RE.test(name) || name === '.' || name === '..') {
+      fieldErrors.set('createName', 'Project name may only use letters, numbers, dots, underscores, and hyphens.');
+      ok = false;
+    }
+    if (!validateCreateFolder(W, fieldErrors)) ok = false;
+    if (!validateCreateStarter(W, fieldErrors)) ok = false;
+    if (!validateCreateHome(W, fieldErrors)) ok = false;
+    return ok;
+  }
+
+  function trackerCoordError(d, hasRemote) {
+    const req = {
+      github: () => (!(d.repo || '').trim() && !hasRemote ? 'Enter a GitHub repository (owner/repository).' : null),
+      gitlab: () => (!(d.repo || '').trim() ? 'Enter a GitLab project path.' : null),
+      'azure-devops': () => (!(d.org || '').trim() || !(d.project || '').trim()
+        ? 'Enter the Azure DevOps organization and project name.' : null),
+      linear: () => (!(d.team || '').trim() ? 'Enter a Linear team key.' : null),
+    };
+    return req[d.type] ? req[d.type]() : null;
+  }
+
+  function createHomeTrackerError(d, st, W, tf) {
+    if (!W || W.flow !== 'create') return null;
+    if (W.homeChoice === 'local' && d.type !== 'local') {
+      return 'Projects kept on this machine only must use the Local Markdown tracker. Go back to Repository and choose Create on GitHub or Use an empty repository to use another tracker.';
+    }
+    if (W.homeChoice === 'github' && d.type !== 'local') {
+      const hasCli = tf ? Boolean(tf.provOf(d.type).cliLabel) : d.type !== 'linear';
+      if (!hasCli) {
+        const name = tf ? tf.provOf(d.type).name : d.type;
+        return `${name} needs a token or environment variable, which cannot be saved with Create on GitHub. Go back to Repository and choose Use an empty repository.`;
+      }
+      if (st.authMethod === 'token' || st.authMethod === 'env') {
+        return 'Token and environment-variable credentials cannot be saved with Create on GitHub. Use the host CLI login, or go back to Repository and choose Use an empty repository.';
+      }
+    }
+    return null;
+  }
+
+  function validateTracker(st, inspectResult, fieldErrors, W, tf) {
+    fieldErrors.delete('tracker');
+    fieldErrors.delete('token');
+    const d = st.draft;
+    const homeErr = createHomeTrackerError(d, st, W, tf);
+    if (homeErr) { fieldErrors.set('tracker', homeErr); return false; }
+    const hasRemote = Boolean(inspectResult && inspectResult.remoteUrl)
+      || Boolean(W && W.flow === 'create' && (W.homeChoice === 'github' || (W.homeChoice === 'url' && strOr(W.homeUrl).trim())));
+    const coordErr = trackerCoordError(d, hasRemote);
+    if (coordErr) { fieldErrors.set('tracker', coordErr); return false; }
+    if (W ? !usesAuthPayload(W, st) : d.type === 'local') return true;
+    if (st.authMethod === 'token' && !st.tokenDraft.trim()) {
+      fieldErrors.set('token', 'Enter your token to continue.');
+      return false;
+    }
+    if (st.authMethod === 'env' && !(st.envVar || '').trim()) {
+      fieldErrors.set('tracker', 'Enter the environment variable name on the build machine.');
+      return false;
+    }
+    return true;
+  }
+
+  function questionsOf(inspectResult) {
+    return inspectResult && Array.isArray(inspectResult.questions) ? inspectResult.questions : [];
+  }
+
+  function validateProject(projectName, qAnswers, inspectResult, fieldErrors, W) {
+    let ok = true;
+    fieldErrors.clear();
+    const name = projectName.trim();
+    if (!name) {
+      fieldErrors.set('name', 'Enter a project name.');
+      ok = false;
+    } else if (!NAME_RE.test(name) || name === '.' || name === '..') {
+      fieldErrors.set('name', 'Project name may only use letters, numbers, dots, underscores, and hyphens.');
+      ok = false;
+    }
+    if (W && W.flow === 'create' && !validateCreateFolder(W, fieldErrors, 'Go back to Repository. ')) {
+      ok = false;
+    }
+    questionsOf(inspectResult).forEach((q) => {
+      if (!q || typeof q.flag !== 'string' || !q.required) return;
+      if (!String(qAnswers[q.flag] ?? '').trim()) {
+        fieldErrors.set(`q:${q.flag}`, 'This answer is required.');
+        ok = false;
+      }
+    });
+    return ok;
+  }
+
+  function buildSetupArgs(qAnswers, inspectResult) {
+    const args = [];
+    questionsOf(inspectResult).forEach((q) => {
+      if (!q || typeof q.flag !== 'string') return;
+      const raw = String(qAnswers[q.flag] ?? '').trim();
+      if (!raw) return;
+      if (q.kind === 'list') {
+        raw.split(',').map((s) => s.trim()).filter(Boolean).forEach((item) => args.push(q.flag, item));
+      } else {
+        args.push(q.flag, raw);
+      }
+    });
+    return args;
+  }
+
+  function buildCreatePayload(W, packTracker, authRef, token) {
+    const starter = W.starterChoice === 'template' ? W.templateUrl.trim() : W.starterChoice;
+    const home = W.homeChoice === 'url' ? W.homeUrl.trim() : W.homeChoice;
+    const answers = {
+      setupArgs: [],
+      tracker: packTracker,
+      ...(authRef ? { authRef } : {}),
+    };
+    return {
+      kind: 'create',
+      name: W.createName.trim(),
+      folder: W.createFolder.trim(),
+      starter,
+      home,
+      ...(W.homeChoice === 'github' ? { public: Boolean(W.repoPublic) } : {}),
+      answers,
+      ...(token ? { token } : {}),
+    };
+  }
+
+  function buildStartPayload(W, st, tf) {
+    const packTracker = tf ? tf.toPackTracker(st.draft) : { type: st.draft.type };
+    const allowAuth = W.flow !== 'create' || W.homeChoice === 'url';
+    const auth = allowAuth && tf && typeof tf.buildAuthPayload === 'function' ? tf.buildAuthPayload(st) : null;
+    let authRef = null;
+    let token = null;
+    if (auth) {
+      packTracker.authRef = auth.ref;
+      const { token: tok, ...refMeta } = auth;
+      authRef = refMeta;
+      if (tok) token = tok;
+    } else {
+      delete packTracker.authRef;
+    }
+    if (W.flow === 'create') return buildCreatePayload(W, packTracker, authRef, token);
+    const dir = usesTargetDir(W) ? W.targetDir.trim() : '';
+    const answers = {
+      name: W.projectName.trim(),
+      ...(dir ? { targetDir: dir } : {}),
+      setupArgs: buildSetupArgs(W.qAnswers, W.inspectResult),
+      tracker: packTracker,
+      ...(authRef ? { authRef } : {}),
+    };
+    return { kind: 'add', target: W.target.trim(), answers, ...(token ? { token } : {}) };
+  }
+
+  function trackerSummary(tracker, tf) {
+    const tr = objOrNull(tracker);
+    if (!tr || typeof tr.type !== 'string' || !tr.type.trim()) return '';
+    const type = tr.type.trim();
+    const coord = [tr.host, tr.org, tr.project, tr.repo, tr.team].filter((v) => typeof v === 'string' && v.trim()).join(' / ');
+    const prov = tf && typeof tf.provOf === 'function' ? tf.provOf(type) : null;
+    const provName = prov && prov.id === type && prov.name ? prov.name : type;
+    return coord ? `${provName} (${coord})` : provName;
+  }
+
+  function stepByName(job, name) {
+    return job && Array.isArray(job.steps) ? job.steps.find((s) => s && s.name === name) || null : null;
+  }
+
+  function heldCountOf(job) {
+    const doc = stepByName(job, 'doctor');
+    if (doc && Number.isInteger(doc.heldCount) && doc.heldCount >= 0) return doc.heldCount;
+    const setup = stepByName(job, 'setup');
+    if (setup && Number.isInteger(setup.heldCount) && setup.heldCount >= 0) return setup.heldCount;
+    return null;
+  }
+
+  function showFinishPage(job) {
+    if (!job || typeof job !== 'object') return false;
+    if (job.state === 'done') return true;
+    const doc = stepByName(job, 'doctor');
+    return job.state === 'failed' && Boolean(doc && doc.state === 'failed');
+  }
+
+  function canOpenFinishLinks(job, projectName, machine) {
+    if (!job || typeof job !== 'object') return false;
+    if (job.state === 'done') return true;
+    const name = strOr(projectName).trim();
+    const repos = machine && Array.isArray(machine.repos) ? machine.repos : [];
+    return Boolean(name && repos.includes(name));
+  }
+
+  function finishSummary(job, tf) {
+    const doc = stepByName(job, 'doctor');
+    const faults = doc && Array.isArray(doc.faults)
+      ? doc.faults
+        .filter((f) => f && typeof f === 'object' && typeof f.issue === 'string' && f.issue.trim())
+        .map((f) => ({ issue: f.issue.trim(), fix: typeof f.fix === 'string' ? f.fix.trim() : '' }))
+      : [];
+    const readiness = doc && typeof doc.buildReadiness === 'string' ? doc.buildReadiness.trim() : '';
+    const doctorFailed = Boolean(doc && doc.state === 'failed');
+    const notReady = doctorFailed || (readiness ? readiness !== 'ready' : faults.length > 0);
+    const repo = strOr(job && job.repository).trim() || strOr(job && job.source).trim();
+    return {
+      name: strOr(job && job.name).trim(),
+      folder: strOr(job && job.targetDir).trim(),
+      repo,
+      tracker: trackerSummary(job && job.tracker, tf),
+      faults,
+      readiness,
+      doctorFailed,
+      doctorReason: doc && typeof doc.reason === 'string' ? doc.reason.trim() : '',
+      notReady,
+      heldCount: heldCountOf(job),
+    };
+  }
+
+  function finishLinkHref(href, dest, sub, project, addressOf) {
+    if (typeof addressOf !== 'function') return null;
+    const u = new URL(addressOf(href, dest, sub));
+    const p = strOr(project).trim();
+    if (p) {
+      u.searchParams.set('project', p);
+      u.searchParams.set('repo', p);
+    }
+    return u.toString();
+  }
+
+  window.DASH_APP.part('project-wizard-state', () => ({
+    normalizeDetected,
+    looksLikeUrl,
+    usesTargetDir,
+    starterLabel,
+    proposeCreateFolder,
+    usesAuthPayload,
+    trackerSummary,
+    heldCountOf,
+    showFinishPage,
+    canOpenFinishLinks,
+    finishSummary,
+    finishLinkHref,
+    saveDraft,
+    clearDraft,
+    loadDraft,
+    validateCreateRepo,
+    validateTracker,
+    questionsOf,
+    validateProject,
+    buildSetupArgs,
+    buildStartPayload,
+  }));
+})();

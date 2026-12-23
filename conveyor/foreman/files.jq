@@ -12,8 +12,8 @@
 def strict: ($ARGS.named.strict // "") != "";
 def flags: "(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*";
 def vword: if strict then "(?!)" else "(?!-)\\S*[$`]" end;
-# The stack .k holds the open contexts: s and d quotes, c for (, C for $(, m for the second ( of a (( or $(( (arithmetic,
-# where << is a shift), b for a backtick, B for an escaped backtick (\`)
+# The stack .k holds the open contexts: s, q ($'...') and d quotes, c for (, C for $(, m for the second ( of a (( or $(( (arithmetic,
+# where << is a shift), P for ${...} (parameter expansion, where # starts no comment), b for a backtick, B for an escaped backtick (\`)
 # inside a backtick command, which only another \` ends (a \` in a b opens a B), a for a case up to its esac (a ) that
 # ends a case pattern ends no substitution), h for a # comment (a # that starts a word, out of quotes; quotes in it open
 # nothing, and it ends at the line's end or at the backtick it is in, where a backslash makes the next character text, so
@@ -26,15 +26,19 @@ def vword: if strict then "(?!)" else "(?!-)\\S*[$`]" end;
 # not make the # after it start a comment.
 def hex: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + if $c >= 97 then $c - 87 else $c - 48 end);
 def esc: "\\\\u(?<u>[0-9a-fA-F]{4})|\\\\x(?<x>[0-9a-fA-F]{2})|%(?<p>[0-9a-fA-F]{2})";
-# An escape of a backslash, a quote, a $ or a backtick is kept as it is written: bash decodes none out of a $'...'
-# quote, and in one it decodes \x and \u to plain text, so it escapes,
-# quotes and expands nothing (a %5C, also after a \, before a `$(` in a double-quoted gh api value, or a %27 on each
-# side of one, leaves the substitution one that runs). An escape of a space or a tab gives a no-break space: it is
-# still a space to each reader, but bash ends no word there, so unfiled reads no word break in it (`-Hx%20-o <url>` is
-# one header value, not an output file).
+def raw_esc: if .u then "\\u" + .u elif .x then "\\x" + .x else "%" + .p end;
+# An escape of a backslash, a quote, a $, a backtick, a #, a bash delimiter (;&|()<>{}) or a line break is kept as it is
+# written while parsing: bash decodes none out of a $'...' quote, so what decoded gives must never open a quote, comment,
+# parameter expansion, redirection or separator in sh_parts or scan. decode_sep decodes delimiters and line breaks only
+# after sh_parts has parsed the command, so bash -c $'x=repos/o/n\x3bgh api $x' still reaches filing_re and filed's text
+# read. An escape of a space or a tab gives a no-break space: it is still a space to each reader, but bash ends no word
+# there, so safe_one reads no word break in it (`-Hx%20-o <url>` is one header value, not an output file).
 def decoded: gsub(esc; ([.u // .x // .p | hex] | implode) as $d
-  | if $d | test("[\\\\'\"$`]") then (if .u then "\\u" + .u elif .x then "\\x" + .x else "%" + .p end)
+  | if $d | test("[\\\\'\"$`#;&|()<>{}\\n\\r]") then raw_esc
     elif $d | test("^[ \t]$") then ([160] | implode) else $d end);
+def decode_sep: gsub(esc; ([.u // .x // .p | hex] | implode) as $d
+  | if $d | test("[;&|()<>\\n\\r]") then $d else raw_esc end);
+def is_quote: . == "s" or . == "q" or . == "d";
 # A here-document (<< or <<- and its word, out of quotes, comments and arithmetic; <<< is a here-string) opens H at the
 # next newline that ends a line of the command, and the line that is its word (quotes and backslashes removed, tabs before
 # it removed for <<-) closes it, then the next pending one opens. When its word holds no quote or backslash, a backslash
@@ -47,17 +51,17 @@ def heredoc($c; $t; $e; $q; $n):
   if .r == "w" then (if $n == .d and ($e | not) and ($c | test("[\\s;&|()<>]")) then .hd += [{w: (.w | gsub("[\"'\\\\]"; "")), t: .t, q: (.w | test("[\"'\\\\]"))}] | .r = null else .w += $c end)
   elif .r == "o" then (if $c == "<" then .r = null elif $c == "-" and $q == "<" then .t = true elif $c == " " or $c == "\t" then .
     elif ($c | test("[\\n;&|()<>]")) then .r = null else .r = "w" | .w = $c | .d = $n end)
-  elif $c == "<" and $q == "<" and ($e | not) and ($t | test("^[sdhH]$") | not) and ((.k | map(select(test("^[mCb]$"))) | last) != "m")
+  elif $c == "<" and $q == "<" and ($e | not) and ($t | is_quote | not) and $t != "h" and $t != "H" and ((.k | map(select(test("^[mCb]$"))) | last) != "m")
   then .r = "o" | .t = false
   else . end
-  | if $c == "\n" and (.hd | length) > 0 and .r == null and ($e | not) and (.k[-1] // "") != "H" and ($t | test("^[sd]$") | not)
+  | if $c == "\n" and (.hd | length) > 0 and .r == null and ($e | not) and (.k[-1] // "") != "H" and ($t | is_quote | not)
     then .k += ["H"] | .l = "" else . end;
 def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: false, p: "", r: null, hd: [], he: false};
   (.k[-1] // "") as $t | .e as $e | .p as $q | (.k | length) as $n | ($c | test("\\s")) as $w
   | if ($c | length) > 1 then (if $t == "h" then . else ($c | decoded) as $d
-      | .o += [if ($d | test("\\s")) and ($t == "s" or $t == "d") then "_" else $d end] | .p = "a" end) | .e = false
-    elif .e then (if $c == "\n" and $t != "h" then . else (if $c == "`" and $t != "h" and any(.k[]; . == "b") then (if $t == "B" then .k |= .[:-1] else .k += ["B"] end) else . end)
-      | .o += [if $t == "h" then empty elif $w and ($t == "s" or $t == "d") then "_" else $c end]
+      | .o += [if ($d | test("\\s")) and ($t | is_quote) then "_" else $d end] | .p = "a" end) | .e = false
+    elif .e then (if $c == "\n" and $t != "h" and $t != "q" then . else (if $c == "`" and $t != "h" and any(.k[]; . == "b") then (if $t == "B" then .k |= .[:-1] else .k += ["B"] end) else . end)
+      | .o += [if $t == "h" then empty elif $w and ($t | is_quote) then "_" else $c end]
       | .p = (if $c == "$" and any(.k[]; . == "b") then "$" else "\\" end) end) | .e = false
     elif $t == "H" then (if .he then .he = false | (if $c == "\n" then . else .l += "\\" + $c end)
       elif $c == "\\" and (.hd[0].q | not) then .he = true elif $c != "\n" then .l += $c
@@ -66,33 +70,110 @@ def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: f
     elif $t == "h" then (if $c == "\n" then .k |= .[:-1] | .o += [$c] | .p = $c elif .k[-2] != "b" then . elif $c == "\\" then .e = true
       elif $c == "`" then .k |= .[:-2] | .o += [$c] | .p = "a" else . end)
     elif $t == "s" then (if $c == "\u0027" then .k |= .[:-1] else . end) | .o += [if $w then "_" else $c end] | .p = $c
+    elif $t == "q" then (if $c == "\\" then .e = true elif $c == "\u0027" then .k |= .[:-1] else . end) | .o += [if $w then "_" else $c end] | .p = (if $c == "\\" then .p else $c end)
     elif $t == "d" then (if $c == "\\" then .e = true elif $c == "\"" then .k |= .[:-1] elif $c == "`" then .k += ["b"]
       elif $c == "(" and .p == "$" then .k += ["C"] else . end) | .o += [if $w then "_" else $c end] | .p = (if $c == "\\" then .p else $c end)
-    elif $c == "#" and (.p | test("^$|[\\s;&|()<>`]")) then .k += ["h"] | .p = $c
+    elif $c == "#" and $t != "P" and (.p | test("^$|[\\s;&|()<>`]")) then .k += ["h"] | .p = $c
     else (if $t == "a" and ($c | test("[\\s;&|)`]")) and (.o | join("") | test("(^|[;&|()`\\n]|\\bin\\s)\\s*esac$")) then .k |= .[:-1] else . end)
       | (.k[-1] // "") as $t
-      | (if $c == "\\" then .e = true elif $c == "\u0027" then .k += ["s"] elif $c == "\"" then .k += ["d"]
-      elif $c == "`" then (if $t == "b" then .k |= .[:-1] else .k += ["b"] end) elif $c == "(" then .k += [if .p == "$" then "C" elif .p == "(" then "m" else "c" end]
+      | (if $c == "\\" then .e = true elif $c == "\u0027" then .k += [if .p == "$" then "q" else "s" end] elif $c == "\"" then .k += ["d"]
+      elif $c == "`" then (if $t == "b" then .k |= .[:-1] else .k += ["b"] end)
+      elif $c == "{" and .p == "$" then .k += ["P"] elif $c == "}" and $t == "P" then .k |= .[:-1]
+      elif $c == "(" then (if .p == "$" then .k += ["C"] elif $t == "P" and .p != "<" and .p != ">" then . else .k += [if .p == "(" then "m" else "c" end] end)
       elif $c == ")" and ($t == "c" or $t == "C" or $t == "m") then .k |= .[:-1]
       elif $w and (.o | join("") | test("(^|[;&|()`{!\\n]|\\b(do|then|else|if|elif|while|until|time)\\s)\\s*case$")) then .k += ["a"] else . end) | .o += [$c]
-      | .p = (if ($c == "`" and $t == "b") or ($c == ")" and $t == "C") then "a" elif $c == "\\" then .p else $c end)
+      | .p = (if ($c == "`" and $t == "b") or ($c == ")" and $t == "C") or ($c == "$" and .p == "$") then "a" elif $c == "\\" then .p else $c end)
     end | heredoc($c; $t; $e; $q; $n)) | .o + (if .k[-1] == "H" then [.l | scan] else [] end) | join("");
 # searches: each quoted part of the words of a search command (rg, grep, egrep, fgrep or git grep at the start of a
 # command) made _: its pattern is text it looks for, never a command (`rg 'gh issue create' f`). A double quote with a $,
 # a backtick or a backslash in it, and any word after one, are kept: a command substitution there runs.
 def searches: gsub("(?<c>(^|[;&|\\n({!`]|\\$\\()\\s*((do|then|else|elif|if|while|until|time)\\s+)*(rg|e?grep|fgrep|git\\s+grep)(?>\\s+(?>[^\\s;&|()<>'\"`$\\\\]|'[^']*'|\"[^\"`$\\\\]*\")+)*)";
   .c | gsub("'[^']*'|\"[^\"]*\""; "_"));
-def masked: if strict then scan else decoded | searches end;
+# sh_parts: splits bash text left-to-right into [{k, v}...] with no lookbehinds.
+# Kinds: "u" unquoted, "e" escaped pair (\.) outside quotes, "s" '...', "q" $'...', "d" "...",
+# "h" # comment (up to, not including, \n), "p" separator (; \n, or unredirected & or |).
+# Tracks .dol (odd unescaped `$` right before the current char) so `$$'` is PID + plain single quote while `$'`,
+# `$$$'` and `\$$'` open `$'...'`, .k (`P` for `${...}`, `C` for `$(...)`, `c` for `(...)`) so `#` starts no comment
+# inside `${...}`, and .p (last char, "a" after an escape or `$$`) so `#` starts a comment only at start of input or
+# after unescaped ASCII ` \t\n;&|(<>` `. An unclosed quote (such as an apostrophe in a here-doc body) is emitted as
+# unquoted text and the rest is re-scanned from after it with the saved context stack .qk, so later lines still split at
+# separators.
+def sh_parts:
+  def push($k; $v): if (.out | length) > 0 and .out[-1].k == $k then .out[-1].v += $v else .out += [{k: $k, v: $v}] end;
+  def addq($v): .out[-1].v += $v;
+  def run($p0; $k0):
+    reduce (match("\\\\(?s:.)|&>|\\n|;|#|'|\"|\\$|&|\\||\\{|\\}|\\(|\\)|[^\\\\\\n;#'\"$&|{}()]+|\\\\"; "g").string) as $t
+      ({out: [], q: "", p: $p0, dol: false, k: $k0, qk: []};
+      if .q == "h" then
+        if $t == "\n" then .q = "" | push("p"; $t) | .p = $t | .dol = false
+        elif ($t | startswith("\\")) and ($t | endswith("\n")) then addq("\\") | .q = "" | push("p"; "\n") | .p = "\n" | .dol = false
+        else addq($t) end
+      elif .q == "s" then
+        if $t == "'" or $t == "\\'" then addq($t) | .q = "" | .p = "'" | .dol = false
+        else addq($t) | .p = $t[-1:] end
+      elif .q == "q" then
+        if $t == "'" then addq($t) | .q = "" | .p = "'" | .dol = false
+        else addq($t) | .p = $t[-1:] end
+      elif .q == "d" then
+        if $t == "\"" then addq($t) | .q = "" | .p = "\"" | .dol = false
+        else addq($t) | .p = $t[-1:] end
+      elif ($t | startswith("\\")) and ($t | length) == 2 then
+        push("e"; $t) | if $t == "\\\n" then . else .p = "a" | .dol = false end
+      elif $t == "#" and (.k[-1] // "") != "P" and (.p | test("^$|[ \t\n;&|(<>`]")) then
+        .out += [{k: "h", v: "#"}] | .q = "h" | .p = "#" | .dol = false
+      elif $t == "'" then
+        if .dol then
+          (if (.out | length) > 0 and .out[-1].k == "u" and (.out[-1].v | endswith("$"))
+           then .out[-1].v |= .[:-1] | .out += [{k: "q", v: "$'"}]
+           else .out += [{k: "q", v: "'"}] end)
+          | .q = "q" | .qk = .k | .p = "'" | .dol = false
+        else .out += [{k: "s", v: "'"}] | .q = "s" | .qk = .k | .p = "'" | .dol = false end
+      elif $t == "\"" then
+        .out += [{k: "d", v: "\""}] | .q = "d" | .qk = .k | .p = "\"" | .dol = false
+      elif $t == "$" then
+        push("u"; $t) | if .dol then .p = "a" | .dol = false else .p = "$" | .dol = true end
+      elif $t == "{" and .dol then
+        push("u"; $t) | .k += ["P"] | .p = $t | .dol = false
+      elif $t == "}" and (.k[-1] // "") == "P" then
+        push("u"; $t) | .k |= .[:-1] | .p = $t | .dol = false
+      elif $t == "(" then
+        push("u"; $t) | (if .dol then .k += ["C"] elif (.k[-1] // "") == "P" and .p != "<" and .p != ">" then . else .k += ["c"] end) | .p = $t | .dol = false
+      elif $t == ")" and ((.k[-1] // "") == "C" or (.k[-1] // "") == "c") then
+        push("u"; $t) | .k |= .[:-1] | .p = $t | .dol = false
+      elif $t == ";" or $t == "\n" or ($t == "&" and (.p != "<" and .p != ">")) or ($t == "|" and .p != ">") then
+        push("p"; $t) | .p = $t | .dol = false
+      else
+        push("u"; $t) | .p = $t[-1:] | .dol = false
+      end)
+    | if (.q | is_quote) then
+        .out[-1] as $last | .qk as $qk
+        | (if $last.k == "q" and ($last.v | startswith("$'")) then ["$'", $last.v[2:]] else [$last.v[:1], $last.v[1:]] end) as [$op, $rest]
+        | (.out[:-1] | if length > 0 and .[-1].k == "u" then .[:-1] + [{k: "u", v: (.[-1].v + $op)}] else . + [{k: "u", v: $op}] end)
+          + ($rest | run($op[-1:]; $qk))
+      else .out end;
+  run(""; []) | map(select(.v != ""));
+# cont: joins bash line continuations (backslash + newline outside single quotes, $'...' quotes and comments) before
+# decoded runs, so a newline decoded from \\x0a, \\u000a or \\%0a after a backslash is never stripped as a continuation.
+def cont:
+  sh_parts | map(
+    if .k == "e" then (if .v == "\\\n" then "" else .v end)
+    elif .k == "d" then (.v | gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // ""))
+    else .v end)
+  | join("");
+def masked: if strict then scan else cont | decoded | searches end;
 # cmds: the command cut at each `;`, `&`, `|` and newline that ends a command; the `&` of a redirection (`&>x`, `2>&1`,
-# `<&3`) and the `|` of `>|x` are part of the redirection, not an end. A backslash and newline are removed before it,
-# as bash joins the two lines into one command.
+# `<&3`) and the `|` of `>|x` are part of the redirection, not an end.
 def cmds: [splits(";|\\n|(?<![<>])&(?!>)|(?<!>)\\|")];
-# qcmds: cmds, with no cut inside a quote or after a backslash, where bash ends no command: a `gh api` edit whose quoted
-# body has a newline or a `;` stays one command, so unfiled can read it whole. A quote with no end is one character.
-# unfiled reads it, which drops a command only when the whole of it is read (call), and globbed reads it. quoted: a
-# single-quoted text, or a double-quoted one with a character after a backslash as text.
-def quoted: "'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"";
-def qcmds: [match("(?:\(quoted)|\\\\(?s:.)|[^;\\n&|'\"\\\\]|(?<=[<>])&|&(?=>)|(?<=>)\\||['\"\\\\])+"; "g").string];
+# qcmds: cmds, with no cut inside a quote, a # comment or after a backslash, where bash ends no command: a `gh api` edit
+# whose quoted body has a newline or a `;` stays one command, so kept_tokens can read it whole, while a quote inside a
+# # comment pairs with nothing on the next line.
+def qtokens:
+  reduce sh_parts[] as $t ({out: [], c: "", s: ""};
+    if $t.k == "p" then (if .c != "" then .s += $t.v else . end)
+    elif .s != "" then .out += [{c: .c, s: .s}] | .c = $t.v | .s = ""
+    else .c += $t.v end)
+  | (if .c != "" then .out += [{c: .c, s: .s}] else . end) | .out;
+def qcmds: [qtokens[].c];
 # call($prog; $flag; $end): a whole command that is $prog with only the flags $flag reads and one endpoint $end (after a
 # `do`, `then`, `(`, `{`, `!` or `x=$(`); a word neither reads leaves it a filing. It reads the command with its quotes,
 # as only they show that an expansion stays one word. api: call for `gh api`. anyflag: each flag of gh api with its
@@ -106,8 +187,18 @@ def lch: "[\\w@%+=:,./-]";
 # redir: a redirection (`2>err`, `>>log`, `<in`, `&>out`, `2>&1`, `>&-`), which adds no argument, so call reads it as
 # a flag; its target is lch, single-quoted text, double-quoted text with no expansion or a file descriptor. A here-doc,
 # a here-string, a process substitution or a target with an expansion is no redir, and leaves the command a filing.
-def redir: "\\s+[0-9]*(>>?|>\\||&>>?|<|[<>]&)\\s*(\(lch)+|'[^']*'|\"[^\"$`\\\\]*\"|&?[0-9]+-?|&-)(?=\\s|$)";
-def call($prog; $flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*\($prog)(?>\($flag)|\(redir))*\\s+\($end)(?>\($flag)|\(redir))*[\\s)]*$";
+def redir_op: "[0-9]*(>>?|>\\||&>>?|<|[<>]&)";
+def redir_target: "(\(lch)+|'[^']*'|\"[^\"$`\\\\]*\"|&?[0-9]+-?|&-)";
+def redir_pat($op): "\\s+\($op)\\s*\(redir_target)(?=\\s|$)";
+def redir: redir_pat(redir_op);
+# redir_after: a redirection immediately after `)` in a subshell (bash needs no space there), allowing another
+# redirection, `)`, whitespace or end right after its target.
+def redir_after: "(?>\(redir_op)\\s*\(redir_target)(?=\\s|[)0-9><&]|$))";
+# outredir: output-only redirections (no <, <&, <> or fd 0), so a curl -K - pair keeps its stdin from the pipe.
+def outredir: redir_pat("(?:[1-9][0-9]*(?:>>?|>\\||>&)|>>?|>\\||>&|&>>?)");
+def callprefix: "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*";
+def call_r($prog; $flag; $end; $r): "\(callprefix)\($prog)(?>\($flag)|\($r))*\\s+\($end)(?>\($flag)|\($r))*[\\s)]*$";
+def call($prog; $flag; $end): call_r($prog; $flag; $end; redir);
 def api($flag; $end): call("gh\\s+api"; $flag; $end);
 def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
 # curlopt($f; $v): curlget's flags with no value, and the flags $f with a value of the form $v (curlsend reads more
@@ -123,7 +214,7 @@ def wgetget:"\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|h
 def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?(?>(?:[^\\s\\\\'\"$`*?\\[{}<>()]|'[^']*'|\"(?:[^\"$`\\\\]|\\\\(?s:.))*\"|['\"])+))(?=\\s|$)";
 def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
 # An endpoint word: wch is a character of it that is no space, `$`, backtick, quote or backslash (a glob or brace list
-# character can be one: globbed reads a `gh api` with one as a filing before unfiled drops it), sch one of a host, owner
+# character can be one: globbed reads a `gh api` with one as a filing before kept_tokens drops it), sch one of a host, owner
 # or repo name (a letter, digit, `_`, `.` or `-`: no `?` or `#` ends the path there), and dvar a $name or ${name}, which
 # inside double quotes stays one word. endword($p; $d): the word $p bare or in single quotes, or $d in double quotes.
 # An unquoted variable or a command substitution leaves the command a filing.
@@ -152,22 +243,94 @@ def opath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|(?!\\.\\.?(?!\(sch
 def sval: "(\(lch)+|'[^']*'|\"([^\"$`\\\\]|\(dvar))*\")";
 def curlsend: curlopt("-[sSLfiIknv]*[HoudX]|--(header|output|user|request|data|data-raw|data-binary|data-ascii|json)(?![\\w-])"; sval);
 def otherhost: "https?://(?!\(sch)*(?i:github))\(sch)+(:[0-9]+)?(?!\(lch)*(?i:/repos/|/graphql|/api/v3|\\.\\.))(/\(lch)*)?";
-# unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
-# or `.../issues/comments`, any method, the path written out), a `gh api` on a repository path with no issues part
-# (opath, any method), a `gh api` GET of any path (in double quotes, variables
-# in it), a curl or wget GET of one URL (in double quotes, variables in it), a curl GET of one URL with its data in the
-# query (curlq, with a curlg before or after the URL), and a curl of one URL on a host that is not GitHub's (curlsend,
-# otherhost). A command with a space out of quotes that bash ends no word at (any but a space, a tab or a newline, such
-# as the no-break space of a decoded %20) is kept: the readers would read two words where bash passes one.
-def unfiled: qcmds | map(select((gsub(quoted; "") | test("[^\\S \t\n]"))
-    or (test(api(anyflag; endword(ipath; ipath)))
+# cfgok: a literal `printf` (optional `--`, format string, optional sval args with no newline or quote) or `echo`
+# (optional `-n`/`-E`/`--`, literal text with only dvar or `\"` in double quotes) whose every line is blank, a comment,
+# or an allowed curl config directive (no url, config, next, or short flag), with no forbidden backslash escape or
+# printf `%` specifier other than `%s` / `%%`. csp allows `_` in strict mode where scan turns quoted spaces into `_`.
+def csp: if strict then "[ \\t_]" else "[ \\t]" end;
+def cfgbool: "silent|show-error|fail|location|head|verbose|compressed|insecure|netrc";
+def cfgkv: "header|user|proxy-user|oauth2-bearer|user-agent|cookie|referer|request|data|data-raw|data-binary|data-ascii|data-urlencode|json|output|max-time|connect-timeout|retry|\(cfgbool)";
+def cfgline: test("^\(csp)*(?:#.*|(?:--)?(?:\(cfgkv))(?:(?:\(csp)*[=:]\(csp)*|\(csp)+)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|\(lch)+))|(?:--)?(?:\(cfgbool)))?\(csp)*$");
+def cfgval($raw):
+  if ($raw | startswith("'")) and ($raw | endswith("'")) then $raw[1:-1]
+  elif ($raw | startswith("\"")) and ($raw | endswith("\"")) then $raw[1:-1] | gsub("\\\\(?<c>[\"\\\\])"; .c)
+  else $raw end;
+def cfgfmt_ok:
+  (test("\\\\(?![nt\"\\\\])") | not)
+  and (gsub("%%"; "") | test("%(?!s)") | not)
+  and (gsub("\\\\\\\\"; "_") | split("\n") | map(split("\\n")) | add // [] | all(cfgline));
+def cfgtext_ok:
+  (test("\\\\") | not)
+  and (split("\n") | all(cfgline));
+def cfgarg_safe: "(\(lch)+|'[^'\"\\n]*'|\"([^\"$`\\\\\\n]|\(dvar))*\")";
+def cfg_printf:
+  any(capture("\(callprefix)printf(?:\\s+--)?\\s+(?<fmt>'[^']*'|\"(?:[^\"$`\\\\]|\\\\[nt\"\\\\])*\"|\(lch)+)(?:\\s+\(cfgarg_safe))*\\s*$");
+    (.fmt | cfgval(.)) | cfgfmt_ok);
+def cfg_echo:
+  any(capture("\(callprefix)echo(?:\\s+-[nE]+)*(?:\\s+--)?\\s+(?<w>(?:'[^']*'|\"(?:[^\"$`\\\\\\n]|\\\\\"|\(dvar))*\"|\(lch)+)+)\\s*$");
+    (.w | [match("'[^']*'|\"(?:[^\"$`\\\\\\n]|\\\\\"|\(dvar))*\"|\(lch)+"; "g").string | cfgval(.)] | join("")) | cfgtext_ok);
+def cfgok: cfg_printf or cfg_echo;
+def curlcfgflag: "\\s+(-[sSLfiIknv]*K\\s*-|--config(=|\\s+)-)(?=\\s|$)";
+def curlk: "(?:\(curlsend)|\(curlcfgflag))";
+# checkissue_ok: `foreman check-issue` (including `foreman.sh ask <project> foreman check-issue` and `conveyor.sh foreman
+# check-issue`) files nothing, unless its arguments hold a command substitution, process substitution, or heredoc
+# outside single quotes.
+def checkissue_lead: "^[\\s({!]*((?:do|then|else|elif|if|while|until|time)\\s+)*";
+def checkissue: "\(callprefix)(?:bash\\s+)?(?:\(lch)+/)?(?:foreman\\.sh\\s+ask\\s+[\\w.-]+\\s+|conveyor\\.sh\\s+)?foreman\\s+check-issue(?=[\\s)]|$)";
+# args_unsafe: checks arguments using bash quoting rules (# comments, $'...' quotes, single/double quotes, escapes) so
+# a `$(` between apostrophes inside double quotes, after `$'\''`, or after `$$'\'` is caught.
+def args_unsafe:
+  sh_parts | map(
+    if .k == "d" then (.v[1:-1] | gsub("\\\\(?s:.)"; ""))
+    elif .k == "u" or .k == "p" then .v
+    else "" end)
+  | join("")
+  | test("\\$\\(|`|[<>]\\(|(?<![<])<<");
+# close_extra: true when an unquoted `)` is followed by anything other than whitespace, redirections (with or without
+# space after `)`), `#` comments or more closing `)`, so `out=$(foreman check-issue a.md) gh issue create ...` is never
+# dropped while `(cd /x && foreman check-issue "$f")2>&1 | tail -5` and `(foreman check-issue "$f")>/tmp/out` pass.
+def close_extra:
+  sh_parts | reduce .[] as $p ({seen: false, tail: ""};
+    if .seen then (if $p.k == "h" then . else .tail += $p.v end)
+    elif $p.k == "u" and ($p.v | contains(")")) then
+      .seen = true | .tail = ($p.v | sub("^[^)]*\\)"; ""))
+    else . end)
+  | .seen and (.tail | test("^(\(redir_after)|[\\s)])*$") | not);
+def checkissue_plain: test(checkissue) and (sub(callprefix; "") | (args_unsafe | not) and (close_extra | not));
+# kept_tokens: the commands (with trailing separators) that file no issue, dropping single commands that safe_one clears
+# and adjacent `printf|echo | curl -K - <otherhost>` pairs joined by a single `|`. Dropped commands: a `gh api` on one
+# issue or the comments (`repos/<owner>/<repo>/issues/<n>` or `.../issues/comments`, any method, the path written out),
+# a `gh api` on a repository path with no issues part (opath, any method), a `gh api` GET of any path (in double quotes,
+# variables in it), a curl or wget GET of one URL (in double quotes, variables in it), a curl GET of one URL with its
+# data in the query (curlq, with a curlg before or after the URL), a curl of one URL on a host that is not GitHub's
+# (curlsend, otherhost), that same curl with `-K -` piped from a literal `printf` or `echo` passing cfgok, and `foreman
+# check-issue`. A command with a space out of quotes that bash ends no word at (any but a space, a tab or a newline,
+# such as the no-break space of a decoded %20) is kept: the readers would read two words where bash passes one.
+def badspace:
+  sh_parts | map(select((.k | is_quote) | not) | .v) | join("") | test("[^\\S \t\n]");
+def safe_one(ci):
+  (badspace | not)
+  and (test(api(anyflag; endword(ipath; ipath)))
     or test(api(anyflag; endword(opath; opath)))
     or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
     or test(call("curl"; curlget; weburl))
     or test(call("curl(?>\(curlq)|\(redir))*\(curlg)"; curlq; weburl))
     or test(call("curl"; curlq; "\(weburl)(?>\(curlq)|\(redir))*\(curlg)"))
     or test(call("curl"; curlsend; endword(otherhost; otherhost)))
-    or test(call("wget"; wgetget; weburl)) | not))) | join(";");
+    or test(call("wget"; wgetget; weburl))
+    or ci);
+def curlk_pair($prev; $cur):
+  $prev.s == "|"
+  and ($prev.c | (badspace | not) and cfgok)
+  and ($cur.c | (badspace | not) and test(call_r("curl"; curlk; endword(otherhost; otherhost); outredir)));
+def kept_tokens(ci):
+  qtokens as $ts
+  | reduce range(0; $ts | length) as $i ({skip: false, out: []};
+      if .skip then .skip = false
+      elif ($i + 1 < ($ts | length)) and curlk_pair($ts[$i]; $ts[$i + 1]) then .skip = true
+      elif ($ts[$i].c | safe_one(ci)) then .
+      else .out += [$ts[$i]] end)
+  | .out;
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 # globbed: a `gh api` command with a glob (`*`, `?`, `[`) or a brace list (a `{` with a `,` or `..` after it in its word)
@@ -175,7 +338,7 @@ def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+ap
 # the filing test below cannot read (`gh api -X POST repos/o/n/issue[s] -f title=x`, with a file of that name). A quoted
 # part and an escaped character are text, and gh's `{owner}` has no comma. With strict, a PATCH is dropped, as unedits
 # drops it.
-def globbed: qcmds | map(gsub("\(quoted)|\\\\(?s:.)"; "_")) | join(";") | unedits | cmds
+def globbed: qcmds | map(sh_parts | map(if .k == "u" then .v else "_" end) | join("")) | join(";") | unedits | cmds
   | any(test("\\bgh(-write)?\(flags)\\s+api(?!\\S)") and test("[*?\\[]|\\{\\S*(,|\\.\\.)"));
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
 # textdoc: a whole command that is `cat`, redirections (redir) and one here-document whose word is quoted ('EOF' or "EOF"), its body
@@ -186,20 +349,85 @@ def textdoc: split("\n") as $l
   | any($l[0] | capture("^\\s*cat(?>\(redir))*\\s+<<(?<t>-?)\\s*(?<q>['\"])(?<w>[\\w.-]+)\\k<q>(?>\(redir))*\\s*$");
     . as $h | $l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w]) as $i
     | $i == null or ($l[$i + 2:] | all(. == "")));
+def strip_quotes: gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "");
+def issue_var_re: "\\bissue\(flags)\\s+\(vword)";
+def gh_filing_re: "\\b(issue\(flags)\\s+(create|new)\\b|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))";
+def filing_re: "(\(gh_filing_re)|\(issue_var_re))";
+def issues_re: "repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])";
+def curl_k_re: "\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)";
+def wget_cfg_re: "\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)";
+def expand_re: "\\bcurl\\b.*\\s--expand-(url|request-target)(?![\\w-])";
+def url_computed:
+  gsub("\\s+(--?(?:request|header|data(?:-raw|-binary|-ascii|-urlencode)?|json|output|user|max-time|connect-timeout|retry|retry-delay|retry-max-time|form|upload-file|cookie|cookie-jar|user-agent|referer|resolve|connect-to|write-out|proxy|proxy-user|oauth2-bearer|cacert|cert|key|capath|interface|range|dump-header|trace|trace-ascii)|-[sSLfiIknvGV]*[XHdmouAFbeEwT])(?:=|\\s+)?(?:'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\S+)"; " ")
+  | gsub("\\s+(-[sSLfiIknvGV]+|--[a-z][a-z-]*)(?=\\s|$)"; " ")
+  | test("[$`]");
+def cmd_why_s($raw; $s):
+  if ($s | test("\\bcurl\\b.*\\s(-[a-zA-Z]*K\\s*-|--config(=|\\s+)-)(?=\\s|$)")) then
+    "this curl reads a config from stdin (-K -), which the hook cannot read (pipe a literal printf or echo with no url line, or remove -K), so it may be an issue filing"
+  elif ($s | test(curl_k_re)) then
+    "this curl reads a config file (-K/--config), which the hook cannot read, so it may be an issue filing"
+  elif ($s | test(wget_cfg_re)) then
+    "this wget reads a config or input file, which the hook cannot read, so it may be an issue filing"
+  elif ($s | test(expand_re) and test("\\{\\{") and writes) then
+    "this curl expands its address (--expand-url or --expand-request-target), so its address is computed and it may be an issue filing"
+  elif ($s | test("\\bcurl\\b") and test("[$`]") and writes) then
+    if ($raw | url_computed) then
+      "this curl's address is computed, so it may be an issue filing"
+    elif ($s | test(issues_re)) then
+      "this curl writes to a GitHub issues or GraphQL address, so it may be an issue filing"
+    else
+      "this curl sends a write with a variable or command substitution, so it may be an issue filing"
+    end
+  elif ($s | test("\\bwget\\b") and test("[$`]") and writes) then
+    if ($s | test(issues_re)) then
+      "this wget writes to a GitHub issues or GraphQL address, so it may be an issue filing"
+    else
+      "this wget sends a write with a variable or command substitution, so it may be an issue filing"
+    end
+  elif ($s | test(issues_re)) then
+    "this command names a GitHub issues or GraphQL endpoint, so it may be an issue filing"
+  elif ($s | test(issue_var_re)) then
+    "this command has a variable or command substitution after the word issue, so it may be an issue filing"
+  else null end;
+def cmd_why:
+  . as $raw
+  | ($raw | decode_sep) as $d
+  | cmd_why_s($raw; $d | strip_quotes | unedits)
+    // (if $d != $raw then cmd_why_s($raw; $raw | strip_quotes | unedits) else null end);
+def match_filing:
+  test(filing_re)
+  or test(issues_re)
+  or (cmds | any(test(curl_k_re) or test(wget_cfg_re)
+    or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)
+    or (test(expand_re) and test("\\{\\{") and writes)));
+def kept_filing($kept; $g):
+  ($kept | map(.c) | join(";")) as $raw
+  | ($raw | decode_sep) as $d
+  | $g or ($d | strip_quotes | unedits | match_filing)
+    or ($d != $raw and ($raw | strip_quotes | unedits | match_filing));
+# checkissue_dq: double-quoted capture `out="$(foreman check-issue ...)"` (including `| head -5`) stays one token in
+# qtokens, so unwrap it only when the whole token ends at `)"`, holds no unsafe arg or text after `)`, runs a
+# checkissue_plain command, and has no filing anywhere in its inner tokens.
+def checkissue_dq:
+  any(capture("\(checkissue_lead)\\w+=\"\\$\\(\\s*(?<inner>(?s:.*))\\)\"\\s*$");
+    .inner
+    | (args_unsafe | not)
+    and (close_extra | not)
+    and (qtokens | any(.c | checkissue_plain))
+    and (kept_filing(kept_tokens(checkissue_plain); globbed) | not));
+def checkissue_ok: checkissue_plain or checkissue_dq;
 # With --arg text 1 (and strict) it prints the command as masked reads it, and tests nothing: filed counts the
 # `issue create` calls in that text, so a quoted body that shows one is no call.
-.tool_input.command // "" | if strict and textdoc then "" else masked end | if ($ARGS.named.text // "") != "" then . else .
-# A backslash and newline are joined before unfiled cuts the command (qcmds), as bash joins the two lines; an escaped
-# backslash (`\\`) before a newline is kept, so that newline still ends the command.
-| gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
-# globbed reads the commands before unfiled drops any: a read's bare endpoint or flag value can hold a brace list
+# With --arg why 1 it prints JSON describing why the command stayed a possible filing: {"kind":"gh"} for a gh filing
+# or globbed command, {"kind":"other","part":<command>,"why":<reason>} for a non-gh command, or null.
+.tool_input.command // "" | if strict and textdoc then "" else masked end | if ($ARGS.named.text // "") != "" then decode_sep else
+# globbed reads the commands before kept_tokens drops any: a read's bare endpoint or flag value can hold a brace list
 # that bash makes into a post (`gh api {repos/o/n/issues,-f,title=x}`).
-| globbed as $g
-| unfiled
-| gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "")
-| unedits
-| $g or test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")
-  or test("repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])")
-  or (cmds | any(test("\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)") or test("\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)")
-    or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)
-    or (test("\\bcurl\\b.*\\s--expand-(url|request-target)(?![\\w-])") and test("\\{\\{") and writes))) end
+globbed as $g
+| kept_tokens(checkissue_ok) as $kept
+| if ($ARGS.named.why // "") != "" then
+    if $g or ($kept | map(.c) | join(";") | decode_sep | strip_quotes | unedits | test(gh_filing_re)) then {kind: "gh"}
+    else ($kept | map((.c | sub("^\\s+"; "") | sub("\\s+$"; "")) as $p | (.c | cmd_why) as $w | select($w != null) | {kind: "other", part: $p, why: $w}) | first // null) end
+  else
+    kept_filing($kept; $g)
+  end end
