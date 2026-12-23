@@ -906,7 +906,11 @@ Conveyor runs once per machine, and each project is a record of the host file. S
 user unit on Linux, a launchd agent on macOS. On Linux or WSL2 without `systemd --user`, it stops no service, writes
 no unit file, and prints foreground commands instead ([WSL2](#wsl2)). Install it while no card is in flight.
 
-When the service already runs, `install-service` writes its file on the project's commit. If the running service is
+When the service already runs, `install-service` writes its file on the project's commit. It leaves out of the
+service's `PATH` every folder under `~/.claude/` and every folder that does not exist. When the unit file already
+exists, `install-service` starts from its `PATH` and appends only existing folders outside `~/.claude/` that hold a
+tool Conveyor needs and that the old `PATH` lacks. If a folder under `~/.claude/` is the only place that holds a tool
+Conveyor needs, `install-service` still leaves it out and prints a warning naming the missing tool. If the running service is
 on an older commit, or runs with no commit (for example from a checkout), `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
 bootout` and `launchctl bootstrap` on macOS. For an older commit, the restart stops every project's loop and the cards the service runs. Conveyor
 picks those cards again, and their work is kept. If the old service left a loop or a card process behind, for example

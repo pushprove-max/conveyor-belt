@@ -531,7 +531,8 @@ stalenote() { # [live]
 # when the pack follows the plugin's main (the service keeps that install: prune()), or, when the pack pins and follows
 # nothing and a service of before runs the repo's own checkout's conveyor.sh, from that conveyor.sh (the repo is then
 # recorded as run from its checkout), and that repo becomes a record of the host file (hostadd) if it is not one: a systemd user unit on Linux, a launchd agent on macOS, both
-# named conveyor-machine. Either names this bash and this PATH, as a service starts with a bare PATH (gh, jq, git,
+# named conveyor-machine. Either names this bash and a filtered PATH (service_build_path: drops ~/.claude/ and missing
+# folders, keeps an existing file's PATH and appends only needed tools), as a service starts with a bare PATH (gh, jq, git,
 # claude, codex, and on macOS the GNU tools), and the data and config folders this was called with, where the loops
 # find their installs and the host file. Each project's loop restarts itself on its own pack's pin.
 # It replaces the per-project services of before: each other user unit or agent that runs Conveyor's `serve` has its
@@ -566,7 +567,7 @@ ownckout() {
 }
 . "${BASH_SOURCE[0]%/*}/installsystemd.sh" || return 1
 installservice() {
-  local repo pin code name=conveyor-machine f o m s uid why re='' ms='' re_pid='' re_why='' re_ran='' ck=0 i host_mode='' sd_rc=0 base board_s term_s left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config}
+  local repo pin code name=conveyor-machine f o m s uid why re='' ms='' re_pid='' re_why='' re_ran='' ck=0 i host_mode='' sd_rc=0 base board_s term_s left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config} host_os=${CONVEYOR_HOST_OS:-$(uname -s)}
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: install-service runs in the checkout of a project to serve" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
@@ -613,7 +614,7 @@ installservice() {
   fi
   # Per system: the services of before (olds), and how one is stopped (oldstop: 1 when it could not be; one not
   # running is passed by: oldon) and started again (oldstart), and how the machine's is written and started (machinego).
-  if [ "$(uname -s)" = Darwin ]; then
+  if [ "$host_os" = Darwin ]; then
     uid=$(id -u); f=$HOME/Library/LaunchAgents/$name.plist
     for o in "$HOME"/Library/LaunchAgents/conveyor.*.plist; do
       [ -f "$o" ] && [ "$o" != "$f" ] && grep -qF '<string>serve</string>' "$o" || continue
@@ -626,7 +627,9 @@ installservice() {
       echo "conveyor: left the per-project agent $l: it could not be stopped; stop it with launchctl bootout gui/$uid/$l, then run install-service again" >&2; return 1; }
     oldstart() { launchctl bootstrap "gui/$uid" "$1"; }
     machinego() {
+      local svc_path
       mkdir -p "$(dirname "$f")" "$HOME/Library/Logs" || return 1
+      svc_path=$(service_build_path "$f" "$PATH" "$host_os") || return 1
       xml() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<<"$1"; }
       cat > "$f" <<PLIST || return 1
 <?xml version="1.0" encoding="UTF-8"?>
@@ -639,7 +642,7 @@ installservice() {
   <key>WorkingDirectory</key><string>$(xml "$repo")</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>$(xml "$PATH")</string>
+    <key>PATH</key><string>$(xml "$svc_path")</string>
     <key>XDG_DATA_HOME</key><string>$(xml "$data")</string>
     <key>XDG_CONFIG_HOME</key><string>$(xml "$conf")</string>
   </dict>
@@ -668,7 +671,9 @@ PLIST
       echo "conveyor: left the per-project unit ${1##*/}: it could not be stopped; stop it with systemctl --user disable --now ${1##*/}, then run install-service again" >&2; return 1; }
     oldstart() { systemctl --user enable --now "${1##*/}"; }
     machinego() {
+      local svc_path
       mkdir -p "$(dirname "$f")" || return 1
+      svc_path=$(service_build_path "$f" "$PATH" "$host_os") || return 1
       # systemd expands % in every line and $ in ExecStart: each is doubled to stand for itself. Inside double quotes it
       # reads \ and \" as escapes: qt escapes both.
       pc() { printf '%s' "${1//%/%%}"; }; qt() { local s; s=$(pc "$1"); s=${s//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }
@@ -680,7 +685,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=$(pc "$repo")
-Environment="PATH=$(qt "$PATH")"
+Environment="PATH=$(qt "$svc_path")"
 Environment="XDG_DATA_HOME=$(qt "$data")"
 Environment="XDG_CONFIG_HOME=$(qt "$conf")"
 ExecStart="$(dl "$BASH")" "$(dl "$code")" machine
