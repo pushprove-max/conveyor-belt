@@ -311,7 +311,9 @@ class ProjectUnitTests(unittest.TestCase):
             spec = json.loads(out.getvalue())
             self.assertEqual(spec["kind"], "create")
             self.assertEqual(spec["home"], "local")
+            self.assertEqual(spec["starterKind"], "builtin")
             self.assertEqual(spec["starter"], "python")
+            self.assertEqual(spec["safeStarter"], "python")
             self.assertEqual(spec["setupArgs"], ["--owner", "Dana"])
             self.assertEqual(spec["repoDir"], os.path.join(data_home, "conveyor", "repos", "demo.git"))
             with open(ans, "w", encoding="utf-8") as fh:
@@ -457,6 +459,53 @@ class ProjectUnitTests(unittest.TestCase):
                         "--home", "https://github.com/example/empty.git", "--answers", no_auth, "--has-token",
                     ]
                 )
+
+
+    def test_validate_create_starter_template_url(self):
+        # Bug caught: _validate-create rejected template addresses allowed by project inspect, failed to redact
+        # userinfo in safeStarter, or accepted schemes/passwords/paths that project inspect refuses.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "app")
+            ans = os.path.join(tmp, "answers.json")
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({"setupArgs": ["--owner", "Dana"]}, fh)
+            valid_cases = (
+                ("https://github.com/example/tpl.git", "https://github.com/example/tpl.git"),
+                ("https://alice@github.com/example/tpl.git", "https://github.com/example/tpl.git"),
+                ("ssh://git@git.example.com/team/tpl.git", "ssh://git@git.example.com/team/tpl.git"),
+                ("git@git.example.com:team/tpl.git", "git@git.example.com:team/tpl.git"),
+            )
+            for starter_url, want_safe in valid_cases:
+                with (
+                    self.subTest(starter_url=starter_url),
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+                ):
+                    rc = project._cmd_validate_create(
+                        [
+                            "--name", "demo", "--folder", folder, "--starter", starter_url,
+                            "--home", "local", "--answers", ans,
+                        ]
+                    )
+                    self.assertEqual(rc, 0)
+                    spec = json.loads(out.getvalue())
+                    self.assertEqual(spec["starterKind"], "url")
+                    self.assertEqual(spec["starter"], starter_url)
+                    self.assertEqual(spec["safeStarter"], want_safe)
+            for bad_starter in (
+                "ruby",
+                "file:///tmp/tpl.git",
+                "http://example.com/org/tpl.git",
+                "https://user:pass@github.com/example/tpl.git",
+                "-bad",
+                folder,
+            ):
+                with self.subTest(bad_starter=bad_starter), self.assertRaises(project._UsageError):
+                    project._cmd_validate_create(
+                        [
+                            "--name", "demo", "--folder", folder, "--starter", bad_starter,
+                            "--home", "local", "--answers", ans,
+                        ]
+                    )
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ _USAGE = (
     "usage: conveyor.sh project inspect <folder | address> --json\n"
     "       conveyor.sh project options --json\n"
     "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
-    "       conveyor.sh project create --name <name> --folder <path> --starter node|python --home local|<repository address> --answers <file> [--token-stdin]\n"
+    "       conveyor.sh project create --name <name> --folder <path> --starter node|python|<template address> --home local|<repository address> --answers <file> [--token-stdin]\n"
     "       conveyor.sh project status <job id> --json\n"
     "       conveyor.sh project retry <job id> [--token-stdin]"
 )
@@ -718,6 +718,7 @@ def _cmd_validate_create(args: list[str]) -> int:
         _contains_key,
         _validate_setup_args,
         _validate_url_no_creds,
+        _validate_url,
         _validate_auth_ref_spec,
         _validate_add_tracker,
     )

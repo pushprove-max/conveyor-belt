@@ -388,17 +388,21 @@ _pa_check_tracker() { # <spec_json> <target_dir> <kind>
 }
 
 _pa_step_check() { # <spec_json>
-  local spec=$1 kind source dir name root gn ge msg='' home='' starter='' repo_dir=''
+  local spec=$1 kind source dir name root gn ge msg='' home='' starter='' starter_kind='' safe_starter='' repo_dir=''
   IFS=$'\037' read -r kind source dir name < <(
     jq -r '[.kind, .source, .targetDir, .name] | join("\u001f")' <<<"$spec"
   )
   _pa_check_host_name "$name" || return 1
   if [ "$kind" = create ]; then
-    IFS=$'\037' read -r home starter repo_dir < <(
-      jq -r '[.home // "", .starter // "", .repoDir // ""] | join("\u001f")' <<<"$spec"
+    IFS=$'\037' read -r home starter starter_kind safe_starter repo_dir < <(
+      jq -r '[.home // "", .starter // "", .starterKind // "", .safeStarter // "", .repoDir // ""] | join("\u001f")' <<<"$spec"
     )
     [ "$home" = local ] || [ "$home" = url ] || { echo "unsupported home '$home'"; return 1; }
-    [ -d "$HERE/starters/$starter" ] || { echo "starter '$starter' not found at $HERE/starters/$starter"; return 1; }
+    case $starter_kind in
+      builtin) [ -d "$HERE/starters/$starter" ] || { echo "starter '$starter' not found at $HERE/starters/$starter"; return 1; } ;;
+      url) _pa_check_template_remote "$starter" "$safe_starter" || return 1 ;;
+      *) echo "unsupported starterKind '$starter_kind'"; return 1 ;;
+    esac
     _pa_check_empty_dir "$dir" || return 1
     if [ "$home" = local ]; then
       [ ! -e "$repo_dir" ] || { echo "repository $repo_dir already exists"; return 1; }
@@ -594,17 +598,36 @@ _pa_step_credential() { # <spec_json>
 }
 
 _pa_step_setup() { # <spec_json>
-  local spec=$1 dir name='' tjson='' tmp='' rc=0 msg=''
+  local spec=$1 dir name='' kind='' home='' tjson='' exp='' tmp='' rc=0 msg=''
   local -a sargs=()
-  dir=$(jq -r '.targetDir' <<<"$spec")
-  name=$(jq -r '.name // ""' <<<"$spec")
+  IFS=$'\037' read -r dir name kind home < <(
+    jq -r '[.targetDir, .name // "", .kind // "", .home // ""] | join("\u001f")' <<<"$spec"
+  )
   msg=$(_pa_check_machine "$dir" "$spec" 2>&1) || { echo "$msg"; return 1; }
-  if [ "$(jq -r '.kind' <<<"$spec")" = url ] && jq -e '.checkTracker == null' <<<"$spec" >/dev/null 2>&1; then
+  if [ "$kind" = url ] && jq -e '.checkTracker == null' <<<"$spec" >/dev/null 2>&1; then
     msg=$(_pa_check_tracker "$spec" "$dir" folder) || { echo "$msg"; return 1; }
   fi
   mapfile -d '' -t sargs < <(jq -j '.setupArgs[] | . + "\u0000"' <<<"$spec")
   ! _pa_auto_pin_local "$spec" || sargs+=(--pin)
   tjson=$(jq -c '.tracker // empty' <<<"$spec")
+  if [ "$kind" = create ]; then
+    if [ -z "$tjson" ] && [ "$home" = local ]; then
+      tjson='{"type":"local","storage":"state","forge":"none"}'
+    fi
+    if [ -f "$dir/.conveyor/project.json" ] && jq -e 'has("tracker")' "$dir/.conveyor/project.json" >/dev/null 2>&1; then
+      if [ -n "$tjson" ]; then
+        exp=$tjson
+        [ "$home" != local ] || exp=$(jq -c '. + {forge: "none"}' <<<"$exp") || return 1
+        if ! jq -en --argjson tr "$exp" --slurpfile pk "$dir/.conveyor/project.json" '$pk[0].tracker == $tr' >/dev/null 2>&1; then
+          echo "$dir/.conveyor/project.json already has a tracker block that differs from the project's tracker; remove tracker from $dir/.conveyor/project.json and run project retry"
+          return 1
+        fi
+      else
+        echo "$dir/.conveyor/project.json already has a tracker block; remove tracker from $dir/.conveyor/project.json and run project retry"
+        return 1
+      fi
+    fi
+  fi
   if [ -n "$tjson" ]; then
     tmp=$(mktemp "$PA_DIR/tracker-setup.XXXXXX") || { echo "could not create temporary tracker config"; return 1; }
     chmod 600 "$tmp" && printf '%s\n' "$tjson" > "$tmp" || { rm -f "$tmp"; echo "could not write temporary tracker config"; return 1; }

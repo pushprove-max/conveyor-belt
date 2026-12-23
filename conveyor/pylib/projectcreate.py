@@ -50,6 +50,23 @@ def _parse_create_args(args: list[str], usage_error: type[Exception]) -> tuple[s
     return opts["--name"], opts["--folder"], opts["--starter"], opts["--home"], opts["--answers"], has_token
 
 
+def _validate_create_starter(
+    starter: str,
+    usage_error: type[Exception],
+    validate_starter_url: Callable[[str], str],
+) -> tuple[str, str, str]:
+    if starter in _STARTERS:
+        return "builtin", starter, starter
+    try:
+        url = validate_starter_url(starter)
+    except usage_error as err:
+        raise usage_error(
+            f"unsupported starter {redact_remote_url(starter)!r}; "
+            f"expected one of {', '.join(sorted(_STARTERS))} or a template address ({err})"
+        ) from None
+    return "url", url, redact_remote_url(url)
+
+
 def _validate_create_home(
     home: str,
     has_token: bool,
@@ -117,6 +134,7 @@ def cmd_validate_create(
     contains_key: Callable[[Any, str], bool],
     validate_setup_args: Callable[[Any], list[str]],
     validate_url: Callable[[str], str],
+    validate_starter_url: Callable[[str], str],
     validate_auth_ref_spec: _ValidateAuthRef,
     validate_add_tracker: Callable[
         [dict[str, Any], dict[str, Any] | None, Any],
@@ -127,8 +145,7 @@ def cmd_validate_create(
     raw_name, raw_folder, starter, home, answers_path, has_token = _parse_create_args(args, usage_error)
     if not name_re.fullmatch(raw_name) or raw_name in (".", ".."):
         raise usage_error("name must match ^[A-Za-z0-9._-]+$ and not be '.' or '..'")
-    if starter not in _STARTERS:
-        raise usage_error(f"unsupported starter {starter!r}; expected one of: {', '.join(sorted(_STARTERS))}")
+    starter_kind, starter_val, safe_starter = _validate_create_starter(starter, usage_error, validate_starter_url)
     home_kind, url = _validate_create_home(home, has_token, usage_error, validate_url)
     target_dir = validate_target_dir(raw_folder, "--folder")
     data = read_answers_file(answers_path, allowed_keys=_CREATE_KEYS)
@@ -147,7 +164,9 @@ def cmd_validate_create(
     payload: dict[str, Any] = {
         "kind": "create",
         "home": home_kind,
-        "starter": starter,
+        "starterKind": starter_kind,
+        "starter": starter_val,
+        "safeStarter": safe_starter,
         "source": source,
         "safeSource": safe_source,
         "name": raw_name,

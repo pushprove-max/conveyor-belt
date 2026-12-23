@@ -8,7 +8,7 @@ project_usage() {
   echo "usage: conveyor.sh project inspect <folder | address> --json" >&2
   echo "       conveyor.sh project options --json" >&2
   echo "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]" >&2
-  echo "       conveyor.sh project create --name <name> --folder <path> --starter node|python --home local|<repository address> --answers <file> [--token-stdin]" >&2
+  echo "       conveyor.sh project create --name <name> --folder <path> --starter node|python|<template address> --home local|<repository address> --answers <file> [--token-stdin]" >&2
   echo "       conveyor.sh project status <job id> --json" >&2
   echo "       conveyor.sh project retry <job id> [--token-stdin]" >&2
 }
