@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, settle, full, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -193,7 +193,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.equal($(w, '.task-row.highlighted').id, 'task-2');
   card.dispatchEvent(new w.MouseEvent('mouseleave'));
   assert.equal($(w, '.task-row.highlighted'), null);
-  assert.match($(w, '#drawer-results').textContent, /Revise plan.*Edit draft/);
+  assert.match($(w, '#drawer-results').textContent, /Accept finding records your decision\. Then click Re-draft here to put it in the plan\./);
   plan.round.findings[0].disposition = { state: 'accept' };
   plan.round.stale = true;
   plan.round.staleBy = 'accept';
@@ -508,4 +508,97 @@ test('review drawer supports selecting open findings, Accept selected, Accept al
     await settle(); await settle();
     assert.equal(bulk(), null, `bar hidden for ${round.state}/${round.staleBy}`);
   }
+});
+
+// Bug it catches (#4014): accepting findings in the review panel showed only text telling the user to update the plan
+// elsewhere, with no Re-draft button in the panel.
+test('accepting one of three findings shows Re-draft with planner cost cue and open count in one sticky block', async () => {
+  const findings = [1, 2, 3].map((i) => ({ ...ROUND.findings[0], id: `F${i}`, title: `Finding ${i}`, decided: i - 1 }));
+  const plan = { ...PLAN, runUsd: 0.15, round: { ...ROUND, findings } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  assert.equal($(w, '#plan-review-redraft'), null, 'no Re-draft button before the first accept');
+  assert.match($(w, '.plan-review-hint').textContent, /Accept finding records your decision\. Then click Re-draft here to put it in the plan\./);
+  plan.round = { ...plan.round, stale: true, staleBy: 'accept', staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again',
+    findings: [{ ...findings[0], disposition: { state: 'accept' }, decided: 1 }, findings[1], findings[2]] };
+  plan.saved = { ...plan.saved, review: false };
+  $(w, '#accept-F1').click();
+  await settle(); await settle();
+  const btn = $(w, '#plan-review-redraft');
+  assert.ok(btn, 'Re-draft button appears once a finding is accepted');
+  assert.equal(btn.disabled, false, 'button stays enabled with open findings remaining');
+  assert.ok(btn.classList.contains('btn-ok'));
+  // jsdom has no layout paint. Apply the Board's stylesheets to confirm the drawer button gets the green .btn-ok fill.
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(1440);
+  w.document.head.append(style);
+  const btnStyle = w.getComputedStyle(btn);
+  assert.equal(btnStyle.backgroundColor, 'rgb(21, 128, 61)', 'drawer Re-draft button gets the green --ok-line fill');
+  assert.equal(btnStyle.color, 'rgb(255, 255, 255)', 'drawer Re-draft button uses --on-accent text');
+  assert.equal(btn.textContent, 'Re-draft with 1 accepted finding ~$0.15');
+  assert.equal(btn.querySelector('.cost-hint').textContent, '~$0.15', 'uses planner runUsd, not reviewer seatUsd');
+  const row = $(w, '.plan-review-redraft');
+  assert.match(row.textContent, /2 still open\. A re-draft ends this round, so decide on them first\./);
+  assert.equal($(w, '.plan-review-hint'), null, 'hint text is replaced once a finding is accepted');
+  const sticky = $(w, '.plan-review-sticky');
+  assert.ok(sticky && sticky.contains(row) && sticky.contains($(w, '.plan-review-bulk')), 're-draft row and bulk bar share one sticky block');
+});
+
+// Bug it catches (#4014): clicking Re-draft in the review panel could leave two dialogs open or post before confirm.
+test('clicking Re-draft in the review panel closes the drawer, focuses Confirm and run, and posts once on confirm', async () => {
+  const findings = [1, 2, 3].map((i) => ({ ...ROUND.findings[0], id: `F${i}`, title: `Finding ${i}`, decided: i - 1 }));
+  const plan = { ...PLAN, runUsd: 0.15, round: { ...ROUND, stale: true, staleBy: 'accept',
+    staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again',
+    findings: [{ ...findings[0], disposition: { state: 'accept' }, decided: 1 }, findings[1], findings[2]] },
+  saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  $(w, '#plan-review-redraft').click();
+  assert.equal($(w, '.plan-review-drawer'), null, 'review drawer closes before confirm dialog opens');
+  const confirmBtn = $(w, 'dialog.plan-confirm #plan-confirm');
+  assert.ok(confirmBtn, 'confirm step opens');
+  assert.equal(w.document.activeElement, confirmBtn, 'focus moves to Confirm and run');
+  assert.equal(w.planPosts.length, 0, 'nothing posted before confirm click');
+  confirmBtn.click();
+  await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{
+    url: `api/plans/${PLAN.id}/draft`,
+    body: { repo: 'sample', rev: PLAN.planRev },
+  }]);
+});
+
+// Bug it catches (#4014): a round marked stale by a change after accepts must not still offer Re-draft or the pre-accept hint.
+test('a round with staleBy change and accepted findings hides the Re-draft button and pre-accept hint', async () => {
+  const findings = [1, 2].map((i) => ({ ...ROUND.findings[0], id: `F${i}`, title: `Finding ${i}`, decided: 1,
+    disposition: { state: 'accept' } }));
+  const plan = { ...PLAN, round: { ...ROUND, stale: true, staleBy: 'change', staleWhy: 'plan changed', findings },
+    saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  assert.equal($(w, '#plan-review-redraft'), null);
+  assert.equal($(w, '.plan-review-hint'), null);
+});
+
+// Bug it catches (#4014): a plan at its cap left the panel Re-draft button enabled or hid the reason it was disabled.
+test('a plan at its cap disables the panel Re-draft button and shows the cap reason', async () => {
+  const findings = [{ ...ROUND.findings[0], id: 'F1', title: 'Finding 1', decided: 1, disposition: { state: 'accept' } },
+    { ...ROUND.findings[0], id: 'F2', title: 'Finding 2', decided: 1, disposition: { state: 'accept' } }];
+  const plan = { ...PLAN, spent: 5, planusd: 5, round: { ...ROUND, stale: true, staleBy: 'accept',
+    staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again', findings },
+  saved: { ...PLAN.saved, review: false } };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const btn = $(w, '#plan-review-redraft');
+  assert.ok(btn, 'Re-draft button still renders when disabled');
+  assert.equal(btn.disabled, true);
+  assert.match(btn.textContent, /^Re-draft with 2 accepted findings/);
+  assert.match($(w, '.plan-review-redraft').textContent, /This plan reached its cap\./);
 });

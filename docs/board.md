@@ -1281,7 +1281,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -1420,9 +1420,13 @@ is open or when the round takes no decision (running, stopped, failed, stale fro
 unread).
 
 Click **Close** or click outside the drawer to return to the draft. You can still close the drawer if the Board
-cannot confirm write access after a refresh. To address an accepted finding before filing, update the plan with
-**Revise plan** or **Edit draft**.
-After you change the draft, run the review again before you decide on another finding.
+cannot confirm write access after a refresh. Once you accept at least one finding in a finished round, a sticky bar shows
+at the top of the findings. It holds **Re-draft with 1 accepted finding** (or **Re-draft with N accepted findings**) and
+the planner's cost cue. If other findings are still open, the bar tells you how many and keeps the button enabled.
+Click it to close the drawer and open the draft confirmation dialog. Confirming starts the draft run with the accepted
+findings. The button stays disabled and shows the reason beside it when the plan is busy, has an active run, started
+filing, or reached its cap. The bar hides after the plan, a decision, or a mockup changes. Run the review again before
+you decide on another finding.
 
 For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue**.
 For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
