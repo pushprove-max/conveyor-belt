@@ -830,4 +830,20 @@ test('opencode-foreman blocks nested opencode run and claims pane on resumed int
   await drainState()
   assert.equal(opt('@conveyor_agent_session'), 'ses_resumed')
   assert.equal(opt('@conveyor_agent_state'), 'working')
+
+  // --continue can expose only the session API and never send session.created.
+  writeFileSync(join(optsDir, '@conveyor_agent_state'), 'idle\n')
+  const hooks = {}
+  await plugin.setup({
+    session: { hook(name, fn) { hooks[name] = fn }, prompt() {} },
+    event: { async *subscribe() {} },
+  })
+  // A child can omit its parent on later prompts. Neither prompt may take the pending claim.
+  await hooks.prompt({ sessionID: 'child', parentID: 'ses_continue', text: 'child' })
+  await hooks.prompt({ sessionID: 'child', text: 'again' })
+  await hooks.prompt({ sessionID: 'ses_continue', text: 'continue' })
+  await hooks.prompt({ sessionID: 'unrelated', text: 'other' })
+  await drainState()
+  assert.equal(opt('@conveyor_agent_session'), 'ses_continue')
+  assert.equal(opt('@conveyor_agent_state'), 'working')
 })

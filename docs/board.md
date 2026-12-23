@@ -227,6 +227,8 @@ local and remote sessions, the rail header shows each label separated by a comma
   `question` or `auth` kind when reported) and an optional plain-text label (up to 40 characters). The status bar
   still shows **Connected**. Disconnecting, an error or a session exit clears the program status so only the
   connection status or **exited** badge shows.
+- When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
+  even if you used another CLI in that pane.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
