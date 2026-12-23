@@ -113,3 +113,109 @@ expect_allow benign-write \
   "$(jq -cn --arg d "$tmp" --arg f "$tmp/notes.txt" '{cwd:$d,session_id:"one",tool_name:"Write",tool_input:{file_path:$f,content:"hello\n"}}')"
 expect_allow readonly-read \
   "$(jq -cn --arg d "$tmp" --arg f "$tmp/package.json" '{cwd:$d,session_id:"one",tool_name:"Read",tool_input:{file_path:$f}}')"
+
+# Bug caught (#4005): codex-hook.sh must emit idle/working transitions (including before CONVEYOR_CODEX_RESEARCH_GUARD
+# early pass) and never emit idle when Stop drain continues, or overwrite state from subagent/exec hooks.
+mkdir -p "$tmp/bin" "$tmp/conveyor-term"
+ct_sock=$tmp/conveyor-term/tmux.sock
+python3 -S -c 'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()' "$ct_sock"
+cat > "$tmp/bin/tmux" <<EOF
+#!/usr/bin/env bash
+{
+  printf 'CALL\n'
+  for a in "\$@"; do printf 'ARG:%s\n' "\$a"; done
+  printf 'END\n'
+} >> "$tmp/tmux.log"
+exit 0
+EOF
+chmod +x "$tmp/bin/tmux"
+export CONVEYOR_TERM_TMUX_BIN="$tmp/bin/tmux" TMUX="$ct_sock,1,0" TMUX_PANE=%6
+
+expect_state() {
+  local label=$1 want_s=$2 got_s
+  if [ -z "$want_s" ]; then
+    [ ! -e "$tmp/tmux.log" ] || { echo "unexpected tmux write for $label: $(cat "$tmp/tmux.log")" >&2; exit 1; }
+    return 0
+  fi
+  [ -s "$tmp/tmux.log" ] || { echo "missing tmux write for $label" >&2; exit 1; }
+  [ "$(grep -c '^CALL$' "$tmp/tmux.log")" = 1 ] || { echo "expected 1 tmux call for $label: $(cat "$tmp/tmux.log")" >&2; exit 1; }
+  got_s=$(awk '/^ARG:@conveyor_agent_state$/{getline; sub(/^ARG:/,""); print}' "$tmp/tmux.log")
+  [ "$got_s" = "$want_s" ] || { echo "state mismatch for $label: got [$got_s], want [$want_s]" >&2; exit 1; }
+}
+
+run_state_case() (
+  local ev=$1 payload=$2 process=${3:-pts/1 codex} drain_text=${4:-}
+  mkdir -p "$CONVEYOR_FOREMAN_DIR/pending"
+  rm -f "$CONVEYOR_FOREMAN_DIR/session" "$CONVEYOR_FOREMAN_DIR/pending"/*.wake
+  if [ -n "$drain_text" ]; then
+    printf 'one\n' > "$CONVEYOR_FOREMAN_DIR/session"
+    printf '%s\n' "$drain_text" > "$CONVEYOR_FOREMAN_DIR/pending/1.wake"
+  fi
+  bash() {
+    case ${2:-} in
+      start) echo '{"systemMessage":"Foreman"}' ;;
+      --pending) [ -n "$drain_text" ] && printf '1.wake\0' ;;
+    esac
+    return 0
+  }
+  ps() { echo "$process"; }
+  rm -f "$tmp/tmux.log"
+  # shellcheck source=hooks/codex-hook.sh
+  . "$bridge" "$ev" <<<"$payload"
+)
+
+run_state_case SessionStart "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"source\":\"startup\"}" 'pts/1 codex' >/dev/null
+expect_state SessionStart-top idle
+run_state_case SessionStart "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"source\":\"startup\",\"agent_id\":\"sub-1\"}" 'pts/1 codex' >/dev/null
+expect_state SessionStart-subagent ''
+run_state_case SessionStart "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"source\":\"startup\"}" 'pts/1 codex exec review' >/dev/null
+expect_state SessionStart-exec ''
+run_state_case UserPromptSubmit "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"prompt\":\"hi\"}" >/dev/null
+expect_state UserPromptSubmit working
+run_state_case PreToolUse "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo ok\"}}" >/dev/null
+expect_state PreToolUse working
+
+# Research-lane early pass with CONVEYOR_CODEX_RESEARCH_GUARD=1 must still emit working.
+rm -f "$tmp/tmux.log"
+rwt=$tmp-research
+trap 'rm -rf "$tmp" "$rwt"' EXIT
+git -C "$tmp" -c user.email=t@example.com -c user.name=t commit -q -m init
+git -C "$tmp" worktree add -q --detach "$rwt" HEAD
+mkdir -p "$rwt/reports"
+: > "$rwt/reports/.gitignore"
+out=$(XDG_DATA_HOME=$tmp/data XDG_STATE_HOME=$tmp/state CONVEYOR_TEST_SHM=$tmp/shm CONVEYOR_CODEX_RESEARCH_GUARD=1 \
+  bash "$bridge" PreToolUse <<<"$(jq -cn --arg d "$rwt" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"git status"}}')")
+jq -e '. == {}' <<<"$out" >/dev/null || { echo "research early pass changed: $out" >&2; exit 1; }
+expect_state PreToolUse-research-early-pass working
+
+run_state_case PostToolUse "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"tool_name\":\"Read\",\"tool_input\":{}}" >/dev/null
+expect_state PostToolUse working
+
+out=$(run_state_case Stop "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"stop_hook_active\":false}" 'pts/1 codex' '')
+jq -e '. == {}' <<<"$out" >/dev/null || { echo "Stop empty drain reply: $out" >&2; exit 1; }
+expect_state Stop-idle idle
+
+out=$(run_state_case Stop "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"stop_hook_active\":true}" 'pts/1 codex' 'ignored')
+jq -e '. == {}' <<<"$out" >/dev/null || { echo "Stop active reply: $out" >&2; exit 1; }
+expect_state Stop-active-idle idle
+
+out=$(run_state_case Stop "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"stop_hook_active\":false}" 'pts/1 codex' 'pending wake')
+jq -e '.decision == "block" and .reason == "pending wake"' <<<"$out" >/dev/null || { echo "Stop block reply: $out" >&2; exit 1; }
+expect_state Stop-block ''
+
+# Subagent payloads on non-SessionStart events must not overwrite parent pane state.
+for ev in UserPromptSubmit PreToolUse PostToolUse Stop; do
+  run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"sub\",\"agent_id\":\"sub-1\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" >/dev/null
+  expect_state "subagent-agent_id-$ev" ''
+  run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"sub\",\"parent_session_id\":\"one\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" >/dev/null
+  expect_state "subagent-parent_session_id-$ev" ''
+done
+
+# Bug caught (#4005): nested `codex exec`, `--non-interactive`, and headless runs inherit TMUX/TMUX_PANE without
+# agent_id/parent_session_id and must not overwrite the parent pane's state on any event.
+for process in 'pts/1 /bin/codex exec -s read-only review' '?? codex' 'pts/1 codex --non-interactive'; do
+  for ev in UserPromptSubmit PreToolUse PostToolUse Stop; do
+    run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"exec-1\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" "$process" >/dev/null
+    expect_state "headless-$ev-$process" ''
+  done
+done

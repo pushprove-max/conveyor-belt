@@ -159,7 +159,7 @@ class TerminalChainTests(unittest.TestCase):
     def _copy_assets(self):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
         for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-paste.js', 'terminal-pastebox.js',
-                     'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js',
+                     'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js',
                      'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)

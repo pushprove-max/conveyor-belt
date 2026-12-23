@@ -19,4 +19,9 @@
 . "$HERE/lib/suiterecord.sh" || exit 1
 # SPTIMED, the jq def that picks the last whole-suite run, which releasedoctor() (lib/spine.sh) reads.
 . "$HERE/lib/testfiles.sh" || exit 1
-[ $# = 1 ] || { echo "usage: conveyor.sh doctor" >&2; exit 2; }; doctor
+shift
+case $#:${1-} in
+  0:) doctor ;;
+  1:--no-project-commands) doctor --no-project-commands ;;
+  *) echo "usage: conveyor.sh doctor [--no-project-commands]" >&2; exit 2 ;;
+esac

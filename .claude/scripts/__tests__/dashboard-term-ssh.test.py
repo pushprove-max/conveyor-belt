@@ -3,7 +3,7 @@
 - Non-multiplexed SSH argv invariants (ControlMaster=no, ControlPath=none, EscapeChar=none,
   StrictHostKeyChecking=accept-new, no ForwardAgent=no / ClearAllForwardings=yes overrides, and -tt on attach).
 - ssh_mux_clear() and polling failures/timeouts leave interactive SSH terminal connections untouched.
-- Remote shell-host create/list/history/kill, hostError surfacing, MAX_TERM_SESSIONS cap, and
+- Remote shell-host create/list/history/kill, hostError surfacing, no session limit, and
   disconnect/reap leaving the remote conveyor-term tmux session alive for reconnect.
 - Single-machine installs with no remote SSH target omit shell-host targets and refuse shell-host requests."""
 import json
@@ -247,9 +247,9 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
             for bad in FORBIDDEN_SSH_OPTS:
                 self.assertNotIn(bad, row['opts'], f'SSH call must not force {bad}: {row!r}')
 
-    def test_remote_shell_host_create_list_history_cap_and_kill(self):
+    def test_remote_shell_host_create_list_history_and_kill(self):
         # Bug: shell-host create/list/history/kill failing over isolated SSH, losing host- prefixing,
-        # ignoring MAX_TERM_SESSIONS, or omitting dashboard_server_term_host.py from RESTART_FILES.
+        # or omitting dashboard_server_term_host.py from RESTART_FILES.
         _, remote_sock, _ = self._start_remote_tmux()
         base = self._short_dir('dhr.')
         log_path = os.path.join(base, 'ssh.jsonl')
@@ -280,19 +280,16 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(r_hist.status, 200)
         self.assertIn('lines', r_hist.json())
 
-        # Remote MAX_TERM_SESSIONS cap auto-recovers on POST /api/terms by evicting oldest unattached session (s1).
-        for _ in range(ds.MAX_TERM_SESSIONS - 1):
-            self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).status, 201)
-        r_ninth = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
-        self.assertEqual(r_ninth.status, 201)
+        # There is no limit on remote sessions either: 9 more start, and the first one is still there.
+        for _ in range(9):
+            r_last = dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar)
+            self.assertEqual(r_last.status, 201)
         remote_ids = [s['id'] for s in dh.get('/api/terms', jar).json()['sessions']]
-        self.assertEqual(len(remote_ids), ds.MAX_TERM_SESSIONS)
-        self.assertNotIn(s1['id'], remote_ids)
-        self.assertIn(r_ninth.json()['id'], remote_ids)
-        self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s1['id']}, jar).status, 404)
+        self.assertEqual(len(remote_ids), 10)
+        self.assertIn(s1['id'], remote_ids)
 
         # Kill ends an active remote session and returns 404 on repeat kill.
-        s_last = r_ninth.json()
+        s_last = r_last.json()
         r_kill = dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar)
         self.assertEqual((r_kill.status, r_kill.json()), (200, {'killed': True, 'sessionId': s_last['id']}))
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': s_last['id']}, jar).status, 404)

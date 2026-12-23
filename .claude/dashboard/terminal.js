@@ -55,6 +55,10 @@
       noticeSticky: false,
       researchClis: {},
       researchModels: {},
+      researchSetup: {},
+      researchSetupRunning: false,
+      researchSetupError: false,
+      researchSetupDirty: null,
       models: {},
       efforts: {},
       activeId: null,
@@ -432,8 +436,8 @@
       window.DASH_TERM_WS.clearReconnectTimer(entry);
       window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
-      if (ev && (ev.code === 1008 || (ev.code === 1000 && ev.reason === 'attachment evicted'))) {
-        if (ev.code === 1008) state.unlocked = false;
+      if (ev && ev.code === 1008) {
+        state.unlocked = false;
         setEntryStatus(entry, 'disconnected');
         clearExternalNotice(entry.id);
         renderChrome();
@@ -663,6 +667,10 @@
     state.hostError = '';
     state.researchClis = {};
     state.researchModels = {};
+    state.researchSetup = {};
+    state.researchSetupRunning = false;
+    state.researchSetupError = false;
+    state.researchSetupDirty = null;
     state.models = {};
     state.efforts = {};
     closeAllTabs();
@@ -692,15 +700,22 @@
       setErr(els.newError, 'Select a project checkout.');
       return;
     }
+    const kind = state.newKind;
     const cli = els.newCli.value;
     const model = els.newModel.value;
-    if (state.newKind === 'lane-research' && !model) {
+    const effort = els.newEffort.value;
+    const mode = els.newMode.value;
+    if (kind === 'lane-research' && !model) {
       setErr(els.newError, 'No models are listed for the selected CLI on this host. Pick another CLI or run conveyor.sh clis to refresh the host CLI list.');
       termModals.syncNewSubmit();
       return;
     }
+    if (kind === 'lane-research' && termModals.isResearchSetupEligible(repo)) {
+      const ok = await termModals.runResearchSetup({ repo, cli, model, effort });
+      if (!ok) return;
+    }
     const payload = window.DASH_TERM_MODALS.buildNewPayload(
-      state.newKind, repo, cli, els.newMode.value, model, els.newEffort.value,
+      kind, repo, cli, mode, model, effort,
     );
     els.newSubmit.disabled = true;
     let session;

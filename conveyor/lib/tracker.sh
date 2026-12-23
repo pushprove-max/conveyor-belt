@@ -53,12 +53,19 @@ tracker_reach() {
 # Every JSON and GraphQL string escape (\uXXXX, \u{X...}, \n, \/ ...) decoded, again on each result until nothing is
 # left to decode; one line per decoding that changed the text. A high and low surrogate \uXXXX pair decodes as the one
 # character it names, as JSON parsers read it; any other code point that is not a character decodes as U+FFFD.
-UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if $d >= 97 then $d - 87 else $d - 48 end));
+_UNESCAPE_DEFS='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if $d >= 97 then $d - 87 else $d - 48 end));
   def ch: if . > 1114111 or (. >= 55296 and . < 57344) then "\ufffd" else [.] | implode end;
-  def dec: gsub("\\\\(?:u\\{(?<b>[0-9A-Fa-f]+)\\}|u(?<p>[dD][89abAB][0-9A-Fa-f]{2})\\\\u(?<q>[dD][c-fC-F][0-9A-Fa-f]{2})|u(?<h>[0-9A-Fa-f]{4})|(?<c>[^u]))";
-    if .b then .b | hex | ch elif .p then (.p | hex) as $p | .q | hex | 65536 + ($p - 55296) * 1024 + . - 56320 | ch
-    elif .h then .h | hex | ch else .c as $c | {n: "\n", t: "\t", r: "\r", b: "\b", f: "\f"}[$c] // $c end);
-  def go: dec as $d | if $d == . then empty else $d, ($d | go) end; go'
+  def _urx: "\\\\(?:u\\{(?<b>[0-9A-Fa-f]+)\\}|u(?<p>[dD][89abAB][0-9A-Fa-f]{2})\\\\u(?<q>[dD][c-fC-F][0-9A-Fa-f]{2})|u(?<h>[0-9A-Fa-f]{4})|(?<c>[^u]))";
+  def _urep: if .b then .b | hex | ch elif .p then (.p | hex) as $p | .q | hex | 65536 + ($p - 55296) * 1024 + . - 56320 | ch
+    elif .h then .h | hex | ch else .c as $c | {n: "\n", t: "\t", r: "\r", b: "\b", f: "\f"}[$c] // $c end;
+  def dec: gsub(_urx; _urep);'
+UNESCAPE="$_UNESCAPE_DEFS"' def go: dec as $d | if $d == . then empty else $d, ($d | go) end; go'
+# Same decoding passes as UNESCAPE, emitted as a JSON array of {o, l, r} codepoint edits per pass for span provenance.
+# shellcheck disable=SC2034 # read by lib/issues.sh
+UNESCAPE_TRACE="$_UNESCAPE_DEFS"' def go: [match(_urx; "g")] as $m
+  | if ($m | length) == 0 then empty
+    else ($m | map({o: .offset, l: .length, r: (.captures | map({key: .name, value: .string}) | from_entries | _urep)})) as $e
+    | dec as $d | if $d == . then empty else $e, ($d | go) end end; [go]'
 
 # Tracker issue key pattern (e.g. ENG-42): uppercase prefix starting with a letter, hyphen, positive integer.
 # shellcheck disable=SC2034 # read by commands/release-prep.sh, lib/claim.sh and lib/push.sh
@@ -119,7 +126,8 @@ _forge_vis() {
 # GHGATE: optional command run after the privacy check, just before posting; on failure exits 1 without posting.
 # A lock fd left in GHGATEFD is closed across the child process and released when tracker_write finishes.
 tracker_write() {
-  local op st d h root mode terms hits rc=0 GHGATEFD='' cmd='' repo=- body='' payload='{}' args=() meta=()
+  local op st d h root mode terms hits rc=0 GHGATEFD='' cmd='' repo=- body='' payload='{}' args=() meta=() accept_file=${PRIVACY_ACCEPT_FILE:-}
+  unset PRIVACY_ACCEPT_FILE
   [ $# -ge 1 ] && [ -n "$1" ] || { echo "usage: tracker_write gh <gh args...> | <op> [<json-args> | -]" >&2; return 2; }
   op=$1; shift
   root=$(_tracker_root) || { echo "conveyor: privacy: the check could not be made; nothing posted" >&2; return 3; }
@@ -163,7 +171,15 @@ tracker_write() {
   elif declare -F termsfile >/dev/null 2>&1; then
     terms=$(termsfile)
   fi
-  if [ "$mode" != public ]; then hits='' # private tracker/repository text is posted with no check and no warning
+  if [ "$op" = gh ] && [ -n "$accept_file" ]; then
+    if ! declare -F privcheck_accept >/dev/null 2>&1; then
+      hits="accepted privacy hits are not supported here"
+    elif ! hits=$(privcheck_accept "$root" "$mode" "$terms" "$h" "$accept_file" "$cmd" "${args[@]}"); then
+      hits=${hits:-"the privacy check failed"}
+    else
+      hits=''
+    fi
+  elif [ "$mode" != public ]; then hits='' # private tracker/repository text is posted with no check and no warning
   elif [ -z "$terms" ] && declare -F termsnamed >/dev/null 2>&1 && termsnamed; then hits="the host file's terms file cannot be read"
   else hits=$("$root/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi
   hits=${hits//$'\n'/; }

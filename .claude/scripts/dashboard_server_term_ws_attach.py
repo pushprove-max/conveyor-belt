@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: active WebSocket PTY attachment tracking, wake pipe, and eviction ranking.
+# Part of dashboard_server.py: active WebSocket PTY attachment tracking and wake pipe.
 import os
 import threading
 import time
@@ -9,23 +9,14 @@ TERM_ATTACHMENTS = set()
 TERM_WS_SHUTTING_DOWN = False
 TERM_WS_SHUTDOWN_DRAIN = 1.4  # close-frame flush budget on SIGTERM (headroom under 2 s exit limit)
 TERM_WS_SHUTDOWN_EXIT = 1.6   # total wait budget on SIGTERM before closing the server and exiting
-_TERM_ATTACH_SEQ: int = 0
 
 
 class _TermAttachment:
-    """Tracked active WebSocket PTY attachment with staleness metadata and immediate eviction wake pipe."""
+    """Tracked active WebSocket PTY attachment with the wake pipe that a server shutdown uses."""
 
-    def __init__(self, session_id, user, seq):
-        now = time.monotonic()
+    def __init__(self, session_id, user):
         self.session_id = session_id
         self.user = user
-        self.seq = seq
-        self.created_at = now
-        self.last_activity = now
-        self.stall_since = None
-        self.disconnected = False
-        self.evicting = False
-        self.evicted = threading.Event()
         self.shutdown = threading.Event()
         self.shutdown_deadline = None
         self.released = threading.Event()
@@ -33,16 +24,13 @@ class _TermAttachment:
         self.wake_r = -1
         self.wake_w = -1
 
-    def touch(self):
-        self.last_activity = time.monotonic()
-
     def attach_wake_pipe(self):
         """Create and return the nonblocking read fd used to wake selector.select()."""
         r_fd, w_fd = os.pipe()
         os.set_blocking(r_fd, False)
         os.set_blocking(w_fd, False)
         with self._wake_lock:
-            if self.evicted.is_set() or self.shutdown.is_set():
+            if self.shutdown.is_set():
                 close_now = True
             else:
                 self.wake_r = r_fd
@@ -62,11 +50,6 @@ class _TermAttachment:
                     os.write(self.wake_w, b'1')
                 except (BlockingIOError, OSError):
                     pass
-
-    def trigger_evict(self):
-        """Mark this attachment evicted and wake its selector loop immediately."""
-        self.evicted.set()
-        self.wake()
 
     def trigger_shutdown(self, deadline):
         """Mark this attachment for server-restart close (1012) and wake its selector loop immediately."""
@@ -88,29 +71,12 @@ class _TermAttachment:
                     pass
 
 
-def _term_evict_rank(att):
-    """Order attachment candidates for eviction: disconnected first, then longest-stalled, then stalest/oldest."""
-    if att.disconnected:
-        return (0, att.last_activity, att.created_at, att.seq)
-    if att.stall_since is not None:
-        return (1, att.stall_since, att.created_at, att.seq)
-    return (2, att.last_activity, att.created_at, att.seq)
-
-
-def term_attached_session_ids():
-    """Return session IDs with an active non-evicting WebSocket attachment."""
-    with TERM_ATTACH_LOCK:
-        return frozenset(att.session_id for att in TERM_ATTACHMENTS if not att.evicting)
-
-
 def term_ws_begin_shutdown(deadline):
     """Refuse new WS slots, trigger close 1012 on every active slot, and return the active slot snapshot."""
     global TERM_WS_SHUTTING_DOWN
     with TERM_ATTACH_LOCK:
         TERM_WS_SHUTTING_DOWN = True
         active = list(TERM_ATTACHMENTS)
-        for att in active:
-            att.evicting = True
     for att in active:
         att.trigger_shutdown(deadline)
     return active

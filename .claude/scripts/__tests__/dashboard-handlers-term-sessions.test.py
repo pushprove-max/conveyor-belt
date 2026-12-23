@@ -197,20 +197,16 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual([(s['id'], s['kind'], s['repo'], s['owner'], s['label']) for s in listed],
                          [(s1['id'], 'shell-local', 'project', 'max', 'project shell')])
 
-        # Fill up to MAX_TERM_SESSIONS (8); the 9th auto-recovers by evicting the oldest unattached idle session (s1).
-        for _ in range(ds.MAX_TERM_SESSIONS - 1):
-            self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar).status, 201)
-        r_ninth = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
-        self.assertEqual(r_ninth.status, 201)
-        s_last = r_ninth.json()
-        remaining = dh.get('/api/terms', jar).json()['sessions']
-        self.assertEqual(len(remaining), ds.MAX_TERM_SESSIONS)
-        self.assertNotIn(s1['id'], [s['id'] for s in remaining])
-        self.assertIn(s_last['id'], [s['id'] for s in remaining])
-        self.assertIn(('term-reclaim', 'ok', s1['id'], 'idle-evict'),
-                      {(r['action'], r.get('result'), r.get('sessionId'), r.get('reason')) for r in audit_rows()})
+        # There is no limit on sessions: 12 more start, and the first one is still there.
+        for _ in range(12):
+            r_last = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+            self.assertEqual(r_last.status, 201)
+        s_last = r_last.json()
+        remaining = [s['id'] for s in dh.get('/api/terms', jar).json()['sessions']]
+        self.assertEqual(len(remaining), 13)
+        self.assertIn(s1['id'], remaining)
 
-        # Killing s_last ends the session, revokes its ticket, and frees a slot for creation.
+        # Killing s_last ends the session, and revokes its ticket.
         t0 = time.time()
         with mock.patch.object(ds.time, 'time', return_value=t0):
             tk = dh.post('/api/terms/ticket', {'sessionId': s_last['id']}, jar).json()['ticket']
@@ -219,7 +215,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
                          (200, 'no-store', {'killed': True, 'sessionId': s_last['id']}))
         self.assertIsNone(ds.term_consume_ticket(tk, session_id=s_last['id'], origin=U, peer_ip='127.0.0.1',
                                                  host=H, server_port=PORT, cookies=jar.header(), now=t0 + 1))
-        self.assertEqual(len(dh.get('/api/terms', jar).json()['sessions']), 7)
+        self.assertEqual(len(dh.get('/api/terms', jar).json()['sessions']), 12)
         self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar).status, 201)
 
     def test_kill_validation_audit_and_absent_service_behaviour(self):
@@ -445,8 +441,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'missing'}, jar).status, 409)
         self.assertEqual(dh.get('/api/terms', jar).json()['sessions'], [], 'rejected creates must not spawn sessions')
 
-        # External tmux session with no @conveyor_* options parses cleanly and counts toward MAX_TERM_SESSIONS = 8;
-        # creating a 9th session evicts ext-1 (oldest unattached idle) instead of locking out.
+        # External tmux session with no @conveyor_* options parses cleanly, and 9 new sessions leave it alone.
         ext = subprocess.run([REAL_TMUX, '-N', '-S', sock, 'new-session', '-d', '-s', 'ext-1', '-c', sample_dir],
                              env=env, capture_output=True, text=True, check=False)
         self.assertEqual(ext.returncode, 0, ext.stderr)
@@ -454,16 +449,13 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(len(listed), 1)
         self.assertEqual((listed[0]['id'], listed[0]['kind'], listed[0]['repo'], listed[0]['owner'], listed[0]['label']),
                          ('ext-1', 'external', None, None, 'ext-1'))
-        for _ in range(ds.MAX_TERM_SESSIONS - 1):
+        for _ in range(9):
             self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'sample'}, jar).status, 201)
-        r_ninth = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'sample'}, jar)
-        self.assertEqual(r_ninth.status, 201)
         remaining_ids = [s['id'] for s in dh.get('/api/terms', jar).json()['sessions']]
-        self.assertEqual(len(remaining_ids), ds.MAX_TERM_SESSIONS)
-        self.assertNotIn('ext-1', remaining_ids)
-        self.assertIn(r_ninth.json()['id'], remaining_ids)
+        self.assertEqual(len(remaining_ids), 10)
+        self.assertIn('ext-1', remaining_ids)
 
-    def _setup_cap_fixture(self):
+    def _setup_sample_fixture(self):
         _, sock, _, env = self._start_tmux_fixture()
         sample_dir = os.path.join(dh.M, 'sample-repo')
         os.makedirs(sample_dir, exist_ok=True)
@@ -484,10 +476,9 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
 
         return jar, sample_dir, tmux_ok
 
-    def test_session_cap_reaps_dead_before_live_and_keeps_mixed_panes(self):
-        # Bug: hitting MAX_TERM_SESSIONS=8 failing to reap dead/exited sessions first or treating a multi-pane
-        # session with one live pane as dead.
-        jar, sample_dir, tmux_ok = self._setup_cap_fixture()
+    def test_dead_and_mixed_pane_sessions_are_listed_and_kept(self):
+        # Bug: a multi-pane session with one live pane shown as dead, or a new session ending one that is there.
+        jar, sample_dir, tmux_ok = self._setup_sample_fixture()
         for name in ('live-old', 'mixed-panes', 'dead-one', 'live-a', 'live-b', 'live-c', 'live-d', 'live-e'):
             tmux_ok('new-session', '-d', '-s', name, '-c', sample_dir)
         tmux_ok('set-option', '-t', '=dead-one:', 'remain-on-exit', 'on')
@@ -512,20 +503,17 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(dead_hist.status, 200)
         self.assertTrue(any('Pane is dead' in ln for ln in dead_hist.json()['lines']), dead_hist.json())
 
-        r_reap = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'sample'}, jar)
-        self.assertEqual(r_reap.status, 201)
-        ids_after_reap = {s['id'] for s in dh.get('/api/terms', jar).json()['sessions']}
-        self.assertNotIn('dead-one', ids_after_reap)
-        self.assertIn('live-old', ids_after_reap)
-        self.assertIn('mixed-panes', ids_after_reap)
-        self.assertEqual(len(ids_after_reap), ds.MAX_TERM_SESSIONS)
-        reclaim_rows = [r for r in audit_rows() if r.get('action') == 'term-reclaim']
-        self.assertIn(('dead-one', 'dead-session'), [(r.get('sessionId'), r.get('reason')) for r in reclaim_rows])
+        self.assertFalse(sessions_before['mixed-panes']['dead'])
+
+        self.assertEqual(dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'sample'}, jar).status, 201)
+        after = {s['id'] for s in dh.get('/api/terms', jar).json()['sessions']}
+        self.assertEqual(len(after), 9)
+        self.assertLessEqual(set(sessions_before), after)
 
     def test_dead_pane_reports_exit_code_and_captures_visible_output_without_scrollback(self):
         # Bug (#3742): GET /api/terms omitted dead/exitStatus, and GET /api/terms/<id>/history used -E -1 /
         # history_size == 0 short-circuiting so immediate-exit error lines were missing from captured output.
-        jar, sample_dir, tmux_ok = self._setup_cap_fixture()
+        jar, sample_dir, tmux_ok = self._setup_sample_fixture()
         tmux_ok('new-session', '-d', '-s', 'fail-fast', '-c', sample_dir)
         tmux_ok('set-option', '-t', '=fail-fast:', 'remain-on-exit', 'on')
         tmux_ok('wait-for', '-L', 'dead-fail-fast')
@@ -653,53 +641,6 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertEqual(len(mb_data['lines']), 1)
         self.assertTrue(mb_data['lines'][0].endswith('TAIL'))
         self.assertLessEqual(len(r_mb.text.encode('utf-8')), 4 * 1024 * 1024)
-
-    def test_session_cap_evicts_oldest_idle_and_refuses_when_all_attached(self):
-        # Bug: evicting a newer active unattached session over the oldest idle one, keeping tickets for an evicted
-        # session, or failing to return a 409 error naming active sessions when all 8 are live and attached.
-        jar, sample_dir, tmux_ok = self._setup_cap_fixture()
-        names = ('live-old', 'idle-oldest', 'live-a', 'live-b', 'live-c', 'live-d', 'live-e', 'live-f')
-        for name in names:
-            tmux_ok('new-session', '-d', '-s', name, '-c', sample_dir)
-        tk = dh.post('/api/terms/ticket', {'sessionId': 'idle-oldest'}, jar)
-        self.assertEqual(tk.status, 200)
-        tok = tk.json()['ticket']
-        fake_panes = '\n'.join([
-            'live-old\t0\t500\t100\t0\t$0',
-            'idle-oldest\t0\t200\t150\t0\t$1',
-            *(f'{n}\t0\t{400 + i * 10}\t{200 + i * 10}\t0\t${i + 2}' for i, n in enumerate(names[2:])),
-        ])
-        orig_tmux_run = ds.term_tmux_run
-
-        def fake_activity(*args, **kw):
-            if args[:1] == ('list-panes',):
-                return subprocess.CompletedProcess(['tmux'], 0, fake_panes + '\n', '')
-            return orig_tmux_run(*args, **kw)
-
-        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_activity):
-            r_evict = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'sample'}, jar)
-        self.assertEqual(r_evict.status, 201)
-        ids_after_evict = sorted(s['id'] for s in dh.get('/api/terms', jar).json()['sessions'])
-        self.assertNotIn('idle-oldest', ids_after_evict)
-        self.assertIn('live-old', ids_after_evict)
-        self.assertIsNone(ds.term_consume_ticket(tok, session_id='idle-oldest', origin=U, peer_ip='127.0.0.1',
-                                                 host=H, server_port=PORT, cookies=jar.header()))
-        reclaim_rows = [r for r in audit_rows() if r.get('action') == 'term-reclaim']
-        self.assertIn(('idle-oldest', 'idle-evict'), [(r.get('sessionId'), r.get('reason')) for r in reclaim_rows])
-        self.assertNotIn(tok, dh.read(AU))
-
-        all_attached_panes = '\n'.join(f'{sid}\t0\t{100 + i}\t100\t1\t${i}' for i, sid in enumerate(ids_after_evict))
-
-        def fake_all_attached(*args, **kw):
-            if args[:1] == ('list-panes',):
-                return subprocess.CompletedProcess(['tmux'], 0, all_attached_panes + '\n', '')
-            return orig_tmux_run(*args, **kw)
-
-        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_all_attached):
-            r_full = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'sample'}, jar)
-        self.assertEqual(r_full.status, 409)
-        for sid in ids_after_evict:
-            self.assertIn(sid, r_full.text)
 
     @staticmethod
     def _run_in_thread(fn, timeout=2.0):
@@ -883,9 +824,9 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
             self.assertNotIn(tok, r.text)
             self.assertNotIn(tok, dh.read(AU))
 
-        # 503 attachment-limit from slot acquisition must also preserve the ticket.
+        # 503 from slot acquisition (a server shutdown) must also preserve the ticket.
         with mock.patch.object(ds, '_term_ws_acquire_slot', side_effect=lambda h, u, t, s: (
-            h.reply(503, 'maximum of 4 terminal attachments reached', {'Cache-Control': 'no-store'}), None
+            h.reply(503, 'server is restarting', {'Cache-Control': 'no-store'}), None
         )[1]):
             r_cap = dh.get(f'/ws/term/{sid}', jar, headers=ws_hdrs)
         self.assertEqual(r_cap.status, 503)
@@ -902,12 +843,11 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
             host=H, server_port=PORT, cookies=jar.header(),
         ))
 
-    def test_foreman_external_refusal_runs_before_reclaim(self):
-        # Bug (E1, #3758): _term_create_session() called _term_reclaim_sessions() before before_create(), so a 409
-        # non-takeover Foreman refusal evicted an idle terminal session when MAX_TERM_SESSIONS were open.
+    def test_foreman_external_refusal_starts_no_session(self):
+        # Bug (E1, #3758): a 409 non-takeover Foreman refusal changed the sessions that were open.
         fake_sessions = [
             {'id': f'ct-{i:012x}', 'kind': 'shell-local', 'repo': 'project', 'dead': False}
-            for i in range(ds.MAX_TERM_SESSIONS)
+            for i in range(3)
         ]
         checkout = {
             'primaryRepo': 'project',
@@ -921,14 +861,12 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
                 mock.patch.object(ds._term_foreman, '_term_host_meta', return_value={}), \
                 mock.patch.object(ds, 'term_foreman_external', return_value=True), \
                 mock.patch.object(ds, 'term_list_sessions', return_value=fake_sessions), \
-                mock.patch.object(ds, '_term_reclaim_sessions') as reclaim_mock, \
                 mock.patch.object(ds, 'term_tmux_run') as tmux_mock, \
                 self.assertRaises(ds.Refused) as ctx:
             ds.term_create_foreman('project', 'claude', 'max')
         self.assertEqual(ctx.exception.code, 409)
         self.assertEqual(ctx.exception.reason, 'foreman-external')
         self.assertIn('Take over in the session rail', str(ctx.exception))
-        reclaim_mock.assert_not_called()
         tmux_mock.assert_not_called()
 
 

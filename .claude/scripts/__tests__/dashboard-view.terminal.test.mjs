@@ -3514,66 +3514,6 @@ test('embedded /terminal handles allowlisted conveyor-term-open messages and rej
   }
 });
 
-// Bug it catches (F1, #3765 follow-up): close handler auto-reconnected after server eviction (1000, 'attachment evicted'),
-// resetting reconnectAttempts on open and causing windows over the attachment limit to evict each other forever.
-test('server attachment eviction stops on Disconnected banner without auto-reconnect', async () => {
-  const sessions = [{ id: 's-ev', kind: 'shell-local', repo: 'api', label: 'evict shell' }];
-  const timers = [];
-  let nextTimerId = 1;
-  let termsCalls = 0;
-  const page = await bootTerminalPage({
-    fetchHandler: (url, opts) => {
-      const method = (opts && opts.method) || 'GET';
-      if (url === '/api/terms' && method === 'GET') {
-        termsCalls += 1;
-        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
-      }
-      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-ev' });
-      throw new Error(`unexpected fetch: ${method} ${url}`);
-    },
-    setup: (w) => {
-      w.setTimeout = (fn, ms) => {
-        const rec = { id: nextTimerId++, fn, ms, cleared: false };
-        timers.push(rec);
-        return rec.id;
-      };
-      w.clearTimeout = (id) => {
-        const rec = timers.find((t) => t.id === id);
-        if (rec) rec.cleared = true;
-      };
-    },
-  });
-  try {
-    const { doc, sockets } = page;
-    doc.querySelector('#srail-list .sitem[data-session-id="s-ev"]').click();
-    await settle();
-    await settle();
-    sockets[0].open();
-    const termsBefore = termsCalls;
-    const timersBefore = timers.length;
-
-    sockets[0].close(1000, 'attachment evicted');
-    await settle();
-    await settle();
-    assert.equal(termsCalls, termsBefore, 'eviction must not reconcile /api/terms to auto-reconnect');
-    assert.equal(timers.length, timersBefore, 'eviction must not schedule a reconnect timer');
-    assert.equal(doc.getElementById('banner-disc').hidden, false);
-    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
-
-    // Manual Reconnect still re-attaches cleanly.
-    doc.getElementById('btn-reconnect').click();
-    await settle();
-    await settle();
-    assert.equal(sockets.length, 2);
-    sockets[1].open();
-    assert.equal(doc.getElementById('banner-disc').hidden, true);
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
-  } finally {
-    page.close();
-  }
-});
-
 // Bug it catches (F2, #3765 follow-up): after a 1006 drop, reconcileClosedSession returned early on the locked
 // /api/terms payload (no sessions array), leaving the tab stuck on Connecting… with no banner or unlock button.
 test('reconcileClosedSession locks cleanly when /api/terms returns locked payload after 1006 drop', async () => {
@@ -5578,7 +5518,7 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
     // WebSocket disconnect clears active progress bar and exposes reconnect.
     adapters[0].emitProgress({ state: 1, value: 55 });
     assert.ok(doc.querySelector('#tab-list .gtab .term-progress'));
-    sockets[0].close(1000, 'attachment evicted');
+    doc.getElementById('btn-sbar-disconnect').click();
     await settle();
     assert.equal(doc.querySelector('#tab-list .gtab .term-progress'), null);
     assert.equal(doc.querySelector('#srail-list .sitem .term-progress'), null);
@@ -5660,10 +5600,11 @@ test('program status badges render via textContent on tabs and rail while connec
     assert.equal(doc.querySelector('#srail-list .sitem-pstatus'), null);
 
     // WebSocket close clears entry.programStatus (checked after reconnect before any new status arrives).
-    ws.close(1000, 'attachment evicted');
+    ws.close(1000, 'session detached');
+    await settle();
     await settle();
     assertNoProgramStatus();
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5716,7 +5657,7 @@ test('program status badges render via textContent on tabs and rail while connec
     assert.ok(afterErr.i.querySelector('.dot').classList.contains('dot-ok'));
 
     // Status emitted while disconnected is ignored by setProgramStatus and must not reappear on reconnect.
-    ws4.close(1000, 'attachment evicted');
+    doc.getElementById('btn-sbar-disconnect').click();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
     assertNoProgramStatus();
@@ -5908,6 +5849,438 @@ test('ending the active session disarms Ctrl on the touch bar for the next tab',
     assert.equal(ctrlBtn.disabled, false);
     assert.equal(ctrlBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(ctrlBtn.classList.contains('on'), false);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4011 slice 2): New terminal left unconfigured Research lane projects disabled instead of showing
+// Set up Research lane with defaults, streaming last line on Set up and start, retrying on error, or keeping
+// no-checkout/invalid-pack/Fast lane states intact.
+test('New terminal Research lane setup flow streams progress, retries on error, persists on reload, and guards exceptions', async () => {
+  const models = {
+    api: {
+      claude: ['claude-opus-5-6', 'claude-fable-5-2'],
+      codex: ['cx-1'],
+      opencode: [],
+      antigravity: [],
+    },
+  };
+  const efforts = {
+    claude: { 'claude-opus-5-6': ['low', 'medium'], 'claude-fable-5-2': ['low', 'medium', 'high'] },
+    codex: { 'cx-1': ['medium', 'high'] },
+  };
+  let configured = false;
+  let attempt = 0;
+  const setupBodies = [];
+  const startBodies = [];
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-host', repo: 'remote', label: 'remote shell' },
+    { kind: 'shell-local', repo: 'badp', label: 'badp shell' },
+  ];
+  const ndjsonResp = (events) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/x-ndjson' },
+    text: async () => events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+  });
+  const makeFetch = () => (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: configured ? { api: 'codex' } : {},
+        researchModels: configured ? { api: 'cx-1' } : {},
+        researchSetup: configured ? {
+          remote: { status: 'no-checkout', error: 'remote has no main checkout on this machine.' },
+          badp: { status: 'invalid-pack', error: 'lanes.research in .conveyor/project.json for badp is invalid.' },
+        } : {
+          api: {
+            status: 'setup', folder: '/srv/api-research', registered: false,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+          remote: { status: 'no-checkout', error: 'remote has no main checkout on this machine.' },
+          badp: { status: 'invalid-pack', error: 'lanes.research in .conveyor/project.json for badp is invalid.' },
+        },
+        models,
+        efforts,
+      });
+    }
+    if (url === '/api/terms/research/setup' && method === 'POST') {
+      attempt += 1;
+      setupBodies.push(JSON.parse(opts.body));
+      if (attempt === 1) {
+        return ndjsonResp([
+          { type: 'progress', line: 'conveyor: checking sandbox' },
+          { type: 'progress', line: 'conveyor: sandbox unavailable' },
+          { type: 'error', error: 'conveyor: sandbox unavailable' },
+        ]);
+      }
+      configured = true;
+      return ndjsonResp([
+        { type: 'progress', line: 'conveyor: made the research lane worktree' },
+        { type: 'done', repo: 'api', cli: 'codex', model: 'cx-1', effort: 'high' },
+      ]);
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      startBodies.push(body);
+      return jsonResp({ id: 's-res-1', ...body, label: 'api research lane (codex)' }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-res-1' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+
+  const page = await bootPage('https://localhost:8443/terminal', makeFetch());
+  try {
+    const { w, doc } = page;
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-session'), 'lane-research');
+
+    // Defaults to Claude Code + defaults.research model/effort, explains folder + no commit.
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Set up Research lane');
+    assert.match(doc.getElementById('new-choice-desc').textContent, /\/srv\/api-research/);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Commits nothing to api/);
+    assert.equal(doc.getElementById('new-cli').disabled, false);
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+    assert.equal(doc.getElementById('new-model').value, 'claude-fable-5-2');
+    assert.equal(doc.getElementById('new-effort').value, 'medium');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Set up and start');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Exception states show no setup option and keep submit disabled; Fast lane stays unchanged.
+    change(doc.getElementById('new-project'), 'remote');
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Research lane · No local checkout');
+    assert.equal(doc.getElementById('new-cli').disabled, true);
+    assert.equal(doc.getElementById('new-submit').disabled, true);
+    change(doc.getElementById('new-project'), 'badp');
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Research lane · Invalid setting');
+    assert.match(doc.getElementById('new-choice-desc').textContent, /\.conveyor\/project\.json/);
+    assert.equal(doc.getElementById('new-submit').disabled, true);
+    change(doc.getElementById('new-session'), 'lane-fast');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Start terminal');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Back to api -> switch to Codex + cx-1 + high -> first submit fails with reason and Try again.
+    change(doc.getElementById('new-session'), 'lane-research');
+    change(doc.getElementById('new-project'), 'api');
+    change(doc.getElementById('new-cli'), 'codex');
+    change(doc.getElementById('new-effort'), 'high');
+    doc.getElementById('new-submit').click();
+    await settle();
+    await settle();
+    assert.equal(setupBodies.length, 1);
+    assert.deepEqual(setupBodies[0], { repo: 'api', cli: 'codex', model: 'cx-1', effort: 'high' });
+    assert.equal(startBodies.length, 0);
+    assert.equal(doc.getElementById('new-error').textContent, 'conveyor: sandbox unavailable');
+    assert.equal(doc.getElementById('new-cli-note').textContent, 'conveyor: sandbox unavailable');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Try again');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Retry succeeds, refreshes capability, and starts the terminal with the chosen CLI/model/effort.
+    doc.getElementById('new-submit').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.equal(setupBodies.length, 2);
+    assert.deepEqual(startBodies, [{ kind: 'lane-research', repo: 'api', cli: 'codex', model: 'cx-1', effort: 'high' }]);
+  } finally {
+    page.close();
+  }
+
+  // After a reload, GET /api/terms shows the lane as set up with the chosen CLI and model.
+  const reloaded = await bootPage('https://localhost:8443/terminal', makeFetch());
+  try {
+    const { w, doc } = reloaded;
+    doc.getElementById('btn-new').click();
+    const s = doc.getElementById('new-session');
+    s.value = 'lane-research';
+    s.dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Research lane · Codex');
+    assert.equal(doc.getElementById('new-cli').value, 'codex');
+    assert.equal(doc.getElementById('new-model').value, 'cx-1');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Start terminal');
+  } finally {
+    reloaded.close();
+  }
+});
+
+// Bug it catches (E1, E2, #4011 slice 2): Research lane setup kept a stale agent CLI from Foreman or another
+// configured project instead of defaulting to Claude Code + default model/effort, and closing/reopening the dialog
+// while setup ran made handleNewSubmit post kind 'foreman' from live state.newKind instead of 'lane-research'.
+test('Research lane setup resets stale agent CLI to defaults and keeps submitted lane kind across cancel/reopen', async () => {
+  const models = {
+    api: { claude: ['claude-opus-5-6', 'claude-fable-5-2'], codex: ['cx-1'] },
+    other: { claude: ['claude-opus-5-6'], codex: ['cx-other'] },
+  };
+  const efforts = {
+    claude: { 'claude-opus-5-6': ['low'], 'claude-fable-5-2': ['low', 'medium', 'high'] },
+    codex: { 'cx-1': ['medium'], 'cx-other': ['medium'] },
+  };
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-local', repo: 'other', label: 'other shell' },
+  ];
+  let setupDone = false;
+  let resolveSetup = null;
+  const startBodies = [];
+  const ndjsonResp = (events) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/x-ndjson' },
+    text: async () => events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+  });
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: setupDone ? { other: 'codex', api: 'claude' } : { other: 'codex' },
+        researchModels: setupDone ? { other: 'cx-other', api: 'claude-fable-5-2' } : { other: 'cx-other' },
+        researchSetup: setupDone ? {} : {
+          api: {
+            status: 'setup', folder: '/srv/api-research', registered: false,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+        },
+        models,
+        efforts,
+      });
+    }
+    if (url === '/api/terms/research/setup' && method === 'POST') {
+      return new Promise((resolve) => {
+        resolveSetup = () => {
+          setupDone = true;
+          resolve(ndjsonResp([
+            { type: 'done', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium' },
+          ]));
+        };
+      });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      startBodies.push(body);
+      return jsonResp({ id: 's-res-2', ...body, label: 'api research lane (claude)' }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-res-2' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+
+    // Earlier Foreman CLI selection ('codex') must reset to Claude Code defaults on entering Research lane setup.
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-cli'), 'codex');
+    change(doc.getElementById('new-session'), 'lane-research');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+    assert.equal(doc.getElementById('new-model').value, 'claude-fable-5-2');
+    assert.equal(doc.getElementById('new-effort').value, 'medium');
+
+    // Switching from another configured Research lane project ('codex') to setup project resets to defaults too.
+    change(doc.getElementById('new-project'), 'other');
+    assert.equal(doc.getElementById('new-cli').value, 'codex');
+    change(doc.getElementById('new-project'), 'api');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+    assert.equal(doc.getElementById('new-model').value, 'claude-fable-5-2');
+    assert.equal(doc.getElementById('new-effort').value, 'medium');
+
+    // Closing and reopening New terminal while setup runs must still start lane-research, not foreman.
+    doc.getElementById('new-submit').click();
+    await settle();
+    assert.equal(typeof resolveSetup, 'function');
+    doc.getElementById('new-cancel').click();
+    doc.getElementById('btn-new').click();
+    assert.equal(doc.getElementById('new-session').value, 'foreman');
+    resolveSetup();
+    await settle();
+    await settle();
+    await settle();
+    assert.deepEqual(startBodies, [{
+      kind: 'lane-research', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium',
+    }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4011 slice 3): New terminal treated a dirty registered Research lane folder as a plain error
+// instead of showing branch name + changed file count with Use a new folder and Cancel, or sent newFolder on Cancel.
+test('New terminal dirty Research lane folder shows branch and count, supports Cancel, and starts via Use a new folder', async () => {
+  const models = {
+    api: { claude: ['claude-fable-5-2'] },
+    other: { claude: ['claude-fable-5-2'] },
+  };
+  const efforts = { claude: { 'claude-fable-5-2': ['low', 'medium'] } };
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-local', repo: 'other', label: 'other shell' },
+  ];
+  let setupDone = false;
+  let failNewFolderOnce = true;
+  const setupBodies = [];
+  const startBodies = [];
+  const ndjsonResp = (events) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/x-ndjson' },
+    text: async () => events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+  });
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: setupDone ? { api: 'claude' } : {},
+        researchModels: setupDone ? { api: 'claude-fable-5-2' } : {},
+        researchSetup: setupDone ? {} : {
+          api: {
+            status: 'setup', folder: '/srv/custom-dirty', registered: true,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+          other: {
+            status: 'setup', folder: '/srv/other-research', registered: false,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+        },
+        models,
+        efforts,
+      });
+    }
+    if (url === '/api/terms/research/setup' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      setupBodies.push(body);
+      if (!body.newFolder) {
+        return ndjsonResp([
+          { type: 'progress', line: "conveyor: the research lane's worktree /srv/custom-dirty is on wip-notes with 2 changed files; commit or drop them, or run create with --new-folder" },
+          {
+            type: 'dirty',
+            folder: '/srv/custom-dirty',
+            branch: 'wip-notes',
+            changedFiles: 2,
+            error: "conveyor: the research lane's worktree /srv/custom-dirty is on wip-notes with 2 changed files; commit or drop them, or run create with --new-folder",
+          },
+        ]);
+      }
+      if (failNewFolderOnce) {
+        failNewFolderOnce = false;
+        return ndjsonResp([
+          { type: 'progress', line: 'conveyor: codex is not on PATH' },
+          { type: 'error', error: 'conveyor: codex is not on PATH' },
+        ]);
+      }
+      setupDone = true;
+      return ndjsonResp([
+        { type: 'progress', line: 'conveyor: made the research lane worktree' },
+        { type: 'done', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium' },
+      ]);
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      startBodies.push(body);
+      return jsonResp({ id: 's-res-nf', ...body, label: 'api research lane (claude)' }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-res-nf' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+    const dirtyBox = doc.getElementById('new-research-dirty');
+    const submitBtn = doc.getElementById('new-submit');
+    const cancelBtn = doc.getElementById('new-cancel');
+
+    // Trigger dirty response -> shows branch name and changed file count with Use a new folder and Cancel.
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-session'), 'lane-research');
+    submitBtn.click();
+    await settle();
+    await settle();
+    assert.equal(dirtyBox.hidden, false);
+    assert.match(dirtyBox.textContent, /wip-notes/);
+    assert.match(dirtyBox.textContent, /2 changed files/);
+    assert.equal(doc.getElementById('new-error').hidden, true);
+    assert.equal(submitBtn.textContent, 'Use a new folder');
+    assert.equal(cancelBtn.textContent, 'Cancel');
+    // Bug it catches (E2, #4011 slice 3): summary/note contradicted the Use a new folder button.
+    assert.doesNotMatch(doc.getElementById('new-choice-desc').textContent, /Uses \/srv\/custom-dirty/);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Leaves \/srv\/custom-dirty untouched/);
+    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /Set up and start/);
+    assert.match(doc.getElementById('new-cli-note').textContent, /Use a new folder.*--new-folder/);
+    assert.equal(startBodies.length, 0);
+
+    // Switching projects clears the dirty banner and resets submit text.
+    change(doc.getElementById('new-project'), 'other');
+    assert.equal(dirtyBox.hidden, true);
+    assert.equal(submitBtn.textContent, 'Set up and start');
+
+    // Trigger dirty again -> Cancel closes modal with no second setup call or terminal start.
+    change(doc.getElementById('new-project'), 'api');
+    submitBtn.click();
+    await settle();
+    await settle();
+    assert.equal(dirtyBox.hidden, false);
+    cancelBtn.click();
+    assert.equal(doc.getElementById('modal-new').hidden, true);
+    assert.equal(setupBodies.length, 2);
+    assert.equal(startBodies.length, 0);
+
+    // Reopen -> dirty banner is cleared; trigger dirty -> Use a new folder fails once -> Try again keeps newFolder:true.
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-session'), 'lane-research');
+    assert.equal(dirtyBox.hidden, true);
+    assert.equal(submitBtn.textContent, 'Set up and start');
+    submitBtn.click();
+    await settle();
+    await settle();
+    assert.equal(dirtyBox.hidden, false);
+    assert.equal(submitBtn.textContent, 'Use a new folder');
+    submitBtn.click();
+    await settle();
+    await settle();
+    // Bug it catches (E1, #4011 slice 3): failed Use a new folder dropped newFolder so Try again lost the choice.
+    assert.equal(doc.getElementById('new-error').textContent, 'conveyor: codex is not on PATH');
+    assert.equal(submitBtn.textContent, 'Try again');
+    assert.equal(dirtyBox.hidden, false);
+    assert.match(dirtyBox.textContent, /Choose Try again/);
+    assert.equal(startBodies.length, 0);
+    submitBtn.click();
+    await settle();
+    await settle();
+    await settle();
+    assert.deepEqual(setupBodies.at(-2), {
+      repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium', newFolder: true,
+    });
+    assert.deepEqual(setupBodies.at(-1), {
+      repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium', newFolder: true,
+    });
+    assert.deepEqual(startBodies, [{
+      kind: 'lane-research', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium',
+    }]);
+    assert.equal(dirtyBox.hidden, true);
   } finally {
     page.close();
   }

@@ -338,13 +338,13 @@ t_projectcreategithub() {
 
   # Bug caught: GitHub home ignored gh's SSH git_protocol and forced an https origin on create and retry.
   local ssh_dst=$T/$CASE/gh-ssh-app
-  touch "$gh_st/fail-after-create-once"
+  touch "$gh_st/fail-push-once"
   id=$(STUB_GH_PROTOCOL=ssh PATH="$PA_BIN:$PATH" bash "$X" project create \
     --name gh-ssh-app --folder "$ssh_dst" --starter node --home github --answers "$ans"); rc=$?
   [ "$rc" = 0 ] && [[ $id == pa-* ]] || fail "ssh github create did not start: rc=$rc id=$id"
   pa_wait_terminal "$id"
-  jq -e '.state == "failed" and .source == "git@github.com:octocat/gh-ssh-app.git" and (.steps[] | select(.name == "repository") | .state == "failed")' \
-    <<<"$PA_ST" >/dev/null || fail "ssh create should record SSH source on failure: $PA_ST"
+  jq -e '.state == "failed" and .source == "git@github.com:octocat/gh-ssh-app.git" and .repositoryState == "created" and (.repositoryId | type == "string" and length > 0) and (.steps[] | select(.name == "push") | .state == "failed")' \
+    <<<"$PA_ST" >/dev/null || fail "ssh create should record SSH source and repository id on push failure: $PA_ST"
   STUB_GH_PROTOCOL=ssh PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "ssh retry failed to start"
   pa_wait_terminal "$id"
   jq -e '.state == "done" and .source == "git@github.com:octocat/gh-ssh-app.git"' <<<"$PA_ST" >/dev/null \
@@ -357,16 +357,17 @@ t_projectcreategithub() {
     || fail "ssh push should not attach HTTPS credential helper: $(cat "$gh_st/push.log")"
 }
 
-# Bug caught: retry after GitHub repo creation created a second repo, refused its own empty repo or first commit,
-# reused a different repo of the same name, or created a repo after a non-404 `gh repo view` error.
+# Bug caught: retry after an unfinished GitHub repo create reused an empty repo of the same name, retry after
+# a recorded create created a second repo or refused its own first commit, or a non-404 view error created a repo.
 t_projectcreategithubretry() {
   # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local gh_st ans dst pre_dst foreign_src id rc out repo_cnt
+  local gh_st ans dst ok_dst pre_dst foreign_src id ok_id rc out repo_cnt
   pa_fresh_sample "$CASE"
   gh_st=$T/$CASE/gh-state
   ans=$T/$CASE/answers.json
   dst=$T/$CASE/retry-app
+  ok_dst=$T/$CASE/retry-ok-app
   pre_dst=$T/$CASE/pre-app
   foreign_src=$T/$CASE/foreign-src
   pc_write_github_stub "$PA_BIN" "$gh_st"
@@ -378,6 +379,7 @@ t_projectcreategithubretry() {
     ]
   }' > "$ans"
 
+  # Create exited nonzero after creating the repo, so repositoryState stays "creating" with no repositoryId.
   touch "$gh_st/fail-after-create-once"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
     --name retry-app --folder "$dst" --starter node --home github --answers "$ans"); rc=$?
@@ -385,39 +387,53 @@ t_projectcreategithubretry() {
   pa_wait_terminal "$id"
   jq -e '
     .state == "failed" and .repository == "octocat/retry-app" and .repositoryHost == "github.com"
+    and .repositoryState == "creating" and ((.repositoryId // null) == null)
     and (.steps[] | select(.name == "repository") | .state == "failed")
     and all(.steps[] | select(.name == "push" or .name == "setup" or .name == "commit" or .name == "doctor"); .state == "waiting")
-  ' <<<"$PA_ST" >/dev/null || fail "expected repository step failed with recorded name: $PA_ST"
+  ' <<<"$PA_ST" >/dev/null || fail "expected repository step failed with creating state and no id: $PA_ST"
   [ -d "$gh_st/repos/octocat__retry-app/bare.git" ] || fail "stand-in GitHub repo was not kept after failure"
 
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "project retry failed to start"
   pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and (.steps[] | select(.name == "repository") | .state == "failed"
+      and .reason == "The create of octocat/retry-app did not finish and a repository with that name exists. Delete it on github.com or choose another name, then retry.")
+    and all(.steps[] | select(.name == "push"); .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "retry must refuse empty repo after unfinished create: $PA_ST"
+  [ ! -e "$gh_st/push.log" ] || fail "retry after unfinished create must not push: $(cat "$gh_st/push.log")"
+  [ -d "$gh_st/repos/octocat__retry-app/bare.git" ] || fail "retry must not delete existing repository"
+
+  # Saved repositoryId after create lets retry reuse the repo without creating a second one.
+  touch "$gh_st/fail-push-once"
+  ok_id=$(PATH="$PA_BIN:$PATH" bash "$X" project create \
+    --name retry-ok-app --folder "$ok_dst" --starter node --home github --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] && [[ $ok_id == pa-* ]] || fail "github retry-ok create did not start: rc=$rc id=$ok_id"
+  pa_wait_terminal "$ok_id"
+  jq -e '.state == "failed" and .repositoryState == "created" and (.repositoryId | type == "string" and length > 0) and (.steps[] | select(.name == "push") | .state == "failed")' \
+    <<<"$PA_ST" >/dev/null || fail "expected push failure with saved repository id: $PA_ST"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$ok_id" >/dev/null || fail "retry-ok retry failed to start"
+  pa_wait_terminal "$ok_id"
   jq -e '.state == "done" and all(.steps[]; .state == "done" and .reason == null)' <<<"$PA_ST" >/dev/null \
-    || fail "project retry after repo creation did not finish cleanly: $PA_ST"
+    || fail "project retry after push failure did not finish cleanly: $PA_ST"
   repo_cnt=$(find "$gh_st/repos" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
-  [ "$repo_cnt" = 1 ] && [ "$(cat "$gh_st/create.count")" = 1 ] \
-    || fail "expected 1 repo and 1 create call, got repos=$repo_cnt creates=$(cat "$gh_st/create.count")"
+  [ "$repo_cnt" = 2 ] && [ "$(cat "$gh_st/create.count")" = 2 ] \
+    || fail "expected 2 repos and 2 create calls total, got repos=$repo_cnt creates=$(cat "$gh_st/create.count")"
 
   # Direct call: retry also reuses a recorded repo that already holds this job's own first commit.
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" PA_W_ID="$id" bash -c '
-    HERE=$1; PA_DIR=$2; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"
-    _pa_step_repository "$3"
-  ' _ "$SRC" "$PA_JOBS" "$(cat "$PA_JOBS/$id.job.json")" 2>&1) || rc=$?
-  [ "$rc" = 0 ] && grep -qF "connected origin https://github.com/octocat/retry-app.git" <<<"$out" \
+  out=$(pc_step_repo_direct "$PA_BIN" "$PA_JOBS" "$ok_id") || rc=$?
+  [ "$rc" = 0 ] && grep -qF "connected origin https://github.com/octocat/retry-ok-app.git" <<<"$out" \
     || fail "retry did not reuse repo holding the job's own first commit (rc=$rc): $out"
 
   # Direct call: retry refuses a recorded repo holding different commits.
   mkdir -p "$foreign_src" && git -C "$foreign_src" init -q -b main \
     && printf 'foreign\n' > "$foreign_src/README.md" && git -C "$foreign_src" add -A \
     && git -C "$foreign_src" commit -q -m "Foreign commit" || fail "could not build foreign repo"
-  git -C "$gh_st/repos/octocat__retry-app/bare.git" fetch -q "$foreign_src" main:refs/heads/main --force \
+  git -C "$gh_st/repos/octocat__retry-ok-app/bare.git" fetch -q "$foreign_src" main:refs/heads/main --force \
     || fail "could not replace bare repo ref with foreign commit"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" PA_W_ID="$id" bash -c '
-    HERE=$1; PA_DIR=$2; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"
-    _pa_step_repository "$3"
-  ' _ "$SRC" "$PA_JOBS" "$(cat "$PA_JOBS/$id.job.json")" 2>&1) || rc=$?
+  out=$(pc_step_repo_direct "$PA_BIN" "$PA_JOBS" "$ok_id") || rc=$?
   [ "$rc" != 0 ] && grep -qF "already has other commits" <<<"$out" \
     || fail "retry should refuse foreign commits on recorded repo (rc=$rc): $out"
 

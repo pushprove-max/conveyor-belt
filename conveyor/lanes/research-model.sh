@@ -44,3 +44,35 @@ research_check_effort() { # <cli> <effort>
   jq -en --arg cli "$1" --arg e "$2" "$EFFORTS | .[\$cli] // [] | index(\$e) != null" >/dev/null 2>&1 \
     || { echo "conveyor: invalid research lane effort '${2}' for ${1}" >&2; return 2; }
 }
+
+# Validate <model> (and optional <effort>) against the host's model list for <cli> (clis.json, else MODELS0).
+# Accepts Antigravity folded base models (checking effort via modeleffs) and listed raw effort slugs.
+research_check_listed_model() { # <cli> <model> [effort]
+  local cli=$1 model=$2 effort=${3:-} host_models
+  host_models=$(research_host_models "$cli") || return 1
+  python3 -IS -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.control import seats
+cli, model, effort = sys.argv[2], sys.argv[3], sys.argv[4]
+raw_list = json.loads(sys.argv[5])
+efforts_map = json.loads(sys.argv[6])
+if cli == "antigravity":
+    by_model = seats.byagy({}, efforts_map, {"antigravity": raw_list})
+    if model not in by_model:
+        print(f"conveyor: Model {model} is not offered by {cli}.", file=sys.stderr)
+        sys.exit(1)
+    if effort and effort not in by_model[model]:
+        print(f"conveyor: Effort {effort} is not supported for {model} on {cli}.", file=sys.stderr)
+        sys.exit(1)
+else:
+    if model not in raw_list:
+        print(f"conveyor: Model {model} is not offered by {cli}.", file=sys.stderr)
+        sys.exit(1)
+    if effort:
+        allowed = list(seats.modeleffs(model, cli, efforts_map, {}) or [])
+        if effort not in allowed:
+            print(f"conveyor: Effort {effort} is not supported for {model} on {cli}.", file=sys.stderr)
+            sys.exit(1)
+' "${HERE%/lanes}" "$cli" "$model" "$effort" "$host_models" "$EFFORTS"
+}

@@ -1035,8 +1035,8 @@ date.
 | `-p` with no `--output-format`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID` | 2.1.334 | 2026-12-02 |
 | `--exclude-dynamic-system-prompt-sections` | `builder()`, `claudereview()`, `judgecall()`, `tarun()`, when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | 2.1.334 | 2026-12-02 |
 | `claude --help` | `lib/control.sh`: `claudedyn()` | 2.1.334 | 2026-12-02 |
-| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` (also `claudeready()` in `lib/session.sh` and `cliwire()` in `lanes/research.sh`) and `req_pulse()` | 2.1.334 | 2026-12-02 |
-| `claude update` | `lib/requires.sh`: `req_guards()`, `req_pulse()` (fix hint only) | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
+| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` (also `claudeready()` in `lib/session.sh` and `cliwire()` in `lanes/research.sh`) and `req_pulse()`; `lib/cliupdate.sh` (via `req_state()`) | 2.1.334 | 2026-12-02 |
+| `claude update` | `lib/requires.sh`: `req_guards()`, `req_pulse()` (fix hint only); `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
 | `claude plugin install <plugin>` | `lib/setup.sh`: `setup()` | none | not run, as it changes the installed plugins; `claude plugin --help` of 2.1.334 lists `install` |
 | `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
 | `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |
@@ -1083,7 +1083,7 @@ date.
 | `--skip-git-repo-check` | `startcheck()`, `routecall()`, `askmodel()` | 0.171.0 | 2026-12-02 |
 | `-o <file>` (the last message) | `askmodel()`, `codexreview()`, `judgecall()` | 0.171.0 | 2026-12-02 |
 | `--output-schema <file>`, when `codexcaps()` finds it in `codex exec --help`: `schema/judge.schema.json` for a review's judge and its replay, the caller's schema for `askmodel()`, each with every property required (`CXSTRICT`); the last message is then that JSON | `judgecall()` (its answer read by `jq/judgelines.jq`), `askmodel()` | none | not seen: no run has shown a structured answer |
-| `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version` | 0.171.0 | 2026-12-02 |
+| `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version`; `lib/cliupdate.sh` (via `req_state()` on `codex --version`) | 0.171.0 | 2026-12-02 |
 | `codex features list` in an empty Codex folder, a line `<feature> <stage> ...` for each feature | `lib/control.sh`: `codexcaps()` | 0.171.0 | 2026-12-02 |
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `lib/control.sh`: `climodels()`; `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
@@ -1118,7 +1118,8 @@ date.
 | `sessionID` on each event | `lib/claudelast.sh`: `OCSESSID`, for `claudelast()`, `resumeid()` and `ocidkeep()` | none | not run on a real OpenCode |
 | `--auto` | `lib/session.sh`: `builder()` | 2.4.1 | 2026-12-02: the call ran a shell command with no prompt |
 | `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |
-| `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()` | 2.4.1 | 2026-12-02 |
+| `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()`; `lib/cliupdate.sh` (via `req_state()` and `ocmajor()`) | 2.4.1 | 2026-12-02 |
+| `opencode upgrade` | `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `opencode --help` of 2.4.1 lists it |
 | `opencode models`, one `<provider>/<model>` a line | `lib/control.sh`: `climodels()` | 2.4.1 | 2026-12-02 |
 | `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the `text` type, and shows "writing" | 2.4.1 | 2026-12-02 |
 | `step_finish` with `part.tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `part.cost` | `jq/opencoderead.jq`; `lib/session.sh`: `OCREVIEWREAD`, `watch()` | 2.4.1 | 2026-12-02 |
@@ -1136,7 +1137,11 @@ setup names the first model on the list and writes it in the pack. Setup keeps a
 
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the
 matching record's `lanes.research.worktree` in the host file, else the top-level `lanes.research.worktree`
-(default: `<main checkout>-research`). If `lanes.research.model` is outside the
+(default: `<main checkout>-research`). If a registered worktree is on a branch with tracked changes, `create`
+leaves it untouched, saves no choice, and reports the branch name and number of changed files. Pass `--new-folder`
+to leave that folder untouched, make a new detached worktree beside the main checkout (`<main checkout>-research`,
+or `<main checkout>-research-2` and so on when that path exists), and register it in the host file. If a
+`--new-folder` setup fails, `create` removes the new worktree it made. If `lanes.research.model` is outside the
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. If that worktree is on
 a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the branch. Use the command it
@@ -1153,8 +1158,10 @@ Each `lane ... create` (`lane fast create` too) writes the lane's folder into th
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each
 project's lanes from there, on the machine it runs on. The command uses the record whose `main` is the checkout. With
 a build machine over SSH, if no record matches locally, it checks each record's git remote over SSH. It uses the one
-record whose remote matches this checkout's remote. With no matching record, it writes nothing and names the entry to
-add by hand. A host file that cannot be written fails the command.
+record whose remote matches this checkout's remote. With no flags and no matching record, it writes nothing and names
+the entry to add by hand. When `lane research create` passes `--cli`, `--model`, or `--effort`, it also saves `cli`,
+`model`, and `effort` in that record, and fails if the host file is missing or has no matching record. A host file that
+cannot be written fails the command.
 
 All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
 OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
@@ -2734,7 +2741,13 @@ its issue is closed, Put back is turned off, as there is no open issue to close.
 
 When cards are blocked again and again for the same cause, Conveyor files one held issue for that cause. Each
 blocked card's reason gets a signature: its first line, with commit ids, paths, card ids, `#<n>` and other numbers
-each changed to `N`, cut to 60 characters. When 3 different cards are blocked with the same signature within 30
+each changed to `N`, cut to 60 characters. A block from the Done-when check ("the Done-when check failed again after
+its one fix session: ...") gets its signature from the first failure after that opening, starting with `Done-when: `:
+a missing item line becomes `Done-when: no met or not met line`, an unnamed mark keeps its word (`Done-when: TODO is
+not named in the reply`), and a not-met item becomes `Done-when: not met: ` followed by the start of the reply's
+reason with `[likely]` and `[uncertain]` removed and commit ids, paths, card ids, `#<n>` and other numbers changed to
+`N`. Any other Done-when failure keeps its words after `Done-when: `, changed the same way. The whole signature stays
+within 60 characters. When 3 different cards are blocked with the same signature within 30
 days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. Its title is "Repeated block:
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
 and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the

@@ -3,11 +3,17 @@
 # and Research lane (POST /api/terms {kind: 'lane-research', repo, cli}) launchers. Reuses conveyor/lib/lane.sh
 # (unmodified) for Fast lane checks, verifies detached linked worktrees for Research lanes, and launches Research lanes
 # exclusively through `conveyor.sh lane research exec --cli <cli>` so research guards stay intact.
+import json
 import os
+import re
 import shlex
+import signal
 import stat
 import subprocess
+import sys
+import threading
 
+import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_term as _term
@@ -16,6 +22,7 @@ import dashboard_server_term_grants as _term_grants
 
 TERM_LANE_FAST_CLIS = _term_foreman.TERM_FOREMAN_CLIS | frozenset({'shell-local'})
 TERM_LANE_RESEARCH_CLIS = _term_foreman.TERM_FOREMAN_CLIS
+TERM_RESEARCH_SETUP_TIMEOUT = 120
 _TERM_LANE_UNSET_ENV = (
     'CONVEYOR_FOREMAN',
     'CONVEYOR_FOREMAN_DIR',
@@ -342,29 +349,87 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
     )
 
 
-def _term_read_research(main_real):
-    """Read lanes.research dict from main_real/.conveyor/project.json.
-    Returns (research_dict, None) when configured, or (None, 'missing' | 'invalid')."""
+def _term_research_facts_mod():
+    conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+    from pylib.snapshot import facts
+    return facts
+
+
+def _term_create_mod():
+    import dashboard_server_term_create
+    return dashboard_server_term_create
+
+
+def _term_research_exec_flags(cli, model, effort, raw_agy):
+    """Resolve (model_flag, effort_flag) for lane research create/exec."""
+    if cli == 'opencode':
+        return model, (effort or None)
+    return _term_foreman.term_resolve_model_effort(cli, model, effort, raw_agy)
+
+
+def _term_research_folder(raw_host, host_path, main_real, repo):
+    """Return (folder_path, registered) matching conveyor/lanes/research.sh worktree resolution."""
+    wt = _term_research_facts_mod().research_worktree(host_path, main_real, os.environ.get('HOME', ''), repo=repo) if host_path else ''
+    if wt:
+        return wt, True
+    lanes = raw_host.get('lanes') if isinstance(raw_host, dict) else None
+    res = lanes.get('research') if isinstance(lanes, dict) else None
+    top_wt = res.get('worktree') if isinstance(res, dict) else None
+    if isinstance(top_wt, str) and top_wt and '\0' not in top_wt:
+        return _term_foreman._term_expand_tilde(top_wt), True
+    return f'{main_real}-research', False
+
+
+def _term_research_defaults(models, efforts):
+    """Return (default_cli, default_model, default_effort) from conveyor/lib/control-defaults.json defaults.research."""
+    cfg = _term_foreman._term_read_json_nofollow(
+        os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'lib', 'control-defaults.json'),
+    )
+    defaults = cfg.get('defaults') if isinstance(cfg, dict) else None
+    res_def = defaults.get('research') if isinstance(defaults, dict) else None
+    raw_model = res_def.get('model') if isinstance(res_def, dict) and isinstance(res_def.get('model'), str) else ''
+    raw_effort = res_def.get('effort') if isinstance(res_def, dict) and isinstance(res_def.get('effort'), str) else ''
+    claude_models = models.get('claude', [])
+    def_model = raw_model if raw_model in claude_models else (claude_models[0] if claude_models else '')
+    model_efforts = efforts.get('claude', {}).get(def_model, []) if def_model else []
+    def_effort = raw_effort if raw_effort in model_efforts else (model_efforts[0] if model_efforts else '')
+    return 'claude', def_model, def_effort
+
+
+def _term_research_error_msg(repo, err):
+    if err == 'invalid-host':
+        return (
+            f'lanes.research in conveyor/host.json for {repo} is invalid. '
+            'Fix records[].lanes.research (cli: claude, codex, opencode, or antigravity).'
+        )
+    if err in ('invalid-pack', 'invalid'):
+        return (
+            f'lanes.research in .conveyor/project.json for {repo} is invalid. '
+            'Set lanes.research.cli to claude, codex, opencode, or antigravity.'
+        )
+    return (
+        f'Research lane for {repo} is not configured in .conveyor/project.json. '
+        'Set lanes.research and run conveyor.sh lane research create.'
+    )
+
+
+def _term_read_research(main_real, repo=None):
+    """Read effective lanes.research dict (host record first, falling back to main_real/.conveyor/project.json).
+    Returns (research_dict, None) when configured, or (None, 'missing' | 'invalid-host' | 'invalid-pack')."""
     pack = _term_foreman._term_read_json_nofollow(os.path.join(main_real, '.conveyor', 'project.json'))
-    if not isinstance(pack, dict):
-        return None, 'missing'
-    lanes = pack.get('lanes')
-    if lanes is None:
-        return None, 'missing'
-    if not isinstance(lanes, dict):
-        return None, 'invalid'
-    research = lanes.get('research')
-    if research is None:
-        return None, 'missing'
-    if not isinstance(research, dict):
-        return None, 'invalid'
-    return research, None
+    try:
+        raw_host = _control.host_file()
+    except ValueError:
+        raw_host = {}
+    return _term_research_facts_mod().read_research_lane(raw_host, pack, main=main_real, repo=repo)
 
 
-def _term_read_research_cli(main_real):
-    """Read lanes.research.cli (default 'claude') from main_real/.conveyor/project.json.
-    Returns (cli, None) when configured and valid, or (None, 'missing' | 'invalid')."""
-    research, err = _term_read_research(main_real)
+def _term_read_research_cli(main_real, repo=None):
+    """Read effective lanes.research.cli (default 'claude') from host record or main_real/.conveyor/project.json.
+    Returns (cli, None) when configured and valid, or (None, 'missing' | 'invalid-host' | 'invalid-pack')."""
+    research, err = _term_read_research(main_real, repo=repo)
     if err is not None:
         return None, err
     raw_cli = research.get('cli')
@@ -374,9 +439,9 @@ def _term_read_research_cli(main_real):
     return lane_cli, None
 
 
-def _term_read_research_model(main_real):
-    """Read a valid lanes.research.model string from main_real/.conveyor/project.json, folding Antigravity effort suffixes."""
-    research, err = _term_read_research(main_real)
+def _term_read_research_model(main_real, repo=None):
+    """Read effective lanes.research.model string from host record or main_real/.conveyor/project.json, folding Antigravity effort suffixes."""
+    research, err = _term_read_research(main_real, repo=repo)
     if err is not None:
         return None
     raw_model = research.get('model')
@@ -411,24 +476,67 @@ def _term_local_repo_checkouts():
 
 
 def term_research_clis():
-    """Return {repo: cli} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research."""
+    """Return {repo: cli} for owned local main checkouts with a valid lanes.research in host file or pack."""
     _, checkouts = _term_local_repo_checkouts()
     out = {}
     for repo, main_real in checkouts:
-        cli, err = _term_read_research_cli(main_real)
+        cli, err = _term_read_research_cli(main_real, repo=repo)
         if err is None:
             out[repo] = cli
     return out
 
 
 def term_research_models():
-    """Return {repo: model} for owned local main checkouts whose .conveyor/project.json sets a valid lanes.research.model."""
+    """Return {repo: model} for owned local main checkouts with a valid lanes.research.model in host file or pack."""
     _, checkouts = _term_local_repo_checkouts()
     out = {}
     for repo, main_real in checkouts:
-        model = _term_read_research_model(main_real)
+        model = _term_read_research_model(main_real, repo=repo)
         if model is not None:
             out[repo] = model
+    return out
+
+
+def term_research_setup():
+    """Return {repo: state} for repos without a valid configured Research lane (without probing remote main)."""
+    meta, checkouts = _term_local_repo_checkouts()
+    if meta is None:
+        return {}
+    by_repo = dict(checkouts)
+    try:
+        raw_host = _control.host_file()
+        host_path = _control.host_path()
+    except ValueError:
+        raw_host, host_path = {}, ''
+    out = {}
+    for repo in sorted(meta['recordsMap']):
+        main_real = by_repo.get(repo)
+        if main_real is None:
+            out[repo] = {
+                'status': 'no-checkout',
+                'error': f'{repo} has no main checkout on this machine. Set up the Research lane on the machine that has its checkout.',
+            }
+            continue
+        _, err = _term_read_research_cli(main_real, repo=repo)
+        if err is None:
+            continue
+        if err in ('invalid-host', 'invalid-pack', 'invalid'):
+            out[repo] = {
+                'status': 'invalid-host' if err == 'invalid-host' else 'invalid-pack',
+                'error': _term_research_error_msg(repo, err),
+            }
+            continue
+        folder, registered = _term_research_folder(raw_host, host_path, main_real, repo)
+        models, efforts, _ = _term_foreman.term_cli_catalog(main_real, meta)
+        def_cli, def_model, def_effort = _term_research_defaults(models, efforts)
+        out[repo] = {
+            'status': 'setup',
+            'folder': folder,
+            'registered': registered,
+            'defaultCli': def_cli,
+            'defaultModel': def_model,
+            'defaultEffort': def_effort,
+        }
     return out
 
 
@@ -465,28 +573,15 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
-    _, cli_err = _term_read_research_cli(main_real)
-    if cli_err == 'missing':
-        raise refuse(
-            f'Research lane for {repo} is not configured in .conveyor/project.json. '
-            'Set lanes.research and run conveyor.sh lane research create.',
-            409, 'invalid-repo',
-        )
-    if cli_err == 'invalid':
-        raise refuse(
-            f'lanes.research in .conveyor/project.json for {repo} is invalid. '
-            'Set lanes.research.cli to claude, codex, opencode, or antigravity.',
-            409, 'invalid-repo',
-        )
+    _, cli_err = _term_read_research_cli(main_real, repo=repo)
+    if cli_err is not None:
+        raise refuse(_term_research_error_msg(repo, cli_err), 409, 'invalid-repo')
     label = f'{repo} research lane ({cli})'
     exec_args = ['lane', 'research', 'exec', '--cli', cli]
     extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
     extra_fields = {'cli': cli, 'mode': mode}
     if model:
-        if cli == 'opencode':
-            m_flag, e_flag = model, (effort or None)
-        else:
-            m_flag, e_flag = _term_foreman.term_resolve_model_effort(cli, model, effort, raw_agy)
+        m_flag, e_flag = _term_research_exec_flags(cli, model, effort, raw_agy)
         exec_args.extend(['--model', m_flag])
         if e_flag:
             exec_args.extend(['--effort', e_flag])
@@ -508,6 +603,233 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
         extra_fields=extra_fields,
         engine_main=main_real,
     )
+
+
+_RESEARCH_DIRTY_RE = re.compile(
+    r"^conveyor: the research lane's worktree (.+) is on (\S+) with ([1-9][0-9]*) changed (file|files); "
+    r"commit or drop them, or run create with --new-folder$",
+)
+
+
+def _parse_research_dirty(line, expected_folder=None):
+    """Parse research.sh dirty-branch refusal line into {'folder', 'branch', 'changedFiles'}, or None."""
+    if not isinstance(line, str) or not line:
+        return None
+    m = _RESEARCH_DIRTY_RE.fullmatch(line)
+    if not m:
+        return None
+    folder, branch, count_s, noun = m.groups()
+    count = int(count_s)
+    if noun != ('file' if count == 1 else 'files'):
+        return None
+    if expected_folder and folder != expected_folder:
+        return None
+    return {'folder': folder, 'branch': branch, 'changedFiles': count}
+
+
+def parse_research_setup_body(body):
+    """Validate POST /api/terms/research/setup body strictly. Returns (parsed_dict, err_msg)."""
+    if not isinstance(body, dict):
+        return None, None
+    keys = set(body)
+    if not ({'repo', 'cli', 'model'} <= keys <= {'repo', 'cli', 'model', 'effort', 'newFolder'}):
+        return None, None
+    repo, cli = body.get('repo'), body.get('cli')
+    if not (isinstance(repo, str) and bool(_base.REPO.fullmatch(repo))):
+        return None, None
+    if not (isinstance(cli, str) and cli in TERM_LANE_RESEARCH_CLIS):
+        return None, 'Invalid Research lane CLI: expected claude, codex, opencode, or antigravity.'
+    tc = _term_create_mod()
+    model_ok, model = tc._parse_model(body)
+    if not model_ok or not model:
+        return None, 'Select a valid model for the Research lane.'
+    effort_ok, effort = tc._parse_effort(body)
+    if not effort_ok:
+        return None, 'Select a valid effort for the Research lane.'
+    new_folder = body.get('newFolder', False)
+    if not isinstance(new_folder, bool):
+        return None, 'Invalid newFolder value: expected a boolean.'
+    return {'repo': repo, 'cli': cli, 'model': model, 'effort': effort, 'newFolder': new_folder}, None
+
+
+def _term_lane_create_env(main_real):
+    env = dict(os.environ)
+    for name in _TERM_LANE_UNSET_ENV:
+        env.pop(name, None)
+    env['CONVEYOR_MAIN'] = main_real
+    bin_dir = _term_create_mod().term_engine_bin_dir(main_real)
+    if bin_dir:
+        cur = env.get('PATH', '')
+        env['PATH'] = f'{bin_dir}:{cur}' if cur else bin_dir
+    return env
+
+
+def _term_write_ndjson(handler, payload):
+    raw = (json.dumps(payload, separators=(',', ':')) + '\n').encode('utf-8')
+    handler.wfile.write(raw)
+    handler.wfile.flush()
+
+
+def _term_try_ndjson(handler, client_gone, payload):
+    if client_gone:
+        return True
+    try:
+        _term_write_ndjson(handler, payload)
+    except OSError:
+        return True
+    return False
+
+
+def _term_stream_research_create(handler, argv, env, timeout=TERM_RESEARCH_SETUP_TIMEOUT):
+    # Spawn before sending 200 headers so an OSError from Popen still returns a clean 503 reply.
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding='utf-8',
+        errors='replace',
+        start_new_session=True,
+        env=env,
+    )
+    handler.send_response(200)
+    handler.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
+    handler.send_header('Cache-Control', 'no-store')
+    handler.send_header('X-Content-Type-Options', 'nosniff')
+    handler.send_header('Connection', 'close')
+    handler.end_headers()
+    handler.close_connection = True
+    timed_out = False
+    last_line = ''
+    client_gone = False
+    with proc:
+        def _kill():
+            nonlocal timed_out
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        timer = threading.Timer(timeout, _kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                line = raw_line.rstrip('\r\n').split('\r')[-1].strip()
+                if not line:
+                    continue
+                last_line = line
+                client_gone = _term_try_ndjson(handler, client_gone, {'type': 'progress', 'line': line})
+            rc = proc.wait()
+        finally:
+            timer.cancel()
+    return timed_out, rc, last_line, client_gone
+
+
+def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
+    """Validate checkout, config state, model/effort, and conveyor.sh path under TERM_LOCAL_SESSIONS_LOCK."""
+    refuse = _term_grants._term_refuse
+    raw_host, host_json, main_real = _term_resolve_host_main(repo)
+    _, cli_err = _term_read_research_cli(main_real, repo=repo)
+    if cli_err is None:
+        raise refuse(f'Research lane for {repo} is already configured.', 409, 'already-configured')
+    if cli_err in ('invalid-host', 'invalid-pack', 'invalid'):
+        raise refuse(_term_research_error_msg(repo, cli_err), 409, 'invalid-repo')
+    raw_agy = _term_foreman.term_validate_model(
+        repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort,
+    )
+    conveyor_sh = _term_foreman._term_foreman_script()
+    if conveyor_sh is None:
+        raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
+    folder, _ = _term_research_folder(raw_host, host_json, main_real, repo)
+    m_flag, e_flag = _term_research_exec_flags(cli, model, effort, raw_agy)
+    argv = ['bash', conveyor_sh, 'lane', 'research', 'create', '--cli', cli, '--model', m_flag]
+    if e_flag:
+        argv.extend(['--effort', e_flag])
+    if new_folder:
+        argv.append('--new-folder')
+    return main_real, folder, argv
+
+
+def _term_finish_research_setup(handler, user, grant, repo, parsed, more, outcome, main_real, folder):
+    """Audit and emit the terminal NDJSON event for handle_research_setup()."""
+    timed_out, rc, last_line, client_gone = outcome
+    if timed_out:
+        status, reason, msg = 504, 'timeout', 'Research lane setup timed out.'
+    elif rc != 0:
+        dirty = None if parsed['newFolder'] else _parse_research_dirty(last_line, folder)
+        if dirty is not None:
+            handler._term_audit('term-research-setup', user, grant['user'], result='refused',
+                                status=409, reason='dirty-branch', repo=repo, **more)
+            _term_try_ndjson(handler, client_gone, {
+                'type': 'dirty',
+                'folder': dirty['folder'],
+                'branch': dirty['branch'],
+                'changedFiles': dirty['changedFiles'],
+                'error': last_line,
+            })
+            return
+        status, reason, msg = 409, 'setup-failed', last_line or 'Research lane setup failed.'
+    elif _term_read_research_cli(main_real, repo=repo)[1] is not None:
+        status, reason, msg = 409, 'setup-failed', last_line or f'Research lane setup for {repo} did not save a configuration.'
+    else:
+        handler._term_audit('term-research-setup', user, grant['user'], result='ok', mode=grant['mode'], repo=repo, **more)
+        _term_try_ndjson(handler, client_gone, {
+            'type': 'done', 'repo': repo, 'cli': parsed['cli'], 'model': parsed['model'],
+            **({'effort': parsed['effort']} if parsed['effort'] else {}),
+        })
+        return
+    handler._term_audit('term-research-setup', user, grant['user'], result='refused', status=status, reason=reason, repo=repo, **more)
+    _term_try_ndjson(handler, client_gone, {'type': 'error', 'error': msg})
+
+
+def handle_research_setup(handler, user, store, max_bytes):
+    """Validate, authorize, lock, and stream `conveyor.sh lane research create` as NDJSON."""
+    body = handler._term_read_json(max_bytes, 'term-research-setup', user)
+    if body is None:
+        return None
+    parsed, err_msg = parse_research_setup_body(body)
+    if parsed is None:
+        handler._term_audit('term-research-setup', user, result='refused', status=400, reason='bad-body')
+        return handler.reply(400, err_msg) if err_msg else handler.send_error(400)
+    repo, cli, model, effort, new_folder = (
+        parsed['repo'], parsed['cli'], parsed['model'], parsed['effort'], parsed['newFolder'],
+    )
+    more = {
+        'cli': cli, 'model': model,
+        **({'effort': effort} if effort else {}),
+        **({'newFolder': True} if new_folder else {}),
+    }
+    try:
+        _, grant = _term_grants.term_require_grant(
+            handler.headers.get('Cookie', ''),
+            peer_ip=handler.client_address[0],
+            host=handler.headers.get('Host', ''),
+            server_port=handler.server.server_address[1],
+            origin=handler.headers.get('Origin'),
+            store=store,
+        )
+    except _auth.Refused as e:
+        reason = getattr(e, 'reason', None) or 'refused'
+        handler._term_audit('term-research-setup', user, '-', result='refused', status=e.code, reason=reason, repo=repo, **more)
+        return handler.reply(e.code, str(e))
+    with _term.TERM_LOCAL_SESSIONS_LOCK:
+        try:
+            main_real, folder, argv = _term_prepare_research_setup(repo, cli, model, effort, new_folder=new_folder)
+        except _auth.Refused as e:
+            reason = getattr(e, 'reason', None) or 'refused'
+            handler._term_audit('term-research-setup', user, grant['user'], result='refused', status=e.code, reason=reason, repo=repo, **more)
+            return handler.reply(e.code, str(e))
+        try:
+            outcome = _term_stream_research_create(handler, argv, _term_lane_create_env(main_real))
+        except OSError as e:
+            handler._term_audit('term-research-setup', user, grant['user'], result='refused', status=503,
+                                reason='service-unavailable', repo=repo, **more)
+            return handler.reply(503, f'Could not run conveyor.sh lane research create: {e}')
+        _term_finish_research_setup(handler, user, grant, repo, parsed, more, outcome, main_real, folder)
+    return None
 
 
 TERM_LANE_LAUNCHERS = {

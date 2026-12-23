@@ -45,6 +45,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/stale.sh",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude SessionStart",
+            "timeout": 5
           }
         ]
       }
@@ -121,6 +126,15 @@
             "timeout": 60
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude PreToolUse",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -140,6 +154,11 @@
             "type": "command",
             "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/foreman/waiter.sh --check",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude UserPromptSubmit",
+            "timeout": 5
           }
         ]
       }
@@ -151,6 +170,11 @@
             "type": "command",
             "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/foreman/waiter.sh --check",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude PostToolUse",
+            "timeout": 5
           }
         ]
       },
@@ -183,6 +207,37 @@
             "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/conveyor/foreman/filing-hook.sh filed"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude PostToolUseFailure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude PermissionRequest",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude Notification",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "Stop": [
@@ -201,6 +256,11 @@
             "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/foreman/waiter.sh",
             "asyncRewake": true,
             "timeout": 86400
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude Stop",
+            "timeout": 5
           }
         ]
       }

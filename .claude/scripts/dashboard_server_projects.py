@@ -6,37 +6,34 @@
 #   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target> --json`
 #   POST /api/projects/test          admin, own_page: unsaved tracker connection test via `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
-#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (+ host.json update on remote done)
+#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered`)
 #   POST /api/projects/retry         admin, own_page: `conveyor.sh project retry <id>` (202 with job id)
 # Answers and tokens go on stdin only; tokens are never written to files, command arguments, logs, or responses.
-import fcntl
 import json
 import os
 import posixpath
 import re
 import shlex
-import stat
 import sys
-import tempfile
 import urllib.parse
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
-import dashboard_server_pages as _pages
+import dashboard_server_projects_pending as _pending
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
 
 MAX_PROJECTS_BODY = 64 * 1024
-PROJECTS_READ_LIMIT = 30
+PROJECTS_READ_LIMIT = _pending.PROJECTS_READ_LIMIT
 PROJECTS_INSPECT_LIMIT = 90
 PROJECTS_TEST_LIMIT = 45
 PROJECTS_START_LIMIT = 45
 PROJECTS_ADMIN_MSG = 'only an admin adds or creates projects'
 
-JOB_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$')
-HOST_NAME_RE = re.compile(r'^[A-Za-z0-9._-]+$')
-HOST_PATH_RE = re.compile(r'^/[^\x00-\x1f\x7f]*$')
+JOB_ID_RE = _pending.JOB_ID_RE
+HOST_NAME_RE = _pending.HOST_NAME_RE
+HOST_PATH_RE = _pending.HOST_PATH_RE
 RUNNING_JOB_RE = re.compile(r'project job ([A-Za-z0-9][A-Za-z0-9._-]{0,80}) is already running')
 
 _ADD_KEYS = frozenset({'kind', 'target', 'answers', 'token'})
@@ -588,79 +585,6 @@ def _host_py_script(engine, driver_src):
     return f'{_base.portable_path(engine)}PYTHONPATH={q(engine + "/conveyor")} python3 -S -c {q(driver_src)}'
 
 
-def _host_records_list(doc):
-    raw_records = doc.get('records')
-    if 'records' in doc and raw_records is not None:
-        if not isinstance(raw_records, list):
-            raise TypeError('conveyor/host.json records must be a list')
-        return list(raw_records)
-    if isinstance(doc.get('main'), str) and doc['main']:
-        return [{'repo': 'project', 'main': doc['main']}]
-    return []
-
-
-def _write_host_atomic(hpath, doc, mode):
-    _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
-    from pylib.tables import flushed
-    tfd, tmp = tempfile.mkstemp(dir=os.path.dirname(hpath), prefix='.host.json.')
-    try:
-        with os.fdopen(tfd, 'w', encoding='utf-8') as fh:
-            json.dump(doc, fh, indent=2)
-            fh.write('\n')
-            fh.flush()
-            flushed(fh.fileno())
-        os.chmod(tmp, mode)
-        os.replace(tmp, hpath)
-    except OSError:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def _read_host_doc_locked(hpath):
-    if os.path.islink(hpath):
-        raise ValueError('conveyor/host.json must not be a symlink')
-    fd = os.open(hpath, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
-    with os.fdopen(fd, encoding='utf-8') as fh:
-        mode = stat.S_IMODE(os.fstat(fh.fileno()).st_mode)
-        doc = json.loads(fh.read())
-    if not isinstance(doc, dict):
-        raise TypeError('conveyor/host.json must be a JSON object')
-    return doc, mode
-
-
-def _ensure_host_record(repo_name, target_dir):
-    """Idempotently append {repo, main} to the Board's own host.json under $HOST.lock (atomic replace).
-    Returns True if added, False if a record for target_dir already exists; raises ValueError/TypeError/OSError on
-    unsafe files or conflicting repo names."""
-    if not isinstance(repo_name, str) or not HOST_NAME_RE.fullmatch(repo_name) or repo_name in ('.', '..'):
-        raise ValueError('finished job returned an invalid project name')
-    if not isinstance(target_dir, str) or not HOST_PATH_RE.fullmatch(target_dir):
-        raise ValueError('finished job returned an invalid targetDir')
-    hpath = _control.host_path()
-    os.makedirs(os.path.dirname(hpath), mode=0o700, exist_ok=True)
-    lfd = os.open(hpath + '.lock', os.O_CREAT | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0), 0o600)
-    try:
-        fcntl.flock(lfd, fcntl.LOCK_EX)
-        doc, mode = _read_host_doc_locked(hpath)
-        records = _host_records_list(doc)
-        want_main = target_dir.rstrip('/') or '/'
-        if any(isinstance(r, dict) and isinstance(r.get('main'), str) and (r['main'].rstrip('/') or '/') == want_main for r in records):
-            return False
-        if any(isinstance(r, dict) and r.get('repo') == repo_name for r in records):
-            raise ValueError(f'conveyor/host.json already has a different record named {repo_name}')
-        records.append({'repo': repo_name, 'main': target_dir})
-        doc['records'] = records
-        _write_host_atomic(hpath, doc, mode)
-    finally:
-        os.close(lfd)
-    # Re-read through hostfile.sh so the updated file is verified and cached cleanly.
-    _control.read_host_file(_control.board_main())
-    return True
-
-
 def _conflict_payload(msg):
     match = RUNNING_JOB_RE.search(msg)
     if match:
@@ -789,16 +713,6 @@ class Projects:
                 data['folderBase'] = base
         return self.json_reply(200, data, {'Cache-Control': 'no-store'})
 
-    def _record_finished_remote(self, data):
-        try:
-            added = _ensure_host_record(data.get('name'), data.get('targetDir'))
-        except (OSError, ValueError, TypeError) as e:
-            return self._projects_reply_err(500, f'job finished, but could not update host.json: {e}')
-        if added:
-            _base.drop_history_key(self.directory)
-            _pages.drop_reads()
-        return None
-
     def _projects_get_job(self):
         qs, qerr = _tracker._parse_query(self.path, ('id',), required=('id',))
         if qerr:
@@ -810,24 +724,10 @@ class Projects:
         if info is None:
             return None
         host, target, engine = info
-        q = shlex.quote
-        script = f'{_base.portable_path(engine)}env -u CONVEYOR_MAIN bash {q(engine + "/conveyor/conveyor.sh")} project status {q(job_id)} --json'
-        err, run = self._tracker_exec(host, target, script, None, PROJECTS_READ_LIMIT)
+        data, err = _pending.run_project_status(host, target, engine, job_id, exec_fn=self._tracker_exec)
         if err:
             return self._projects_reply_err(*err)
-        if run.returncode != 0:
-            msg = _update._last_err_line(run.stderr, f'{host} refused it (exit {run.returncode})')
-            if 'not found' in msg.lower():
-                return self._projects_reply_err(404, msg)
-            return self._projects_reply_err(400 if run.returncode == 2 else 502, msg)
-        try:
-            data = json.loads(run.stdout)
-        except ValueError:
-            return self._projects_reply_err(502, f'{host} returned invalid JSON')
-        if not isinstance(data, dict):
-            return self._projects_reply_err(502, f'{host} returned an unexpected JSON shape')
-        if target is not None and data.get('state') == 'done' and self._record_finished_remote(data) is not None:
-            return None
+        _pending.annotate_registered(data, job_id=job_id)
         return self.json_reply(200, data, {'Cache-Control': 'no-store'})
 
     def _projects_post_inspect(self, data):
@@ -901,6 +801,25 @@ class Projects:
         }
         return self.json_reply(200, resp, {'Cache-Control': 'no-store'})
 
+    def _projects_finish_job(self, host, target, job_id, kind, ruling_detail, verb, user):
+        if target is not None:
+            try:
+                _pending.enqueue_pending(job_id, host)
+            except (OSError, ValueError) as e:
+                return self.json_reply(
+                    500, {'error': f'job {job_id} {verb}; pending registration NOT saved: {e}', 'id': job_id},
+                    {'Cache-Control': 'no-store'},
+                )
+        try:
+            _control.log_ruling(f'Board project {kind}', ruling_detail, user)
+        except OSError:
+            return self.json_reply(
+                500, {'error': f'job {job_id} {verb}; ruling NOT logged', 'id': job_id},
+                {'Cache-Control': 'no-store'},
+            )
+        print(f'dashboard: project {kind} {job_id} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
+        return self.json_reply(202, {'id': job_id, 'state': 'running'}, {'Cache-Control': 'no-store'})
+
     def _projects_post_start(self, data, user):
         info = self._projects_host()
         if info is None:
@@ -921,15 +840,7 @@ class Projects:
         job_id = _update._last_err_line(obj['stdout'], '')
         if not JOB_ID_RE.fullmatch(job_id):
             return self._projects_reply_err(502, f'{host} returned no valid project job id')
-        try:
-            _control.log_ruling(f'Board project {data["kind"]}', f'{job_id} ({data["ruling"]})', user)
-        except OSError:
-            return self.json_reply(
-                500, {'error': f'job {job_id} started; ruling NOT logged', 'id': job_id},
-                {'Cache-Control': 'no-store'},
-            )
-        print(f'dashboard: project {data["kind"]} {job_id} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        return self.json_reply(202, {'id': job_id, 'state': 'running'}, {'Cache-Control': 'no-store'})
+        return self._projects_finish_job(host, target, job_id, data['kind'], f'{job_id} ({data["ruling"]})', 'started', user)
 
     def _projects_post_retry(self, data, user):
         info = self._projects_host()
@@ -954,15 +865,7 @@ class Projects:
         job_id = _update._last_err_line(obj['stdout'], '') or data['id']
         if not JOB_ID_RE.fullmatch(job_id):
             return self._projects_reply_err(502, f'{host} returned no valid project job id')
-        try:
-            _control.log_ruling('Board project retry', job_id, user)
-        except OSError:
-            return self.json_reply(
-                500, {'error': f'job {job_id} retried; ruling NOT logged', 'id': job_id},
-                {'Cache-Control': 'no-store'},
-            )
-        print(f'dashboard: project retry {job_id} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        return self.json_reply(202, {'id': job_id, 'state': 'running'}, {'Cache-Control': 'no-store'})
+        return self._projects_finish_job(host, target, job_id, 'retry', job_id, 'retried', user)
 
     def projects_get(self, path):
         """Handle GET /api/projects/options and GET /api/projects/job?id=<id>."""

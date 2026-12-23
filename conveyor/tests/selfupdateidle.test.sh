@@ -259,3 +259,269 @@ t_selfupdatecancelclear() {
 
   chmod -R u+w "$V" 2>/dev/null || :
 }
+
+# Bug caught (#3999 slice 2): self-update status printed stopped instead of checkout for a live no-commit machine
+# process, _su_running_commit() fell back to project/install commits so apply --auto skipped updating, or failed-before
+# stopped being honored in the checkout state.
+t_selfupdatecheckout() {
+  local d=$T/$CASE SU_OLD SU_NEW SU_NEW2 host mach sf hist started out rc run_out
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
+  sf=$mach/self-update.json; hist=$mach/self-update-history.jsonl
+  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
+  printf '#!/bin/sh\n# launcher v3\n' > "$D/bin/conveyor"
+  git -C "$D" add bin/conveyor && git -C "$D" commit -qm "launcher v3" && SU_NEW2=$(git -C "$D" rev-parse HEAD) \
+    && git -C "$D" push -q origin main || fail "push SU_NEW2 failed"
+
+  # 1. Stopped (no machine/loop.json) prints machine: stopped and machineState=stopped, machineCommit=null.
+  rm -f "$mach/loop.json"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update status 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'machine: stopped'* ]] \
+    || fail "stopped status did not print machine: stopped (rc=$rc): $out"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update status --json 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r '[.running.machineState, (.running.machineCommit == null)] | join("|")' <<<"$out")" = "stopped|true" ] \
+    || fail "stopped status --json mismatch (rc=$rc): $out"
+
+  # 2. Live no-commit machine/loop.json prints full 'checkout' (not truncated) and machineState=checkout, machineCommit=null.
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update status 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'machine: checkout  '* ]] \
+    || fail "checkout status did not print machine: checkout (rc=$rc): $out"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update status --json 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r '[.running.machineState, (.running.machineCommit == null)] | join("|")' <<<"$out")" = "checkout|true" ] \
+    || fail "checkout status --json mismatch (rc=$rc): $out"
+
+  # 3. _su_running_commit() returns empty in checkout state even with OWN, ENGINE, default-version, and RAN set.
+  jq -n --arg c "$SU_NEW" '{commit:$c,taken:[$c]}' > "$R/.git/conveyor-engine.json"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  run_out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_load '
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    OWN='"$SU_NEW"'; RAN='"$SU_NEW"'; _su_running_commit
+  ' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ -z "$run_out" ] \
+    || fail "_su_running_commit fell back in checkout state (rc=$rc): [$run_out]"
+
+  # 4. apply --auto starts an update even when ENGINE already names SU_NEW, restarting the checkout process onto SU_NEW.
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .target.commit] | join("|")' "$sf")" = "done|$SU_NEW" ] \
+    && [ "$(jq -r '.commit' "$mach/loop.json")" = "$SU_NEW" ] \
+    || fail "apply --auto did not start/complete from checkout (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) loop=$(cat "$mach/loop.json" 2>/dev/null)"
+
+  # 5. failed-before is still honored in checkout state.
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  jq -cn --arg s "$SU_NEW2" --arg v "${SU_NEW2:0:7}" '{state:"failed",kind:"update",step:4,from:{version:null,commit:null},target:{version:$v,commit:$s},autoPin:false,auto:true,reason:"",busyCards:[],warnings:[],error:"boom",startedAt:"2026-12-23T00:00:00Z",updatedAt:"2026-12-23T00:00:00Z",completedAt:"2026-12-23T00:00:00Z"}' > "$hist"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW2" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(failed-before)'* ]] \
+    || fail "failed-before was not enforced in checkout state (rc=$rc): out=$out"
+
+  # 6. Bug caught (#3999 E1): rollback with no target in checkout state picked SU_NEW instead of SU_OLD.
+  jq -cn --arg old "$SU_OLD" --arg new "$SU_NEW" '{commit:$new,taken:[$old,$new]}' > "$R/.git/conveyor-engine.json"
+  rm -f "$sf"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update rollback --reason bad 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .target.commit, .autoPin] | join("|")' "$sf")" = "done|$SU_OLD|true" ] \
+    && [ "$(jq -r '.updates.pin.commit' "$host")" = "$SU_OLD" ] \
+    || fail "rollback in checkout state did not pick previous commit SU_OLD (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) host=$(cat "$host" 2>/dev/null)"
+
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught (#3999 slice 2): _su_phase_apply() restarted a checkout machine process under updates.mode=off or with no
+# installed version, failed _su_phase_verify(), or omitted the machine-restart warning on skipped/failed restarts.
+t_selfupdatecheckoutskip() {
+  local d=$T/$CASE SU_OLD SU_NEW host mach sf started out rc missing=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine
+  sf=$mach/self-update.json
+  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
+  bash "$D/conveyor/conveyor.sh" install "$SU_NEW" >/dev/null 2>&1 || fail "install SU_NEW failed"
+
+  # 1. mode=off leaves checkout process running and records machine-restart warning; _su_phase_verify still passes.
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  jq '.updates = {mode:"off"}' "$host" > "$d/h.new" && mv -f "$d/h.new" "$host"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data HOME=$d/home fx_load '
+    . "$HERE/lib/prompts.sh"; . "$HERE/lib/pick.sh"; . "$HERE/lib/run.sh"
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    SU_J_KIND=update SU_J_SHA='"$SU_NEW"' SU_J_VER='"${SU_NEW:0:7}"' SU_J_NOW=0 SU_J_AUTOPIN=false SU_J_AUTO=0
+    SU_J_BY=cli SU_J_REASON="" SU_J_FROM_SHA="" SU_J_FROM_VER="" SU_J_STARTED=2026-12-23T00:00:00Z
+    SU_J_WARNINGS="[]" SU_MINE_MARKER="" SU_GO_MARKER="" SU_SVC_MAIN=""
+    _su_phase_apply && _su_phase_verify
+  ' 2>&1); rc=$?
+  [ "$rc" = 0 ] && ! grep -qF 'conveyor-machine' "$d/svc.log" 2>/dev/null \
+    && [ "$(jq -r 'has("commit")' "$mach/loop.json")" = false ] \
+    && [ "$(jq -r '[.state, (.warnings | map(select(.step == "machine-restart")) | length > 0)] | join("|")' "$sf")" = "done|true" ] \
+    || fail "mode=off did not skip checkout restart with machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) svc=$(cat "$d/svc.log" 2>/dev/null)"
+
+  # 2. No installed version for target leaves checkout process running and records machine-restart warning.
+  jq '.updates = {mode:"auto"}' "$host" > "$d/h.new" && mv -f "$d/h.new" "$host"
+  rm -f "$sf" "$d/svc.log"
+  printf '#!/bin/sh\n# regular launcher\n' > "$d/home/.local/bin/conveyor" && chmod 755 "$d/home/.local/bin/conveyor"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data HOME=$d/home fx_load '
+    . "$HERE/lib/prompts.sh"; . "$HERE/lib/pick.sh"; . "$HERE/lib/run.sh"
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    SU_J_KIND=update SU_J_SHA='"$missing"' SU_J_VER='"${missing:0:7}"' SU_J_NOW=0 SU_J_AUTOPIN=false SU_J_AUTO=0
+    SU_J_BY=cli SU_J_REASON="" SU_J_FROM_SHA="" SU_J_FROM_VER="" SU_J_STARTED=2026-12-23T00:00:00Z
+    SU_J_WARNINGS="[]" SU_MINE_MARKER="" SU_GO_MARKER="" SU_SVC_MAIN=""
+    _su_phase_apply
+  ' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ ! -e "$d/svc.log" ] \
+    && [ "$(jq -r 'has("commit")' "$mach/loop.json")" = false ] \
+    && [ "$(jq -r '.warnings | map(select(.step == "machine-restart")) | length > 0' "$sf")" = true ] \
+    || fail "no-version did not skip checkout restart with machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) svc=$(cat "$d/svc.log" 2>/dev/null)"
+
+  # 3. Failed restart records machine-restart warning on the failed state.
+  _sui_fail_svc_stub
+  rm -f "$sf" "$d/home/.local/bin/conveyor"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, (.warnings | map(select(.step == "machine-restart")) | length > 0)] | join("|")' "$sf")" = "failed|true" ] \
+    || fail "failed checkout restart did not record machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  # 4. Bug caught (#3999 E3, E10, E11): checkout machine with no unpinned non-checkout project ended done with no
+  # warning and repeated on every auto pass; the fixture must use host.json records (not projects) with a working svc stub.
+  local pinr=$d/pinned hist=$mach/self-update-history.jsonl
+  _su_svc_stub "$d" "$host"
+  mkdir -p "$pinr/.conveyor" "$pinr/conveyor/state"
+  git -C "$pinr" init -q && echo '[]' > "$pinr/conveyor/state/issues.json"
+  cp "$ST/control.json" "$pinr/conveyor/state/control.json"
+  jq --arg c "$SU_OLD" 'del(.plugin.follow) | .plugin.commit = $c' "$R/.conveyor/project.json" > "$pinr/.conveyor/project.json"
+  jq -cn --arg r1 "$R" --arg r2 "$pinr" \
+    '{records:[{repo:"proj-ck",main:$r1,engine:"checkout"},{repo:"proj-pin",main:$r2}],updates:{mode:"auto"}}' > "$host"
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  rm -f "$sf" "$hist" "$d/svc.log"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .auto, (.warnings | map(select(.step == "machine-restart")) | length > 0)] | join("|")' "$sf")" = "failed|true|true" ] \
+    && [[ $(jq -r '.warnings | map(select(.step == "machine-restart") | .message) | join("; ")' "$sf") == *'no unpinned, non-checkout project'*'pins or follows a commit'* ]] \
+    && [ ! -e "$d/svc.log" ] \
+    && [ "$(jq -r 'has("commit")' "$mach/loop.json")" = false ] \
+    || fail "checkout with no eligible project did not fail with machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) svc=$(cat "$d/svc.log" 2>/dev/null)"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'(failed-before)'* ]] \
+    || fail "checkout with no eligible project did not stop auto retry via failed-before (rc=$rc): out=$out"
+
+  # 5. Bug caught (#3999 E9): an automatic belt-busy deferral erased the machine-restart warning left by a blocked
+  # manual apply while the machine process still ran with no commit.
+  jq -cn --arg r "$(basename "$R")" --arg m "$R" '{records:[{repo:$r,main:$m}],updates:{mode:"auto"}}' > "$host"
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  jq -cn --argjson p "$$" --arg s "$started" --arg c "$SU_OLD" '{pid:$p,started:$s,commit:$c,running:1}' > "$ST/loop.json"
+  rm -f "$sf" "$hist" "$d/svc.log"
+  _sui_fail_svc_stub
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '.warnings | map(select(.step == "machine-restart")) | length' "$sf")" = 1 ] \
+    || fail "manual apply --now did not record machine-restart warning before belt-busy check (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r '[.state, .reason, (.warnings | map(select(.step == "machine-restart")) | length)] | join("|")' "$sf")" = "idle|belt-busy|1" ] \
+    || fail "belt-busy auto apply erased machine-restart warning in checkout state (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+  rm -f "$ST/loop.json"
+
+  chmod -R u+w "$V" 2>/dev/null || :
+}
+
+# Bug caught (#3999 F1): auto-update early ends (stage failure, precheck refusal, drain blocked/failed/cancelled)
+# went through _su_write_phase(), which wrote empty SU_J_WARNINGS instead of carrying SU_J_PREV_WARNS, erasing the
+# machine-restart warning while the machine still ran with no commit.
+t_selfupdatecheckoutwarn() {
+  local d=$T/$CASE SU_OLD SU_NEW SU_REF host mach sf started out rc prev_msg warn_json job bad=dddddddddddddddddddddddddddddddddddddddd
+  _su_apply_setup
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine; sf=$mach/self-update.json
+  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
+  { printf '#!/usr/bin/env bash\n[ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = check ] && { echo "refused by pack check" >&2; exit 1; }\n'; sed '1d' "$D/conveyor/lib/pack.sh"; } > "$d/pack.sh.ref"
+  mv -f "$d/pack.sh.ref" "$D/conveyor/lib/pack.sh" && chmod +x "$D/conveyor/lib/pack.sh"
+  git -C "$D" add conveyor/lib/pack.sh && git -C "$D" commit -qm "refuse pack check" && SU_REF=$(git -C "$D" rev-parse HEAD) \
+    && git -C "$D" push -q origin main || fail "push SU_REF failed"
+  jq '.updates = {mode:"auto"}' "$host" > "$d/h.new" && mv -f "$d/h.new" "$host"
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+
+  # 1. Exact proof input: blocked apply --now leaves machine-restart warning; idle apply --auto hits precheck refusal.
+  _sui_fail_svc_stub
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_NEW" --now 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && prev_msg=$(jq -r '.warnings | map(select(.step == "machine-restart") | .message)[0] // ""' "$sf") && [ -n "$prev_msg" ] \
+    || fail "blocked apply --now did not record machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+  _su_svc_stub "$d" "$host"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update apply --target "$SU_REF" --auto 2>&1); rc=$?
+  [ "$rc" = 0 ] && _su_wait_done "$sf" \
+    && [ "$(jq -r '[.state, .step, .auto, (.warnings | map(select(.step == "machine-restart")) | length)] | join("|")' "$sf")" = "blocked|2|true|1" ] \
+    && [ "$(jq -r '.warnings[0].message' "$sf")" = "$prev_msg" ] \
+    && [ "$(jq -r '.refused.commit // ""' "$R/.git/conveyor-engine.json")" = "$SU_REF" ] \
+    || fail "precheck-refused auto apply erased machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null) eng=$(cat "$R/.git/conveyor-engine.json" 2>/dev/null)"
+
+  # 2. Stage failure (step 1) preserves prevMrWarnings while in checkout.
+  warn_json='[{"step":"machine-restart","message":"machine process runs with no commit and test"}]'
+  job=$mach/self-update.job.stagefail
+  jq -cn --arg s "$bad" --arg v "${bad:0:7}" --argjson pw "$warn_json" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,auto:true,by:"cli",reason:"",fromSha:"",fromVer:"",startedAt:"2026-12-23T00:00:00Z",prevMrWarnings:$pw}' > "$job"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update _worker "$job" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(jq -r '[.state, .step, (.warnings | map(select(.step == "machine-restart")) | length)] | join("|")' "$sf")" = "failed|1|1" ] \
+    || fail "stage failure erased machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  # 3a. Drain cancelled (step 3) preserves prevMrWarnings.
+  job=$mach/self-update.job.dcancel; : > "$mach/self-update.cancel"
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --argjson pw "$warn_json" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,auto:true,by:"cli",reason:"",fromSha:"",fromVer:"",startedAt:"2026-12-23T00:00:00Z",prevMrWarnings:$pw}' > "$job"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update _worker "$job" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(jq -r '[.state, .step, .error, (.warnings | map(select(.step == "machine-restart")) | length)] | join("|")' "$sf")" = "idle|3|cancelled|1" ] \
+    || fail "drain cancel erased machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  # 3b. Drain blocked by existing restart marker (step 3) preserves prevMrWarnings.
+  job=$mach/self-update.job.dblock
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s,since:"2026-12-23T00:00:00Z"}' > "$mach/restart.json"
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --argjson pw "$warn_json" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,auto:true,by:"cli",reason:"",fromSha:"",fromVer:"",startedAt:"2026-12-23T00:00:00Z",prevMrWarnings:$pw}' > "$job"
+  out=$(CONVEYOR_MAIN=$R bash "$D/conveyor/conveyor.sh" self-update _worker "$job" 2>&1); rc=$?
+  rm -f "$mach/restart.json"
+  [ "$rc" = 1 ] && [ "$(jq -r '[.state, .step, (.warnings | map(select(.step == "machine-restart")) | length)] | join("|")' "$sf")" = "blocked|3|1" ] \
+    || fail "drain blocked erased machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  # 3c. Drain failed (invalid CONVEYOR_RESTART_LIMIT, step 3) preserves prevMrWarnings.
+  job=$mach/self-update.job.dfail
+  jq -cn --arg s "$SU_NEW" --arg v "${SU_NEW:0:7}" --argjson pw "$warn_json" \
+    '{kind:"update",sha:$s,ver:$v,now:0,autoPin:false,auto:true,by:"cli",reason:"",fromSha:"",fromVer:"",startedAt:"2026-12-23T00:00:00Z",prevMrWarnings:$pw}' > "$job"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_RESTART_LIMIT=bad bash "$D/conveyor/conveyor.sh" self-update _worker "$job" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(jq -r '[.state, .step, (.warnings | map(select(.step == "machine-restart")) | length)] | join("|")' "$sf")" = "failed|3|1" ] \
+    || fail "drain failed erased machine-restart warning (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  # 4. Resolved warnings are dropped: no-commit warning on another commit, target warning on target commit, and on done.
+  jq -cn --argjson p "$$" --arg s "$started" --arg c "$SU_OLD" '{pid:$p,started:$s,commit:$c}' > "$mach/loop.json"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_load '
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    SU_J_KIND=update SU_J_SHA='"$SU_NEW"' SU_J_VER='"${SU_NEW:0:7}"' SU_J_AUTOPIN=false SU_J_AUTO=1
+    SU_J_REASON="" SU_J_FROM_SHA='"$SU_OLD"' SU_J_FROM_VER='"${SU_OLD:0:7}"' SU_J_STARTED=2026-12-23T00:00:00Z
+    SU_J_WARNINGS="[]" SU_J_PREV_WARNS='\''[{"step":"machine-restart","message":"machine process runs with no commit and test"}]'\''
+    _su_write_phase failed 4 "[]" "boom" 1
+  ' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r '.warnings | length' "$sf")" = 0 ] \
+    || fail "resolved no-commit warning was resurrected on commit SU_OLD (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  jq -cn --argjson p "$$" --arg s "$started" --arg c "$SU_NEW" '{pid:$p,started:$s,commit:$c}' > "$mach/loop.json"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_load '
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    SU_J_KIND=update SU_J_SHA='"$SU_NEW"' SU_J_VER='"${SU_NEW:0:7}"' SU_J_AUTOPIN=false SU_J_AUTO=1
+    SU_J_REASON="" SU_J_FROM_SHA='"$SU_OLD"' SU_J_FROM_VER='"${SU_OLD:0:7}"' SU_J_STARTED=2026-12-23T00:00:00Z
+    SU_J_WARNINGS="[]" SU_J_PREV_WARNS='\''[{"step":"machine-restart","message":"install-service failed: boom"}]'\''
+    _su_write_phase failed 4 "[]" "board restart failed" 1
+  ' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r '.warnings | length' "$sf")" = 0 ] \
+    || fail "resolved target warning was resurrected on target commit SU_NEW (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  jq -cn --argjson p "$$" --arg s "$started" '{pid:$p,started:$s}' > "$mach/loop.json"
+  # shellcheck disable=SC2016 # expanded inside fx_load
+  out=$(XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data fx_load '
+    . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/selfupdateapply.sh"
+    SU_J_KIND=update SU_J_SHA='"$SU_NEW"' SU_J_VER='"${SU_NEW:0:7}"' SU_J_AUTOPIN=false SU_J_AUTO=1
+    SU_J_REASON="" SU_J_FROM_SHA="" SU_J_FROM_VER="" SU_J_STARTED=2026-12-23T00:00:00Z
+    SU_J_WARNINGS="[]" SU_J_PREV_WARNS='\''[{"step":"machine-restart","message":"install-service failed: boom"}]'\''
+    _su_write_phase done 5 "[]" "" 1
+  ' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r '.warnings | length' "$sf")" = 0 ] \
+    || fail "old warning was copied onto terminal done state (rc=$rc): out=$out sf=$(cat "$sf" 2>/dev/null)"
+
+  chmod -R u+w "$V" 2>/dev/null || :
+}

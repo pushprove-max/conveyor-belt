@@ -81,6 +81,186 @@ test('a dismissed note and an edited preview of one project stay after another p
   assert.equal(title && title.value, 'Edited title', 'the preview and its edit were lost');
 });
 
+// Bug it catches (#4012): Health showed File on GitHub for a note already filed as `conveyor-belt #3988, held for your
+// release. · evidence: ...`; it must hide the button for that note and `filed as #449` while keeping it for another
+// repository's issue and a plain mention without `filed as`.
+test('File on GitHub is hidden for filed conveyor-belt and plain issues, kept for other repos and mentions', () => {
+  const d = full();
+  const notes = [
+    ['plugin-3988', 'bug, filed as conveyor-belt #3988, held for your release. · evidence: conveyor/lib/testrun.sh:767', false],
+    ['plain-449', 'bug, filed as #449 · evidence: one.log', false],
+    ['other-12', 'bug, filed as other-repo #12 · evidence: one.log', true],
+    ['mention-3988', 'see conveyor-belt #3988 for context · evidence: one.log', true],
+  ];
+  health(d).pluginBugs = [{
+    repo: 'sample',
+    projects: ['sample'],
+    count: notes.length,
+    file: '$HOME/.conveyor/sample/plugin-bugs.md',
+    url: 'plugin-bugs/sample.md',
+    notes: notes.map(([tag, body]) => ({ line: `- 2026-12-23T15:00:00Z · card c1 · ${tag}: ${body}`, text: `${tag}: ${body}`, at: iso(T0), card: 'c1' })),
+  }];
+  const w = page(d);
+  for (const [tag, , shown] of notes) {
+    const row = noteRow(w, tag);
+    assert.ok(row, `row for ${tag} is missing`);
+    assert.equal(Boolean(row.querySelector('[data-act="plugin-file-open"]')), shown, `File on GitHub visibility for ${tag}`);
+  }
+});
+
+// Bug it catches (#4010): the plugin problem preview showed no per-hit rows with marked text, no Change it jump that
+// focuses and selects the match, and did not clear fixed rows and file on the next check after an edit.
+test('plugin preview shows hit rows, Change it selects the match, and re-check clears rows then files', async () => {
+  const AT = '@', H = '/home', tok = 'sk-' + 'd'.repeat(24);
+  const email = `bob${AT}gmail.com`, home = `${H}/alice`;
+  const titleInit = 'fix SecretWord bug';
+  const bodyInit = `contact ${email}\npath ${home}\nkey ${tok}`;
+  const w = page(plugins(two()));
+  w.replies = {
+    'plugin-preview': { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ title: titleInit, body: bodyInit, repo: 'example/conveyor-belt' })) },
+  };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file-open"]').click();
+  await settle(); await settle();
+
+  const hits1 = [
+    { field: 'title', line: 1, start: 4, end: 14, text: 'SecretWord', kind: 'private term' },
+    { field: 'body', line: 1, start: 8, end: 8 + email.length, text: email, kind: 'email' },
+    { field: 'body', line: 2, start: 5, end: 5 + home.length, text: home, kind: 'home path' },
+    { field: 'body', line: 3, start: 4, end: 4 + tok.length, text: tok, kind: 'token' },
+  ];
+  w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 4 hits', hits: hits1 })) };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+
+  const rows1 = () => Array.from(panel(w, 'health').querySelectorAll('.plugin-hits .plugin-hit'));
+  assert.equal(rows1().length, 4, 'four hit rows rendered');
+  assert.equal(panel(w, 'health').querySelector('.plugin-filed'), null, 'nothing was filed');
+  assert.equal(rows1()[0].querySelector('mark').textContent, 'SecretWord');
+  assert.equal(rows1()[1].querySelector('mark').textContent, email);
+  assert.equal(rows1()[2].querySelector('mark').textContent, home);
+  assert.equal(rows1()[3].querySelector('mark').textContent, tok);
+  assert.ok(rows1()[3].classList.contains('plugin-hit-token'), 'token hit styled as token');
+
+  // Change it on title hit focuses input and selects SecretWord.
+  rows1()[0].querySelector('[data-act="plugin-hit-change"]').click();
+  const titleEl = panel(w, 'health').querySelector('input.plugin-title');
+  assert.equal(w.document.activeElement, titleEl);
+  assert.equal(titleEl.value.slice(titleEl.selectionStart, titleEl.selectionEnd), 'SecretWord');
+
+  // Change it on body line 2 hit focuses textarea and selects the home path.
+  rows1()[2].querySelector('[data-act="plugin-hit-change"]').click();
+  const bodyEl = panel(w, 'health').querySelector('textarea.plugin-body');
+  assert.equal(w.document.activeElement, bodyEl);
+  assert.equal(bodyEl.value.slice(bodyEl.selectionStart, bodyEl.selectionEnd), home);
+
+  // Edit line 1 shorter without redrawing (E1): Change it on line 2 still selects the home path.
+  bodyEl.value = `contact x\npath ${home}\nkey ${tok}`;
+  rows1()[2].querySelector('[data-act="plugin-hit-change"]').click();
+  assert.equal(bodyEl.value.slice(bodyEl.selectionStart, bodyEl.selectionEnd), home);
+
+  // Edit title and re-submit: fixed row goes, remaining hits stay.
+  titleEl.value = 'fix generic bug';
+  w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 3 hits', hits: hits1.slice(1) })) };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  assert.equal(rows1().length, 3, 'fixed private term row cleared after re-check');
+  assert.doesNotMatch(panel(w, 'health').querySelector('.plugin-hits').textContent, /SecretWord/);
+
+  // Edit body and re-submit: clean check files the issue with the new text.
+  bodyEl.value = 'clean body';
+  w.replies['plugin-file'] = { ok: true, status: 200, text: () => Promise.resolve('https://github.com/example/conveyor-belt/issues/9') };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  const lastPost = w.posts.filter((p) => p.url === 'plugin-file').at(-1).body;
+  assert.deepEqual([lastPost.title, lastPost.body], ['fix generic bug', 'clean body']);
+  assert.match(panel(w, 'health').querySelector('.plugin-filed').textContent, /Filed "fix generic bug" as/);
+});
+
+// Bug it catches (#4010 slice 2): non-token rows lacked Accept/Accepted/Undo, token rows showed Accept, File the issue
+// did not submit accepted (field, kind, text) triples, or a 422 with a new hit lost earlier accept state.
+test('plugin preview supports Accept/Undo on non-token rows, hides Accept on tokens, and submits accepted hits', async () => {
+  const AT = '@', H = '/home', tok = 'sk-' + 'e'.repeat(24);
+  const email = `alice${AT}gmail.com`, email2 = `bob${AT}gmail.com`, home = `${H}/alice`;
+  const title = 'fix SecretWord';
+  const body = `contact ${email}\npath ${home}\nkey ${tok}`;
+  const w = page(plugins(two()));
+  w.replies = {
+    'plugin-preview': { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ title, body, repo: 'example/conveyor-belt' })) },
+  };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file-open"]').click();
+  await settle(); await settle();
+
+  const hits = [
+    { field: 'title', line: 1, start: 4, end: 14, text: 'SecretWord', kind: 'private term' },
+    { field: 'body', line: 1, start: 8, end: 8 + email.length, text: email, kind: 'email' },
+    { field: 'body', line: 2, start: 5, end: 5 + home.length, text: home, kind: 'home path' },
+    { field: 'body', line: 3, start: 4, end: 4 + tok.length, text: tok, kind: 'token' },
+  ];
+  w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 4 hits', hits })) };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+
+  const rows = () => Array.from(panel(w, 'health').querySelectorAll('.plugin-hits .plugin-hit'));
+  const toggleOf = (row) => row.querySelector('[data-act="plugin-hit-toggle"]');
+  assert.equal(toggleOf(rows()[0]).textContent, 'Accept');
+  assert.equal(toggleOf(rows()[1]).textContent, 'Accept');
+  assert.equal(toggleOf(rows()[2]).textContent, 'Accept');
+  assert.equal(toggleOf(rows()[3]), null, 'token hit must have no Accept button');
+
+  // Accept then Undo switches back cleanly and keeps keyboard focus on the row's toggle button (E4).
+  toggleOf(rows()[0]).focus();
+  toggleOf(rows()[0]).click();
+  assert.match(rows()[0].textContent, /Accepted/);
+  assert.equal(toggleOf(rows()[0]).textContent, 'Undo');
+  assert.equal(toggleOf(rows()[0]).getAttribute('aria-pressed'), 'true');
+  assert.equal(w.document.activeElement, toggleOf(rows()[0]), 'focus stays on toggle after Accept');
+  toggleOf(rows()[0]).click();
+  assert.equal(toggleOf(rows()[0]).textContent, 'Accept');
+  assert.equal(toggleOf(rows()[0]).getAttribute('aria-pressed'), 'false');
+  assert.equal(w.document.activeElement, toggleOf(rows()[0]), 'focus stays on toggle after Undo');
+
+  // Accept all three non-token rows, remove the token, and add a new email -> 422 keeps accepted state and shows new row.
+  toggleOf(rows()[0]).click();
+  toggleOf(rows()[1]).click();
+  toggleOf(rows()[2]).click();
+  const bodyEl = panel(w, 'health').querySelector('textarea.plugin-body');
+  const bodyWithNew = `contact ${email}\npath ${home}\n${email2}`;
+  bodyEl.value = bodyWithNew;
+  const newHit = { field: 'body', line: 3, start: 0, end: email2.length, text: email2, kind: 'email' };
+  w.replies['plugin-file'] = {
+    ok: false, status: 422,
+    text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 1 unaccepted hit', hits: [...hits.slice(0, 3), newHit] })),
+  };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  const sent1 = w.posts.filter((p) => p.url === 'plugin-file').at(-1).body;
+  assert.deepEqual(sent1.accepted, [
+    { field: 'title', kind: 'private term', text: 'SecretWord' },
+    { field: 'body', kind: 'email', text: email },
+    { field: 'body', kind: 'home path', text: home },
+  ]);
+  assert.equal(rows().length, 4);
+  assert.equal(toggleOf(rows()[0]).textContent, 'Undo', 'earlier accept stayed Accepted');
+  assert.equal(toggleOf(rows()[3]).textContent, 'Accept', 'new hit row starts unaccepted');
+
+  // Accept the new row; a non-422 failure (502) keeps every accept so retry sends all four triples (E3).
+  toggleOf(rows()[3]).click();
+  w.replies['plugin-file'] = { ok: false, status: 502, text: () => Promise.resolve('nothing was filed: gh failed') };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  assert.equal(rows().length, 4, 'non-422 failure keeps hit rows');
+  assert.ok(rows().every((r) => toggleOf(r).textContent === 'Undo'), 'non-422 failure keeps all accepts');
+  assert.match(panel(w, 'health').querySelector('.warn-note').textContent, /gh failed/);
+
+  // Retry after 502 -> files successfully with all four accepted triples intact.
+  w.replies['plugin-file'] = { ok: true, status: 200, text: () => Promise.resolve('https://github.com/example/conveyor-belt/issues/11') };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  const sent2 = w.posts.filter((p) => p.url === 'plugin-file').at(-1).body;
+  assert.equal(sent2.accepted.length, 4);
+  assert.match(panel(w, 'health').querySelector('.plugin-filed').textContent, /Filed "fix SecretWord" as/);
+});
+
 // Bug it catches (#2628's issue for the Flaky row, left in the Last push row): a failing push's whole log was drawn
 // into its closed "Show output" on every draw.
 test('a closed Last push Show output holds no output rows until it is opened', () => {

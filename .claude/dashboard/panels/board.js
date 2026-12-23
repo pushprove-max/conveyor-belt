@@ -18,7 +18,7 @@
 // with why, one chip a reason: held by you (the control record), the label that holds it back, the rule that skips
 // it, a standing rule of the loop, an issue it waits on, a card of it, a parent not landed yet. The four an owner
 // changes have one name each, everywhere (issue 415): Held by you, Held by a label, Skipped by a rule (a standing rule
-// and "not picked" too) and Waiting on #N; "Why an issue is held, and how to free it", in the ? Why held popover, says where each is changed.
+// that names a rule too) and Waiting on #N; "Why an issue is held, and how to free it", in the ? Why held popover, says where each is changed.
 // Held is grouped by
 // reason, with a count a group (filtered by the one row over the columns); a group opens and closes, and a long one
 // starts closed. A card held only by you is released as before. One held by a label is not queued by a drag: it
@@ -108,7 +108,8 @@
   // since the snapshot moves the card at once) and the rule that skips it. The snapshot's own "you" is kept as it
   // came: outside says someone outside the project opened the issue.
   function reasonsOf(x, mine) {
-    const base = issues(x.reasons).filter((r) => r && KINDS.includes(r.kind) && r.kind !== 'you');
+    // Keep unknown string kinds so Held Back shows them as Held: reason not known instead of dropping the hold.
+    const base = issues(x.reasons).filter((r) => r && typeof r.kind === 'string' && r.kind && r.kind !== 'you');
     if (x.rule && !base.some((r) => r.kind === 'rule')) base.push({ kind: 'rule', rule: x.rule });
     if (base.some((r) => r.kind === 'split')) return issues(x.reasons);
     const you = issues(x.reasons).find((r) => r && r.kind === 'you') || { kind: 'you' };

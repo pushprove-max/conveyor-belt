@@ -204,12 +204,14 @@
     pollInFlight = false;
   }
 
+  const shouldPollJob = (job) => !job || job.state === 'running' || ps.isPendingRegistration(job);
+
   function schedulePoll(gen) {
     if (pollTimer !== null) window.clearTimeout(pollTimer);
     pollTimer = window.setTimeout(() => {
       pollTimer = null;
       if (gen !== pollGen || !isWizardView() || !isAdmin() || !W.jobId) return;
-      if (W.job && W.job.state !== 'running') return;
+      if (!shouldPollJob(W.job)) return;
       pollJob(gen);
     }, POLL_MS);
   }
@@ -224,7 +226,7 @@
         if (!r.ok) {
           W.jobError = r.data.error || `Could not read job status (HTTP ${r.status}).`;
           render();
-          if (isWizardView() && isAdmin() && (!W.job || W.job.state === 'running') && ![401, 403, 404].includes(r.status)) {
+          if (isWizardView() && isAdmin() && shouldPollJob(W.job) && ![401, 403, 404].includes(r.status)) {
             schedulePoll(gen);
           } else {
             stopPolling();
@@ -234,7 +236,7 @@
         W.jobError = null;
         W.job = r.data;
         render();
-        if (W.job && W.job.state === 'running' && isWizardView()) schedulePoll(gen);
+        if (shouldPollJob(W.job) && isWizardView()) schedulePoll(gen);
         else stopPolling();
       })
       .catch(() => {
@@ -242,7 +244,7 @@
         pollInFlight = false;
         W.jobError = 'Could not reach the Board server for job progress.';
         render();
-        if (isWizardView() && isAdmin() && (!W.job || W.job.state === 'running')) schedulePoll(gen);
+        if (isWizardView() && isAdmin() && shouldPollJob(W.job)) schedulePoll(gen);
       });
   }
 
@@ -906,7 +908,7 @@
       }
       setUrlJob(W.jobId);
     }
-    if (W.step === 5 && W.jobId && ((entering && (!W.job || W.job.state === 'running')) || (!W.job && !pollInFlight && !W.jobError))) {
+    if (W.step === 5 && W.jobId && ((entering && shouldPollJob(W.job)) || (!W.job && !pollInFlight && !W.jobError))) {
       startPolling();
     }
   }

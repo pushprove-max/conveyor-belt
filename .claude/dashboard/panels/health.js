@@ -666,6 +666,40 @@ const PLUGIN_FAILED = new Map();
 const PLUGIN_PREVIEW = new Map();
 const PLUGIN_PREVIEW_IDS = { n: 0, next() { this.n += 1; return this.n; } };
 const PLUGIN_FILED = [];
+function pluginHitList(p, ctx) {
+  const h = ctx.h, ul = h('ul', 'plugin-hits'), rules = window.DASH_APP.use('health-plugin', {});
+  p.hits.forEach((hit) => {
+    const target = hit.field === 'title' ? p.title : p.body;
+    const base = p.hitBase ? p.hitBase[hit.field] : undefined;
+    const slice = rules.privacyHitSlice(target.value, hit, base);
+    const acceptable = rules.isAcceptablePrivacyHit(hit), key = rules.privacyAcceptKey(hit);
+    const accepted = acceptable && p.accepted && p.accepted.has(key);
+    const li = h('li', hit.kind === 'token' ? 'plugin-hit plugin-hit-token' : accepted ? 'plugin-hit plugin-hit-accepted' : 'plugin-hit');
+    li.dataset.key = `hit:${hit.field}:${hit.line}:${hit.start}:${hit.end}:${hit.kind}`;
+    const where = hit.field === 'title' ? 'title' : `body line ${hit.line}`;
+    const snippet = h('span', 'plugin-hit-context');
+    if (slice.before) snippet.append(slice.before);
+    snippet.append(h('mark', 'plugin-hit-mark', slice.match));
+    if (slice.after) snippet.append(slice.after);
+    const change = h('button', 'btn btn-quiet', 'Change it');
+    change.type = 'button'; change.dataset.act = 'plugin-hit-change';
+    change.addEventListener('click', () => {
+      const now = rules.privacyHitSlice(target.value, hit, base);
+      ctx.focusInto(target);
+      if (now.selStart !== null && now.selEnd !== null) target.setSelectionRange(now.selStart, now.selEnd);
+    });
+    li.append(ctx.chip(hit.kind, hit.kind === 'token' ? 'bad' : 'warn'), h('span', 'row-meta', where), snippet, change);
+    if (acceptable) {
+      if (accepted) li.append(ctx.chip('Accepted', 'ok'));
+      const toggle = h('button', 'btn btn-quiet', accepted ? 'Undo' : 'Accept');
+      toggle.type = 'button'; toggle.dataset.act = 'plugin-hit-toggle'; toggle.setAttribute('aria-pressed', accepted ? 'true' : 'false'); toggle.disabled = p.busy;
+      toggle.addEventListener('click', () => { if (accepted) p.accepted.delete(key); else p.accepted.add(key); ctx.redraw(); });
+      li.append(toggle);
+    }
+    ul.append(li);
+  });
+  return ul;
+}
 function pluginPreview(n, k, ctx) {
   const h = ctx.h, p = PLUGIN_PREVIEW.get(k);
   const box = h('div', 'plugin-preview');
@@ -677,19 +711,24 @@ function pluginPreview(n, k, ctx) {
   send.type = 'button'; send.dataset.act = 'plugin-file'; send.disabled = p.busy;
   send.addEventListener('click', () => {
     // The title as sent: the field stays editable while the request is out, and the filed list names what was filed.
-    const title = p.title.value;
+    const title = p.title.value, body = p.body.value;
+    const rules = window.DASH_APP.use('health-plugin', {});
+    const accepted = rules.buildAcceptedPayload(p.hits, p.accepted);
+    const payload = accepted.length ? { file: n.file, line: n.line, title, body, accepted } : { file: n.file, line: n.line, title, body };
     p.busy = true; p.error = null;
     ctx.redraw();
-    ctx.post('plugin-file', { file: n.file, line: n.line, title, body: p.body.value })
-      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
-      .then(([ok, said]) => {
-        const far = !ok && /^filed as (\S+) and removed here, but (.*?)\.?$/.exec(said); p.busy = false;  // the build machine kept its copy: the filed list says so
-        if (ok || far) {
-          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ title, url: far ? far[1] : said, warn: far ? `Removed here, but ${far[2]}.` : '' });
+    ctx.post('plugin-file', payload)
+      .then((r) => r.text().then((t) => rules.parsePluginFileReply(r.ok, r.status, t)), () => rules.parsePluginFileReply(false, 0, 'the Board did not answer'))
+      .then((res) => {
+        const far = !res.ok && /^filed as (\S+) and removed here, but (.*?)\.?$/.exec(res.said); p.busy = false;  // the build machine kept its copy: the filed list says so
+        if (res.ok || far) {
+          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ title, url: far ? far[1] : res.said, warn: far ? `Removed here, but ${far[2]}.` : '' });
         } else {
           // "filed as <link>, but the note could not be removed": filed all the same, so not "Not filed".
-          const s = said.replace(/\.$/, '');
-          p.error = /^filed as /.test(s) ? `F${s.slice(1)}.` : `Not filed: ${s}.`;
+          if (res.hits.length) {
+            p.hits = res.hits; p.accepted = rules.pruneAcceptedKeys(res.hits, p.accepted); p.hitBase = { title, body };
+          }
+          p.error = res.error;
         }
         ctx.redraw();
       });
@@ -698,10 +737,12 @@ function pluginPreview(n, k, ctx) {
   stop.type = 'button'; stop.dataset.act = 'plugin-file-cancel'; stop.disabled = p.busy;
   stop.addEventListener('click', () => { PLUGIN_PREVIEW.delete(k); ctx.redraw(); });
   const field = (label, el) => { const l = h('label', 'plugin-field', label); l.append(el); return l; };
+  const acts = h('div', 'plugin-acts'); acts.append(send, stop);
   box.append(h('p', 'row-meta', `Read the title and the body, and change them as necessary. File the issue files them in ${p.repo} on GitHub.`),
     field('Title', p.title), field('Body', p.body));
   if (p.error) box.append(h('p', 'warn-note', p.error));
-  box.append(send, stop);
+  if (p.hits && p.hits.length) box.append(pluginHitList(p, ctx));
+  box.append(acts);
   if (on) window.queueMicrotask(() => { if (on.isConnected) { ctx.focusQuiet(on); on.setSelectionRange(...caret); } });
   return box;
 }
@@ -748,13 +789,13 @@ function pluginPane(bugs, ctx) {
           if (got && typeof got.title === 'string' && typeof got.body === 'string' && typeof got.repo === 'string') {
             const title = h('input', 'plugin-title'), body = h('textarea', 'plugin-body');
             title.type = 'text'; title.value = got.title; body.rows = 8; body.value = got.body;
-            PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null });
+            PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null, hits: [], hitBase: null, accepted: new Set() });
           } else PLUGIN_FAILED.set(k, `Not filed: ${(got ? 'the Board sent no issue to preview' : said).replace(/\.$/, '')}.`);
           ctx.redraw();
         });
     });
-    // A note that names the issue it was filed as (the Foreman's own test) gets no File on GitHub: it is filed already.
-    if (/[\s,;]filed as #[1-9][0-9]*\s*\.? · evidence: /i.test(n.line)) li.append(head, meta, off);
+    // A note that names the issue it was filed as (conveyor/foreman/filed-note.ere) gets no File on GitHub: it is filed already.
+    if (/(\s|[,;])filed as\s+(([A-Za-z0-9][A-Za-z0-9._-]*\/)?conveyor-belt\s*)?#[1-9][0-9]*([^0-9A-Za-z].*)? · evidence: /i.test(n.line)) li.append(head, meta, off);
     else li.append(head, meta, file, off);
     if (PLUGIN_FAILED.has(k)) li.append(h('p', 'warn-note', PLUGIN_FAILED.get(k)));
     if (PLUGIN_PREVIEW.has(k)) li.append(pluginPreview(n, k, ctx));

@@ -226,7 +226,7 @@ def make_pump(testcase, sid, *, ws_proto, ticket_prefix, wsproto_mod, ws_events,
                                  wsproto_mod=wsproto_mod, ws_events=ws_events, ws_utils=ws_utils)
     srv_ws = make_server_ws(sid, ws_proto=ws_proto, ticket_prefix=ticket_prefix,
                             wsproto_mod=wsproto_mod, ws_events=ws_events)
-    slot = ds._TermAttachment(sid, 'max', 1)
+    slot = ds._TermAttachment(sid, 'max')
     pump = ds._TermWsPump(sock if sock is not None else s_srv, r_fd, srv_ws, ws_events, ws_utils,
                           cookies='', peer_ip='127.0.0.1',
                           host='127.0.0.1', server_port=8443, origin='https://127.0.0.1:8443',

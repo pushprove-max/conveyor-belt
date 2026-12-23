@@ -562,3 +562,38 @@ t_repeatnotekept() {
   exec {lk}>&-; loop snapshot --fresh > /dev/null || fail "the snapshot after the reads exited non-zero"
   [ "$out" = '[false,false,true]' ] || fail "the kept snapshot with no record of the plugin-bugs.md its build read gives priceNotes or repeatNotes ([has priceNotes, repeatNotes, priceFiled]): $out"
 }
+
+# Done-when blocks start with a fixed 60-character opening, so repeatsig() reads the first failure after it. Bugs it
+# catches: unrelated Done-when failures collapsed into one report; missing-line or not-met blocks with other item
+# numbers, paths or [likely]/[uncertain] tags failed to group; a not-met reason containing marker words misgrouped;
+# empty text after the opening broke jq; a trailing block() note split a failure or leaked into its signature; or
+# another reason (including dwwhy.sh's opening) changed its signature.
+t_repeatdonewhen() {
+  local p='the Done-when check failed again after its one fix session: ' s
+  local m=': no `D%s met:` or `D%s not met:` line in the `## Done when` section that ends the reply'
+  setup '[]'
+  echo OPEN > "$STUB/state"
+  # shellcheck disable=SC2059 # m is the exact donewhen.sh template with two item-number slots
+  rprepeats c20261101T000000-x-1 "${p}D1$(printf "$m" 1 1)" \
+    c20261101T000000-x-2 "${p}TODO added in conveyor/lib/a.sh is not named in the reply" \
+    c20261101T000000-x-3 "${p}D2 was reported not met: [uncertain] no browser in a/b.sh"
+  [ "$(rpfiled)" = 0 ] || fail "three Done-when blocks of different kinds filed a report: $(cat "$STUB/filed")"
+  # shellcheck disable=SC2059 # m is the exact donewhen.sh template with two item-number slots
+  rprepeats c20261101T000000-x-4 "${p}D3$(printf "$m" 3 3) [this could not be posted on the issue]" c20261101T000000-x-5 "${p}D12$(printf "$m" 12 12); D1: met, with no evidence"
+  [ "$(rpfiled)" = 1 ] && [ "$(jq -r .title "$STUB/filed")" = 'Repeated block: Done-when: no met or not met line (3 cards in 30 days)' ] \
+    || fail "three missing-line Done-when blocks did not file one report naming that kind: $(cat "$STUB/filed" 2>&1)"
+  rprepeats c20261101T000000-x-6 "${p}D5 was reported not met: [likely] no browser in c/d.sh [this not posted on the issue: refused; check]" \
+    c20261101T000000-x-7 "${p}D9 was reported not met: no browser in e/f.sh [the card's change could not be kept as a patch in /k: left] [evidence not moved to /k: left]"
+  [ "$(rpfiled)" = 2 ] && [ "$(jq -rs '.[-1].title' "$STUB/filed")" = 'Repeated block: Done-when: not met: no browser in N (3 cards in 30 days)' ] \
+    || fail "three matching not-met Done-when blocks did not file one report with that reason: $(cat "$STUB/filed" 2>&1)"
+  s=$( . "$SRC/lib/repeats.sh"
+    repeatsig "${p}[VERIFY] added in a/b.sh is not named in the reply [the review's findings could not be posted on the issue]"
+    repeatsig "${p}D2: met, with no evidence [this not posted on the issue: line 1"
+    repeatsig "${p}D1 was reported not met: TODO added in a/b.sh is not named in the reply"
+    repeatsig "${p}D1 was reported not met: note [this could not be posted on the issue] stays"
+    repeatsig "${p}"
+    repeatsig "${p}D1 was reported not met: $(printf 'a%.0s' {1..80})"
+    repeatsig "the Done-when check failed after a fix session: D1: met, with no evidence" )
+  [ "$s" = $'Done-when: [VERIFY] is not named in the reply\nDone-when: DN: met, with no evidence\nDone-when: not met: TODO added in N is not named in the repl\nDone-when: not met: note [this could not be posted on the is\nDone-when:\n'"Done-when: not met: $(printf 'a%.0s' {1..40})"$'\nthe Done-when check failed after a fix session: DN: met, wit' ] \
+    || fail "Done-when edge signatures or non-matching opening signature differed: $s"
+}

@@ -131,7 +131,8 @@ their `opencode:` prefix, and Antigravity effort variants are grouped under one 
 omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
 the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
 terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
-disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects. For
+disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects that offer no
+setup option. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
 guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
 (SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
@@ -142,6 +143,22 @@ Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh for
 transfers the Foreman claim and waiter to the new managed session, and leaves the old external shell untouched as an
 ordinary terminal or chat. Orca structured chats are not raw PTYs and can only be replaced by a CLI Foreman in
 `conveyor-term`. The external row disappears once the managed session is active.
+
+When a project has no `lanes.research` setting in either the host file or `.conveyor/project.json`, and its main
+checkout is on this machine, **Research lane** shows **Set up Research lane** in place of the unconfigured notice.
+**CLI**, **Model** and **Effort** default to **Claude Code** and the default Research lane model and effort
+(or the first listed model and effort). The dialog names the folder Conveyor
+will use (`<main checkout>-research`, or the folder already registered in the host file) and notes that setup saves
+locally without committing to the project checkout. Select **Set up and start** to run
+`conveyor.sh lane research create` with the selected CLI, model and effort, show the command's last output line while
+it runs, and start the terminal. After setup, including after a reload, the dialog shows the lane as set up with the
+chosen CLI and model. If a registered folder is on a branch with tracked changes, the dialog shows the branch name and
+number of changed files with **Use a new folder** and **Cancel**. **Cancel** closes the dialog and leaves the folder
+and host file unchanged. **Use a new folder** leaves the old folder untouched, registers the lane at a new folder in the
+host file, and starts the terminal. If setup fails, the dialog shows the command's own reason with **Try again**, and a
+failed first setup saves no choice in the host file. A project with no main checkout on this machine shows no setup option and
+says so. A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
+permission check, origin check, session lock and model validation as starting a terminal.
 
 For a project with only a remote build-host target, **+ New terminal** hides **Login shell** and selects
 **Build-host shell (SSH)** by default, except in Fast and Research lanes. In Fast and Research lanes, or for a project
@@ -241,13 +258,13 @@ local and remote sessions, the rail header shows each label separated by a comma
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
   **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers
   **Start fresh** to start a new Foreman conversation (`--new`). In the left rail, exited sessions show an **exited**
-  badge. When the session limit is reached, `conveyor-term` reclaims exited sessions first. If a session is no longer
+  badge. If a session is no longer
   in `conveyor-term`, the banner reads **Session ended.** and offers **Close**.
 - Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
   showing the **Session ended.** banner.
-- More than one window can attach to and type in the same session at the same time (up to the attachment limit in
-  [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
-  and writable.
+- More than one window can attach to and type in the same session at the same time, with no limit on open terminals
+  (see [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other
+  windows open and writable.
 - Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus from the terminal pane to the terminal toolbar. When
   embedded in the Board, press `Ctrl+Shift+Escape`, `Shift+F6`, or `F6` again from that toolbar button to move focus
   back to the Board shell.
@@ -1281,7 +1298,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -1420,9 +1437,13 @@ is open or when the round takes no decision (running, stopped, failed, stale fro
 unread).
 
 Click **Close** or click outside the drawer to return to the draft. You can still close the drawer if the Board
-cannot confirm write access after a refresh. To address an accepted finding before filing, update the plan with
-**Revise plan** or **Edit draft**.
-After you change the draft, run the review again before you decide on another finding.
+cannot confirm write access after a refresh. Once you accept at least one finding in a finished round, a sticky bar shows
+at the top of the findings. It holds **Re-draft with 1 accepted finding** (or **Re-draft with N accepted findings**) and
+the planner's cost cue. If other findings are still open, the bar tells you how many and keeps the button enabled.
+Click it to close the drawer and open the draft confirmation dialog. Confirming starts the draft run with the accepted
+findings. The button stays disabled and shows the reason beside it when the plan is busy, has an active run, started
+filing, or reached its cap. The bar hides after the plan, a decision, or a mockup changes. Run the review again before
+you decide on another finding.
 
 For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue**.
 For a parent with ordered parts, the Board shows **Parent** on the first issue and **Child** on each part, and shows `@k` labels and dependency tooltips only when the batch uses `@k` references in `Depends on:` lines.
@@ -1760,10 +1781,19 @@ The Board records each successful action in the ruling log.
   You can change the
   title and the body. Nothing is filed until you click **File the issue**. The issue goes to the repository that
   `.claude-plugin/plugin.json` names. Click **Cancel** to close the preview. A note that names its issue, as in
-  "filed as #449", is filed already, so it has no **File on GitHub**.
-- Before the Board files the issue, `conveyor/privacy/check.sh` reads the title and the body. If it finds a home path,
-  an email or another private text, the Board files nothing. The preview names each hit by its line, for
-  example "body line 3: home path". Change that line and click **File the issue** again.
+  `filed as #449`, `filed as conveyor-belt #449`, or `filed as <owner>/conveyor-belt#449` (with words before its
+  evidence), is filed already, so it has no **File on GitHub**. A note that names an issue of another repository, as
+  in `filed as other-repo #12`, keeps **File on GitHub**.
+- Before the Board files the issue, `conveyor/privacy/check.sh` reads the title and the body. If it finds a private
+  term, an email, a home path, or a token, the Board files nothing. The preview lists one row for each hit, with its
+  kind, its field and line, and the matched text marked in the words around it. Click **Change it** to focus the field
+  and select the match. Edit the text and click **File the issue** again to check again and clear the row. For a hit
+  that is not a token, you can also click **Accept** to keep the text for this filing only. The row then shows
+  **Accepted** and **Undo**. Click **Undo** to require a change or another accept. When you click **File the issue**,
+  the Board checks the submitted text again. If you added a new hit or moved a hit to another field, the Board files
+  nothing and shows the new row. Accepting a hit does not change the terms file, and the Board logs only the count of
+  accepted hits for each kind. A token hit has no **Accept** button, and the Board refuses any request that accepts a
+  token hit.
 - When the issue is filed, the note leaves the list and `plugin-bugs.md`, and the pane shows a link to the new issue
   until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
@@ -1997,7 +2027,9 @@ When the job finishes (or when `doctor` fails), the finish page shows:
   `CLAUDE.md` and `AGENTS.md` notes are excluded). When there are no faults, no warning banner shows.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.
 - **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
-  project) once the job is done or the Board lists the project.
+  project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending
+  jobs in the background (even if you close the page or restart the Board) and shows **Adding it to the Board** until
+  registration finishes, or shows the conflict reason if the name already points to another folder.
 - **Add another project** to start the wizard again.
 
 A machine-only project (**Keep on this machine only**) needs no remote account, and it lacks:
@@ -2894,9 +2926,12 @@ it, and the row of its parent issue shows it as landed. The push closes it.
 An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
 wait for you. Held Back shows it after the other issue groups (before **Held cards with no GitHub issue**,
 when there are any), in the group **Landed, open for unmet items**, with the chip
-**Landed, open for <n> item(s)**. The count of open issues names it apart, and "Holds keep N issues back" does not
+**Landed, open for <n> item(s)**. **All open issues** shows the same chip, and **Queue forecast** does not count it as
+skipped by a rule. The count of open issues names it apart, and "Holds keep N issues back" does not
 count it. The issue stays there when GitHub refuses the comment that names its items. When something else also holds
 the issue, such as your hold or a label, it stays in the group of that hold, with the same chip.
+**Skipped by a rule** shows only when a rule is named. An issue whose hold reason is unknown or names no rule shows
+**Held: reason not known**.
 An issue whose first hold reason is an existing card that landed, is blocked or was stopped (other than one in
 **Landed, open for unmet items**) is in the group **Already has a card**. When another hold also applies, such as
 your hold or a label, the issue goes in that hold's group instead. The line under **Already has a card** says what
@@ -2932,11 +2967,14 @@ use **Release hold** in the **Issue Inspector** to release the issue again.
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
-The sort of **All open issues** puts the issues in groups, always in the same order: **Priority** P0 to P3, **Age**
-oldest first, **Area** A to Z with no area last, **State** and **Opened by** in the order of their filters. The sort
-direction sets the issue number order in each group: **Ascending** shows the lowest number first, and **Descending**
-shows the highest (newest) number first. With **Number**, the direction is the order of the whole list. A new sort
-starts at **Ascending**.
+The sort of **All open issues** opens on **Age**, newest first. Its choices are **Age**, **Issue #**, **Priority**,
+**Area**, **State** and **Opened by**. **Ascending** lists the whole view: **Age** newest first, **Issue #** lowest
+number first, **Priority** P0 to P3 and **Area** A to Z. It lists **State** and **Opened by** in the order of their
+filters. **Descending** reverses the whole list, including the groups. A new sort starts at **Ascending**.
+
+Rows with the same key sort by age in the same direction: newest first in **Ascending**, oldest first in **Descending**.
+Rows with the same time sort by issue number: highest first in **Ascending**, lowest first in **Descending**. A row with
+no opening time stays last in **Age** in both directions. A row with no area stays last in **Area** in both directions.
 
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"

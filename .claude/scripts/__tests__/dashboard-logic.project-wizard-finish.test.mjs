@@ -46,15 +46,50 @@ test('showFinishPage only shows for done jobs or jobs failing at doctor', () => 
 });
 
 // Bug caught (E3): hiding Rules, Plan, and Queue links on every doctor failure even when machine.repos already lists the project (local Board),
-// or showing them when the job failed and machine.repos does not list the project (remote Board).
+// or showing them when the job failed and machine.repos does not list the project (remote Board),
+// or showing links on a done remote job before registered is true.
 test('canOpenFinishLinks allows done jobs and failed jobs already listed in machine.repos', () => {
   const failed = { state: 'failed', steps: [{ name: 'doctor', state: 'failed' }] };
   assert.equal(state.canOpenFinishLinks({ state: 'done' }, 'demo', null), true);
+  assert.equal(state.canOpenFinishLinks({ state: 'done', registered: true }, 'demo', null), true);
+  assert.equal(state.canOpenFinishLinks({ state: 'done', registered: false }, 'demo', { repos: ['demo'] }), false);
   assert.equal(state.canOpenFinishLinks(failed, 'demo', { repos: ['sample', 'demo'] }), true);
   assert.equal(state.canOpenFinishLinks(failed, 'demo', { repos: ['sample'] }), false);
   assert.equal(state.canOpenFinishLinks(failed, 'demo', null), false);
   assert.equal(state.canOpenFinishLinks(failed, '', { repos: [''] }), false);
   assert.equal(state.canOpenFinishLinks(null, 'demo', { repos: ['demo'] }), false);
+});
+
+// Bug caught (E3): pending registration state stayed true after a conflict reason arrived, after registered became true,
+// or when a done job had no pending entry on the server (registrationPending false or missing).
+test('isPendingRegistration and finishSummary track pending and conflicting remote registration', () => {
+  assert.equal(state.isPendingRegistration({ state: 'done', registered: false, registrationPending: true }), true);
+  assert.equal(state.isPendingRegistration({ state: 'done', registered: false, registrationPending: false }), false);
+  assert.equal(state.isPendingRegistration({ state: 'done', registered: false }), false);
+  assert.equal(state.isPendingRegistration({ state: 'done', registered: true, registrationPending: false }), false);
+  assert.equal(state.isPendingRegistration({ state: 'done', registered: false, registrationPending: true, registrationError: 'name taken' }), false);
+  assert.equal(state.isPendingRegistration({ state: 'running', registered: false, registrationPending: true }), false);
+
+  const conflict = state.finishSummary({
+    state: 'done',
+    name: 'demo',
+    registered: false,
+    registrationPending: false,
+    registrationError: 'conveyor/host.json already has a different record named demo',
+    steps: [],
+  }, tf);
+  assert.equal(conflict.pendingRegistration, false);
+  assert.equal(conflict.registrationError, 'conveyor/host.json already has a different record named demo');
+
+  const pending = state.finishSummary({
+    state: 'done',
+    name: 'demo',
+    registered: false,
+    registrationPending: true,
+    steps: [],
+  }, tf);
+  assert.equal(pending.pendingRegistration, true);
+  assert.equal(pending.registrationError, '');
 });
 
 // Bug caught: doctor faults without fix or non-ready buildReadiness failed to mark notReady, clean job marked notReady,

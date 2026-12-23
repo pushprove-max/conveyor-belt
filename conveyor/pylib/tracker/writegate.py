@@ -60,6 +60,13 @@ WRITE_OPS = frozenset({
 
 _FILE_FLAGS = (b"--body-file", b"--input", b"--notes-file")
 _FILE_FLAG_EQ = tuple(f + b"=" for f in _FILE_FLAGS)
+_LONG_WANT = {
+    **{f: "src" for f in _FILE_FLAGS},
+    b"--field": "field",
+    b"--body": "body",
+    b"--title": "title",
+    b"--repo": "repo",
+}
 
 
 class GhWriteError(RuntimeError):
@@ -75,6 +82,7 @@ class ParsedItem:
     pre: bytes
     src: bytes
     body_val: bytes | None = None
+    title_val: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -138,50 +146,48 @@ def gh_named(data: bytes, cards: bytes, state_dir: bytes) -> bytes:
     return data
 
 
-def _parse_pending(w: str, a: bytes, st: _ArgState) -> tuple[bytes, bytes, bool, bytes | None]:
+def _parse_pending(w: str, a: bytes, st: _ArgState) -> tuple[bytes, bytes, bool, bytes | None, bytes | None]:
     if w == "src":
-        return a, b"", False, None
+        return a, b"", False, None, None
     if w == "F":
-        return b"", a, False, None
+        return b"", a, False, None, None
     if w == "field":
-        return b"", a, True, None
+        return b"", a, True, None, None
     if w == "body":
         st.body_arg = a
-        return b"", b"", False, a
+        return b"", b"", False, a, None
+    if w == "title":
+        return b"", b"", False, None, a
     if w == "repo":
         st.repo = a
-    return b"", b"", False, None
+    return b"", b"", False, None, None
 
 
 def _parse_long_opt(
     a: bytes, val_set: frozenset[bytes], st: _ArgState
-) -> tuple[bytes, bytes, bytes, bool, bytes | None]:
-    if a in _FILE_FLAGS:
-        st.want = "src"
-        return b"", b"", b"", False, None
-    if a == b"--field":
-        st.want = "field"
-        return b"", b"", b"", False, None
-    if a.startswith(_FILE_FLAG_EQ):
-        k, src = a.split(b"=", 1)
-        return k + b"=", src, b"", False, None
-    if a.startswith(b"--field="):
-        return b"--field=", b"", a[len(b"--field="):], True, None
+) -> tuple[bytes, bytes, bytes, bool, bytes | None, bytes | None]:
+    if a in _LONG_WANT:
+        st.want = _LONG_WANT[a]
+        return b"", b"", b"", False, None, None
     if a in val_set:
         st.want = "text"
-    if a == b"--body":
-        st.want = "body"
-    elif a == b"--repo":
-        st.want = "repo"
+        return b"", b"", b"", False, None, None
+    if a.startswith(_FILE_FLAG_EQ):
+        k, src = a.split(b"=", 1)
+        return k + b"=", src, b"", False, None, None
+    if a.startswith(b"--field="):
+        return b"--field=", b"", a[len(b"--field="):], True, None, None
     if a.startswith(b"--body="):
         st.body_arg = a[len(b"--body="):]
-        return b"", b"", b"", False, st.body_arg
+        return b"", b"", b"", False, st.body_arg, None
+    if a.startswith(b"--title="):
+        return b"", b"", b"", False, None, a[len(b"--title="):]
     if a.startswith(b"--repo="):
         st.repo = a[len(b"--repo="):]
-    return b"", b"", b"", False, None
+    return b"", b"", b"", False, None, None
 
 
-def _parse_short_opt(a: bytes, val_set: frozenset[bytes], st: _ArgState) -> tuple[bytes, bytes, bytes | None]:
+def _parse_short_opt(a: bytes, val_set: frozenset[bytes], st: _ArgState) -> tuple[bytes, bytes, bytes | None, bytes | None]:
     for i in range(1, len(a)):
         ch = a[i]
         if not _is_ascii_alpha(ch):
@@ -194,27 +200,32 @@ def _parse_short_opt(a: bytes, val_set: frozenset[bytes], st: _ArgState) -> tupl
                 v = v[1:]
             if pre == a:
                 st.want = "F"
-            return pre, v, None
+            return pre, v, None, None
         if bytes((ord("-"), ch)) in val_set:
             if i + 1 == len(a):
                 st.want = "text"
             return _parse_short_value(ch, a[i + 1:], st)
-    return b"", b"", None
+    return b"", b"", None, None
 
 
-def _parse_short_value(ch: int, rest: bytes, st: _ArgState) -> tuple[bytes, bytes, bytes | None]:
+def _parse_short_value(ch: int, rest: bytes, st: _ArgState) -> tuple[bytes, bytes, bytes | None, bytes | None]:
     if ch == ord("b"):
         if st.want:
             st.want = "body"
-            return b"", b"", None
+            return b"", b"", None, None
         st.body_arg = rest.removeprefix(b"=")
-        return b"", b"", st.body_arg
+        return b"", b"", st.body_arg, None
+    if ch == ord("t"):
+        if st.want:
+            st.want = "title"
+            return b"", b"", None, None
+        return b"", b"", None, rest.removeprefix(b"=")
     if ch == ord("R"):
         if st.want:
             st.want = "repo"
         else:
             st.repo = rest.removeprefix(b"=")
-    return b"", b"", None
+    return b"", b"", None, None
 
 
 def _extract_file_source(pre: bytes, v: bytes, src: bytes, is_api: bool, fld: bool) -> tuple[bytes, bytes]:
@@ -246,20 +257,21 @@ def parse_args(argv: list[bytes]) -> ParsedArgs:
         v = b""
         fld = False
         body_val: bytes | None = None
+        title_val: bytes | None = None
         w = st.ended or st.want
         st.want = ""
 
         if w:
-            src, v, fld, body_val = _parse_pending(w, a, st)
+            src, v, fld, body_val, title_val = _parse_pending(w, a, st)
         elif a == b"--":
             st.ended = "text"
         elif a.startswith(b"--"):
-            pre, src, v, fld, body_val = _parse_long_opt(a, val_set, st)
+            pre, src, v, fld, body_val, title_val = _parse_long_opt(a, val_set, st)
         elif len(a) >= 2 and a[0] == ord("-") and _is_ascii_alpha(a[1]):
-            pre, v, body_val = _parse_short_opt(a, val_set, st)
+            pre, v, body_val, title_val = _parse_short_opt(a, val_set, st)
 
         pre, src = _extract_file_source(pre, v, src, is_api, fld)
-        items.append(ParsedItem(n=n, arg=a, pre=pre, src=src, body_val=body_val))
+        items.append(ParsedItem(n=n, arg=a, pre=pre, src=src, body_val=body_val, title_val=title_val))
 
     return ParsedArgs(cmd=cmd, value_opts=val_opts, repo=st.repo, body_arg=st.body_arg, items=tuple(items))
 
@@ -328,6 +340,24 @@ def prepare_files(
 
     _write_meta(meta_file, (parsed.cmd, parsed.repo, body, *out_args))
     return {"cmd": parsed.cmd, "repo": parsed.repo, "body": body, "args": out_args}
+
+
+def split_fields(argv: list[bytes], out_prefix: str) -> None:
+    """Split prepared gh issue-create argv into title, body, and other scan files using parse_args()."""
+    parsed = parse_args(argv)
+    buckets: dict[str, list[bytes]] = {"title": [], "body": [], "other": []}
+    for item in parsed.items:
+        if item.title_val is not None:
+            buckets["title"].append(item.title_val + b"\n")
+        elif item.body_val is not None:
+            buckets["body"].append(item.body_val + b"\n")
+        elif item.src:
+            buckets["body"].append(_read_source(item.src) + b"\n")
+        else:
+            buckets["other"].append(item.arg + b"\n")
+    for name, parts in buckets.items():
+        with open(f"{out_prefix}.{name}", "wb") as bf:
+            bf.write(b"".join(parts))
 
 
 def _scrub_value(value: Any, cards: str, state_dir: str, scan_parts: list[bytes]) -> Any:
@@ -405,6 +435,12 @@ def _dispatch(args: list[str]) -> int:
             return 3
         prepare_files(_read_nul_bytes(_read_fd(3)), os.fsencode(args[1]), os.fsencode(args[2]), *args[3:6])
         return 0
+    if sub == "split-fields":
+        if len(args) != 2:
+            sys.stderr.write("usage: writegate.py split-fields <out_prefix>\n")
+            return 3
+        split_fields(_read_nul_bytes(_read_fd(3)), args[1])
+        return 0
     if sub == "prepare-op":
         if len(args) != 7:
             sys.stderr.write("usage: writegate.py prepare-op <op> <cards> <state_dir> <scan> <body_prefix> <meta>\n")
@@ -421,6 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args:
             sys.stderr.write(
                 "usage: writegate.py value | prepare <cards> <state_dir> <scan> <body_prefix> <meta>"
+                " | split-fields <out_prefix>"
                 " | prepare-op <op> <cards> <state_dir> <scan> <body_prefix> <meta>\n"
             )
             return 2

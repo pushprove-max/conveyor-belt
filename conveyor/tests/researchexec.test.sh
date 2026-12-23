@@ -410,7 +410,7 @@ t_researchdetach() {
   # 1. Tracked change on branch: refuse with the expected message, stay on branch, write no settings.
   echo dirty > "$w/a.txt"
   out=$(loop lane research create 2>&1) && fail "create detached a worktree with tracked changes: $out"
-  grep -qxF "conveyor: the research lane's worktree $w is on research with changes; commit or drop them, then run create again" <<<"$out" \
+  grep -qxF "conveyor: the research lane's worktree $w is on research with 1 changed file; commit or drop them, or run create with --new-folder" <<<"$out" \
     || fail "unexpected dirty-branch message: $out"
   [ "$(git -C "$w" symbolic-ref -q --short HEAD)" = research ] || fail "worktree left branch research despite tracked changes"
   [ "$(cat "$w/a.txt")" = dirty ] || fail "tracked change was lost"
@@ -435,4 +435,150 @@ t_researchdetach() {
   [[ $out != *"put the research lane's worktree"* ]] || fail "create printed detach message when already detached: $out"
   ! git -C "$w" symbolic-ref -q HEAD >/dev/null && [ "$(git -C "$w" rev-parse HEAD)" = "$c1" ] \
     || fail "re-run create changed detached HEAD"
+}
+
+# Bug caught (#4011 slice 1): lane research create had no --cli/--model/--effort flags to save host-file choices
+# without editing .conveyor/project.json, failed first setups could leave saved choices behind, and research.sh
+# ignored host-file lanes.research cli/model/effort or skipped invalid-pack errors.
+t_researchhostflags() {
+  local pin=9234567890123456789012345678901234567890 engine host w out pack_before
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  host=$XDG_CONFIG_HOME/conveyor/host.json
+  w=$R-research
+  mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
+  # The probe needs a working shell even on hosts without a sandbox.
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
+  researchexec_stubs
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
+  jq -n '{clis:{codex:["gpt-6.2-sol","cx-alt"],antigravity:["gemini-4-neon-low","gemini-4-neon-high"]}}' > "$ST/clis.json"
+  pack_before=$(cat "$R/.conveyor/project.json")
+
+  # 1. Refused flags (unlisted model, unsupported effort, missing model/effort, conflicting agy effort) save nothing.
+  for bad in \
+    "lane research create --cli codex --model no-such-model --effort high" \
+    "lane research create --cli antigravity --model gemini-4-neon --effort max" \
+    "lane research create --cli antigravity --model gemini-4-neon-high --effort low" \
+    "lane research create --cli codex" \
+    "lane research create --cli codex --model gpt-6.2-sol" \
+    "lane research create --cli codex --model gpt-6.2-sol --effort high --mode auto" \
+    "lane research create --cli bogus --model m --effort high" \
+    "lane research create --cli codex --model gpt-6.2-sol --model cx-alt --effort high"; do
+    # shellcheck disable=SC2086
+    out=$(loop $bad 2>&1) && fail "create accepted invalid args: $bad ($out)"
+    jq -e '.records[0].lanes == null' "$host" >/dev/null || fail "failed create ($bad) saved host choice: $(cat "$host")"
+  done
+
+  # 2. Failed first setup (dirty branch on existing worktree) leaves no saved choice in host.json.
+  git -C "$R" worktree add -q -b research "$w" HEAD || fail "worktree add failed"
+  echo dirty > "$w/a.txt"
+  out=$(loop lane research create --cli codex --model gpt-6.2-sol --effort high 2>&1) \
+    && fail "create succeeded on dirty branch: $out"
+  jq -e '.records[0].lanes == null' "$host" >/dev/null || fail "dirty-branch failure saved host choice: $(cat "$host")"
+  git -C "$w" checkout -q -- a.txt
+
+  # 3. Missing host record when saving flags fails loudly without touching project.json.
+  echo '{"records":[{"repo":"other","main":"/no/such/path"}]}' > "$host"
+  out=$(loop lane research create --cli codex --model gpt-6.2-sol --effort high 2>&1) \
+    && fail "create with flags succeeded with missing host record: $out"
+  [[ $out == *"has no record of this checkout; cannot save"* ]] || fail "unexpected missing-record error: $out"
+  [ "$(cat "$R/.conveyor/project.json")" = "$pack_before" ] || fail "create mutated project.json"
+
+  # 4. Valid flags save cli/model/effort beside worktree in host.json without changing project.json or tracked files.
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
+  out=$(loop lane research create --cli codex --model gpt-6.2-sol --effort high 2>&1) || fail "flag create failed: $out"
+  jq -e --arg w "$w" '.records[0].lanes.research == {worktree:$w,cli:"codex",model:"gpt-6.2-sol",effort:"high"}' "$host" >/dev/null \
+    || fail "host.json did not record research choice: $(cat "$host")"
+  [ "$(cat "$R/.conveyor/project.json")" = "$pack_before" ] || fail "flag create mutated project.json"
+  [ -z "$(git -C "$R" status --porcelain)" ] || fail "flag create dirtied main checkout: $(git -C "$R" status --porcelain)"
+
+  # 5. Re-running create with no flags uses and preserves the host choice; exec also reads host choice.
+  out=$(loop lane research create 2>&1) || fail "re-run create failed: $out"
+  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "re-run create lost host choice: $out"
+  jq -e --arg w "$w" '.records[0].lanes.research == {worktree:$w,cli:"codex",model:"gpt-6.2-sol",effort:"high"}' "$host" >/dev/null \
+    || fail "re-run create cleared host choice: $(cat "$host")"
+  loop lane research exec --cli codex > "$STUB/hf-exec.out" 2>&1 || fail "host-only exec failed: $(cat "$STUB/hf-exec.out")"
+  jq -e '.args | (index("--model") as $i | $i != null and .[$i + 1] == "gpt-6.2-sol") and any(. == "model_reasoning_effort=high")' \
+    "$STUB/exec-codex.json" >/dev/null || fail "host-only exec wrong model/effort: $(cat "$STUB/exec-codex.json")"
+
+  # 6. Host choice takes precedence over pack lanes.research; suffixed Antigravity slug clears stale effort.
+  tune '.lanes.research = {cli:"claude", model:"pack-model", effort:"low"}'
+  out=$(loop lane research create 2>&1) || fail "create with host+pack failed: $out"
+  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "pack beat host choice: $out"
+  out=$(loop lane research create --cli antigravity --model gemini-4-neon-high 2>&1) || fail "agy slug create failed: $out"
+  jq -e --arg w "$w" '.records[0].lanes.research == {worktree:$w,cli:"antigravity",model:"gemini-4-neon-high"}' "$host" >/dev/null \
+    || fail "agy slug create kept stale effort or wrong choice: $(cat "$host")"
+
+  # 7. Invalid pack lanes.research still fails even when host.json holds a valid choice.
+  tune '.lanes.research = {cli:"bash", model:"m", effort:"low"}'
+  out=$(loop lane research create 2>&1) && fail "invalid pack was hidden by host choice: $out"
+  [[ $out == *"conveyor pack:"* ]] || fail "invalid pack did not emit pack fault: $out"
+
+  # 8. Pack-only lanes.research (model outside MODELS0) with nothing in host choice works as before.
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
+  tune '.lanes.research = {cli:"codex", model:"custom-pack-model", effort:"low"}'
+  out=$(loop lane research create 2>&1) || fail "pack-only create failed: $out"
+  [[ $out == *"--model custom-pack-model -c model_reasoning_effort=low"* ]] || fail "pack-only create wrong model/effort: $out"
+
+  # 9. Bug caught (#4011 slice 1 E3): --effort alone must still check the model list and model's supported efforts.
+  out=$(loop lane research create --effort high 2>&1) && fail "create --effort saved unlisted pack model: $out"
+  [[ $out == *"not offered by codex"* ]] || fail "unexpected error for --effort on unlisted pack model: $out"
+  jq -e '.records[0].lanes.research.effort == null' "$host" >/dev/null || fail "failed --effort saved to host: $(cat "$host")"
+  tune '.lanes.research = {cli:"antigravity", model:"gemini-4-neon", effort:"low"}'
+  out=$(loop lane research create --effort max 2>&1) && fail "create --effort max saved unsupported agy effort: $out"
+  [[ $out == *"Effort max is not supported for gemini-4-neon on antigravity"* ]] || fail "unexpected error for --effort max: $out"
+  jq -e '.records[0].lanes.research.effort == null' "$host" >/dev/null || fail "failed agy --effort max saved to host: $(cat "$host")"
+
+  # 10. Bug caught (#4011 slice 1 E5): invalid host lanes.research blames host file, not pack.
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m,lanes:{research:{cli:"bash"}}}]}' > "$host"
+  out=$(loop lane research create 2>&1) && fail "create succeeded on invalid host lanes.research: $out"
+  [[ $out == *"lanes.research in host file $host is invalid"* && $out != *"pack"* ]] \
+    || fail "invalid host lanes.research blamed wrong file: $out"
+  return 0
+}
+
+# Bug caught (#4011 slice 1 E1): on remote SSH host.json setups, research.sh saved the lane choice into the remote
+# record via git remote matching, then looked up only by local main and could never read it back.
+t_researchhostremote() {
+  local pin=9234567890123456789012345678901234567891 engine host sb w out
+  setup '[]'
+  local -x XDG_DATA_HOME="$STUB/data home"
+  engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  host=$XDG_CONFIG_HOME/conveyor/host.json
+  sb=$T/$CASE/sshbin; w=$R-research
+  mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor" "$sb"
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  ln -s "$SRC/codex" "$engine/"
+  researchexec_stubs
+  git -C "$R" remote add origin 'git@github.com:org/app.git' 2>/dev/null \
+    || git -C "$R" remote set-url origin 'git@github.com:org/app.git'
+  # stub: simulate remote SSH host returning the matching record's git remote URL.
+  printf '#!/usr/bin/env bash\n[ "${SSH_TEST_MODE:-ok}" = ok ] || exit 255\nprintf "0\\thttps://github.com/org/app.git\\n"\n' > "$sb/ssh"
+  chmod +x "$sb/ssh"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
+  jq -cn '{host:"buildbox",ssh:"buildbox",main:"/srv/app",records:[{repo:"app",main:"/srv/app"}]}' > "$host"
+  jq -n '{clis:{codex:["gpt-6.2-sol"]}}' > "$ST/clis.json"
+
+  out=$(PATH=$sb:$PATH loop lane research create --cli codex --model gpt-6.2-sol --effort high 2>&1) \
+    || fail "remote flag create failed: $out"
+  jq -e --arg w "$w" '.records[0].lanes.research == {worktree:$w,cli:"codex",model:"gpt-6.2-sol",effort:"high"}' "$host" >/dev/null \
+    || fail "remote create did not save choice: $(cat "$host")"
+
+  # With worktree registered, re-run create and exec read host choice locally even when SSH fails, and beat pack.
+  tune '.lanes.research = {cli:"claude", model:"pack-model", effort:"low"}'
+  out=$(PATH=$sb:$PATH SSH_TEST_MODE=fail loop lane research create 2>&1) || fail "remote re-run create failed: $out"
+  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "remote create lost host choice: $out"
+  PATH=$sb:$PATH SSH_TEST_MODE=fail loop lane research exec --cli codex > "$STUB/rh-exec.out" 2>&1 \
+    || fail "remote exec failed: $(cat "$STUB/rh-exec.out")"
+  jq -e '.args | (index("--model") as $i | $i != null and .[$i + 1] == "gpt-6.2-sol") and any(. == "model_reasoning_effort=high")' \
+    "$STUB/exec-codex.json" >/dev/null || fail "remote exec wrong model/effort: $(cat "$STUB/exec-codex.json")"
+
+  # Without a local worktree, SSH remote matching still reads the host choice over pack.
+  chmod -R u+w "$w" && git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
+  out=$(PATH=$sb:$PATH SSH_TEST_MODE=ok loop lane research create 2>&1) || fail "remote SSH fallback create failed: $out"
+  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "remote SSH fallback lost host choice: $out"
+  return 0
 }

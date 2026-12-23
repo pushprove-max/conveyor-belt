@@ -971,9 +971,9 @@ import dashboard_server_testsreset as _testsreset
 from dashboard_server_notes import (  # noqa: F401
     NOTE_CARDS,
     NOTE_CAUSE,
-    NOTE_FILED,
     NOTE_LINE,
     NOTE_PRICE,
+    filed_note,
     note_issue,
     plugin_repo,
     privacy_hits,

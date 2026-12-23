@@ -536,7 +536,7 @@ _su_project_status() { # <repo> <main> <engine> <is_remote>
 
 # `conveyor.sh self-update status [--json]` (zero network calls).
 selfupdate_status() {
-  local as_json=0 pol run_ver run_commit run_src mc dv launcher cached installs
+  local as_json=0 pol run_ver run_commit run_src ms='' ms_state='' mc='' dv launcher cached installs
   local recs='' is_remote=0 hrc=0 r m e proj_items=() projects_json out
   while [ $# -gt 0 ]; do
     case $1 in
@@ -551,7 +551,10 @@ selfupdate_status() {
   if [ -n "$OWN" ]; then run_src=install
   elif [ -n "$RAN" ]; then run_src=checkout
   else run_src=plugin; fi
-  mc=$(machinecommit 2>/dev/null || :)
+  ms=$(machinestate 2>/dev/null || :)
+  IFS=$'\t' read -r ms_state _ mc <<<"$ms"
+  [ "$ms_state" = commit ] || mc=''
+  case $ms_state in commit|checkout|stopped) ;; *) ms_state='' ;; esac
   dv=$(_su_default_ver)
   launcher=$(_su_launcher_json)
   cached=$(_su_cache_read "$(_su_cache_path)") || cached=null
@@ -571,7 +574,7 @@ selfupdate_status() {
     projects_json=$(printf '%s\n' "${proj_items[@]}" | jq -cs '.')
   fi
   out=$(jq -cn --arg rv "$run_ver" --arg rc "$run_commit" --arg rs "$run_src" \
-    --arg mc "$mc" --arg dv "$dv" --arg dvp "$DEFAULT_VERSION" \
+    --arg mc "$mc" --arg mstate "$ms_state" --arg dv "$dv" --arg dvp "$DEFAULT_VERSION" \
     --argjson pol "$pol" --argjson l "$launcher" --argjson ca "$cached" \
     --argjson inst "$installs" --argjson pr "$projects_json" '
     ($pr | map(.activeCards) | add // 0) as $ac |
@@ -582,6 +585,7 @@ selfupdate_status() {
         commit: (if $rc != "" then $rc else null end),
         source: $rs,
         machineCommit: (if $mc != "" then $mc else null end),
+        machineState: (if $mstate != "" then $mstate else null end),
         defaultVersion: (if $dv != "" then $dv else null end),
         defaultVersionPath: $dvp
       },
@@ -603,7 +607,7 @@ selfupdate_status() {
   fi
   jq -r '
     "running: \(.running.version // "unknown") (\((.running.commit // "none")[0:7]), \(.running.source))",
-    "machine: \((.running.machineCommit // "stopped")[0:7])  default: \((.running.defaultVersion // "none")[0:7])  launcher: \(.launcher.state)",
+    "machine: \(if .running.machineCommit then .running.machineCommit[0:7] elif .running.machineState == "checkout" then "checkout" else "stopped" end)  default: \((.running.defaultVersion // "none")[0:7])  launcher: \(.launcher.state)",
     "policy: mode=\(.policy.mode) channel=\(.policy.channel) when=\(.policy.when) every=\(.policy.checkMinutes)m keep=\(.policy.keepVersions) pin=\(.pin.version // "none")",
     "activity: activeCards=\(.activity.activeCards) releaseRunning=\(.activity.releaseRunning)",
     (.projects[] | "project \(.repo): \(if .pinned then "pinned \(.pluginCommit[0:7])" elif .follow then "follow \(.follow)" else .pluginMode end) engine=\((.engineCommit // "none")[0:7])\(if .release then " (\(.release))" else "" end)\(if .refused then " REFUSED" else "" end)")

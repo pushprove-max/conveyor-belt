@@ -14,6 +14,7 @@ let produce;
 const ctx = vm.createContext({ DASH_APP: { part: (_, factory) => { produce = factory; } } });
 ctx.window = ctx;
 vm.runInContext(read('parts/app-followups.js'), ctx);
+vm.runInContext(read('parts/app-reasons.js'), ctx);
 vm.runInContext(read('parts/rules-produce.js'), ctx);
 const { nextPlan } = ctx.DASH_PRODUCE_RULES;
 // The plan as text, in an array of this realm (the vm's arrays are not deepEqual to this one's).
@@ -31,6 +32,49 @@ test('openIssues: the control hold of a split must not show as Held by you', () 
   assert.equal(row.plainHold, false);
 });
 
+// Bug it catches (#4000): openIssues defaulted every unmatched reason to 'rule' ("Skipped by a rule"), so landed
+// issues open for 1 unmet item (#4545, #4461, #4493, #4508) and unknown/other/unnamed reasons showed "Skipped by a rule"
+// in All open issues and were counted as skipped in Queue forecast.
+test('openIssues and issueRow: landedOpen shows Landed, open for N item(s); unknown reasons show Held: reason not known', () => {
+  const nums4 = [4545, 4461, 4493, 4508];
+  const held = [
+    ...nums4.map((issue) => ({ issue, landedOpen: 1, reasons: [{ kind: 'card', step: 'landed', open: 1 }] })),
+    { issue: 10, reasons: [{ kind: 'card', step: 'landed', open: 2 }] },
+    { issue: 11, reasons: [{ kind: 'rule', rule: 'area:infra' }] },
+    { issue: 12, reasons: [{ kind: 'standing', rule: 'no live benefit' }] },
+    { issue: 13, reasons: [{ kind: 'other' }] },
+    { issue: 14, reasons: [{ kind: 'mystery' }] },
+    { issue: 15, reasons: [{ kind: 'rule' }] },
+    { issue: 16, reasons: [{ kind: 'standing', rule: '   ' }] },
+  ];
+  const issues = held.map(({ issue }) => ({ issue }));
+  const el = () => ({ dataset: {}, classList: { add() {} }, append(...xs) { this.kids = (this.kids || []).concat(xs); }, setAttribute() {}, addEventListener() {} });
+  const S = {
+    picked: new Set(),
+    d: { open: { issues, held }, skipped: [] },
+    ctx: { h: el, chip: (text, tone) => ({ chip: text, tone }), issueLink: (x) => ({ link: x.issue }), submitter: () => null, since: () => '', depRef: (n) => `#${n}` },
+  };
+  const { openIssues, issueRow, STATES } = produce({
+    S, ctl: () => ({ held: [], order: [] }), list: (xs) => (Array.isArray(xs) ? xs : []), num: Number,
+    isArea: () => false, areaName: (a) => a, prio: () => 'P2', moveOf: () => null, moveNote: () => null, draw: () => {},
+  });
+  const rows = new Map(openIssues().map((r) => [r.issue, r]));
+  const chipOf = (issue) => issueRow(rows.get(issue)).kids.find((k) => k && k.chip).chip;
+  for (const issue of nums4) {
+    assert.equal(rows.get(issue).state, 'landedOpen', `#${issue}`);
+    assert.equal(chipOf(issue), 'Landed, open for 1 item(s)', `#${issue}`);
+  }
+  assert.equal(rows.get(10).state, 'landedOpen');
+  assert.equal(chipOf(10), 'Landed, open for 2 item(s)');
+  assert.equal(rows.get(11).state, 'rule');
+  assert.equal(rows.get(12).state, 'rule');
+  assert.equal(new Map(STATES).get('rule'), 'Skipped by a rule');
+  for (const issue of [13, 14, 15, 16]) {
+    assert.equal(rows.get(issue).state, 'other', `#${issue}`);
+    assert.equal(chipOf(issue), 'Held: reason not known', `#${issue}`);
+  }
+});
+
 // Bug it catches: with the pins [C, 7, 5], #7 waiting on #5 and C and #5 ready, Builds next drew #7, C, #5: card C went
 // in only when the list reached the ready pinned issue #5, though pick takes C first.
 test('nextPlan: a card pinned before a waiting pinned issue comes before that issue', () => {
@@ -45,6 +89,7 @@ function orderFirst(issues) {
   const c = vm.createContext({ DASH_APP: { part: (name, f) => { factories[name] = f; } } });
   c.window = c;
   vm.runInContext(read('parts/app-followups.js'), c);
+  vm.runInContext(read('parts/app-reasons.js'), c);
   vm.runInContext(read('parts/rules-moves.js'), c);
   vm.runInContext(read('parts/rules-produce.js'), c);
   const sent = {}, rec = { mode: 'run', order: [], held: issues.map(Number) };

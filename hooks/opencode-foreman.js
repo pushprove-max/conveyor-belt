@@ -38,6 +38,7 @@ async function setup(ctx) {
   const cwd = ctx.location?.directory || ctx.directory || process.cwd()
   const queued = new Map()
   const waiters = new Map()
+  const children = new Set()
 
   function exec(action, session_id, fields, waiter) {
     return new Promise(resolve => {
@@ -49,6 +50,16 @@ async function setup(ctx) {
       child.stdin.on('error', () => {}) // The launcher can exit before reading stdin.
       child.stdin.end(JSON.stringify({ session_id, cwd, ...fields, session_pid: process.pid }))
     })
+  }
+
+  function emitState(id, state, detail = '', parentID) {
+    if (!id) return
+    if (parentID) {
+      children.add(id)
+      return
+    }
+    if (children.has(id) || !process.env.TMUX || !process.env.TMUX_PANE) return
+    exec('state', id, { state, detail }).catch(() => {})
   }
 
   async function run(action, id, prompt) {
@@ -116,6 +127,7 @@ async function setup(ctx) {
   }
 
   await ctx.session.hook('prompt', async payload => {
+    emitState(payload.sessionID, 'working', '', payload.parentID ?? payload.info?.parentID)
     const text = payload.prompt?.text ?? payload.text ?? payload.prompt
     const reply = run('prompt', payload.sessionID, text)
     enqueue(payload.sessionID, reply)
@@ -130,11 +142,12 @@ async function setup(ctx) {
   if (ctx.tool?.hook) {
     await ctx.tool.hook('execute.before', async call => {
       const tool = call?.tool
+      const sessionID = call.sessionID ?? call.session_id ?? ''
+      emitState(sessionID, 'working', '', call?.parentID ?? call?.info?.parentID)
       if (typeof tool !== 'string' || !Object.hasOwn(GUARDED_TOOLS, tool)) return
       const input = call.input && typeof call.input === 'object' ? call.input : {}
       const [tool_name, mapInput] = GUARDED_TOOLS[tool]
       const tool_input = mapInput(input, cwd)
-      const sessionID = call.sessionID ?? call.session_id ?? ''
       const tool_use_id = call.callID ?? call.id ?? ''
       const { error, stdout, stderr } = await exec('pretool', sessionID, {
         tool_use_id,
@@ -181,13 +194,14 @@ async function setup(ctx) {
     })
 
     await ctx.tool.hook('execute.after', async (call, extra) => {
+      const sessionID = call?.sessionID ?? call?.session_id ?? ''
+      emitState(sessionID, 'working', '', call?.parentID ?? call?.info?.parentID)
       if (call?.tool !== 'shell') return
       const input = call.input && typeof call.input === 'object'
         ? call.input
         : (call.args && typeof call.args === 'object' ? call.args : {})
       const [, mapInput] = GUARDED_TOOLS.shell
       const tool_input = mapInput(input, cwd)
-      const sessionID = call.sessionID ?? call.session_id ?? ''
       const tool_use_id = call.callID ?? call.id ?? ''
       const rawResponse = call.tool_response ?? call.output ?? call.result ?? extra
       const tool_response = typeof rawResponse === 'string'
@@ -229,33 +243,59 @@ async function setup(ctx) {
       const info = props.info ?? props
       const id = props.sessionID ?? info.id
       if (!id) continue
+      const parentID = props.parentID ?? info.parentID
       switch (event.type) {
         case 'session.created':
-          if (!info.parentID) enqueue(id, run('start', id))
+          if (parentID) children.add(id)
+          else {
+            children.delete(id)
+            emitState(id, 'idle', '', parentID)
+            enqueue(id, run('start', id))
+          }
           break
         case 'session.next.tool.called':
         case 'session.next.step.started':
         case 'session.tool.called':
         case 'session.step.started':
+          emitState(id, 'working', '', parentID)
           await run('check', id)
+          break
+        case 'permission.asked':
+        case 'permission.updated':
+          emitState(id, 'waiting', 'permission', parentID)
+          break
+        case 'question.asked':
+          emitState(id, 'waiting', 'question', parentID)
+          break
+        case 'permission.replied':
+        case 'question.replied':
+          emitState(id, 'working', '', parentID)
           break
         case 'session.idle': {
           const text = await run('drain', id)
-          if (!text) break
+          if (!text) {
+            emitState(id, 'idle', '', parentID)
+            break
+          }
           try {
             if (ctx.session.prompt) {
               await ctx.session.prompt({ sessionID: id, text })
+              emitState(id, 'working', '', parentID)
               break
             }
           } catch {
             // A busy session can refuse the prompt after the wake has left the waiter.
           }
           enqueue(id, text)
+          emitState(id, 'idle', '', parentID)
           break
         }
         case 'session.deleted':
           stop(id)
           queued.delete(id)
+          emitState(id, 'clear', '', parentID)
+          children.delete(id)
+          break
       }
     }
   }

@@ -3,11 +3,14 @@
 # timeout: 60
 # Unit and lifecycle checks for .claude/scripts/dashboard_term_service.sh (issue #3699).
 set -euo pipefail
+unset CONVEYOR_TERM_SOCKET
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=$HERE/../dashboard_term_service.sh
 # shellcheck source=conveyor/tests/wait.sh
 . "$HERE/../../../conveyor/tests/wait.sh"
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$HERE/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 # shellcheck source=.claude/scripts/dashboard_term_service.sh
 . "$SCRIPT"
 # shellcheck source=.claude/scripts/__tests__/dashboard-term-service.helpers.sh
@@ -385,6 +388,7 @@ case_config_terminfo_and_probes() {
   check_has "$cfg_ok" 'set-option -s set-clipboard on' "config set-clipboard on"
   check_lacks "$cfg_ok" 'prefix None|unbind-key C-b' "config preserves default tmux prefix"
   check_has "$cfg_ok" 'set-option -g default-terminal "tmux-256color"' "config default-terminal tmux-256color"
+  check_has "$cfg_ok" 'set-environment -g CONVEYOR_TERM 1' "config sets CONVEYOR_TERM=1"
   check_has "$cfg_ok" 'set-option -gw window-size latest' "config window-size latest when probed"
   check_has "$cfg_ok" 'set-option -s extended-keys on' "config extended-keys on when probed"
   check_has "$cfg_ok" 'set-option -gw allow-passthrough on' "config allow-passthrough on when probed"
@@ -435,6 +439,72 @@ case_config_terminfo_and_probes() {
     bash "$SCRIPT" write-config 2>&1) || rc=$?
   check_eq "$rc" "1" "symlink config path refused"
   check_eq "$(<"$d/out/real.conf")" "original" "symlink config target untouched"
+}
+
+# Case 4b (#4015): render-config exports CONVEYOR_TERM_SOCKET (escaped for tmux) only for non-default sockets
+# and refuses invalid values; a managed server on a custom socket path propagates it so hooks/term-state.sh can write state there.
+# Bug it catches: removing the CONVEYOR_TERM=1 bypass breaking managed servers on custom socket paths,
+# exporting CONVEYOR_TERM_SOCKET for the default socket (making board/service installs treat it as custom),
+# special characters breaking tmux config parsing, or bad CONVEYOR_TERM_SOCKET being silently omitted.
+case_config_socket_env_and_term_state() {
+  local d=$T/cfg-sock cfg_sock cfg_def special_sock err='' rc=0 real_tmux
+  mkdir -p "$d/bin-ok" "$d/out" "$d/run" "$d/home"
+  make_tmux_stub "$d/bin-ok/tmux" ok
+  make_infocmp_stub "$d/bin-ok/infocmp" 0
+
+  # Default Linux and macOS sockets (even when CONVEYOR_TERM_SOCKET pins the default path, as launchd does)
+  # must not export CONVEYOR_TERM_SOCKET into managed panes.
+  cfg_def=$(CONVEYOR_HOST_OS=Linux XDG_RUNTIME_DIR="$d/run" CONVEYOR_TERM_TMUX_BIN="$d/bin-ok/tmux" PATH="$d/bin-ok:$PATH" \
+    bash "$SCRIPT" render-config) || { fail "render-config for default Linux socket failed"; return; }
+  check_lacks "$cfg_def" 'CONVEYOR_TERM_SOCKET' "config omits CONVEYOR_TERM_SOCKET for default Linux socket"
+  cfg_def=$(CONVEYOR_HOST_OS=Linux XDG_RUNTIME_DIR="$d/run" CONVEYOR_TERM_SOCKET="$d/run/conveyor-term/tmux.sock" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin-ok/tmux" PATH="$d/bin-ok:$PATH" \
+    bash "$SCRIPT" render-config) || { fail "render-config for explicit default Linux socket failed"; return; }
+  check_lacks "$cfg_def" 'CONVEYOR_TERM_SOCKET' "config omits CONVEYOR_TERM_SOCKET when matching default Linux socket"
+  cfg_def=$(CONVEYOR_HOST_OS=Darwin HOME="$d/home" CONVEYOR_TERM_SOCKET="$d/home/Library/Caches/conveyor-term/tmux.sock" \
+    CONVEYOR_TERM_TMUX_BIN="$d/bin-ok/tmux" PATH="$d/bin-ok:$PATH" \
+    bash "$SCRIPT" render-config) || { fail "render-config for explicit default macOS socket failed"; return; }
+  check_lacks "$cfg_def" 'CONVEYOR_TERM_SOCKET' "config omits CONVEYOR_TERM_SOCKET when matching default macOS socket"
+
+  cfg_sock=$(CONVEYOR_TERM_SOCKET_DIR="$d/sdir/" CONVEYOR_TERM_TMUX_BIN="$d/bin-ok/tmux" PATH="$d/bin-ok:$PATH" \
+    bash "$SCRIPT" render-config) || { fail "render-config with CONVEYOR_TERM_SOCKET_DIR failed"; return; }
+  check_has "$cfg_sock" "set-environment -g CONVEYOR_TERM_SOCKET '$d/sdir/tmux.sock'" "config sets CONVEYOR_TERM_SOCKET from dir"
+  special_sock="$d/a'b \$c/my.sock"
+  cfg_sock=$(CONVEYOR_TERM_SOCKET="$special_sock" CONVEYOR_TERM_TMUX_BIN="$d/bin-ok/tmux" PATH="$d/bin-ok:$PATH" \
+    bash "$SCRIPT" render-config) || { fail "render-config with special CONVEYOR_TERM_SOCKET failed"; return; }
+  check_has "$cfg_sock" "set-environment -g CONVEYOR_TERM_SOCKET '$d/a'\''b \$c/my.sock'" "config single-quote escapes CONVEYOR_TERM_SOCKET"
+  rc=0
+  err=$(CONVEYOR_TERM_SOCKET="relative/bad.sock" CONVEYOR_TERM_TMUX_BIN="$d/bin-ok/tmux" PATH="$d/bin-ok:$PATH" \
+    bash "$SCRIPT" render-config 2>&1) || rc=$?
+  check_eq "$rc" "1" "render-config rejects invalid CONVEYOR_TERM_SOCKET"
+  check_has "$err" 'refusing unsafe path' "invalid CONVEYOR_TERM_SOCKET error text"
+
+  if real_tmux=$(command -v tmux 2>/dev/null); then
+    local custom_dir=$d/custom custom_sock custom_cfg fifo term_state_sh got_cts pane_id
+    mkdir -p "$custom_dir"
+    chmod 700 "$custom_dir"
+    custom_sock=$custom_dir/custom.sock
+    custom_cfg=$d/out/custom.conf
+    fifo=$d/custom.fifo
+    mkfifo "$fifo"
+    term_state_sh=$HERE/../../../hooks/term-state.sh
+    ENSURE_TMUX_SOCK=$custom_sock
+    CONVEYOR_TERM_SOCKET="$custom_sock" CONVEYOR_TERM_CONFIG="$custom_cfg" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+      bash "$SCRIPT" write-config || { fail "write-config for custom socket failed"; return; }
+    env -u TMUX -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+      "$real_tmux" -S "$custom_sock" -f "$custom_cfg" new-session -d -s managed \
+      "bash -c 'bash \"\$1\" set waiting permission; printf \"%s|%s\\n\" \"\${CONVEYOR_TERM_SOCKET:-}\" \"\${TMUX_PANE:-}\" > \"\$2\"' _ '$term_state_sh' '$fifo'" \
+      || { fail "could not start managed custom-socket tmux server"; return; }
+    IFS='|' read -r got_cts pane_id < <(timeout "$(loadlimit 10)" cat "$fifo") \
+      || { fail "managed custom-socket pane did not finish"; return; }
+    check_eq "$got_cts" "$custom_sock" "managed pane received CONVEYOR_TERM_SOCKET from config"
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$custom_sock" show-option -t "$pane_id" -qv @conveyor_agent_state)" \
+      "waiting" "term-state wrote waiting state on custom managed socket"
+    check_eq "$(env -u TMUX "$real_tmux" -N -S "$custom_sock" show-option -t "$pane_id" -qv @conveyor_agent_detail)" \
+      "permission" "term-state wrote permission detail on custom managed socket"
+    env -u TMUX "$real_tmux" -N -S "$custom_sock" kill-server >/dev/null 2>&1 || true
+    ENSURE_TMUX_SOCK=''
+  fi
 }
 
 # Case 5 (D2): term_tmux passes -N -S "$SOCKET", unsets TMUX, and fails cleanly when socket is absent.
@@ -808,6 +878,7 @@ case_launchd_unit_and_install
 case_forward_cli_env
 case_socket_symlink_owner_mode_guards
 case_config_terminfo_and_probes
+case_config_socket_env_and_term_state
 case_term_tmux_args_and_absent
 case_real_tmux_lifecycle
 case_term_ensure_server

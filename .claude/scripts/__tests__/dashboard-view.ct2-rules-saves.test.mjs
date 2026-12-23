@@ -450,3 +450,69 @@ test('Presets: Find a preset redraws only rules-presets without paintViews, keep
   assert.equal(rulesBtn(), rulesBefore, 'clearing Find a preset still skips redrawing Rules');
   assert.deepEqual(shownPresets(), ['bash', 'solo'], 'clearing Find a preset restores all preset cards');
 });
+
+// Bug it catches: All open issues opened on Priority instead of Age newest first, and Descending kept every sort's
+// groups fixed (so a single P0 stayed first in both directions and Age stayed oldest first in both directions) instead
+// of reversing the whole list with age and issue-number tie-breaks and missing age/area kept last.
+test('All open issues: opens on Age newest first, Ascending and Descending flip every sort, and reload keeps them', () => {
+  const mk = (issue, priority, created, labels, by) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority, labels, created, ...(by ? { by: { role: by } } : {}) });
+  const data = () => {
+    const d = full(), r = d.panels.rules.data;
+    r.control.held = [4545];
+    r.open.held = [];
+    r.onBelt = [];
+    r.splitting = [];
+    r.blocked = [{ issue: 20 }];
+    r.queue = [{ issue: 10 }, { issue: 50 }];
+    r.open.issues = [
+      mk(4545, 'P0', '2026-12-20T00:00:00Z', ['area:core'], 'outside'),
+      mk(10, 'P2', '2026-12-22T00:00:00Z', ['area:ui'], 'you'),
+      mk(50, 'P2', '2026-12-22T00:00:00Z', ['area:ui'], 'collaborator'),
+      mk(20, 'P1', '2026-12-18T00:00:00Z', ['area:docs'], null),
+      mk(30, 'P3', '', [], 'outside'),
+      mk(40, 'P3', '2026-12-19T00:00:00Z', [], 'you'),
+    ];
+    return d;
+  };
+  const order = (w) => Array.from(issuesP(w).querySelectorAll('.rules-issue'), (li) => Number(li.dataset.issue));
+  const opts = (sel) => Array.from(sel.options, (o) => [o.value, o.textContent]);
+  const pick = (w, name, val) => { const s = act(issuesP(w), name); s.value = val; s.dispatchEvent(new w.Event('change')); };
+
+  const w = v2({ query: '?tab=overview' }); deliver(w, data()); shown(w, 'rules-issues');
+  assert.deepEqual(opts(act(issuesP(w), 'isort')), [
+    ['age', 'Age'], ['number', 'Issue #'], ['priority', 'Priority'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by'],
+  ]);
+  assert.deepEqual(opts(act(issuesP(w), 'idir')), [['asc', 'Ascending'], ['desc', 'Descending']]);
+  assert.equal(act(issuesP(w), 'isort').value, 'age');
+  assert.equal(act(issuesP(w), 'idir').value, 'asc');
+  assert.deepEqual(order(w), [50, 10, 4545, 40, 20, 30], 'default opens on Age newest first with no opening time last');
+
+  const casesBySort = [
+    ['age', [50, 10, 4545, 40, 20, 30], [20, 40, 4545, 10, 50, 30]],
+    ['number', [10, 20, 30, 40, 50, 4545], [4545, 50, 40, 30, 20, 10]],
+    ['priority', [4545, 20, 50, 10, 40, 30], [40, 30, 10, 50, 20, 4545]],
+    ['area', [4545, 20, 50, 10, 40, 30], [10, 50, 20, 4545, 40, 30]],
+    ['state', [50, 10, 4545, 20, 40, 30], [40, 30, 20, 4545, 10, 50]],
+    ['opened', [4545, 30, 50, 10, 40, 20], [20, 40, 10, 50, 4545, 30]],
+  ];
+  for (const [sort, asc, desc] of casesBySort) {
+    pick(w, 'isort', sort);
+    assert.equal(act(issuesP(w), 'idir').value, 'asc', `changing sort to ${sort} resets direction to Ascending`);
+    assert.deepEqual(order(w), asc, `${sort} Ascending order`);
+    pick(w, 'idir', 'desc');
+    assert.deepEqual(order(w), desc, `${sort} Descending order`);
+  }
+
+  // Reload keeps sort and direction, and an explicit isort=priority keeps priority.
+  pick(w, 'isort', 'priority');
+  pick(w, 'idir', 'desc');
+  const w2 = v2({ query: w.location.search }); deliver(w2, data()); shown(w2, 'rules-issues');
+  assert.equal(act(issuesP(w2), 'isort').value, 'priority');
+  assert.equal(act(issuesP(w2), 'idir').value, 'desc');
+  assert.deepEqual(order(w2), [40, 30, 10, 50, 20, 4545], 'reload keeps priority Descending');
+
+  const w3 = v2({ query: '?tab=overview&isort=priority' }); deliver(w3, data()); shown(w3, 'rules-issues');
+  assert.equal(act(issuesP(w3), 'isort').value, 'priority');
+  assert.equal(act(issuesP(w3), 'idir').value, 'asc');
+  assert.deepEqual(order(w3), [4545, 20, 50, 10, 40, 30], 'explicit isort=priority keeps priority Ascending');
+});

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh lane research create | lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | lane ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] | lane fast create | review | land | reset [--drop <sha>] | tell <message>`: the lanes, sourced by
+# `conveyor.sh lane research create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder] | lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | lane ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] | lane fast create | review | land | reset [--drop <sha>] | tell <message>`: the lanes, sourced by
 # conveyor.sh. The research lane (lanes/research.sh: its worktree, settings and hooks); the fast lane (lanecreate and
 # what follows it, lib/lane.sh).
 . "$HERE/lib/slots.sh" || exit 1
@@ -25,11 +25,7 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 case ${2:-}:${3:-}:$#:${4:-}:${6:-} in
-  research:create:3::)
-    cat=''
-    modelcatalog cat || { echo "conveyor: could not read the model catalogue for the research lane" >&2; exit 1; }
-    CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research.sh" "$3" "$cat" ;;
-  research:exec:*)
+  research:create:* | research:exec:*)
     cat=''
     modelcatalog cat || { echo "conveyor: could not read the model catalogue for the research lane" >&2; exit 1; }
     CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research.sh" "$3" "$cat" "${@:4}" ;;
@@ -39,5 +35,5 @@ case ${2:-}:${3:-}:$#:${4:-}:${6:-} in
   fast:create:3:: | fast:review:3:: | fast:land:3:: | fast:reset:3:: | fast:reset:5:--drop:) names || exit 1; "lane$3" "${@:4}" ;;
   # A message to the project's Foreman, from a session in the fast lane (lib/lane.sh lanetell).
   fast:tell:4:*:*) lanetell "$4" ;;
-  *) echo "usage: conveyor.sh lane research create | lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | lane ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] | lane fast create | review | land | reset [--drop <sha>] | tell <message>" >&2; exit 2 ;;
+  *) echo "usage: conveyor.sh lane research create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder] | lane research exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | lane ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] | lane fast create | review | land | reset [--drop <sha>] | tell <message>" >&2; exit 2 ;;
 esac

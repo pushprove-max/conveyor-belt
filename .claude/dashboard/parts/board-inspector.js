@@ -80,6 +80,15 @@
     S.selected = first && num(first.issue) !== null ? first.issue : null;
   }
 
+  function isSplitReason(kind, r, label, item) {
+    return kind === 'split' || (kind === 'you' && r.split) || (kind === 'card' && label === splitHold(item));
+  }
+
+  function youGuidance(r, label) {
+    if (r.changed || r.outside) return `${label}.`;
+    return r.new === true ? 'New, not released. Release hold to move it to Up Next.' : 'Held by you. Release hold to move it to Up Next.';
+  }
+
   // Plain-English hold guidance line(s) for each reason of a held issue.
   function holdGuidance(item) {
     const h = S.ctx.h, rs = issues(item.reasons);
@@ -87,39 +96,38 @@
     const isSplit = Boolean(splitHold(item) || slicesOf(item).length);
     box.dataset.tone = isSplit ? 'info' : 'warn';
     if (!rs.length) return box;
-    const text = chipsOf(item);
+    const R = window.DASH_REASONS, text = chipsOf(item);
     let splitShown = false;
     rs.forEach((r, i) => {
-      const p = h('p', 'board-insp-why-line');
-      if (r.kind === 'split' || (r.kind === 'you' && r.split) || (r.kind === 'card' && text[i] === splitHold(item))) {
+      const p = h('p', 'board-insp-why-line'), kind = r && typeof r === 'object' ? r.kind : null;
+      if (isSplitReason(kind, r, text[i], item)) {
         if (splitShown) return;
         splitShown = true;
         p.append(h('strong', null, 'Split into parts. '), 'Never built itself; closes when all parts land.');
         box.append(p, splitChip(item, 'info'));
-      } else if (r.kind === 'waits') {
+      } else if (kind === 'waits') {
         p.append(waitingChip(issues(r.waitsFor), item.url, item.waitsOn, false), '. Picks automatically once the blocker closes.');
         box.append(p);
-      } else if (r.kind === 'you') {
-        const line = r.changed ? `${text[i]}.` : r.outside ? `${text[i]}.` : r.new === true ? 'New, not released. Release hold to move it to Up Next.' : 'Held by you. Release hold to move it to Up Next.';
-        p.append(h('strong', null, line));
+      } else if (kind === 'you') {
+        p.append(h('strong', null, youGuidance(r, text[i])));
         box.append(p);
-      } else if (r.kind === 'label') {
+      } else if (kind === 'label') {
         p.append(h('strong', null, `Held by a label: ${r.label}. `), 'Remove the label below to move it to Up Next.');
         box.append(p);
-      } else if (r.kind === 'standing') {
-        p.append(h('strong', null, text[i] || 'Skipped by a rule.'), ' Conveyor\'s own rule prevents queuing from the Board.');
+      } else if (kind === 'standing' && R.isNamedRule(r, S.ctx.text.ruleName)) {
+        p.append(h('strong', null, text[i]), ' Conveyor\'s own rule prevents queuing from the Board.');
         box.append(p);
-      } else if (r.kind === 'rule') {
-        p.append(h('strong', null, `${text[i] || 'Skipped by a rule'}. `), 'Change it in ', rulesLink(), ' to queue it.');
+      } else if (kind === 'rule' && R.isNamedRule(r, S.ctx.text.ruleName)) {
+        p.append(h('strong', null, `${text[i]}. `), 'Change it in ', rulesLink(), ' to queue it.');
         box.append(p);
-      } else if (r.kind === 'parent') {
+      } else if (kind === 'parent') {
         p.append(h('strong', null, 'Waits for its parent card to land. '), 'Picks after the parent finishes.');
         box.append(p);
-      } else if (r.kind === 'approve') {
+      } else if (kind === 'approve') {
         p.append(h('strong', null, 'Approve before build. '), 'Answer this request in Needs you.');
         box.append(p);
       } else {
-        p.append(heldChip(item, r, text[i] || 'Held', false));
+        p.append(heldChip(item, r, text[i] || R.UNKNOWN_REASON, false));
         box.append(p);
       }
     });

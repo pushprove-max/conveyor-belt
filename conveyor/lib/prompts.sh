@@ -799,6 +799,15 @@ still be raised, at any level. Do not review the rest of the change again: it pa
 REREVIEWROLLOUT='## The rollout actions in force
 The earlier reviews named these rollout actions for the change. For each one the change still needs after the fix,
 write its ROLLOUT line again. A GO drops each one you do not write again.'
+# What a review of the fix alone is told when the last review answered USER-VISIBLE: differs (rereview()): it must
+# answer USER-VISIBLE for the whole staged change, not the fix alone, so its answer replaces the earlier differs
+# (fixvisible(), lib/donewhen.sh).
+# shellcheck disable=SC2034 # used in lib/donewhen.sh
+REREVIEWDIFFERS='## The visible difference to check again
+The last review answered `USER-VISIBLE: differs:` below. Check the whole staged change (`git diff --cached`)
+against the approved visible change, not the fix alone. Write your `USER-VISIBLE:` line for the whole change:
+your answer stands in place of the earlier one. Keep `differs:` for any difference that is still in the change,
+even if every earlier finding holds.'
 # Dependencies. An issue body may hold lines `Depends on: #N` (several on a line, each with its own #, split by spaces or commas); `owner/repo#N`
 # there names issue N of another repository (farneeds, as "owner/repo#N"), and `repo #N` (a name with a letter, `3d-tools` too, spaces, then #N: depref, deprepo) issue N of this repository's owner's repo (as "repo #N"), never this one's #N. baddeps is each such line that names no #N, or that keeps
 # a digit or a # once its #N are taken out (`Depends on: # 12 13`, `Depends on: #12 13`, `repo #12oops`: a #N with a letter or _ right after it is no #N),

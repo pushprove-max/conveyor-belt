@@ -8,9 +8,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const src = readFileSync(new URL('../../dashboard/parts/board-cards.js', import.meta.url), 'utf8');
+const read = (f) => readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8');
 const parts = {};
-vm.runInNewContext(src, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+const sandbox = vm.createContext({ DASH_APP: { part: (name, fn) => { parts[name] = fn; } } });
+sandbox.window = sandbox;
+vm.runInContext(read('parts/app-reasons.js'), sandbox);
+vm.runInContext(read('parts/board-cards.js'), sandbox);
 const el = () => ({ kids: [], dataset: {}, append(...x) { this.kids.push(...x); } });
 // issueRef reads "#N" and "tools #7"; it cannot read "tools #0" (GitHub has no issue 0), as parts/app-facts.js.
 const ctx = {
@@ -28,7 +31,7 @@ const ctx = {
 const issues = (xs) => (Array.isArray(xs) ? xs : []);
 const { waitingChip, chipsOf } = parts['board-cards']({ S: { ctx, d: {} }, issues, slicesOf: () => [], partChip: (x) => ({ part: x }) });
 // The Board filters part (parts/board-filters.js), for its Held groups (groupOf, groupTitle).
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
+vm.runInContext(read('parts/board-filters.js'), sandbox);
 const { groupOf, groupTitle } = parts['board-filters']({ S: { ctx, d: {} }, issues });
 
 // Bug it catches: a same-owner reference that issueRef cannot read ("tools #0": GitHub rejects issue 0, and the wait
@@ -61,9 +64,30 @@ test('groupOf and chipsOf: a landed card open for unmet items is a Held group of
   assert.equal(groupOf(landed), 'landedOpen');
   assert.equal(groupTitle('landedOpen'), 'Landed, open for unmet items');
   assert.deepEqual(Array.from(chipsOf(landed)), ['Landed, open for 2 item(s)']);
+  const noOpen = { issue: 4461, landedOpen: 1, reasons: [{ kind: 'card', step: 'landed' }] };
+  assert.equal(groupOf(noOpen), 'landedOpen');
+  assert.deepEqual(Array.from(chipsOf(noOpen)), ['Landed, open for 1 item(s)']);
   const done = { issue: 6, landedOpen: 0, reasons: [{ kind: 'card', step: 'landed', open: 0 }] };
   assert.equal(groupOf(done), 'card', 'a landed card with nothing open stays in Already has a card');
   assert.deepEqual(Array.from(chipsOf(done)), ['Card landed']);
+});
+
+// Bug it catches (#4000): other, unknown reason kinds, and unnamed rule/standing reasons showed "Skipped by a rule"
+// (or undefined / raw key) instead of "Held: reason not known", while named rule/standing skips keep their rule name.
+test('groupOf and chipsOf: unknown, other, and unnamed rule reasons show Held: reason not known; named rules keep their name', () => {
+  for (const r of [{ kind: 'other' }, { kind: 'mystery' }, { kind: 'toString' }, { kind: 'rule' }, { kind: 'rule', rule: '  ' }, { kind: 'standing' }, null]) {
+    const x = { issue: 99, reasons: [r] };
+    assert.equal(groupOf(x), 'other', JSON.stringify(r));
+    assert.equal(groupTitle(groupOf(x)), 'Held: reason not known', JSON.stringify(r));
+    assert.deepEqual(Array.from(chipsOf(x)), ['Held: reason not known'], JSON.stringify(r));
+  }
+  const named = { issue: 100, reasons: [{ kind: 'rule', rule: 'area:infra' }] };
+  assert.equal(groupOf(named), 'rule');
+  assert.equal(groupTitle('rule'), 'Skipped by a rule');
+  assert.deepEqual(Array.from(chipsOf(named)), ['Skipped by a rule: area:infra']);
+  const standing = { issue: 101, reasons: [{ kind: 'standing', rule: 'no live benefit' }] };
+  assert.equal(groupOf(standing), 'rule');
+  assert.deepEqual(Array.from(chipsOf(standing)), ['Skipped by a rule: no live benefit']);
 });
 
 // Bug it catches: a new issue the pick held because no one released it (the snapshot's you reason with new) showed

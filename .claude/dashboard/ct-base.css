@@ -642,7 +642,7 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
 .opt-con, .opt-con > span::before { color: var(--bad); }
 .opt-pro > span::before { content: '✓'; }
 .opt-con > span::before { content: '!'; }
-:is(.float-dock, .plan-doc, .needs-deck-canvas) .btn-ok { background: var(--ok-line); color: var(--on-accent); }
+:is(.float-dock, .plan-doc, .needs-deck-canvas, .plan-review) .btn-ok { background: var(--ok-line); color: var(--on-accent); }
 @media (max-width: 660px) {
   .plan-decisions { padding-bottom: 260px; }
   .float-dock { gap: 6px; bottom: 6px; max-height: 45vh; overflow: auto; }
@@ -785,7 +785,8 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
 #btn-run-rev { width: 100%; justify-content: center; }
 #drawer-results { font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .plan-review .review-empty { padding: 16px; border: 1px dashed var(--border); border-radius: 10px; }
-.plan-review-bulk { position: sticky; top: -22px; z-index: 2; padding: 8px 0; background: var(--surface); border-bottom: 1px solid var(--border); }
+.plan-review-sticky { position: sticky; top: -22px; z-index: 2; background: var(--surface); }
+.plan-review-redraft, .plan-review-bulk { padding: 8px 0; border-bottom: 1px solid var(--border); }
 .plan-review-select-all { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
 .plan-review-lead { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .plan-review-check { flex: 0 0 auto; margin-top: 2px; }

@@ -790,6 +790,9 @@
       els.newEffort.value = '';
       delete els.newEffort.dataset.cli;
       delete els.newEffort.dataset.model;
+      delete els.newCli.dataset.kind;
+      delete els.newCli.dataset.repo;
+      delete els.newCli.dataset.setup;
       actions.syncCliOptions();
       actions.setErr(els.newError, '');
     } else if (modalEl === els.modalPolicy) {
@@ -856,6 +859,9 @@
       newChoiceTitle: byId('new-choice-title'),
       newChoiceDesc: byId('new-choice-desc'),
       newCliNote: byId('new-cli-note'),
+      newResearchDirty: byId('new-research-dirty'),
+      newResearchDirtyTitle: byId('new-research-dirty-title'),
+      newResearchDirtyDesc: byId('new-research-dirty-desc'),
       newError: byId('new-error'),
     };
   }
@@ -964,8 +970,10 @@
   function parseCapability(data) {
     const rawClis = data.researchClis;
     const rawResearchModels = data.researchModels;
+    const rawResearchSetup = data.researchSetup;
     const rawModels = data.models;
     const rawEfforts = data.efforts;
+    const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
     return {
       mode: data.mode || 'off',
       enrolled: Boolean(data.enrolled),
@@ -975,12 +983,11 @@
       foremen: Array.isArray(data.foremen) ? data.foremen : [],
       foremenError: typeof data.foremenError === 'string' ? data.foremenError : '',
       hostError: typeof data.hostError === 'string' ? data.hostError : '',
-      researchClis: (rawClis && typeof rawClis === 'object' && !Array.isArray(rawClis)) ? rawClis : {},
-      researchModels: (rawResearchModels && typeof rawResearchModels === 'object' && !Array.isArray(rawResearchModels))
-        ? rawResearchModels
-        : {},
-      models: (rawModels && typeof rawModels === 'object' && !Array.isArray(rawModels)) ? rawModels : {},
-      efforts: (rawEfforts && typeof rawEfforts === 'object' && !Array.isArray(rawEfforts)) ? rawEfforts : {},
+      researchClis: isObj(rawClis) ? rawClis : {},
+      researchModels: isObj(rawResearchModels) ? rawResearchModels : {},
+      researchSetup: isObj(rawResearchSetup) ? rawResearchSetup : {},
+      models: isObj(rawModels) ? rawModels : {},
+      efforts: isObj(rawEfforts) ? rawEfforts : {},
     };
   }
 

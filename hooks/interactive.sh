@@ -43,8 +43,12 @@ check() (
   p_execsid bash "$script" "$sid" </dev/null >/dev/null 2>&1 &
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
+emit_state() {
+  [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
+  command bash "${here:?}/../../hooks/term-state.sh" set "$@" >/dev/null 2>&1 || true
+}
 
-# Run shared PreToolUse guards from hooks/hooks.json matching <tool_name> (excluding filing-hook.sh) via guard.sh.
+# Run shared PreToolUse guards from hooks/hooks.json matching <tool_name> (excluding filing-hook.sh and term-state.sh) via guard.sh.
 # Exit 1 with the refusal reason on stdout when denied or a blocking guard fails; exit 0 when allowed (stdout carries
 # updatedInput JSON only when a guard rewrote tool_input).
 run_shared_guards() (
@@ -96,7 +100,7 @@ run_shared_guards() (
             if (type != "object") or ((.type | type) != "string") then error("invalid hook entry")
             elif .type != "command" then empty
             elif ((.command | type) != "string") then error("invalid hook command")
-            elif (.command | contains("conveyor/foreman/filing-hook.sh")) then empty
+            elif (.command | contains("conveyor/foreman/filing-hook.sh")) or (.command | contains("hooks/term-state.sh")) then empty
             else .
             end)
           end

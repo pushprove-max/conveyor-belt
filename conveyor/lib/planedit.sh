@@ -85,5 +85,5 @@ planeditfinish() {
       mv -f "$tmp" "$a/$key" || { rm -f "$tmp"; return 1; }
   done
   prvstale "$1" "The draft changed at revision $target." &&
-    planwrite "$1" '.planRev = $rev | .updated = $now' --argjson rev "$target" --arg now "$(clock)" && rm -f "$f"
+    planwrite "$1" 'del(.draftRepair) | .planRev = $rev | .updated = $now' --argjson rev "$target" --arg now "$(clock)" && rm -f "$f"
 }

@@ -6,6 +6,7 @@ import json
 import multiprocessing
 import os
 import signal
+import subprocess
 import unittest
 from contextlib import nullcontext
 from unittest import mock
@@ -561,6 +562,310 @@ class Terminal(Base):
                     self.assertEqual(seen, [expected_model, expected_model])
                 else:
                     self.assertEqual(seen, [None])
+
+
+    def test_report_term_state(self):
+        """Missing TMUX guards avoid subprocess overhead, and hook errors/timeouts must not break the REPL."""
+        expected_script = os.path.join(os.path.dirname(common.CODE), "hooks", "term-state.sh")
+        self.assertTrue(os.path.isfile(expected_script))
+        with mock.patch("subprocess.run") as run_mock:
+            for env in ({}, {"TMUX": "/tmp/ct-1/tmux.sock,1,0"}, {"TMUX_PANE": "%1"}, {"TMUX": "", "TMUX_PANE": "%1"}):
+                with mock.patch.dict(os.environ, env, clear=True):
+                    common.report_term_state("idle")
+            run_mock.assert_not_called()
+            with mock.patch.dict(os.environ, {"TMUX": "/tmp/ct-1/tmux.sock,1,0", "TMUX_PANE": "%1"}, clear=True):
+                common.report_term_state("idle")
+                common.report_term_state("waiting", "question")
+                self.assertEqual(run_mock.call_args_list, [
+                    mock.call(["bash", expected_script, "set", "idle"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=2, check=False),
+                    mock.call(["bash", expected_script, "set", "waiting", "question"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=2, check=False),
+                ])
+                for exc in (OSError("missing bash"), subprocess.TimeoutExpired(["bash"], 2)):
+                    run_mock.side_effect = exc
+                    common.report_term_state("working")
+
+    def test_base_clears_tmux_env(self):
+        """E2: Base.setUp() must strip inherited tmux variables so tests never write to the caller's pane."""
+        inherited = {"TMUX": "/tmp/ct-host/tmux.sock,1,0", "TMUX_PANE": "%1",
+                     "CONVEYOR_TERM": "1", "CONVEYOR_TERM_SOCKET": "/tmp/ct-host/tmux.sock"}
+        case = Base("runTest")
+        with mock.patch.dict(os.environ, inherited):
+            case.setUp()
+            try:
+                for key in inherited:
+                    self.assertNotIn(key, os.environ)
+                with mock.patch("subprocess.run") as run_mock:
+                    common.report_term_state("idle")
+                    run_mock.assert_not_called()
+            finally:
+                case.doCleanups()
+
+    def test_term_state_prompt_and_turns(self):
+        """E1/E3: Foreman REPL must report idle at prompt, working around step.turn(), and clear on exit."""
+        events = []
+
+        def report(state, detail=""):
+            events.append(("state", state, detail))
+
+        def fake_band():
+            events.append(("band",))
+
+        def fake_turn(*args, **kwargs):
+            events.append(("turn",))
+
+        prompts = iter(["go", EOFError()])
+
+        def fake_input(*args):
+            events.append(("input",))
+            value = next(prompts)
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+        with mock.patch.object(common, "report_term_state", side_effect=report), \
+                mock.patch.object(terminal, "_band", side_effect=fake_band), \
+                mock.patch.object(step, "turn", side_effect=fake_turn), \
+                mock.patch("builtins.input", side_effect=fake_input), \
+                mock.patch.object(terminal.delivery, "listen", return_value=nullcontext()):
+            self.assertEqual(main.launch(["--cli", "codex"]), 0, self.output.getvalue())
+        self.assertEqual(events, [
+            ("band",),
+            ("state", "idle", ""),
+            ("input",),
+            ("state", "clear", ""),
+            ("state", "working", ""),
+            ("turn",),
+            ("state", "clear", ""),
+            ("band",),
+            ("state", "idle", ""),
+            ("input",),
+            ("state", "clear", ""),
+        ])
+
+        events.clear()
+        prompts = iter(["go"])
+
+        def fail_turn(*args, **kwargs):
+            events.append(("turn",))
+            raise step.Pause("turn failed")
+
+        with mock.patch.object(common, "report_term_state", side_effect=report), \
+                mock.patch.object(terminal, "_band", side_effect=fake_band), \
+                mock.patch.object(step, "turn", side_effect=fail_turn), \
+                mock.patch("builtins.input", side_effect=fake_input), \
+                mock.patch.object(terminal.delivery, "listen", return_value=nullcontext()):
+            self.assertEqual(main.launch(["--cli", "codex"]), 1, self.output.getvalue())
+        self.assertEqual(events, [
+            ("band",),
+            ("state", "idle", ""),
+            ("input",),
+            ("state", "clear", ""),
+            ("state", "working", ""),
+            ("turn",),
+            ("state", "clear", ""),
+        ])
+
+    def test_term_state_prompt_exits(self):
+        """E3: Exiting _prompt() via /foreman off or lost role must clear idle state before returning."""
+        events = []
+
+        def report(state, detail=""):
+            events.append(("state", state, detail))
+
+        with mock.patch.object(common, "report_term_state", side_effect=report), \
+                mock.patch.object(terminal, "_band", side_effect=lambda: events.append(("band",))), \
+                mock.patch.object(start, "off", side_effect=lambda sid: (events.append(("off",)), 0)[1]), \
+                mock.patch("builtins.input", side_effect=lambda *a: (events.append(("input",)), "/foreman off")[1]), \
+                mock.patch.object(terminal.delivery, "listen", return_value=nullcontext()):
+            self.assertEqual(main.launch(["--cli", "codex"]), 0, self.output.getvalue())
+        self.assertEqual(events, [
+            ("band",),
+            ("state", "idle", ""),
+            ("input",),
+            ("state", "clear", ""),
+            ("off",),
+        ])
+
+        events.clear()
+        real_holds = common.holds
+        lost = []
+
+        def lose_on_select(_rlist, *_args):
+            lost.append(True)
+            return ([], [], [])
+
+        def holds_then_lose(sid):
+            return False if lost else real_holds(sid)
+
+        with mock.patch.object(common, "report_term_state", side_effect=report), \
+                mock.patch.object(terminal, "_band", side_effect=lambda: events.append(("band",))), \
+                mock.patch.object(terminal, "_health"), \
+                mock.patch.object(common, "holds", side_effect=holds_then_lose), \
+                mock.patch.object(terminal.select, "select", side_effect=lose_on_select), \
+                mock.patch.object(terminal.delivery, "listen", return_value=nullcontext(object())):
+            self.assertEqual(main.launch(["--cli", "codex"]), 1, self.output.getvalue())
+        self.assertEqual(events, [
+            ("band",),
+            ("state", "idle", ""),
+            ("state", "clear", ""),
+        ])
+
+    def test_term_state_connect(self):
+        """E1: Interactive login prompt must report waiting auth and clear state on every exit."""
+        events = []
+
+        def report(state, detail=""):
+            events.append(("state", state, detail))
+
+        def need_login(path):
+            if not any(e[0] == "login" for e in events):
+                raise step.LoginRequired("codex", "login needed")
+            return self.driver, self.reader
+
+        tty_in = mock.Mock(isatty=lambda: True)
+        tty_out = io.StringIO()
+        tty_out.isatty = lambda: True
+        with mock.patch.dict(terminal.DRIVERS, {"codex": need_login}), \
+                mock.patch.object(common, "report_term_state", side_effect=report), \
+                mock.patch.object(terminal.client, "run_login", side_effect=lambda cli, path: (events.append(("login", cli)), 0)[1]), \
+                mock.patch("builtins.input", side_effect=lambda prompt="": (events.append(("input", prompt)), "y")[1]):
+            with mock.patch("sys.stdin", mock.Mock(isatty=lambda: False)), \
+                    mock.patch("sys.stdout", tty_out), \
+                    self.assertRaises(step.LoginRequired):
+                terminal._connect("codex", "codex")
+            self.assertEqual(events, [])
+            with mock.patch("sys.stdin", tty_in), mock.patch("sys.stdout", tty_out):
+                terminal._connect("codex", "codex")
+        self.assertEqual(events, [
+            ("state", "waiting", "auth"),
+            ("input", "Sign in now? [Y/n] "),
+            ("login", "codex"),
+            ("state", "clear", ""),
+        ])
+
+        for reply, login_rc, expected_exc, expected in (
+            ("n", 0, step.LoginRequired, [
+                ("state", "waiting", "auth"),
+                ("input", "Sign in now? [Y/n] "),
+                ("state", "clear", ""),
+            ]),
+            (EOFError(), 0, step.LoginRequired, [
+                ("state", "waiting", "auth"),
+                ("input", "Sign in now? [Y/n] "),
+                ("state", "clear", ""),
+            ]),
+            ("y", 2, step.Pause, [
+                ("state", "waiting", "auth"),
+                ("input", "Sign in now? [Y/n] "),
+                ("login", "codex"),
+                ("state", "clear", ""),
+            ]),
+        ):
+            with self.subTest(reply=reply, login_rc=login_rc):
+                events.clear()
+
+                def fail_input(prompt="", _reply=reply):
+                    events.append(("input", prompt))
+                    if isinstance(_reply, BaseException):
+                        raise _reply
+                    return _reply
+
+                def fail_login(cli, path, _rc=login_rc):
+                    events.append(("login", cli))
+                    return _rc
+
+                with mock.patch.dict(terminal.DRIVERS, {"codex": need_login}), \
+                        mock.patch.object(common, "report_term_state", side_effect=report), \
+                        mock.patch.object(terminal.client, "run_login", side_effect=fail_login), \
+                        mock.patch("builtins.input", side_effect=fail_input), \
+                        mock.patch("sys.stdin", tty_in), mock.patch("sys.stdout", tty_out), \
+                        self.assertRaises(expected_exc):
+                    terminal._connect("codex", "codex")
+                self.assertEqual(events, expected)
+
+    def test_term_state_takeover(self):
+        """E1: Takeover prompt must report waiting question and clear state on leave and take over."""
+        events = []
+
+        def report(state, detail=""):
+            events.append(("state", state, detail))
+
+        self.assertEqual(common_claim.claim("live"), 0)
+        with mock.patch.object(start, "running", return_value=True), \
+                mock.patch.object(common, "report_term_state", side_effect=report):
+            with mock.patch("builtins.input", side_effect=lambda p="": (events.append(("input", p)), "leave")[1]):
+                self.assertEqual(main.launch(["--cli", "codex", "--new"]), 0)
+            self.assertEqual(events, [
+                ("state", "waiting", "question"),
+                ("input", "Take over / Leave it [Leave it] "),
+                ("state", "clear", ""),
+            ])
+
+            events.clear()
+            takeover_inputs = iter(["take over", EOFError()])
+
+            def takeover_input(prompt=""):
+                events.append(("input", prompt))
+                value = next(takeover_inputs)
+                if isinstance(value, BaseException):
+                    raise value
+                return value
+
+            with mock.patch("builtins.input", side_effect=takeover_input), \
+                    mock.patch.object(terminal, "_band", side_effect=lambda: events.append(("band",))), \
+                    mock.patch.object(terminal.delivery, "listen", return_value=nullcontext()):
+                self.assertEqual(main.launch(["--cli", "codex", "--new"]), 0)
+            self.assertEqual(events, [
+                ("state", "waiting", "question"),
+                ("input", "Take over / Leave it [Leave it] "),
+                ("state", "clear", ""),
+                ("band",),
+                ("state", "idle", ""),
+                ("input", ""),
+                ("state", "clear", ""),
+            ])
+
+            events.clear()
+            self.assertEqual(common_claim.claim("live"), 0)
+            with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_TAKEOVER="1"), \
+                    mock.patch("sys.stdin", io.StringIO("")), \
+                    mock.patch.object(terminal.delivery, "listen", return_value=nullcontext()):
+                self.assertEqual(main.launch(["--cli", "codex", "--new"]), 0)
+            self.assertNotIn(("state", "waiting", "question"), events)
+
+    def test_term_state_picker_input(self):
+        """picker._input() must report waiting question before reading keys and restore working on every exit."""
+        ask = self.question()
+        for outcome in ((["Yes (Recommended)"], ""), None, picker.Message("instead"), EOFError()):
+            with self.subTest(outcome=outcome):
+                events = []
+
+                def report(state, detail="", _events=events):
+                    _events.append(("state", state, detail))
+
+                def fake_select(labels, multiple, _outcome=outcome, _events=events):
+                    _events.append(("select",))
+                    if isinstance(_outcome, BaseException):
+                        raise _outcome
+                    return _outcome
+
+                with mock.patch.object(common, "report_term_state", side_effect=report), \
+                        mock.patch.object(picker, "_select", side_effect=fake_select), \
+                        mock.patch("sys.stdin", io.StringIO("")):
+                    if isinstance(outcome, BaseException):
+                        with self.assertRaises(type(outcome)):
+                            picker._input(ask)
+                    else:
+                        self.assertEqual(picker._input(ask), outcome)
+                self.assertEqual(events, [
+                    ("state", "waiting", "question"),
+                    ("select",),
+                    ("state", "working", ""),
+                ])
 
 
 if __name__ == "__main__":

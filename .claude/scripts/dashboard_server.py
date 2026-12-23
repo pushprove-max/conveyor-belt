@@ -124,6 +124,7 @@ if HERE not in sys.path:
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_bundle as _bundle
+import dashboard_server_clis as _clis
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_handler as _handler
@@ -134,6 +135,7 @@ import dashboard_server_patterns as _patterns
 import dashboard_server_plans as _plans
 import dashboard_server_plans_mockup as _plans_mockup
 import dashboard_server_projects as _projects
+import dashboard_server_projects_pending as _projects_pending
 import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
@@ -155,14 +157,14 @@ import dashboard_server_update as _update
 
 _PARTS = (
     _base, _feed, _control, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
-    _pages, _plans_mockup, _plans, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image,
-    _term_file, _term_ws_attach, _term_ws_proto, _term_ws, _handler,
+    _pages, _plans_mockup, _plans, _projects_pending, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image,
+    _term_file, _term_ws_attach, _term_ws_proto, _term_ws, _clis, _handler,
 )
 
 # Re-export every part's symbols onto this facade module and record every module holding the same object
 # (including `from ... import` bindings and shared stdlib modules) so attribute patches reach all parts.
 _OWNERS = {}
-_LIVE = {'TERM_WS_SHUTTING_DOWN': _term_ws_attach, '_TERM_ATTACH_SEQ': _term_ws_attach}
+_LIVE = {'TERM_WS_SHUTTING_DOWN': _term_ws_attach}
 _ns = globals()
 for _mod in _PARTS:
     for _name, _val in vars(_mod).items():
@@ -239,6 +241,9 @@ def _shutdown_server(srv, srv_thread, *, drain_sec=None, exit_sec=None):
     drain_dl = now + (_term_ws_attach.TERM_WS_SHUTDOWN_DRAIN if drain_sec is None else drain_sec)
     exit_dl = now + (_term_ws_attach.TERM_WS_SHUTDOWN_EXIT if exit_sec is None else exit_sec)
     slots = _term_ws_attach.term_ws_begin_shutdown(drain_dl)
+    poller = _projects_pending.POLLER[0]
+    if poller is not None:
+        poller.stop()
     stop_thread = threading.Thread(target=srv.shutdown, daemon=True)
     stop_thread.start()
     _term_ws_attach.term_ws_wait_drained(slots, exit_dl)
@@ -260,6 +265,8 @@ def serve(port, directory):
     srv = Server(('0.0.0.0', port), functools.partial(_handler.Handler, directory=directory))
     _feed.FEED[0] = _feed.Feed(directory)
     threading.Thread(target=_feed.FEED[0].run, daemon=True).start()
+    _projects_pending.POLLER[0] = _projects_pending.PendingProjects(directory)
+    threading.Thread(target=_projects_pending.POLLER[0].run, name='projects-pending', daemon=True).start()
     # The handshake runs in each request's own thread: done at accept(), one silent client would stop the whole server.
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
     r_fd, w_fd, prev = _register_stop_signal()
@@ -272,6 +279,9 @@ def serve(port, directory):
                 pass
         _shutdown_server(srv, srv_thread)
     finally:
+        poller = _projects_pending.POLLER[0]
+        if poller is not None:
+            poller.stop()
         signal.signal(signal.SIGTERM, prev)
         os.close(r_fd)
         os.close(w_fd)

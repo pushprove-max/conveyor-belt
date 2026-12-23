@@ -24,7 +24,6 @@ import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
 import dashboard_server_term_policy as _term_policy
 import dashboard_server_term_ws as _term_ws
-import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
 
 TERM_LOCK_BODY = 256      # POST /api/terms/lock: empty or {}
@@ -33,7 +32,6 @@ TERM_CREATE_BODY = 1024   # POST /api/terms: {kind, repo, cli?, mode?, model?, e
 TERM_KILL_BODY = 1024     # POST /api/terms/kill: {sessionId}
 TERM_POLICY_BODY = 1024   # POST /api/terms/policy: {mode, owner?, origin?, code?}
 TERM_HISTORY_LINES = frozenset({'2000', '10000'})
-MAX_TERM_SESSIONS = 8     # hard cap on concurrent tmux sessions on the conveyor-term socket
 TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control command
 TERM_SESSION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
@@ -42,12 +40,10 @@ TERM_TMUX_LIST_FMT = (
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
     '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}'
 )
-TERM_TMUX_PANES_FMT = (
-    '#{session_name}\t#{pane_dead}\t#{session_activity}\t#{session_created}\t#{session_attached}\t#{session_id}'
-)
+TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
 
-# Serializes local session cap checks with session creation/kill against the conveyor-term tmux server.
+# Serializes local session creation and kill against the conveyor-term tmux server.
 TERM_LOCAL_SESSIONS_LOCK = threading.Lock()
 
 
@@ -166,13 +162,13 @@ def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
     panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
     if panes_run.returncode != 0:
         return on_error(panes_run)
-    pane_info = _term_parse_pane_rows(panes_run.stdout)
+    rows = [line.split('\t') for line in panes_run.stdout.splitlines()]
+    live = {row[0] for row in rows if len(row) >= 2 and row[1] != '1'}
     for s in sessions:
         if not s.get('dead'):
             continue
         raw_sid = s['id'][len(id_prefix):] if id_prefix and s['id'].startswith(id_prefix) else s['id']
-        meta = pane_info.get(raw_sid)
-        if meta is not None and not meta['all_dead']:
+        if raw_sid in live:
             s['dead'] = False
             s['exitStatus'] = None
     return sessions
@@ -218,98 +214,9 @@ def term_local_targets():
     return out
 
 
-def _term_parse_pane_rows(stdout):
-    """Parse tmux list-panes -a output into per-session liveness and activity metadata."""
-    info = {}
-    for line in stdout.splitlines():
-        parts = line.split('\t')
-        if len(parts) < 6:
-            continue
-        raw_sid, pane_dead, activity_s, created_s, attached_s, tmux_id = parts[:6]
-        if not raw_sid:
-            continue
-        rec = info.get(raw_sid)
-        if rec is None:
-            sid_num = int(tmux_id[1:]) if tmux_id.startswith('$') and tmux_id[1:].isdigit() else -1
-            rec = {
-                'all_dead': True,
-                'activity': int(activity_s) if activity_s.isdigit() else 0,
-                'created': int(created_s) if created_s.isdigit() else 0,
-                'attached': int(attached_s) if attached_s.isdigit() else 0,
-                'sid_num': sid_num,
-            }
-            info[raw_sid] = rec
-        if pane_dead != '1':
-            rec['all_dead'] = False
-    return info
-
-
-def _term_kill_for_reclaim(raw_sid, session_id, *, run_fn, check_rc_fn, drop_tickets_fn, owner, reason):
-    """Kill one session during cap auto-recovery, ignoring not-found if it already exited."""
-    run = run_fn('kill-session', '-t', f'={raw_sid}')
-    if run.returncode != 0 and not _term_tmux_matches(run.stderr, _TERM_TMUX_NOT_FOUND):
-        check_rc_fn(run, session_id, f'could not reclaim terminal session {session_id}')
-    drop_tickets_fn(session_id)
-    _auth.audit(owner or '-', 'term-reclaim', session_id, result='ok', sessionId=session_id, reason=reason)
-
-
-def _term_reclaim_sessions(existing, *, max_sessions, run_fn, check_rc_fn, drop_tickets_fn, id_prefix='',
-                           scope='terminal', owner='-'):
-    """Under TERM_LOCAL_SESSIONS_LOCK or TERM_HOST_SESSIONS_LOCK: reap dead/exited sessions first, then evict the
-    oldest unattached idle session until fewer than max_sessions remain. Raises Refused(409, 'session-limit') naming
-    active sessions only when all remaining sessions are live and currently attached."""
-    refuse = _term_grants._term_refuse
-    panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
-    if panes_run.returncode != 0:
-        if panes_run.returncode == 1 and 'no sessions' in (panes_run.stderr or '').lower():
-            return []
-        check_rc_fn(panes_run, None, f'could not inspect {scope} sessions')
-    pane_info = _term_parse_pane_rows(panes_run.stdout)
-
-    remaining = []
-    for s in existing:
-        sid = s['id']
-        raw_sid = sid[len(id_prefix):] if id_prefix and sid.startswith(id_prefix) else sid
-        meta = pane_info.get(raw_sid)
-        if meta is None or meta['all_dead']:
-            _term_kill_for_reclaim(raw_sid, sid, run_fn=run_fn, check_rc_fn=check_rc_fn,
-                                   drop_tickets_fn=drop_tickets_fn, owner=owner, reason='dead-session')
-        else:
-            remaining.append((s, raw_sid, meta))
-
-    ws_attached = _term_ws_attach.term_attached_session_ids()
-    while len(remaining) >= max_sessions:
-        unattached = [
-            entry for entry in remaining
-            if entry[2]['attached'] == 0 and entry[0]['id'] not in ws_attached
-        ]
-        if not unattached:
-            names = ', '.join(entry[0]['id'] for entry in remaining)
-            raise refuse(
-                f'maximum of {max_sessions} {scope} sessions reached and all are live and attached '
-                f'({names}): end a session first',
-                409, 'session-limit',
-            )
-        victim = min(
-            unattached,
-            key=lambda entry: (
-                entry[2]['activity'] or entry[2]['created'],
-                entry[2]['created'],
-                entry[2]['sid_num'],
-                entry[0]['id'],
-            ),
-        )
-        _term_kill_for_reclaim(victim[1], victim[0]['id'], run_fn=run_fn, check_rc_fn=check_rc_fn,
-                               drop_tickets_fn=drop_tickets_fn, owner=owner, reason='idle-evict')
-        remaining.remove(victim)
-
-    return [entry[0] for entry in remaining]
-
-
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
                          extra_fields=None, engine_main=None, env_args=()):
-    """Under TERM_LOCAL_SESSIONS_LOCK: inspect existing sessions via before_create(existing) before evicting any
-    session, auto-recover MAX_TERM_SESSIONS if full, allocate a unique ct-<hex> id, spawn a detached tmux session
+    """Under TERM_LOCAL_SESSIONS_LOCK: inspect existing sessions via before_create(existing), allocate a unique ct-<hex> id, spawn a detached tmux session
     with optional command and @conveyor_* options, map tmux errors, and return the session dict."""
     refuse = _term_grants._term_refuse
     with TERM_LOCAL_SESSIONS_LOCK:
@@ -317,16 +224,6 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         extra = dict(extra_fields or {})
         if before_create is not None:
             extra.update(before_create(existing) or {})
-        if len(existing) >= MAX_TERM_SESSIONS:
-            existing = _term_reclaim_sessions(
-                existing,
-                max_sessions=MAX_TERM_SESSIONS,
-                run_fn=term_tmux_run,
-                check_rc_fn=_term_check_tmux_rc,
-                drop_tickets_fn=_term_grants._term_drop_tickets_for_session,
-                scope='terminal',
-                owner=owner,
-            )
         existing_ids = {s['id'] for s in existing}
         sid = f'ct-{secrets.token_hex(6)}'
         while sid in existing_ids:
@@ -369,7 +266,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
 
 
 def term_create_local_shell(repo, owner):
-    """Validate repo from conveyor/host.json, enforce MAX_TERM_SESSIONS = 8 under TERM_LOCAL_SESSIONS_LOCK, and create
+    """Validate repo from conveyor/host.json and create
     a detached shell-local tmux session via term_tmux() (`tmux -N -S`)."""
     refuse = _term_grants._term_refuse
     try:
@@ -610,6 +507,17 @@ def _term_refusal_reason(err):
     return getattr(err, 'reason', None) or 'refused'
 
 
+_TERM_POST_ROUTES = {
+    '/api/terms': ('term-create', lambda s, u, st: s.terms_create(u, st)),
+    '/api/terms/kill': ('term-kill', lambda s, u, st: s.terms_kill(u, st)),
+    '/api/terms/unlock': ('term-unlock', lambda s, u, _st: s.terms_unlock(u)),
+    '/api/terms/lock': ('term-lock', lambda s, u, _st: s.terms_lock(u)),
+    '/api/terms/ticket': ('term-ticket', lambda s, u, _st: s.terms_ticket(u)),
+    '/api/terms/policy': ('term-policy', lambda s, u, st: s.terms_policy(u, st)),
+    '/api/terms/research/setup': ('term-research-setup', lambda s, u, st: s.terms_research_setup(u, st)),
+}
+
+
 class Terms:
     """Handler's methods for terminal routes (/api/terms*, /ws/term*). Handler puts Terms after Pages and before
     Plans so POST /api/terms* reaches Terms before Plans' unknown-POST 403 fallback."""
@@ -717,6 +625,7 @@ class Terms:
             **({'hostError': host_error} if host_error else {}),
             'researchClis': _term_lane.term_research_clis(),
             'researchModels': _term_lane.term_research_models(),
+            'researchSetup': _term_lane.term_research_setup(),
             'models': repo_models,
             'efforts': cli_efforts,
         }, {'Cache-Control': 'no-store'})
@@ -759,21 +668,18 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy}] and /api/terms/<id>/image: requires own_page()
-        (own_origin() for raw image uploads) and authed(); audits every action and refusal."""
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,research/setup}] and /api/terms/<id>/image: requires
+        own_page() (own_origin() for raw image uploads) and authed(); audits every action and refusal."""
         image_sid = _term_subpath_session_id(path, '/image')
-        action = 'term-image' if image_sid is not None else {
-            '/api/terms': 'term-create',
-            '/api/terms/kill': 'term-kill',
-            '/api/terms/unlock': 'term-unlock',
-            '/api/terms/lock': 'term-lock',
-            '/api/terms/ticket': 'term-ticket',
-            '/api/terms/policy': 'term-policy',
-        }.get(path, 'term-post')
-        ok_origin = self.own_origin() if image_sid is not None else self.own_page()
+        if image_sid is not None:
+            action, ok_origin, origin_reason = 'term-image', self.own_origin(), 'own-origin'
+            route = None
+        else:
+            route = _TERM_POST_ROUTES.get(path)
+            action = route[0] if route else 'term-post'
+            ok_origin, origin_reason = self.own_page(), 'own-page'
         if not ok_origin:
-            self._term_audit(action, '-', result='refused', status=403,
-                             reason='own-origin' if image_sid is not None else 'own-page')
+            self._term_audit(action, '-', result='refused', status=403, reason=origin_reason)
             return self.send_error(403)
         store = _auth.read_store()
         user = self.authed(store)
@@ -782,24 +688,18 @@ class Terms:
             return self.reply(401, 'log in to use terminals')
         if image_sid is not None:
             return _term_image.term_image_handle(self, user, store, image_sid)
-        if path == '/api/terms':
-            return self.terms_create(user, store)
-        if path == '/api/terms/kill':
-            return self.terms_kill(user, store)
-        if path == '/api/terms/unlock':
-            return self.terms_unlock(user)
-        if path == '/api/terms/lock':
-            return self.terms_lock(user)
-        if path == '/api/terms/ticket':
-            return self.terms_ticket(user)
-        if path == '/api/terms/policy':
-            return self.terms_policy(user, store)
-        self._term_audit(action, user, result='refused', status=404, reason='not-found')
-        return self.send_error(404)
+        if route is None:
+            self._term_audit(action, user, result='refused', status=404, reason='not-found')
+            return self.send_error(404)
+        return route[1](self, user, store)
 
     def terms_create(self, user, store):
         """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli, mode?, model?, effort?}."""
         return _term_create.handle_create(self, user, store, TERM_CREATE_BODY, term_create_local_shell)
+
+    def terms_research_setup(self, user, store):
+        """POST /api/terms/research/setup {repo, cli, model, effort?, newFolder?}: run lane research create and stream progress."""
+        return _term_lane.handle_research_setup(self, user, store, TERM_CREATE_BODY)
 
     def terms_kill(self, user, store):
         """POST /api/terms/kill {sessionId}: end a tmux session on conveyor-term via term_tmux()."""

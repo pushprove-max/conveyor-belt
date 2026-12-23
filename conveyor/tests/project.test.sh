@@ -491,3 +491,49 @@ t_projectinspectrefusals() {
   pj_assert_tmp_clean "missing --json"
   pj_assert_no_model_calls "t_projectinspectrefusals"
 }
+
+# Bug caught: project inspect omitted commit SHA or runnable pack commands, or executed a pack command while inspecting.
+t_projectinspectcommands() {
+  pj_setup_iso
+  local repo=$T/$CASE/repo nopack=$T/$CASE/nopack marker=$T/$CASE/ran.marker sha1 sha2
+  pj_make_repo "$nopack" main
+  sha1=$(git -C "$nopack" rev-parse HEAD)
+  pj_run "$PJ_NOGIT" project inspect "$nopack" --json
+  [ "$PJ_RC" = 0 ] || fail "inspect without pack failed: rc=$PJ_RC err=$PJ_ERR"
+  jq -e --arg s "$sha1" '.commit == $s and .commands == []' <<<"$PJ_OUT" >/dev/null \
+    || fail "expected commit=$sha1 and empty commands without pack: $PJ_OUT"
+
+  pj_make_repo "$repo" main
+  mkdir -p "$repo/.conveyor"
+  jq -n --arg cmd "touch $marker" '{
+    owner: {name: "Dana"},
+    labels: {built: "built", followup: "followup", type: "type", priorities: ["P1"], areaPrefix: "area:", nonProductAreas: []},
+    productPaths: ["src/"],
+    test: {command: "pytest"},
+    linkFromMain: [],
+    push: {env: {}},
+    remote: "origin",
+    defaultBranch: "main",
+    models: {},
+    worktree: {setup: "npm ci"},
+    lint: {commands: [
+      {files: ["*.md"], run: $cmd},
+      {files: ["*.md"], size: {file: 1000, exempt: "exempt.txt"}}
+    ]}
+  }' > "$repo/.conveyor/project.json"
+  git -C "$repo" add .conveyor/project.json && git -C "$repo" commit -q -m "add pack"
+  sha2=$(git -C "$repo" rev-parse HEAD)
+  pj_run "$PJ_NOGIT" project inspect "$repo" --json
+  [ "$PJ_RC" = 0 ] || fail "inspect with pack failed: rc=$PJ_RC err=$PJ_ERR"
+  [ ! -e "$marker" ] || fail "project inspect executed a command from the pack"
+  jq -e --arg s "$sha2" --arg cmd "touch $marker" '
+    .commit == $s
+    and (.commands | map([.field, .command]) == [
+      ["test.command", "pytest"],
+      ["worktree.setup", "npm ci"],
+      ["lint.commands[0].run", $cmd]
+    ])
+  ' <<<"$PJ_OUT" >/dev/null || fail "unexpected inspect commit/commands: $PJ_OUT"
+  pj_assert_tmp_clean "t_projectinspectcommands"
+  pj_assert_no_model_calls "t_projectinspectcommands"
+}

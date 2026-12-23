@@ -442,7 +442,9 @@ setup() { # as SETUP_USAGE
   [ -z "$tmw" ] || echo "conveyor: no test map: $tmw; a card's tests are found by name"
   [ -n "$bo" ] || filehint
   [ -n "$bo" ] || machineoffer "$tmc" || return 1
-  if [ "$tma" = yes ] && [ -n "$tmt" ]; then mapbuild "$MAIN" || :
+  if [ "$tma" = yes ] && [ -n "$tmt" ] && [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+    echo "conveyor: skipped building the test map (project commands were not approved)"
+  elif [ "$tma" = yes ] && [ -n "$tmt" ]; then mapbuild "$MAIN" || :
   elif [ -z "$bo" ] && [ "$tma" = no ] && ! jq -e '.test.map' "$PACK" >/dev/null 2>&1; then
     jq '.test.map = "off"' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.map could not be written" >&2; return 1; }
@@ -686,9 +688,16 @@ packcommit() {
   esac
   git -C "$MAIN" cat-file -e "HEAD:$f" 2>/dev/null && msg='Update the Conveyor pack' || msg='Add the Conveyor pack'
   # A commit with a path commits that path alone (git commit --only): the index's other entries stay staged.
-  out=$(git -C "$MAIN" add -- "${fs[@]}" 2>&1 && git -C "$MAIN" commit -q -m "$msg" -- "${fs[@]}" 2>&1) \
+  local -a ccmd=(git -C "$MAIN")
+  [ -z "${CONVEYOR_NO_REPO_EXEC:-}" ] || ccmd+=(-c core.hooksPath=/dev/null)
+  out=$(git -C "$MAIN" add -- "${fs[@]}" 2>&1 && "${ccmd[@]}" commit -q -m "$msg" -- "${fs[@]}" 2>&1) \
     || { echo "conveyor: the pack was not committed: $out" >&2; return 1; }
   if [ "$(ctl 2>/dev/null | jq -r '.rules.push')" = true ]; then
+    if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+      echo "conveyor: committed ${fs[*]} on $BRANCH: $msg ($(git -C "$MAIN" rev-parse --short HEAD))"
+      echo "conveyor: not pushed (project commands were not approved: pre-push hook was not run)"
+      return 0
+    fi
     # The push runs in the background, as Push now's does (pushnow(), lib/fulltest.sh), with no limit of its own: the
     # project's pre-push hook can run its checks for minutes, under a timeout of its own whose process group no limit
     # here reaches, so a limit only dropped the push (#2013). It runs in a session of its own (p_setsid), so the end of
@@ -746,6 +755,10 @@ pinreads() {
 # command the pack's lint.commands already runs is not probed or written again.
 setuplint() {
   local p=$1 r=$2 c t o; shift 2
+  if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then
+    echo "conveyor: the lint command $r was not probed or written (project commands were not approved)"
+    return 0
+  fi
   jq -e --arg r "$r" 'any(.lint.commands[]?; .run == $r)' "$PACK" >/dev/null && { echo "conveyor: the pack's lint.commands already has the lint command $r"; return 0; }
   c=$(jq -cn --arg r "$r" '{files: $ARGS.positional, run: $r}' --args "$@") && t=$(mktemp -d) || return 1
   o=$(lintprobe "$c" "$t"); rm -rf "$t"
@@ -1991,7 +2004,8 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4]))
   fi
 }
 doctor() {
-  local bad=0 board_bad=0 build_bad=0 build_held='' build_nc='' bo_hold='' p e t c h f s v
+  local bad=0 board_bad=0 build_bad=0 build_held='' build_nc='' bo_hold='' no_cmd='' p e t c h f s v
+  [ "${1:-}" != --no-project-commands ] || no_cmd=1
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
   ok() { echo "ok: $1"; }
   no() { echo "missing: $1; fix: $2"; bad=1; board_bad=1; build_bad=1; }
@@ -2138,7 +2152,7 @@ doctor() {
   # The Card Spine (test.cardSpine): a file of it git does not track, no card running it, a slow one (spinedoctor()).
   spinedoctor || { bad=1; build_bad=1; }
   # Each of the pack's lint commands, tried once (lintdoctor(), lib/lint.sh): nothing when the pack has no lint field.
-  lintdoctor || { bad=1; build_bad=1; }
+  lintdoctor ${no_cmd:+--no-project-commands} || { bad=1; build_bad=1; }
   { declare -F eslint_state_note >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && eslint_state_note "$MAIN"
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.

@@ -531,7 +531,8 @@ stalenote() { # [live]
 # when the pack follows the plugin's main (the service keeps that install: prune()), or, when the pack pins and follows
 # nothing and a service of before runs the repo's own checkout's conveyor.sh, from that conveyor.sh (the repo is then
 # recorded as run from its checkout), and that repo becomes a record of the host file (hostadd) if it is not one: a systemd user unit on Linux, a launchd agent on macOS, both
-# named conveyor-machine. Either names this bash and this PATH, as a service starts with a bare PATH (gh, jq, git,
+# named conveyor-machine. Either names this bash and a filtered PATH (service_build_path: drops ~/.claude/ and missing
+# folders, keeps an existing file's PATH and appends only needed tools), as a service starts with a bare PATH (gh, jq, git,
 # claude, codex, and on macOS the GNU tools), and the data and config folders this was called with, where the loops
 # find their installs and the host file. Each project's loop restarts itself on its own pack's pin.
 # It replaces the per-project services of before: each other user unit or agent that runs Conveyor's `serve` has its
@@ -542,10 +543,11 @@ stalenote() { # [live]
 # never written or started beside one left running: its loops beside that one's would pass the machine cap. It says
 # which, and install-service is run again once that one is seen to.
 # A machine service already running is left running, unless its loop runs older Conveyor than the commit it is
-# written on (olderthan): then it is started again on that commit (systemctl --user restart; on macOS launchctl bootout,
-# then bootstrap, as the agent's file names another conveyor.sh), which ends every project's loop and the cards in
-# flight under it (they are picked again: revive()), and install-service then checks that the loop runs that commit
-# (servicecheck), and says so, or says it does not and why, and exits non-zero.
+# written on (olderthan) or runs with no commit (checkout): then it is started again on that commit (systemctl --user
+# restart; on macOS launchctl bootout, then bootstrap, as the agent's file names another conveyor.sh). For an older
+# commit that ends every project's loop and the cards in flight under it (they are picked again: revive()); for a
+# checkout loop it refuses while any card or release run is active (servicego --idle). install-service then checks
+# that the loop runs that commit (servicecheck), and says so, or says it does not and why, and exits non-zero.
 # <unit or agent file> <its CONVEYOR_MAIN> <the conveyor.sh it runs>: 0 once its project is a record of the host
 # file. One with no CONVEYOR_MAIN serves the checkout its conveyor.sh is in (lib/paths.sh), unless that is an install.
 # A project served from its own checkout's code (the plugin's own belt) is recorded as run from it (hostadd checkout),
@@ -565,7 +567,7 @@ ownckout() {
 }
 . "${BASH_SOURCE[0]%/*}/installsystemd.sh" || return 1
 installservice() {
-  local repo pin code name=conveyor-machine f o m s uid why re='' ck=0 i host_mode='' sd_rc=0 base board_s term_s left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config}
+  local repo pin code name=conveyor-machine f o m s uid why re='' ms='' re_pid='' re_why='' re_ran='' ck=0 i host_mode='' sd_rc=0 base board_s term_s left=() olds=() stopped=() data=${VERSIONS%/conveyor/versions} conf=${XDG_CONFIG_HOME:-$HOME/.config} host_os=${CONVEYOR_HOST_OS:-$(uname -s)}
   repo=$(cd "$CALLED" && cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd -P) \
     || { echo "conveyor: install-service runs in the checkout of a project to serve" >&2; return 1; }
   pin=$("$HERE/lib/pack.sh" get plugin.commit "$repo/.conveyor/project.json") && f=$("$HERE/lib/pack.sh" get plugin.follow "$repo/.conveyor/project.json") || return 1
@@ -595,11 +597,24 @@ installservice() {
     return 1
   fi
   MAIN=$repo hostadd ${host_mode:+"$host_mode"} || return 1
-  # The commit of a machine's loop running older Conveyor than the pin: it is started again on the pin.
-  [ -z "$pin" ] || { re=$(machinecommit) && olderthan "$re" "$pin"; } || re=''
+  # The state of a machine's loop running older Conveyor than the pin, or with no commit: it is started again on the pin.
+  if [ -n "$pin" ]; then
+    ms=$(machinestate) || return $?
+    IFS=$'\t' read -r ms re_pid re <<<"$ms"
+    if [ "$ms" = commit ] && olderthan "$re" "$pin"; then
+      re_why="it still runs Conveyor commit $re"
+      re_ran="Conveyor commit $re, older than $pin"
+    elif [ "$ms" = checkout ]; then
+      re=checkout
+      re_why="it still runs with no commit (pid $re_pid)"
+      re_ran="with no commit (pid $re_pid)"
+    else
+      re=''
+    fi
+  fi
   # Per system: the services of before (olds), and how one is stopped (oldstop: 1 when it could not be; one not
   # running is passed by: oldon) and started again (oldstart), and how the machine's is written and started (machinego).
-  if [ "$(uname -s)" = Darwin ]; then
+  if [ "$host_os" = Darwin ]; then
     uid=$(id -u); f=$HOME/Library/LaunchAgents/$name.plist
     for o in "$HOME"/Library/LaunchAgents/conveyor.*.plist; do
       [ -f "$o" ] && [ "$o" != "$f" ] && grep -qF '<string>serve</string>' "$o" || continue
@@ -612,7 +627,9 @@ installservice() {
       echo "conveyor: left the per-project agent $l: it could not be stopped; stop it with launchctl bootout gui/$uid/$l, then run install-service again" >&2; return 1; }
     oldstart() { launchctl bootstrap "gui/$uid" "$1"; }
     machinego() {
+      local svc_path
       mkdir -p "$(dirname "$f")" "$HOME/Library/Logs" || return 1
+      svc_path=$(service_build_path "$f" "$PATH" "$host_os") || return 1
       xml() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<<"$1"; }
       cat > "$f" <<PLIST || return 1
 <?xml version="1.0" encoding="UTF-8"?>
@@ -625,7 +642,7 @@ installservice() {
   <key>WorkingDirectory</key><string>$(xml "$repo")</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>$(xml "$PATH")</string>
+    <key>PATH</key><string>$(xml "$svc_path")</string>
     <key>XDG_DATA_HOME</key><string>$(xml "$data")</string>
     <key>XDG_CONFIG_HOME</key><string>$(xml "$conf")</string>
   </dict>
@@ -654,7 +671,9 @@ PLIST
       echo "conveyor: left the per-project unit ${1##*/}: it could not be stopped; stop it with systemctl --user disable --now ${1##*/}, then run install-service again" >&2; return 1; }
     oldstart() { systemctl --user enable --now "${1##*/}"; }
     machinego() {
+      local svc_path
       mkdir -p "$(dirname "$f")" || return 1
+      svc_path=$(service_build_path "$f" "$PATH" "$host_os") || return 1
       # systemd expands % in every line and $ in ExecStart: each is doubled to stand for itself. Inside double quotes it
       # reads \ and \" as escapes: qt escapes both.
       pc() { printf '%s' "${1//%/%%}"; }; qt() { local s; s=$(pc "$1"); s=${s//\\/\\\\}; printf '%s' "${s//\"/\\\"}"; }
@@ -666,7 +685,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=$(pc "$repo")
-Environment="PATH=$(qt "$PATH")"
+Environment="PATH=$(qt "$svc_path")"
 Environment="XDG_DATA_HOME=$(qt "$data")"
 Environment="XDG_CONFIG_HOME=$(qt "$conf")"
 ExecStart="$(dl "$BASH")" "$(dl "$code")" machine
@@ -680,7 +699,12 @@ UNIT
     }
   fi
   # A restart on the pin writes the file only under the lock, past servicego() (lib/machine.sh): a refusal changes nothing.
-  machinestart() { if [ -n "$re" ]; then mlocked servicego machinego; else machinego; fi; }
+  # A live loop with no commit (checkout) is also refused while any card or release run is active (servicego --idle).
+  machinestart() {
+    if [ "$ms" = checkout ]; then mlocked servicego --idle machinego
+    elif [ -n "$re" ]; then mlocked servicego machinego
+    else machinego; fi
+  }
   [ ${#left[@]} = 0 ] || { echo "conveyor: the machine's Conveyor is not started while a per-project loop is left running beside it (${left[*]}): the two would pass the machine cap; no per-project service was stopped" >&2; return 1; }
   # Each removed only once it is stopped and the machine's service runs: a file gone under a running service leaves a
   # second loop, and one gone before the machine's runs leaves its project with none.
@@ -689,8 +713,8 @@ UNIT
     if oldstop "$o"; then stopped+=("$o"); else left+=("${o##*/}"); break; fi
   done
   if [ ${#left[@]} != 0 ]; then why="the machine's Conveyor is not started while a per-project loop is left running beside it (${left[*]}): the two would pass the machine cap"
-  elif machinestart; then why='' # 2: a release run holds the restart (servicego(), lib/machine.sh, said so)
-  else [ $? = 2 ] && why="the machine's Conveyor was not started again on $pin: it still runs Conveyor commit $re" || why="the machine's Conveyor $f could not be started"; fi
+  elif machinestart; then why='' # 2: a release run or active card holds the restart (servicego(), lib/machine.sh, said so)
+  else [ $? = 2 ] && why="the machine's Conveyor was not started again on $pin: $re_why" || why="the machine's Conveyor $f could not be started"; fi
   if [ -n "$why" ]; then
     echo "conveyor: $why" >&2
     for o in "${stopped[@]}"; do
@@ -706,106 +730,12 @@ UNIT
   # The service names the install by its path: listed in USES, so prune() keeps it.
   grep -qxF "$f" "$USES" 2>/dev/null || echo "$f" >> "$USES" || return 1
   echo "conveyor: $f runs $code machine for every project of $HOST"
-  [ -z "$re" ] || { echo "conveyor: the machine's Conveyor ran Conveyor commit $re, older than $pin: started it again on $pin"; servicecheck "$pin" || ck=1; }
+  [ -z "$re" ] || { echo "conveyor: the machine's Conveyor ran $re_ran: started it again on $pin"; servicecheck "$pin" || ck=1; }
   # A Board on older Conveyor than the project's is started again on it, as the machine's loop is.
   boardrenew || :
   return $ck
 }
-# Validates each package in BOARD_PKGS imports cleanly from the Board's virtualenv after filling from <req>.
-# Skips wsproto and h11 when terminal mode is off (matching doctor()).
-boardpkgs_ok() { # [requirements.txt]
-  local req=${1:-$BOARD_REQ} p tmode='' tf=''
-  { declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && tf=$(termpolicy 2>/dev/null) && tmode=$(termmode "$tf" 2>/dev/null) || tmode=''
-  for p in $BOARD_PKGS; do
-    if [ "$tmode" = off ] && { [ "$p" = wsproto ] || [ "$p" = h11 ]; }; then continue; fi
-    "$BOARD_VENV/bin/python3" -c "import $p" 2>/dev/null \
-      || { echo "conveyor: the Board's virtualenv $BOARD_VENV lacks $p after filling from $req" >&2; return 1; }
-  done
-}
-# Ensures the Board's virtualenv exists with pip and every package in BOARD_PKGS, filling from <req> with hashes
-# verified. Re-syncs when <req>'s content hash differs from the recorded stamp (including version bumps or packages not
-# in BOARD_PKGS). Pass "force" (as setup() does) to run pip even when the stamp matches and every package imports.
-boardvenv_sync() { # <requirements.txt> [force]
-  local req=${1:-$BOARD_REQ} force=${2:-} stamp=$BOARD_VENV/.requirements.sha256 h='' tmp=''
-  [ -f "$req" ] || { echo "conveyor: the Board's requirements file $req is missing" >&2; return 1; }
-  h=$(p_sha256 < "$req") || { echo "conveyor: the Board's requirements file $req could not be hashed" >&2; return 1; }
-  if [ "$force" != force ] && [ -x "$BOARD_VENV/bin/python3" ] \
-    && [ -f "$stamp" ] && [ "$(<"$stamp")" = "$h" ] 2>/dev/null \
-    && boardpkgs_ok "$req" >/dev/null 2>&1; then
-    return 0
-  fi
-  # A virtualenv with no pip is what python3 -m venv leaves when ensurepip fails (no python3-venv): it is made again.
-  { "$BOARD_VENV/bin/python3" -c 'import pip' 2>/dev/null || python3 -m venv --clear "$BOARD_VENV"; } \
-    && "$BOARD_VENV/bin/python3" -m pip install -q --require-hashes -r "$req" \
-    || { echo "conveyor: the Board's virtualenv $BOARD_VENV could not be filled from $req" >&2; return 1; }
-  boardpkgs_ok "$req" || return 1
-  tmp=$(mktemp "$stamp.XXXXXX") && printf '%s\n' "$h" > "$tmp" && mv -f "$tmp" "$stamp" \
-    || { [ -z "${tmp:-}" ] || rm -f "$tmp"; echo "conveyor: the Board's requirements stamp $stamp could not be written" >&2; return 1; }
-}
-# Returns the .claude/scripts directory for conveyor-term: the installed $VERSIONS/<commit> copy when present,
-# else this checkout's copy.
-termservice_scripts() { # [<commit>]
-  local c=${1:-}
-  [ -n "$c" ] || enginepin c 2>/dev/null || c=''
-  if [ -n "$c" ] && [ -f "$VERSIONS/$c/.claude/scripts/dashboard_term_service.sh" ]; then
-    printf '%s\n' "$VERSIONS/$c/.claude/scripts"
-  else
-    printf '%s\n' "${HERE%/*}/.claude/scripts"
-  fi
-}
-# Ensures the conveyor-term user service is installed and up to date when terminal mode is not off and tmux passes
-# probe and -D checks. Records the installed unit/plist in USES so prune() protects its engine version. Warns without
-# failing on malformed policy, missing jq, incompatible tmux, or install failure, so Board restarts and setup finish.
-termservice_ensure() { # <scripts-dir>
-  local scripts=${1:-} svc mode rc=0 f out bin='' line qsvc unit=''
-  [ -n "$scripts" ] && svc=$scripts/dashboard_term_service.sh
-  [ -n "${svc:-}" ] && [ -f "$svc" ] || return 0
-  declare -F termmode >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh" || return 0
-  f=$(termpolicy) || return 0
-  mode=$(termmode "$f") || rc=$?
-  if [ "$rc" = 2 ]; then
-    echo "warning: conveyor-term was not installed because terminal policy file $f could not be checked without jq; fix: install jq and run /conveyor-belt:setup" >&2
-    return 0
-  elif [ "$rc" != 0 ]; then
-    echo "warning: conveyor-term was not installed because terminal policy file $f is invalid${mode:+ ($mode)}; fix: run conveyor.sh doctor to see the rewrite command" >&2
-    return 0
-  fi
-  [ "$mode" != off ] || return 0
-  if ! out=$(bash "$svc" probe 2>&1); then
-    echo "warning: conveyor-term was not installed because tmux 3.2 or newer is missing or incompatible${out:+ (${out//$'\n'/; })}; fix: run /conveyor-belt:setup, or install tmux (brew install tmux, or sudo apt install tmux)" >&2
-    return 0
-  fi
-  while IFS= read -r line; do
-    case $line in tmux=?*) bin=${line#tmux=}; break ;; esac
-  done <<<"$out"
-  if ! out=$(termfgprobe "$bin" 2>&1); then
-    echo "warning: conveyor-term was not installed because tmux does not support -D${out:+ (${out//$'\n'/; })}; fix: install tmux 3.2 or newer (brew install tmux, or sudo apt install tmux)" >&2
-    return 0
-  fi
-  local sd_rc=0
-  systemd_user_ok || sd_rc=$?
-  [ "$sd_rc" -ne 2 ] || return 0
-  if [ "$sd_rc" -ne 0 ]; then
-    printf -v qsvc '%q' "$svc"
-    echo "warning: conveyor-term was not installed because systemd --user is not available; no unit was written or service stopped" >&2
-    echo "warning: run conveyor-term in the foreground instead: bash $qsvc run" >&2
-    return 0
-  fi
-  if ! out=$(bash "$svc" install </dev/null 2>&1); then
-    printf -v qsvc '%q' "$svc"
-    echo "warning: conveyor-term service could not be installed${out:+ (${out//$'\n'/; })}; fix: run bash $qsvc install" >&2
-    return 0
-  fi
-  # shellcheck source=/dev/null # $svc is chosen at run time (versioned or checkout dashboard_term_service.sh)
-  if unit=$(set --; . "$svc" 2>&1 && term_unit_path 2>&1) && [ -n "$unit" ]; then
-    mkdir -p "${USES%/*}" 2>/dev/null || :
-    grep -qxF "$unit" "$USES" 2>/dev/null || echo "$unit" >> "$USES" \
-      || echo "warning: could not record $unit in $USES for prune() protection" >&2
-  else
-    echo "warning: could not resolve conveyor-term unit path from $svc${unit:+ (${unit//$'\n'/; })} for prune() protection" >&2
-  fi
-  echo "conveyor: ensured the conveyor-term service from $svc"
-}
+. "${BASH_SOURCE[0]%/*}/installboard.sh" || return 1
 # `conveyor.sh board`, in a project's checkout: the Board installed as this user's service (dashboard.sh --install),
 # reading this project, from the install of the commit the project runs (its pin, or the commit it took of the
 # releases or main it follows), not from a clone of its own. It asks for no password, so an agent can run it: "No login
@@ -893,23 +823,61 @@ olderthan() { # <commit> <the project's>
   for d in "$VERSIONS/$1" "$VERSIONS/$2"; do git -C "$d" merge-base --is-ancestor "$2" "$1" 2>/dev/null && return 1; done
   return 0
 }
-# The commit the machine's Conveyor runs (MACH/loop.json), while its loop runs; fails when none runs, or it runs a
-# checkout's code (no commit).
+# The state of the machine's Conveyor loop (MACH/loop.json) on this host: prints "commit\t<pid>\t<commit>",
+# "checkout\t<pid>" (alive with no commit), or "stopped" (also when host.json targets a remote host).
+# Exits 2 when host.json cannot be read or fails validation.
+machinestate() {
+  local hrc=0 line p t c
+  declare -F host_is_remote >/dev/null || . "${BASH_SOURCE[0]%/*}/hostlocal.sh" || return 1
+  host_is_remote "$HOST" || hrc=$?
+  case $hrc in
+    0) echo stopped; return 0 ;;
+    1) ;;
+    *) return 2 ;;
+  esac
+  line=$(jq -sr '
+    if length == 1 and (.[0] | type == "object") then
+      .[0] | [
+        (.pid | if type == "number" or type == "string" then tostring else "" end),
+        (.started | if type == "string" then . else "" end),
+        (.commit | if type == "string" then . else "" end)
+      ] | join("\u001f")
+    else
+      error("invalid loop.json")
+    end' "$MACH/loop.json" 2>/dev/null) || { echo stopped; return 0; }
+  IFS=$'\037' read -r p t c <<<"$line"
+  [[ $p =~ ^[1-9][0-9]*$ ]] && p_alive "$p" "$t" || { echo stopped; return 0; }
+  if [[ $c =~ [^[:space:]] ]]; then
+    printf 'commit\t%s\t%s\n' "$p" "$c"
+  else
+    printf 'checkout\t%s\n' "$p"
+  fi
+}
+# The commit the machine's Conveyor runs (MACH/loop.json), while its loop runs; fails when none runs, it runs a
+# checkout's code (no commit), or host.json targets a remote host.
 machinecommit() {
-  local p t c
-  IFS=$'\t' read -r p t c < <(jq -r '[.pid, .started, .commit // ""] | @tsv' "$MACH/loop.json" 2>/dev/null) && [ -n "$c" ] && p_alive "$p" "$t" && echo "$c"
+  local line st _ c
+  line=$(machinestate) || return $?
+  IFS=$'\t' read -r st _ c <<<"$line"
+  [ "$st" = commit ] && [ -n "$c" ] && echo "$c"
 }
 # After the machine's service was started again on <commit>: waits up to SERVICE_WAIT seconds for its loop
 # (MACH/loop.json) to run that commit, then says that it does, or that it does not, why, and where its log is (1).
 SERVICE_WAIT=${CONVEYOR_SERVICE_WAIT:-30}
 servicecheck() { # <commit>
-  local i=0 p t c=''
+  local i=0 line st='' p='' c='' why
   while :; do
-    IFS=$'\t' read -r p t c < <(jq -r '[.pid, .started, .commit // ""] | @tsv' "$MACH/loop.json" 2>/dev/null) && p_alive "$p" "$t" || c=''
-    [ -z "$c" ] || [ "$c" != "$1" ] || { echo "conveyor: the machine's Conveyor runs Conveyor commit $1 now (pid $p)"; return 0; }
+    line=$(machinestate) || return $?
+    IFS=$'\t' read -r st p c <<<"$line"
+    [ "$st" != commit ] || [ "$c" != "$1" ] || { echo "conveyor: the machine's Conveyor runs Conveyor commit $1 now (pid $p)"; return 0; }
     [ $((i++)) -lt $((SERVICE_WAIT * 2)) ] || break; sleep 0.5
   done
-  echo "conveyor: the machine's Conveyor does not run Conveyor commit $1 $SERVICE_WAIT s after its restart: $([ -n "$c" ] && echo "its loop (pid $p) runs Conveyor commit $c" || echo "no loop of it runs"); its log: $([ "$(uname -s)" = Darwin ] && echo "$HOME/Library/Logs/conveyor-machine.log" || echo "journalctl --user -u conveyor-machine.service")" >&2
+  case $st in
+    commit) why="its loop (pid $p) runs Conveyor commit $c" ;;
+    checkout) why="its loop (pid $p) runs with no commit" ;;
+    *) why="no loop of it runs" ;;
+  esac
+  echo "conveyor: the machine's Conveyor does not run Conveyor commit $1 $SERVICE_WAIT s after its restart: $why; its log: $([ "$(uname -s)" = Darwin ] && echo "$HOME/Library/Logs/conveyor-machine.log" || echo "journalctl --user -u conveyor-machine.service")" >&2
   return 1
 }
 # The repo of a project of this machine whose release run is under way (relunder(), lib/pick.sh, on that project's

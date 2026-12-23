@@ -21,6 +21,7 @@ from typing import ClassVar
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
+import dashboard_server_clis as _clis
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_history as _history
@@ -94,7 +95,7 @@ from dashboard_server_control import (
 )
 
 
-class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _update.Updates, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Projects: /api/projects; Plans: /api/plans; Updates: /api/update; Trackers: /api/tracker
+class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _update.Updates, _clis.Clis, _tracker.Trackers, http.server.SimpleHTTPRequestHandler):  # Terms: /api/terms; Projects: /api/projects; Plans: /api/plans; Updates: /api/update; Clis: /api/clis; Trackers: /api/tracker
     timeout = 30  # a client that stalls (or never finishes the TLS handshake) frees its thread
     # A browser runs a module (Belt 3D's three.js, vendor/three/) only with a JavaScript type, whatever the system's
     # own table of types says; WebAssembly.instantiateStreaming() likewise requires application/wasm.
@@ -346,6 +347,8 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             return self.mfa_qr()
         if path in ('/api/update', '/api/update/versions'):
             return self.update_get(path)
+        if path == '/api/clis':
+            return self.clis_get()
         if path.startswith('/api/tracker/'):
             return self.tracker_get(self.path)
         return super().do_GET()

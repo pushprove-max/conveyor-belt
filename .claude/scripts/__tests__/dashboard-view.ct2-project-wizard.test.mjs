@@ -867,3 +867,83 @@ test('finish page links open Rules Setup Wizard, Plan, and Queue with the new pr
   assert.equal(wQueue.document.documentElement.dataset.ctDest, 'queue');
   assert.equal(wQueue.document.documentElement.dataset.ctSub, 'board');
 });
+
+// Bug caught: finish page opened links or stopped polling before registered became true, or ignored registrationError.
+test('finish page shows Adding it to the Board until registered is true and renders registrationError', async () => {
+  let pollCount = 0;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-reg-wait',
+    handlers: {
+      'GET /api/projects/job': () => {
+        pollCount += 1;
+        return jsonRes(200, {
+          id: 'job-reg-wait',
+          state: 'done',
+          registered: pollCount >= 2,
+          registrationPending: pollCount < 2,
+          name: 'demo',
+          targetDir: '/srv/demo',
+          steps: [{ name: 'setup', state: 'done', lastLine: 'ok', reason: null }],
+        });
+      },
+    },
+  });
+  assert.match(wiz(w).textContent, /Adding it to the Board/);
+  assert.equal(wiz(w).querySelector('[data-act="pw-finish-rules"]'), null, 'must hide Rules link until registered');
+  assert.equal(wiz(w).querySelector('[data-act="pw-finish-plan"]'), null, 'must hide Plan link until registered');
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal(calls.filter((c) => c.url.startsWith('/api/projects/job')).length, 2, 'must keep polling until registered');
+  assert.doesNotMatch(wiz(w).textContent, /Adding it to the Board/);
+  assert.ok(act(wiz(w), 'pw-finish-rules'), 'must show Rules link once registered');
+
+  const conflict = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-reg-err',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-reg-err',
+        state: 'done',
+        registered: false,
+        registrationPending: false,
+        registrationError: 'conveyor/host.json already has a different record named demo',
+        name: 'demo',
+        targetDir: '/srv/demo',
+        steps: [{ name: 'setup', state: 'done', lastLine: 'ok', reason: null }],
+      }),
+    },
+  });
+  assert.doesNotMatch(wiz(conflict.w).textContent, /Adding it to the Board/);
+  assert.match(wiz(conflict.w).textContent, /different record named demo/);
+  assert.equal(wiz(conflict.w).querySelector('[data-act="pw-finish-rules"]'), null, 'conflict must hide Rules link');
+  advance(conflict.w, 2000);
+  await settle(); await settle();
+  assert.equal(
+    conflict.calls.filter((c) => c.url.startsWith('/api/projects/job')).length,
+    1,
+    'conflict must stop polling instead of retrying forever',
+  );
+
+  // Bug caught (E3): a done job with no pending entry (registrationPending: false) showed "Adding it to the Board" and polled forever.
+  const unqueued = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-reg-unqueued',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-reg-unqueued',
+        state: 'done',
+        registered: false,
+        registrationPending: false,
+        name: 'demo',
+        targetDir: '/srv/demo',
+        steps: [{ name: 'setup', state: 'done', lastLine: 'ok', reason: null }],
+      }),
+    },
+  });
+  assert.doesNotMatch(wiz(unqueued.w).textContent, /Adding it to the Board/);
+  advance(unqueued.w, 2000);
+  await settle(); await settle();
+  assert.equal(
+    unqueued.calls.filter((c) => c.url.startsWith('/api/projects/job')).length,
+    1,
+    'unqueued done job must stop polling instead of retrying forever',
+  );
+});

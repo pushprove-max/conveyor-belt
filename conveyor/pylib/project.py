@@ -19,7 +19,7 @@ import urllib.parse
 from collections.abc import Sequence
 from typing import Any
 
-from . import local_checkout, nofollow, projectcheck
+from . import local_checkout, nofollow, projectcheck, projectreview
 from .forge.base import ForgeError
 from .forge.github import exec_gh, resolve_host
 from .forge.slug import parse_remote, redact_remote_url
@@ -36,7 +36,7 @@ _USAGE = (
     "       conveyor.sh project status <job id> --json\n"
     "       conveyor.sh project retry <job id> [--token-stdin]"
 )
-_ADD_KEYS = frozenset({"name", "targetDir", "setupArgs", "tracker", "authRef", "preset", "commitPack"})
+_ADD_KEYS = frozenset({"name", "targetDir", "setupArgs", "tracker", "authRef", "preset", "commitPack", "reviewed"})
 _CHECK_TRACKER_KEYS = frozenset({"tracker", "authRef", "remoteUrl", "authOnly"})
 _AUTHREF_KEYS = frozenset({"ref", "type", "method", "host", "org", "envVar"})
 _FORBIDDEN_SETUP_FLAGS = frozenset({"--tracker-file", "--questions", "--json", "--token"})
@@ -495,6 +495,8 @@ def _inspect_target(target: str) -> dict[str, Any]:
             branch = _default_branch(copy_dir, check_remote=True, allow_file=False, raw_urls=raw_urls)
             force_origin = True
 
+        commit = _read_optional_git(["-C", copy_dir, "rev-parse", "--verify", "HEAD"], raw_urls=raw_urls)
+        commands = projectreview.read_pack_commands(copy_dir, error_cls=ProjectError, redact_fn=_redact_text, raw_urls=raw_urls)
         tracker = _detect_tracker(
             copy_dir,
             remote_name=remote_name,
@@ -517,6 +519,8 @@ def _inspect_target(target: str) -> dict[str, Any]:
         "name": _proposed_name(tracker, source_root, detect_url),
         "defaultBranch": branch,
         "hasUncommittedChanges": dirty,
+        "commit": commit,
+        "commands": commands,
         "tracker": tracker,
         "questions": questions,
     }
@@ -745,6 +749,7 @@ def _cmd_validate_add(args: list[str]) -> int:
     commit_pack = data.get("commitPack", True)
     if not isinstance(commit_pack, bool):
         raise _UsageError("commitPack must be a boolean")
+    reviewed = projectreview.validate_reviewed(data.get("reviewed"), _UsageError)
     payload: dict[str, Any] = {
         "kind": kind,
         "source": source,
@@ -757,6 +762,7 @@ def _cmd_validate_add(args: list[str]) -> int:
         "authRef": auth_ref,
         "preset": preset,
         "commitPack": commit_pack,
+        "reviewed": reviewed,
     }
     sys.stdout.write(json.dumps(payload) + "\n")
     return 0
@@ -881,17 +887,20 @@ def main(argv: list[str] | None = None) -> int:
         if not sub.startswith("_") and rest in (["--help"], ["-h"]):
             sys.stdout.write(_USAGE + "\n")
             return 0
-        if sub == "inspect":
-            return _cmd_inspect(rest)
-        if sub == "options":
-            return _cmd_options(rest)
-        if sub == "_validate-add":
-            return _cmd_validate_add(rest)
-        if sub == "_validate-create":
-            return _cmd_validate_create(rest)
-        if sub == "_check-tracker":
-            return _cmd_check_tracker(rest)
-        raise _UsageError(f"unknown project subcommand {sub!r}")
+        handlers = {
+            "inspect": _cmd_inspect,
+            "options": _cmd_options,
+            "_validate-add": _cmd_validate_add,
+            "_validate-create": _cmd_validate_create,
+            "_check-tracker": _cmd_check_tracker,
+            "_verify-reviewed": lambda r: projectreview.cmd_verify_reviewed(r, _UsageError),
+            "_reviewed-state": lambda r: projectreview.cmd_reviewed_state(r, _UsageError),
+            "_has-pack-commands": lambda r: projectreview.cmd_has_pack_commands(r, _UsageError),
+        }
+        handler = handlers.get(sub)
+        if handler is None:
+            raise _UsageError(f"unknown project subcommand {sub!r}")
+        return handler(rest)
     except _UsageError as err:
         sys.stderr.write(f"conveyor: project: {err}\n{_USAGE}\n")
         return 2

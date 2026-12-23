@@ -531,7 +531,7 @@ foreman_remote_main() { # <host file> <repo>
 }
 foremen() { # <conveyor part>
   local status
-  local cfg=$HOST_FILE rows projects main hm sd here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0
+  local cfg=$HOST_FILE rows projects main hm sd here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0 filed_ere
   # The model a price note (noprice()'s form) names, for each jq program below that reads one.
   local pm='def pmod: capture(" · No built-in price for (?<m>[^ :]+): ").m;'
   # The copies are made again each read: a Foreman whose notes are gone has none left.
@@ -564,15 +564,16 @@ foremen() { # <conveyor part>
     fn=$(jq -r '.[0]' <<<"$projects"); fn=${fn//[^A-Za-z0-9._-]/_}
     if [ -n "$none" ] && [ "$dir" != "$sd" ]; then dir=$OUT/foremen/$fn; else dir=$dir/foreman; fi
     # The host's notes for models with no built-in price (noprice()'s form) and its repeated-block notes (repeatnote()'s, lib/repeats.sh), one line each: once a model or signature, as the ledger (price-notes.txt, repeat-notes.txt) lists.
+    filed_ere=$(tr -d '\n' < "${HERE%/*/*}/conveyor/foreman/filed-note.ere") || return 1
     [ -z "$away" ] || ( mkdir -p "$dir" && { flock -w 30 9 || exit 1
       while IFS= read -r -d '' k && IFS= read -r -d '' m && IFS= read -r -d '' n && IFS= read -r -d '' l; do
         ! grep -qxF -- "$m" "$dir/$k" 2>/dev/null || continue
         grep -qF -- "$n" "$dir/plugin-bugs.md" 2>/dev/null \
           || { [ -s "$dir/plugin-bugs.md" ] || printf '# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n'; printf '%s\n' "$l"; } >> "$dir/plugin-bugs.md" || continue
         printf '%s\n' "$m" >> "$dir/$k"
-      done < <(jq -j --argjson p "$projects" "$pm"'.records | arrays | .[] | objects | select(.repo | IN($p[])) | .snap | objects | def one: strings | select(test("[\\r\\n]") or contains("\u0000") | not);
+      done < <(jq -j --argjson p "$projects" --arg filed "$filed_ere" "$pm"'.records | arrays | .[] | objects | select(.repo | IN($p[])) | .snap | objects | def one: strings | select(test("[\\r\\n]") or contains("\u0000") | not);
           ((.priceNotes | arrays | .[] | one | select(test("^- [^ ]+ · card - · No built-in price for (claude|gpt)-[A-Za-z0-9._\\[\\]-]+: ")) | pmod as $m | ["price-notes.txt", $m, " · No built-in price for \($m): ", .]),
-           (.repeatNotes | arrays | .[] | one | select(test("^- [^ ]+ · card [^ ]+ · Repeated block: .+? \\([0-9]+ cards in [0-9]+ days\\): ") and (test("filed as #"; "i") | not)) | capture(" · Repeated block: (?<s>.+?) \\([0-9]+ cards in [0-9]+ days\\): ").s as $s | ["repeat-notes.txt", $s, " · Repeated block: \($s) (", .])) | .[] | ., "\u0000"' "$1" 2>/dev/null)
+           (.repeatNotes | arrays | .[] | one | select(test("^- [^ ]+ · card [^ ]+ · Repeated block: .+? \\([0-9]+ cards in [0-9]+ days\\): ") and (test($filed; "i") | not)) | capture(" · Repeated block: (?<s>.+?) \\([0-9]+ cards in [0-9]+ days\\): ").s as $s | ["repeat-notes.txt", $s, " · Repeated block: \($s) (", .])) | .[] | ., "\u0000"' "$1" 2>/dev/null)
       # A copy whose model a snapshot of the Foreman's projects still gives an open note for (priceNotes) stays: a
       # snapshot not rebuilt since two groups joined can name it in its old folder's priceFiled while it is open here.
       # A copy not filed here goes when a snapshot names its model as filed or dismissed on the host (priceFiled). While
@@ -584,8 +585,8 @@ foremen() { # <conveyor part>
             f: any(.[]; .snap.priceFiled | type == "array"), g: [.[].snap.priceFiled | arrays | .[] | strings]}' "$1" 2>/dev/null) || exit 0
       b=$dir/plugin-bugs.md k=$dir/price-notes.txt
       [ -s "$b" ] && [ -s "$k" ] || exit 0
-      gone=$(jq -Rnc --argjson c "$cur" --rawfile k "$k" "$pm"'($k | split("\n")) as $k | [inputs
-          | select(test("^- [^ ]+ · card - · No built-in price for [^ :]+: ") and (test("filed as #"; "i") | not))
+      gone=$(jq -Rnc --argjson c "$cur" --rawfile k "$k" --arg filed "$filed_ere" "$pm"'($k | split("\n")) as $k | [inputs
+          | select(test("^- [^ ]+ · card - · No built-in price for [^ :]+: ") and (test($filed; "i") | not))
           | {l: ., m: pmod} | select(. as $o | ($k | index([$o.m]) != null)
             and ($c.n | index([$o.m]) == null) and (if $c.f then $c.g | index([$o.m]) != null else true end))]' "$b") || exit 1
       [ "$gone" != '[]' ] || exit 0
@@ -605,7 +606,7 @@ foremen() { # <conveyor part>
     wake=$(stat -c %Y "$dir/last-wake.txt" 2>/dev/null) && wake=$(iso "$wake") || wake=''
     waiting=$(PYTHONPATH="${HERE%/*/*}/conveyor" python3 -S -m pylib.snapshot.wakes "$dir") || return 1
     notes=$({ grep '^- ' "$dir/plugin-bugs.md" 2>/dev/null || true; } | jq -Rc '(capture("^- (?<at>[^ ]+) · card (?<card>[^ ]+) · (?<text>.*)$")
-      // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs "$pm"'def mod: (.line | pmod) // null; def filed: .line | test("filed as #[1-9][0-9]*[[:space:]]*\\.? · evidence: "; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
+      // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs --arg filed "$filed_ere" "$pm"'def mod: (.line | pmod) // null; def filed: .line | test($filed; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
     bugs=$(jq length <<<"$notes") || bugs=0
     url=plugin-bugs/$fn.txt
     [ "$bugs" -eq 0 ] || { mkdir -p "$OUT/plugin-bugs" && cp -- "$dir/plugin-bugs.md" "$OUT/$url" && chmod 644 "$OUT/$url"; } || url=''

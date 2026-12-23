@@ -35,11 +35,23 @@ gonestop() { # <the first line of a blocked reason>
 }
 # jq: the signature of a reason: its first line, with card ids, words that hold a /, commit ids (7 to 40 hex
 # characters, one a digit at least: a word of the letters a to f alone is a word), #<n> and other digit runs each
-# made N, spaces collapsed, cut to 60 characters.
-REPEATSIG='def sig: (split("\n")[0] // "")
-  | gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub("[^[:space:]]*/[^[:space:]]*"; "N")
+# made N, spaces collapsed, cut to 60 characters. A Done-when block (dwchecked(), lib/donewhen.sh) starts with a fixed
+# 60-character opening, so its signature uses the kind of the first failure after it, under "Done-when: ", without any
+# trailing note block() (lib/push.sh) adds when the patch, comment or evidence fails.
+REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub("[^[:space:]]*/[^[:space:]]*"; "N")
   | gsub("\\b(?=[a-f]*[0-9])[0-9a-f]{7,40}\\b"; "N") | gsub("#[0-9]+"; "N") | gsub("[0-9]+"; "N")
-  | gsub("[[:space:]]+"; " ") | ltrimstr(" ") | rtrimstr(" ") | .[0:60];'
+  | gsub("[[:space:]]+"; " ") | ltrimstr(" ") | rtrimstr(" ");
+  def dropnotes: sub(" \\[evidence not moved to [^\\]]*(?:\\]|$)$"; "")
+  | sub(" \\[(?:this|the review\u0027s findings) (?:could not be posted on the issue\\]|not posted on the issue: .*)$"; "")
+  | sub(" \\[the (?:card\u0027s change|reviewed change from before the rebuild) could not be kept as a patch in [^\\]]*(?:\\]|$)$"; "");
+  def sig: (split("\n")[0] // "")
+  | if startswith("the Done-when check failed again after its one fix session: ") then
+      ("Done-when: " + ((.[60:] | dropnotes | split("; ")[0] // "")
+        | if test("^D[0-9]+: no `D[0-9]+ met:` or `D[0-9]+ not met:` line in the `## Done when` section that ends the reply$") then "no met or not met line"
+          elif test("^D[0-9]+ was reported not met: ") then "not met: " + (sub("^D[0-9]+ was reported not met: "; "") | gsub("\\[(?:likely|uncertain)\\]"; ""; "i") | norm)
+          elif test("^.+? added in .+ is not named in the reply$") then "\(capture("^(?<k>.+?) added in .+ is not named in the reply$").k) is not named in the reply"
+          else norm end)) | .[0:60] | rtrimstr(" ")
+    else norm | .[0:60] end;'
 repeatsig() { jq -nr --arg r "${1%%$'\n'*}" "$REPEATSIG"' $r | sig'; } # <reason>
 repeatsput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }; } # <file> <the record>
 # The state of an issue and when it closed: "<OPEN|CLOSED>\t<closedAt>", or "" when GitHub did not say.

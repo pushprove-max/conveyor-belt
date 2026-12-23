@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # The page parts that a --publish or --history builds from kept parts (panels(), dashboard_panels.sh), called
-# straight on fixture parts: no collect, no host (plus a stubbed-ssh check of dashboard.sh --history). Each case is one
+# straight on fixture parts: no collect, no host (plus a stubbed-ssh check of dashboard.sh --history, and a
+# remote-host foremen() check using parts.notes() and plugin-bugs.md). Each case is one
 # figure that a kept part made wrong until the next cycle rebuilt it. The clock is fixed (NOW, TZ=UTC) for the direct
 # panels() cases; the --history CLI check compares full-build parity at the run's updatedAt.
 set -euo pipefail
@@ -509,5 +510,39 @@ printf '{not json' > "$RUN/conveyor.json"
 rc=0; py_err=$(panels 2>&1 >/dev/null) || rc=$?
 [ "$rc" -ne 0 ] && [[ $py_err == *"dashboard: panel assembly failed:"* ]] \
   || fail "panels() did not propagate pylib.snapshot.panels failure: rc=$rc err=$py_err"
+
+# Bug it catches (follow-up of #4012): parts.notes() and foremen() kept old filed-as patterns, so a host note filed as
+# conveyor-belt #<n> left the Board's unfiled copy open, a filed repeat note was copied, and a local filed price note
+# was removed on priceFiled.
+FM=$T/foremen-filed
+mkdir -p "$FM/host" "$FM/out/foremen/sample" "$FM/main"
+printf '%s\n' '- 2026-12-23T15:00:00Z · card - · No built-in price for claude-new-9: the belt runs it, filed as conveyor-belt #449, held for your release. · evidence: -' > "$FM/host/plugin-bugs.md"
+printf '%s\n' claude-new-9 > "$FM/host/noprice-noted"
+host_pn=$(PYTHONPATH="$SOURCE/conveyor" python3 -S -c 'import json, sys; from pylib.snapshot import parts; print(json.dumps(parts.notes(sys.argv[1], ["claude-new-9"])[0]))' "$FM/host")
+unfiled_9='- 2026-12-01T00:00:00Z · card - · No built-in price for claude-new-9: the belt runs it · evidence: -'
+local_filed='- 2026-12-23T15:00:00Z · card - · No built-in price for claude-new-10: the belt runs it, filed as conveyor-belt #3988, held for your release. · evidence: -'
+rep_filed='- 2026-12-23T15:00:00Z · card c1 · Repeated block: sig-filed (3 cards in 30 days): cause, filed as conveyor-belt #3988, held for your release. · evidence: -'
+rep_other='- 2026-12-23T15:00:00Z · card c2 · Repeated block: sig-open (3 cards in 30 days): cause, filed as other-repo #12 · evidence: -'
+printf '# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n%s\n%s\n' "$unfiled_9" "$local_filed" > "$FM/out/foremen/sample/plugin-bugs.md"
+printf '%s\n%s\n' claude-new-9 claude-new-10 > "$FM/out/foremen/sample/price-notes.txt"
+printf '%s\n' '{"records":[{"repo":"sample","main":"/remote/sample"}],"foreman":{"groups":[["sample"]]}}' > "$FM/host.json"
+jq -cn --argjson pn "$host_pn" --arg rf "$rep_filed" --arg ro "$rep_other" \
+  '{records:[{repo:"sample",snap:{priceNotes:$pn.notes,priceFiled:($pn.filed+["claude-new-10"]),repeatNotes:[$rf,$ro]}}]}' > "$FM/conveyor.json"
+fm_out=$(CONVEYOR_MAIN="$FM/main" CONVEYOR_DASHBOARD_DIR="$FM/out" HOST_FILE="$FM/host.json" bash -c '
+  set -euo pipefail
+  eval "$(sed "/^case \"\${1:-}\" in/,\$d" "$0")"
+  HOST_FILE=$1; PP_MAIN=$2
+  hostof() { main=""; recs=""; return 0; }
+  host_is_remote() { return 0; }
+  foreman_remote_main() { return 1; }
+  ensure_out; foremen "$3"
+' "$HERE/dashboard.sh" "$FM/host.json" "$FM/main" "$FM/conveyor.json") || fail "foremen() failed"
+fm_b=$FM/out/foremen/sample/plugin-bugs.md
+! grep -qF -- ' · No built-in price for claude-new-9: ' "$fm_b" || fail "the Board kept its unfiled copy of claude-new-9 after the host filed it as conveyor-belt #449: $(cat "$fm_b")"
+grep -qxF -- "$local_filed" "$fm_b" || fail "foremen() removed a locally filed conveyor-belt #3988 price note from $fm_b: $(cat "$fm_b")"
+! grep -qF -- 'sig-filed' "$fm_b" || fail "foremen() copied a repeat note already filed as conveyor-belt #3988 into $fm_b: $(cat "$fm_b")"
+grep -qxF -- "$rep_other" "$fm_b" || fail "foremen() skipped an unfiled other-repo repeat note from $fm_b: $(cat "$fm_b")"
+jq -e --arg lf "$local_filed" --arg ro "$rep_other" '.foremen[0].pluginBugs == 2 and (.foremen[0].pluginNotes | map(.line)) == [$lf, $ro]' <<<"$fm_out" >/dev/null \
+  || fail "foremen() returned wrong pluginNotes: $fm_out"
 
 echo "dashboard-panels: ok"

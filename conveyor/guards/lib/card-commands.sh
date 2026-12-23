@@ -113,8 +113,8 @@ priv_strip_redirs() {
     break
   done
 }
-# priv_check_guard: refuse bare privacy/check.sh (with or without --terms <file>, or --mask) when no file argument
-# (nor -) and no piped or redirected stdin is present (#3591).
+# priv_check_guard: refuse bare privacy/check.sh (with or without --terms <file>, --json, or --mask) when no file
+# argument (nor -) and no piped or redirected stdin is present (#3591).
 priv_check_guard() {
   local seg raw pipe cwd=$WR_CWD keep=$WR_CWD a p mask
   local -a stack=() SEG_WORDS=() WORDS=() PRIV_WORDS=()
@@ -158,7 +158,13 @@ priv_check_guard() {
     priv_has_stdin_redir "$raw" && continue
     set -- "${WRAP[@]:1}"
     mask=0
-    [ "${1-}" != --terms ] || { [ $# -ge 2 ] && shift 2 || shift $#; }
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --terms) [ $# -ge 2 ] && shift 2 || shift $# ;;
+        --json) shift ;;
+        *) break ;;
+      esac
+    done
     [ "${1-}" != --mask ] || mask=1
     if [ "$mask" = 1 ] || [ $# -eq 0 ]; then
       echo "BLOCKED: privacy/check.sh with no file arguments and no piped or redirected stdin waits on stdin and stalls the session.

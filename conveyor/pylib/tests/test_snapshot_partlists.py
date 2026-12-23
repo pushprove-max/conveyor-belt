@@ -122,5 +122,33 @@ class WholeRuns(unittest.TestCase):
                 self.assertEqual(parts.fulltest(f)["runs"], [])
 
 
+class Notes(unittest.TestCase):
+    def test_notes_reuses_canonical_filed_note_for_plugin_repo(self):
+        """Bug: parts.notes() kept its own FILED regex matching only `filed as #<n>` directly before ` · evidence: `,
+        so a note filed as `conveyor-belt #449` or `conveyor-belt #3988, held for your release. · evidence: -` stayed
+        open in priceNotes/repeatNotes and left the model out of priceFiled."""
+        filed_3988 = ("- 2026-12-23T15:00:00Z · card - · No built-in price for claude-new-9: the belt runs it, "
+                      "filed as conveyor-belt #3988, held for your release. · evidence: -")
+        filed_449 = ("- 2026-12-23T15:00:00Z · card - · No built-in price for claude-new-8: the belt runs it, "
+                     "filed as conveyor-belt #449, held for your release. · evidence: -")
+        other_repo = ("- 2026-12-23T15:00:00Z · card - · No built-in price for claude-new-7: the belt runs it, "
+                      "filed as other-repo #12 · evidence: -")
+        plain_mention = ("- 2026-12-23T15:00:00Z · card - · No built-in price for claude-new-6: see conveyor-belt #3988 "
+                         "· evidence: -")
+        rep_filed = ("- 2026-12-23T15:00:00Z · card c1 · Repeated block: sig-filed (3 cards in 30 days): "
+                     "cause, filed as conveyor-belt #3988, held for your release. · evidence: -")
+        rep_other = ("- 2026-12-23T15:00:00Z · card c2 · Repeated block: sig-open (3 cards in 30 days): "
+                     "cause, filed as other-repo #12 · evidence: -")
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "plugin-bugs.md"), "w", encoding="utf-8") as fh:
+                fh.write(f"{filed_3988}\n{filed_449}\n{other_repo}\n{plain_mention}\n{rep_filed}\n{rep_other}\n")
+            with open(os.path.join(d, "noprice-noted"), "w", encoding="utf-8") as fh:
+                fh.write("claude-new-9\nclaude-new-8\nclaude-new-7\nclaude-new-6\n")
+            pn, _ = parts.notes(d, ["claude-new-9", "claude-new-8", "claude-new-7", "claude-new-6"])
+        self.assertEqual(pn["notes"], [other_repo, plain_mention])
+        self.assertEqual(pn["filed"], ["claude-new-8", "claude-new-9"])
+        self.assertEqual(pn["repeats"], [rep_other])
+
+
 if __name__ == "__main__":
     unittest.main()

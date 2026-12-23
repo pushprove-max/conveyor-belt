@@ -9,7 +9,7 @@
 # pfbatch() refuses the batch, or a check of the filing refuses the plan and batch, with the reason a preflight gives
 # (pfdraftcheck(), commands/plan-file.sh). The caller holds the plan's lock.
 plandraftsave() {
-  local d=$PLANS/$1 m x v o b p why rc
+  local d=$PLANS/$1 m x v o b p why rc rep='' qn=0 cn=0 rn=''
   m=$(planmarked "$3") || return 1
   o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
   [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 3; }
@@ -18,18 +18,34 @@ plandraftsave() {
       elif .[0] == null then {why: "its \($w) block has no closing line of three backticks"} else {t: .[0]} end;
     one("plan") as $p | one("issues") as $i
     | if $p.why != null then $p elif $i.why != null then $i elif ($p.t | test("\\S") | not) then {why: "its plan block is empty"}
-      else (try {v: ($i.t | fromjson)} catch {why: "its issues block is not JSON"}) as $j
-        | if $j.why != null then $j
+      else (try {v: ($i.t | fromjson)} catch null) as $j
+        | if $j == null then {plan: $p.t, repair: $i.t}
           else {plan: $p.t, batch: {plan: "plan", mockup: (if $v == "" then null else $v end), issues: $j.v}} end end' <<<"$m") \
     && why=$(jq -r '.why // empty' <<<"$x") || return 1
   [ -z "$why" ] || { printf '%s\n' "$why"; return 3; }
-  b=$(jq -c .batch <<<"$x") || return 1
+  if jq -e 'has("repair")' <<<"$x" > /dev/null; then
+    rc=0
+    rep=$(set -o pipefail; jq -j '.repair' <<<"$x" | python3 -I -S "${FENCES_PY%/*}/planrepair.py") || rc=$?
+    if [ "$rc" = 3 ]; then printf '%s\n' "$rep"; return 3; fi
+    [ "$rc" = 0 ] || return 1
+    qn=$(jq -r '.quotes' <<<"$rep") && cn=$(jq -r '.controls' <<<"$rep") || return 1
+    if [ "$qn" -eq 1 ]; then rn='1 quote mark repaired'
+    elif [ "$qn" -gt 1 ]; then rn="$qn quote marks repaired"
+    elif [ "$cn" -eq 1 ]; then rn='1 line break or tab repaired'
+    elif [ "$cn" -gt 1 ]; then rn="$cn line breaks or tabs repaired"
+    fi
+    b=$(jq -c --arg v "$v" '{plan: "plan", mockup: (if $v == "" then null else $v end), issues: .issues}' <<<"$rep") || return 1
+  else
+    b=$(jq -c .batch <<<"$x") || return 1
+  fi
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
   p=$(jq -r .plan <<<"$x") || return 1
   why=$(pfdraftcheck "$1" "$p" "$b") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
-    && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
+    && plansave "$1" '(. + {draftOf: $h}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' --arg h "$o" --arg rn "$rn" \
+    && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
+    && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }
 }
 # <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
 # decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).

@@ -26,8 +26,10 @@ class Base(unittest.TestCase):
         send.start()
         self.addCleanup(send.stop)
         # An inherited card would wrap the Foreman's guarded pitfalls command in test_group_start.
+        # Inherited tmux vars would let hooks/term-state.sh write to the caller's live pane.
         for k in ("CONVEYOR_CARD", "CONVEYOR_FOREMAN_ASK", "CONVEYOR_REVIEWRETRY", "CONVEYOR_FOREMAN_LOCK_WAIT",
-                  "CONVEYOR_FOREMAN_DIR", "CONVEYOR_FOREMAN_FILED"):
+                  "CONVEYOR_FOREMAN_DIR", "CONVEYOR_FOREMAN_FILED",
+                  "TMUX", "TMUX_PANE", "CONVEYOR_TERM", "CONVEYOR_TERM_SOCKET"):
             os.environ.pop(k, None)
         common.HOSTF = self.t + "/host.json"
         common.FD = self.t + "/fd"

@@ -805,8 +805,10 @@ fixonly() { # <worktree> <round>
   [ "$a" -gt 0 ] && [ $((f * 100)) -le $((a * w)) ]
 }
 # A review of the fix alone (fixonly()) reads the fix, not the whole change: its USER-VISIBLE no (or matches) leaves
-# the last review's yes (or differs) standing: a review of the fix alone cannot see the rest of the change, so its no
-# must not take the place of a yes the whole change was given.
+# the last review's yes standing: a review of the fix alone cannot see the rest of the change, so its no must not take
+# the place of a yes the whole change was given. When the last review answered differs, the review of the fix alone is
+# shown that text and asked to answer USER-VISIBLE for the whole staged change (rereview(), REREVIEWDIFFERS), so its
+# valid answer stands; a missing, duplicate or malformed answer leaves the last differs standing.
 # The review file takes that answer in place of its own, as a reused or kept review, a resume and the approval gate
 # read it from there. So does the last review's INHERITED answer (inheritance(), lib/prompts.sh), given as the fourth
 # argument: a review that says no is not asked for one, and the gate reads it beside the yes (visgate(), lib/card.sh).
@@ -816,11 +818,23 @@ fixonly() { # <worktree> <round>
 # Prints the answer that stands; fails when the review file could not be written.
 fixvisible() { # <review file> <its answer> <the last review's answer> <the last review's INHERITED answer, or ''>
   local v=''
-  [[ $3 =~ ^(yes|differs):\  ]] || { printf '%s\n' "$2"; return 0; }
-  if [[ $2 =~ ^(no|matches)$ ]]; then v=$3
-  elif [[ ! $2 =~ ^yes:\  ]] || [ "$(inheritance "$1")" != part ] || [ "$4" = part ]; then printf '%s\n' "$2"; return 0
+  if [[ $3 == 'differs: '* ]]; then
+    [ -z "$2" ] || { printf '%s\n' "$2"; return 0; }
+    v=$3
+  elif [[ $3 == 'yes: '* ]]; then
+    if [[ $2 =~ ^(no|matches)$ ]]; then v=$3
+    elif [[ ! $2 =~ ^yes:\  ]] || [ "$(inheritance "$1")" != part ] || [ "$4" = part ]; then printf '%s\n' "$2"; return 0
+    fi
+  else
+    printf '%s\n' "$2"; return 0
   fi
-  V=${v:+USER-VISIBLE: $v} I=${4:+INHERITED: $4} awk '/^INHERITED:/ { next } /^USER-VISIBLE:/ { if (ENVIRON["I"] != "") print ENVIRON["I"]; if (ENVIRON["V"] != "") $0 = ENVIRON["V"] } 1' "$1" > "$1.new" \
+  V=${v:+USER-VISIBLE: $v} I=${4:+INHERITED: $4} awk '
+    BEGIN { v = ENVIRON["V"]; i = ENVIRON["I"]; done = 0 }
+    /^INHERITED:/ { next }
+    /^USER-VISIBLE:/ { if (!done) { if (i != "") print i; print (v != "" ? v : $0); done = 1 } else if (v == "") print; next }
+    /^VERDICT: (GO|NO-GO)[ \t]*$/ && !done && v != "" { if (i != "") print i; print v; done = 1 }
+    { print }
+    END { if (!done && v != "") { if (i != "") print i; print v } }' "$1" > "$1.new" \
     && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }
   printf '%s\n' "${v:-$2}"
 }
@@ -831,8 +845,8 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
 # (followups.sh), only a decline whose kind is `claim wrong`, `cannot happen` or `fixed` is listed: REREVIEW lets the
 # reviewer raise a listed one again only with a new reason, so a `rare case`, `not this change` or `other` decline, or
 # one with no kind, listed here stayed hidden for the rest of the card although the judge would judge it again.
-rereview() { # <card> <worktree> <round> [fix]
-  local dec ro t=$REREVIEWALL
+rereview() { # <card> <worktree> <round> [fix] [last visible answer]
+  local dec ro pv t=$REREVIEWALL
   [ "${4:-}" != fix ] || t=$REREVIEWFIX
   printf '%s\n%s\n\n## The findings the fix was told to fix\n' "$REREVIEW" "$t"
   jq -rs --argjson r "$3" 'map(select(.round == $r and (.tracked | not)))[] | "\(.id) \(.line)"
@@ -848,4 +862,8 @@ rereview() { # <card> <worktree> <round> [fix]
   ro=$(stdb ask card "$1" | jq -rs --argjson p "${pro:-[]}" --argjson k "$(rollouts "$2.review" ROLLOUT)" \
     '(($k | select(length > 0)) // ([.[] | select(.step == "review" and has("rollout")) | .rollout] | last) // $p)[] | "ROLLOUT: \(.action) | \(.fails) | \(.place)"') || return 1
   [ -z "$ro" ] || printf '\n%s\n%s\n' "$REREVIEWROLLOUT" "$ro"
+  # A review of the fix alone after a differs answer is shown that text and asked to answer USER-VISIBLE for the whole
+  # staged change (REREVIEWDIFFERS); card.sh passes the last answer as $5 so it matches fixvisible().
+  pv=${5:-}; [ $# -ge 5 ] || [ ! -f "$2.review" ] || pv=$(visible "$2.review" any)
+  [[ $pv != 'differs: '* ]] || printf '\n%s\nUSER-VISIBLE: %s\n' "$REREVIEWDIFFERS" "$pv"
 }

@@ -39,13 +39,17 @@
       if (held.get(x.issue)?.kind === 'split') return 'also held by its split';
       if (mine.has(x.issue)) return 'also held by you';
       if (skip.has(x.issue)) return `also skipped: ${why(skip.get(x.issue))}`;
-      const r = held.get(x.issue);
+      const R = window.DASH_REASONS, r = held.get(x.issue);
       if (!r) return null;
       if (r.kind === 'label') return `also held by the label ${r.label}`;
-      if (r.kind === 'rule') return `also skipped: ${why(r.rule)}`;
-      if (r.kind === 'standing') return 'also skipped by a standing rule';
+      if (R.isNamedRule(r)) return r.kind === 'standing' ? 'also skipped by a standing rule' : `also skipped: ${why(r.rule)}`;
       if (r.kind === 'approve') return 'also waits for your yes before its build';
-      return 'also held by its card';
+      if (r.kind === 'card') {
+        const open = R.landedOpenCount(null, r);
+        return open !== null ? `also ${R.landedOpenText(open).toLowerCase()}` : 'also held by its card';
+      }
+      if (r.kind === 'parent') return 'also waits for its parent card to land';
+      return 'also held: reason not known';
     };
     return list(d.waits).filter((x) => list(x.waitsFor).length && x.forced !== true).map((x) => ({ x, also: also(x) }));
   }
@@ -208,15 +212,16 @@
     skippedList(el, sk);
     return el;
   }
-  // The issues skipped by a rule as All open issues shows them (openIssues(), state rule: a rule, a standing rule, or
-  // not picked for any reason named), each with its rule (null: none named); the snapshot's skipped list (only the
-  // issues pick would take but for the record) when the open issues are not listed.
+  // The issues skipped by a rule as All open issues shows them (openIssues(), state rule: a rule or standing rule that
+  // names a rule), each with its rule; the snapshot's skipped list (only the issues pick would take but for the record)
+  // when the open issues are not listed.
   function skippedIssues() {
     const all = openIssues(), sk = list(S.d.skipped);
     if (!all) return sk;
+    const ruleName = S.ctx && S.ctx.text && S.ctx.text.ruleName;
     const rule = new Map(sk.map((x) => [x.issue, x.rule]));
     list(S.d.open.held).forEach((x) => {
-      const r = list(x.reasons).find((y) => y && (y.kind === 'rule' || y.kind === 'standing'));
+      const r = list(x.reasons).find((y) => window.DASH_REASONS.isNamedRule(y, ruleName));
       if (r && !rule.has(x.issue)) rule.set(x.issue, r.rule);
     });
     return all.filter((x) => x.state === 'rule').map((x) => Object.assign({}, x, { rule: rule.get(x.issue) ?? null }));
@@ -356,15 +361,17 @@
 
   // ---- under them all: every open issue of the project, with its state, to filter, sort, pick and manage ----
   // The state is the snapshot's: on the belt (building), blocked, held by you (the record in force), held by a
-  // label, skipped by a rule (or a standing rule), waiting on an open issue, waiting for the yes before its build,
-  // next up (the first NEXT in pick order), queued, or not picked. Each row says who opened it (Opened by). Filters
+  // label, skipped by a rule (or a standing rule that names a rule), waiting on an open issue, waiting for the yes
+  // before its build, waiting for its parent card, already having a card, next up (the first NEXT in pick order),
+  // queued, or an unknown reason. Each row says who opened it (Opened by). Filters
   // (Opened by too), the sort and its direction are kept in the
   // address with the project. Hold, Queue (a release), Order first and Retry act on the picked rows and name their count; hold
   // and release go RELEASE_MAX issues a request, retry one, as the host takes them.
   const NEXT = 5;
   const STATES = [['next', 'Builds next'], ['queued', 'Queued'], ['split', 'Split into parts'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
-    ['blocked', 'Blocked'], ['rule', 'Skipped by a rule'], ['approve', 'Waits for your yes'], ['landed', 'Landed, not pushed']];
-  const ISORTS = [['priority', 'Priority'], ['number', 'Number'], ['age', 'Age'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
+    ['blocked', 'Blocked'], ['rule', 'Skipped by a rule'], ['approve', 'Waits for your yes'], ['parent', 'Waits for its parent card to land'], ['card', 'Already has a card'], ['landed', 'Landed, not pushed'],
+    ['landedOpen', window.DASH_REASONS.LANDED_OPEN_GROUP], ['other', window.DASH_REASONS.UNKNOWN_REASON]];
+  const ISORTS = [['age', 'Age'], ['number', 'Issue #'], ['priority', 'Priority'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
   // Opened by (the snapshot's by.role): the filter's choices, and the sort's order (outside, collaborators, you, then
   // one the snapshot does not say it of).
   const IBY = [['', 'Opened by anyone'], ['outside', 'Outside'], ['collaborator', 'Collaborators'], ['you', 'You']];
@@ -372,13 +379,33 @@
   // The open issues' filters as the address holds them, with the Time and Date set in Customize (a time written in
   // the old form is drawn again), as one text (S.shown keeps the ones each panel shows).
   const filtersOf = (ctx) => JSON.stringify([...IFILTERS.map((k) => ctx.param(k) || ''), window.DASH_APP.form()]);
+  const queueState = (why, at, hadYou) => (why.length ? 'other' : at >= 0 ? (at < NEXT ? 'next' : 'queued') : hadYou ? 'queued' : 'other');
+  const issueStateOf = (issue, sets, why, k, card, cardOpen, at, hadYou, hasRule) => {
+    // Only a reason that names a rule is Skipped by a rule; an unknown reason shows Held: reason not known.
+    if (k('split')) return 'split';
+    if (sets.belt.has(issue)) return 'building';
+    if (sets.blocked.has(issue)) return 'blocked';
+    // Its card landed while push is off: done, waiting for the push, not open work.
+    if (card && card.notPushed === true) return 'landed';
+    if (sets.mine.has(issue)) return 'you';
+    if (k('label')) return 'label';
+    if (hasRule) return 'rule';
+    if (k('waits')) return 'waits';
+    // A card stopped and not among the blocked ones waits in Needs you for the owner's yes: nothing to retry.
+    if (k('approve') || (card && card.step === 'blocked')) return 'approve';
+    if (cardOpen !== null) return 'landedOpen';
+    if (card) return 'card';
+    if (k('parent')) return 'parent';
+    // A held issue released since the snapshot (only you in held, not in mine, not in d.queue yet) waits for the next snapshot.
+    return queueState(why, at, hadYou);
+  };
   function openIssues() {
     const d = S.d, c = ctl();
     if (!d.open || !Array.isArray(d.open.issues)) return null;
     const held = new Map(list(d.open.held).map((x) => [x.issue, x]));
     const mine = new Set(c ? list(c.held) : list(d.open.held).filter((x) => list(x.reasons).some((r) => r && r.kind === 'you')).map((x) => x.issue));
     const q = list(d.queue).map((x) => x.issue), belt = new Set(list(d.onBelt)), blocked = new Set(list(d.blocked).map((x) => x.issue));
-    const splitting = new Set(list(d.splitting));
+    const splitting = new Set(list(d.splitting)), sets = { belt, blocked, mine };
     const holdOf = (issue) => {
       const h0 = held.get(issue) || {};
       const split = splitting.has(issue) || list(h0.umbrella).some((n) => num(n) !== null) || list(h0.sliceCards).some((c) => c && typeof c.card === 'string');
@@ -389,53 +416,58 @@
       const you = list(h0.reasons).find((r) => r && r.kind === 'you');
       return { split, plainHold: mine.has(issue) && !split && !!you && Object.keys(you).every((key) => key === 'kind') };
     };
+    const R = window.DASH_REASONS, ruleName = S.ctx && S.ctx.text && S.ctx.text.ruleName;
     return d.open.issues.filter((x) => x && num(x.issue) !== null).map((x) => {
-      const why = list((held.get(x.issue) || {}).reasons).filter((r) => r && r.kind !== 'you'), k = (kind) => why.find((r) => r.kind === kind);
-      const at = q.indexOf(x.issue);
-      // One not picked for any reason named here is skipped by a rule of Conveyor's own: one word for it, as on the Board.
-      let state = 'rule';
-      if (k('split')) state = 'split';
-      else if (belt.has(x.issue)) state = 'building';
-      else if (blocked.has(x.issue)) state = 'blocked';
-      // Its card landed while push is off: done, waiting for the push, not open work.
-      else if (k('card') && k('card').notPushed === true) state = 'landed';
-      else if (mine.has(x.issue)) state = 'you';
-      else if (k('label')) state = 'label';
-      else if (k('rule') || k('standing')) state = 'rule';
-      else if (k('waits')) state = 'waits';
-      // A card stopped and not among the blocked ones waits in Needs you for the owner's yes: nothing to retry.
-      else if (k('approve') || (k('card') && k('card').step === 'blocked')) state = 'approve';
-      else if (at >= 0) state = at < NEXT ? 'next' : 'queued';
+      const h0 = held.get(x.issue) || {};
+      const rs = list(h0.reasons), why = rs.filter((r) => !(r && r.kind === 'you')), k = (kind) => why.find((r) => r && r.kind === kind);
+      const hadYou = rs.some((r) => r && r.kind === 'you');
+      const at = q.indexOf(x.issue), card = k('card'), cardOpen = R.landedOpenCount(h0) || R.landedOpenCount(null, card);
+      const ruleHit = why.find((r) => R.isNamedRule(r, ruleName)), rule = ruleHit ? R.namedRule(ruleHit, ruleName) : null;
+      const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, hadYou, Boolean(ruleHit));
+      const cardStep = state === 'card' ? (card && typeof card.step === 'string' && card.step ? card.step : 'open') : null;
       // A split umbrella (as held(): its held entry names slices in umbrella or sliceCards; or its card, still on the
       // belt, has filed its slices and holds it before it closes: splitting) is held by the split: a release would
       // clear that hold and build nothing, so Queue leaves it out (split). holdOf() works out split and plainHold.
-      return Object.assign({}, x, { state, mine: mine.has(x.issue), waiting: k('split')?.waiting, ...holdOf(x.issue), waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
+      return Object.assign({}, x, { state, rule: state === 'rule' ? rule : null, cardStep, landedOpen: state === 'landedOpen' ? cardOpen : null, mine: mine.has(x.issue), waiting: k('split')?.waiting, ...holdOf(x.issue), waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
     });
   }
-  const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}` : STATES.find(([k]) => k === x.state)[1]);
+  const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}`
+    : x.state === 'landedOpen' ? window.DASH_REASONS.landedOpenText(x.landedOpen)
+      : x.state === 'card' ? `Card ${x.cardStep || 'open'}`
+        : x.state === 'rule' ? (x.rule ? `Skipped by a rule: ${x.rule}` : window.DASH_REASONS.UNKNOWN_REASON)
+          : (STATES.find(([k]) => k === x.state) || [null, window.DASH_REASONS.UNKNOWN_REASON])[1]);
   function issueChoice() {
-    const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'priority';
+    const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'age';
     const dir = p('idir') === 'desc' ? 'desc' : 'asc';
     const by = IBY.some(([k]) => k && k === p('iby')) ? p('iby') : '';
     return { q: p('iq') || '', state: p('istate') || '', pri: p('iprio') || '', area: p('iarea') || '', label: p('ilabel') || '', by, sort, dir };
   }
   function shownIssues(all) {
     const v = issueChoice(), q = v.q.trim().toLowerCase().replace(/^#/, '');
-    // The sort's groups in one fixed order (P0 to P3, oldest first, area A to Z with none last, STATES, IBY); the
-    // direction is the issue number order inside a group (Ascending: the lowest first). Number: a group a row.
+    const s = v.dir === 'desc' ? -1 : 1;
+    // Ascending goes smallest to largest and Descending reverses the whole list. Missing opening time stays last in
+    // Age (and in age tie-breaks) and missing area stays last in Area, in both directions.
+    const byAge = (a, b) => {
+      if (a.t === null || b.t === null) return a.t === b.t ? (b.x.issue - a.x.issue) * s : a.t === null ? 1 : -1;
+      return a.t === b.t ? (b.x.issue - a.x.issue) * s : (b.t - a.t) * s;
+    };
     const key = (x) => {
       if (v.sort === 'priority') return prio(x);
-      if (v.sort === 'number') return 0;
-      if (v.sort === 'age') { const t = Date.parse(x.created || ''); return Number.isNaN(t) ? Infinity : t; }
-      if (v.sort === 'area') return x.areas[0] || '~';
+      if (v.sort === 'number') return x.issue;
+      if (v.sort === 'area') return x.areas[0] || null;
       if (v.sort === 'opened') { const r = byRole(x); return r ? IBY.findIndex(([k]) => k === r) : IBY.length; }
       return STATES.findIndex(([k]) => k === x.state);
     };
-    const s = v.dir === 'desc' ? -1 : 1;
+    const cmp = (a, b) => {
+      if (v.sort === 'age') return byAge(a, b);
+      if (a.k === null || b.k === null) return a.k === b.k ? byAge(a, b) : a.k === null ? 1 : -1;
+      return a.k === b.k ? byAge(a, b) : (a.k < b.k ? -1 : 1) * s;
+    };
     return all.filter((x) => (!q || String(x.issue).includes(q) || String(x.title || '').toLowerCase().includes(q))
         && (!v.state || x.state === v.state) && (!v.pri || prio(x) === v.pri) && (!v.area || x.areas.includes(v.area)) && (!v.label || list(x.labels).includes(v.label))
         && (!v.by || byRole(x) === v.by))
-      .map((x) => [x, key(x)]).sort((a, b) => (a[1] === b[1] ? (a[0].issue - b[0].issue) * s : a[1] < b[1] ? -1 : 1)).map((x) => x[0]);
+      .map((x) => { const t = Date.parse(x.created || ''); return { x, k: v.sort === 'age' ? 0 : key(x), t: Number.isNaN(t) ? null : t }; })
+      .sort(cmp).map((r) => r.x);
   }
   // The pinned order with these issues first, ahead of the pins already there.
   const pinnedFirst = (ns) => ns.concat(list((ctl() || {}).order).map(String).filter((n) => !ns.includes(n)));
@@ -611,7 +643,11 @@
     // The age moves with the Board's clock (since), as a refresh that changes only readAt draws no row again.
     const age = h('span', 'board-from rules-age', Number.isNaN(t0) ? 'age not known' : '');
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
-    li.append(age, S.ctx.chip(stateWord(x), { blocked: 'bad', you: 'warn', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet'));
+    const tone = { blocked: 'bad', you: 'warn', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet';
+    const stateChip = x.state === 'rule' && x.rule && S.ctx.text && typeof S.ctx.text.named === 'function'
+      ? (() => { const c = S.ctx.chip('Skipped by a rule: ', tone); c.lastChild.append(S.ctx.text.named('rule', x.rule)); return c; })()
+      : S.ctx.chip(stateWord(x), tone);
+    li.append(age, stateChip);
     if (x.state === 'split' && x.waiting) li.append(S.ctx.chip(`waits for ${plural(x.waiting, 'part', 'parts')}`, 'quiet'));
     // Pinned in the order and still in the record's held list: the engine skips it until it is queued.
     const c = ctl() || {}, is = (n) => String(n) === String(x.issue);

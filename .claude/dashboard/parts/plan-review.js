@@ -368,6 +368,29 @@
     bar.append(label, count, selBtn, allBtn);
     return bar;
   }
+  function redraftRowEl(h, ctx, api, fill, accepted, open, issues) {
+    const { plan } = api;
+    const row = h('div', 'plan-bar-row plan-review-redraft');
+    const draft = draftAction(plan, api.busy, issues.length, plan.filing);
+    const label = `Re-draft with ${accepted} accepted finding${accepted === 1 ? '' : 's'}`;
+    const btn = api.button(h, label, 'btn btn-sm btn-ok', 'plan-review-redraft', Boolean(draft.why), () => {
+      api.dismiss();
+      api.draft(plan);
+    });
+    btn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, api.seat));
+    row.append(btn);
+    if (draft.why) row.append(fill(h('small', 'board-from'), draft.why));
+    if (open > 0) row.append(fill(h('span', 'board-from'), `${open} still open. A re-draft ends this round, so decide on them first.`));
+    return row;
+  }
+  function stickyControlsEl(h, ctx, api, fill, round, rows) {
+    const { showRedraft, showBulk, accepted, open, issues } = rows;
+    if (!showRedraft && !showBulk) return null;
+    const sticky = h('div', 'plan-review-sticky');
+    if (showRedraft) sticky.append(redraftRowEl(h, ctx, api, fill, accepted, open.length, issues));
+    if (showBulk) sticky.append(bulkBarEl(h, api, round, open, selectionOf(api.dr.reviewSel, api.plan.id, round)));
+    return sticky;
+  }
   function resultsEl(h, ctx, api, fill) {
     const { plan, dr } = api;
     const results = h('div');
@@ -389,13 +412,19 @@
     results.append(meta);
     if (round.reason || why) results.append(fill(h('div', 'why-block'), round.reason || why));
     if (left) results.append(h('div', 'board-from', 'Unread findings: ' + left));
-    if (round.state === 'done' && round.findings.length) {
-      results.append(fill(h('div', 'board-from plan-review-hint'), 'Accept finding records your decision. Update the plan with Revise plan or Edit draft before filing.'));
-    }
     const open = round.findings.filter((f) => !dispOf(f));
+    const accepted = round.findings.filter((f) => dispOf(f)?.state === 'accept');
+    const issues = window.PLAN_FILE.batchOf(plan).list;
+    const showRedraft = round.state === 'done' && staleByAccept(round) && accepted.length > 0;
+    if (decidable && open.length && !accepted.length) {
+      results.append(fill(h('div', 'board-from plan-review-hint'), 'Accept finding records your decision. Then click Re-draft here to put it in the plan.'));
+    }
     const selSet = pruneSel(dr, plan.id, round);
-    if (decidable && open.length) results.append(bulkBarEl(h, api, round, open, selectionOf(dr.reviewSel, plan.id, round)));
-    const cards = h('div'), issues = window.PLAN_FILE.batchOf(plan).list;
+    const sticky = stickyControlsEl(h, ctx, api, fill, round, {
+      showRedraft, showBulk: Boolean(decidable && open.length), accepted: accepted.length, open, issues,
+    });
+    if (sticky) results.append(sticky);
+    const cards = h('div');
     cards.id = 'drawer-findings';
     cards.append(...round.findings.map((f) => findingCardEl(h, ctx, api, fill, round, decidable, selSet, issues, f)));
     results.append(cards);

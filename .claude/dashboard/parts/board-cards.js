@@ -52,16 +52,27 @@
   }
   function chipsOf(x) {
     // The four states an owner can change, each in one word everywhere: Held by you, Held by a label, Skipped by a rule
-    // (a standing rule of Conveyor's own and one not picked for a reason named too), Waiting on #N.
-    return issues(x.reasons).map((r) => ({
-      split: splitHold(x),
-      you: r.split && splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${S.ctx.text.ruleName(r.rule)}`, standing: `Skipped by a rule: ${S.ctx.text.ruleName(r.rule) || 'Conveyor\'s own'}`,
-      waits: `Waiting on ${issues(r.waitsFor).map(S.ctx.depRef).join(', ')}`,
-      // A split's umbrella the record does not hold (its hold failed, or a release before control release refused it) is held by its closed card: that chip names the slices.
-      card: r.step === 'blocked' ? 'Card blocked (Needs you)' : (r.step === 'closed' && !kinds(x).includes('you') && splitHold(x))
-        || (r.notPushed === true ? 'Landed, not pushed' : r.step === 'landed' && Number.isInteger(r.open) && r.open > 0 ? `Landed, open for ${r.open} item(s)` : `Card ${r.step || 'open'}`),
-      parent: 'Waits for its parent card to land', approve: 'Approve before build (Needs you)', other: 'Skipped by a rule',
-    }[r.kind]));
+    // (only when a rule is named), Waiting on #N. Unknown or unnamed reasons show Held: reason not known.
+    const R = window.DASH_REASONS, ruleName = S.ctx.text.ruleName;
+    return issues(x.reasons).map((r) => {
+      if (!r || typeof r !== 'object') return R.UNKNOWN_REASON;
+      const rule = R.namedRule(r, ruleName), open = R.landedOpenCount(x, r);
+      const map = {
+        split: splitHold(x),
+        you: r.split && splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ? 'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'),
+        label: `Held by a label: ${r.label}`,
+        rule: rule ? `Skipped by a rule: ${rule}` : R.UNKNOWN_REASON,
+        standing: rule ? `Skipped by a rule: ${rule}` : R.UNKNOWN_REASON,
+        waits: `Waiting on ${issues(r.waitsFor).map(S.ctx.depRef).join(', ')}`,
+        // A split's umbrella the record does not hold (its hold failed, or a release before control release refused it) is held by its closed card: that chip names the slices.
+        card: r.step === 'blocked' ? 'Card blocked (Needs you)' : (r.step === 'closed' && !kinds(x).includes('you') && splitHold(x))
+          || (r.notPushed === true ? 'Landed, not pushed' : open !== null ? R.landedOpenText(open) : `Card ${r.step || 'open'}`),
+        parent: 'Waits for its parent card to land',
+        approve: 'Approve before build (Needs you)',
+        other: R.UNKNOWN_REASON,
+      };
+      return Object.hasOwn(map, r.kind) ? map[r.kind] : R.UNKNOWN_REASON;
+    });
   }
   // An umbrella is never picked: the engine never drops its hold on a release (splitrefuse, lib/control.sh), so it has no Queue. A card that
   // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
@@ -366,10 +377,10 @@
       b.setAttribute('aria-pressed', String(armed));
       if (armed) b.dataset.armed = '';
       card.append(b);
-    } else if (kinds(item).includes('standing')) {
-      const r = issues(item.reasons).find((x) => x.kind === 'standing');
-      card.append(h('p', 'board-why', `Skipped by a rule of Conveyor's own (${(r && S.ctx.text.ruleName(r.rule)) || 'not named'}): you cannot queue it from the Board.`));
-    } else if (kinds(item).includes('rule')) {
+    } else if (issues(item.reasons).some((x) => x && x.kind === 'standing' && window.DASH_REASONS.isNamedRule(x, S.ctx.text.ruleName))) {
+      const r = issues(item.reasons).find((x) => x && x.kind === 'standing' && window.DASH_REASONS.isNamedRule(x, S.ctx.text.ruleName));
+      card.append(h('p', 'board-why', `Skipped by a rule of Conveyor's own (${window.DASH_REASONS.namedRule(r, S.ctx.text.ruleName)}): you cannot queue it from the Board.`));
+    } else if (issues(item.reasons).some((x) => x && x.kind === 'rule' && window.DASH_REASONS.isNamedRule(x, S.ctx.text.ruleName))) {
       // The rule is changed in Rules: the link opens that tab.
       const p = h('p', 'board-why', 'Skipped by a rule: change it in ');
       p.append(rulesLink(), ' to queue it.');
@@ -418,14 +429,15 @@
   // The chip of a Held card's reason r (its words t, chipsOf): a split's hold names its slice cards as card chips in the
   // Inspector (splitChip) or as a compact part count on list rows (splitCompactChip); a rule's skip names its rule as code.
   function heldChip(item, r, t, compact = false) {
-    const tone = r.kind === 'you' ? 'warn' : 'quiet';
-    if ((r.kind === 'split' || r.kind === 'you' || r.kind === 'card') && t === splitHold(item)) {
+    const R = window.DASH_REASONS, kind = r && r.kind, tone = kind === 'you' ? 'warn' : 'quiet';
+    if ((kind === 'split' || kind === 'you' || kind === 'card') && t === splitHold(item)) {
       return compact ? splitCompactChip(item, 'info') : splitChip(item, tone);
     }
     const mk = compact ? metaChip : S.ctx.chip;
-    if ((r.kind !== 'rule' && r.kind !== 'standing') || typeof r.rule !== 'string' || !r.rule) return mk(t, tone);
+    const rule = R.isNamedRule(r, S.ctx.text.ruleName) ? R.namedRule(r, S.ctx.text.ruleName) : '';
+    if (!rule) return mk(t, tone);
     const c = mk('Skipped by a rule: ', tone);
-    c.lastChild.append(S.ctx.text.named('rule', S.ctx.text.ruleName(r.rule)));
+    c.lastChild.append(S.ctx.text.named('rule', rule));
     return c;
   }
   // Queue status tags shared by compact list rows and the Issue Inspector: wait/forced/pinned chips plus queueTags().
@@ -446,8 +458,8 @@
     if (item.retried) tags.append(metaChip('Retried', 'quiet'));
     if (col === 'held') chipsOf(item).forEach((t, i) => {
       const r = issues(item.reasons)[i];
-      const c = r.kind === 'waits' ? waitingChip(issues(r.waitsFor), item.url, item.waitsOn, true) : heldChip(item, r, t, true);
-      c.dataset.reason = r.kind; tags.append(c);
+      const c = r && r.kind === 'waits' ? waitingChip(issues(r.waitsFor), item.url, item.waitsOn, true) : heldChip(item, r, t, true);
+      c.dataset.reason = r && typeof r.kind === 'string' && r.kind ? r.kind : 'other'; tags.append(c);
     });
     else queueStatusTags(tags, item, true);
     return tags;

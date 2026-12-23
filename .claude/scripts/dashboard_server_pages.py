@@ -23,31 +23,19 @@ import dashboard_server_base as _base
 import dashboard_server_bundle as _bundle
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
+import dashboard_server_notes as _notes
 import dashboard_server_ssh as _ssh
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_policy as _term_policy
+
+is_filed = _notes.is_filed
+notes_lock = _notes.notes_lock
+price_model = _notes.price_model
 
 
 def _norm_path(raw):
     """Normalize a URL path (percent-decode, collapse leading/extra slashes and dot segments, lowercase) for policy checks."""
     return posixpath.normpath('/' + urllib.parse.unquote(raw).lstrip('/')).lower()
-
-
-def notes_lock(path):
-    """The lock file serve appends its price notes to the plugin-bugs.md path under (noprice.lock beside it, noprice(),
-    lib/control.sh), opened: the caller takes the lock on it, and closing it frees the lock."""
-    return open(os.path.join(os.path.dirname(path), 'noprice.lock'), 'a')
-
-
-def price_model(line):
-    """The model a note of the Foreman's for a model with no built-in price names (NOTE_PRICE), else None."""
-    m = _control.NOTE_PRICE.search(line)
-    return m.group('model') if m else None
-
-
-def is_filed(line):
-    """Whether the note line names the issue it was filed as (NOTE_FILED, the control part's)."""
-    return bool(_control.NOTE_FILED.search(line))
 
 
 # GET /perf, /tuning and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
@@ -725,17 +713,17 @@ class Pages:
         self.reply(200, 'kept')
 
     def plugin_note(self, act):
-        """POST /plugin-dismiss, /plugin-preview or /plugin-file, each {file, line}, /plugin-file with {title, body} too:
+        """POST /plugin-dismiss, /plugin-preview or /plugin-file, each {file, line}, /plugin-file with {title, body} and optional {accepted} too:
         one note of the Plugin problems pane. file must be a plugin-bugs.md the Board read (the Health part of data.js names it), so no other
         file can be read or written; line is the note, whole. Same checks and order as /answer: the login again once the body is in (401).
         dismiss removes the first line of file that is line, and with a filed price note's line the note of that model
         it was filed from too; every other line stays; nothing is filed and gh is not run. preview answers the
         issue the note proposes as JSON {title, body, repo} (note_issue(), plugin_repo()) and writes nothing. file files the issue the owner
-        confirmed, with its edited title and body: conveyor/privacy/check.sh first, where a hit files nothing and the reply names each hit
-        (422); then the issue is created on the repository .claude-plugin/plugin.json names, through conveyor.sh gh-write (the engine's
+        confirmed, with its edited title and body: conveyor/privacy/check.sh first, where any unaccepted hit (or any token hit) files nothing and the reply names each hit
+        (422); accepted non-token hits are passed on for this filing only; then the issue is created on the repository .claude-plugin/plugin.json names, through conveyor.sh gh-write (the engine's
         privacy gate, gh_write(), lib/issues.sh) run on this machine's checkout (board_main()); only once gh answers the new issue's link is
         the note removed, as dismiss removes it, and the reply is that link (or note_remove()'s 502). A failed gh call leaves the note and
-        the reply is gh's error (502). A note that names the issue it was filed as (NOTE_FILED) is neither previewed nor filed (409), nor is
+        the reply is gh's error (502). A note that names the issue it was filed as (filed_note()) is neither previewed nor filed (409), nor is
         a price note whose model a filed line of the file names; a filed line can be dismissed, and takes that model's price note with it."""
         if not self.own_page():
             return self.send_error(403)
@@ -745,11 +733,7 @@ class Pages:
         body = self.json_body(_base.MAX_FILE_BODY if act == 'file' else _base.MAX_DISMISS_BODY)
         if body is None:
             return None
-        if set(body) != ({'file', 'line', 'title', 'body'} if act == 'file' else {'file', 'line'}) \
-                or not all(isinstance(body[k], str) for k in body) \
-                or not body['line'].startswith('- ') or '\n' in body['line'] or '\r' in body['line']:
-            return self.send_error(400)
-        if act == 'file' and (not body['title'].strip() or '\n' in body['title'] or '\r' in body['title']):
+        if not _notes.plugin_note_body_ok(act, body):
             return self.send_error(400)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, f'log in to {act} a note')
@@ -788,7 +772,7 @@ class Pages:
             return self.reply(500, 'the note could not be read: %s' % (getattr(e, 'strerror', None) or e))
         if body['line'] not in lines:
             return self.reply(409, 'that note is no longer in the file; nothing was changed')
-        if act != 'dismiss' and _control.NOTE_FILED.search(body['line']):
+        if act != 'dismiss' and is_filed(body['line']):
             return self.reply(409, 'that note names the issue it was filed as; nothing was filed')
         # Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the price note: a page that
         # still shows the note (a preview open from before) must not file the model's note a second time.
@@ -814,21 +798,31 @@ class Pages:
         was filed."""
         plugin_repo, privacy_hits, board_main, PLUGIN_ROOT, GH_LIMIT = (
             _control.plugin_repo, _control.privacy_hits, _control.board_main, _control.PLUGIN_ROOT, _base.GH_LIMIT)
+        if not user or self.authed() != user:
+            return self.reply(401, 'log in to file a note')
+        try:
+            accepted = _notes.parse_accepted_hits(body['accepted']) if 'accepted' in body else []
+        except (TypeError, ValueError) as e:
+            return self.reply(400, f'nothing was filed: {e}')
         try:
             repo, hits = plugin_repo(), privacy_hits(body['title'], body['body'])
         except ValueError as e:
             return self.reply(500, f'nothing was filed: {e}')
-        if hits:
-            return self.reply(422, 'nothing was filed: the privacy check found ' + '; '.join(hits))
+        matched, unaccepted = _notes.partition_accepted(hits, accepted)
+        if unaccepted:
+            n = len(unaccepted)
+            return self.json_reply(422, {'error': f'nothing was filed: the privacy check found {n}{" unaccepted" if accepted else ""} {"hit" if n == 1 else "hits"}', 'hits': hits})
         try:
             main = board_main()
         except ValueError as e:
             return self.reply(500, f'nothing was filed: {e}')
         try:
-            r = subprocess.run(['bash', os.path.join(PLUGIN_ROOT, 'conveyor', 'conveyor.sh'), 'gh-write', 'issue', 'create',
-                                '--repo', repo, '--title', body['title'], '--body-file', '-'],
-                               cwd=main, env=dict(os.environ, CONVEYOR_MAIN=main), input=body['body'],
-                               capture_output=True, text=True, timeout=GH_LIMIT, check=False)
+            with _notes.accepted_temp_file(matched) as accept_path:
+                env = dict(os.environ, CONVEYOR_MAIN=main, **({'PRIVACY_ACCEPT_FILE': accept_path} if accept_path else {}))
+                r = subprocess.run(['bash', os.path.join(PLUGIN_ROOT, 'conveyor', 'conveyor.sh'), 'gh-write', 'issue', 'create',
+                                    '--repo', repo, '--title', body['title'], '--body-file', '-'],
+                                   cwd=main, env=env, input=body['body'],
+                                   capture_output=True, text=True, timeout=GH_LIMIT, check=False)
         except (OSError, subprocess.SubprocessError) as e:
             return self.reply(502, f"nothing was filed: the issue could not be created: {getattr(e, 'strerror', None) or e}")
         url = next((x for x in reversed(r.stdout.split())
@@ -836,7 +830,7 @@ class Pages:
         if r.returncode or not url:
             said = (r.stderr.strip() or r.stdout.strip() or f'exit {r.returncode}').splitlines()[-1]
             return self.reply(502, f'nothing was filed: the issue could not be created: {said}')
-        print(f'dashboard: plugin problem filed as {url} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
+        print(f'dashboard: plugin problem filed as {url} by {user} from {self.client_address[0]}{_notes.accepted_counts_note(matched)}', file=sys.stderr, flush=True)
         return url
 
     def note_remove(self, body, path, url, user, repos):

@@ -1349,6 +1349,18 @@ test('Plan queued filing shows Queued on released children, Held as the parent o
   assert.equal($(w, '#plan-file-queue'), null);
 });
 
+// Bug it catches (#4002): the Plan page did not show the draftRepair notice when a draft's issues block had quotes repaired.
+test('Plan document view shows draftRepair notice only when present', async () => {
+  const repaired = await page({ ...PLAN, batchFresh: true, draftRepair: '10 quote marks repaired' });
+  const bar = $(repaired, '.plan-draft-repair');
+  assert.ok(bar, 'repair summary bar renders when draftRepair is set');
+  assert.match(bar.textContent, /Draft repaired/);
+  assert.match(bar.textContent, /10 quote marks repaired/);
+
+  const clean = await page({ ...PLAN, batchFresh: true });
+  assert.equal($(clean, '.plan-draft-repair'), null, 'no repair bar renders when draftRepair is absent');
+});
+
 // Bug it catches (#3926, E1): Found issue and Checked · no issue omitted queue: true when resuming a stopped queued
 // filing, so the confirmation claimed "All stay held." and the server skipped the release-right check and ruling log.
 test('Plan recovery buttons keep queue: true on a stopped queued filing and disable without release right', async () => {

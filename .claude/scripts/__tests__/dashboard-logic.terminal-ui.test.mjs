@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
+const SETUP_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-research-setup.js'), 'utf8');
 const MODALS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-modals.js'), 'utf8');
 const WS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ws.js'), 'utf8');
 const STATE_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-state.js'), 'utf8');
@@ -30,6 +31,7 @@ function loadChrome() {
 function loadModals() {
   const window = {};
   new Function('window', SRC)(window);
+  new Function('window', SETUP_SRC)(window);
   new Function('window', MODALS_SRC)(window);
   return window.DASH_TERM_MODALS;
 }
@@ -737,4 +739,78 @@ test('switchActive runs hooks per transition reason, preserves saved session on 
   const stBad = { activeId: 's-1' };
   assert.throws(() => switchActive(stBad, 's-2', 'bogus'), /Unknown active tab switch reason/);
   assert.equal(stBad.activeId, 's-1');
+});
+
+// Bug it catches (#4011 slice 2): pure Research lane setup helpers misclassified eligible, registered,
+// no-checkout, invalid-pack, invalid-host, or already-configured projects or dropped effort from setup payload.
+test('Research lane setup helpers handle default, registered, exception, and configured states', () => {
+  const modals = loadModals();
+  const base = {
+    newKind: 'lane-research',
+    researchClis: {},
+    researchSetup: {
+      fresh: { status: 'setup', folder: '/srv/fresh-research', registered: false, defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium' },
+      reg: { status: 'setup', folder: '/srv/custom-wt', registered: true, defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium' },
+      remote: { status: 'no-checkout', error: 'remote has no main checkout on this machine.' },
+      badp: { status: 'invalid-pack', error: 'lanes.research in .conveyor/project.json for badp is invalid.' },
+      badh: { status: 'invalid-host', error: 'lanes.research in conveyor/host.json for badh is invalid.' },
+    },
+  };
+  assert.equal(modals.isResearchSetupEligible(base, 'fresh'), true);
+  assert.equal(modals.isResearchSetupEligible(base, 'reg'), true);
+  assert.equal(modals.isResearchSetupEligible(base, 'remote'), false);
+  assert.equal(modals.isResearchSetupEligible(base, 'badp'), false);
+  assert.equal(modals.isResearchSetupEligible(base, 'badh'), false);
+  assert.equal(modals.isResearchSetupEligible({ ...base, researchClis: { fresh: 'codex' } }, 'fresh'), false);
+
+  assert.deepEqual(modals.choiceSummaryFor(base, 'fresh', 'claude'), {
+    title: 'Set up Research lane',
+    desc: 'Creates /srv/fresh-research and saves your choice on this machine. Commits nothing to fresh.',
+  });
+  assert.deepEqual(modals.choiceSummaryFor(base, 'reg', 'claude'), {
+    title: 'Set up Research lane',
+    desc: 'Uses /srv/custom-wt and saves your choice on this machine. Commits nothing to reg.',
+  });
+  assert.equal(modals.choiceSummaryFor(base, 'remote', 'claude').title, 'Research lane · No local checkout');
+  assert.equal(modals.choiceSummaryFor(base, 'badp', 'claude').title, 'Research lane · Invalid setting');
+  assert.match(modals.choiceSummaryFor(base, 'badp', 'claude').desc, /\.conveyor\/project\.json/);
+  assert.equal(modals.choiceSummaryFor(base, 'badh', 'claude').title, 'Research lane · Invalid setting');
+  assert.match(modals.choiceSummaryFor(base, 'badh', 'claude').desc, /conveyor\/host\.json/);
+
+  assert.deepEqual(modals.buildResearchSetupPayload('fresh', 'claude', 'claude-fable-5-2', 'medium'), {
+    repo: 'fresh', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium',
+  });
+  assert.deepEqual(modals.buildResearchSetupPayload('fresh', 'antigravity', 'gemini-4-neon-high', ''), {
+    repo: 'fresh', cli: 'antigravity', model: 'gemini-4-neon-high',
+  });
+  // Bug it catches (#4011 slice 3): newFolder flag omitted or dirty-branch summary dropped branch/pluralized file count.
+  assert.deepEqual(modals.buildResearchSetupPayload('fresh', 'claude', 'claude-fable-5-2', 'medium', true), {
+    repo: 'fresh', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium', newFolder: true,
+  });
+  assert.equal(modals.researchDirtySummary(null), null);
+  assert.deepEqual(modals.researchDirtySummary({ folder: '/srv/old-wt', branch: 'wip', changedFiles: 1 }), {
+    title: 'Registered folder has changes',
+    desc: '/srv/old-wt is on branch wip with 1 changed file. Choose Use a new folder to leave it untouched and register a new folder, or Cancel.',
+  });
+  assert.deepEqual(modals.researchDirtySummary({ folder: '/srv/old-wt', branch: 'feature/x', changedFiles: 3 }), {
+    title: 'Registered folder has changes',
+    desc: '/srv/old-wt is on branch feature/x with 3 changed files. Choose Use a new folder to leave it untouched and register a new folder, or Cancel.',
+  });
+  // Bug it catches (E2, #4011 slice 3): dirty summary/note contradicted the Use a new folder / Try again button text.
+  assert.deepEqual(modals.researchDirtySummary({ folder: '/srv/old-wt', branch: 'feature/x', changedFiles: 3 }, true), {
+    title: 'Registered folder has changes',
+    desc: '/srv/old-wt is on branch feature/x with 3 changed files. Choose Try again to leave it untouched and register a new folder, or Cancel.',
+  });
+  const dirtyState = {
+    newKind: 'lane-research',
+    researchClis: {},
+    researchSetup: {
+      fresh: { status: 'setup', folder: '/srv/old-wt', registered: true, defaultCli: 'claude', defaultModel: 'claude-fable-5-2' },
+    },
+    researchSetupDirty: { repo: 'fresh', folder: '/srv/old-wt', branch: 'feature/x', changedFiles: 3 },
+  };
+  assert.deepEqual(modals.choiceSummaryFor(dirtyState, 'fresh', 'claude'), {
+    title: 'Choose a new Research lane folder',
+    desc: 'Leaves /srv/old-wt untouched, registers a new folder beside fresh, and saves your choice on this machine. Commits nothing to fresh.',
+  });
 });

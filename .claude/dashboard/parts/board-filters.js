@@ -147,7 +147,7 @@
   // null when the open issues were not listed.
   // heldBack: how many of Held's cards a hold keeps back; a card landed and not pushed, or landed and open for unmet
   // items (landedOpen), waits for no hold. null when the open issues were not listed.
-  const isLandedOpen = (x) => Number.isInteger(x.landedOpen) && x.landedOpen > 0;
+  const isLandedOpen = (x) => window.DASH_REASONS.landedOpenCount(x) !== null;
   const heldBack = (held) => (Array.isArray(held) ? held.filter((x) => !notPushed(x) && !isLandedOpen(x)).length : null);
   function queueEmpty(held) {
     const h = S.ctx.h, li = h('li', 'board-empty board-queue-empty'), n = heldBack(held);
@@ -181,18 +181,24 @@
   const ownCols = (d) => ({ building: issues(d.building), review: issues(d.review),
     needs: issues(d.waiting).map((x) => Object.assign({ waiting: true }, x)).concat(issues(d.blocked)), landed: issues(d.landed) });
   // The group of a held card: its first reason; a label is a group of its own.
-  // Conveyor's own standing rules and an issue not picked for a reason named are skipped by a rule too: one group.
+  // Conveyor's own standing rules that name a rule are skipped by a rule too: one group.
   // A split comes first even when the owner also held the issue.
   // An issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's landedOpen), waits
   // for no one: a group of its own, apart from those that wait for the owner.
+  const KNOWN_GROUPS = new Set(['split', 'you', 'card', 'parent', 'waits', 'approve']);
   function groupOf(x) {
     if (isLandedOpen(x)) return 'landedOpen';
-    const r = issues(x.reasons)[0] || { kind: 'other' };
-    return r.kind === 'label' ? `label:${r.label}` : r.kind === 'standing' || r.kind === 'other' ? 'rule' : r.kind === 'you' && r.split ? 'card' : r.kind;
+    const R = window.DASH_REASONS, r = issues(x.reasons)[0];
+    if (!r || typeof r !== 'object') return 'other';
+    if (r.kind === 'label') return `label:${r.label}`;
+    if (R.isNamedRule(r)) return 'rule';
+    if (r.kind === 'you' && r.split) return 'card';
+    return KNOWN_GROUPS.has(r.kind) ? r.kind : 'other';
   }
   function groupTitle(key) {
     if (key.startsWith('label:')) return `Held by a label: ${key.slice(6)}`;
-    return { split: 'Split into parts', you: 'Held by you', rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', landedOpen: 'Landed, open for unmet items' }[key] || key;
+    const R = window.DASH_REASONS;
+    return { split: 'Split into parts', you: 'Held by you', rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', other: R.UNKNOWN_REASON, landedOpen: R.LANDED_OPEN_GROUP }[key] || key;
   }
   // The help line under a held group's heading, for a group whose heading alone does not say enough; null for the others.
   const groupHelp = (key) => ({ card: 'Each of these issues has a card that landed, is blocked or was stopped. The chip on the issue says which.' }[key] || null);
