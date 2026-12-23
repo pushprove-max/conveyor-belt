@@ -24,7 +24,9 @@
 // Serena Conveyor gave the session (./mcp.mjs). Only a session with an answer form can submit it with finish.
 // Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
 // The same answer in-process: decide() (its tests call it, one Node for many calls).
+import { execFileSync } from "node:child_process"
 import { lstatSync, readFileSync, readlinkSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { dirname, isAbsolute, resolve } from "node:path"
 import { abs, screen, settingsclear } from "../opencode/screen.mjs"
 import { ismcp, mcpwhy } from "./mcp.mjs"
@@ -96,6 +98,14 @@ const lead = (base, p) => {
   }
   return out || "/"
 }
+// Use the guard reader for redirects, substitutions and commands handed to another shell.
+const reader = fileURLToPath(new URL("../guards/lib/cmd-reader.sh", import.meta.url))
+const commandPaths = (command) => {
+  const result = execFileSync("bash", ["-c", '. "$1" && cmd_read "$(cat)" paths', "agy", reader],
+    { input: command, encoding: "utf8", stdio: "pipe" })
+  return result.split("\0")
+}
+
 // The words of the command line c as a shell splits them, or why it is refused (a string). It knows only plain words,
 // '...' and "..." with no $, ` or \ inside: any other shell syntax (a chain, a pipe, a redirect, a substitution, a
 // glob, an escape, a tilde, a comment, a newline) is refused, as the shell would then do more than run one command.
@@ -283,14 +293,14 @@ export const decide = (settings, dir, read) => { try {
   }
   if (WRITES.has(tool) && (typeof input.file_path !== "string" || input.file_path === ""))
     no(`conveyor: this ${tool} call names no file (Path or TargetFile), so no guard can screen it: refused`)
-  // The hooks file is the guard: a call on it, or on the folder it is in, could undo it. A command is refused when it
-  // names .agents anywhere; a file tool when its path, with its `..` taken off first or as the call gave it, leads to
-  // the hooks file (a hard link to it too) or into the worktree's .agents folder (through()), or cannot be walked, or
-  // when the folder cannot be found.
+  // Check command paths and file tools against the same folder and hooks file, including links.
   const folder = id(abs(dir, ".agents")), hooks = new Set([folder, id(abs(dir, ".agents/hooks.json"))].filter((x) => x !== null))
-  const inhooks = (p) => folder === null || through(cwd, p, hooks) !== false
-  if (tool === "run_command" ? String(input.command ?? "").includes(".agents")
-    : [input.file_path, input.path, given.file_path, given.path].some((p) => typeof p === "string" && p !== "" && inhooks(p)))
+  // An expansion can change which folder a literal .agents component reaches.
+  const inhooks = (p) => folder === null || through(cwd, p, hooks) !== false ||
+    (tool === "run_command" && /[$`*?\[]/.test(p) && /(?:^|[/}`)*?])\.agents(?:$|[/$`*?\[])/.test(p))
+  const paths = tool === "run_command" ? commandPaths(input.command)
+    : [input.file_path, input.path, given.file_path, given.path]
+  if (paths.some((p) => typeof p === "string" && p !== "" && inhooks(p)))
     no("conveyor: this call names .agents/, which holds the card's guard hook (.agents/hooks.json): refused")
   if (settingsclear(settings, dir, map[0], input)) yes()
   const rewrite = screen(settings, dir, cwd, call.conversationId, map[0], input)

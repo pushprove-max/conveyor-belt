@@ -18,6 +18,7 @@
 # substitutions $(...), backticks, process substitutions <(...) / >(...), and
 # unquoted here-document substitutions are extracted and parsed as commands.
 # Arithmetic << inside $((...)), ((...)) or $[...] is a shift, not a heredoc.
+# cmd_read <command> paths prints NUL-separated path candidates, including redirects.
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
@@ -39,13 +40,36 @@ sub is_interp {
 }
 my %DATA_PRODUCERS = map { $_ => 1 } qw(echo printf);
 
+my $paths = ($ARGV[0] // "") eq "paths";
 my @RECORDS;
 my %WRITTEN;
 my $CWD = "";
 
+our $shell_depth;
 sub emit {
   my ($kind, @args) = @_;
+  if ($paths && $kind eq "code") {
+    # An interpreter string can be a filename or a command handed to the shell.
+    while ($args[1] =~ /(["\x27])([^\n]*?)\1/g) {
+      my $s = $2;
+      emit_paths($s);
+      run_text($s, $shell_depth + 1, 1) if $s =~ /[\s<>;&|]/;
+    }
+    return;
+  }
   push @RECORDS, [$kind, @args];
+}
+
+sub emit_paths {
+  for my $word (@_) {
+    next if $word eq "";
+    print $word, "\0";
+    my $p = $word;
+    $p =~ s/^(?:--?[\w-]+|\w+)=//;
+    $p =~ s{^\$(?:PWD|\{PWD\})/}{};
+    print "$p\0" if $p ne $word;
+    print "$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
+  }
 }
 
 sub basename_of {
@@ -346,6 +370,7 @@ sub parse_shell {
     $cur_cmd->{kw_lead} = 0;
 
     if ($cur_cmd->{is_for_hdr}) {
+      emit_paths($w) if $paths;
       if ($expect_in && $w eq "in") {
         $expect_in = 0;
         $in_case_pat = 1 if $case_depth > 0;
@@ -787,5 +812,5 @@ sub read_heredocs {
 '
 
 cmd_read() {
-  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_ANALYZE_PL}"
+  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_ANALYZE_PL}" -- "${2-}"
 }

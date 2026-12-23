@@ -239,13 +239,24 @@ opt_is() { # <--long-option>...: an argument is one of these, or the start of on
   done
   return 1
 }
+# PWD expands before Git applies any -C options, in each possible shell folder.
+# A quoted literal or a reassignment makes the stripped word ambiguous.
+GS_PWD=1
+case "$COMMAND" in *PWD=*|*"'$"*PWD*|*'\$'*PWD*) GS_PWD=0 ;; esac
+gs_git_dir() {
+  case "$2" in
+    '$PWD'|'${PWD}') [ "$GS_PWD" = 1 ] && printf '%s' "$3" ;;
+    QUOTED|BT) ;;
+    *) gs_dir "$1" "$2" "$GS_HOME" ;;
+  esac
+}
 gs_stage() { # <possible directory> <git arguments>
-  local d=$1 sub w paths=0
+  local d=$1 base=$1 sub w paths=0 reason
   local -a ARGS
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      -C) d=$(gs_dir "$d" "${2-}" "$GS_HOME"); case "${2-}" in QUOTED|BT) d="" ;; esac; shift ;;
+      -C) d=$(gs_git_dir "$d" "${2-}" "$base"); shift ;;
       -C*) d="" ;;
       -c|--namespace|--config-env|--git-dir|--work-tree) shift ;;
       --) return ;;
@@ -284,16 +295,20 @@ gs_stage() { # <possible directory> <git arguments>
         *) continue ;;
       esac
     fi
-    if [ -z "$d" ] || gs_lane "$d" || gs_foreman 2>/dev/null; then
-      echo "Blocked: git $sub $w can stage unrelated changes in the Foreman or Fast lane. Name the files with git add -- <file1> <file2> and commit the staged changes." >&2
-      exit 2
+    if [ -z "$d" ]; then
+      gs_lane "$GS_CWD" || gs_foreman 2>/dev/null || return 0
+      reason="the hook cannot tell which folder git $sub $w will stage from in this Foreman or Fast lane session"
+    else
+      gs_lane "$d" || gs_foreman 2>/dev/null || return 0
+      reason="git $sub $w can stage unrelated changes in the Foreman or Fast lane"
     fi
-    return
+    echo "Blocked: $reason. Name the files with git add -- <file1> <file2> and commit the staged changes." >&2
+    exit 2
   done
 }
 gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS for staging and push checks
   # A redirection's descriptor is a number or a {name} (bash's named descriptor: {fd}>/dev/null cd ...).
-  local i=0 n=${#SEG[@]} CALL D w a=() F='([0-9]*|\{[A-Za-z_][A-Za-z0-9_]*\})'
+  local i=0 j n=${#SEG[@]} CALL D base w a=() F='([0-9]*|\{[A-Za-z_][A-Za-z0-9_]*\})'
   local R='^('$F'[<>]|'$'\x1f''>)' OP='^'$F'[<>'$'\x1f'']+$'
   while [ "$i" -lt "$n" ]; do # assignments, keywords and redirections before the command word
     w=${SEG[i]}
@@ -307,6 +322,7 @@ gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS for staging an
     if [[ $w =~ $R ]]; then [[ $w =~ $OP ]] && i=$((i + 1)); else a+=("$w"); fi
   done
   if CD_TARGET=$(cd_target "${a[@]}"); then
+    case "$CD_TARGET" in '$PWD'|'${PWD}') [ "$GS_PWD" = 0 ] || return 0 ;; esac
     [ -n "$CD_TARGET" ] && gs_cd "$CD_TARGET" "$GS_HOME" || GS_DS+=("")
     return 0
   fi
@@ -314,17 +330,19 @@ gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS for staging an
     *add*|*stage*|*commit*)
       for i in "${!a[@]}"; do
         case "${a[i]}" in git|*/git)
-          for D in "${GS_DS[@]}"; do gs_stage "$D" "${a[@]:i+1}"; done ;;
+          # Report an unknown cd before checking the original session folder.
+          for ((j=${#GS_DS[@]}-1; j>=0; j--)); do gs_stage "${GS_DS[j]}" "${a[@]:i+1}"; done ;;
         esac
       done ;;
   esac
   while IFS= read -r CALL; do
     CALL=${CALL#[;\&|(/]} # the separator before git
     for D in "${GS_DS[@]}"; do
+      base=$D
       set -f; set -- $CALL; set +f; shift # the git word itself
       while [ $# -gt 0 ] && [ "$1" != push ]; do
-        if [ "$1" = -C ] && [ "${2-}" != QUOTED ] && [ "${2-}" != BT ] && [ -n "$(gs_dir "$D" "${2-}" "$GS_HOME")" ]; then
-          D=$(gs_dir "$D" "$2" "$GS_HOME")
+        if [ "$1" = -C ]; then
+          D=$(gs_git_dir "$D" "${2-}" "$base")
         elif [[ $1 == -C* ]]; then D="" # a -C that cannot be followed: a variable, quoted text, a backtick, ~ or a stuck value
         fi
         # An option's value is never the subcommand: `git -C push -C "$LANE" push` pushes from the lane.

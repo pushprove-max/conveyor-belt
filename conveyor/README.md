@@ -2656,6 +2656,9 @@ An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, 
 2, it prints `{"decision": "continue", "reason": <the findings>}` and the session goes on. Otherwise it prints `{}`
 and the session ends. An `agy` review, judge call, test action or ask has no `Stop` hook.
 
+In an Antigravity card session, the guard blocks paths into the worktree's `.agents/` folder, including links.
+You can search for `config.agents` or use `list.agents` in a commit message.
+
 ## Flaky tests
 
 The flaky-test record (`flaky.json` in the state folder, `lib/flaky.sh`) keeps each time a test case failed and then
@@ -4210,7 +4213,8 @@ For `git commit`, it blocks `-a` and `--all`, including combinations such as `-a
 Card sessions outside the Fast lane keep their usual staging commands. The engine stages its own files outside the hook.
 
 The hook reads the submitted command. It does not expand aliases, run scripts or check which files a pattern matches.
-If a `cd` or `git -C` leaves the folder unknown, the hook treats it as a possible Fast lane.
+The hook reads `$PWD` as the session folder. If a `cd` or `git -C` leaves the folder unknown, the hook blocks
+pushes. It blocks the staging commands above in that case only in a marked Foreman session or a Fast lane.
 
 The Foreman's commands and hooks run `conveyor/foreman/foreman.sh`, which is Python: the script runs
 `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit status. The other Foreman scripts in

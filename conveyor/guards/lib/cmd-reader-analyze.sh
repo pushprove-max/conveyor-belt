@@ -32,6 +32,7 @@ sub split_env_s {
 
 sub run_text {
   my ($text, $depth, $line_no, $stdin) = @_;
+  local $shell_depth = $depth;
   my ($pipes) = parse_shell($text, $depth, $line_no);
   return analyze_pipelines($pipes, $depth, $stdin);
 }
@@ -110,6 +111,7 @@ sub analyze_cmd {
   my @hs_bodies = @{$cmd->{herestrings}};
 
   my @argv = @{$cmd->{argv}};
+  emit_paths(@argv, @{$cmd->{in_files}}, @{$cmd->{out_files}}) if $paths;
   my @arg_subs = @{$cmd->{arg_subs}};
   for my $file (@{$cmd->{in_files}}) {
     push @hd_bodies, written_inputs($file);
@@ -467,6 +469,10 @@ sub run_script_if_written {
 run_text($INPUT, 0, 1);
 for my $rec (@RECORDS) {
   my $kind = shift @$rec;
+  if ($paths) {
+    die "$rec->[0]\n" if $kind eq "raw";
+    next;
+  }
   print $kind, "\0", scalar(@$rec), "\0";
   print $_, "\0" for @$rec;
 }
