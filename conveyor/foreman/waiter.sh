@@ -364,6 +364,10 @@ deliver() {
   printf '%s\n' "$text" > "$FD/last-wake.txt"
   printf '%s\n' "$k" > "$FD/sent-stop"
   while IFS= read -r f; do mv -f "$f" "$f.sent-$SID.$CONVEYOR_FOREMAN_SESSION_PID"; done < "$ACK"
+  # Claude resumes on exit 2. The other CLIs can still refuse the relay's prompt.
+  if [ -z "${CONVEYOR_INTERACTIVE_CLI:-}" ] && [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ]; then
+    timeout -k 1 2 bash "$FHERE/../../hooks/term-state.sh" claude UserPromptSubmit <<<"$IN" >/dev/null 2>&1 || true
+  fi
   why='it delivered a wake'
 }
 declare -A CMD=() PID=() TRIES=() RETRY=()

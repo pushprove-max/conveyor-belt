@@ -214,6 +214,7 @@ PY
     else
       foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
     fi
+    emit_state working
     jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;
   *) pass ;;

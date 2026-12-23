@@ -118,6 +118,7 @@ async function setup(ctx) {
           if (attempt < 3) await pause(5000).catch(() => {})
         }
       }
+      if (sent) emitState(id, 'working')
       const result = sent ? await exec('ack', id) : await exec('requeue', id, { wake: text })
       if (result.error) throw result.error
       if (!sent && !result.stdout) throw new Error('Could not requeue OpenCode wake')
