@@ -2734,7 +2734,13 @@ its issue is closed, Put back is turned off, as there is no open issue to close.
 
 When cards are blocked again and again for the same cause, Conveyor files one held issue for that cause. Each
 blocked card's reason gets a signature: its first line, with commit ids, paths, card ids, `#<n>` and other numbers
-each changed to `N`, cut to 60 characters. When 3 different cards are blocked with the same signature within 30
+each changed to `N`, cut to 60 characters. A block from the Done-when check ("the Done-when check failed again after
+its one fix session: ...") gets its signature from the first failure after that opening, starting with `Done-when: `:
+a missing item line becomes `Done-when: no met or not met line`, an unnamed mark keeps its word (`Done-when: TODO is
+not named in the reply`), and a not-met item becomes `Done-when: not met: ` followed by the start of the reply's
+reason with `[likely]` and `[uncertain]` removed and commit ids, paths, card ids, `#<n>` and other numbers changed to
+`N`. Any other Done-when failure keeps its words after `Done-when: `, changed the same way. The whole signature stays
+within 60 characters. When 3 different cards are blocked with the same signature within 30
 days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. Its title is "Repeated block:
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
 and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the

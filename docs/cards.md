@@ -1885,6 +1885,9 @@ it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Fla
 
 When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
 block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
+Blocks from the Done-when check are compared by the first failure listed after the opening words, not by the opening
+words themselves: a missing item line, an unnamed mark, or the start of a not-met reason (`conveyor/README.md`,
+Repeat issues).
 The issue names each card, its issue and its cost. Fix the cause once, then close the issue. While it is open, more
 such blocks file nothing. A block that waits for the owner's yes is not counted. A card blocked because its process
 was gone ("its process was gone: the machine or the loop stopped") is not counted, also with a note that its comment
