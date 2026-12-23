@@ -455,7 +455,7 @@
       if (!ps.validateTracker(ensureTracker(), currentInspect(), W.fieldErrors, W, trackerForm())) { render(); return; }
       W.step = 3; W.maxStep = Math.max(W.maxStep, 3); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     } else if (W.step === 3) {
-      if (!ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors)) { render(); return; }
+      if (!ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors, W)) { render(); return; }
       W.step = 4; W.maxStep = Math.max(W.maxStep, 4); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     }
   }
@@ -476,7 +476,7 @@
         if (s === 1 && !canLeaveRepo()) { W.step = 1; render(); return; }
         if (s === 1 && W.flow === 'create') pc.syncCreateTracker();
         if (s === 2 && !ps.validateTracker(ensureTracker(), currentInspect(), W.fieldErrors, W, trackerForm())) { W.step = 2; render(); return; }
-        if (s === 3 && !ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors)) { W.step = 3; render(); return; }
+        if (s === 3 && !ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors, W)) { W.step = 3; render(); return; }
       }
     }
     W.step = idx;
@@ -709,11 +709,14 @@
       mainGrid.append(textField('Project name', W.createName, 'my-project', 'pw-name', 'name', (v) => {
         W.createName = v;
         if (!W.createFolderTouched) W.createFolder = ps.proposeCreateFolder(v, W.folderBase);
+        if (W.createFolder.trim()) W.fieldErrors.delete('createFolder');
         pc.syncCreateTracker();
         W.fieldErrors.delete('name');
         ps.saveDraft(W, ensureTracker());
       }));
       out.push(mainGrid);
+      const folderErr = errLine('createFolder');
+      if (folderErr) out.push(folderErr);
       return out;
     }
     mainGrid.append(textField('Project name', W.projectName, 'my-project', 'pw-name', 'name',

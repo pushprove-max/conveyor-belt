@@ -76,6 +76,7 @@
       createName: W.createName,
       createFolder: W.createFolder,
       createFolderTouched: Boolean(W.createFolderTouched),
+      folderBase: strOr(W.folderBase),
       starterChoice: W.starterChoice,
       templateUrl: W.templateUrl,
       homeChoice: W.homeChoice,
@@ -139,6 +140,7 @@
     W.createName = strOr(data.createName);
     W.createFolder = strOr(data.createFolder);
     W.createFolderTouched = Boolean(data.createFolderTouched);
+    W.folderBase = strOr(data.folderBase);
     W.starterChoice = strOr(data.starterChoice);
     W.templateUrl = strOr(data.templateUrl);
     W.homeChoice = data.homeChoice === 'url' || data.homeChoice === 'local' ? data.homeChoice : 'github';
@@ -195,6 +197,19 @@
     return true;
   }
 
+  function validateCreateFolder(W, fieldErrors, msgPrefix = '') {
+    const folder = strOr(W.createFolder).trim();
+    if (!folder) {
+      fieldErrors.set('createFolder', `${msgPrefix}Enter a folder path on the build machine.`);
+      return false;
+    }
+    if (!isAbsPathNoDotDot(folder)) {
+      fieldErrors.set('createFolder', `${msgPrefix}Enter an absolute folder path without .. segments.`);
+      return false;
+    }
+    return true;
+  }
+
   function validateCreateRepo(W, fieldErrors) {
     let ok = true;
     fieldErrors.clear();
@@ -206,14 +221,7 @@
       fieldErrors.set('createName', 'Project name may only use letters, numbers, dots, underscores, and hyphens.');
       ok = false;
     }
-    const folder = strOr(W.createFolder).trim();
-    if (!folder) {
-      fieldErrors.set('createFolder', 'Enter a folder path on the build machine.');
-      ok = false;
-    } else if (!isAbsPathNoDotDot(folder)) {
-      fieldErrors.set('createFolder', 'Enter an absolute folder path without .. segments.');
-      ok = false;
-    }
+    if (!validateCreateFolder(W, fieldErrors)) ok = false;
     if (!validateCreateStarter(W, fieldErrors)) ok = false;
     if (!validateCreateHome(W, fieldErrors)) ok = false;
     return ok;
@@ -274,7 +282,7 @@
     return inspectResult && Array.isArray(inspectResult.questions) ? inspectResult.questions : [];
   }
 
-  function validateProject(projectName, qAnswers, inspectResult, fieldErrors) {
+  function validateProject(projectName, qAnswers, inspectResult, fieldErrors, W) {
     let ok = true;
     fieldErrors.clear();
     const name = projectName.trim();
@@ -283,6 +291,9 @@
       ok = false;
     } else if (!NAME_RE.test(name) || name === '.' || name === '..') {
       fieldErrors.set('name', 'Project name may only use letters, numbers, dots, underscores, and hyphens.');
+      ok = false;
+    }
+    if (W && W.flow === 'create' && !validateCreateFolder(W, fieldErrors, 'Go back to Repository. ')) {
       ok = false;
     }
     questionsOf(inspectResult).forEach((q) => {

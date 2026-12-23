@@ -776,3 +776,60 @@ test('E11/E12: Create on GitHub sends authOnly only for planned repo and keeps V
   assert.equal(start.body.public, false);
   assert.equal(start.body.answers.tracker.visibility, 'public');
 });
+
+// Bug caught (F1): saveDraft omitted folderBase, so reloading on Project step while /api/projects/options returned 502
+// caused renaming foo -> bar to clear W.createFolder to "" and send folder: "" on start (and stale drafts without
+// folderBase bypassed validateProject with no error message).
+test('F1: reload on Project step during 502 options read keeps folderBase on rename and blocks empty folder on stale draft', async () => {
+  const startHandlers = {
+    'POST /api/projects/start': () => jsonRes(202, { id: 'job-f1', state: 'running' }),
+    'GET /api/projects/job': () => jsonRes(200, { id: 'job-f1', state: 'done', name: 'bar', targetDir: '/srv/repos/bar', steps: [] }),
+  };
+  const { w } = await bootCreate();
+  await openCreateRepo(w);
+  setInput(w, 'pw-create-name', 'foo');
+  assert.equal(act(wiz(w), 'pw-create-folder').value, '/srv/repos/foo');
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Project');
+  const savedDraft = w.sessionStorage.getItem('conveyor-project-wizard-draft');
+  assert.ok(savedDraft, 'expected saved wizard draft before reload');
+
+  // Reload from the saved draft while /api/projects/options answers 502, rename foo -> bar, advance and start.
+  const { w: w2, calls: calls2 } = await bootCreate({
+    options: () => jsonRes(502, { error: 'options down' }),
+    sessionData: { 'conveyor-project-wizard-draft': savedDraft },
+    handlers: startHandlers,
+  });
+  assert.equal(wiz(w2).querySelector('.onboard-body h3').textContent, 'Project');
+  setInput(w2, 'pw-name', 'bar');
+  act(wiz(w2), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w2).querySelector('.onboard-body h3').textContent, 'Review');
+  assert.match(wiz(w2).textContent, /\/srv\/repos\/bar/);
+  act(wiz(w2), 'pw-start').click();
+  await settle();
+  await settle();
+  const start = calls2.find((c) => c.url === '/api/projects/start');
+  assert.ok(start, 'expected POST /api/projects/start');
+  assert.equal(start.body.name, 'bar');
+  assert.equal(start.body.folder, '/srv/repos/bar');
+
+  // Also cover a stale draft without folderBase when options returns 502: renaming must not silently pass empty folder.
+  const stale = JSON.parse(savedDraft);
+  delete stale.folderBase;
+  const { w: w3, calls: calls3 } = await bootCreate({
+    options: () => jsonRes(502, { error: 'options down' }),
+    sessionData: { 'conveyor-project-wizard-draft': JSON.stringify(stale) },
+    handlers: startHandlers,
+  });
+  assert.equal(wiz(w3).querySelector('.onboard-body h3').textContent, 'Project');
+  setInput(w3, 'pw-name', 'bar');
+  act(wiz(w3), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w3).querySelector('.onboard-body h3').textContent, 'Project');
+  assert.match(wiz(w3).querySelector('.pw-field-err').textContent, /Repository/);
+  assert.equal(calls3.filter((c) => c.url === '/api/projects/start').length, 0);
+});
