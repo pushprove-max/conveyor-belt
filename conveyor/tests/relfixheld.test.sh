@@ -12,6 +12,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaselimit.sh"
 
 # Bug (issue 3122): a look of the loop that held the restart of release-prep 1.1.0 for fix #20's commit, which the
 # remote did not have yet, wrote no hold and printed nothing, so nobody could tell why the run did not start or that it
@@ -505,4 +506,55 @@ t_relsuitecores() {
   gotcaps=$(cat "$STUB/env" 2>/dev/null)
   grep -qx 'count=1' <<<"$gotcaps" && grep -qx 'GOMAXPROCS=1' <<<"$gotcaps" \
     || fail "card test step did not keep slot_mine 1 core with thread caps: $gotcaps"
+}
+
+# Issue 3985. Bug it catches: relfixlist() compared issue createdAt and card time against the run's end (.ended)
+# instead of its start (.since) and required a time test even for open fixes, so fixes filed during the run (or open
+# issues tagged during the run) were omitted from fixes, never started under the release limit, and risked a restart
+# without them. Also checks that fixes landed before .since (including one still OPEN on GitHub) are not listed, and
+# that a pre-start open issue stays in fixes once it lands after .since so the restart runs.
+t_relfixduringrun() {
+  local run=$T/$CASE/cards/release/run.json c_dur=c20261119T093000-p-0 c_old=c20261119T080000-p-0 c_oldr=c20261119T080500-p-0 go fix got n
+  setup "$(jq -cs . \
+    <(issue 5 2026-01-01 P1) \
+    <(issue 21 2026-11-19T08:00:00Z P1 | jq -c '.body = "Old.\n\nRelease fix: 1.1.0" | .state = "CLOSED"') \
+    <(issue 22 2026-11-19T08:10:00Z P1 | jq -c '.body = "Old open.\n\nRelease fix: 1.1.0" | .state = "OPEN"') \
+    <(issue 24 2026-11-19T07:00:00Z P1 | jq -c '.body = "Tagged during run.\n\nRelease fix: 1.1.0" | .state = "OPEN"') \
+    <(issue 25 2026-11-19T09:20:00Z P1 | jq -c '.body = "Filed during run.\n\nRelease fix: 1.1.0" | .state = "OPEN"'))"
+  mkdir -p "${run%/*}" "$ST/testactions" \
+    && jq -n --arg c "$c_dur" --arg o "$c_old" --arg r "$c_oldr" '{cards: [
+      {file: null, label: "Release fix", labels: [], parent: null, title: "Old card", body: "Old.\n\nRelease fix: 1.1.0", time: "2026-11-19T08:00:00Z", id: $o, card: $r, held: false},
+      {file: null, label: "Release fix", labels: [], parent: null, title: "During run card", body: "During.\n\nRelease fix: 1.1.0", time: "2026-11-19T09:30:00Z", id: $c, card: null, held: false}]}' \
+      > "$ST/testactions/cards.json" \
+    && jq -cn --arg r "$c_oldr" '
+      {card: "c20261119T080100-p-21", issue: 21, step: "landed", time: "2026-11-19T08:20:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "old1", reason: "", product: false},
+      {card: "c20261119T081100-p-22", issue: 22, step: "landed", time: "2026-11-19T08:25:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "old2", reason: "", product: false},
+      {card: $r, issue: 0, step: "landed", time: "2026-11-19T08:30:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "old3", reason: "", product: false}' \
+      >> "$ST/cards.jsonl" \
+    && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: []}' > "$run" || fail "the fixture could not be made"
+  go='IDLE=60; bash() { if [ "${2:-}" = release-run ]; then printf "%s\n" "${*:2}" >> "$STUB/release-run"; return 0; fi; command bash "$@"; }; cd "$R" && relfixes'
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/release-run" ] \
+    && jq -e --arg c "$c_dur" '.restarted == null and .fixes == [{issue: 24, state: "open"}, {issue: 25, state: "open"}, {issue: null, card: $c, ids: [$c], state: "open"}]' "$run" > /dev/null \
+    || fail "relfixes did not list #24, #25 and $c_dur open (without old #21, #22 or $c_old) or restarted early (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
+  # Pick starts the during-run fix card and both open fix issues, never unrelated #5.
+  local picked=()
+  for n in "0 $c_dur" 24 25 ''; do
+    got=$(rlpick) || exit 1
+    [ "$(if [ "${n%% *}" = 0 ]; then echo "$got"; else echo "${got%% *}"; fi)" = "$n" ] \
+      || fail "expected pick '$n', got '$got': $(cat "$T/$CASE/run.out")"
+    [ -z "$got" ] || picked+=("${got#* }")
+  done
+  # Land all three after the run's end; relfixes must keep all three (including pre-start #24) as landed and restart.
+  git -C "$R" commit -q --allow-empty -m 'fixes' && git -C "$R" push -q origin main && fix=$(git -C "$R" rev-parse HEAD) || fail "could not commit fix"
+  jq -cn --arg c0 "${picked[0]}" --arg c1 "${picked[1]}" --arg c2 "${picked[2]}" --arg s "$fix" '
+    {card: $c0, issue: 0, step: "landed", time: "2026-11-19T10:30:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false},
+    {card: $c1, issue: 24, step: "landed", time: "2026-11-19T10:31:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false},
+    {card: $c2, issue: 25, step: "landed", time: "2026-11-19T10:32:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: "", product: false}' >> "$ST/cards.jsonl"
+  jq -c 'map(if .number | IN(24, 25) then .state = "CLOSED" else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" || fail "could not close issues"
+  fx_in "$go"
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run prep 1.1.0' ] \
+    && jq -e --arg c "$c_dur" --arg r "${picked[0]}" '(.restarted | type) == "string" and .fixes == [{issue: 24, state: "landed"}, {issue: 25, state: "landed"}, {issue: null, card: $c, ids: [$c, $r], state: "landed"}]' "$run" > /dev/null \
+    || fail "after #24, #25 and $c_dur landed, relfixes did not keep all three landed and restart release-prep 1.1.0 (exit $RC): $(cat "$run" "$T/$CASE/run.out" "$STUB/release-run" 2>/dev/null)"
 }

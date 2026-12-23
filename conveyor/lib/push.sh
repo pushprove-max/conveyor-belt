@@ -1258,11 +1258,11 @@ pushfixowed() {
         and (.version | type) == "string" and .version != ""
         and (.ended | type) == "string" and .restarted == null and .waitStopped == null
         and (.fixes == null or ((.fixes | type) == "array" and all(.fixes[]; type == "object"))))
-      | {version, ended, fixes: (.fixes // [])}' "$rel" 2>/dev/null); then
+      | {version, since: (.since // .ended), ended, fixes: (.fixes // [])}' "$rel" 2>/dev/null); then
       if [ -z "${TACARDS:-}" ] || [ ! -s "$TACARDS" ] || tc=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null); then
         { endedrecs 2>/dev/null; printf '\n'; stdb ask lines cards 2>/dev/null; } | jq -Rnr --argjson r "$r" --slurpfile t <(printf '%s' "$tc") "$RELFIXJQ"'
           [inputs | fromjson? | objects] as $c
-          | ([] | relfixlist($r.version; $r.ended; ""; $c; $t[0] // [])) as $live
+          | ([] | relfixlist($r.version; $r.since; ""; $c; $t[0] // []; ($r.fixes // []))) as $live
           | ([$live[] | .card, (.ids // [] | arrays | .[]) | strings]) as $live_ids
           | ([($r.fixes // [])[] | select(.issue != null)]
             + [($r.fixes // [])[] | select(.issue == null and (any(.card, (.ids // [] | arrays | .[]) | strings; IN($live_ids[])) | not))]

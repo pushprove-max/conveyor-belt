@@ -17,13 +17,13 @@ relfixkept() { # <version> <the run's end>
 # relfixopen <version> <the run's record> <relfixkept()'s list>: the bodies of the open fix cards of that run, as a JSON
 # list of texts. They are read as relfixes() (lib/fulltest.sh) reads the run's fix list: issues found by GitHub's search
 # or kept by relkept() (lib/relfix.sh), each by the text the owner said yes to (relfixtexts()), none the pick holds
-# for the owner's release (relfixheld()), and the Tests page's
-# cards with no GitHub issue, opened after the run ended (relfixlist()); an older card is no fix of this run. Each issue
+# for the owner's release (relfixheld()), and the Tests page's cards with no GitHub issue (relfixlist()): every open
+# one whenever it was filed, and any one filed, landed or closed after the run started. Each issue
 # of <list> the search did not find yet is read by number (relissue()); one deleted on GitHub is left out. Fails when
 # one of these cannot be read.
 relfixopen() { # <version> <the run's record> <relfixkept()'s list>
-  local v=$1 e tc is n i rc cs ce
-  e=$(jq -r .ended <<<"$2") || return 1
+  local v=$1 s tc is n i rc cs ce
+  s=$(jq -r '.since // .ended' <<<"$2") || return 1
   tc='[]'; [ ! -e "$TESTACTS/cards.json" ] || tc=$(jq -ce '.cards | arrays' "$TESTACTS/cards.json" 2>/dev/null) || return 1
   is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) || return 1
   for n in $(jq -r --slurpfile is <(printf '%s' "$is") '($is[0] | map(.number)) as $h | .[] | select(IN($h[]) | not)' <<<"$3"); do
@@ -31,9 +31,9 @@ relfixopen() { # <version> <the run's record> <relfixkept()'s list>
     [ $rc = 2 ] && continue
     [ $rc = 0 ] && is=$(jq -c --argjson i "$i" '. + [$i]' <<<"$is") || return 1
   done
-  is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$2")") && is=$(relfixtexts "$is") && is=$(relfixheld "$is" "$3") \
+  is=$(relkept "$v" "$s" "$is" "$(jq -c '.fixes // []' <<<"$2")") && is=$(relfixtexts "$is") && is=$(relfixheld "$is" "$3") \
     && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs || return 1
-  jq -c --arg v "$v" --arg e "$e" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") "$RELFIXJQ"'. as $is | relfixlist($v; $e; ""; $c; $t[0])
+  jq -c --arg v "$v" --arg s "$s" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") "$RELFIXJQ"'. as $is | relfixlist($v; $s; ""; $c; $t[0]; [])
     | map(select(.state == "open")) as $o | [($is[] | select(.number | IN($o[].issue | numbers)) | .body // ""), ($t[0][] | select(.id | IN($o[].card | strings)) | .body // "")]' <<<"$is"
 }
 # The issues of <issues json> but each one the pick holds until the owner releases it: not released (released,
@@ -108,9 +108,10 @@ relfixcards() { # <version>
       + ([.cases[] | "File: \(.file)\nFailure: \(.line)"] | join("\n\n"))
       + "\n\n## Cause\nNot found yet. The failure lines above show where each file failed. The files are of one area (\(.area)): look first for a cause they share.\n\n## Done when\n"
       + ([.cases[] | "- \(.file) passes in the release suite (test.full), and a test covers the cause of its failure."] | join("\n"))' <<<"$b")
-    # Stream card --release line by line so the URL cardnew() prints before tahold() is saved to fixcards.json and
-    # printed at once, before a slow hold or label update can hit the Foreman's ask timeout.
-    exec {cfd}< <(bash "$HERE/conveyor.sh" card --release "$v" "$t" "$body" < /dev/null); cpid=$!
+    # Stream cardnew() (the body of `card --release`, already sourced) line by line so the URL it prints before
+    # tahold() is saved to fixcards.json and printed at once, without a second conveyor.sh startup or waiting on a slow
+    # hold or label update that could hit the Foreman's ask timeout.
+    exec {cfd}< <(cardnew --release "$v" "$t" "$body" < /dev/null); cpid=$!
     while IFS= read -r l <&"$cfd" || [ -n "$l" ]; do
       if [[ $l =~ /issues/([0-9]+)$ ]]; then
         n=${BASH_REMATCH[1]}

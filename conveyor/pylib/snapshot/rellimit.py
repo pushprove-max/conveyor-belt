@@ -103,23 +103,39 @@ def relfixre(v):
     return r"(^|\n)[ \t]*Release fix:[ \t]*" + str(v).replace(".", r"\.") + r"[ \t]*\r?(\n|$)"
 
 
-def fixlist(ys, v, e, n, lines, ta):
-    """relfixlist($v; $e; $n; $c; $t): the release's fix issues and Tests page cards, each with its state."""
+def fixlist(ys, v, s, n, lines, ta, prev):
+    """relfixlist($v; $s; $n; $c; $t; $p): the release's fix issues and Tests page cards, each with its state."""
+    cutoff = s or ""
     ld = [c.get("issue") for c in lines if c.get("step") == "landed"]
+    ld_after = [c.get("issue") for c in lines if c.get("step") == "landed" and (c.get("time") or "") > cutoff]
+    cl_after = [c.get("issue") for c in lines if c.get("step") == "closed" and (c.get("time") or "") > cutoff]
+    prev_issues = {x.get("issue") for x in prev if isinstance(x, dict) and isnum(x.get("issue"))}
+    prev_cards = {x.get("card") for x in prev if isinstance(x, dict) and x.get("issue") is None and isinstance(x.get("card"), str)}
     rx = re.compile(relfixre(v))
     filed = [t.get("filed") for t in ta if isnum(t.get("filed"))]
-    a = sort_by([{"issue": x.get("number"), "state": "landed" if x.get("number") in ld else "open" if x.get("state") == "OPEN" else "closed"}
-                 for x in ys if (x.get("createdAt") or "") > (e or "") and rx.search(x.get("body") or "") and x.get("number") not in filed],
-                lambda o: o["issue"])
+    a = []
+    for x in ys:
+        num = x.get("number")
+        if not (rx.search(x.get("body") or "") and num not in filed):
+            continue
+        st = "landed" if num in ld else "open" if x.get("state") == "OPEN" else "closed"
+        if st == "open" or (x.get("createdAt") or "") > cutoff \
+                or (st == "landed" and num in ld_after) \
+                or (st == "closed" and (num in cl_after or num in prev_issues)):
+            a.append({"issue": num, "state": st})
+    a = sort_by(a, lambda o: o["issue"])
     b = []
     for t in ta:
-        if not (t.get("id") == n if n != "" else (t.get("time") or "") > (e or "") and rx.search(t.get("body") or "")):
+        if not (t.get("id") == n if n != "" else rx.search(t.get("body") or "")):
             continue
         ids = [y for y in [t.get("id"), t.get("card"), *(t.get("was") or [])] if y is not None]
         now = t.get("card") or t.get("id")
         st = "landed" if any(c.get("step") == "landed" and c.get("card") in ids for c in lines) else \
             "closed" if any(c.get("step") == "closed" and c.get("card") == now for c in lines) else "open"
-        b.append({"issue": None, "card": t.get("id"), "ids": ids, "state": st})
+        if n != "" or st == "open" or (t.get("time") or "") > cutoff \
+                or (st == "landed" and any(c.get("step") == "landed" and c.get("card") in ids and (c.get("time") or "") > cutoff for c in lines)) \
+                or (st == "closed" and (any(c.get("step") == "closed" and c.get("card") == now and (c.get("time") or "") > cutoff for c in lines) or t.get("id") in prev_cards)):
+            b.append({"issue": None, "card": t.get("id"), "ids": ids, "state": st})
     return a + sort_by(b, lambda o: o["card"])
 
 
@@ -179,7 +195,8 @@ def fixes(f, r, issues, lines, ta, ctl):
     old = [x for x in (r.get("fixes") if isinstance(r.get("fixes"), list) else [])
            if (x.get("issue") not in opn if isnum(x.get("issue")) else not any(y in tids for y in [x.get("card"), *(x.get("ids") or [])] if isinstance(y, str)))]
     n = (r.get("notes") or {}).get("card") or ""
-    now = fixlist([] if n != "" else [{**x, "state": "OPEN"} for x in ys], r.get("version"), r.get("ended"), n, lines, ta)
+    prev = r.get("fixes") if isinstance(r.get("fixes"), list) else []
+    now = fixlist([] if n != "" else [{**x, "state": "OPEN"} for x in ys], r.get("version"), r.get("since") or r.get("ended"), n, lines, ta, prev)
     al = old + now
 
     def seed():
