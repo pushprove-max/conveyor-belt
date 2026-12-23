@@ -83,10 +83,10 @@ async function* subscribe() {
   console.log(JSON.stringify([plugin.id, calls]))
 }
 await plugin.setup({signal:AbortSignal.abort(), event:{subscribe}, session:{hook(k,v){hooks[k]=v}}})
-""", plugin], text=True, timeout=10)
+""", plugin], text=True, timeout=10, env=dict(os.environ, TMUX="/tmp/ct/tmux.sock,1,0", TMUX_PANE="%1"))
             launcher = self.t + "/conveyor/opencode-hook.sh"
             self.assertEqual(json.loads(calls), ["conveyor-foreman", [
-                [launcher, action, "ses_one"] for action in ("start", "prompt", "drain")]])
+                [launcher, action, "ses_one"] for action in ("state", "start", "state", "prompt", "drain", "state")]])
             return {"SessionStart": [launcher, "start"], "UserPromptSubmit": [launcher, "prompt"]}
 
         agy = cli == "antigravity"

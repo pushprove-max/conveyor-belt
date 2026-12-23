@@ -238,4 +238,25 @@ claude_expect PreToolUse '{"tool_name":"AskUserQuestion","agent_id":"sub-1"}' ''
 claude_expect Stop '{"parent_session_id":"parent-1"}' '' ''
 claude_expect Stop 'not-json' '' ''
 
+# Bug caught: hooks/hooks.json must register term-state.sh claude <event> with timeout 5 on all 8 events
+# without disturbing positional Bash PreToolUse guards checked by conveyor/pylib/foreman/actions.py.
+hooks_json=$(cd "${BASH_SOURCE[0]%/*}" && pwd)/hooks.json
+for ev in SessionStart UserPromptSubmit PreToolUse PostToolUse PostToolUseFailure PermissionRequest Notification Stop; do
+  jq -e --arg ev "$ev" '
+    [.hooks[$ev][] | select((.matcher // null) == null) | .hooks[]
+      | select(.type == "command" and .command == "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude \($ev)" and .timeout == 5)]
+    | length == 1
+  ' "$hooks_json" >/dev/null || fail "hooks/hooks.json missing matcher-less timeout:5 term-state hook for $ev"
+done
+jq -e '
+  (.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[0:5] | map(.command))
+  == [
+    "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/git-safety.sh",
+    "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/bash-guardrails.sh",
+    "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/machine-service-guard.sh",
+    "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/adversarial-review-gate.sh",
+    "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/guards/dependency-addition-guard.sh"
+  ]
+' "$hooks_json" >/dev/null || fail "hooks/hooks.json PreToolUse Bash guard order changed"
+
 echo "ok"

@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 set -uo pipefail
+if [ "${1:-}" = state ]; then
+  [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || exit 0
+  hook=$(cat 2>/dev/null) || exit 0
+  IFS=$'\t' read -r state detail < <(jq -r '
+    select(type == "object") |
+    (.state // "" | strings) as $s |
+    select($s != "") |
+    "\($s)\t\((.detail // "" | strings) | gsub("[\t\r\n]"; " "))"
+  ' <<<"$hook" 2>/dev/null) || exit 0
+  [ -n "${state:-}" ] || exit 0
+  hook_dir=${BASH_SOURCE[0]%/*}
+  [ "$hook_dir" != "${BASH_SOURCE[0]}" ] || hook_dir=.
+  command bash "$hook_dir/term-state.sh" set "$state" "${detail:-}" >/dev/null 2>&1 || true
+  exit 0
+fi
 pass() { exit 0; }
 deny() {
   jq -cn --arg reason "$1" '{decision:"deny", reason:$reason}'

@@ -3,9 +3,27 @@
 # Interactive Antigravity hooks are synchronous. Only the event reply goes to stdout.
 set -uo pipefail
 event=${1:-}
+agy_stop_idle=0
+agy_is_top_level() {
+  jq -e --arg event "${1:-}" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
+    ($event != "PreInvocation" or .invocationNum == 0 or
+      ((.invocationNum | type == "number" and floor == .) and .invocationNum > 0)) and
+    ((.parentConversationId // "") == "") and
+    ($root == "" or $root == .conversationId) and
+    ((.rootConversationId // "") == "" or .rootConversationId == .conversationId)
+  ' <<<"$input" >/dev/null
+}
+emit_state_top() {
+  [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
+  agy_is_top_level 2>/dev/null || return 0
+  emit_state "$@"
+}
 pass() {
   case $event in
-    Stop) echo '{"decision":""}' ;;
+    Stop)
+      [ "$agy_stop_idle" = 1 ] && emit_state idle
+      echo '{"decision":""}'
+      ;;
     PreToolUse) echo '{"decision":"allow"}' ;;
     *) echo '{}' ;;
   esac
@@ -13,13 +31,7 @@ pass() {
 }
 input=$(cat)
 if [ "$event" = SessionStart ] || [ "$event" = PreInvocation ] || [ "$event" = Stop ]; then
-  jq -e --arg event "$event" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
-    ($event != "PreInvocation" or .invocationNum == 0 or
-      ((.invocationNum | type == "number" and floor == .) and .invocationNum > 0)) and
-    ((.parentConversationId // "") == "") and
-    ($root == "" or $root == .conversationId) and
-    ((.rootConversationId // "") == "" or .rootConversationId == .conversationId)
-  ' <<<"$input" >/dev/null || pass
+  agy_is_top_level "$event" || pass
 fi
 hook=$(jq -c --arg event "$event" '
   def abs($d): if type == "string" and length > 0 and (startswith("/") | not) then ($d | rtrimstr("/")) + "/" + . else . end;
@@ -107,9 +119,12 @@ with registry.with_suffix(".lock").open("a") as lock:
 PY
       fi
       same_process_holder && pass
+      emit_state idle
     elif jq -e '.invocationNum == 0' <<<"$input" >/dev/null; then
+      emit_state working
       action=words
     else
+      emit_state working
       foreman "$sid" && repair=$(native_hook reactive) && [ -n "$repair" ] || pass
       jq -cn --arg msg "$repair" '{injectSteps:[{systemMessage:{systemMessage:$msg}}]}'
       exit 0
@@ -120,6 +135,11 @@ PY
     filed_msg=''
     tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
     if [ "$event" = PreToolUse ]; then
+      if [ "$tool" = ask_question ]; then
+        emit_state_top waiting question
+      else
+        emit_state_top working
+      fi
       case $tool in
         Bash)
           if jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
@@ -158,6 +178,7 @@ PY
           ;;
       esac
     else
+      emit_state_top working
       if [ "$tool" = Bash ] && jq -e '.tool_input.command | strings | length > 0' <<<"$hook" >/dev/null; then
         if ! resolved=$(bash_guard_payload PostToolUse); then
           filed_msg='The post-filing hold check failed. Check and hold any issues you filed in Conveyor.'
@@ -180,6 +201,7 @@ PY
     pass
     ;;
   Stop)
+    agy_stop_idle=1
     mode=$(jq -r '
       select(.terminationReason == "NO_TOOL_CALL") |
       if .continuationActive == false then "normal"

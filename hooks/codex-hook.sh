@@ -2,6 +2,41 @@
 # SPDX-License-Identifier: Apache-2.0
 set -uo pipefail
 event=${1:-}
+codex_interactive_session() {
+  local tty cli args i
+  local -a words
+  # The hook reads a pipe even when the Codex session owns a terminal.
+  read -r tty cli args < <(ps -ww -o tty= -o args= -p "$CONVEYOR_FOREMAN_SESSION_PID") || return 1
+  case ${cli##*/} in
+    codex | codex-*)
+      # Stop at the first positional word so prompt text cannot become a subcommand.
+      read -ra words <<<"$args"
+      for ((i=0; i<${#words[@]}; i++)); do
+        case ${words[i]} in
+          exec | e | --non-interactive) return 1 ;;
+          -- | -) break ;;
+          -c | --config | --enable | --disable | --remote | --remote-auth-token-env | --env | \
+          -i | --image | -m | --model | --local-provider | -p | --profile | -s | --sandbox | \
+          -C | --cd | --add-dir | -a | --ask-for-approval) ((++i)) ;;
+          -*) ;;
+          *) break ;;
+        esac
+      done
+      # IDE and desktop sessions use app-server without a terminal.
+      case $tty in '?' | '??') [[ ${words[i]:-} == app-server ]] || return 1 ;; esac
+      ;;
+  esac
+  return 0
+}
+emit_state_top() {
+  [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
+  codex_interactive_session || return 0
+  jq -e '
+    def non_empty: if . == null or . == false or . == "" then false else (tostring | length > 0) end;
+    type == "object" and ((.agent_id | non_empty) | not) and ((.parent_session_id | non_empty) | not)
+  ' <<<"$hook" >/dev/null 2>&1 || return 0
+  emit_state "$@"
+}
 pass() {
   echo '{}'
   exit 0
@@ -100,34 +135,17 @@ case $event in
       hook=$(jq -ce '.source //= "startup" |
         select(.agent_id == null and .parent_session_id == null and
           (.source | IN("startup", "resume", "clear", "compact")))' <<<"$hook") || pass
-      # The hook reads a pipe even when the Codex session owns a terminal.
-      read -r tty cli args < <(ps -ww -o tty= -o args= -p "$CONVEYOR_FOREMAN_SESSION_PID") || pass
-      case ${cli##*/} in
-        codex | codex-*)
-          # Stop at the first positional word so prompt text cannot become a subcommand.
-          read -ra words <<<"$args"
-          for ((i=0; i<${#words[@]}; i++)); do
-            case ${words[i]} in
-              exec | e | --non-interactive) pass ;;
-              -- | -) break ;;
-              -c | --config | --enable | --disable | --remote | --remote-auth-token-env | --env | \
-              -i | --image | -m | --model | --local-provider | -p | --profile | -s | --sandbox | \
-              -C | --cd | --add-dir | -a | --ask-for-approval) ((++i)) ;;
-              -*) ;;
-              *) break ;;
-            esac
-          done
-          # IDE and desktop sessions use app-server without a terminal.
-          case $tty in '?' | '??') [[ ${words[i]:-} == app-server ]] || pass ;; esac
-          ;;
-      esac
+      codex_interactive_session || pass
+      emit_state idle
     else
+      emit_state_top working
       action=words
     fi
     context "$action" | jq -Rs --arg event "$event" 'rtrimstr("\n") | if length > 0 then
       {hookSpecificOutput:{hookEventName:$event,additionalContext:.}} else {} end'
     ;;
   PreToolUse)
+    emit_state_top working
     tool=$(jq -r '.tool_name // empty | strings' <<<"$hook")
     research_wt='' research_ld=''
     if research_wt=$(research_lane_dir); then
@@ -180,6 +198,7 @@ case $event in
     esac
     ;;
   PostToolUse)
+    emit_state_top working
     reply=''
     if jq -e '.tool_name == "Bash"' <<<"$hook" >/dev/null; then
       research_wt='' research_ld=''
@@ -201,8 +220,10 @@ case $event in
     ;;
   Stop)
     check
-    jq -e '.stop_hook_active == false' <<<"$hook" >/dev/null || pass
-    drain | jq -Rs 'rtrimstr("\n") | if length > 0 then {decision:"block",reason:.} else {} end'
+    jq -e '.stop_hook_active == false' <<<"$hook" >/dev/null || { emit_state_top idle; pass; }
+    drain_out=$(drain | jq -cRs 'rtrimstr("\n") | if length > 0 then {decision:"block",reason:.} else {} end') || { emit_state_top idle; pass; }
+    [ "$drain_out" != '{}' ] || emit_state_top idle
+    printf '%s\n' "$drain_out"
     ;;
   *) pass ;;
 esac

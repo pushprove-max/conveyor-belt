@@ -11,7 +11,22 @@ import plugin from './opencode-foreman.js'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
+function withTmux(t, tmux = '/tmp/ct/tmux.sock,1,0', pane = '%1') {
+  const saved = { TMUX: process.env.TMUX, TMUX_PANE: process.env.TMUX_PANE }
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  if (tmux === null) delete process.env.TMUX
+  else process.env.TMUX = tmux
+  if (pane === null) delete process.env.TMUX_PANE
+  else process.env.TMUX_PANE = pane
+}
+
 test('startup, checks and pending wakes share one OpenCode wait', async t => {
+  withTmux(t)
   const calls = [], hooks = {}, prompts = []
   const sessionID = 'ses_one'
   const session = {
@@ -59,9 +74,23 @@ test('startup, checks and pending wakes share one OpenCode wait', async t => {
   await plugin.setup({ location: { directory: '/project' }, session, event: { subscribe } })
   await finished.promise
   const hooksCalled = calls.filter(c => c.action !== 'wait')
+  const nonState = hooksCalled.filter(c => c.action !== 'state')
   assert.equal(calls.length - hooksCalled.length, 1)
-  assert.deepEqual(hooksCalled.map(c => c.action), ['start', 'prompt', 'check', 'check', 'check', 'check', 'drain', 'drain'])
-  assert.equal(hooksCalled[1].prompt, 'take on foreman role')
+  assert.deepEqual(nonState.map(c => c.action), ['start', 'prompt', 'check', 'check', 'check', 'check', 'drain', 'drain'])
+  assert.equal(nonState[1].prompt, 'take on foreman role')
+  assert.deepEqual(
+    hooksCalled.filter(c => c.action === 'state').map(c => [c.session_id, c.state, c.detail]),
+    [
+      [sessionID, 'idle', ''],
+      [sessionID, 'working', ''],
+      [sessionID, 'working', ''],
+      [sessionID, 'working', ''],
+      [sessionID, 'working', ''],
+      [sessionID, 'working', ''],
+      [sessionID, 'working', ''],
+      [sessionID, 'idle', ''],
+    ],
+  )
   for (const call of calls) {
     assert.match(call.path, /\/conveyor\/opencode-hook\.sh$/)
     assert.equal(call.options.timeout, call.action === 'wait' ? undefined : 15000)
@@ -437,6 +466,7 @@ test('execute.before surfaces the filing UNJUDGED note in session context when t
 
 // Bug caught (#3679): read-only tools would spawn guard subprocesses on every call and older hosts without ctx.tool would crash setup.
 test('read-only tools skip guard subprocesses, rewrites update shell input, and missing ctx.tool stays error-free', async t => {
+  withTmux(t, null, null)
   const calls = []
   let nextReply = { error: null, stdout: '', stderr: '' }
   t.mock.method(childProcess, 'execFile', (path, [action], options, done) => ({
@@ -457,6 +487,7 @@ test('read-only tools skip guard subprocesses, rewrites update shell input, and 
   for (const tool of ['edit', 'write', 'patch']) {
     await toolHooks['execute.after']({ sessionID: 'ses_one', callID: tool, tool, input: {}, output: 'ok' })
   }
+  // Bug caught (#4005): outside tmux, emitState must not spawn the launcher on read-only tools.
   assert.equal(calls.length, 0)
 
   // Command rewrite updates call.input.command in place and preserves any allow-with-note message.
@@ -495,4 +526,125 @@ test('read-only tools skip guard subprocesses, rewrites update shell input, and 
     event: { async *subscribe() {} },
   })
   assert.equal(typeof emptyToolHooks.prompt, 'function')
+})
+
+// Bug caught (#4005): opencode-foreman.js must emit idle/working/waiting/clear state across all events for top-level
+// sessions and ignore subagent sessions (even when session.deleted omits parentID).
+test('opencode-foreman emits live state transitions and ignores child sessions', async t => {
+  withTmux(t)
+  const states = [], hooks = {}, toolHooks = {}
+  let drainReply = ''
+  let promptThrows = false
+  const session = {
+    hook(name, fn) { hooks[name] = fn },
+    prompt() { if (promptThrows) throw new Error('busy') },
+  }
+  const tool = { hook(name, fn) { toolHooks[name] = fn } }
+  t.mock.method(childProcess, 'execFile', (_, [action], options, done) => ({
+    kill() {},
+    stdin: {
+      on() {},
+      end(input) {
+        const body = JSON.parse(input)
+        if (action === 'state') states.push([body.session_id, body.state, body.detail])
+        if (action === 'wait') return
+        done(null, action === 'drain' ? drainReply : '')
+      },
+    },
+  }))
+  const finished = Promise.withResolvers()
+  async function* subscribe() {
+    try {
+      yield { type: 'session.created', properties: { info: { id: 'ses_child', parentID: 'ses_top' } } }
+      yield { type: 'session.created', properties: { info: { id: 'ses_top' } } }
+      await hooks.prompt({ sessionID: 'ses_top', text: 'go' })
+      await hooks.prompt({ sessionID: 'ses_child', text: 'child work' })
+      await toolHooks['execute.before']({ sessionID: 'ses_top', callID: 'c1', tool: 'read', input: {} })
+      await toolHooks['execute.after']({ sessionID: 'ses_top', callID: 'c1', tool: 'read', input: {} })
+      await toolHooks['execute.before']({ sessionID: 'ses_child', callID: 'c2', tool: 'read', input: {} })
+      await toolHooks['execute.after']({ sessionID: 'ses_child', callID: 'c2', tool: 'read', input: {} })
+      yield { type: 'permission.asked', properties: { sessionID: 'ses_top' } }
+      yield { type: 'permission.asked', properties: { sessionID: 'ses_child' } }
+      yield { type: 'permission.replied', properties: { sessionID: 'ses_top' } }
+      yield { type: 'permission.updated', properties: { sessionID: 'ses_top' } }
+      yield { type: 'question.asked', properties: { sessionID: 'ses_top' } }
+      yield { type: 'question.asked', properties: { sessionID: 'ses_late_child', parentID: 'ses_top' } }
+      yield { type: 'question.replied', properties: { sessionID: 'ses_top' } }
+      drainReply = ''
+      yield { type: 'session.idle', properties: { sessionID: 'ses_top' } }
+      drainReply = 'wake'
+      yield { type: 'session.idle', properties: { sessionID: 'ses_top' } }
+      promptThrows = true
+      yield { type: 'session.idle', properties: { sessionID: 'ses_top' } }
+      yield { type: 'session.idle', properties: { sessionID: 'ses_child' } }
+      // Delete events may omit parentID; remembered child IDs must still skip clear.
+      yield { type: 'session.deleted', properties: { sessionID: 'ses_child' } }
+      yield { type: 'session.deleted', properties: { sessionID: 'ses_top' } }
+      finished.resolve()
+    } catch (error) {
+      finished.reject(error)
+    }
+  }
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  await plugin.setup({ location: { directory: '/project' }, signal: controller.signal, session, tool, event: { subscribe } })
+  await finished.promise
+  assert.deepEqual(states, [
+    ['ses_top', 'idle', ''],
+    ['ses_top', 'working', ''],
+    ['ses_top', 'working', ''],
+    ['ses_top', 'working', ''],
+    ['ses_top', 'waiting', 'permission'],
+    ['ses_top', 'working', ''],
+    ['ses_top', 'waiting', 'permission'],
+    ['ses_top', 'waiting', 'question'],
+    ['ses_top', 'working', ''],
+    ['ses_top', 'idle', ''],
+    ['ses_top', 'working', ''],
+    ['ses_top', 'idle', ''],
+    ['ses_top', 'clear', ''],
+  ])
+})
+
+// Bug caught (#4005): opencode-hook.sh state must run before interactive.sh (working outside Foreman/repo pack),
+// flatten multiline details, clear options, and be a zero-write no-op when TMUX is unset.
+test('opencode-hook.sh state writes to conveyor-term tmux socket before sourcing interactive.sh', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'oc-state-'))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const sockDir = join(tmp, 'conveyor-term')
+  const sock = join(sockDir, 'tmux.sock')
+  const log = join(tmp, 'tmux.log')
+  const bin = join(tmp, 'bin')
+  mkdirSync(sockDir, { recursive: true })
+  mkdirSync(bin, { recursive: true })
+  childProcess.execFileSync('python3', [
+    '-S', '-c',
+    'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()',
+    sock,
+  ])
+  const tmuxStub = join(bin, 'tmux')
+  writeFileSync(tmuxStub, `#!/usr/bin/env bash\n{ printf 'CALL\\n'; for a in "$@"; do printf 'ARG:%s\\n' "$a"; done; printf 'END\\n'; } >> ${JSON.stringify(log)}\n`)
+  chmodSync(tmuxStub, 0o755)
+  const hookScript = join(REPO_ROOT, 'hooks/opencode-hook.sh')
+  const runState = (env, payload) => childProcess.execFileSync('bash', [hookScript, 'state'], {
+    env: { ...process.env, CONVEYOR_TERM_TMUX_BIN: tmuxStub, ...env },
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+  })
+
+  assert.equal(runState({ TMUX: '', TMUX_PANE: '%1' }, { state: 'working', detail: '' }), '')
+  assert.equal(childProcess.execFileSync('test', ['!', '-e', log]).length, 0)
+
+  // Non-repo cwd proves interactive.sh was bypassed.
+  assert.equal(
+    runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_1', cwd: tmp, state: 'waiting', detail: 'perm\nline\t2' }),
+    '',
+  )
+  const waitingLog = readFileSync(log, 'utf8')
+  assert.match(waitingLog, /ARG:@conveyor_agent_state\nARG:waiting\n/)
+  assert.match(waitingLog, /ARG:@conveyor_agent_detail\nARG:perm line 2\n/)
+
+  writeFileSync(log, '')
+  assert.equal(runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { state: 'clear' }), '')
+  assert.match(readFileSync(log, 'utf8'), /ARG:-u\nARG:-t\nARG:%8\nARG:@conveyor_agent_state\n/)
 })
