@@ -132,6 +132,7 @@ sub find_matching_paren {
   my ($t, $start) = @_;
   my $len = length($t);
   my $depth = 1;
+  my @cases;
   my $mode = "code";
   my $prev = "";
   my @hd;
@@ -202,8 +203,15 @@ sub find_matching_paren {
         $i = $j - 1;
       } elsif ($c eq "\n" && @hd) {
         $i = $read_hd->($i + 1) - 1;
+      } elsif ($c eq "c" && substr($t, $i, 5) =~ /^case\s/
+               && substr($t, $start, $i - $start) =~ /(?:^|[\n;|&(])[ \t]*\z/) {
+        push @cases, $depth;
+      } elsif (@cases && $c eq "e" && $prev =~ /[\s;]/ && substr($t, $i, 5) =~ /^esac\b/) {
+        pop @cases;
       } elsif ($c eq "(") { $depth++ }
       elsif ($c eq ")") {
+        # A case pattern can end in ) without an opening (.
+        next if @cases && $cases[-1] == $depth;
         $depth--;
         return $i if $depth == 0;
       }
@@ -685,6 +693,13 @@ sub parse_shell {
       next;
     }
 
+    # A continued line can split the two characters of a heredoc opener.
+    if ($c eq "<" && substr($text, $i + 1, 3) eq "\\\n<") {
+      substr($text, $i + 1, 2) = "";
+      $len -= 2;
+      $line_no++;
+      $n = "<";
+    }
     if ($c eq "<" && $n eq "<") {
       if (($i + 2) < $len && substr($text, $i + 2, 1) eq "<") {
         # Here-string <<<
@@ -790,6 +805,13 @@ sub read_heredocs {
     while ($pos < $len) {
       my $nl = index($text, "\n", $pos);
       my $line = ($nl >= 0) ? substr($text, $pos, $nl - $pos) : substr($text, $pos);
+      # Bash joins continued lines before comparing an unquoted end word.
+      while (!$hd->{quoted} && $nl >= 0 && $line =~ s/(?<!\\)((?:\\\\)*)\\\z/$1/) {
+        $pos = $nl + 1;
+        $$line_no_ref++;
+        $nl = index($text, "\n", $pos);
+        $line .= ($nl >= 0) ? substr($text, $pos, $nl - $pos) : substr($text, $pos);
+      }
       my $cmp = $line;
       $cmp =~ s/^\t+// if $hd->{dash};
       if ($cmp eq $hd->{tag}) {

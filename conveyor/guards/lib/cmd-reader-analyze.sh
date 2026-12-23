@@ -229,6 +229,7 @@ sub analyze_argv {
   if (exists $WRAP_VAL{$head}) {
     my $vr = $WRAP_VAL{$head};
     my $sub = "";
+    my $sudo_shell = 0;
     while (@rest) {
       if (!$sub && (($head eq "uv" && $rest[0] eq "run") ||
                     ($head =~ /^(docker|podman)$/ && $rest[0] =~ /^(exec|run)$/))) {
@@ -238,6 +239,7 @@ sub analyze_argv {
       }
       my $o = $rest[0];
       if ($o eq "--") { shift @rest; shift @rsubs; last }
+      $sudo_shell = 1 if $head eq "sudo" && $o =~ /^(?:--(?:login|shell)$|-[AbEHkKnPSv]*[is])/;
       if ($head eq "command" && $o =~ /^-[vV]+$/) {
         emit("cmd", @argv);
         return;
@@ -257,7 +259,11 @@ sub analyze_argv {
     if (($head =~ /^(timeout|gtimeout|docker|podman)$/) && @rest) {
       shift @rest; shift @rsubs; # duration, container or image
     }
-    analyze_argv(\@rest, \@rsubs, $depth, $head eq "xargs" ? [] : $stdin) if @rest;
+    if (@rest) {
+      analyze_argv(\@rest, \@rsubs, $depth, $head eq "xargs" ? [] : $stdin);
+    } elsif ($sudo_shell) {
+      run_text($_, $depth + 1, 1) for @$stdin;
+    }
     return;
   }
 
@@ -297,14 +303,20 @@ sub analyze_argv {
 
   # ssh [opts] host [cmd...]
   if ($head eq "ssh") {
-    while (@rest) {
-      my $o = $rest[0];
-      if ($o eq "--") { shift @rest; shift @rsubs; last }
-      if ($o =~ /^-[bcDEeFIiJLlmOopQRSWw]$/) { shift @rest; shift @rsubs; shift @rest; shift @rsubs; next }
-      if ($o =~ /^-/) { shift @rest; shift @rsubs; next }
-      last;
+    # OpenSSH also reads options after the host unless -- ended option parsing.
+    my $ended = 0;
+    for my $pass (1, 2) {
+      while (!$ended && @rest && $rest[0] =~ /^-./) {
+        my $o = shift @rest;
+        shift @rsubs;
+        if ($o =~ /^-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOopQRSWw]$/ && @rest) {
+          $o = shift @rest;
+          shift @rsubs;
+        }
+        $ended = 1 if $o eq "--";
+      }
+      if ($pass == 1) { shift @rest; shift @rsubs } # destination host
     }
-    shift @rest; shift @rsubs; # destination host
     if (@rest) {
       analyze_shell_args(\@rest, \@rsubs, $depth, $stdin);
     } else {
@@ -319,19 +331,14 @@ sub analyze_argv {
     while ($i < @rest) {
       my $o = $rest[$i];
       if ($o eq "--") { last }
-      if ($o eq "-c" || $o eq "--command") {
-        my $c = $rest[$i + 1];
-        if (defined $c) {
-          analyze_shell_args([$c], [$rsubs[$i + 1] // []], $depth);
-        }
-        return;
-      }
-      if ($o =~ /^--command=(.*)$/) {
-        run_text($1, $depth + 1, 1);
+      if ($o =~ /^(?:-[lmPp]*c(.+)?|--(?:session-)?command(?:=(.*))?)\z/s) {
+        my $c = $1 // $2 // $rest[++$i];
+        analyze_shell_args([$c], [$rsubs[$i]], $depth, $stdin) if defined $c;
         return;
       }
       $i++;
     }
+    run_text($_, $depth + 1, 1) for @$stdin;
     emit("cmd", @argv);
     return;
   }
@@ -444,6 +451,15 @@ sub analyze_argv {
   # Direct execution of a script written earlier in the same command
   run_script_if_written($argv[0], "shell", $depth);
   emit("cmd", @argv);
+
+  # An unfamiliar launcher can still pass a command to a shell or ssh.
+  return if $DATA_PRODUCERS{$head};
+  for my $i (0 .. $#rest) {
+    my $prog = basename_of($rest[$i]);
+    next unless $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
+    analyze_argv([@rest[$i..$#rest]], [@rsubs[$i..$#rest]], $depth, $stdin);
+    last;
+  }
 }
 
 sub written_inputs {

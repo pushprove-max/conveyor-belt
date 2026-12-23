@@ -2607,6 +2607,9 @@ writes a note also passes. The guard checks commands in substitutions and input 
 runs. This includes commands sent through `eval` or `ssh`, piped to a shell or written to a script and run in
 the same call.
 
+`machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
+in a here-document. It refuses the restart if you send that command to a shell or through `ssh`.
+
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
 build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.

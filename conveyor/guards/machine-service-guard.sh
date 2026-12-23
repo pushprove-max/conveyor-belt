@@ -18,47 +18,44 @@ if type fast_machine_service >/dev/null 2>&1; then
   fast_machine_service "$CMD" && exit 0
   [ -z "$FAST_PLAIN" ] || [[ $FAST_PLAIN == *conveyor-machine* ]] || exit 0
 fi
-. "${BASH_SOURCE[0]%/*}/lib/shell-words.sh" || exit 2
-. "${BASH_SOURCE[0]%/*}/lib/strip-quoted.sh" || exit 2
+. "${BASH_SOURCE[0]%/*}/lib/cmd-reader.sh" || exit 2
 
-# Read command words separately in each segment. Only shell arguments are commands in their own right.
-runs() {
-  local seg w sys verb shell joined i
-  local -a SEG_WORDS
-  joined=${1//$'\\\n'/}
-  while IFS= read -r -d '' seg; do
-    seg_words_into "${seg:1}"
-    sys=0 verb=0 shell=0
-    for i in "${!SEG_WORDS[@]}"; do
-      w=${SEG_WORDS[i]}
-      # ssh and eval give their remaining words to another shell. A quote in an ssh option
-      # value must not hide the command.
-      if [[ $shell == 1 && $w == *systemctl* ]]; then
-        runs "${SEG_WORDS[*]:i}" && return 0
-      fi
-      if [[ $shell == 1 && $w == *[[:space:]]* ]]; then
-        runs "$w" && return 0
-      fi
-      case ${w##*/} in ssh|bash|sh|dash|zsh|ksh|eval|su) shell=1 ;; esac
-      # seg_words keeps an input redirect in the word (`conveyor-machine.service</dev/null`), and bash still passes
-      # the unit before it, so a `<` or `>` ends the unit here.
-      if [ "$verb" = 1 ] && [[ $w =~ ^conveyor-machine(\.service)?[\)\`]*([\<\>].*)?$ ]]; then return 0
-      elif [ "$sys" = 1 ] && [[ $w =~ ^(restart|try-restart|reload-or-restart|try-reload-or-restart|stop)$ ]]; then verb=1
-      elif [[ $w =~ (^|[/\(\`{])systemctl$ ]]; then sys=1 verb=0
-      fi
-    done
-  done < <(split_search_segments "$joined" '\0')
-  return 1
+refuse() {
+  printf '%s\n' \
+    "BLOCKED: do not restart or stop conveyor-machine.service with systemctl. It ends every project's card sessions mid-step." \
+    "Instead: run conveyor.sh machine-restart on that machine. It waits until each project's cards are done, then restarts the service." >&2
+  exit 2
 }
 
-# A comment ends at a newline even when its last character is a backslash.
-if ! runs "$CMD"; then
-  [[ $CMD == *'$('* || $CMD == *'`'* ]] || exit 0
-  joined=$(sed -e '/^[[:blank:]]*#/d' <<<"$CMD")
-  runs "$(strip_quoted "${joined//$'\\\n'/}" '' commands)" || exit 0
-fi
+runs() {
+  local kind argc w sys verb
+  local -a argv
+  local action='(restart|try-restart|reload-or-restart|try-reload-or-restart|stop)'
+  local invoke='(^|[^[:alnum:]_])(system|exec(File)?(Sync)?|spawn(Sync)?|Popen|run|call|check_call|check_output|popen|shell_exec)([[:blank:]]*[(]|[[:blank:]]+)'
+  local args='[^;)]*'
+  while IFS= read -r -d '' kind && IFS= read -r -d '' argc; do
+    mapfile -d '' -n "$argc" -t argv
+    case $kind in
+      raw)
+        printf 'BLOCKED: cannot check the machine service command: %s\n' "${argv[0]}" >&2
+        return 2 ;;
+      code)
+        # Check process calls, not searches, print statements or unrelated lines.
+        while IFS= read -r w; do
+          [[ $w =~ ($invoke|\`)${args}systemctl[^[:alnum:]_]${args}${action}[^[:alnum:]_]${args}conveyor-machine(\.service)?([^[:alnum:]_.-]|$) ]] && refuse
+        done <<<"${argv[1]}"
+        continue ;;
+    esac
+    # A wrapper or an ssh option the reader does not know can precede systemctl.
+    sys=0 verb=0
+    for w in "${argv[@]}"; do
+      if ((verb)) && [[ $w == conveyor-machine || $w == conveyor-machine.service ]]; then refuse
+      elif ((sys)) && [[ $w =~ ^$action$ ]]; then verb=1
+      elif [[ ${w##*/} == systemctl ]]; then sys=1 verb=0
+      fi
+    done
+  done
+  return 0
+}
 
-printf '%s\n' \
-  "BLOCKED: do not restart or stop conveyor-machine.service with systemctl. It ends every project's card sessions mid-step." \
-  "Instead: run conveyor.sh machine-restart on that machine. It waits until each project's cards are done, then restarts the service." >&2
-exit 2
+cmd_read "$CMD" | runs || exit 2
