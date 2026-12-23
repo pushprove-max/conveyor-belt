@@ -610,6 +610,17 @@ def _term_refusal_reason(err):
     return getattr(err, 'reason', None) or 'refused'
 
 
+_TERM_POST_ROUTES = {
+    '/api/terms': ('term-create', lambda s, u, st: s.terms_create(u, st)),
+    '/api/terms/kill': ('term-kill', lambda s, u, st: s.terms_kill(u, st)),
+    '/api/terms/unlock': ('term-unlock', lambda s, u, _st: s.terms_unlock(u)),
+    '/api/terms/lock': ('term-lock', lambda s, u, _st: s.terms_lock(u)),
+    '/api/terms/ticket': ('term-ticket', lambda s, u, _st: s.terms_ticket(u)),
+    '/api/terms/policy': ('term-policy', lambda s, u, st: s.terms_policy(u, st)),
+    '/api/terms/research/setup': ('term-research-setup', lambda s, u, st: s.terms_research_setup(u, st)),
+}
+
+
 class Terms:
     """Handler's methods for terminal routes (/api/terms*, /ws/term*). Handler puts Terms after Pages and before
     Plans so POST /api/terms* reaches Terms before Plans' unknown-POST 403 fallback."""
@@ -717,6 +728,7 @@ class Terms:
             **({'hostError': host_error} if host_error else {}),
             'researchClis': _term_lane.term_research_clis(),
             'researchModels': _term_lane.term_research_models(),
+            'researchSetup': _term_lane.term_research_setup(),
             'models': repo_models,
             'efforts': cli_efforts,
         }, {'Cache-Control': 'no-store'})
@@ -759,21 +771,18 @@ class Terms:
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy}] and /api/terms/<id>/image: requires own_page()
-        (own_origin() for raw image uploads) and authed(); audits every action and refusal."""
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,research/setup}] and /api/terms/<id>/image: requires
+        own_page() (own_origin() for raw image uploads) and authed(); audits every action and refusal."""
         image_sid = _term_subpath_session_id(path, '/image')
-        action = 'term-image' if image_sid is not None else {
-            '/api/terms': 'term-create',
-            '/api/terms/kill': 'term-kill',
-            '/api/terms/unlock': 'term-unlock',
-            '/api/terms/lock': 'term-lock',
-            '/api/terms/ticket': 'term-ticket',
-            '/api/terms/policy': 'term-policy',
-        }.get(path, 'term-post')
-        ok_origin = self.own_origin() if image_sid is not None else self.own_page()
+        if image_sid is not None:
+            action, ok_origin, origin_reason = 'term-image', self.own_origin(), 'own-origin'
+            route = None
+        else:
+            route = _TERM_POST_ROUTES.get(path)
+            action = route[0] if route else 'term-post'
+            ok_origin, origin_reason = self.own_page(), 'own-page'
         if not ok_origin:
-            self._term_audit(action, '-', result='refused', status=403,
-                             reason='own-origin' if image_sid is not None else 'own-page')
+            self._term_audit(action, '-', result='refused', status=403, reason=origin_reason)
             return self.send_error(403)
         store = _auth.read_store()
         user = self.authed(store)
@@ -782,24 +791,18 @@ class Terms:
             return self.reply(401, 'log in to use terminals')
         if image_sid is not None:
             return _term_image.term_image_handle(self, user, store, image_sid)
-        if path == '/api/terms':
-            return self.terms_create(user, store)
-        if path == '/api/terms/kill':
-            return self.terms_kill(user, store)
-        if path == '/api/terms/unlock':
-            return self.terms_unlock(user)
-        if path == '/api/terms/lock':
-            return self.terms_lock(user)
-        if path == '/api/terms/ticket':
-            return self.terms_ticket(user)
-        if path == '/api/terms/policy':
-            return self.terms_policy(user, store)
-        self._term_audit(action, user, result='refused', status=404, reason='not-found')
-        return self.send_error(404)
+        if route is None:
+            self._term_audit(action, user, result='refused', status=404, reason='not-found')
+            return self.send_error(404)
+        return route[1](self, user, store)
 
     def terms_create(self, user, store):
         """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli, mode?, model?, effort?}."""
         return _term_create.handle_create(self, user, store, TERM_CREATE_BODY, term_create_local_shell)
+
+    def terms_research_setup(self, user, store):
+        """POST /api/terms/research/setup {repo, cli, model, effort?}: run lane research create and stream progress."""
+        return _term_lane.handle_research_setup(self, user, store, TERM_CREATE_BODY)
 
     def terms_kill(self, user, store):
         """POST /api/terms/kill {sessionId}: end a tmux session on conveyor-term via term_tmux()."""

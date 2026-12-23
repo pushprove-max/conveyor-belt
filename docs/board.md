@@ -131,7 +131,8 @@ their `opencode:` prefix, and Antigravity effort variants are grouped under one 
 omits **CLI default** for **Model** and selects `lanes.research.model` first when it is in the selected CLI's list, or
 the first model in that list. When the selected CLI lists no models in **Research lane**, **Model** and **Start
 terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
-disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects. For
+disabled for **Login shell**, **Build-host shell (SSH)** and unconfigured **Research lane** projects that offer no
+setup option. For
 agent sessions that support **YOLO**, use **Mode** to pick **Auto** (the default) or **YOLO**. Conveyor
 guard hooks stay active in both modes. **Mode** stays hidden and disabled for **Login shell**, **Build-host shell
 (SSH)** (including **Login shell** in **Fast lane**), and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
@@ -142,6 +143,19 @@ Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh for
 transfers the Foreman claim and waiter to the new managed session, and leaves the old external shell untouched as an
 ordinary terminal or chat. Orca structured chats are not raw PTYs and can only be replaced by a CLI Foreman in
 `conveyor-term`. The external row disappears once the managed session is active.
+
+When a project has no `lanes.research` setting in either the host file or `.conveyor/project.json`, and its main
+checkout is on this machine, **Research lane** shows **Set up Research lane** in place of the unconfigured notice.
+**CLI**, **Model** and **Effort** default to **Claude Code** and the default Research lane model and effort
+(or the first listed model and effort). The dialog names the folder Conveyor
+will use (`<main checkout>-research`, or the folder already registered in the host file) and notes that setup saves
+locally without committing to the project checkout. Select **Set up and start** to run
+`conveyor.sh lane research create` with the selected CLI, model and effort, show the command's last output line while
+it runs, and start the terminal. After setup, including after a reload, the dialog shows the lane as set up with the
+chosen CLI and model. If setup fails, the dialog shows the command's own reason with **Try again**, and a failed first
+setup saves no choice in the host file. A project with no main checkout on this machine shows no setup option and
+says so. A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
+permission check, origin check, session lock and model validation as starting a terminal.
 
 For a project with only a remote build-host target, **+ New terminal** hides **Login shell** and selects
 **Build-host shell (SSH)** by default, except in Fast and Research lanes. In Fast and Research lanes, or for a project

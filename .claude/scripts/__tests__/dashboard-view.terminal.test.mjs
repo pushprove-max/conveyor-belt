@@ -5912,3 +5912,269 @@ test('ending the active session disarms Ctrl on the touch bar for the next tab',
     page.close();
   }
 });
+
+// Bug it catches (#4011 slice 2): New terminal left unconfigured Research lane projects disabled instead of showing
+// Set up Research lane with defaults, streaming last line on Set up and start, retrying on error, or keeping
+// no-checkout/invalid-pack/Fast lane states intact.
+test('New terminal Research lane setup flow streams progress, retries on error, persists on reload, and guards exceptions', async () => {
+  const models = {
+    api: {
+      claude: ['claude-opus-5-6', 'claude-fable-5-2'],
+      codex: ['cx-1'],
+      opencode: [],
+      antigravity: [],
+    },
+  };
+  const efforts = {
+    claude: { 'claude-opus-5-6': ['low', 'medium'], 'claude-fable-5-2': ['low', 'medium', 'high'] },
+    codex: { 'cx-1': ['medium', 'high'] },
+  };
+  let configured = false;
+  let attempt = 0;
+  const setupBodies = [];
+  const startBodies = [];
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-host', repo: 'remote', label: 'remote shell' },
+    { kind: 'shell-local', repo: 'badp', label: 'badp shell' },
+  ];
+  const ndjsonResp = (events) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/x-ndjson' },
+    text: async () => events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+  });
+  const makeFetch = () => (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: configured ? { api: 'codex' } : {},
+        researchModels: configured ? { api: 'cx-1' } : {},
+        researchSetup: configured ? {
+          remote: { status: 'no-checkout', error: 'remote has no main checkout on this machine.' },
+          badp: { status: 'invalid-pack', error: 'lanes.research in .conveyor/project.json for badp is invalid.' },
+        } : {
+          api: {
+            status: 'setup', folder: '/srv/api-research', registered: false,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+          remote: { status: 'no-checkout', error: 'remote has no main checkout on this machine.' },
+          badp: { status: 'invalid-pack', error: 'lanes.research in .conveyor/project.json for badp is invalid.' },
+        },
+        models,
+        efforts,
+      });
+    }
+    if (url === '/api/terms/research/setup' && method === 'POST') {
+      attempt += 1;
+      setupBodies.push(JSON.parse(opts.body));
+      if (attempt === 1) {
+        return ndjsonResp([
+          { type: 'progress', line: 'conveyor: checking sandbox' },
+          { type: 'progress', line: 'conveyor: sandbox unavailable' },
+          { type: 'error', error: 'conveyor: sandbox unavailable' },
+        ]);
+      }
+      configured = true;
+      return ndjsonResp([
+        { type: 'progress', line: 'conveyor: made the research lane worktree' },
+        { type: 'done', repo: 'api', cli: 'codex', model: 'cx-1', effort: 'high' },
+      ]);
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      startBodies.push(body);
+      return jsonResp({ id: 's-res-1', ...body, label: 'api research lane (codex)' }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-res-1' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+
+  const page = await bootPage('https://localhost:8443/terminal', makeFetch());
+  try {
+    const { w, doc } = page;
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-session'), 'lane-research');
+
+    // Defaults to Claude Code + defaults.research model/effort, explains folder + no commit.
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Set up Research lane');
+    assert.match(doc.getElementById('new-choice-desc').textContent, /\/srv\/api-research/);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Commits nothing to api/);
+    assert.equal(doc.getElementById('new-cli').disabled, false);
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+    assert.equal(doc.getElementById('new-model').value, 'claude-fable-5-2');
+    assert.equal(doc.getElementById('new-effort').value, 'medium');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Set up and start');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Exception states show no setup option and keep submit disabled; Fast lane stays unchanged.
+    change(doc.getElementById('new-project'), 'remote');
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Research lane · No local checkout');
+    assert.equal(doc.getElementById('new-cli').disabled, true);
+    assert.equal(doc.getElementById('new-submit').disabled, true);
+    change(doc.getElementById('new-project'), 'badp');
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Research lane · Invalid setting');
+    assert.match(doc.getElementById('new-choice-desc').textContent, /\.conveyor\/project\.json/);
+    assert.equal(doc.getElementById('new-submit').disabled, true);
+    change(doc.getElementById('new-session'), 'lane-fast');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Start terminal');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Back to api -> switch to Codex + cx-1 + high -> first submit fails with reason and Try again.
+    change(doc.getElementById('new-session'), 'lane-research');
+    change(doc.getElementById('new-project'), 'api');
+    change(doc.getElementById('new-cli'), 'codex');
+    change(doc.getElementById('new-effort'), 'high');
+    doc.getElementById('new-submit').click();
+    await settle();
+    await settle();
+    assert.equal(setupBodies.length, 1);
+    assert.deepEqual(setupBodies[0], { repo: 'api', cli: 'codex', model: 'cx-1', effort: 'high' });
+    assert.equal(startBodies.length, 0);
+    assert.equal(doc.getElementById('new-error').textContent, 'conveyor: sandbox unavailable');
+    assert.equal(doc.getElementById('new-cli-note').textContent, 'conveyor: sandbox unavailable');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Try again');
+    assert.equal(doc.getElementById('new-submit').disabled, false);
+
+    // Retry succeeds, refreshes capability, and starts the terminal with the chosen CLI/model/effort.
+    doc.getElementById('new-submit').click();
+    await settle();
+    await settle();
+    await settle();
+    assert.equal(setupBodies.length, 2);
+    assert.deepEqual(startBodies, [{ kind: 'lane-research', repo: 'api', cli: 'codex', model: 'cx-1', effort: 'high' }]);
+  } finally {
+    page.close();
+  }
+
+  // After a reload, GET /api/terms shows the lane as set up with the chosen CLI and model.
+  const reloaded = await bootPage('https://localhost:8443/terminal', makeFetch());
+  try {
+    const { w, doc } = reloaded;
+    doc.getElementById('btn-new').click();
+    const s = doc.getElementById('new-session');
+    s.value = 'lane-research';
+    s.dispatchEvent(new w.Event('change'));
+    assert.equal(doc.getElementById('new-choice-title').textContent, 'Research lane · Codex');
+    assert.equal(doc.getElementById('new-cli').value, 'codex');
+    assert.equal(doc.getElementById('new-model').value, 'cx-1');
+    assert.equal(doc.getElementById('new-submit').textContent, 'Start terminal');
+  } finally {
+    reloaded.close();
+  }
+});
+
+// Bug it catches (E1, E2, #4011 slice 2): Research lane setup kept a stale agent CLI from Foreman or another
+// configured project instead of defaulting to Claude Code + default model/effort, and closing/reopening the dialog
+// while setup ran made handleNewSubmit post kind 'foreman' from live state.newKind instead of 'lane-research'.
+test('Research lane setup resets stale agent CLI to defaults and keeps submitted lane kind across cancel/reopen', async () => {
+  const models = {
+    api: { claude: ['claude-opus-5-6', 'claude-fable-5-2'], codex: ['cx-1'] },
+    other: { claude: ['claude-opus-5-6'], codex: ['cx-other'] },
+  };
+  const efforts = {
+    claude: { 'claude-opus-5-6': ['low'], 'claude-fable-5-2': ['low', 'medium', 'high'] },
+    codex: { 'cx-1': ['medium'], 'cx-other': ['medium'] },
+  };
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-local', repo: 'other', label: 'other shell' },
+  ];
+  let setupDone = false;
+  let resolveSetup = null;
+  const startBodies = [];
+  const ndjsonResp = (events) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/x-ndjson' },
+    text: async () => events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+  });
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: setupDone ? { other: 'codex', api: 'claude' } : { other: 'codex' },
+        researchModels: setupDone ? { other: 'cx-other', api: 'claude-fable-5-2' } : { other: 'cx-other' },
+        researchSetup: setupDone ? {} : {
+          api: {
+            status: 'setup', folder: '/srv/api-research', registered: false,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+        },
+        models,
+        efforts,
+      });
+    }
+    if (url === '/api/terms/research/setup' && method === 'POST') {
+      return new Promise((resolve) => {
+        resolveSetup = () => {
+          setupDone = true;
+          resolve(ndjsonResp([
+            { type: 'done', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium' },
+          ]));
+        };
+      });
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      startBodies.push(body);
+      return jsonResp({ id: 's-res-2', ...body, label: 'api research lane (claude)' }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-res-2' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+
+    // Earlier Foreman CLI selection ('codex') must reset to Claude Code defaults on entering Research lane setup.
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-cli'), 'codex');
+    change(doc.getElementById('new-session'), 'lane-research');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+    assert.equal(doc.getElementById('new-model').value, 'claude-fable-5-2');
+    assert.equal(doc.getElementById('new-effort').value, 'medium');
+
+    // Switching from another configured Research lane project ('codex') to setup project resets to defaults too.
+    change(doc.getElementById('new-project'), 'other');
+    assert.equal(doc.getElementById('new-cli').value, 'codex');
+    change(doc.getElementById('new-project'), 'api');
+    assert.equal(doc.getElementById('new-cli').value, 'claude');
+    assert.equal(doc.getElementById('new-model').value, 'claude-fable-5-2');
+    assert.equal(doc.getElementById('new-effort').value, 'medium');
+
+    // Closing and reopening New terminal while setup runs must still start lane-research, not foreman.
+    doc.getElementById('new-submit').click();
+    await settle();
+    assert.equal(typeof resolveSetup, 'function');
+    doc.getElementById('new-cancel').click();
+    doc.getElementById('btn-new').click();
+    assert.equal(doc.getElementById('new-session').value, 'foreman');
+    resolveSetup();
+    await settle();
+    await settle();
+    await settle();
+    assert.deepEqual(startBodies, [{
+      kind: 'lane-research', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium',
+    }]);
+  } finally {
+    page.close();
+  }
+});
