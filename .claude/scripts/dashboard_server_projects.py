@@ -38,8 +38,8 @@ RUNNING_JOB_RE = re.compile(r'project job ([A-Za-z0-9][A-Za-z0-9._-]{0,80}) is a
 
 _ADD_KEYS = frozenset({'kind', 'target', 'answers', 'token'})
 _CREATE_KEYS = frozenset({'kind', 'name', 'folder', 'starter', 'home', 'public', 'answers', 'token'})
-_ADD_ANSWER_KEYS = frozenset({'name', 'targetDir', 'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack'})
-_CREATE_ANSWER_KEYS = frozenset({'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack'})
+_ADD_ANSWER_KEYS = frozenset({'name', 'targetDir', 'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
+_CREATE_ANSWER_KEYS = frozenset({'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
 _TEST_KEYS = frozenset({'tracker', 'auth', 'remoteUrl', 'authOnly'})
 _INSPECT_KEYS = frozenset({'target'})
 _RETRY_KEYS = frozenset({'id', 'token'})
@@ -407,6 +407,21 @@ def _validate_auth_ref_answer(raw, tracker, has_token):
     return (None, merr) if merr else (clean, None)
 
 
+def _apply_reviewed_answer(clean):
+    if 'reviewed' not in clean:
+        return None
+    proj = _project_mod()
+    try:
+        reviewed = proj.projectreview.validate_reviewed(clean['reviewed'], proj._UsageError)
+    except proj._UsageError as e:
+        return str(e)
+    if reviewed is None:
+        clean.pop('reviewed', None)
+    else:
+        clean['reviewed'] = reviewed
+    return None
+
+
 def _validate_answers(raw, allowed_keys, has_token):
     if raw is None:
         raw = {}
@@ -429,6 +444,9 @@ def _validate_answers(raw, allowed_keys, has_token):
         return None, aerr
     if auth_ref is not None:
         clean['authRef'] = auth_ref
+    rerr = _apply_reviewed_answer(clean)
+    if rerr:
+        return None, rerr
     return clean, None
 
 

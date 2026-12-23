@@ -4,16 +4,30 @@ set -uo pipefail
 if [ "${1:-}" = state ]; then
   [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || exit 0
   hook=$(cat 2>/dev/null) || exit 0
-  IFS=$'\t' read -r state detail < <(jq -r '
+  parsed=$(jq -r '
+    def line: (. // "" | strings) | gsub("[\t\r\n]"; " ");
+    def valid_sid:
+      if . == null or . == "" then ""
+      elif type == "string" and (test("[\t\r\n]") | not) then .
+      else error("bad session_id") end;
+    def valid_pid:
+      if . == null then ""
+      elif (tostring | test("^[1-9][0-9]*$")) then tostring
+      else "" end;
     select(type == "object") |
     (.state // "" | strings) as $s |
     select($s != "") |
-    "\($s)\t\((.detail // "" | strings) | gsub("[\t\r\n]"; " "))"
+    "\($s)\n\(.detail | line)\n\(.session_id | valid_sid)\n\(if .start == true then "1" else "0" end)\n\(.session_pid | valid_pid)"
   ' <<<"$hook" 2>/dev/null) || exit 0
+  { IFS= read -r state; IFS= read -r detail; IFS= read -r sid; IFS= read -r start; IFS= read -r pid; } <<<"$parsed"
   [ -n "${state:-}" ] || exit 0
+  [ -z "${pid:-}" ] || export CONVEYOR_FOREMAN_SESSION_PID=$pid
   hook_dir=${BASH_SOURCE[0]%/*}
   [ "$hook_dir" != "${BASH_SOURCE[0]}" ] || hook_dir=.
-  command bash "$hook_dir/term-state.sh" set "$state" "${detail:-}" >/dev/null 2>&1 || true
+  args=()
+  [ -z "${sid:-}" ] || args+=(--session "$sid")
+  [ "${start:-0}" != 1 ] || args+=(--start)
+  command bash "$hook_dir/term-state.sh" set "${args[@]}" "$state" "${detail:-}" >/dev/null 2>&1 || true
   exit 0
 fi
 pass() { exit 0; }

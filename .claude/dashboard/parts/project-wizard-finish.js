@@ -95,6 +95,12 @@
         done.append(adding);
       }
       appendFaults(hEl, fillText, info, done);
+      if (info.commandsNotRun) {
+        const note = hEl('div', 'tracker-banner tracker-banner-warn', "The project's own commands were not run.");
+        note.setAttribute('role', 'status');
+        note.dataset.act = 'pw-commands-not-run';
+        done.append(note);
+      }
       done.append(appendSummaryRows(hEl, info));
       appendHeld(hEl, info, ps, done, canOpen);
       const next = hEl('div', 'pw-inline-actions');

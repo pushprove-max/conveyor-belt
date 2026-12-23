@@ -136,7 +136,7 @@ case $event in
         select(.agent_id == null and .parent_session_id == null and
           (.source | IN("startup", "resume", "clear", "compact")))' <<<"$hook") || pass
       codex_interactive_session || pass
-      emit_state idle
+      emit_state --start idle
     else
       emit_state_top working
       action=words

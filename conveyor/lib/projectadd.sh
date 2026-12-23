@@ -702,7 +702,7 @@ _pa_close_lock() {
 }
 
 _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
-  local id=$1 step=$2 spec=$3 log=$4 out='' last='' extra='{}' rc=0
+  local id=$1 step=$2 spec=$3 log=$4 out='' last='' extra='{}' doc_skip='' rc=0
   out=$(mktemp "$PA_DIR/step.XXXXXX") || return 1
   chmod 600 "$out" || { rm -f "$out"; return 1; }
   _pa_state_step "$id" "$step" running "" "" running 0 || { rm -f "$out"; return 1; }
@@ -718,7 +718,9 @@ _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
     setup) ( _pa_close_lock; _pa_step_setup "$spec" ) >"$out" 2>&1 || rc=$? ;;
     preset) ( _pa_close_lock; _pa_step_preset "$spec" ) >"$out" 2>&1 || rc=$? ;;
     commit) ( _pa_close_lock; _pa_step_commit "$spec" ) >"$out" 2>&1 || rc=$? ;;
-    doctor) ( _pa_close_lock; _pa_step_doctor "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    doctor)
+      doc_skip=$(mktemp "$PA_DIR/docskip.XXXXXX") && chmod 600 "$doc_skip" || { rm -f "$out"; return 1; }
+      ( _pa_close_lock; PA_DOCTOR_SKIP_FILE=$doc_skip _pa_step_doctor "$spec" ) >"$out" 2>&1 || rc=$? ;;
     *) echo "unknown step: $step" >"$out"; rc=1 ;;
   esac
   if [ -s "$out" ]; then
@@ -727,6 +729,10 @@ _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
   fi
   last=$(_pa_last_line "$out")
   extra=$(_pa_step_meta "$step" "$out") || extra='{}'
+  if [ -n "$doc_skip" ]; then
+    [ ! -s "$doc_skip" ] || extra=$(jq -c '. + {commandsNotRun: true}' <<<"$extra") || extra='{"commandsNotRun":true}'
+    rm -f "$doc_skip"
+  fi
   rm -f "$out"
   if [ "$rc" != 0 ]; then
     _pa_state_step "$id" "$step" failed "$last" "${last:-$step failed (exit $rc)}" failed 1 "$extra" || :

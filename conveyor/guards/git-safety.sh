@@ -219,41 +219,8 @@ gs_lane() { # <folder>: it is in the fast lane
   [ "$(sed -n 1p <<<"$g")" != "$(sed -n 2p <<<"$g")" ] || return 1
   [ "$(git -C "$1" config --worktree --get protocol.allow 2>/dev/null)" = never ] || [ "$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null)" = fast-lane ]
 }
-gs_dir() { # <folder, or empty when unknown> <word>: the folder a -C word names from it; nothing when unknown
-  [[ $2 =~ ^[A-Za-z0-9._@%+=,:/~-]+$ ]] || return 0
-  case "$2" in
-    /*) printf '%s' "$2" ;;
-    '~') printf '%s' "$GS_HOME" ;;
-    '~'/*) [ -n "$GS_HOME" ] && printf '%s' "$GS_HOME/${2#'~/'}" ;;
-    '~'*) ;;
-    *) [ -n "$1" ] && printf '%s' "$1/$2" ;;
-  esac
-  return 0
-}
-gs_norm() { # <absolute path>: it with . and .. taken by name, as a logical cd takes them
-  local c p=() o=()
-  IFS=/ read -ra p <<<"$1"
-  for c in ${p[@]+"${p[@]}"}; do
-    case "$c" in ''|.) ;; ..) [ ${#o[@]} -gt 0 ] && unset 'o[${#o[@]}-1]' ;; *) o+=("$c") ;; esac
-  done
-  [ ${#o[@]} -gt 0 ] && printf '/%s' "${o[@]}" || printf /
-}
-gs_cd() { # <word>: add to GS_DS the folders a cd to it reaches from each folder in GS_DS; "" when it cannot be told
-  local d t=() x p
-  case "$1" in
-    /*|'~'|'~'/*|.|..|./*|../*) ;;
-    *) GS_DS+=(""); return 0 ;; # a stack index, `-`, or a name CDPATH may resolve
-  esac
-  for d in "${GS_DS[@]}"; do
-    case "$1" in /*|'~'*) ;; *) [ -n "$d" ] || { t+=(""); continue; } ;; esac
-    x=$(gs_dir "$d" "$1")
-    [ -n "$x" ] || { t+=(""); continue; }
-    # A folder that does not exist now may by the time the cd runs (ln -s "$LANE" x && cd x).
-    p=$(CDPATH='' cd -P -- "$x" 2>/dev/null && pwd -P) || { t+=(""); continue; }
-    t+=("$p" "$(gs_norm "$x")")
-  done
-  for x in "${t[@]}"; do [[ " ${GS_DS[*]/#/|} " == *" |$x "* ]] || GS_DS+=("$x"); done
-}
+. "${BASH_SOURCE[0]%/*}/lib/cd-dir.sh" 2>/dev/null
+type gs_cd >/dev/null 2>&1 || { echo "BLOCKED: ${BASH_SOURCE[0]##*/} could not load conveyor/guards/lib/cd-dir.sh, so it cannot screen this command. Restore it (git checkout conveyor/guards/lib/cd-dir.sh) and retry." >&2; exit 2; }
 gs_foreman() (
   [ -z "${CONVEYOR_CARD+x}" ] || return 1
   local sid
@@ -278,7 +245,7 @@ gs_stage() { # <possible directory> <git arguments>
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      -C) d=$(gs_dir "$d" "${2-}"); case "${2-}" in QUOTED|BT) d="" ;; esac; shift ;;
+      -C) d=$(gs_dir "$d" "${2-}" "$GS_HOME"); case "${2-}" in QUOTED|BT) d="" ;; esac; shift ;;
       -C*) d="" ;;
       -c|--namespace|--config-env|--git-dir|--work-tree) shift ;;
       --) return ;;
@@ -326,7 +293,7 @@ gs_stage() { # <possible directory> <git arguments>
 }
 gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS for staging and push checks
   # A redirection's descriptor is a number or a {name} (bash's named descriptor: {fd}>/dev/null cd ...).
-  local i=0 n=${#SEG[@]} CALL D how w a=() keep=0 F='([0-9]*|\{[A-Za-z_][A-Za-z0-9_]*\})'
+  local i=0 n=${#SEG[@]} CALL D w a=() F='([0-9]*|\{[A-Za-z_][A-Za-z0-9_]*\})'
   local R='^('$F'[<>]|'$'\x1f''>)' OP='^'$F'[<>'$'\x1f'']+$'
   while [ "$i" -lt "$n" ]; do # assignments, keywords and redirections before the command word
     w=${SEG[i]}
@@ -335,25 +302,14 @@ gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS for staging an
     elif ! [[ $w =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[{}!]|then|do|else|elif|if|while|until|time|builtin|command)$ ]]; then break; fi
     i=$((i + 1))
   done
-  how=${SEG[i]-}
   for ((; i < n; i++)); do # command and arguments without redirections
     w=${SEG[i]}
     if [[ $w =~ $R ]]; then [[ $w =~ $OP ]] && i=$((i + 1)); else a+=("$w"); fi
   done
-  case "$how" in
-    cd|pushd|popd)
-      i=1
-      while [ "$i" -lt "${#a[@]}" ] && [[ ${a[i]} == -?* && ${a[i]} != -[0-9]* ]]; do
-        [ "${a[i]}" = -- ] && { i=$((i + 1)); break; }
-        [ "$how" != cd ] && [[ ${a[i]} == *n* ]] && keep=1 # pushd -n, popd -n: no cd
-        i=$((i + 1))
-      done
-      [ "$keep" = 1 ] && return 0
-      if [ "$how" = popd ]; then GS_DS+=("")
-      elif [ "$i" -ge "${#a[@]}" ]; then if [ "$how" = cd ]; then gs_cd '~'; else GS_DS+=(""); fi
-      else gs_cd "${a[i]}"; fi
-      return 0 ;;
-  esac
+  if CD_TARGET=$(cd_target "${a[@]}"); then
+    [ -n "$CD_TARGET" ] && gs_cd "$CD_TARGET" "$GS_HOME" || GS_DS+=("")
+    return 0
+  fi
   case "$P" in
     *add*|*stage*|*commit*)
       for i in "${!a[@]}"; do
@@ -367,8 +323,8 @@ gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS for staging an
     for D in "${GS_DS[@]}"; do
       set -f; set -- $CALL; set +f; shift # the git word itself
       while [ $# -gt 0 ] && [ "$1" != push ]; do
-        if [ "$1" = -C ] && [ "${2-}" != QUOTED ] && [ "${2-}" != BT ] && [ -n "$(gs_dir "$D" "${2-}")" ]; then
-          D=$(gs_dir "$D" "$2")
+        if [ "$1" = -C ] && [ "${2-}" != QUOTED ] && [ "${2-}" != BT ] && [ -n "$(gs_dir "$D" "${2-}" "$GS_HOME")" ]; then
+          D=$(gs_dir "$D" "$2" "$GS_HOME")
         elif [[ $1 == -C* ]]; then D="" # a -C that cannot be followed: a variable, quoted text, a backtick, ~ or a stuck value
         fi
         # An option's value is never the subcommand: `git -C push -C "$LANE" push` pushes from the lane.

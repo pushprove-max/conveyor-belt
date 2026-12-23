@@ -44,8 +44,14 @@ check() (
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
 emit_state() {
+  local -a args=()
   [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
-  command bash "${here:?}/../../hooks/term-state.sh" set "$@" >/dev/null 2>&1 || true
+  if [ "${1:-}" = --start ]; then
+    shift
+    args+=(--start)
+  fi
+  [ -z "${sid:-}" ] || args=(--session "$sid" "${args[@]}")
+  command bash "${here:?}/../../hooks/term-state.sh" set "${args[@]}" "$@" >/dev/null 2>&1 || true
 }
 
 # Run shared PreToolUse guards from hooks/hooks.json matching <tool_name> (excluding filing-hook.sh and term-state.sh) via guard.sh.

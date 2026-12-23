@@ -10,6 +10,15 @@ function pulseDom(url) {
   pageVisibility(w);
   return w;
 }
+function mediaRule(sheet, query, selector) {
+  for (const rule of sheet.cssRules) {
+    if (rule.type !== 4 || rule.conditionText !== query) continue;
+    for (const inner of rule.cssRules) {
+      if (inner.selectorText?.split(',').some((s) => s.trim() === selector)) return inner.style;
+    }
+  }
+  return null;
+}
 
 // Bug it catches (#3622): degraded or expired Foreman delivery rendered manual Copy wake and Copy terminal command
 // buttons in both /pulse and the Board's Machine panel, and appended .foreman-waiting into /pulse's status strip.
@@ -1116,27 +1125,18 @@ test('/pulse mobile and narrow layout keeps dock, tabs, pinned open-only drawer,
     assert.equal($('dialog.unit-drawer'), null);
 
     // Verify narrow-screen and coarse-pointer @media rules from parsed CSSOM in units.css.
-    const mediaRule = (query, selector) => {
-      for (const rule of unitsSheet.cssRules) {
-        if (rule.type !== 4 || rule.conditionText !== query) continue;
-        for (const inner of rule.cssRules) {
-          if (inner.selectorText?.split(',').some((s) => s.trim() === selector)) return inner.style;
-        }
-      }
-      return null;
-    };
-    assert.equal(mediaRule('(max-width: 400px)', '.top-main')?.flexWrap, 'wrap');
-    assert.equal(mediaRule('(max-width: 400px)', '.top-right')?.flexWrap, 'wrap');
+    assert.equal(mediaRule(unitsSheet, '(max-width: 400px)', '.top-main')?.flexWrap, 'wrap');
+    assert.equal(mediaRule(unitsSheet, '(max-width: 400px)', '.top-right')?.flexWrap, 'wrap');
     for (const sel of ['.tab', '.dock-btn', '.cbtn', '.ico-btn']) {
-      assert.equal(mediaRule('(pointer: coarse)', sel)?.minHeight, '36px', `${sel} touch target`);
+      assert.equal(mediaRule(unitsSheet, '(pointer: coarse)', sel)?.minHeight, '36px', `${sel} touch target`);
     }
-    assert.equal(mediaRule('(width < 440px)', '.col-age')?.display, 'none');
-    assert.equal(mediaRule('(width < 440px)', '.mx-row')?.gridTemplateColumns, '62px 78px 46px minmax(0px, 1fr)');
-    assert.equal(mediaRule('(width < 360px)', '.mx-row')?.gridTemplateColumns, '62px 78px minmax(0px, 1fr)');
-    assert.equal(mediaRule('(width < 360px)', '.mx-row > :nth-child(5)')?.gridColumn, '1 / -1');
-    assert.equal(mediaRule('(width < 420px)', '.row.landed-row')?.flexWrap, 'wrap');
-    assert.equal(mediaRule('(width < 420px)', '.row.landed-row > .grow')?.flexBasis, '100%');
-    assert.equal(mediaRule('(width < 400px)', '.shots')?.gridTemplateColumns, 'minmax(0px, 1fr)');
+    assert.equal(mediaRule(unitsSheet, '(width < 440px)', '.col-age')?.display, 'none');
+    assert.equal(mediaRule(unitsSheet, '(width < 440px)', '.mx-row')?.gridTemplateColumns, '62px 78px 46px minmax(0px, 1fr)');
+    assert.equal(mediaRule(unitsSheet, '(width < 360px)', '.mx-row')?.gridTemplateColumns, '62px 78px minmax(0px, 1fr)');
+    assert.equal(mediaRule(unitsSheet, '(width < 360px)', '.mx-row > :nth-child(5)')?.gridColumn, '1 / -1');
+    assert.equal(mediaRule(unitsSheet, '(width < 420px)', '.row.landed-row')?.flexWrap, 'wrap');
+    assert.equal(mediaRule(unitsSheet, '(width < 420px)', '.row.landed-row > .grow')?.flexBasis, '100%');
+    assert.equal(mediaRule(unitsSheet, '(width < 400px)', '.shots')?.gridTemplateColumns, 'minmax(0px, 1fr)');
   } finally {
     w.close();
   }
@@ -1199,7 +1199,7 @@ test('/pulse fast-paths plain leaf spans and raw logs while keeping rich formatt
     assert.equal(pickRows[0].querySelector('.ident').textContent, '#42');
     assert.equal(pickRows[0].querySelector('.ident .title-line'), null, 'plain leaf span must not wrap in .title-line');
     assert.equal(pickRows[0].querySelector('.grow .title-line'), null, 'plain title must not wrap in .title-line');
-    assert.equal(pickRows[0].querySelector('.tag.subdued').childNodes.length, 0, 'empty tag span must stay :empty');
+    assert.equal(pickRows[0].querySelector('.tag.subdued:not(.pick-repo)').childNodes.length, 0, 'empty tag span must stay :empty');
 
     // Strings with backticks, tags, or bare paths still delegate to text.fill() and keep rich nodes.
     assert.ok(filled.includes('Fix `pulse.html` link'));
@@ -1574,5 +1574,162 @@ test('/pulse defers /me auth check while hidden and redirects when shown again',
     assert.equal(pending(ctx.w, 'data.js'), null);
   } finally {
     ctx.w.close();
+  }
+});
+
+function pickSectionRows(head) {
+  const rows = [];
+  for (let el = head.nextElementSibling; el && !el.classList.contains('band'); el = el.nextElementSibling) {
+    if (el.classList.contains('row')) rows.push(el);
+  }
+  return rows;
+}
+
+function pickBoardFixture(repo, { queue, followId, waitFor, heldIssue, push } = {}) {
+  return {
+    repo,
+    control: { mode: 'run' },
+    queue: queue === undefined ? [{ issue: 101, title: 'Ready issue', priority: 'P1', retried: repo === 'sample' }] : queue,
+    cards: [{ card: followId, cardKind: 'followup', title: 'Follow-up card' }],
+    open: { umbrellas: [{ issue: 201, done: 1, all: 3, inFlight: [202] }] },
+    waits: [{ issue: 301, waitsFor: [waitFor] }],
+    skipped: [],
+    held: heldIssue ? [{ issue: heldIssue }] : [],
+    unpushed: [],
+    ...push,
+  };
+}
+
+// Bug it catches (#4033): picks() placed g.repo only in the Pick order heading, so after scrolling past the heading
+// nothing showed which project a ready, follow-up, parent, wait, Queue not read, counts, or push row belonged to.
+test('/pulse Pick order tags every row with its own project when more than one project is shown', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document;
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const pushTime = new Date(Date.now() - 120000).toISOString();
+    const snapshot = full();
+    const sample = pickBoardFixture('sample', {
+      followId: 'c-fu-sample', waitFor: 302, heldIssue: 401,
+      push: { pushLast: { sha: 'abcdef1234567', ok: true, time: pushTime } },
+    });
+    const widget = pickBoardFixture('widgetshop', {
+      followId: 'c-fu-widget', waitFor: 303, heldIssue: 402,
+      push: { pushLast: { sha: '1234567abcdef', ok: true, time: pushTime } },
+    });
+    snapshot.panels.board.data = { ...snapshot.panels.board.data, ...sample, repos: ['sample', 'widgetshop'], others: { widgetshop: widget } };
+    snapshot.panels.machine.data.projects = [
+      { repo: 'sample', mode: 'run', used: 0, cap: 2 },
+      { repo: 'widgetshop', mode: 'run', used: 0, cap: 2 },
+    ];
+    deliver(w, snapshot);
+
+    const heads = [...doc.querySelectorAll('.band')].filter((b) => b.querySelector('.band-title')?.textContent === 'Pick order');
+    assert.equal(heads.length, 2);
+    for (const [idx, repo, followId, sha] of [
+      [0, 'sample', 'c-fu-sample', 'abcdef1'],
+      [1, 'widgetshop', 'c-fu-widget', '1234567'],
+    ]) {
+      assert.match(heads[idx].textContent, new RegExp(`${repo} · 1 ready · 1 wait`));
+      const rows = pickSectionRows(heads[idx]);
+      assert.equal(rows.length, 6, repo);
+      const [readyRow, followRow, parentRow, waitRow, infoRow, pushRowEl] = rows;
+      for (const [r, identText] of [[readyRow, '#101'], [followRow, followId], [parentRow, '#201'], [waitRow, '#301']]) {
+        const ident = r.querySelector('.ident');
+        assert.equal(ident?.textContent, identText, repo);
+        const tag = ident.nextElementSibling;
+        assert.ok(tag?.classList.contains('tag') && tag.classList.contains('subdued') && tag.classList.contains('pick-repo'), repo);
+        assert.equal(tag.textContent, repo);
+        assert.ok(tag.nextElementSibling?.classList.contains('grow'), repo);
+      }
+      for (const r of [infoRow, pushRowEl]) {
+        const tag = r.firstElementChild;
+        assert.ok(tag?.classList.contains('tag') && tag.classList.contains('subdued') && tag.classList.contains('pick-repo'), repo);
+        assert.equal(tag.textContent, repo);
+      }
+      assert.match(infoRow.textContent, /follow-ups: 1 next · 0 held · held back: 1 held/);
+      assert.match(pushRowEl.textContent, new RegExp(`Push · ${sha} · passed`));
+      const other = repo === 'sample' ? 'widgetshop' : 'sample';
+      for (const r of rows) {
+        assert.equal(r.querySelectorAll('.pick-repo').length, 1, repo);
+        assert.ok(!r.textContent.includes(other), `${repo} row must not carry ${other}`);
+      }
+    }
+
+    // Queue not read and an in-flight push without pushInfo.at also place the project tag first.
+    snapshot.panels.board.data.others.widgetshop = pickBoardFixture('widgetshop', {
+      queue: null, followId: 'c-fu-widget', waitFor: 303,
+      push: { pushing: { sha: '9999999abcdef', stage: 'pre-push' } },
+    });
+    next(w, snapshot);
+    const widgetHead = [...doc.querySelectorAll('.band')].filter((b) => b.querySelector('.band-title')?.textContent === 'Pick order')[1];
+    const widgetRows = pickSectionRows(widgetHead);
+    const notReadRow = widgetRows.find((r) => r.textContent.includes('Queue not read'));
+    const pushingRow = widgetRows.find((r) => r.textContent.includes('Pushing · pre-push · 9999999'));
+    assert.ok(notReadRow && notReadRow.firstElementChild?.classList.contains('pick-repo'));
+    assert.equal(notReadRow.firstElementChild.textContent, 'widgetshop');
+    assert.ok(pushingRow && pushingRow.firstElementChild?.classList.contains('pick-repo'));
+    assert.equal(pushingRow.firstElementChild.textContent, 'widgetshop');
+
+    // jsdom has no layout. Check the units.css rules that keep the full project tag on one line and keep P1 inside a narrow pane.
+    const style = doc.createElement('style');
+    style.textContent = read('units.css');
+    doc.head.append(style);
+    const firstRow = pickSectionRows(doc.querySelector('#pick'))[0];
+    const repoTag = firstRow.querySelector('.pick-repo');
+    const prioTag = firstRow.querySelector('.tag.warn');
+    assert.equal(w.getComputedStyle(firstRow).justifyContent, 'flex-start');
+    assert.equal(w.getComputedStyle(firstRow).flexWrap, 'wrap');
+    assert.equal(w.getComputedStyle(repoTag).flexGrow, '0');
+    assert.equal(w.getComputedStyle(repoTag).flexShrink, '0');
+    assert.equal(w.getComputedStyle(repoTag).maxWidth, 'none');
+    assert.equal(w.getComputedStyle(repoTag).whiteSpace, 'nowrap');
+    assert.equal(w.getComputedStyle(prioTag).flexShrink, '0');
+    assert.equal(w.getComputedStyle(prioTag).whiteSpace, 'nowrap');
+    // jsdom does not evaluate width media queries: check the narrow-pane CSSOM rule that moves .grow to its own full-width line (E1).
+    const pickGrow = mediaRule(style.sheet, '(width < 420px)', '.row.pick-row > .grow');
+    assert.equal(pickGrow?.order, '10');
+    assert.equal(pickGrow?.flexGrow, '1');
+    assert.equal(pickGrow?.flexShrink, '0');
+    assert.equal(pickGrow?.flexBasis, '100%');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug it catches (#4033): when Pulse shows only one project, Pick order rows must carry no project tag.
+test('/pulse Pick order omits project tags when one project is shown', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document;
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const snapshot = full();
+    snapshot.panels.board.data = {
+      ...snapshot.panels.board.data,
+      ...pickBoardFixture('sample', {
+        followId: 'c-fu-one', waitFor: 302, heldIssue: 401,
+        push: { pushLast: { sha: 'abcdef1234567', ok: true, time: new Date(Date.now() - 120000).toISOString() } },
+      }),
+      repos: ['sample'],
+      others: {},
+    };
+    snapshot.panels.machine.data.projects = [{ repo: 'sample', mode: 'run', used: 0, cap: 2 }];
+    deliver(w, snapshot);
+
+    const head = doc.querySelector('#pick');
+    assert.ok(head && !head.textContent.includes('sample'));
+    const rows = pickSectionRows(head);
+    assert.equal(rows.length, 6);
+    assert.equal(doc.querySelectorAll('.pick-repo').length, 0);
+    assert.equal(doc.querySelectorAll('.pick-row').length, 0);
+    for (const r of rows) {
+      assert.ok(!r.textContent.includes('sample'), `single-project row must not name sample: ${r.textContent}`);
+    }
+  } finally {
+    w.close();
   }
 });

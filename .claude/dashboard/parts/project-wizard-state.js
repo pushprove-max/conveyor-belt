@@ -7,6 +7,7 @@
 
   const DRAFT_KEY = 'conveyor-project-wizard-draft';
   const NAME_RE = /^[A-Za-z0-9._-]+$/;
+  const COMMIT_SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
   const intIn = (v, min, max, fallback) => (Number.isInteger(v) && v >= min && v <= max ? v : fallback);
   const strOr = (v, fallback = '') => (typeof v === 'string' ? v : fallback);
@@ -282,6 +283,21 @@
     return inspectResult && Array.isArray(inspectResult.questions) ? inspectResult.questions : [];
   }
 
+  function inspectCommands(inspectResult) {
+    const raw = inspectResult && Array.isArray(inspectResult.commands) ? inspectResult.commands : [];
+    return raw
+      .filter((c) => c && typeof c === 'object' && typeof c.field === 'string' && c.field && typeof c.command === 'string' && c.command)
+      .map((c) => ({ field: c.field, command: c.command }));
+  }
+
+  function buildReviewedAnswer(W) {
+    if (!W || W.flow === 'create') return null;
+    const commit = strOr(W.inspectResult && W.inspectResult.commit);
+    if (!COMMIT_SHA_RE.test(commit)) return null;
+    const commands = inspectCommands(W.inspectResult).length > 0 && Boolean(W.commandsApproved);
+    return { commit, commands };
+  }
+
   function validateProject(projectName, qAnswers, inspectResult, fieldErrors, W) {
     let ok = true;
     fieldErrors.clear();
@@ -357,12 +373,14 @@
     }
     if (W.flow === 'create') return buildCreatePayload(W, packTracker, authRef, token);
     const dir = usesTargetDir(W) ? W.targetDir.trim() : '';
+    const reviewed = buildReviewedAnswer(W);
     const answers = {
       name: W.projectName.trim(),
       ...(dir ? { targetDir: dir } : {}),
       setupArgs: buildSetupArgs(W.qAnswers, W.inspectResult),
       tracker: packTracker,
       ...(authRef ? { authRef } : {}),
+      ...(reviewed ? { reviewed } : {}),
     };
     return { kind: 'add', target: W.target.trim(), answers, ...(token ? { token } : {}) };
   }
@@ -436,6 +454,7 @@
       doctorReason: doc && typeof doc.reason === 'string' ? doc.reason.trim() : '',
       notReady,
       heldCount: heldCountOf(job),
+      commandsNotRun: Boolean(doc && doc.commandsNotRun === true),
       registrationError: strOr(job && job.registrationError).trim(),
       pendingRegistration: isPendingRegistration(job),
     };
@@ -472,6 +491,8 @@
     validateCreateRepo,
     validateTracker,
     questionsOf,
+    inspectCommands,
+    buildReviewedAnswer,
     validateProject,
     buildSetupArgs,
     buildStartPayload,

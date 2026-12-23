@@ -4,8 +4,8 @@
 // Loaded through DASH_PARTS in panels/index.js and wired by panels/rules.js (DASH_APP.use).
 // Reuses onbStudio() / onboard-* layout classes from parts/rules-setup.js, tracker form helpers
 // from parts/rules-tracker.js, pure state/validation helpers from parts/project-wizard-state.js,
-// new-project UI/options helpers from parts/project-wizard-create.js, and finish summary UI from
-// parts/project-wizard-finish.js.
+// new-project UI/options helpers from parts/project-wizard-create.js, finish summary UI from
+// parts/project-wizard-finish.js, and Review step UI from parts/project-wizard-review.js.
 (() => {
   'use strict';
 
@@ -37,6 +37,7 @@
   let ps = null;
   let pc = null;
   let pf = null;
+  let pr = null;
   let rootEl = null;
   let lastCtx = null;
   let lastView = false;
@@ -157,7 +158,7 @@
     trackerHomeSynced: null, lastAutoRepo: '',
     starters: [], github: null, optionsLoaded: false, optionsLoading: false, optionsError: null,
     githubLoading: false, termChecked: false, termOn: false,
-    inspecting: false, inspectResult: null, inspectedTarget: '',
+    inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
     projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: null, needsToken: false,
     starting: false, startError: null, jobId: null, job: null, jobError: null,
     retrying: false, retryToken: '', fieldErrors: new Map(), draftLoaded: false,
@@ -257,6 +258,10 @@
   function applyInspectResult(data, target) {
     const tf = trackerForm();
     const targetChanged = W.inspectedTarget !== target;
+    const prevCommit = W.inspectResult && W.inspectResult.commit;
+    const prevCmds = JSON.stringify(ps.inspectCommands(W.inspectResult));
+    const nextCmds = JSON.stringify(ps.inspectCommands(data));
+    if (targetChanged || data.commit !== prevCommit || nextCmds !== prevCmds) W.commandsApproved = false;
     W.inspectResult = data;
     W.inspectedTarget = target;
     if (targetChanged || !W.projectName) W.projectName = typeof data.name === 'string' ? data.name : '';
@@ -421,7 +426,7 @@
       createName: '', createFolder: '', createFolderTouched: false,
       starterChoice: W.starters.length ? W.starters[0] : '', templateUrl: '',
       homeChoice: 'github', homeUrl: '', repoPublic: false, trackerHomeSynced: null, lastAutoRepo: '',
-      inspecting: false, inspectResult: null, inspectedTarget: '',
+      inspecting: false, inspectResult: null, inspectedTarget: '', commandsApproved: false,
       projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: freshTrackerState(),
       needsToken: false, starting: false, startError: null,
       jobId: null, job: null, jobError: null, retrying: false, retryToken: '',
@@ -578,6 +583,7 @@
         W.lastAutoRepo = '';
         W.inspectedTarget = '';
         W.inspectResult = null;
+        W.commandsApproved = false;
         W.tracker = freshTrackerState();
         W.needsToken = false;
         W.fieldErrors.clear();
@@ -751,45 +757,7 @@
     return out;
   }
 
-  function reviewAuthSummary(st) {
-    if (st.draft.type === 'local') return 'No account needed.';
-    if (W.flow === 'create' && W.homeChoice === 'github' && st.draft.type === 'github') return 'GitHub CLI login (conveyor login gh)';
-    if (st.authMethod === 'cli') return 'Host CLI login';
-    if (st.authMethod === 'env') return `Environment variable ${st.envVar || ''}`;
-    return `Local token store (${st.authRef || st.draft.authRef || 'default'}, 0600 file only)`;
-  }
-
-  function bodyReview() {
-    const tf = trackerForm(), st = ensureTracker();
-    const pack = tf ? tf.toPackTracker(st.draft) : { type: st.draft.type };
-    const isCreate = W.flow === 'create';
-    const banner = isCreate
-      ? 'Nothing has changed yet.'
-      : 'Nothing has changed yet. Open issues that already exist will start held.';
-    const out = [hEl('h3', 'board-head', 'Review'), hEl('p', 'tracker-banner tracker-banner-ok', banner)];
-    if (!isCreate && W.inspectResult && W.inspectResult.hasUncommittedChanges) out.push(hEl('div', 'tracker-banner tracker-banner-warn', 'Warning: this folder has changes that are not committed.'));
-    if (W.startError) { const er = hEl('div', 'tracker-banner tracker-banner-bad', W.startError); er.setAttribute('role', 'alert'); out.push(er); }
-    if (ps.usesAuthPayload(W, st) && st.authMethod === 'token' && !st.tokenDraft.trim()) {
-      const warn = hEl('div', 'tracker-banner tracker-banner-warn', 'Enter your token again before setting up the project. It was not kept across reload.');
-      warn.setAttribute('role', 'status');
-      const wrap = textField('Token', st.tokenDraft, 'Paste token', 'pw-review-token', null, (v) => { st.tokenDraft = v; W.needsToken = !v.trim(); W.startError = null; }, 'password');
-      wrap.prepend(warn); out.push(wrap);
-    }
-    const list = hEl('dl', 'pw-review-list'), row = (k, v) => list.append(hEl('dt', 'tracker-label', k), hEl('dd', 'board-from', v));
-    if (isCreate) {
-      pc.appendReviewRows(row);
-    } else {
-      row('Project name', W.projectName.trim()); row('Repository', W.target.trim());
-      if (ps.usesTargetDir(W) && W.targetDir.trim()) row('Target folder', W.targetDir.trim());
-    }
-    row('Issue tracker', ps.trackerSummary(pack, tf)); row('Authentication', reviewAuthSummary(st));
-    if (!isCreate) {
-      const args = ps.buildSetupArgs(W.qAnswers, W.inspectResult);
-      row('Setup flags', args.length ? args.join(' ') : 'Defaults');
-    }
-    out.push(list);
-    return out;
-  }
+  const bodyReview = () => pr.bodyReview();
 
   function jobStepItem(s) {
     const li = hEl('li', `pw-job-step pw-job-${s.state || 'waiting'}`);
@@ -984,6 +952,9 @@
     });
     pf = window.DASH_APP.use('project-wizard-finish').create({
       W, ps, hEl, mkBtn, fillText, trackerForm, resetWizard, runRetry, machineData,
+    });
+    pr = window.DASH_APP.use('project-wizard-review').create({
+      W, ps, pc, hEl, textField, trackerForm, ensureTracker,
     });
     const api = { redraw: refresh, reset: resetWizard, resetIfJob };
     window.DASH_APP.projectWizard = api;

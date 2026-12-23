@@ -34,7 +34,8 @@ the bar counts finished files and the label shows the current file number. The s
 Test, Land and Push. **Belt** shows each open card and marks steps that have run for ten minutes or more.
 **Board** shows the last five landings. **Landed** shows all of today's landings in the feed.
 In card titles and section headings, the pane shows text between backticks as code.
-Choose **Ready** or **Wait** to see Pick order. You can undo Pause or resume a paused project and undo that.
+Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
+project tag. You can undo Pause or resume a paused project and undo that.
 You cannot undo Resume on a stopped project. To push now, press **Push**
 twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
 To merge it, press that button, then **Confirm merge** within five seconds.
@@ -1984,8 +1985,9 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
    or a template repository). Changes nothing.
 2. **Repository**:
    - For **Add an existing project**, choose **Folder on build machine** or **Address to clone** (with a target folder
-     on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions and the
-     detected tracker, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
+     on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions, the
+     detected tracker, the commit SHA, and each runnable command in `.conveyor/project.json` at that commit without
+     running any command, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
    - For **Create a new project**, enter the project name and folder on the build machine, pick a starter
      (**Node starter**, **Python starter**, or **My template** with a template address), and pick the repository home:
      **Create on GitHub** (checks `gh` sign-in, lets you pick Private or Public, and shows `conveyor login gh` when
@@ -1998,8 +2000,16 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
 4. **Project**: confirm the project name. For an existing project, answer each setup question that needs an answer
    (detected values are prefilled) and open **Advanced** for questions with safe defaults. Changes nothing.
 5. **Review**: check the summary of what the job will do. A banner states that nothing has changed yet (and for
-   existing projects, that open issues start held). If you reloaded the page with token authentication, enter the token
-   again here. Click **Set up project** to start the background job.
+   existing projects, that open issues start held). When an inspected project's `.conveyor/project.json` names runnable
+   commands, **Review** lists each command as plain text under "This project's files name commands that Conveyor runs on
+   the build machine." with a checkbox "I have read these commands. Run them." off by default. When there are no commands,
+   the list and checkbox stay hidden. The job always sends the inspected commit in `reviewed: {commit, commands}`
+   (with `commands: false` when there are no commands or the checkbox is off), so Conveyor verifies that `HEAD` and
+   `.conveyor/project.json` still match the inspection even for a project with no commands, and runs without the
+   project's own commands (`doctor --no-project-commands`) when not approved. Built-in starters need no approval.
+   For a template repository in **Create a new project**, the wizard does not inspect the template, so the template's
+   commands do not run unless approved through `reviewed` in the CLI `--answers` file. If you reloaded the page with
+   token authentication, enter the token again here. Click **Set up project** to start the background job.
 6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
    its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
    - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
@@ -2025,6 +2035,8 @@ When the job finishes (or when `doctor` fails), the finish page shows:
 - The project name, folder, repository, and tracker.
 - Each fault that `doctor` found with its fix, plus a banner saying the project is not ready to build (non-failing
   `CLAUDE.md` and `AGENTS.md` notes are excluded). When there are no faults, no warning banner shows.
+- The notice "The project's own commands were not run." when the project had runnable commands before setup and they were
+  not approved.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.
 - **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
   project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending

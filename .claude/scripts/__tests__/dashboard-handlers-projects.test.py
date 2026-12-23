@@ -864,6 +864,65 @@ PY
         self.assertFalse(bad_body['checks'][0]['ok'], bad_body)
         self.assertIn('not logged into github', bad_body['checks'][0]['detail'])
 
+    def test_start_validates_and_forwards_reviewed_answer(self):
+        # Bug caught: Board server rejected valid answers.reviewed, accepted malformed shapes, or dropped reviewed before forwarding to project add/create.
+        sha40 = 'a' * 40
+        sha64 = 'b' * 64
+        forwarded = []
+
+        def fake_run(argv, timeout, env=None, stdin=None):
+            forwarded.append(json.loads(stdin))
+            return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
+
+        with mock.patch.object(ds, 'run_script', side_effect=fake_run):
+            r_add = dh.post('/api/projects/start', {
+                'kind': 'add',
+                'target': '/srv/repos/demo',
+                'answers': {'name': 'demo', 'reviewed': {'commit': sha40, 'commands': False}},
+            }, self.adm)
+            self.assertEqual(r_add.status, 202, r_add.text)
+
+            r_create = dh.post('/api/projects/start', {
+                'kind': 'create',
+                'name': 'demo2',
+                'folder': '/srv/repos/demo2',
+                'starter': 'https://example.com/team/template.git',
+                'home': 'local',
+                'answers': {'reviewed': {'commit': sha64, 'commands': True}},
+            }, self.adm)
+            self.assertEqual(r_create.status, 202, r_create.text)
+
+            r_null = dh.post('/api/projects/start', {
+                'kind': 'add',
+                'target': '/srv/repos/demo3',
+                'answers': {'name': 'demo3', 'reviewed': None},
+            }, self.adm)
+            self.assertEqual(r_null.status, 202, r_null.text)
+
+        self.assertEqual(forwarded[0]['answers']['reviewed'], {'commit': sha40, 'commands': False})
+        self.assertEqual(forwarded[1]['answers']['reviewed'], {'commit': sha64, 'commands': True})
+        self.assertNotIn('reviewed', forwarded[2]['answers'])
+
+        for bad in (
+            'yes',
+            [],
+            {'commit': sha40},
+            {'commands': True},
+            {'commit': sha40, 'commands': True, 'extra': 1},
+            {'commit': 'abc123', 'commands': True},
+            {'commit': 'A' * 40, 'commands': True},
+            {'commit': sha40, 'commands': 'true'},
+            {'commit': sha40, 'commands': 1},
+        ):
+            with self.subTest(reviewed=bad), mock.patch.object(ds, 'run_script') as spy_run:
+                r = dh.post('/api/projects/start', {
+                    'kind': 'add',
+                    'target': '/srv/repos/demo',
+                    'answers': {'name': 'demo', 'reviewed': bad},
+                }, self.adm)
+                self.assertEqual(r.status, 400, f'{bad}: {r.text}')
+                spy_run.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

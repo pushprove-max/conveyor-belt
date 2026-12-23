@@ -924,6 +924,10 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             return self.plugin_note(path[len('/plugin-'):])
         if path.startswith('/api/update/'):
             return self.update_post(path)
+        if path == '/api/clis/check':
+            return self.clis_check_post()
+        if path == '/api/clis/update':
+            return self.clis_update_post()
         if path.startswith('/api/tracker/'):
             return self.tracker_post(path)
         if path != '/answer' or not self.own_page():

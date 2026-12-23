@@ -947,3 +947,139 @@ test('finish page shows Adding it to the Board until registered is true and rend
     'unqueued done job must stop polling instead of retrying forever',
   );
 });
+
+// Bug caught (D4): inspected commands interpreted as HTML/backticks instead of plain text, approval checkbox defaulted on,
+// command list/checkbox shown with no commands, submitted start request omitted reviewed {commit, commands},
+// re-inspecting a changed commit kept old approval, or finish page hid "The project's own commands were not run.".
+test('D4 (#4016): Review shows inspected commands as plain text with checkbox off, sends reviewed, and finish page notes skipped commands', async () => {
+  const sha1 = 'a'.repeat(40);
+  const sha2 = 'b'.repeat(40);
+  const xssCmd = '<img src=x onerror="window.__xss=1"> `echo hi`';
+  let curInspect = sampleInspect({
+    commit: sha1,
+    commands: [
+      { field: 'lint.commands[0].run', command: xssCmd },
+      { field: 'test.command', command: 'npm test' },
+    ],
+  });
+  let finishJob = {
+    id: 'job-cmd-off',
+    state: 'done',
+    name: 'demo',
+    targetDir: '/repos/demo',
+    steps: [
+      { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+      { name: 'doctor', state: 'done', lastLine: 'build readiness: ready', reason: null, buildReadiness: 'ready', faults: [], commandsNotRun: true },
+    ],
+  };
+
+  const { w, calls } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, curInspect),
+      'POST /api/projects/start': () => jsonRes(202, { id: 'job-cmd-off', state: 'running' }),
+      'GET /api/projects/job': () => jsonRes(200, finishJob),
+    },
+  });
+
+  // Walk to Review with commands present.
+  await toTrackerStep(w);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const owner = act(wiz(w), 'pw-q-owner');
+  owner.value = 'team-a';
+  owner.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle();
+
+  const sec = act(wiz(w), 'pw-review-commands');
+  assert.ok(sec, 'Review must render the commands section when inspect returned commands');
+  assert.match(sec.textContent, /This project's files name commands that Conveyor runs on the build machine\./);
+  assert.equal(sec.querySelector('img'), null, 'command text must not be parsed as HTML');
+  assert.equal(w.__xss, undefined, 'command text must not execute HTML handlers');
+  const items = Array.from(sec.querySelectorAll('.pw-command-list li'));
+  assert.equal(items.length, 2);
+  assert.equal(items[0].querySelector('span').textContent, 'lint.commands[0].run');
+  assert.equal(items[0].querySelector('code').textContent, xssCmd, 'backticks and HTML must render literally via textContent');
+  assert.equal(items[1].querySelector('span').textContent, 'test.command');
+  assert.equal(items[1].querySelector('code').textContent, 'npm test');
+
+  const cb = act(wiz(w), 'pw-approve-commands');
+  assert.ok(cb && cb.type === 'checkbox', 'Review must show approval checkbox');
+  assert.equal(cb.checked, false, 'approval checkbox must start unchecked');
+  assert.match(cb.parentElement.textContent, /I have read these commands\. Run them\./);
+
+  // Check box, verify it does not persist to sessionStorage draft, then re-inspect at a new commit -> resets to unchecked.
+  const draftBefore = w.sessionStorage.getItem('conveyor-project-wizard-draft');
+  cb.checked = true;
+  cb.dispatchEvent(new w.Event('change'));
+  assert.equal(
+    w.sessionStorage.getItem('conveyor-project-wizard-draft'),
+    draftBefore,
+    'approval checkbox must not write to sessionStorage draft',
+  );
+  act(wiz(w), 'pw-step-1').click();
+  await settle();
+  curInspect = sampleInspect({ commit: sha2, commands: [{ field: 'test.command', command: 'npm test' }] });
+  act(wiz(w), 'pw-next').click();
+  await settle(); await settle();
+  act(wiz(w), 'pw-step-4').click();
+  await settle();
+  assert.equal(act(wiz(w), 'pw-approve-commands').checked, false, 'new commit must reset approval checkbox');
+
+  // Submit with checkbox OFF -> reviewed {commit: sha2, commands: false}; finish page says commands were not run.
+  act(wiz(w), 'pw-start').click();
+  await settle(); await settle();
+  const startsOff = calls.filter((c) => c.url === '/api/projects/start');
+  assert.equal(startsOff.length, 1);
+  assert.deepEqual(startsOff[0].body.answers.reviewed, { commit: sha2, commands: false });
+  assert.match(act(wiz(w), 'pw-commands-not-run').textContent, /^The project's own commands were not run\.$/);
+
+  // Submit with checkbox ON -> reviewed {commit: sha1, commands: true}.
+  curInspect = sampleInspect({ commit: sha1, commands: [{ field: 'test.command', command: 'npm test' }] });
+  finishJob = {
+    id: 'job-cmd-on',
+    state: 'done',
+    name: 'demo',
+    targetDir: '/repos/demo',
+    steps: [{ name: 'doctor', state: 'done', lastLine: 'build readiness: ready', reason: null, buildReadiness: 'ready', faults: [] }],
+  };
+  act(wiz(w), 'pw-another').click();
+  await settle();
+  await toTrackerStep(w);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const owner2 = act(wiz(w), 'pw-q-owner');
+  owner2.value = 'team-a';
+  owner2.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const cb2 = act(wiz(w), 'pw-approve-commands');
+  cb2.checked = true;
+  cb2.dispatchEvent(new w.Event('change'));
+  act(wiz(w), 'pw-start').click();
+  await settle(); await settle();
+  const startsOn = calls.filter((c) => c.url === '/api/projects/start');
+  assert.equal(startsOn.length, 2);
+  assert.deepEqual(startsOn[1].body.answers.reviewed, { commit: sha1, commands: true });
+  assert.equal(wiz(w).querySelector('[data-act="pw-commands-not-run"]'), null, 'approved job must not show skipped-commands notice');
+
+  // With no commands returned by inspect, list and checkbox stay hidden, and reviewed still carries commit with commands: false.
+  curInspect = sampleInspect({ commit: sha1, commands: [] });
+  act(wiz(w), 'pw-another').click();
+  await settle();
+  await toTrackerStep(w);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const owner3 = act(wiz(w), 'pw-q-owner');
+  owner3.value = 'team-a';
+  owner3.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('[data-act="pw-review-commands"]'), null, 'empty commands must hide list');
+  assert.equal(wiz(w).querySelector('[data-act="pw-approve-commands"]'), null, 'empty commands must hide checkbox');
+  act(wiz(w), 'pw-start').click();
+  await settle(); await settle();
+  const startsEmpty = calls.filter((c) => c.url === '/api/projects/start');
+  assert.equal(startsEmpty.length, 3);
+  assert.deepEqual(startsEmpty[2].body.answers.reviewed, { commit: sha1, commands: false });
+});

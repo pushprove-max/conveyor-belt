@@ -267,30 +267,32 @@
     for (const c of v.belt) out.append(row(label(c), activity(c, true), part('tag subdued', c.tool), dim(c.since && clock(c.since))));
   }
 
-  function pushRow(g) {
-    if (!g.pushInfo?.at) return g.push ? row(part('mono', g.push)) : null;
+  function pushRow(g, pickRow) {
+    if (!g.pushInfo?.at) return g.push ? pickRow([], part('mono', g.push)) : null;
     const span = h('span', 'mono');
     if (g.pushInfo.head) span.append(part('', g.pushInfo.head), ' · ');
     span.append(ageSpan('', g.pushInfo.at, { suffix: ' ago' }));
     if (g.pushInfo.tail) span.append(' · ', part('', g.pushInfo.tail));
-    return row(span);
+    return pickRow([], span);
   }
   function picks(out, v) {
     for (const g of v.groups) {
       const head = band('Pick order', join(v.groups.length > 1 && g.repo, g.queueCount));
       if (g === v.groups[0]) head.id = 'pick';
       out.append(head);
-      if (!g.queue) out.append(row(dim('Queue not read')));
-      g.ready.forEach((c, i) => out.append(row(dim((i + 1) + '.'), label(c), title(c),
+      const repoTag = v.groups.length > 1 && g.repo;
+      const pickRow = (lead, ...rest) => line(repoTag ? 'row pick-row' : 'row', ...lead, ...(repoTag ? [part('tag subdued pick-repo', g.repo)] : []), ...rest);
+      if (!g.queue) out.append(pickRow([], dim('Queue not read')));
+      g.ready.forEach((c, i) => out.append(pickRow([dim((i + 1) + '.'), label(c)], title(c),
         part('tag subdued', c.retried ? 'retried' : ''), part(c.priority === 'P1' ? 'tag warn' : 'tag subdued', c.priority))));
-      for (const c of g.follow.cards) out.append(row(dim('Follow-up'), label(c), title(c)));
-      for (const c of g.parents) out.append(row(part('tag info', 'Parent'), label(c),
+      for (const c of g.follow.cards) out.append(pickRow([dim('Follow-up'), label(c)], title(c)));
+      for (const c of g.parents) out.append(pickRow([part('tag info', 'Parent'), label(c)],
         part('grow', join(c.done + '/' + c.all + ' done', c.inFlight?.map(n => '#' + n).join(', ')))));
-      for (const c of g.waits || []) out.append(row(dim('Wait'), label(c),
+      for (const c of g.waits || []) out.append(pickRow([dim('Wait'), label(c)],
         part('grow', '← ' + (c.waitsFor?.map(n => '#' + n).join(', ') || c.title || '—'))));
       const info = join(g.follow.total && 'follow-ups: ' + g.follow.next + ' next · ' + g.follow.held + ' held', g.held && 'held back: ' + g.held);
-      if (info) out.append(row(dim(info)));
-      const pr = pushRow(g);
+      if (info) out.append(pickRow([], dim(info)));
+      const pr = pushRow(g, pickRow);
       if (pr) out.append(pr);
     }
   }

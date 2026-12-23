@@ -116,21 +116,14 @@ expect_allow readonly-read \
 
 # Bug caught (#4005): codex-hook.sh must emit idle/working transitions (including before CONVEYOR_CODEX_RESEARCH_GUARD
 # early pass) and never emit idle when Stop drain continues, or overwrite state from subagent/exec hooks.
-mkdir -p "$tmp/bin" "$tmp/conveyor-term"
+mkdir -p "$tmp/conveyor-term"
 ct_sock=$tmp/conveyor-term/tmux.sock
 python3 -S -c 'import os, socket, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(p); s.close()' "$ct_sock"
-cat > "$tmp/bin/tmux" <<EOF
-#!/usr/bin/env bash
-{
-  printf 'CALL\n'
-  for a in "\$@"; do printf 'ARG:%s\n' "\$a"; done
-  printf 'END\n'
-} >> "$tmp/tmux.log"
-exit 0
-EOF
-chmod +x "$tmp/bin/tmux"
-export CONVEYOR_TERM_TMUX_BIN="$tmp/bin/tmux" TMUX="$ct_sock,1,0" TMUX_PANE=%6
+export CONVEYOR_TERM_TMUX_BIN="${bridge%/*}/term-state-tmux.helpers.sh"
+export TERM_STATE_TEST_OPTS="$tmp/opts" TERM_STATE_TEST_LOG="$tmp/tmux.log"
+export TMUX="$ct_sock,1,0" TMUX_PANE=%6
 
+opt_get() { [ -f "$tmp/opts/$1" ] && cat "$tmp/opts/$1" || printf ''; }
 expect_state() {
   local label=$1 want_s=$2 got_s
   if [ -z "$want_s" ]; then
@@ -138,10 +131,17 @@ expect_state() {
     return 0
   fi
   [ -s "$tmp/tmux.log" ] || { echo "missing tmux write for $label" >&2; exit 1; }
-  [ "$(grep -c '^CALL$' "$tmp/tmux.log")" = 1 ] || { echo "expected 1 tmux call for $label: $(cat "$tmp/tmux.log")" >&2; exit 1; }
+  [ "$(grep -c '^CALL$' "$tmp/tmux.log")" = 1 ] || { echo "expected 1 tmux write for $label: $(cat "$tmp/tmux.log")" >&2; exit 1; }
   got_s=$(awk '/^ARG:@conveyor_agent_state$/{getline; sub(/^ARG:/,""); print}' "$tmp/tmux.log")
   [ "$got_s" = "$want_s" ] || { echo "state mismatch for $label: got [$got_s], want [$want_s]" >&2; exit 1; }
 }
+
+# Bug caught (#4015 D3): run_state_case stubs bash(), so it skips guard.sh; run one real Codex Bash PreToolUse
+# through run_shared_guards() on hooks/hooks.json and verify term-state.sh writes state once (not twice).
+rm -rf "$tmp/opts" "$tmp/tmux.log"
+expect_allow PreToolUse-single-state-write \
+  "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"echo ok"}}')"
+expect_state PreToolUse-single-state-write working
 
 run_state_case() (
   local ev=$1 payload=$2 process=${3:-pts/1 codex} drain_text=${4:-}
@@ -164,8 +164,10 @@ run_state_case() (
   . "$bridge" "$ev" <<<"$payload"
 )
 
+rm -rf "$tmp/opts"
 run_state_case SessionStart "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"source\":\"startup\"}" 'pts/1 codex' >/dev/null
 expect_state SessionStart-top idle
+[ "$(opt_get @conveyor_agent_session)" = one ] || { echo "SessionStart did not record @conveyor_agent_session" >&2; exit 1; }
 run_state_case SessionStart "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"source\":\"startup\",\"agent_id\":\"sub-1\"}" 'pts/1 codex' >/dev/null
 expect_state SessionStart-subagent ''
 run_state_case SessionStart "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"source\":\"startup\"}" 'pts/1 codex exec review' >/dev/null
@@ -203,19 +205,33 @@ out=$(run_state_case Stop "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"stop_hook_
 jq -e '.decision == "block" and .reason == "pending wake"' <<<"$out" >/dev/null || { echo "Stop block reply: $out" >&2; exit 1; }
 expect_state Stop-block ''
 
-# Subagent payloads on non-SessionStart events must not overwrite parent pane state.
-for ev in UserPromptSubmit PreToolUse PostToolUse Stop; do
-  run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"sub\",\"agent_id\":\"sub-1\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" >/dev/null
-  expect_state "subagent-agent_id-$ev" ''
-  run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"sub\",\"parent_session_id\":\"one\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" >/dev/null
-  expect_state "subagent-parent_session_id-$ev" ''
+# Bug caught (#4015 D1): subagent, other-session, and nested codex exec hooks must leave the parent's
+# recorded state and @conveyor_agent_session unchanged across every state-writing event.
+run_state_case UserPromptSubmit "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"prompt\":\"parent working\"}" >/dev/null
+expect_state seed-parent-working working
+assert_parent_unchanged() {
+  expect_state "$1" ''
+  [ "$(opt_get @conveyor_agent_state)" = working ] || { echo "$1 changed parent state" >&2; exit 1; }
+  [ "$(opt_get @conveyor_agent_session)" = one ] || { echo "$1 changed parent owner" >&2; exit 1; }
+}
+
+for ev in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
+  run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"sub\",\"source\":\"startup\",\"agent_id\":\"sub-1\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" >/dev/null
+  assert_parent_unchanged "subagent-agent_id-$ev"
+  run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"sub\",\"source\":\"startup\",\"parent_session_id\":\"one\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" >/dev/null
+  assert_parent_unchanged "subagent-parent_session_id-$ev"
+  if [ "$ev" = SessionStart ]; then
+    run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"sub\",\"source\":\"subagent\"}" >/dev/null
+    assert_parent_unchanged "subagent-source-$ev"
+  else
+    run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"other\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" >/dev/null
+    assert_parent_unchanged "other-session-$ev"
+  fi
 done
 
-# Bug caught (#4005): nested `codex exec`, `--non-interactive`, and headless runs inherit TMUX/TMUX_PANE without
-# agent_id/parent_session_id and must not overwrite the parent pane's state on any event.
 for process in 'pts/1 /bin/codex exec -s read-only review' '?? codex' 'pts/1 codex --non-interactive'; do
-  for ev in UserPromptSubmit PreToolUse PostToolUse Stop; do
-    run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"exec-1\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" "$process" >/dev/null
-    expect_state "headless-$ev-$process" ''
+  for ev in SessionStart UserPromptSubmit PreToolUse PostToolUse Stop; do
+    run_state_case "$ev" "{\"cwd\":\"$tmp\",\"session_id\":\"exec-1\",\"source\":\"startup\",\"stop_hook_active\":false,\"tool_name\":\"Read\"}" "$process" >/dev/null
+    assert_parent_unchanged "nested-headless-$ev-$process"
   done
 done

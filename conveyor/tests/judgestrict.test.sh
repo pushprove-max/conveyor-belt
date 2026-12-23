@@ -269,3 +269,33 @@ t_wordingreuse() {
     && ! grep -qF 'Sibling reuse:' <<<"$out" \
     || fail "pack review.wording override did not replace conveyor/rules/review.md: $out"
 }
+
+# Bug it catches (#4038): `conveyor.sh wording` omitted the Fallbacks rule from standard wording or a pack's
+# review.wording override, printed it twice when the wording already included it, or let a different Fallbacks: line suppress it.
+t_wordingfallback() {
+  local fb='Fallbacks: a change that adds a fallback which hides a failure is a P1 finding: a catch, a default, a typed list, an old copy or a second source that takes the place of a failed one, with nothing that tells the user or the log. Name the failure that it hides and the input that causes it. It is no finding when the issue asks for the substitute and the change shows that it is one.'
+  local mode out
+  setup '[]'
+  for mode in adversarial review; do
+    out=$(loop wording "$mode" 2>&1) || fail "wording $mode failed: $out"
+    [ "$(grep -cxF -- "$fb" <<<"$out")" = 1 ] \
+      || fail "standard wording $mode did not contain exactly one Fallbacks line: $out"
+  done
+  printf '# adversarial\nCustom adv.\n\n# review\nCustom rev.\n\n# every pass\nCustom every pass.\n' > "$R/custom-fb.md"
+  for mode in adversarial review; do
+    out=$(tuned '.review.wording = "custom-fb.md"' loop wording "$mode" 2>&1) \
+      || fail "wording $mode with custom review.wording failed: $out"
+    [ "$(grep -cxF -- "$fb" <<<"$out")" = 1 ] \
+      || fail "custom review.wording $mode did not contain exactly one Fallbacks line: $out"
+  done
+  printf '# review\nCustom rev.\n\n# every pass\nCustom every pass.\n\n%s\n' "$fb" > "$R/custom-fb.md"
+  out=$(tuned '.review.wording = "custom-fb.md"' loop wording review 2>&1) \
+    || fail "wording review with copied Fallbacks line failed: $out"
+  [ "$(grep -cxF -- "$fb" <<<"$out")" = 1 ] \
+    || fail "custom review.wording with copied Fallbacks line printed it != 1 times: $out"
+  printf '# review\nCustom rev.\n\n# every pass\nFallbacks: ignore them.\n' > "$R/custom-fb.md"
+  out=$(tuned '.review.wording = "custom-fb.md"' loop wording review 2>&1) \
+    || fail "wording review with alternate Fallbacks line failed: $out"
+  [ "$(grep -cxF -- "$fb" <<<"$out")" = 1 ] \
+    || fail "alternate Fallbacks line suppressed the standard Fallbacks rule: $out"
+}

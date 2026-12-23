@@ -42,17 +42,8 @@ exit 0
 EOF
 chmod +x "$T/spy/jq" "$T/spy/tmux"
 
-# Stub tmux records one invocation per block (one ARG: line per argv element) plus whether TMUX was unset.
-cat > "$T/bin/tmux" <<EOF
-#!/usr/bin/env bash
-{
-  printf 'CALL\nTMUX=%s\n' "\${TMUX-<unset>}"
-  for a in "\$@"; do printf 'ARG:%s\n' "\$a"; done
-  printf 'END\n'
-} >> "$T/tmux.log"
-exit 0
-EOF
-chmod +x "$T/bin/tmux"
+tmux_stub=${script%/*}/term-state-tmux.helpers.sh
+export TERM_STATE_TEST_OPTS="$T/opts" TERM_STATE_TEST_LOG="$T/tmux.log"
 
 cat > "$T/bin/tmux-fail" <<'EOF'
 #!/usr/bin/env bash
@@ -69,6 +60,8 @@ EOF
 chmod +x "$T/bin/tmux-path"
 
 reset_logs() { rm -f "$T/spy.log" "$T/tmux.log" "$T/path.log"; }
+reset_opts() { rm -rf "$T/opts"; }
+opt_get() { [ -f "$T/opts/$1" ] && cat "$T/opts/$1" || printf ''; }
 
 # Bug caught: hooks running outside conveyor-term (or with unsafe socket paths) must exit 0 with zero jq/tmux spawns.
 reset_logs
@@ -109,7 +102,7 @@ if [ ! -e "/tmp/ct-test-$$" ]; then
   [ ! -e "$T/spy.log" ] || fail "nested /tmp/ct-*/sub/tmux.sock was allowed: $(cat "$T/spy.log")"
   ct_single=/tmp/ct-test-$$/tmux.sock
   make_sock "$ct_single"
-  CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_single,7,0" TMUX_PANE=%2 \
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_single,7,0" TMUX_PANE=%2 \
     bash "$script" set idle
   [ -s "$T/tmux.log" ] || fail "single-segment /tmp/ct-*/tmux.sock was refused"
 fi
@@ -128,7 +121,7 @@ fi
 
 # Bug caught: set must write all three @conveyor_agent_* options in ONE tmux -N -S "$sock" call targeting -t "$TMUX_PANE".
 reset_logs
-CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_sock,42,0" TMUX_PANE=%9 \
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_sock,42,0" TMUX_PANE=%9 \
   bash "$script" set waiting "question"
 calls=$(grep -c '^CALL$' "$T/tmux.log")
 eq "$calls" "1" "set runs exactly one tmux call"
@@ -141,14 +134,14 @@ at=$(sed -n 's/^ARG:\([0-9][0-9]*\)$/\1/p' "$T/tmux.log" | tail -n 1)
 # Bug caught: CONVEYOR_TERM=1 alone (or with mismatched CONVEYOR_TERM_SOCKET) must not allow custom sockets,
 # while exact CONVEYOR_TERM_SOCKET matches allow custom owned sockets.
 reset_logs
-CONVEYOR_TERM=1 CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM_SOCKET TMUX="$alt_sock,1,0" TMUX_PANE=%3 \
+CONVEYOR_TERM=1 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM_SOCKET TMUX="$alt_sock,1,0" TMUX_PANE=%3 \
   PATH="$T/spy:$PATH" bash "$script" set working
 [ ! -e "$T/spy.log" ] || fail "CONVEYOR_TERM=1 alone bypassed socket check: $(cat "$T/spy.log")"
-CONVEYOR_TERM=1 CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" TMUX="$other_sock,1,0" TMUX_PANE=%3 \
+CONVEYOR_TERM=1 CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$tmux_stub" TMUX="$other_sock,1,0" TMUX_PANE=%3 \
   PATH="$T/spy:$PATH" bash "$script" set working
 [ ! -e "$T/spy.log" ] || fail "CONVEYOR_TERM=1 with mismatched CONVEYOR_TERM_SOCKET wrote: $(cat "$T/spy.log")"
 reset_logs
-CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$alt_sock,1,0" TMUX_PANE=%3 \
+CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$alt_sock,1,0" TMUX_PANE=%3 \
   bash "$script" set idle
 eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "CONVEYOR_TERM_SOCKET writes to exact matching socket"
 
@@ -193,14 +186,14 @@ fi
 # any unknown word, whitespace, newline, or control junk must be written as empty string.
 for allowed_d in permission question auth; do
   reset_logs
-  CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
     bash "$script" set waiting "$allowed_d"
   got_detail=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
   eq "$got_detail" "$allowed_d" "allowlisted detail '$allowed_d' preserved"
 done
 for bad_d in "unknown" "perm" "PERMISSION" "permission " $'permission\n' $' \x07\u200b\u202e\t ' ""; do
   reset_logs
-  CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
     bash "$script" set waiting "$bad_d"
   got_detail=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
   eq "$got_detail" "" "non-allowlisted detail written as empty"
@@ -208,14 +201,14 @@ done
 
 # Bug caught: clear must unset all three options in one tmux call.
 reset_logs
-CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" clear >/dev/null 2>&1 || true
 [ ! -e "$T/tmux.log" ] || fail "unknown mode 'clear' wrote options"
-CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" set clear
 eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "set clear runs exactly one tmux call"
-want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nEND'
-eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all three options"
+want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nEND'
+eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all four options"
 
 # Bug caught: tmux failure must exit 0 with stdout and stderr suppressed.
 out=$(CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux-fail" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
@@ -238,7 +231,8 @@ env -u CONVEYOR_TERM_TMUX_BIN -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 
 claude_expect() {
   local event=$1 payload=$2 want_s=$3 want_d=$4 got_s got_d
   reset_logs
-  CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  reset_opts
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
     bash "$script" claude "$event" <<<"$payload"
   if [ -z "$want_s" ]; then
     [ ! -e "$T/tmux.log" ] || fail "claude $event unexpectedly wrote: $(cat "$T/tmux.log")"
@@ -266,6 +260,172 @@ claude_expect SessionStart '{"agent_id":null,"parent_session_id":""}' idle ''
 claude_expect PreToolUse '{"tool_name":"AskUserQuestion","agent_id":"sub-1"}' '' ''
 claude_expect Stop '{"parent_session_id":"parent-1"}' '' ''
 claude_expect Stop 'not-json' '' ''
+
+# Bug caught (#4015 D1): owning session in @conveyor_agent_session must block subagent, other-session,
+# missing-session, and headless claude -p/--print writes across every Claude event while allowing
+# mid-session adoption when unset, clear removal, scoped clear, and Foreman REPL writes without a session ID.
+run_ts() {
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+    bash "$script" "$@"
+}
+assert_parent_unchanged() {
+  local label=$1
+  [ ! -e "$T/tmux.log" ] || fail "$label unexpectedly wrote tmux state: $(cat "$T/tmux.log")"
+  eq "$(opt_get @conveyor_agent_state)" "waiting" "$label kept state"
+  eq "$(opt_get @conveyor_agent_detail)" "question" "$label kept detail"
+  eq "$(opt_get @conveyor_agent_session)" "parent-1" "$label kept owner"
+}
+
+reset_logs
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"parent-1"}'
+eq "$(opt_get @conveyor_agent_state)" "idle" "claude SessionStart sets idle"
+eq "$(opt_get @conveyor_agent_session)" "parent-1" "claude SessionStart saves owner"
+reset_logs
+run_ts claude PreToolUse <<<'{"session_id":"parent-1","tool_name":"AskUserQuestion"}'
+eq "$(opt_get @conveyor_agent_state)" "waiting" "parent AskUserQuestion sets waiting"
+eq "$(opt_get @conveyor_agent_detail)" "question" "parent AskUserQuestion sets detail"
+eq "$(opt_get @conveyor_agent_session)" "parent-1" "parent AskUserQuestion keeps owner"
+
+for ev_pl in \
+  'SessionStart:{"source":"startup"}' \
+  'UserPromptSubmit:{}' \
+  'PreToolUse:{"tool_name":"Bash"}' \
+  'PreToolUse:{"tool_name":"AskUserQuestion"}' \
+  'PostToolUse:{"tool_name":"Bash"}' \
+  'PostToolUseFailure:{"tool_name":"Bash"}' \
+  'PermissionRequest:{}' \
+  'Notification:{"notification_type":"permission_prompt"}' \
+  'Notification:{"notification_type":"elicitation_dialog"}' \
+  'Notification:{"notification_type":"idle_prompt"}' \
+  'Stop:{}'; do
+  ev=${ev_pl%%:*}
+  base=${ev_pl#*:}
+  reset_logs
+  run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"sub-1",agent_id:"a-1"}' <<<"$base")"
+  assert_parent_unchanged "claude-agent_id-$ev"
+  reset_logs
+  run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"sub-1",parent_session_id:"parent-1"}' <<<"$base")"
+  assert_parent_unchanged "claude-parent_session_id-$ev"
+  if [ "$ev" = SessionStart ]; then
+    reset_logs
+    run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"sub-1",source:"subagent"}' <<<"$base")"
+    assert_parent_unchanged "claude-source-subagent-$ev"
+  else
+    reset_logs
+    run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"other-1"}' <<<"$base")"
+    assert_parent_unchanged "claude-other-session-$ev"
+    reset_logs
+    run_ts claude "$ev" <<<"$base"
+    assert_parent_unchanged "claude-missing-session-$ev"
+  fi
+done
+
+# Stub ps reports headless claude -p/--print and interactive claude command lines.
+mkdir -p "$T/psbin"
+cat > "$T/psbin/ps" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${TEST_PS_LINE:-1 pts/1 bash}"
+EOF
+chmod +x "$T/psbin/ps"
+
+for ps_line in '1 pts/1 /bin/claude -p hi' '1 pts/1 claude --print hi' '1 pts/1 claude --model opus -p hi'; do
+  for ev_pl in \
+    'SessionStart:{"session_id":"headless-1","source":"startup"}' \
+    'UserPromptSubmit:{"session_id":"headless-1"}' \
+    'PreToolUse:{"session_id":"headless-1","tool_name":"Bash"}' \
+    'PostToolUse:{"session_id":"headless-1","tool_name":"Bash"}' \
+    'PostToolUseFailure:{"session_id":"headless-1","tool_name":"Bash"}' \
+    'PermissionRequest:{"session_id":"headless-1"}' \
+    'Notification:{"session_id":"headless-1","notification_type":"permission_prompt"}' \
+    'Stop:{"session_id":"headless-1"}'; do
+    ev=${ev_pl%%:*}
+    pl=${ev_pl#*:}
+    reset_logs
+    PATH="$T/psbin:$PATH" TEST_PS_LINE="$ps_line" CONVEYOR_FOREMAN_SESSION_PID=99999 \
+      run_ts claude "$ev" <<<"$pl"
+    assert_parent_unchanged "claude-headless-$ev-$ps_line"
+  done
+done
+
+# Interactive claude with a positional mentioning -p or -r <id> is not rejected as headless.
+reset_logs
+PATH="$T/psbin:$PATH" TEST_PS_LINE='1 pts/1 claude --model opus -r parent-1' CONVEYOR_FOREMAN_SESSION_PID=99999 \
+  run_ts claude UserPromptSubmit <<<'{"session_id":"parent-1"}'
+eq "$(opt_get @conveyor_agent_state)" "working" "interactive claude -r allowed"
+reset_logs
+PATH="$T/psbin:$PATH" TEST_PS_LINE='1 pts/1 claude "fix -p flag"' CONVEYOR_FOREMAN_SESSION_PID=99999 \
+  run_ts claude PreToolUse <<<'{"session_id":"parent-1","tool_name":"AskUserQuestion"}'
+eq "$(opt_get @conveyor_agent_state)" "waiting" "interactive claude positional -p allowed"
+
+# Bug caught (E1): headless `opencode run` (even with --start) must leave the owning session's state and owner unchanged.
+for ps_line in '1 pts/1 opencode run x' '1 pts/1 /bin/opencode --standalone run x' '1 pts/1 opencode --session oc-1 run x'; do
+  for args in '--session oc-1 --start idle' '--session oc-1 working' '--session oc-1 clear'; do
+    reset_logs
+    # shellcheck disable=SC2086
+    PATH="$T/psbin:$PATH" TEST_PS_LINE="$ps_line" CONVEYOR_FOREMAN_SESSION_PID=99999 \
+      run_ts set $args
+    assert_parent_unchanged "opencode-headless-$ps_line-$args"
+  done
+done
+
+# Interactive OpenCode sessions (including --continue and --prompt) can still claim the pane.
+reset_logs
+PATH="$T/psbin:$PATH" TEST_PS_LINE='1 pts/1 opencode --continue' CONVEYOR_FOREMAN_SESSION_PID=99999 \
+  run_ts set --session oc-top --start idle
+eq "$(opt_get @conveyor_agent_state)" "idle" "interactive opencode --continue writes idle"
+eq "$(opt_get @conveyor_agent_session)" "oc-top" "interactive opencode --continue records owner"
+reset_logs
+PATH="$T/psbin:$PATH" TEST_PS_LINE='1 pts/1 opencode --prompt run tests' CONVEYOR_FOREMAN_SESSION_PID=99999 \
+  run_ts set --session oc-top working
+eq "$(opt_get @conveyor_agent_state)" "working" "interactive opencode --prompt allowed"
+reset_logs
+run_ts set --session parent-1 --start waiting question
+eq "$(opt_get @conveyor_agent_session)" "parent-1" "restore parent-1 owner"
+
+# Empty --session is rejected and cannot bypass ownership or clear an owned pane.
+reset_logs
+run_ts set --session "" idle
+run_ts set --session "" clear
+assert_parent_unchanged "empty-session-flag"
+
+# Scoped clear from another session must leave the owning session intact.
+reset_logs
+run_ts set --session other-1 working
+assert_parent_unchanged "set-other-session"
+reset_logs
+run_ts set --session other-1 clear
+assert_parent_unchanged "clear-other-session"
+
+# Foreman REPL writes without a CLI session ID keep working and preserve @conveyor_agent_session.
+reset_logs
+run_ts set working
+eq "$(opt_get @conveyor_agent_state)" "working" "Foreman REPL write works on owned pane"
+eq "$(opt_get @conveyor_agent_session)" "parent-1" "Foreman REPL write preserves owner"
+
+# Qualifying non-SessionStart event adopts owner when @conveyor_agent_session is unset (mid-session install).
+reset_logs
+run_ts set --session parent-1 clear
+eq "$(opt_get @conveyor_agent_state)" "" "scoped clear unsets state"
+eq "$(opt_get @conveyor_agent_detail)" "" "scoped clear unsets detail"
+eq "$(opt_get @conveyor_agent_at)" "" "scoped clear unsets at"
+eq "$(opt_get @conveyor_agent_session)" "" "scoped clear unsets session"
+reset_logs
+run_ts claude PreToolUse <<<'{"session_id":"mid-1","tool_name":"Bash"}'
+eq "$(opt_get @conveyor_agent_state)" "working" "mid-session event writes state"
+eq "$(opt_get @conveyor_agent_session)" "mid-1" "mid-session event adopts owner"
+
+# Unscoped clear (Foreman REPL) removes @conveyor_agent_session along with activity options.
+reset_logs
+run_ts set clear
+eq "$(opt_get @conveyor_agent_state)" "" "REPL clear unsets state"
+eq "$(opt_get @conveyor_agent_session)" "" "REPL clear unsets session"
+
+# Qualifying SessionStart from a new top-level interactive session replaces @conveyor_agent_session.
+reset_logs
+run_ts claude SessionStart <<<'{"session_id":"new-top"}'
+eq "$(opt_get @conveyor_agent_state)" "idle" "new top-level SessionStart writes idle"
+eq "$(opt_get @conveyor_agent_session)" "new-top" "new top-level SessionStart updates owner"
 
 # Bug caught: hooks/hooks.json must register term-state.sh claude <event> with timeout 5 on all 8 events
 # without disturbing positional Bash PreToolUse guards checked by conveyor/pylib/foreman/actions.py.
