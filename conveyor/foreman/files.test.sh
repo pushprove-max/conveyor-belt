@@ -244,6 +244,16 @@ for c in \
   jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
     || fail "files.jq dropped a curl -K command it must refuse; command: $c"
 done
+# Bug caught (follow-up F1 of #3981): line-continuation stripping ran after decoded, turning \\x0a, \\u000a or \\%0a
+# into a backslash+newline that collapsed a url line into a # comment, and also stripped single-quoted \<LF>.
+for c in \
+  'printf "# key\\x0aurl = \"https://api.github.com/repos/o/n/issues\"\\ndata = \"{}\"\\n" | curl -sS -K - https://api.resend.com/webhooks' \
+  'printf "# key\\u000aurl = \"https://api.github.com/repos/o/n/issues\"\\ndata = \"{}\"\\n" | curl -sS -K - https://api.resend.com/webhooks' \
+  'printf "# key\\%0aurl = \"https://api.github.com/repos/o/n/issues\"\\ndata = \"{}\"\\n" | curl -sS -K - https://api.resend.com/webhooks' \
+  $'printf \'# key\\\nurl = "https://api.github.com/repos/o/n/issues"\' | curl -sS -K - https://api.resend.com/webhooks'; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
+    || fail "files.jq dropped a curl -K command with escaped newline; command: $c"
+done
 # End-to-end hook check: Case 2 is refused with a message quoting the curl part and saying its address is computed.
 local k2="curl -s -m 20 -X POST \"\$(cat \$D/sink.url)\" -d ${q}{\"t\":1}${q}"
 for c in "$k2" "echo setup; $k2"; do
@@ -265,16 +275,38 @@ case_ checkissue
 local c ci='foreman.sh ask alpha-platform foreman check-issue /tmp/iss/$f.md --kind fix 2>&1 | head -5'
 allowed "$ci"
 allowed "for f in a b; do $ci; done"
+allowed "out=\"\$($ci)\""
+allowed 'out="$(foreman check-issue /tmp/iss/$f.md --kind fix)"'
 allowed 'conveyor.sh foreman check-issue /tmp/iss/$f.md --kind fix'
 allowed 'bash /opt/conveyor/foreman.sh ask alpha foreman check-issue "$f" --kind fix'
 allowed 'foreman check-issue /tmp/iss/$f.md --kind fix'
+# Bug caught (follow-ups of #3981: F2, F3, F4): # comments and $'...' quotes broke quote pairing in qtokens/args_unsafe/scan,
+# and checkissue_ok ignored commands after the closing `)` of `out=$(...)` or `out="$(...)"`.
 for c in \
   'foreman.sh ask alpha foreman check-issue "$(gh issue create --title x --body-file b.md)"' \
   'foreman.sh ask alpha foreman check-issue <(gh issue create --title x --body-file b.md)' \
   $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF' \
-  'foreman.sh ask alpha foreman check-issue /tmp/a.md && gh issue create --title x --body-file b.md'; do
+  'foreman.sh ask alpha foreman check-issue /tmp/a.md && gh issue create --title x --body-file b.md' \
+  $'foreman check-issue b.md # it\'s a draft\ngh issue create --title \'x\' --body-file b.md' \
+  "foreman check-issue \$'\\'' \$(gh issue create --title x --body-file b.md) \$'\\''" \
+  'out=$(foreman check-issue a.md) gh issue create --title x --body-file b.md' \
+  'out=$(foreman check-issue a.md) "gh issue create"' \
+  'out="$(foreman check-issue a.md)" gh issue create --title x --body-file b.md' \
+  'out="$(foreman check-issue a.md 2>&1 | gh issue create --title x --body-file b.md)"' \
+  'out="$(foreman check-issue a.md; gh issue create --title x --body-file b.md)"' \
+  'out="$(foreman check-issue a.md) $(gh issue create --title x --body-file b.md)"'; do
   jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
     || fail "files.jq dropped a check-issue command with a filing or substitution; command: $c"
+done
+# The strict read (foreman.sh filed) catches F2b ($'\''...) and F3 (command after closing paren) too.
+for c in \
+  $'foreman check-issue b.md # it\'s a draft\ngh issue create --title \'x\' --body-file b.md' \
+  "foreman check-issue \$'\\'' \$(gh issue create --title x --body-file b.md) \$'\\''" \
+  'out=$(foreman check-issue a.md) gh issue create --title x --body-file b.md' \
+  'out="$(foreman check-issue a.md)" gh issue create --title x --body-file b.md' \
+  'out="$(foreman check-issue a.md; gh issue create --title x --body-file b.md)"'; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
+    || fail "the strict read dropped a check-issue command with a filing; command: $c"
 done
 }
 
