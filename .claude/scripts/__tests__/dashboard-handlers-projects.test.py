@@ -3,10 +3,13 @@
 (dashboard_handlers.py): admin-only auth and CSRF on all six routes, unsaved tracker testing, async 202 start/retry
 with ruling logs, 404 unknown job id and 409 running job id, token isolation across responses/logs/argv/files,
 host_argv() routing on two-machine SSH setups, and idempotent host.json record updates."""
+import datetime
 import json
 import os
 import shlex
+import stat
 import subprocess
+import threading
 import unittest
 from unittest import mock
 
@@ -126,8 +129,8 @@ class ProjectsHandlerTests(unittest.TestCase):
             self.assertEqual(body['state'], 'running')
             self.assertEqual([s['name'] for s in body['steps']], ['check', 'setup', 'doctor'])
 
-    def test_remote_ssh_uses_host_argv_and_adds_host_record_once(self):
-        # Bug caught: remote build host commands bypassing host_argv(), or GET /api/projects/job failing to add / duplicating host.json records.
+    def test_remote_ssh_uses_host_argv_and_get_is_read_only(self):
+        # Bug caught: remote build host commands bypassing host_argv(), or GET /api/projects/job writing host.json instead of returning registered.
         host_argv_calls = []
         real_host_argv = ds.host_argv
 
@@ -159,6 +162,7 @@ class ProjectsHandlerTests(unittest.TestCase):
                 return _cp(argv, 0, _wrap_driver(0, stdout=raw_test))
             return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
 
+        before_host = _read_host_json()
         with (mock.patch.object(ds, 'host_argv', side_effect=spy_host_argv),
               mock.patch.object(ds, 'run_script', side_effect=fake_run)):
             r_opts = dh.get('/api/projects/options', self.adm)
@@ -180,37 +184,271 @@ class ProjectsHandlerTests(unittest.TestCase):
             r2 = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
             self.assertEqual(r1.status, 200, r1.text)
             self.assertEqual(r2.status, 200, r2.text)
+            self.assertFalse(r1.json()['registered'])
+            self.assertFalse(r2.json()['registered'])
             self.assertEqual(dh.post('/api/projects/retry', {'id': JOB_1}, self.adm).status, 202)
 
         # Bug caught (E5): all six routes (options, inspect, test, start, job x2, retry) must pass through host_argv().
         self.assertEqual(len(host_argv_calls), 7)
         self.assertTrue(all(target == 'user@buildhost' for target, _ in host_argv_calls))
-
-        doc = _read_host_json()
-        added = [r for r in doc['records'] if r.get('repo') == 'newproj']
-        self.assertEqual(added, [{'repo': 'newproj', 'main': '/srv/repos/newproj'}])
-        # read_host_file() sees the newly added record right away.
-        got = ds.read_host_file(M)
-        self.assertIn({'repo': 'newproj', 'main': '/srv/repos/newproj'}, got['records'])
+        # GET /api/projects/job leaves host.json unchanged; start/retry persist the 0600 pending entry.
+        self.assertEqual(_read_host_json(), before_host)
+        pend_path = ds.PENDING_PROJECTS_FILE
+        self.assertEqual(stat.S_IMODE(os.stat(pend_path).st_mode), 0o600)
+        pending = ds.read_pending()
+        self.assertEqual([(e['job'], e['host']) for e in pending], [(JOB_1, 'buildhost')])
 
     def test_remote_host_record_refuses_conflicting_name_and_skips_one_machine(self):
-        # Bug caught: overwriting an existing host.json entry with a different main path, or modifying host.json on a local setup.
+        # Bug caught: overwriting an existing host.json entry with a different main path, or enqueuing/modifying host.json on a local setup.
         dh.host_file([
             {'repo': 'sample', 'main': HM},
             {'repo': 'newproj', 'main': '/srv/other/newproj'},
         ])
+        before = _read_host_json()
         with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(JOB_DONE))):
             r = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
-            self.assertEqual(r.status, 500, r.text)
-            self.assertIn('different record named newproj', r.json()['error'])
+            self.assertEqual(r.status, 200, r.text)
+            body = r.json()
+            self.assertFalse(body['registered'])
+            self.assertFalse(body['registrationPending'])
+            self.assertIn('different record named newproj', body['registrationError'])
+        self.assertEqual(_read_host_json(), before)
 
-        # One-machine setup (target=None) leaves host.json untouched.
+        # Bug caught (E3): poller leaves host.json unchanged, logs the conflict, and keeps the pending entry so fixing
+        # the conflict registers the project on the next poll instead of leaving it stranded forever.
+        ds.enqueue_pending(JOB_1, 'buildhost')
+        poller = ds.PendingProjects(dh.OUT)
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(JOB_DONE))):
+            self.assertTrue(poller.poll_once())
+        self.assertEqual(_read_host_json(), before)
+        self.assertEqual([(e['job'], e['host']) for e in ds.read_pending()], [(JOB_1, 'buildhost')])
+        self.assertIn('different record named newproj', LOG.getvalue())
+
+        # Once the owner renames the conflicting record, GET reports registrationPending=True and the next poll adds it.
+        dh.host_file([
+            {'repo': 'sample', 'main': HM},
+            {'repo': 'oldproj', 'main': '/srv/other/newproj'},
+        ])
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(JOB_DONE))):
+            r_queued = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+            self.assertEqual(r_queued.status, 200, r_queued.text)
+            self.assertFalse(r_queued.json()['registered'])
+            self.assertTrue(r_queued.json()['registrationPending'])
+            self.assertNotIn('registrationError', r_queued.json())
+            self.assertFalse(poller.poll_once())
+        self.assertEqual(ds.read_pending(), [])
+        self.assertIn({'repo': 'newproj', 'main': '/srv/repos/newproj'}, _read_host_json()['records'])
+
+        # Bug caught (E4): an unqueued done job must not tell the owner to add the existing folder (fails on name check); point to conveyor/host.json.
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps({**JOB_DONE, 'id': JOB_2, 'name': 'legacy', 'targetDir': '/srv/repos/legacy'}))):
+            r_legacy = dh.get(f'/api/projects/job?id={JOB_2}', self.adm)
+            self.assertEqual(r_legacy.status, 200, r_legacy.text)
+            self.assertFalse(r_legacy.json()['registered'])
+            self.assertFalse(r_legacy.json()['registrationPending'])
+            err = r_legacy.json()['registrationError']
+            self.assertIn('not queued', err)
+            self.assertNotIn('add the existing folder', err)
+            self.assertIn('conveyor/host.json', err)
+
+        # Reset host.json and verify one-machine setup (target=None) does not enqueue pending entries.
+        dh.host_file([
+            {'repo': 'sample', 'main': HM},
+            {'repo': 'newproj', 'main': '/srv/other/newproj'},
+        ])
         before = _read_host_json()
         with (self._mock_host(target=None, host='local', engine=M),
-              mock.patch.object(ds, 'run_script', return_value=_cp(['bash'], 0, json.dumps(JOB_DONE)))):
+              mock.patch.object(ds, 'run_script', side_effect=lambda argv, *a, **k: _cp(
+                  argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n') if k.get('stdin') is not None else json.dumps(JOB_DONE)))):
+            r_start = dh.post('/api/projects/start', {
+                'kind': 'add', 'target': '/srv/repos/newproj', 'answers': {'name': 'newproj'},
+            }, self.adm)
+            self.assertEqual(r_start.status, 202, r_start.text)
             r = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
             self.assertEqual(r.status, 200, r.text)
+            self.assertFalse(r.json()['registered'])
+        self.assertEqual(ds.read_pending(), [])
         self.assertEqual(_read_host_json(), before)
+
+    def test_poller_registers_finished_remote_job_without_status_get(self):
+        # Bug caught (D1): finished remote project never registered when the page is closed (no GET /api/projects/job sent).
+        job_state = {'doc': JOB_RUNNING}
+        checked = threading.Event()
+        ssh_calls = []
+
+        def fake_run(argv, timeout, env=None, stdin=None):
+            if stdin is not None:
+                return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
+            ssh_calls.append(argv[-1])
+            checked.set()
+            return _cp(argv, 0, json.dumps(job_state['doc']))
+
+        poller = ds.PendingProjects(dh.OUT, interval=0.05)
+        ds.POLLER[0] = poller
+        thread = threading.Thread(target=poller.run, daemon=True)
+        try:
+            with mock.patch.object(ds, 'run_script', side_effect=fake_run):
+                # Idle poller makes no SSH calls when nothing is pending.
+                self.assertFalse(poller.poll_once())
+                self.assertEqual(ssh_calls, [])
+
+                thread.start()
+                r_start = dh.post('/api/projects/start', {
+                    'kind': 'add', 'target': '/srv/repos/newproj', 'answers': {'name': 'newproj'},
+                }, self.adm)
+                self.assertEqual(r_start.status, 202, r_start.text)
+                self.assertTrue(checked.wait(timeout=5), 'poller did not check pending remote job')
+                self.assertEqual(stat.S_IMODE(os.stat(ds.PENDING_PROJECTS_FILE).st_mode), 0o600)
+                self.assertEqual(len(ds.read_pending()), 1)
+
+                # Transition remote job to done without sending any GET /api/projects/job request.
+                done_checked = threading.Event()
+                orig_run = fake_run
+
+                def run_done(argv, timeout, env=None, stdin=None):
+                    res = orig_run(argv, timeout, env=env, stdin=stdin)
+                    done_checked.set()
+                    return res
+
+                job_state['doc'] = JOB_DONE
+                with mock.patch.object(ds, 'run_script', side_effect=run_done):
+                    poller.wake()
+                    self.assertTrue(done_checked.wait(timeout=5), 'poller did not re-check finished remote job')
+                    # One final poll_once guarantees host.json write finished before asserting.
+                    poller.poll_once()
+        finally:
+            poller.stop()
+            ds.POLLER[0] = None
+            thread.join(timeout=5)
+
+        self.assertEqual(ds.read_pending(), [])
+        doc = _read_host_json()
+        self.assertIn({'repo': 'newproj', 'main': '/srv/repos/newproj'}, doc['records'])
+        self.assertIn({'repo': 'newproj', 'main': '/srv/repos/newproj'}, ds.read_host_file(M)['records'])
+
+    def test_poller_resumes_pending_remote_job_after_server_restart(self):
+        # Bug caught (D2): restarting the Board server while a remote job runs lost track of the pending registration.
+        def start_run(argv, timeout, env=None, stdin=None):
+            if stdin is not None:
+                return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
+            return _cp(argv, 0, json.dumps(JOB_RUNNING))
+
+        poller1 = ds.PendingProjects(dh.OUT, interval=60.0)
+        ds.POLLER[0] = poller1
+        with mock.patch.object(ds, 'run_script', side_effect=start_run):
+            r_start = dh.post('/api/projects/start', {
+                'kind': 'add', 'target': '/srv/repos/newproj', 'answers': {'name': 'newproj'},
+            }, self.adm)
+            self.assertEqual(r_start.status, 202, r_start.text)
+            self.assertTrue(poller1.poll_once())
+        poller1.stop()
+        ds.POLLER[0] = None
+
+        # Simulate server restart: in-memory state cleared, pending file preserved on disk with mode 0600.
+        dh.restart()
+        self.assertEqual(stat.S_IMODE(os.stat(ds.PENDING_PROJECTS_FILE).st_mode), 0o600)
+        self.assertEqual([(e['job'], e['host']) for e in ds.read_pending()], [(JOB_1, 'buildhost')])
+
+        registered = threading.Event()
+
+        def done_run(argv, timeout, env=None, stdin=None):
+            return _cp(argv, 0, json.dumps(JOB_DONE))
+
+        poller2 = ds.PendingProjects(dh.OUT, interval=60.0)
+        real_poll_once = poller2.poll_once
+
+        def tracked_poll():
+            more = real_poll_once()
+            if not more:
+                registered.set()
+            return more
+
+        poller2.poll_once = tracked_poll
+        ds.POLLER[0] = poller2
+        thread2 = threading.Thread(target=poller2.run, daemon=True)
+        try:
+            with mock.patch.object(ds, 'run_script', side_effect=done_run):
+                thread2.start()
+                self.assertTrue(registered.wait(timeout=5), 'restarted poller did not register finished remote job')
+        finally:
+            poller2.stop()
+            ds.POLLER[0] = None
+            thread2.join(timeout=5)
+
+        self.assertEqual(ds.read_pending(), [])
+        self.assertIn({'repo': 'newproj', 'main': '/srv/repos/newproj'}, ds.read_host_file(M)['records'])
+
+    def test_status_get_of_finished_job_writes_no_file(self):
+        # Bug caught (D3): GET /api/projects/job wrote host.json, lock files, or pending files when inspecting a done job.
+        hpath = ds.host_path()
+        hdir = os.path.dirname(hpath)
+        auth_dir = os.path.dirname(ds.AUTH)
+
+        def snapshot(folder):
+            return {
+                name: (os.stat(os.path.join(folder, name)).st_mtime_ns, os.path.getsize(os.path.join(folder, name)))
+                for name in sorted(os.listdir(folder))
+            }
+
+        before_h = snapshot(hdir)
+        before_a = snapshot(auth_dir)
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(JOB_DONE))):
+            r_unreg = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+        self.assertEqual(r_unreg.status, 200, r_unreg.text)
+        self.assertFalse(r_unreg.json()['registered'])
+        self.assertEqual(snapshot(hdir), before_h)
+        self.assertEqual(snapshot(auth_dir), before_a)
+
+        # Idempotent _ensure_host_record adds once and returns False on repeat; subsequent GET reports registered=True without writing.
+        self.assertTrue(ds._ensure_host_record('newproj', '/srv/repos/newproj'))
+        self.assertFalse(ds._ensure_host_record('newproj', '/srv/repos/newproj'))
+        after_h = snapshot(hdir)
+        after_a = snapshot(auth_dir)
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(JOB_DONE))):
+            r_reg = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+        self.assertEqual(r_reg.status, 200, r_reg.text)
+        self.assertTrue(r_reg.json()['registered'])
+        self.assertEqual(snapshot(hdir), after_h)
+        self.assertEqual(snapshot(auth_dir), after_a)
+
+    def test_poller_failed_retry_unreachable_and_expiry_rules(self):
+        # Bug caught: failed job stayed pending, unreachable host dropped entry, expired (>7d) entry polled SSH forever,
+        # or a retry arriving during an in-flight failed poll got removed by the stale poll.
+        poller = ds.PendingProjects(dh.OUT)
+        job_failed = {**JOB_RUNNING, 'state': 'failed'}
+
+        # Unreachable host (ssh rc 255) keeps the entry.
+        ds.enqueue_pending(JOB_1, 'buildhost')
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 255, '', 'connection refused')):
+            self.assertTrue(poller.poll_once())
+        self.assertEqual([e['job'] for e in ds.read_pending()], [JOB_1])
+
+        # Failed job removes entry; retry adds it back.
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(job_failed))):
+            self.assertFalse(poller.poll_once())
+        self.assertEqual(ds.read_pending(), [])
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))):
+            self.assertEqual(dh.post('/api/projects/retry', {'id': JOB_1}, self.adm).status, 202)
+        self.assertEqual([e['job'] for e in ds.read_pending()], [JOB_1])
+
+        # Stale failed poll must not drop a newer retry timestamp.
+        def retry_during_poll(argv, timeout, env=None, stdin=None):
+            ds.enqueue_pending(JOB_1, 'buildhost')
+            return _cp(argv, 0, json.dumps(job_failed))
+
+        with mock.patch.object(ds, 'run_script', side_effect=retry_during_poll):
+            self.assertTrue(poller.poll_once())
+        self.assertEqual([e['job'] for e in ds.read_pending()], [JOB_1])
+
+        # Entry older than 7 days is removed with a server log line and no SSH call.
+        old_at = (datetime.datetime.now(datetime.timezone(datetime.timedelta(0))) - datetime.timedelta(days=8)).strftime('%Y-%m-%dT%H:%M:%SZ')  # Python 3.9+; ruff 0.17 enables UP017 by default
+        ds.enqueue_pending(JOB_2, 'buildhost', at=old_at)
+        ds.remove_pending(JOB_1)
+        with mock.patch.object(ds, 'run_script') as spy_run:
+            self.assertFalse(poller.poll_once())
+            spy_run.assert_not_called()
+        self.assertEqual(ds.read_pending(), [])
+        self.assertIn(JOB_2, LOG.getvalue())
+        self.assertIn('older than 7 days', LOG.getvalue())
 
     def test_token_never_leaks_in_response_logs_or_argv(self):
         # Bug caught: raw token appearing in HTTP responses, ruling logs, stderr logs, command argv, or temp answers files.

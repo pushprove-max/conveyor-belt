@@ -85,12 +85,20 @@
         ? `${info.name || 'Project'} is not ready to build`
         : `${info.name || 'Project'} is ready`;
       done.append(hEl('h4', 'board-head', title));
+      if (info.registrationError) {
+        const regErr = fillText(hEl('div', 'tracker-banner tracker-banner-bad'), info.registrationError);
+        regErr.setAttribute('role', 'alert');
+        done.append(regErr);
+      } else if (info.pendingRegistration) {
+        const adding = hEl('div', 'tracker-banner tracker-banner-warn', 'Adding it to the Board');
+        adding.setAttribute('role', 'status');
+        done.append(adding);
+      }
       appendFaults(hEl, fillText, info, done);
       done.append(appendSummaryRows(hEl, info));
       appendHeld(hEl, info, ps, done, canOpen);
       const next = hEl('div', 'pw-inline-actions');
-      // Only link into the project once the job is done or the Board already lists it in machine.repos
-      // (on a remote build machine, host.json is updated only when done).
+      // Only link into the project once the Board lists it (host.json registered or machine.repos has it).
       if (canOpen) {
         const rulesLink = navLink(hEl, 'Set up rules', 'btn btn-primary', 'pw-finish-rules', 'rules', 'setup', info.name, ps);
         const planLink = navLink(hEl, 'Open Plan', 'btn btn-quiet', 'pw-finish-plan', 'plan', null, info.name, ps);

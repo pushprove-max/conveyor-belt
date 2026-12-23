@@ -2024,7 +2024,9 @@ When the job finishes (or when `doctor` fails), the finish page shows:
   `CLAUDE.md` and `AGENTS.md` notes are excluded). When there are no faults, no warning banner shows.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.
 - **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
-  project) once the job is done or the Board lists the project.
+  project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending
+  jobs in the background (even if you close the page or restart the Board) and shows **Adding it to the Board** until
+  registration finishes, or shows the conflict reason if the name already points to another folder.
 - **Add another project** to start the wizard again.
 
 A machine-only project (**Keep on this machine only**) needs no remote account, and it lacks:

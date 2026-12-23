@@ -725,7 +725,9 @@ The Board wizard has no control for a starting preset or skipping the pack commi
 `conveyor.sh project add` and `conveyor.sh project create` can set `preset` (adding a `preset` step) or
 `commitPack: false` (skipping the commit in `commit`).
 
-On a remote build machine, finishing the job adds the project to the Board's own `host.json`. If a step fails, the
+On a remote build machine, the Board server tracks the job and adds the finished project to its own `host.json`, even
+when the page is closed or the Board restarts. The finish page shows **Adding it to the Board** until `host.json` has
+the project, or shows the conflict reason if that name already points to another folder. If a step fails, the
 folder and any files or repository created so far stay in place. Click **Try again** to resume from the first
 unfinished step. The finish page lists what was created, any `doctor` faults with their fixes (marking the project not
 ready to build when faults exist), how many open issues are held with a link to **Queue**, and links to

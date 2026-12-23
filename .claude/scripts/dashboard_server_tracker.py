@@ -573,6 +573,20 @@ else:
 '''
 
 
+def exec_host_script(host, target, script, stdin_text, timeout):
+    """Run script locally or over SSH; return (None, CompletedProcess) or ((code, msg), None)."""
+    argv = _ssh.host_argv(target, script)
+    try:
+        run = _control.run_script(argv, timeout, stdin=stdin_text)
+    except subprocess.TimeoutExpired:
+        return (504, f'{host} did not finish in {timeout} s'), None
+    except OSError as e:
+        return (500, f'could not start {argv[0]}: {e}'), None
+    if run.returncode == 255 and target is not None:
+        return (502, f'{host} did not answer'), None
+    return None, run
+
+
 class Trackers:
     """Mixin adding /api/tracker/* routes to Handler."""
 
@@ -620,16 +634,7 @@ class Trackers:
 
     def _tracker_exec(self, host, target, script, stdin_text, timeout):
         """Run script locally or over SSH; return (None, CompletedProcess) or ((code, msg), None)."""
-        argv = _ssh.host_argv(target, script)
-        try:
-            run = _control.run_script(argv, timeout, stdin=stdin_text)
-        except subprocess.TimeoutExpired:
-            return (504, f'{host} did not finish in {timeout} s'), None
-        except OSError as e:
-            return (500, f'could not start {argv[0]}: {e}'), None
-        if run.returncode == 255 and target is not None:
-            return (502, f'{host} did not answer'), None
-        return None, run
+        return exec_host_script(host, target, script, stdin_text, timeout)
 
     def _tracker_parse_op_run(self, host, target, script, body, timeout):
         """Execute a JSON-stdin host driver script and decode its JSON reply and exit code."""

@@ -396,9 +396,19 @@
     return job.state === 'failed' && Boolean(doc && doc.state === 'failed');
   }
 
+  function isPendingRegistration(job) {
+    return Boolean(
+      job
+      && job.state === 'done'
+      && job.registered === false
+      && job.registrationPending === true
+      && !job.registrationError
+    );
+  }
+
   function canOpenFinishLinks(job, projectName, machine) {
     if (!job || typeof job !== 'object') return false;
-    if (job.state === 'done') return true;
+    if (job.state === 'done') return job.registered !== false;
     const name = strOr(projectName).trim();
     const repos = machine && Array.isArray(machine.repos) ? machine.repos : [];
     return Boolean(name && repos.includes(name));
@@ -426,6 +436,8 @@
       doctorReason: doc && typeof doc.reason === 'string' ? doc.reason.trim() : '',
       notReady,
       heldCount: heldCountOf(job),
+      registrationError: strOr(job && job.registrationError).trim(),
+      pendingRegistration: isPendingRegistration(job),
     };
   }
 
@@ -450,6 +462,7 @@
     trackerSummary,
     heldCountOf,
     showFinishPage,
+    isPendingRegistration,
     canOpenFinishLinks,
     finishSummary,
     finishLinkHref,
