@@ -48,6 +48,14 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
     BASE=${ENV_DIR:-${CD_CUR-}}
     case "${ENV_DIR-}" in ''|/*|\~/*|\$*) ;; *) [ -n "${CD_CUR-}" ] && BASE=$CD_CUR/$ENV_DIR ;; esac
     case "$BASE" in \~/*) BASE=$HOME/${BASE#\~/} ;; esac
+    if [[ $BASE =~ ^@(0|[1-9][0-9]*)(/.*)?$ ]]; then
+      local offset=${BASH_REMATCH[1]} suffix=${BASH_REMATCH[2]}
+      if [[ -v CD_DIRS[offset+1] ]]; then
+        ENV_DIR=${CD_DIRS[offset]}$suffix CD_CUR='' src_form "$@" ||
+          ENV_DIR=${CD_DIRS[offset+1]}$suffix CD_CUR='' src_form "$@"
+        return
+      fi
+    fi
     [ -n "$BASE" ] && P=$BASE/$P
   fi
   case "$P" in /*) P=$("$2" "$P") ;; *) [[ /$P/ == */../* ]] && P=$("$2" "$P") ;; esac

@@ -594,19 +594,22 @@ unwrap() {
     fi
   done
 }
+FD_NAME='[0-9]+|\{[[:alpha:]_][[:alnum:]_]*\}'
 # A runner reads its program from stdin only with no -c/-e/-m/-p and no script
 # file (or `-`); `python3 -c "...stdin.read()"` reads the heredoc as data.
 stdin_runner() {
-  script_head "$1" || return 1
-  local A SKIP=0
+  local A SKIP=0 redirect="^($FD_NAME)?(>>?|<<<|<<-?|<)(.*)$"
   for A in "${SH_ARGS[@]}"; do
     [ "$SKIP" = 1 ] && { SKIP=0; continue; }
+    # A redirect alone in its word takes the next word: `python3 0<< EOF` reads stdin, not file EOF.
+    if [[ $A =~ $redirect ]]; then
+      [ -n "${BASH_REMATCH[3]}" ] || SKIP=1
+      continue
+    fi
     case "$A" in
-      # A redirect alone in its word takes the next word: `python3 << EOF` reads its program from stdin, not file EOF.
-      # A redirect may name its fd: `python3 0<< EOF` reads its program from stdin too.
-      '>'|'>>'|'<'|'<<'|'<<-'|'<<<'|[0-9]'>'|[0-9]'>>'|[0-9]'<'|[0-9]'<<'|[0-9]'<<-'|[0-9]'<<<'|'&>') SKIP=1 ;;
+      '&>') SKIP=1 ;;
       -) return 0 ;;
-      '>'*|'<'*|[0-9]'>'*|[0-9]'<'*|'&>'*) ;;
+      '&>'*) ;;
       -c|-e|-m|-p|--eval|--print|-c*|-e*|-m*) return 1 ;;
       # Options whose value is the next word, not a script file.
       -W|-X|--check-hash-based-pycs|-r|--require|--import|--loader|--input-type) SKIP=1 ;;
@@ -639,11 +642,12 @@ xargs_feed() {
   done
   TGT+=("${o[@]:g}")
 }
-# The delimiter of an unquoted `<<` (never `<<<`); HQ carries the open quote
+# All delimiters of unquoted `<<` (never `<<<`); HQ carries the open quote
 # across calls, so `node -e "x('<<EOF')"` declares nothing, even over lines.
 HQ=""
-heredoc_delim() { # $1 = a segment
-  local T=$1 I C RUN
+heredoc_delims() { # $1 = a line or segment
+  local T=$1 I C RUN fd_re="(^|[[:space:];|&()])($FD_NAME)$"
+  DELIMS=() STDIN_DOC=-1
   for ((I=0; I<${#T}; I++)); do
     # Inside a quote, the text up to its next stop is one step, as in split_search_segments (shell-words.sh).
     if [ -n "$HQ" ]; then
@@ -656,63 +660,79 @@ heredoc_delim() { # $1 = a segment
     case "$C" in
       "'"|'"') HQ=$C ;;
       '<') [ "$I" = 0 ] || [ "${T:I-1:1}" != '<' ] || continue
-           [[ ${T:I} =~ $_STRIP_PLAIN_END ]] && { DELIM=${BASH_REMATCH[1]//[\'\"\\]/}; return 0; } ;;
+           [[ ${T:I} =~ $_STRIP_PLAIN_END ]] || continue
+           DELIMS+=("${BASH_REMATCH[1]//[\'\"\\]/}")
+           # Consume every body in order, but only the last redirect on fd 0 supplies stdin.
+           if ! [[ ${T:0:I} =~ $fd_re ]] || [[ ${BASH_REMATCH[2]} =~ ^0+$ ]]; then
+             STDIN_DOC=$((${#DELIMS[@]} - 1))
+           fi ;;
     esac
   done
-  return 1
+  [ "${#DELIMS[@]}" -gt 0 ]
 }
 declare -A SCRIPTS=()
-SHELL_TEXT="" DELIM="" KEEP_DIRS=() # KEEP_DIRS = the folders of the pipe's runners; the body is judged from each
+SHELL_TEXT="" BODIES=()
 while IFS= read -r LINE; do
-  if [ -n "$DELIM" ]; then
-    if [ "${LINE#"${LINE%%[![:space:]]*}"}" = "$DELIM" ]; then DELIM=""; else for D in "${KEEP_DIRS[@]}"; do SCRIPTS[d$D]+=$LINE$'\n'; done; fi
-    continue
-  fi
   SHELL_TEXT+=$LINE$'\n'
-  PIPED=0
-  while IFS= read -r SEG; do
-    if [ "$PIPED" = 1 ]; then
-      [ "${SEG:0:1}" = 1 ] || PIPED=0
-      # Each runner in the pipe can run the body: a stage before it can copy the body to its stdin, in any folder.
-      # Past the first stage that runs the body as its script, the stdin of a stage is that runner's output.
-      [ "$PIPED" = 1 ] && stdin_runner "${SEG:1}" && { KEEP_DIRS+=("$SH_DIR"); PIPED=0; }
-    fi
-    heredoc_delim "${SEG:1}" || continue
-    # The declaring runner reads the body as its script only as stdin_runner says: `python3 -c "...stdin.read()"`
-    # reads it as data.
-    KEEP_DIRS=() PIPED=1; stdin_runner "${SEG:1}" && { KEEP_DIRS=("$SH_DIR"); PIPED=0; }
-  done < <(split_search_segments "$LINE")
+  heredoc_delims "$LINE" || continue
+  for DELIM in "${DELIMS[@]}"; do
+    BODIES+=("")
+    while IFS= read -r LINE; do
+      [ "${LINE#"${LINE%%[![:space:]]*}"}" = "$DELIM" ] && break
+      BODIES[-1]+=$LINE$'\n'
+    done
+  done
 done <<<"$CMD"
+HQ="" BODY_INDEX=0 BODY=""
 RD_RE='^(&>>?|[0-9]*(>&|>>|>[|]?))(.*)$' # a redirect's operator and target. Shell text only.
 RD_WORD_RE='^(&>>?|[0-9]*(>&|>>|>[|]?|<<<?|<>|<&|<))(.*)$'
 RD_DUP_RE='^([0-9]+-?|-)[)`]+$'
 CD_HOME=$HOME; [[ $CMD =~ (^|[^A-Za-z0-9_])HOME([^A-Za-z0-9_]|$) ]] && CD_HOME=""
 CD_BARE_OK=0; [ -z "${CDPATH-}" ] && ! [[ $CMD =~ (^|[^A-Za-z0-9_])CDPATH([^A-Za-z0-9_]|$) ]] && CD_BARE_OK=1
 CD_BASE=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); CD_BASE=${CD_BASE:-$PWD}
-CD_CUR=$CD_BASE CD_OFF=0
+CD_CUR=$CD_BASE CD_OFF=0 CD_BG=0
 cd_seg_reset
 mapfile -d '' SH_SEGS < <(split_search_segments "$SHELL_TEXT" '\0')
 for i in "${!SH_SEGS[@]}"; do
   SEG=${SH_SEGS[i]} ENV_DIR='' RD_WORDS=() RD_DUP_WORDS=()
-  CD_PIPE=${SEG:0:1} CD_NEXT=${SH_SEGS[i+1]:0:1} CD_BG=0
+  CD_PIPE=${SEG:0:1} CD_NEXT=${SH_SEGS[i+1]:0:1}
+  # A background list or || fallback resumes in the folder saved at this depth.
+  CD_DEPTH=${#CD_SK[@]}
+  if [ "$CD_BG" = 1 ] || [ "$CD_PIPE" = 2 ]; then CD_BASE=${CD_LIST[CD_DEPTH]-$CD_BASE}; fi
+  CD_BG=0
   CD_OFF=$((CD_OFF + ${#SEG} - 1))
   [ "${SHELL_TEXT:CD_OFF:1}" = '&' ] && [ "${SHELL_TEXT:CD_OFF+1:1}" != '&' ] && CD_BG=1
   case "${SHELL_TEXT:CD_OFF:2}" in '&&'|'||'|'|&') CD_OFF=$((CD_OFF + 2)) ;; *) CD_OFF=$((CD_OFF + 1)) ;; esac
   case "$CD_PIPE" in
-    0|2) CD_CUR=$CD_BASE ;;
+    0|2) CD_CUR=$CD_BASE; unset 'CD_LIST[CD_DEPTH]' ;;
   esac
   cd_seg_enter "${SEG:1}"
+  # A stage can forward the body until the first runner takes it as code.
+  [ "$CD_PIPE" = 1 ] || BODY=""
+  if [ "$BODY_INDEX" -lt "${#BODIES[@]}" ] && heredoc_delims "${SEG:1}"; then
+    if [ "$STDIN_DOC" -ge 0 ]; then BODY=${BODIES[BODY_INDEX+STDIN_DOC]}; fi
+    BODY_INDEX=$((BODY_INDEX + ${#DELIMS[@]}))
+  fi
   if script_head "${SEG:1}"; then
     case "$SH_DIR" in '') SH_DIR=$CD_CUR ;; /*|\~/*|\$*) ;; *) [ -n "$CD_CUR" ] && SH_DIR=$CD_CUR/$SH_DIR ;; esac
     SCRIPTS[d$SH_DIR]+=${SEG:1}$'\n'
+    if [ -n "$BODY" ] && stdin_runner; then
+      SCRIPTS[d$SH_DIR]+=$BODY
+      BODY=""
+    fi
   fi
   # Mask < and > inside quotes/escapes with `_` so redirect checks ignore data.
   if [[ ${SEG:1} == *['><']* ]]; then
     load_words "$(perl -0pe 's/(\\.)|(\x27[^\x27]*\x27|"(?:\\.|[^"\\])*")/defined $1 ? ($1 eq "\\>" || $1 eq "\\<" ? "_" : $1) : ($2 =~ tr|><|__|r)/gse' <<<"${SEG:1}")"
     RD_WORDS=("${WORDS[@]}")
     if [[ ${SEG:1} == *'>'* ]]; then
+      RD_DIRS=() RD_INDEX=0
+      if [ "${#CD_SK[@]}" -gt 0 ] && [[ $SEG == *')'* || $SEG == *'`'* ]]; then
+        cd_redirect_dirs "${SEG:1}"
+      fi
       for ((K=0; K<${#RD_WORDS[@]}; K++)); do
         if [[ ${RD_WORDS[K]} =~ $RD_RE ]]; then
+          RD_DIR=${RD_DIRS[RD_INDEX++]-$CD_CUR}
           RD_OP=${BASH_REMATCH[1]} T=${BASH_REMATCH[3]:-${RD_WORDS[K+1]-}}
           if [[ $RD_OP == *'>&' ]]; then
             [[ $T =~ ^([0-9]+-?|-)$ ]] && continue
@@ -726,7 +746,7 @@ for i in "${!SH_SEGS[@]}"; do
               [[ $DT =~ $RD_DUP_RE ]] && continue
             fi
           fi
-          [ -n "$T" ] && src_path "$T" && write_block "$T"
+          [ -n "$T" ] && CD_CUR=$RD_DIR src_path "$T" && write_block "$T"
         fi
       done
     fi
@@ -735,7 +755,9 @@ for i in "${!SH_SEGS[@]}"; do
   # Track cd/pushd/popd after redirects on the cd itself have been checked against the old folder.
   CD_CW=("${WORDS[@]}"); while [ ${#CD_CW[@]} -gt 0 ] && [[ ${CD_CW[0]} == builtin || ${CD_CW[0]} == command ]]; do CD_CW=("${CD_CW[@]:1}"); done
   if CD_TARGET=$(cd_target "${CD_CW[@]}"); then
-    cd_seg_apply "$CD_PIPE" "$CD_NEXT" "$CD_BG" "$CD_TARGET" "$CD_BARE_OK" "$CD_HOME"
+    # A leading group starts its own list even after an outer &&.
+    if [ "${#CD_SK[@]}" -gt "$CD_DEPTH" ]; then CD_PIPE=0; fi
+    cd_seg_apply "$CD_PIPE" "$CD_NEXT" "$CD_BG" "$CD_TARGET" "$CD_BARE_OK" "$CD_HOME" "$i"
     cd_seg_leave "${SEG:1}"; continue
   fi
   # Drop unquoted redirect operators (and separate targets) before operand checks such as sed -i / perl -i.

@@ -62,45 +62,72 @@ cd_target() {
   return 0
 }
 
-# cd_resolve <cur_dir> <word> [bare_ok] [home]: print physical dir for cd <word> from <cur_dir>.
+# Real folders are absolute. @offset names an immutable pair for deferred scripts.
+_cd_pair() {
+  CD_RESOLVED=@${#CD_DIRS[@]}
+  CD_DIRS+=("$1" "$2")
+}
+
+# cd_resolve <cur_dir> <word> [bare_ok] [home]: set CD_RESOLVED to the physical destination(s).
 # Returns 0 when resolved, 1 when unknown/unreadable, 2 when the target folder does not exist.
 cd_resolve() {
-  local cur=$1 word=$2 bare_ok=${3:-0} h=${4-${GS_HOME-}} x p
+  local cur=$1 word=$2 bare_ok=${3:-0} h=${4-${GS_HOME-}} x
   case "$word" in
     ''|-|+[0-9]*|-[0-9]*) return 1 ;;
     /*|'~'|'~'/*|.|..|./*|../*) ;;
     *) [ "$bare_ok" = 1 ] || return 1 ;;
   esac
   case "$word" in /*|'~'*) ;; *) [ -n "$cur" ] || return 1 ;; esac
+  # A failed relative cd leaves only that branch in its starting folder.
+  if [[ $cur =~ ^@(0|[1-9][0-9]*)$ && $word != /* && $word != '~'* ]]; then
+    local offset=${cur#@} dir dirs=() moved=0
+    for dir in "${CD_DIRS[@]:offset:2}"; do
+      if cd_resolve "$dir" "$word" "$bare_ok" "$h"; then
+        dirs+=("$CD_RESOLVED")
+        moved=1
+      else
+        [ "$?" = 2 ] || return 1
+        dirs+=("$dir")
+      fi
+    done
+    [ "$moved" = 1 ] || return 2
+    _cd_pair "${dirs[@]}"
+    return
+  fi
   x=$(gs_dir "$cur" "$word" "$h")
   [ -n "$x" ] || return 1
-  p=$(CDPATH='' cd -P -- "$x" 2>/dev/null && pwd -P) || return 2
-  printf '%s' "$p"
+  CD_RESOLVED=$(CDPATH='' cd -P -- "$x" 2>/dev/null && pwd -P) || return 2
 }
 
 # cd_seg_reset: reset compound-block scope stack before scanning a command.
-cd_seg_reset() { CD_SK=() CD_SB=() CD_SC=() CD_COND_KW=0 _CD_POS=0; }
-_cd_in_subshell() {
-  local k
-  for k in ${CD_SK[@]+"${CD_SK[@]}"}; do
-    case "$k" in '('|'`') return 0 ;; esac
-  done
-  return 1
+cd_seg_reset() {
+  CD_SK=() CD_SB=() CD_SC=() CD_LIST=() CD_DIRS=()
+  CD_PREFIX_END=-1 CD_COND_KW=0 _CD_POS=0
 }
-# cd_seg_apply <pipe> <next> <bg> <target> <bare_ok> <home>: update CD_CUR/CD_BASE when allowed.
-# Only an unconditional top-level cd (pipe=0, next=0, bg=0, outside any subshell/cmdsub/procsub/backtick)
-# moves CD_BASE; a cd before `&&` (next=3) moves only CD_CUR for the rest of that `&&` chain.
+# CD_CUR follows the successful branch. CD_BASE retains both outcomes of
+# a conditional cd for src_form, including across scopes and deferred scripts.
 cd_seg_apply() {
-  local pipe=$1 next=$2 bg=$3 target=$4 bare_ok=$5 home=$6 rc=0 new
+  local pipe=$1 next=$2 bg=$3 target=$4 bare_ok=$5 home=$6 index=$7 rc=0 CD_RESOLVED depth=${#CD_SK[@]}
   [ "$pipe" != 1 ] && [ "$next" != 1 ] && [ "$next" != 2 ] && [ "$bg" = 0 ] && [ "$CD_COND_KW" = 0 ] || return 0
-  _cd_in_subshell && return 0
-  new=$(cd_resolve "$CD_CUR" "$target" "$bare_ok" "$home") || rc=$?
+  cd_resolve "$CD_CUR" "$target" "$bare_ok" "$home" || rc=$?
   case "$rc" in
-    0) CD_CUR=$new; [ "$pipe" = 0 ] && [ "$next" = 0 ] && CD_BASE=$new ;;
-    1) CD_CUR=""; [ "$pipe" = 0 ] && [ "$next" = 0 ] && CD_BASE="" ;;
+    0) CD_CUR=$CD_RESOLVED ;;
+    1) CD_CUR="" ;;
+    *) return 0 ;;
   esac
+  [[ -v CD_LIST[depth] ]] || CD_LIST[depth]=$CD_BASE
+  if [ "$pipe" = 0 ] || { [ "$pipe" = 3 ] && [ "$index" = "$CD_PREFIX_END" ]; }; then
+    CD_BASE=$CD_CUR
+    if [ "$rc" = 0 ]; then CD_PREFIX_END=$((index + 1)); fi
+  elif [ "$CD_BASE" != "$CD_CUR" ]; then
+    _cd_pair "${CD_BASE:-$PWD}" "${CD_CUR:-$PWD}"
+    CD_BASE=$CD_RESOLVED
+  fi
 }
-_cd_push() { CD_SK+=("$1"); CD_SB+=("$CD_BASE"); CD_SC+=("$CD_CUR"); }
+_cd_push() {
+  CD_SK+=("$1"); CD_SB+=("$CD_BASE"); CD_SC+=("$CD_CUR")
+  unset 'CD_LIST[${#CD_SK[@]}]'
+}
 _cd_restore() { # restore CD_BASE/CD_CUR to top matching scope kind (default: top)
   local j want=${1-}
   for ((j = ${#CD_SK[@]} - 1; j >= 0; j--)); do
@@ -124,7 +151,8 @@ _CD_WS_STOP=$'[! \t\n]'
 _CD_TOK_STOP=$'[ \t\n\\\\\'"(){}]'
 # _cd_read_tok <s> <i>: sets _CD_T (token), _CD_Q (1 if quoted/escaped), _CD_N (next index), or returns 1 at end/comment.
 _cd_read_tok() {
-  local LC_ALL=C s=$1 i=$2 n=${#1} c q="" tok="" had_q=0 rest ws
+  local LC_ALL=C
+  local s=$1 i=$2 n=${#1} c q="" tok="" had_q=0 rest ws
   rest=${s:i}; ws=${rest%%$_CD_WS_STOP*}
   i=$((i + ${#ws}))
   [ "$i" -lt "$n" ] || return 1
@@ -212,7 +240,8 @@ cd_seg_enter() {
 # cd_seg_leave <raw_seg>: track subshell/cmdsub/procsub/backtick (and case inside them) scopes after _CD_POS.
 # Uses LC_ALL=C and prefix-strip jumps so a large quoted or unquoted argument finishes in a few steps.
 cd_seg_leave() {
-  local LC_ALL=C s=$1 i=${_CD_POS:-0} n=${#1} c q="" dq_sub=0 cmd_pos=1 run w
+  local LC_ALL=C
+  local s=$1 i=${_CD_POS:-0} n=${#1} c q="" dq_sub=0 cmd_pos=1 run w
   while [ "$i" -lt "$n" ]; do
     run=${s:i}
     if [ "$q" = "'" ]; then
@@ -250,10 +279,14 @@ cd_seg_leave() {
           fi ;;
       esac
     fi
-    run=${run%%[\\\'\"\#\(\)\`]*}
+    run=${run%%[\\\'\"\#\(\)\`\>]*}
     if [ -n "$run" ]; then cmd_pos=0; i=$((i + ${#run})); [ "$i" -lt "$n" ] || break; fi
     c=${s:i:1}
     case "$c" in
+      '>')
+        [ "${2-}" = redirects ] && RD_DIRS+=("$CD_CUR")
+        [ "${s:i+1:1}" = '>' ] && i=$((i + 1))
+        cmd_pos=0; i=$((i + 1)) ;;
       '\') cmd_pos=0; i=$((i + 2)) ;;
       "'"|'"') q=$c; cmd_pos=0; i=$((i + 1)) ;;
       '#') if [ "$i" = 0 ] || [[ ${s:i-1:1} == [' '$'\t'$'\n'] ]]; then break; fi; cmd_pos=0; i=$((i + 1)) ;;
@@ -268,4 +301,13 @@ cd_seg_leave() {
         cmd_pos=1; i=$((i + 1)) ;;
     esac
   done
+}
+
+# A redirect can follow a closing substitution in the same segment. Preview the
+# scope changes on a copy so the command itself still runs in its own folder.
+cd_redirect_dirs() {
+  local CD_BASE=$CD_BASE CD_CUR=$CD_CUR
+  local -a CD_LIST=()
+  local -a CD_SK=("${CD_SK[@]}") CD_SB=("${CD_SB[@]}") CD_SC=("${CD_SC[@]}")
+  cd_seg_leave "$1" redirects
 }
