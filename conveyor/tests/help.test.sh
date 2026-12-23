@@ -77,10 +77,16 @@ t_helpcommand() {
     || fail "retry --help did not match help retry: rc=$HP_RC err=$HP_ERR out=$HP_OUT"
   # Multi-entry command `setup` prints every usage line from the cmd table.
   hp_run_src help setup
-  [ "$HP_RC" = 0 ] && grep -qxF 'usage: conveyor.sh setup pack-commit [yes | no]' <<<"$HP_OUT" \
+  [ "$HP_RC" = 0 ] && [ -z "$HP_ERR" ] && grep -qxF 'usage: conveyor.sh setup pack-commit [yes | no]' <<<"$HP_OUT" \
     && grep -qxF 'usage: conveyor.sh setup desktop' <<<"$HP_OUT" \
-    && grep -qF 'usage: conveyor.sh setup [--owner <name>]' <<<"$HP_OUT" \
-    || fail "help setup did not print all three usage lines: rc=$HP_RC out=$HP_OUT"
+    || fail "help setup did not print subcommand usage lines: rc=$HP_RC err=$HP_ERR out=$HP_OUT"
+  local setup_line setup_n=0
+  while IFS= read -r setup_line; do
+    setup_n=$((setup_n + 1))
+    grep -qxF -- "usage: conveyor.sh $setup_line" <<<"$HP_OUT" \
+      || fail "help setup missing cmd table usage line '$setup_line': out=$HP_OUT"
+  done < <(sed -nE "s/^cmd setup [a-z0-9-]+\\.sh '([^']+)'$/\\1/p" "$SRC/conveyor.sh")
+  [ "$setup_n" -ge 3 ] || fail "expected at least 3 setup cmd entries in conveyor.sh, got $setup_n"
   # Early-dispatched commands (`version`, `login`, `help`) answer `<cmd> --help` instead of running their own arg checks.
   local early early_out
   for early in version login help; do
