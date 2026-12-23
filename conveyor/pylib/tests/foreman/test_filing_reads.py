@@ -261,7 +261,7 @@ class InProcess(unittest.TestCase):
                 with mock.patch.object(run, "IN", hook(cmd)):
                     got = filing_fast.fast_check(reasons.append)
                 self.assertIs(got, want, f"for {cmd!r}: got {got!r} want {want!r} reasons={reasons}")
-            # Verify through filing.admit() so files.jq unfiled dropping gh api PATCH cannot skip denial.
+            # Verify through filing.admit() so files.jq kept_tokens dropping gh api PATCH cannot skip denial.
             payload = hook("gh api -X PATCH repos/other/beta/issues/5 -f body=x")
             out = io.StringIO()
             with mock.patch.object(run, "IN", payload), mock.patch.object(run, "VALS", [json.loads(payload)]), \

@@ -30,7 +30,7 @@ def esc: "\\\\u(?<u>[0-9a-fA-F]{4})|\\\\x(?<x>[0-9a-fA-F]{2})|%(?<p>[0-9a-fA-F]{
 # quote, and in one it decodes \x and \u to plain text, so it escapes,
 # quotes and expands nothing (a %5C, also after a \, before a `$(` in a double-quoted gh api value, or a %27 on each
 # side of one, leaves the substitution one that runs). An escape of a space or a tab gives a no-break space: it is
-# still a space to each reader, but bash ends no word there, so unfiled reads no word break in it (`-Hx%20-o <url>` is
+# still a space to each reader, but bash ends no word there, so safe_one reads no word break in it (`-Hx%20-o <url>` is
 # one header value, not an output file).
 def decoded: gsub(esc; ([.u // .x // .p | hex] | implode) as $d
   | if $d | test("[\\\\'\"$`]") then (if .u then "\\u" + .u elif .x then "\\x" + .x else "%" + .p end)
@@ -88,11 +88,13 @@ def masked: if strict then scan else decoded | searches end;
 # as bash joins the two lines into one command.
 def cmds: [splits(";|\\n|(?<![<>])&(?!>)|(?<!>)\\|")];
 # qcmds: cmds, with no cut inside a quote or after a backslash, where bash ends no command: a `gh api` edit whose quoted
-# body has a newline or a `;` stays one command, so unfiled can read it whole. A quote with no end is one character.
-# unfiled reads it, which drops a command only when the whole of it is read (call), and globbed reads it. quoted: a
+# body has a newline or a `;` stays one command, so kept_tokens can read it whole. A quote with no end is one character.
+# kept_tokens reads it, which drops a command only when the whole of it is read (call), and globbed reads it. quoted: a
 # single-quoted text, or a double-quoted one with a character after a backslash as text.
 def quoted: "'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"";
-def qcmds: [match("(?:\(quoted)|\\\\(?s:.)|[^;\\n&|'\"\\\\]|(?<=[<>])&|&(?=>)|(?<=>)\\||['\"\\\\])+"; "g").string];
+def qcmd_re: "(?:\(quoted)|\\\\(?s:.)|[^;\\n&|'\"\\\\]|(?<=[<>])&|&(?=>)|(?<=>)\\||['\"\\\\])+";
+def qtokens: [match("(?<c>\(qcmd_re))(?<s>[;\\n&|]*)"; "g") | {c: .captures[0].string, s: .captures[1].string}];
+def qcmds: [qtokens[].c];
 # call($prog; $flag; $end): a whole command that is $prog with only the flags $flag reads and one endpoint $end (after a
 # `do`, `then`, `(`, `{`, `!` or `x=$(`); a word neither reads leaves it a filing. It reads the command with its quotes,
 # as only they show that an expansion stays one word. api: call for `gh api`. anyflag: each flag of gh api with its
@@ -106,8 +108,13 @@ def lch: "[\\w@%+=:,./-]";
 # redir: a redirection (`2>err`, `>>log`, `<in`, `&>out`, `2>&1`, `>&-`), which adds no argument, so call reads it as
 # a flag; its target is lch, single-quoted text, double-quoted text with no expansion or a file descriptor. A here-doc,
 # a here-string, a process substitution or a target with an expansion is no redir, and leaves the command a filing.
-def redir: "\\s+[0-9]*(>>?|>\\||&>>?|<|[<>]&)\\s*(\(lch)+|'[^']*'|\"[^\"$`\\\\]*\"|&?[0-9]+-?|&-)(?=\\s|$)";
-def call($prog; $flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*\($prog)(?>\($flag)|\(redir))*\\s+\($end)(?>\($flag)|\(redir))*[\\s)]*$";
+def redir_pat($op): "\\s+\($op)\\s*(\(lch)+|'[^']*'|\"[^\"$`\\\\]*\"|&?[0-9]+-?|&-)(?=\\s|$)";
+def redir: redir_pat("[0-9]*(>>?|>\\||&>>?|<|[<>]&)");
+# outredir: output-only redirections (no <, <&, <> or fd 0), so a curl -K - pair keeps its stdin from the pipe.
+def outredir: redir_pat("(?:[1-9][0-9]*(?:>>?|>\\||>&)|>>?|>\\||>&|&>>?)");
+def callprefix: "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*";
+def call_r($prog; $flag; $end; $r): "\(callprefix)\($prog)(?>\($flag)|\($r))*\\s+\($end)(?>\($flag)|\($r))*[\\s)]*$";
+def call($prog; $flag; $end): call_r($prog; $flag; $end; redir);
 def api($flag; $end): call("gh\\s+api"; $flag; $end);
 def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
 # curlopt($f; $v): curlget's flags with no value, and the flags $f with a value of the form $v (curlsend reads more
@@ -123,7 +130,7 @@ def wgetget:"\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|h
 def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?(?>(?:[^\\s\\\\'\"$`*?\\[{}<>()]|'[^']*'|\"(?:[^\"$`\\\\]|\\\\(?s:.))*\"|['\"])+))(?=\\s|$)";
 def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
 # An endpoint word: wch is a character of it that is no space, `$`, backtick, quote or backslash (a glob or brace list
-# character can be one: globbed reads a `gh api` with one as a filing before unfiled drops it), sch one of a host, owner
+# character can be one: globbed reads a `gh api` with one as a filing before kept_tokens drops it), sch one of a host, owner
 # or repo name (a letter, digit, `_`, `.` or `-`: no `?` or `#` ends the path there), and dvar a $name or ${name}, which
 # inside double quotes stays one word. endword($p; $d): the word $p bare or in single quotes, or $d in double quotes.
 # An unquoted variable or a command substitution leaves the command a filing.
@@ -152,22 +159,78 @@ def opath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|(?!\\.\\.?(?!\(sch
 def sval: "(\(lch)+|'[^']*'|\"([^\"$`\\\\]|\(dvar))*\")";
 def curlsend: curlopt("-[sSLfiIknv]*[HoudX]|--(header|output|user|request|data|data-raw|data-binary|data-ascii|json)(?![\\w-])"; sval);
 def otherhost: "https?://(?!\(sch)*(?i:github))\(sch)+(:[0-9]+)?(?!\(lch)*(?i:/repos/|/graphql|/api/v3|\\.\\.))(/\(lch)*)?";
-# unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
-# or `.../issues/comments`, any method, the path written out), a `gh api` on a repository path with no issues part
-# (opath, any method), a `gh api` GET of any path (in double quotes, variables
-# in it), a curl or wget GET of one URL (in double quotes, variables in it), a curl GET of one URL with its data in the
-# query (curlq, with a curlg before or after the URL), and a curl of one URL on a host that is not GitHub's (curlsend,
-# otherhost). A command with a space out of quotes that bash ends no word at (any but a space, a tab or a newline, such
-# as the no-break space of a decoded %20) is kept: the readers would read two words where bash passes one.
-def unfiled: qcmds | map(select((gsub(quoted; "") | test("[^\\S \t\n]"))
-    or (test(api(anyflag; endword(ipath; ipath)))
+# cfgok: a literal `printf` (optional `--`, format string, optional sval args with no newline or quote) or `echo`
+# (optional `-n`/`-E`/`--`, literal text with only dvar or `\"` in double quotes) whose every line is blank, a comment,
+# or an allowed curl config directive (no url, config, next, or short flag), with no forbidden backslash escape or
+# printf `%` specifier other than `%s` / `%%`. csp allows `_` in strict mode where scan turns quoted spaces into `_`.
+def csp: if strict then "[ \\t_]" else "[ \\t]" end;
+def cfgbool: "silent|show-error|fail|location|head|verbose|compressed|insecure|netrc";
+def cfgkv: "header|user|proxy-user|oauth2-bearer|user-agent|cookie|referer|request|data|data-raw|data-binary|data-ascii|data-urlencode|json|output|max-time|connect-timeout|retry|\(cfgbool)";
+def cfgline: test("^\(csp)*(?:#.*|(?:--)?(?:\(cfgkv))(?:(?:\(csp)*[=:]\(csp)*|\(csp)+)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|\(lch)+))|(?:--)?(?:\(cfgbool)))?\(csp)*$");
+def cfgval($raw):
+  if ($raw | startswith("'")) and ($raw | endswith("'")) then $raw[1:-1]
+  elif ($raw | startswith("\"")) and ($raw | endswith("\"")) then $raw[1:-1] | gsub("\\\\(?<c>[\"\\\\])"; .c)
+  else $raw end;
+def cfgfmt_ok:
+  (test("\\\\(?![nt\"\\\\])") | not)
+  and (gsub("%%"; "") | test("%(?!s)") | not)
+  and (gsub("\\\\\\\\"; "_") | split("\n") | map(split("\\n")) | add // [] | all(cfgline));
+def cfgtext_ok:
+  (test("\\\\") | not)
+  and (split("\n") | all(cfgline));
+def cfgarg_safe: "(\(lch)+|'[^'\"\\n]*'|\"([^\"$`\\\\\\n]|\(dvar))*\")";
+def cfg_printf:
+  any(capture("\(callprefix)printf(?:\\s+--)?\\s+(?<fmt>'[^']*'|\"(?:[^\"$`\\\\]|\\\\[nt\"\\\\])*\"|\(lch)+)(?:\\s+\(cfgarg_safe))*\\s*$");
+    (.fmt | cfgval(.)) | cfgfmt_ok);
+def cfg_echo:
+  any(capture("\(callprefix)echo(?:\\s+-[nE]+)*(?:\\s+--)?\\s+(?<w>(?:'[^']*'|\"(?:[^\"$`\\\\\\n]|\\\\\"|\(dvar))*\"|\(lch)+)+)\\s*$");
+    (.w | [match("'[^']*'|\"(?:[^\"$`\\\\\\n]|\\\\\"|\(dvar))*\"|\(lch)+"; "g").string | cfgval(.)] | join("")) | cfgtext_ok);
+def cfgok: cfg_printf or cfg_echo;
+def curlcfgflag: "\\s+(-[sSLfiIknv]*K\\s*-|--config(=|\\s+)-)(?=\\s|$)";
+def curlk: "(?:\(curlsend)|\(curlcfgflag))";
+# checkissue_ok: `foreman check-issue` (including `foreman.sh ask <project> foreman check-issue` and `conveyor.sh foreman
+# check-issue`) files nothing, unless its arguments hold a command substitution, process substitution, or heredoc
+# outside single quotes.
+def checkissue: "\(callprefix)(?:bash\\s+)?(?:\(lch)+/)?(?:foreman\\.sh\\s+ask\\s+[\\w.-]+\\s+|conveyor\\.sh\\s+)?foreman\\s+check-issue(?=[\\s)]|$)";
+# args_unsafe: checks arguments using bash quoting rules so a `$(` between apostrophes inside double quotes is caught.
+def args_unsafe:
+  gsub("(?<s>'[^']*')|(?<d>\"(?:[^\"\\\\]|\\\\(?s:.))*\")|(?<e>\\\\(?s:.))";
+    if .d then (.d[1:-1] | gsub("\\\\(?s:.)"; "")) else "" end)
+  | test("\\$\\(|`|[<>]\\(|(?<![<])<<");
+def checkissue_ok: test(checkissue) and (sub(callprefix; "") | args_unsafe | not);
+# kept_tokens: the commands (with trailing separators) that file no issue, dropping single commands that safe_one clears
+# and adjacent `printf|echo | curl -K - <otherhost>` pairs joined by a single `|`. Dropped commands: a `gh api` on one
+# issue or the comments (`repos/<owner>/<repo>/issues/<n>` or `.../issues/comments`, any method, the path written out),
+# a `gh api` on a repository path with no issues part (opath, any method), a `gh api` GET of any path (in double quotes,
+# variables in it), a curl or wget GET of one URL (in double quotes, variables in it), a curl GET of one URL with its
+# data in the query (curlq, with a curlg before or after the URL), a curl of one URL on a host that is not GitHub's
+# (curlsend, otherhost), that same curl with `-K -` piped from a literal `printf` or `echo` passing cfgok, and `foreman
+# check-issue`. A command with a space out of quotes that bash ends no word at (any but a space, a tab or a newline,
+# such as the no-break space of a decoded %20) is kept: the readers would read two words where bash passes one.
+def badspace: gsub(quoted; "") | test("[^\\S \t\n]");
+def safe_one:
+  (badspace | not)
+  and (test(api(anyflag; endword(ipath; ipath)))
     or test(api(anyflag; endword(opath; opath)))
     or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
     or test(call("curl"; curlget; weburl))
     or test(call("curl(?>\(curlq)|\(redir))*\(curlg)"; curlq; weburl))
     or test(call("curl"; curlq; "\(weburl)(?>\(curlq)|\(redir))*\(curlg)"))
     or test(call("curl"; curlsend; endword(otherhost; otherhost)))
-    or test(call("wget"; wgetget; weburl)) | not))) | join(";");
+    or test(call("wget"; wgetget; weburl))
+    or checkissue_ok);
+def curlk_pair($prev; $cur):
+  $prev.s == "|"
+  and ($prev.c | (badspace | not) and cfgok)
+  and ($cur.c | (badspace | not) and test(call_r("curl"; curlk; endword(otherhost; otherhost); outredir)));
+def kept_tokens:
+  qtokens as $ts
+  | reduce range(0; $ts | length) as $i ({skip: false, out: []};
+      if .skip then .skip = false
+      elif ($i + 1 < ($ts | length)) and curlk_pair($ts[$i]; $ts[$i + 1]) then .skip = true
+      elif ($ts[$i].c | safe_one) then .
+      else .out += [$ts[$i]] end)
+  | .out;
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 # globbed: a `gh api` command with a glob (`*`, `?`, `[`) or a brace list (a `{` with a `,` or `..` after it in its word)
@@ -186,20 +249,70 @@ def textdoc: split("\n") as $l
   | any($l[0] | capture("^\\s*cat(?>\(redir))*\\s+<<(?<t>-?)\\s*(?<q>['\"])(?<w>[\\w.-]+)\\k<q>(?>\(redir))*\\s*$");
     . as $h | $l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w]) as $i
     | $i == null or ($l[$i + 2:] | all(. == "")));
+def strip_quotes: gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "");
+def issue_var_re: "\\bissue\(flags)\\s+\(vword)";
+def gh_filing_re: "\\b(issue\(flags)\\s+(create|new)\\b|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))";
+def filing_re: "(\(gh_filing_re)|\(issue_var_re))";
+def issues_re: "repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])";
+def curl_k_re: "\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)";
+def wget_cfg_re: "\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)";
+def expand_re: "\\bcurl\\b.*\\s--expand-(url|request-target)(?![\\w-])";
+def url_computed:
+  gsub("\\s+(--?(?:request|header|data(?:-raw|-binary|-ascii|-urlencode)?|json|output|user|max-time|connect-timeout|retry|retry-delay|retry-max-time|form|upload-file|cookie|cookie-jar|user-agent|referer|resolve|connect-to|write-out|proxy|proxy-user|oauth2-bearer|cacert|cert|key|capath|interface|range|dump-header|trace|trace-ascii)|-[sSLfiIknvGV]*[XHdmouAFbeEwT])(?:=|\\s+)?(?:'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\S+)"; " ")
+  | gsub("\\s+(-[sSLfiIknvGV]+|--[a-z][a-z-]*)(?=\\s|$)"; " ")
+  | test("[$`]");
+def cmd_why:
+  . as $raw
+  | (strip_quotes | unedits) as $s
+  | if ($s | test("\\bcurl\\b.*\\s(-[a-zA-Z]*K\\s*-|--config(=|\\s+)-)(?=\\s|$)")) then
+      "this curl reads a config from stdin (-K -), which the hook cannot read (pipe a literal printf or echo with no url line, or remove -K), so it may be an issue filing"
+    elif ($s | test(curl_k_re)) then
+      "this curl reads a config file (-K/--config), which the hook cannot read, so it may be an issue filing"
+    elif ($s | test(wget_cfg_re)) then
+      "this wget reads a config or input file, which the hook cannot read, so it may be an issue filing"
+    elif ($s | test(expand_re) and test("\\{\\{") and writes) then
+      "this curl expands its address (--expand-url or --expand-request-target), so its address is computed and it may be an issue filing"
+    elif ($s | test("\\bcurl\\b") and test("[$`]") and writes) then
+      if ($raw | url_computed) then
+        "this curl's address is computed, so it may be an issue filing"
+      elif ($s | test(issues_re)) then
+        "this curl writes to a GitHub issues or GraphQL address, so it may be an issue filing"
+      else
+        "this curl sends a write with a variable or command substitution, so it may be an issue filing"
+      end
+    elif ($s | test("\\bwget\\b") and test("[$`]") and writes) then
+      if ($s | test(issues_re)) then
+        "this wget writes to a GitHub issues or GraphQL address, so it may be an issue filing"
+      else
+        "this wget sends a write with a variable or command substitution, so it may be an issue filing"
+      end
+    elif ($s | test(issues_re)) then
+      "this command names a GitHub issues or GraphQL endpoint, so it may be an issue filing"
+    elif ($s | test(issue_var_re)) then
+      "this command has a variable or command substitution after the word issue, so it may be an issue filing"
+    else null end;
 # With --arg text 1 (and strict) it prints the command as masked reads it, and tests nothing: filed counts the
 # `issue create` calls in that text, so a quoted body that shows one is no call.
+# With --arg why 1 it prints JSON describing why the command stayed a possible filing: {"kind":"gh"} for a gh filing
+# or globbed command, {"kind":"other","part":<command>,"why":<reason>} for a non-gh command, or null.
 .tool_input.command // "" | if strict and textdoc then "" else masked end | if ($ARGS.named.text // "") != "" then . else .
-# A backslash and newline are joined before unfiled cuts the command (qcmds), as bash joins the two lines; an escaped
+# A backslash and newline are joined before globbed and kept_tokens cut the command (qcmds, qtokens), as bash joins the two lines; an escaped
 # backslash (`\\`) before a newline is kept, so that newline still ends the command.
 | gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
-# globbed reads the commands before unfiled drops any: a read's bare endpoint or flag value can hold a brace list
+# globbed reads the commands before kept_tokens drops any: a read's bare endpoint or flag value can hold a brace list
 # that bash makes into a post (`gh api {repos/o/n/issues,-f,title=x}`).
 | globbed as $g
-| unfiled
-| gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "")
-| unedits
-| $g or test("\\b(issue(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+((create|new)\\b|\(vword))|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+(?!-)\\S*[$`]|gh(-write)?(?>\\s+-(-[^\\s=]*(=\\S*|\\s+[^-\\s]\\S*)?|[^-\\s](\\s+[^-\\s]\\S*)?(?=\\s)|[^-\\s]\\S+))*\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))")
-  or test("repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])")
-  or (cmds | any(test("\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)") or test("\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)")
-    or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)
-    or (test("\\bcurl\\b.*\\s--expand-(url|request-target)(?![\\w-])") and test("\\{\\{") and writes))) end
+| kept_tokens as $kept
+| if ($ARGS.named.why // "") != "" then
+    if $g or ($kept | map(.c) | join(";") | strip_quotes | unedits | test(gh_filing_re)) then {kind: "gh"}
+    else ($kept | map((.c | sub("^\\s+"; "") | sub("\\s+$"; "")) as $p | (.c | cmd_why) as $w | select($w != null) | {kind: "other", part: $p, why: $w}) | first // null) end
+  else
+    ($kept | map(.c) | join(";"))
+    | strip_quotes
+    | unedits
+    | $g or test(filing_re)
+      or test(issues_re)
+      or (cmds | any(test(curl_k_re) or test(wget_cfg_re)
+        or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)
+        or (test(expand_re) and test("\\{\\{") and writes)))
+  end end

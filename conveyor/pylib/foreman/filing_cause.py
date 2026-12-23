@@ -62,6 +62,9 @@ FS_REFUSAL = ("Not run: the filing hook reads only one plain filing command, and
               "'<title>' --body-file <path>. A test file's issue is filed as foreman.sh ask <project> testissue <test file> "
               "<title> <body>, each word in plain quotes. You can check the body file first with conveyor.sh foreman "
               "check-issue <path>.")
+FS_WHY = ("Not run: {why}: {part}. If this command files no issue, pass a plain address (or remove the unreadable part) "
+          "and run it again. To file an issue, write the body to a temp file first, then run gh issue create --title "
+          "'<title>' --body-file <path>.")
 FS_UNREAD = ("Not run: the body file was not read (%s), so its sections could not be checked. Write the body to a file in "
              "the temp folder or in the repository, and file it with gh issue create --title '<title>' --body-file "
              "<path>.")
@@ -606,6 +609,26 @@ def files(raw, strict=False):
     return r.returncode == 0
 
 
+def files_why(raw):
+    """(part, why) from files.jq --arg why 1 when the command stayed a possible filing for a non-gh reason (such as a
+    curl with a computed address or -K config), else None (a gh filing keeps FS_REFUSAL as today)."""
+    try:
+        r = subprocess.run(["jq", "-c", "--arg", "why", "1", "-f", os.path.join(common.FHERE, "files.jq")],
+                           input=(raw + "\n").encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, check=False)
+    except OSError:
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        got = json.loads(r.stdout.decode("utf-8", "surrogateescape"))
+    except ValueError:
+        return None
+    if isinstance(got, dict) and got.get("kind") == "other" and got.get("part") and got.get("why"):
+        return str(got["part"])[:240], str(got["why"])
+    return None
+
+
 def filing_read(raw):
     """The Filing of the hook input raw; None when its command files no issue (files(), and no FILING_TI) and orders no
     card (FILING_CARD, outside a search's quoted pattern: _card_read). A relative
@@ -631,7 +654,13 @@ def filing_read(raw):
     try:
         sh = filing_shape(cmd)
     except Refused as e:
-        f.refuse = FS_REFUSAL % e
+        found = files_why(raw)
+        if found is not None:
+            part, why = found
+            q = f'"{part}"' if "`" in part else f"`{part}`"
+            f.refuse = FS_WHY.format(why=why, part=q)
+        else:
+            f.refuse = FS_REFUSAL % e
         return f
     f.ti, f.bug, f.title, f.repo = sh.ti, sh.bug, sh.title, sh.repo
     if sh.kind == "testissue":
