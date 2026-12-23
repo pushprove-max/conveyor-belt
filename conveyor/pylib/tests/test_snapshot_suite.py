@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow, tests.patternScan, serena and bench made in
+"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow (plus Python-only trend and comparison),
+tests.patternScan, serena and bench made in
 Python (pylib/snapshot/suite.py, bench.py), against the values the bash snapshot gave on the same state folder
 (surveystate(), lib/survey.sh; spsnap() and spnow(), lib/suiteplan.sh; pssnap(), lib/patternscan.sh;
 serenastatus(), lib/serena.sh; the bench part of the bash snapshot() with swe_versionsnow(), bench/swe.sh): each field
@@ -167,7 +168,8 @@ LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 # versions or serena), with 16 cores, as the bash snapshot gave them.
 BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None}, "suitePlan": None,
         "suiteNow": {"run": None, "cores": 16, "accelerators": {"testTmpfs": {"value": "auto", "on": "{linux}"},
-                                                               "test.poolCommand": {"value": None, "on": False}, "test.cache": {"value": "off", "on": False}}},
+                                                               "test.poolCommand": {"value": None, "on": False}, "test.cache": {"value": "off", "on": False}},
+                     "trend": [], "comparison": None},
         "patternScan": {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None, "lastScanId": None, "lastScanAt": None,
                         "patterns": [], "tracked": []},
         "serena": {"installed": False, "path": None, "version": None}, "bench": None}
@@ -182,7 +184,17 @@ FULL = {
                   "landed": "2026-11-08T02:00:00Z", "after": {"time": "2026-11-09T00:00:00Z", "wall": 30, "cpu": 1}},
     "suiteNow": {"run": {"time": "2026-11-09T05:00:00Z", "wall": 20, "yieldSec": None, "cpu": None, "files": 0}, "cores": 15,
                  "accelerators": {"testTmpfs": {"value": "auto", "on": "{linux}"}, "test.poolCommand": {"value": "run-pool", "on": True},
-                                  "test.cache": {"value": "manifest", "on": True}}},
+                                  "test.cache": {"value": "manifest", "on": True}},
+                 "trend": [{"time": "2026-11-05T00:00:00Z", "sha": None, "wall": 40, "cpu": 3.25, "files": 3, "yieldSec": 3},
+                           {"time": "2026-11-09T00:00:00Z", "sha": "{s3}", "wall": 30, "cpu": 1, "files": 1, "yieldSec": None},
+                           {"time": "2026-11-09T05:00:00Z", "sha": "{s1}", "wall": 20, "cpu": None, "files": 0, "yieldSec": None}],
+                 "comparison": {"previous": {"time": "2026-11-09T00:00:00Z", "sha": "{s3}", "wall": 30, "cpu": 1, "files": 1, "yieldSec": None},
+                                "latest": {"time": "2026-11-09T05:00:00Z", "sha": "{s1}", "wall": 20, "cpu": None, "files": 0, "yieldSec": None},
+                                "populationChanged": True,
+                                "counts": {"startedFailing": 0, "passedAgain": 0, "added": 0, "absent": 1, "unknown": 0, "latestUnknown": 0},
+                                "skip": {"skipped": None, "todo": None, "reportingFiles": 0, "totalFiles": 0},
+                                "preview": {"startedFailing": [], "passedAgain": [], "added": [], "absent": ["a"]},
+                                "slower": []}},
     "patternScan": {
         "running": {**SCANKEYS, "state": "queued", "patterns": False, "cards": [{"n": 1}], "skipped": [{"line": 3, "why": "CARD 2 names no pattern"}], "id": "0000000000a6",
                     "start": "2026-11-10T01:00:00Z", "asked": 1},
@@ -227,7 +239,7 @@ class Same(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             main, st, src = fixture(d, full)
             subs = {"{d}": d, "{serena}": os.path.join(d, "bin", "serena"), "{linux}": sys.platform.startswith("linux"), "{pid}": os.getpid(),
-                    "{s1}": gitdo(main, "rev-list", "--max-parents=0", "HEAD")}
+                    "{s1}": gitdo(main, "rev-list", "--max-parents=0", "HEAD"), "{s3}": gitdo(main, "rev-parse", "HEAD")}
             if src:
                 subs.update({f"{{{v}}}": gitdo(src, "rev-parse", f"{v}^{{commit}}") for v in ("main", "v1.10.0", "v1.2.0")})
             for n, v in (acts or {}).items():
@@ -439,6 +451,126 @@ class Same(unittest.TestCase):
             h = hostcli.Host(f, control)
             h.report = report
             self.assertEqual(bench.solokey(h), want, (report, control))
+
+
+class SuiteTrend(unittest.TestCase):
+    def _spnow(self, runs, history_start="2026-11-02T00:00:00Z"):
+        with tempfile.TemporaryDirectory() as d:
+            st = os.path.join(d, "state")
+            os.makedirs(st)
+            write(os.path.join(st, "suiteruns.jsonl"), jl(*runs))
+            f = types.SimpleNamespace(st=st, host=os.path.join(d, "no-host.json"), home=d, get=lambda _k: None)
+            ctl = {"testsFrom": history_start} if history_start is not None else {}
+            with mock.patch.object(procs, "ncpu", lambda: 4), mock.patch.object(procs, "reserved", lambda _h, _n: []):
+                return suite.spnow(f, ctl, None)
+
+    def test_zero_and_one_eligible_run(self):
+        """Bug caught: 0 or 1 eligible whole runs emits a broken comparison or omits empty trend instead of null comparison."""
+        zero = self._spnow([])
+        self.assertEqual((zero["run"], zero["trend"], zero["comparison"]), (None, [], None))
+        one = self._spnow([{"time": "2026-11-05T00:00:00Z", "how": "full", "sha": "a" * 40, "wall": 12, "yieldSec": 4,
+                            "files": {"t/a.test.sh": {"result": "ok", "cpu": 1.5, "sec": 2}}}])
+        self.assertEqual(one["trend"], [{"time": "2026-11-05T00:00:00Z", "sha": "a" * 40, "wall": 12, "cpu": 1.5, "files": 1, "yieldSec": 4}])
+        self.assertIsNone(one["comparison"])
+
+    def test_trend_bounds_order_and_exclusions(self):
+        """Bug caught: trend exceeds 20 runs, orders newest-first, embeds per-file maps, includes hand/null-wall/bool-wall entries, or alters suiteNow.run."""
+        eligible = [{"time": f"2026-11-{i + 2:02d}T00:00:00Z", "how": "full", "sha": f"{i:07x}", "wall": 100 - i, "yieldSec": i % 3,
+                     "files": {"a": {"result": "ok", "cpu": 1.0}}} for i in range(25)]
+        # Pre-historyStart exclusion is covered by Same.test_fields (which has fewer than 20 eligible runs).
+        runs = [
+            {"time": "2026-11-28T00:00:00Z", "how": "full", "wall": None, "files": {}},
+            {"time": "2026-11-28T01:00:00Z", "how": "full", "wall": True, "files": {}},
+            *reversed(eligible),
+            {"time": "2026-11-29T00:00:00Z", "how": "hand", "sha": "f" * 40, "wall": 5, "files": {"h": {"result": "fail"}}},
+        ]
+        got = self._spnow(runs)
+        trend = got["trend"]
+        self.assertEqual(len(trend), 20)
+        self.assertEqual([x["sha"] for x in trend], [f"{i:07x}" for i in range(5, 25)])
+        self.assertEqual(set(trend[0]), {"time", "sha", "wall", "cpu", "files", "yieldSec"})
+        # suiteNow.run stays untouched (suitetimed() matches suitewhole(), which still sees numeric wall on the hand run).
+        self.assertEqual(got["run"]["time"], "2026-11-29T00:00:00Z")
+        self.assertEqual(got["comparison"]["latest"]["sha"], f"{24:07x}")
+        self.assertEqual(got["comparison"]["previous"]["sha"], f"{23:07x}")
+
+    def test_comparison_transitions_unknown_and_population(self):
+        """Bug caught: unknown results counted as pass/transition, added/absent files counted as transitions, or same-count swapped files hide populationChanged."""
+        prev = {"time": "2026-11-05T00:00:00Z", "wall": 20, "files": {
+            "sf": {"result": "ok"}, "pa": {"result": "fail"}, "keep_ok": {"result": "ok"}, "keep_fail": {"result": "fail"},
+            "unk_to_fail": {"result": None}, "fail_to_unk": {"result": "fail"}, "ok_to_unk": {"result": "ok"},
+            "str_unk": {"result": "unknown"}, "gone": {"result": "fail"}, "bad_entry": "not-a-dict"}}
+        cur = {"time": "2026-11-06T00:00:00Z", "wall": 18, "files": {
+            "sf": {"result": "fail"}, "pa": {"result": "ok"}, "keep_ok": {"result": "ok"}, "keep_fail": {"result": "fail"},
+            "unk_to_fail": {"result": "fail"}, "fail_to_unk": {"result": None}, "ok_to_unk": {"result": "skipped"},
+            "str_unk": {"result": "ok"}, "fresh": {"result": "ok"}, "bad_entry": {"result": "fail"}}}
+        cmp_ = self._spnow([prev, cur])["comparison"]
+        self.assertIs(cmp_["populationChanged"], True)
+        self.assertEqual(cmp_["counts"], {"startedFailing": 1, "passedAgain": 1, "added": 1, "absent": 1, "unknown": 5, "latestUnknown": 2})
+        self.assertEqual(cmp_["preview"], {"startedFailing": ["sf"], "passedAgain": ["pa"], "added": ["fresh"], "absent": ["gone"]})
+
+    def test_comparison_skip_coverage_preserves_nulls(self):
+        """Bug caught: missing/null skip or todo coerced to zero, excluded files counted in reportingFiles, or explicit zeros treated as null."""
+        base = {"time": "2026-11-05T00:00:00Z", "wall": 10, "files": {"a": {"result": "ok"}}}
+        # All null/missing skips
+        s_none = self._spnow([base, {"time": "2026-11-06T00:00:00Z", "wall": 10, "files": {
+            "a": {"result": "ok", "skipped": None, "todo": None}, "b": {"result": "ok"}}}])["comparison"]["skip"]
+        self.assertEqual(s_none, {"skipped": None, "todo": None, "reportingFiles": 0, "totalFiles": 2})
+        # Partial coverage with explicit zero, non-null skipped only, and null entry
+        s_part = self._spnow([base, {"time": "2026-11-06T00:00:00Z", "wall": 10, "files": {
+            "a": {"result": "ok", "skipped": 0, "todo": 2},
+            "b": {"result": "ok", "skipped": 1, "todo": None},
+            "c": {"result": "ok", "skipped": -1, "todo": True},
+            "d": {"result": "ok"}}}])["comparison"]["skip"]
+        self.assertEqual(s_part, {"skipped": 1, "todo": 2, "reportingFiles": 2, "totalFiles": 4})
+        # Explicit zeros only
+        s_zero = self._spnow([base, {"time": "2026-11-06T00:00:00Z", "wall": 10, "files": {
+            "a": {"result": "ok", "skipped": 0, "todo": 0}}}])["comparison"]["skip"]
+        self.assertEqual(s_zero, {"skipped": 0, "todo": 0, "reportingFiles": 1, "totalFiles": 1})
+        # Non-dict files map preserves totalFiles=None
+        s_bad = self._spnow([base, {"time": "2026-11-06T00:00:00Z", "wall": 10, "files": []}])["comparison"]
+        self.assertIs(s_bad["populationChanged"], True)
+        self.assertEqual(s_bad["skip"], {"skipped": None, "todo": None, "reportingFiles": 0, "totalFiles": None})
+
+    def test_comparison_preview_bounds_and_slower_top_five(self):
+        """Bug caught: preview exceeds 10 per bucket, slower exceeds 5 or includes faster/missing/invalid timings, or comparison embeds file maps."""
+        prev_files: dict[str, dict[str, object]] = {f"sf{i:02d}": {"result": "ok"} for i in range(12)}
+        prev_files.update({f"pa{i:02d}": {"result": "fail"} for i in range(12)})
+        prev_files.update({f"ab{i:02d}": {"result": "ok"} for i in range(12)})
+        cur_files: dict[str, dict[str, object]] = {f"sf{i:02d}": {"result": "fail"} for i in range(12)}
+        cur_files.update({f"pa{i:02d}": {"result": "ok"} for i in range(12)})
+        cur_files.update({f"ad{i:02d}": {"result": "ok"} for i in range(12)})
+        # Timing cases: 6 cpu increases, 1 sec fallback increase, plus faster/unchanged/missing/invalid
+        for i in range(6):
+            prev_files[f"slow{i}"] = {"result": "ok", "cpu": 1.0, "sec": 10.0}
+            cur_files[f"slow{i}"] = {"result": "ok", "cpu": 1.0 + (i + 1) * 0.5, "sec": 1.0}
+        prev_files["sec_only"] = {"result": "ok", "cpu": None, "sec": 2.0}
+        cur_files["sec_only"] = {"result": "ok", "cpu": 5.0, "sec": 12.0}
+        prev_files["faster"] = {"result": "ok", "cpu": 5.0}
+        cur_files["faster"] = {"result": "ok", "cpu": 1.0}
+        prev_files["same"] = {"result": "ok", "cpu": 2.0}
+        cur_files["same"] = {"result": "ok", "cpu": 2.0}
+        prev_files["one_sided"] = {"result": "ok", "cpu": 1.0}
+        cur_files["one_sided"] = {"result": "ok"}
+        prev_files["neg"] = {"result": "ok", "cpu": -1.0}
+        cur_files["neg"] = {"result": "ok", "cpu": 5.0}
+        prev_files["bool_t"] = {"result": "ok", "cpu": True}
+        cur_files["bool_t"] = {"result": "ok", "cpu": 5.0}
+        cmp_ = self._spnow([{"time": "2026-11-05T00:00:00Z", "wall": 50, "files": prev_files},
+                            {"time": "2026-11-06T00:00:00Z", "wall": 60, "files": cur_files}])["comparison"]
+        self.assertEqual({k: len(v) for k, v in cmp_["preview"].items()}, {"startedFailing": 10, "passedAgain": 10, "added": 10, "absent": 10})
+        self.assertEqual(cmp_["preview"]["startedFailing"][0], "sf00")
+        self.assertEqual(cmp_["counts"]["startedFailing"], 12)
+        self.assertEqual(cmp_["slower"], [
+            {"file": "sec_only", "previous": 2.0, "latest": 12.0, "delta": 10.0, "metric": "sec"},
+            {"file": "slow5", "previous": 1.0, "latest": 4.0, "delta": 3.0, "metric": "cpu"},
+            {"file": "slow4", "previous": 1.0, "latest": 3.5, "delta": 2.5, "metric": "cpu"},
+            {"file": "slow3", "previous": 1.0, "latest": 3.0, "delta": 2.0, "metric": "cpu"},
+            {"file": "slow2", "previous": 1.0, "latest": 2.5, "delta": 1.5, "metric": "cpu"},
+        ])
+        self.assertNotIn("files", cmp_)
+        self.assertIsInstance(cmp_["previous"]["files"], int)
+        self.assertIsInstance(cmp_["latest"]["files"], int)
 
 
 if __name__ == "__main__":

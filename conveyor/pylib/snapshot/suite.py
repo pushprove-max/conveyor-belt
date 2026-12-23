@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's tests.settings.survey (surveystate(), lib/survey.sh), tests.suitePlan (spsnap() and spafter(),
-lib/suiteplan.sh), tests.suiteNow (spnow(), lib/suiteplan.sh, with testtmpfs(), lib/testtmpfs.sh) and
-tests.patternScan (pssnap(), lib/patternscan.sh), each as the shell makes it from the same files; the comments there
-say what each field holds. Each is None where the shell's gives null."""
+lib/suiteplan.sh), tests.suiteNow (spnow(), lib/suiteplan.sh, with testtmpfs(), lib/testtmpfs.sh, plus Python-only
+trend and comparison) and tests.patternScan (pssnap(), lib/patternscan.sh), each as the shell makes it from the same
+files; the comments there say what the shell fields hold, and spnow() here describes trend and comparison. Each is
+None where the shell's gives null."""
 import calendar
 import math
 import os
@@ -28,10 +29,13 @@ from .jqv import (
     unique,
 )
 from .parts import branch, git
-from .testhist import fromstart, jsonl, suitetimed
+from .testhist import fromstart, jsonl, r3, suitetimed
 from .tests import globbed, stream
 
 SHA = r"^[0-9a-f]{7,64}$"
+TREND_MAX = 20
+DIFF_PREVIEW = 10
+SLOWER_MAX = 5
 
 
 def packtext(f, field):
@@ -223,8 +227,127 @@ def testtmpfs(f, n):
     return None
 
 
+def _nonneg_int(v):
+    """v when it is a non-negative whole JSON number, else None."""
+    return int(v) if isnum(v) and v >= 0 and math.floor(v) == v else None
+
+
+def _eligible_whole(su):
+    """Whole-suite runs from suiteruns() (already JSON objects >= historyStart) matching suitewhole() with numeric
+    wall and non-hand how, ordered oldest first."""
+    return sort_by([x for x in su if isnum(x.get("wall")) and x.get("how") != "hand"],
+                   lambda x: alt(x.get("time"), ""))
+
+
+def _trend_entry(x):
+    """Bounded summary of one whole-suite run: {time, sha, wall, cpu, files, yieldSec}, with no per-file map."""
+    t = suitetimed([x])
+    if t is None:
+        return None
+    sha = x.get("sha")
+    return {"time": t["time"], "sha": sha if isinstance(sha, str) and sha else None, "wall": t["wall"],
+            "cpu": t["cpu"], "files": t["files"], "yieldSec": t["yieldSec"]}
+
+
+def _file_result(entry):
+    """Normalized file result ('ok' or 'fail'), else None (unknown)."""
+    if not isinstance(entry, dict):
+        return None
+    r = entry.get("result")
+    return r if r in ("ok", "fail") else None
+
+
+def _timing_pair(prev, cur):
+    """Comparable (previous, latest, metric) for a file present in both runs with valid non-negative timings, else None.
+    Prefers cpu when numeric in both runs; falls back to sec."""
+    if not isinstance(prev, dict) or not isinstance(cur, dict):
+        return None
+    for metric in ("cpu", "sec"):
+        pv, cv = prev.get(metric), cur.get(metric)
+        if isnum(pv) and pv >= 0 and isnum(cv) and cv >= 0:
+            return r3(pv), r3(cv), metric
+    return None
+
+
+def _skip_coverage(latest_files, latest_is_dict):
+    """Latest-run skip/todo totals keeping missing or null counts as None (never 0) and counting files with any count."""
+    skipped_vals, todo_vals, reporting_files = [], [], 0
+    for v in latest_files.values():
+        sk = _nonneg_int(v.get("skipped")) if isinstance(v, dict) else None
+        td = _nonneg_int(v.get("todo")) if isinstance(v, dict) else None
+        if sk is not None:
+            skipped_vals.append(sk)
+        if td is not None:
+            todo_vals.append(td)
+        if sk is not None or td is not None:
+            reporting_files += 1
+    return {
+        "skipped": sum(skipped_vals) if skipped_vals else None,
+        "todo": sum(todo_vals) if todo_vals else None,
+        "reportingFiles": reporting_files,
+        "totalFiles": len(latest_files) if latest_is_dict else None,
+    }
+
+
+def _suite_comparison(eligible):
+    """Compare the two newest eligible whole-suite runs (previous, latest); None with fewer than two.
+    Unknown results (neither 'ok' nor 'fail') are excluded from passes and transitions; missing or null skip/todo counts
+    stay None and are excluded from reportingFiles; files in only one run go under added/absent."""
+    if len(eligible) < 2:
+        return None
+    prev_run, latest_run = eligible[-2], eligible[-1]
+    prev_raw, latest_raw = prev_run.get("files"), latest_run.get("files")
+    prev_is_dict, latest_is_dict = isinstance(prev_raw, dict), isinstance(latest_raw, dict)
+    prev_files = prev_raw if prev_is_dict else {}
+    latest_files = latest_raw if latest_is_dict else {}
+    prev_keys, latest_keys = set(prev_files), set(latest_files)
+    common = sorted(prev_keys & latest_keys)
+    added = sorted(latest_keys - prev_keys)
+    absent = sorted(prev_keys - latest_keys)
+    started_failing, passed_again, slower = [], [], []
+    unknown_common = 0
+    for fl in common:
+        pr, lr = _file_result(prev_files[fl]), _file_result(latest_files[fl])
+        if pr is None or lr is None:
+            unknown_common += 1
+        elif pr == "ok" and lr == "fail":
+            started_failing.append(fl)
+        elif pr == "fail" and lr == "ok":
+            passed_again.append(fl)
+        pair = _timing_pair(prev_files[fl], latest_files[fl])
+        if pair is not None:
+            pv, cv, metric = pair
+            delta = r3(cv - pv)
+            if delta is not None and delta > 0:
+                slower.append({"file": fl, "previous": pv, "latest": cv, "delta": delta, "metric": metric})
+    slower.sort(key=lambda e: (-e["delta"], e["file"]))
+    latest_unknown = sum(1 for v in latest_files.values() if _file_result(v) is None)
+    return {
+        "previous": _trend_entry(prev_run),
+        "latest": _trend_entry(latest_run),
+        "populationChanged": bool(added) or bool(absent) or prev_is_dict != latest_is_dict,
+        "counts": {
+            "startedFailing": len(started_failing),
+            "passedAgain": len(passed_again),
+            "added": len(added),
+            "absent": len(absent),
+            "unknown": unknown_common,
+            "latestUnknown": latest_unknown,
+        },
+        "skip": _skip_coverage(latest_files, latest_is_dict),
+        "preview": {
+            "startedFailing": started_failing[:DIFF_PREVIEW],
+            "passedAgain": passed_again[:DIFF_PREVIEW],
+            "added": added[:DIFF_PREVIEW],
+            "absent": absent[:DIFF_PREVIEW],
+        },
+        "slower": slower[:SLOWER_MAX],
+    }
+
+
 def spnow(f, c, pool):
-    """tests.suiteNow: {run, cores, accelerators} of this machine now; None where the shell's jq does not start."""
+    """tests.suiteNow: {run, cores, accelerators, trend, comparison} of this machine now; None where the shell's jq
+    does not start. trend and comparison exclude hand runs, non-numeric wall and time < historyStart."""
     n = procs.ncpu()
     cores = n - len(procs.reserved(procs.hostjson(f), n))
     # The host file's testTmpfs: "auto" with no file or no value, None when the file does not read or holds no object;
@@ -245,10 +368,14 @@ def spnow(f, c, pool):
         pc, cm, pk = packtext(f, "test.poolCommand"), packtext(f, "test.cache"), True
     except PackError:
         pc, cm, pk = "", "", False
-    return {"run": suitetimed(suiteruns(f, c)), "cores": cores, "accelerators": {
+    su = suiteruns(f, c)
+    eligible = _eligible_whole(su)
+    return {"run": suitetimed(su), "cores": cores, "accelerators": {
         "testTmpfs": {"value": tv, "on": on},
         "test.poolCommand": {"value": pc or None, "on": re.search(r"\S", pc) is not None} if pk else {"value": None, "on": None},
-        "test.cache": {"value": cm or "off", "on": cm == "manifest"} if pk else {"value": None, "on": None}}}
+        "test.cache": {"value": cm or "off", "on": cm == "manifest"} if pk else {"value": None, "on": None}},
+        "trend": [_trend_entry(x) for x in eligible[-TREND_MAX:]],
+        "comparison": _suite_comparison(eligible)}
 
 
 PSKEYS = ("id", "start", "end", "commit", "cli", "model", "effort", "mode", "since", "area", "diffSpec", "diffs", "source")
