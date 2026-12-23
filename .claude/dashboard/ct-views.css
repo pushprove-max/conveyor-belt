@@ -287,6 +287,20 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-bar-opt { background: var(--warn); box-shadow: 0 -3px 0 var(--text); }
 .tests-run-mark { font-weight: 600; }
 .tests-results-list, .tests-auto-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); list-style: none; font-size: var(--fs-sm); }
+/* Suite speed's trend sparklines, previous-run summary, and folded diff list (parts/tests-suite.js). */
+.tests-speed-trend { display: grid; gap: var(--sp-1); }
+.tests-speed-trends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+@media (max-width: 720px) { .tests-speed-trends { grid-template-columns: minmax(0, 1fr); } }
+.tests-speed-spark { display: grid; gap: 2px; min-width: 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.tests-speed-spark-svg { display: block; }
+.spark-yield { fill: none; stroke: var(--warn); stroke-width: 1.75; }
+.swatch.spark-yield-swatch { border-radius: 50%; border: 2px solid var(--warn); background: transparent; }
+.tests-speed-summary { display: grid; gap: var(--sp-1); }
+.tests-speed-diff { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.tests-speed-diff > summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 600; }
+.tests-speed-diff-bucket, .tests-speed-slower { display: grid; gap: var(--sp-1); }
+.tests-speed-diff-list { display: grid; gap: 2px; }
+.tests-speed-diff-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); overflow-wrap: anywhere; }
 /* Suite speed's folded 7-day card-test CPU list (parts/tests-suite.js). */
 .tests-speed-weekly { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 .tests-speed-weekly > summary { cursor: pointer; font-size: var(--fs-sm); font-weight: 600; }

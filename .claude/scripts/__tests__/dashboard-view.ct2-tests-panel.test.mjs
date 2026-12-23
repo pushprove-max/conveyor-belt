@@ -5,7 +5,7 @@
 // pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, cases, measures, P, TA, T0 } from './dashboard-view.helpers.mjs';
 import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1102,4 +1102,188 @@ test('Suite speed: empty weekly CPU window shows empty-state line; missing field
   const heads = Array.from(tp(wExp).querySelectorAll('.tests-table thead th'), (th) => th.textContent.trim());
   assert.ok(!heads.some((h) => /7 days|weekly/i.test(h)), `File Explorer must not add a weekly column: ${heads.join(', ')}`);
   assert.equal(tp(wExp).querySelector('.tests-files .tests-speed-weekly, .tests-files svg circle, .tests-files canvas'), null, 'File Explorer must not add a scatter chart');
+});
+
+// Bug it catches: Suite speed omitted Wall/CPU sparklines or yielded-run markers/labels, mis-positioned yield rings off
+// the sparkline geometry, mis-ordered them above runLine(), hid skip coverage or the outcome-vs-verdict note, opened
+// the diff fold by default or collapsed it on refresh, disabled goto buttons while another Tests action waited for its
+// answer, rendered deleted/untracked files as broken Explorer jump buttons, or failed to open active files in Explorer.
+test('Suite speed: trend sparklines mark yielded runs; previous-run summary and folded diff list work end to end', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.files.push({ file: 'tests/old.test.sh', tracked: false, removed: false, runs: [] });
+  d.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 60, yieldSec: 12, cpu: 25.0, files: 12 },
+    cores: 8,
+    accelerators: {},
+    trend: [
+      { time: new Date(T0 - 10800000).toISOString(), sha: 'aaa1111', wall: 40, cpu: 15.0, files: 11, yieldSec: 0 },
+      { time: new Date(T0 - 7200000).toISOString(), sha: 'bbb2222', wall: 50, cpu: 20.0, files: 11, yieldSec: 15 },
+      { time: new Date(T0 - 3600000).toISOString(), sha: 'ccc3333', wall: 60, cpu: 25.0, files: 12, yieldSec: 12 },
+    ],
+    comparison: {
+      previous: { time: new Date(T0 - 7200000).toISOString(), sha: 'bbb2222', wall: 50, cpu: 20.0, files: 11, yieldSec: 15 },
+      latest: { time: new Date(T0 - 3600000).toISOString(), sha: 'ccc3333', wall: 60, cpu: 25.0, files: 12, yieldSec: 12 },
+      populationChanged: true,
+      counts: { startedFailing: 12, passedAgain: 1, added: 2, absent: 1, unknown: 0, latestUnknown: 0 },
+      skip: { skipped: 4, todo: 1, reportingFiles: 10, totalFiles: 12 },
+      preview: {
+        startedFailing: [MERGE, TA.X],
+        passedAgain: [TA.Y],
+        added: ['tests/new.test.sh'],
+        absent: ['tests/old.test.sh'],
+      },
+      slower: [
+        { file: MERGE, previous: 2.0, latest: 12.0, delta: 10.0, metric: 'sec' },
+        { file: TA.X, previous: 1.0, latest: 4.5, delta: 3.5, metric: 'cpu' },
+        { file: 't/s3', previous: 1.0, latest: 3.0, delta: 2.0, metric: 'cpu' },
+        { file: 't/s4', previous: 1.0, latest: 2.5, delta: 1.5, metric: 'cpu' },
+        { file: 't/s5', previous: 1.0, latest: 2.0, delta: 1.0, metric: 'cpu' },
+        { file: 't/s6', previous: 1.0, latest: 1.5, delta: 0.5, metric: 'cpu' },
+      ],
+    },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
+  const runEl = tp(w).querySelector('.tests-speed-run');
+  const trendEl = tp(w).querySelector('.tests-speed-trend');
+  assert.ok(runEl && trendEl, 'renders run line and trend block');
+  assert.ok(runEl.compareDocumentPosition(trendEl) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'trend renders under runLine()');
+
+  const wallCard = trendEl.querySelector('[data-metric="wall"]');
+  const cpuCard = trendEl.querySelector('[data-metric="cpu"]');
+  assert.ok(wallCard && cpuCard, 'renders Wall time and Recorded CPU sparkline cards');
+  assert.equal(wallCard.querySelector('.board-label').textContent, 'Wall time');
+  assert.equal(cpuCard.querySelector('.board-label').textContent, 'Recorded CPU');
+  const wallSvg = wallCard.querySelector('svg.spark');
+  const cpuSvg = cpuCard.querySelector('svg.spark');
+  assert.ok(wallSvg && cpuSvg, 'reuses metrics-spark.js .spark inline SVGs');
+  assert.equal(wallSvg.querySelectorAll('circle.spark-yield').length, 2, 'marks only runs with yieldSec > 0 on Wall sparkline');
+  assert.equal(cpuSvg.querySelectorAll('circle.spark-yield').length, 2, 'marks only runs with yieldSec > 0 on CPU sparkline');
+  assert.deepEqual(Array.from(wallSvg.querySelectorAll('circle.spark-yield'), (c) => c.dataset.yieldIndex), ['1', '2']);
+  const linePts = Array.from(wallSvg.querySelector('path.spark-line').getAttribute('d').matchAll(/[ML]([\d.]+) ([\d.]+)/g), (m) => [m[1], m[2]]);
+  Array.from(wallSvg.querySelectorAll('circle.spark-yield')).forEach((c) => {
+    const [lx, ly] = linePts[Number(c.dataset.yieldIndex)];
+    assert.deepEqual([c.getAttribute('cx'), c.getAttribute('cy')], [lx, ly], 'yield ring matches metrics-spark.js line vertex');
+  });
+  assert.match(wallSvg.getAttribute('aria-label'), /Wall time.*yielded 15 s.*yielded 12 s/);
+  assert.match(cpuSvg.getAttribute('aria-label'), /Recorded CPU.*20\.0 CPU s.*yielded 15 s/);
+  assert.match(trendEl.querySelector('.legend').textContent, /Yielded run/);
+
+  const summary = tp(w).querySelector('.tests-speed-summary');
+  assert.ok(summary, 'renders Since the previous full run summary');
+  assert.equal(summary.querySelector('.board-label').textContent, 'Since the previous full run');
+  assert.deepEqual(Object.fromEntries(measures(summary)), {
+    'Started failing': '12',
+    'Passed again': '1',
+    'Newly present': '2',
+    'Absent': '1',
+    'Skipped': '4',
+    'Todo': '1',
+  });
+  assert.equal(summary.querySelector('.tests-speed-skip-coverage').textContent, 'Counts from 10 of 12 files.');
+  assert.match(summary.querySelector('.tests-speed-pop-note').textContent, /11 in the previous run and 12 in the latest run/);
+
+  const fold = () => tp(w).querySelector('.tests-speed-diff');
+  assert.ok(fold(), 'renders Changes since previous run disclosure');
+  assert.equal(fold().open, false, 'diff disclosure starts collapsed');
+  assert.equal(fold().querySelector('summary').textContent, 'Changes since previous run');
+  assert.match(fold().querySelector('.tests-speed-diff-note').textContent, /before isolated reruns.*causal verdicts/);
+  assert.match(fold().querySelector('[data-item="diff-bucket:startedFailing"] .tests-speed-diff-more').textContent, /Showing 2 of 12\./);
+  const absentItem = fold().querySelector('[data-item="diff:absent:tests/old.test.sh"]');
+  assert.equal(absentItem.querySelector('button'), null, 'deleted file in Absent bucket gets no goto button');
+  assert.equal(absentItem.querySelector('span.tests-result-file').textContent, 'tests/old.test.sh', 'deleted file renders as plain text');
+  const slowerRows = Array.from(fold().querySelectorAll('.tests-speed-slower tbody tr'));
+  assert.equal(slowerRows.length, 5, 'caps timing increases at top 5');
+  assert.match(slowerRows[0].textContent, /2\.0 s.*12\.0 s.*\+10\.0 s/, 'shows sec fallback unit');
+  assert.match(slowerRows[1].textContent, /1\.0 CPU s.*4\.5 CPU s.*\+3\.5 CPU s/, 'shows CPU s unit');
+  assert.equal(slowerRows[2].querySelector('button'), null, 'untracked file in slower table gets no goto button');
+  assert.equal(slowerRows[2].querySelector('span.tests-result-file').textContent, 't/s3');
+
+  // Preserve open state across refresh.
+  fold().open = true;
+  next(w, d);
+  assert.equal(fold().open, true, 'diff disclosure stays open across refresh');
+
+  // Keep goto buttons enabled while another Tests action waits for its answer.
+  w.replies = { control: new Promise(() => {}) };
+  tp(w).querySelector('[data-act="suite-plan"]').click();
+  await settle();
+  const goBtn = fold().querySelector('[data-item="slower:' + MERGE + '"] [data-act="goto"]');
+  assert.ok(goBtn, 'diff file button uses shared goto act');
+  assert.equal(goBtn.disabled, false, 'diff file button stays enabled while panel is busy');
+  goBtn.click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctSub, 'explorer', 'clicking a diff file opens File Explorer');
+  assert.ok(tp(w).querySelector(`tr[data-detail][data-file="${MERGE}"]`), 'File Explorer opens the clicked row');
+});
+
+// Bug it catches: zero-run and single-run states rendered empty SVGs or broken comparisons, or an older snapshot
+// without trend/comparison rendered spurious empty-state text.
+test('Suite speed: zero-run and single-run show notes without SVGs or comparison; older snapshot omits section', () => {
+  const zero = snap();
+  zero.panels.tests.data.tests.suiteNow = { run: null, cores: 4, accelerators: {}, trend: [], comparison: null };
+  const w0 = v2({ query: '?tab=tests&view=map' }); deliver(w0, zero);
+  assert.match(tp(w0).querySelector('.tests-speed-trend-empty').textContent, /No eligible full-suite runs yet/);
+  assert.equal(tp(w0).querySelector('.tests-speed svg.spark, .tests-speed-trend svg, .tests-speed-trend-empty svg'), null, 'zero runs renders no sparkline SVG');
+  assert.equal(tp(w0).querySelector('.tests-speed-summary, .tests-speed-diff'), null, 'zero runs renders no comparison');
+
+  const one = snap();
+  one.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 20, yieldSec: 0, cpu: 10, files: 4 },
+    cores: 4, accelerators: {},
+    trend: [{ time: new Date(T0 - 3600000).toISOString(), sha: 'aaa1111', wall: 20, cpu: 10, files: 4, yieldSec: 0 }],
+    comparison: null,
+  };
+  const w1 = v2({ query: '?tab=tests&view=map' }); deliver(w1, one);
+  assert.match(tp(w1).querySelector('.tests-speed-trend-empty').textContent, /One full-suite run recorded/);
+  assert.equal(tp(w1).querySelector('.tests-speed svg.spark, .tests-speed-trend svg, .tests-speed-trend-empty svg'), null, 'single run renders no sparkline SVG');
+  assert.equal(tp(w1).querySelector('.tests-speed-summary, .tests-speed-diff'), null, 'single run renders no comparison');
+
+  const older = snap();
+  older.panels.tests.data.tests.suiteNow = { run: null, cores: 4, accelerators: {} };
+  const wOld = v2({ query: '?tab=tests&view=map' }); deliver(wOld, older);
+  assert.equal(tp(wOld).querySelector('.tests-speed-trend, .tests-speed-trend-empty, .tests-speed-summary, .tests-speed-diff'), null);
+});
+
+// Bug it catches: null skips rendered as 0, unknown results worded as passes, wall-only CPU rendered an empty SVG,
+// or same-count swapped file sets hid the population-difference note.
+test('Suite speed: unknown results, null skips, wall-only CPU, and same-count swapped files render cleanly', () => {
+  const d = snap();
+  d.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 25, yieldSec: 0, cpu: null, files: 5 },
+    cores: 4, accelerators: {},
+    trend: [
+      { time: new Date(T0 - 7200000).toISOString(), sha: 'aaa1111', wall: 22, cpu: null, files: 5, yieldSec: 0 },
+      { time: new Date(T0 - 3600000).toISOString(), sha: 'bbb2222', wall: 25, cpu: null, files: 5, yieldSec: 0 },
+    ],
+    comparison: {
+      previous: { time: new Date(T0 - 7200000).toISOString(), sha: 'aaa1111', wall: 22, cpu: null, files: 5, yieldSec: 0 },
+      latest: { time: new Date(T0 - 3600000).toISOString(), sha: 'bbb2222', wall: 25, cpu: null, files: 5, yieldSec: 0 },
+      populationChanged: true,
+      counts: { startedFailing: 0, passedAgain: 0, added: 1, absent: 1, unknown: 2, latestUnknown: 1 },
+      skip: { skipped: null, todo: 0, reportingFiles: 1, totalFiles: 5 },
+      preview: { startedFailing: [], passedAgain: [], added: ['a'], absent: ['b'] },
+      slower: [],
+    },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
+  assert.ok(tp(w).querySelector('[data-metric="wall"] svg.spark'), 'wall sparkline still renders when CPU is absent');
+  assert.equal(tp(w).querySelector('[data-metric="cpu"] svg'), null, 'absent CPU readings render no empty SVG');
+  assert.match(tp(w).querySelector('[data-metric="cpu"] .tests-speed-spark-empty').textContent, /No recorded CPU readings/);
+  const summary = tp(w).querySelector('.tests-speed-summary');
+  const got = Object.fromEntries(measures(summary));
+  assert.equal(got.Skipped, 'unknown', 'null skipped renders as unknown, not 0');
+  assert.equal(got.Todo, '0', 'explicit 0 todo still renders as 0');
+  assert.equal(summary.querySelector('.tests-speed-skip-coverage').textContent, 'Counts from 1 of 5 files.');
+  assert.match(summary.querySelector('.tests-speed-unknown-note').textContent, /2 shared files had an unknown result.*not counted as passing/);
+  assert.match(summary.querySelector('.tests-speed-pop-note').textContent, /File set changed: both runs had 5 files/);
+  const fold = tp(w).querySelector('.tests-speed-diff');
+  assert.match(fold.querySelector('.tests-speed-slower-empty').textContent, /No comparable timing increases/);
+
+  // Non-dict files map: totalFiles null preserves "unknown" instead of fabricating 0.
+  d.panels.tests.data.tests.suiteNow.comparison.skip = { skipped: null, todo: null, reportingFiles: 0, totalFiles: null };
+  d.panels.tests.data.tests.suiteNow.comparison.previous.files = null;
+  d.panels.tests.data.tests.suiteNow.comparison.latest.files = null;
+  next(w, d);
+  assert.equal(tp(w).querySelector('.tests-speed-skip-coverage').textContent, 'Counts from 0 of unknown files.');
+  assert.match(tp(w).querySelector('.tests-speed-pop-note').textContent, /File set changed between the previous and latest runs/);
 });

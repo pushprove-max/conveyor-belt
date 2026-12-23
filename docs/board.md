@@ -3533,7 +3533,28 @@ the measure Ran again, with the number of test files it ran again. Only an admin
 The Suite speed box shows the newest full-suite run that ran every file, under the label "Latest full-suite run", as
 four measures: Wall time (the time it took from start to end), CPU (its CPU seconds), Files and Ended. A run again of only some files does not count. With no such run, it shows "No
 full-suite run timed yet." When that run is a Board full test run that waited for card tests, the box shows "Waited
-<time> for card test runs to get a test slot" below it. Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
+<time> for card test runs to get a test slot" below it.
+
+Under the latest run, two side-by-side sparklines show **Wall time** and **Recorded CPU** for up to the 20 newest
+eligible full-suite runs (hand runs, partial runs, runs without numeric wall time and runs before `testsFrom` do not
+count). A hollow amber ring marks a run that waited for card test runs. When fewer than two eligible runs exist, the
+box shows a short note instead of sparklines or a comparison. When a metric has fewer than two recorded values, that
+card shows a note instead of an empty chart.
+
+With at least two eligible full-suite runs, **Since the previous full run** shows counts for **Started failing**,
+**Passed again**, **Newly present**, **Absent**, **Skipped** and **Todo**. Missing or null skip and todo counts show
+as `unknown`, not `0`. A line below states `Counts from X of Y files.` so you can see reporting coverage. When file
+results are unknown, a note says that they did not count as passing or as pass/fail transitions. When the file sets
+differ between the two runs, a note names the change.
+
+Open **Changes since previous run** to list the bounded preview of files in each bucket (up to ten per bucket, with
+`Showing X of Y.` when truncated) and **Largest timing increases** (up to five files with valid timings in both runs).
+A note explains that suite outcomes are recorded before isolated reruns, so they differ from causal verdicts. Click an
+active tracked file name to open its row in **File Explorer**. Files no longer tracked there (such as deleted or renamed
+tests) show as plain text; deleted tests appear under **Deleted from main**, or **Removed by Optimize** if a landed
+Optimize card deleted or merged them, in the view of the edits.
+
+Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
 that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
 minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
 shows in its chip at once.
