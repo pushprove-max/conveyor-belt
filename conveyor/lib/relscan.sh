@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # shellcheck shell=bash
 # release-prep's diff scan (relscan()): tools/commitaudit.py on the commits from the newest vX.Y.Z tag to the commit
 # release-prep tests, a read of git alone, with no model call. It gives patternWarnings, which release-prep keeps in
@@ -186,7 +187,7 @@ relscanopen() { # <card>
   if [[ $1 =~ ^[0-9]+$ ]]; then
     n=$1; l=$(endedrecs && stdb ask issue cards "$1") || return 0
     if ! jq -es --argjson n "$n" 'any(.[]; objects | (.card | strings) and .issue == $n)' <<<"$l" > /dev/null 2>&1; then
-      st=$(timeout 20 gh issue view "$1" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
+      st=$(gh_run --timeout 20 issue view "$1" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
       [ "$st" != true ]; return
     fi
   else

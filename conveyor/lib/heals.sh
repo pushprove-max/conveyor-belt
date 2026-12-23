@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The self-heals list (SELFHEALS, lib/paths.sh) and the docs list (DOCSDRIFT), fixed in batches, and the sort of the work filed before the
 # lists existed. The judge sorts each finding by what its failure does, never by how likely it is (HARMRULE, lib/review.sh): a harm finding
 # is built at once, as a follow-up; a self-heals, cleanup or already guarded one goes to the self-heals list, and a docs drift one to the docs
@@ -536,7 +537,7 @@ healssweepopen() { # <area> [<list> [self]]
       # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
       if ! ( { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" "$HEALSENDEDJQ"'map(objects | select(.issue == $n))
         | healscardsended' ) >/dev/null 2>&1; then
-        st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
+        st=$(gh_run --timeout 20 issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
         [ "$st" = true ] || return 0
         continue # closed on GitHub alone: not kept in HEALSENDED, as a person can reopen it, so the next check asks again
       fi
@@ -705,7 +706,7 @@ healsapply() { # <folder>
 healsclose() { # <issue> <the issue json> <comment>
   local now
   gh_write issue close "$1" --reason "not planned" --comment "$3" >/dev/null 2>&1 || return 1
-  now=$(timeout 60 gh issue view "$1" --json title,body 2>/dev/null) \
+  now=$(gh_run --timeout 60 issue view "$1" --json title,body 2>/dev/null) \
     && jq -e --argjson o "$2" '.title == $o.title and (.body // "") == ($o.body // "")' <<<"$now" >/dev/null 2>&1 && return 0
   gh_write issue reopen "$1" --comment "Conveyor opened this issue again: it changed as the sort closed it, or could not be read again, so the ruling of its earlier text does not hold. Its findings are not on the self-heals list; the next sort reads it again." >/dev/null 2>&1 \
     || echo "conveyor: #$1 changed as the sort closed it, and could not be opened again: open it by hand" >&2
@@ -723,7 +724,7 @@ healslog() { # <kind> <card id> <issue> <finding> <effect> <why> <entry> <done> 
 # edit made before that read is never closed on. Bug: read with no stateReason, an issue reopened as the judge ran was closed.
 healsnow() { # <issue>
   local cur
-  cur=$(timeout 60 gh issue view "$1" --json number,state,title,body,labels,stateReason 2>/dev/null) \
+  cur=$(gh_run --timeout 60 issue view "$1" --json number,state,title,body,labels,stateReason 2>/dev/null) \
     && jq -e '.state == "OPEN"' <<<"$cur" >/dev/null 2>&1 \
     && jq -e --argjson i "$1" 'index($i) == null' <<<"$(healsheld "[$cur]")" >/dev/null 2>&1 && printf '%s\n' "$cur"
 }

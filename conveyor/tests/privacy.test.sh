@@ -412,8 +412,8 @@ t_privtermsopen() {
 # anywhere else in them is a fail. A gh api call is allowed only as a graphql read or a REST read.
 t_ghwrite() {
   local f files=("$SRC"/*.sh "$SRC"/*.py "$SRC"/lib/*.sh "$SRC"/privacy/*.sh "$SRC"/jq/* "$SRC"/../.claude/scripts/dashboard*) out=''
-  # gh, then any options before the command (gh --repo o/r issue comment ...), then the command.
-  local g='gh([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+'
+  # gh or gh_run, then any options before the command (gh --repo o/r issue comment ..., gh_run --timeout 10 ...), then the command.
+  local g='(gh|gh_run)([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+'
   local w="$g(issue|pr)[[:space:]]+(comment|edit|create|close|reopen|delete|transfer|lock|unlock|pin|unpin|merge|review)|$g(label|release|repo)[[:space:]]+(create|edit|delete|upload|clone)"
   # The lines of <file> the scan flags: a write, or a gh api call that is neither a graphql read (`-i` may come first)
   # nor a REST read, two gh api calls on one line, a method or a mutation. A REST read is the endpoint alone, then at
@@ -448,6 +448,7 @@ t_ghwrite() {
   # mutation (bug: the mutation rule read comment lines, so a comment in lib/push.sh about the mutation check failed it).
   mkdir -p "$T/$CASE"; f=$T/$CASE/example
   for x in 'gh --repo owner/repo issue comment 7 --body x' 'gh -R o/r pr edit 1' 'gh --repo o/r api repos/o/r/issues -f title=x' \
+    'gh_run issue comment 7 --body x' 'gh_run --timeout 10 -R o/r pr edit 1' 'gh_run --timeout 10 api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/issues --input body.json' 'out=$(gh api repos/o/r/pulls 2>&1) && gh api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/x$X' 'gh api repos/o/r/x`y`' 'gh api "repos/o/r/x"$X' $'gh api repos/o/r/x\\\n$X' \
     'gh api -i rate_limit -f x=1' \
@@ -458,6 +459,7 @@ t_ghwrite() {
     "o=\$(gh api -i graphql -f query='{rateLimit{resetAt}}' 2>/dev/null < /dev/null) || :" \
     "o=\$(gh api -i rate_limit 2>/dev/null < /dev/null) || :" \
     'out=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
+    'out=$(gh_run --timeout 10 api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
     '# the headers of one `gh api -i` call' '  # gh api reads the mutation check'"'"'s copy'; do
     printf '%s\n' "$x" > "$f"; [ -z "$(flagged "$f")" ] || fail "the guard flags a read: $x"
   done

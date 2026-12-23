@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The test rules (README.md, Test rules): rules the owner sets in the pack (test.rules) that file an issue about a test
 # file, behind one switch (test.rules.on, off by default) and guards. They replace the "Slow test" filing of
 # test.slowIssues, which files nothing now.
@@ -92,7 +93,7 @@ testrulespass() { # [preview]
   # With the switch off every match stops at it: no state is asked.
   if [ "$m" != '[]' ] && jq -e '.on' <<<"$s" > /dev/null; then
     while IFS= read -r n; do
-      x=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -c '{state: (.state // ""), closedAt: (.closedAt // "")}' 2>/dev/null) || x=''
+      x=$(gh_run --timeout 20 issue view "$n" --json state,closedAt 2>/dev/null | jq -c '{state: (.state // ""), closedAt: (.closedAt // "")}' 2>/dev/null) || x=''
       st=$(jq -c --arg n "$n" --argjson x "${x:-null}" '.[$n] = ($x // {state: "", closedAt: ""})' <<<"$st")
     done < <(jq -r '[.[] | select(.event == "filed" and (.file | type) == "string" and (.issue | type) == "number")] | group_by(.file) | .[] | last.issue' <<<"$log")
   fi

@@ -817,6 +817,7 @@ done'''
     if action in ('approve', 'decline'):
         # The line names the record's pack owner, whose yes it is.
         owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
+        tracker_sh = q(main + '/conveyor/lib/tracker.sh')
         path = _base.portable_path(main)  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
         main, n, said = record or main, q(args[0]), (args[1] if len(args) > 1 else '')
         if _base.REDCARD.fullmatch(args[0]):
@@ -837,10 +838,10 @@ done'''
             return f'cd {q(main)} || exit 1; {gate}{why} && {{ [ "$w" = before ] || CONVEYOR_RETRYYES="$w" {conv} retry {n}; }} && {conv} control hold {n} >/dev/null && echo {held}'
         # conveyor.sh's conditional() reads only the text after "condition:" as a condition.
         rest = ', %s (Board user %s)' % (today, user) + ('; condition: %s' % said if said else '')
-        return ('cd %s || exit 1; %s && %s && b=$(gh issue view %s --json body --jq .body)'
-                ' && printf \'%%s\\n\\nVisible change approved: %%s%%s\\n\' "$b" "$o" %s'
-                ' | %s gh-write issue edit %s --body-file - >/dev/null && %s' % (
-                    q(main), gate, owner, n, q(rest), conv, n, then('conveyor: issue #%s is approved before its build; it is picked in its turn' % args[0])))
+        return (f'cd {q(main)} || exit 1; {gate} && {owner} && . {tracker_sh} && b=$(gh_run issue view {n} --json body --jq .body)'
+                f' && printf \'%s\\n\\nVisible change approved: %s%s\\n\' "$b" "$o" {q(rest)}'
+                f' | {conv} gh-write issue edit {n} --body-file - >/dev/null && '
+                + then(f'conveyor: issue #{args[0]} is approved before its build; it is picked in its turn'))
     # record: a Rules Undo's read first (undoRun, panels/rules.js): `control` with no action prints the record and changes nothing.
     # A card's button on the belt runs the base part's card_act_script; every other action is a control command. An action prints one line, so `control` after it prints the record the page reads (rules-moves.js post); depends and Pick for me (card <issue> pick) print their own answer.
     return f'{conv} control' if action == 'record' else _base.card_act_script(conv, action, args[0]) if action in _base.CARD_ACTS else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')

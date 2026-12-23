@@ -30,7 +30,10 @@ no AI CLI installed. Sign in to any CLI (or `gh`) from a terminal with `conveyor
 - The GitHub CLI, `gh`, signed in, only when the project uses GitHub as its tracker or forge (or when no project pack
   or tracker file is known yet). For non-GitHub projects with a non-GitHub forge, setup and `conveyor.sh doctor` skip
   `gh` and its sign-in. Before a pack has a `tracker` block, `/conveyor-belt:setup --tracker-file <file>` skips them
-  too. When `gh` is required and not signed in, setup starts `gh auth login`. For tracker calls, other providers
+  too. When `gh` is required and the project uses the `gh` login (no `tracker.authRef`, or one with method `cli`),
+  setup starts `gh auth login` if `gh` is not signed in. For a `token` or `env` `tracker.authRef`, setup keeps `gh`
+  installed, skips `gh auth login`, and checks the profile instead (a missing or refused profile fails naming it, with
+  no fallback to `gh auth login`). For tracker calls, other providers
   use `glab` or `GITLAB_TOKEN` (GitLab), `az` or `AZDO_PAT` (Azure DevOps), `LINEAR_API_KEY` (Linear), or no tracker
   credentials (Local Markdown). See [Choosing an issue tracker](#choosing-an-issue-tracker).
 - The Claude Code CLI, optional globally (`npm install -g @anthropic-ai/claude-code`). Card guard hooks and guarded

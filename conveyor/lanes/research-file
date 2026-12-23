@@ -29,6 +29,13 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # Run in bash 5.1 or newer (macOS ships 3.2, whose here-strings write to /tmp outside research-bash's TMPDIR).
 . "$HERE/../lib/portable.sh" && p_path && p_bash 5.1 "$HERE/research-file" "$@" || exit 1
+declare -F gh_run >/dev/null 2>&1 || . "$HERE/../lib/tracker.sh" || exit 1
+
+rf_gh() {
+  local main=''
+  main=$(main_dir) || main=''
+  CODE="${HERE%/lanes}" MAIN="$main" gh_run "$@"
+}
 
 serve() {
   local req
@@ -119,7 +126,7 @@ issue_url_ok() { # <url> <slug> <num>
 }
 check_issue_in_repo() { # <slug> <num>
   local slug=$1 num=$2 out rnum url
-  out=$(env -u GH_REPO gh issue view "$num" -R "$slug" --json number,url 2>&1) \
+  out=$(unset GH_REPO; rf_gh issue view "$num" -R "$slug" --json number,url 2>&1) \
     || { echo "issue #$num could not be read in $slug: ${out##*$'\n'}"; return 1; }
   rnum=$(jq -r '.number // empty' <<<"$out" 2>/dev/null)
   url=$(jq -r '.url // empty | strings' <<<"$out" 2>/dev/null)
@@ -163,7 +170,7 @@ edit1() {
   why=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)
   note=$(jq -r '.systemMessage // empty' <<<"$out" 2>/dev/null)
   [ -z "$why" ] || { rm -f "$f"; reply false "$why"; return; }
-  r=$(env -u GH_REPO gh issue edit "${args[@]}" 2>&1); rc=$?; rm -f "$f"
+  r=$(unset GH_REPO; rf_gh issue edit "${args[@]}" 2>&1); rc=$?; rm -f "$f"
   if [ "$rc" = 0 ] && [[ $r =~ ^https://github\.com/ ]]; then
     issue_url_ok "$r" "$slug" "$n" || { reply false "refused: $r is not issue #$n of $slug"; return; }
   fi
@@ -245,7 +252,7 @@ file1() {
   why=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out" 2>/dev/null)
   note=$(jq -r '.systemMessage // empty' <<<"$out" 2>/dev/null)
   [ -z "$why" ] || { rm -f "$f"; reply false "$why"; return; }
-  r=$(gh issue create --title "$t" --body-file "$f" 2>&1); rc=$?; rm -f "$f"
+  r=$(rf_gh issue create --title "$t" --body-file "$f" 2>&1); rc=$?; rm -f "$f"
   out=$(jq -cn --arg r "$r" '{hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: {command: "gh issue create"},
     tool_response: {stdout: $r, stderr: ""}}' | bash "$HERE/../foreman/foreman.sh" filed 2>&1)
   why=$(jq -r '.reason // empty' <<<"$out" 2>/dev/null)

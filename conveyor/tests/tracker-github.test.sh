@@ -185,3 +185,202 @@ print(detect_repo(host="other.example.com", repo_root=sys.argv[1]) or "NONE")' "
     || fail "detect_repo mismatched-host call errored"
   [ "$py_out" = "NONE" ] || fail "detect_repo accepted mismatched GHES host: $py_out"
 }
+
+# Write the stand-in gh stub recording GH_HOST, token var name, and argv for authRef tests.
+tg_write_auth_stub() {
+  # stub: records GH_HOST, GH_TOKEN, GH_ENTERPRISE_TOKEN, and argv while simulating another machine gh login.
+  cat > "$TG_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+tok_state=none
+if [ -n "${GH_TOKEN:-}" ]; then tok_state="GH_TOKEN"; elif [ -n "${GH_ENTERPRISE_TOKEN:-}" ]; then tok_state="GH_ENTERPRISE_TOKEN"; fi
+printf '%s\t%s\t%s\t%s\n' "${GH_HOST:-<unset>}" "$tok_state" "${TG_ACCEPT_TOK:+checked}" "$(printf '%s' "$*" | tr '\n' ' ')" >> "${TG_LOG:?}"
+if [ "${GH_TOKEN:-}" != "${TG_ACCEPT_TOK:-}" ]; then
+  if [ -z "${GH_TOKEN:-}" ] && [ -z "${GH_ENTERPRISE_TOKEN:-}" ]; then
+    echo "ambient-gh-login"
+    exit 0
+  fi
+  echo "HTTP 401: Bad credentials for ${GH_TOKEN:-$GH_ENTERPRISE_TOKEN}" >&2
+  exit 1
+fi
+case "$1 ${2:-}" in
+  'api user') printf 'saved-bot\n' ;;
+  'repo view') printf '{"nameWithOwner":"Acme/Alpha","visibility":"PRIVATE"}\n' ;;
+  'label list') printf '[{"name":"P1","color":"ff0000","description":"high"}]\n' ;;
+  'issue list') printf '[{"number":7,"title":"Hello","body":"same","labels":[{"name":"P1"}],"milestone":null,"createdAt":"2026-12-20T00:00:00Z","stateReason":null}]\n' ;;
+  'issue view') printf '{"number":7}\n' ;;
+  'pr list') printf '[{"number":12,"title":"PR","state":"OPEN"}]\n' ;;
+  'api graphql') printf '{"data":{"repository":{"nameWithOwner":"Acme/Alpha","issues":{"nodes":[{"number":7,"body":"same","authorAssociation":"OWNER","author":{"login":"o"},"editor":{"login":"e"},"parent":null,"subIssues":{"nodes":[]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\n' ;;
+  *) echo "unexpected gh args: $*" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$TG_BIN/gh"
+}
+
+# Bug caught: GitHub tracker test, issue list, PR list, and bash gh_run used the machine gh login instead of the
+# project's saved tracker.authRef token, fell back to gh login on an invalid token, or leaked the token.
+t_trackergithubauthref() {
+  local TG_BIN TG_HOME TG_XDG TG_REPO TG_LOG out rc saved bad
+  tg_setup
+  saved='ghp_saved_e2e_secret_5555'
+  bad='ghp_bad_e2e_secret_6666'
+  tg_write_auth_stub
+
+  # Save valid and invalid token profiles in tracker-auth.json.
+  printf '%s\n' "$saved" | env -u CONVEYOR_MAIN HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    bash "$SRC/conveyor.sh" tracker auth set gh-good --type github --method token --token-stdin >/dev/null \
+    || fail "tracker auth set gh-good failed"
+  printf '%s\n' "$bad" | env -u CONVEYOR_MAIN HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    bash "$SRC/conveyor.sh" tracker auth set gh-bad --type github --method token --token-stdin >/dev/null \
+    || fail "tracker auth set gh-bad failed"
+
+  # 1) Saved token: test, openissues, forge.pr_list, and bash gh_run all use GH_TOKEN and never leak it.
+  printf '{"tracker":{"type":"github","repo":"Acme/Alpha","authRef":"gh-good"}}\n' > "$TG_REPO/.conveyor/project.json"
+  : > "$TG_LOG"
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" bash "$SRC/conveyor.sh" tracker test --json 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] \
+    && jq -e '.ok == true and (.checks[] | select(.name == "auth") | .login == "saved-bot")' <<<"$out" >/dev/null \
+    || fail "tracker test with saved token failed or leaked token: rc=$rc out=$out"
+
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; tracker_openissues' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.[0].key == "#7"' <<<"$out" >/dev/null \
+    || fail "tracker_openissues with saved token failed: rc=$rc out=$out"
+
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; tracker_call forge.pr_list "{\"state\":\"open\"}"' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.[0].number == 12' <<<"$out" >/dev/null \
+    || fail "tracker_call forge.pr_list with saved token failed: rc=$rc out=$out"
+
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; gh_run --timeout 10 issue view 7 --json number' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.number == 7' <<<"$out" >/dev/null \
+    || fail "gh_run with saved token failed: rc=$rc out=$out"
+
+  # Bug caught: grow.sh and ghlimit.sh called gh_run without sourcing tracker.sh, breaking standalone callers.
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/grow.sh" && ghissues open number' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.[0].number == 7' <<<"$out" >/dev/null \
+    || fail "standalone grow.sh ghissues with saved token failed: rc=$rc out=$out"
+
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/ghlimit.sh" && ghissue 7 fresh' 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.number == 7' <<<"$out" >/dev/null \
+    || fail "standalone ghlimit.sh ghissue with saved token failed: rc=$rc out=$out"
+
+  [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'GH_TOKEN' ] \
+    || fail "expected GH_TOKEN on every gh call for gh-good, got: $(cat "$TG_LOG")"
+  ! grep -qF "$saved" "$TG_LOG" || fail "saved token appeared in gh log"
+
+  # 1b) No authRef: standalone grow.sh and ghlimit.sh still work using the ambient gh login.
+  printf '{"tracker":{"type":"github","repo":"Acme/Alpha"}}\n' > "$TG_REPO/.conveyor/project.json"
+  : > "$TG_LOG"
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="" CODE="$SRC" bash -c '. "$CODE/lib/grow.sh" && ghissues open number' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.[0].number == 7' <<<"$out" >/dev/null \
+    || fail "standalone grow.sh ghissues with no authRef failed: rc=$rc out=$out"
+
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="" CODE="$SRC" bash -c '. "$CODE/lib/ghlimit.sh" && ghissue 7 fresh' 2>&1); rc=$?
+  [ "$rc" = 0 ] && jq -e '.number == 7' <<<"$out" >/dev/null \
+    || fail "standalone ghlimit.sh ghissue with no authRef failed: rc=$rc out=$out"
+  [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'none' ] \
+    || fail "expected no GH_TOKEN when authRef is unset, got: $(cat "$TG_LOG")"
+
+  # 2) Invalid saved token: fails naming gh-bad, redacts token, and never falls back to gh login.
+  printf '{"tracker":{"type":"github","repo":"Acme/Alpha","authRef":"gh-bad"}}\n' > "$TG_REPO/.conveyor/project.json"
+  : > "$TG_LOG"
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" bash "$SRC/conveyor.sh" tracker test --json 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *'gh-bad'* ]] && [[ $out != *"$bad"* ]] \
+    || fail "invalid saved token test failed: rc=$rc out=$out"
+  [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'GH_TOKEN' ] \
+    || fail "invalid saved token fell back to gh login: $(cat "$TG_LOG")"
+
+  : > "$TG_LOG"
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" CODE="$SRC" bash -c '. "$CODE/lib/tracker.sh"; gh_run issue view 7 --json number' 2>&1); rc=$?
+  [ "$rc" != 0 ] && [[ $out == *'gh-bad'* ]] && [[ $out != *"$bad"* ]] \
+    || fail "gh_run invalid saved token failed: rc=$rc out=$out"
+  [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'GH_TOKEN' ] \
+    || fail "gh_run invalid saved token fell back to gh login: $(cat "$TG_LOG")"
+}
+
+# Bug caught (E7, E9): bash ghok() made a live network call for authRef so a failed gh read as signed out, and
+# req_need_gh_login() must skip gh auth login for token/env/missing authRef and require it only for cli or unset authRef.
+t_trackergithublocalandsetup() {
+  local TG_BIN TG_HOME TG_XDG TG_REPO TG_LOG out saved ref tf
+  tg_setup
+  saved='ghp_saved_e2e_secret_5555'
+  tg_write_auth_stub
+  printf '%s\n' "$saved" | env -u CONVEYOR_MAIN HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    bash "$SRC/conveyor.sh" tracker auth set gh-good --type github --method token --token-stdin >/dev/null \
+    || fail "tracker auth set gh-good failed"
+  printf '{"tracker":{"type":"github","repo":"Acme/Alpha","authRef":"gh-good"}}\n' > "$TG_REPO/.conveyor/project.json"
+  : > "$TG_LOG"
+  out=$(cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="down" CODE="$SRC" HERE="$SRC" bash -c '. "$CODE/lib/portable.sh"; . "$CODE/lib/tracker.sh"; . "$CODE/lib/issues.sh"; GITHUB=""; ghok; echo "ok=$? why=$GHWHY"; ghreach; echo "reach=$?"' 2>&1)
+  [[ $out == *'ok=0'* && $out == *'reach=1'* ]] \
+    || fail "ghok/ghreach wrong when network fails with valid saved token: $out"
+  [ "$(cut -f4 "$TG_LOG")" = 'api user --jq .login' ] \
+    || fail "ghok() should not call gh for saved token, got: $(cat "$TG_LOG")"
+
+  printf '%s\n' "$saved" | env -u CONVEYOR_MAIN HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    bash "$SRC/conveyor.sh" tracker auth set gh-cli --type github --method cli >/dev/null \
+    || fail "tracker auth set gh-cli failed"
+  env -u CONVEYOR_MAIN HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    bash "$SRC/conveyor.sh" tracker auth set gh-env --type github --method env --env-var MY_GH_TOK >/dev/null \
+    || fail "tracker auth set gh-env failed"
+  for ref in gh-good gh-env gh-missing; do
+    printf '{"type":"github","authRef":"%s"}\n' "$ref" > "$T/$CASE/tf-$ref.json"
+    env -u PACK CONVEYOR_MAIN="$TG_REPO" CONVEYOR_TRACKER_FILE="$T/$CASE/tf-$ref.json" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+      bash -c '. "$1" && req_need_gh' _ "$SRC/lib/requires.sh" \
+      || fail "req_need_gh should stay 0 for github authRef $ref"
+    ! env -u PACK CONVEYOR_MAIN="$TG_REPO" CONVEYOR_TRACKER_FILE="$T/$CASE/tf-$ref.json" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+      bash -c '. "$1" && req_need_gh_login' _ "$SRC/lib/requires.sh" \
+      || fail "req_need_gh_login should return 1 for github authRef $ref"
+  done
+  printf '{"type":"github","authRef":"gh-cli"}\n' > "$T/$CASE/tf-cli.json"
+  printf '{"type":"github"}\n' > "$T/$CASE/tf-plain.json"
+  printf '{}\n' > "$TG_REPO/.conveyor/project.json"
+  for tf in "$T/$CASE/tf-cli.json" "$T/$CASE/tf-plain.json"; do
+    env -u PACK CONVEYOR_MAIN="$TG_REPO" CONVEYOR_TRACKER_FILE="$tf" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+      bash -c '. "$1" && req_need_gh_login' _ "$SRC/lib/requires.sh" \
+      || fail "req_need_gh_login should return 0 for $tf"
+  done
+  grep -q 'req_need_gh_login' "$SRC/../commands/setup.md" \
+    || fail "commands/setup.md does not gate gh auth login with req_need_gh_login"
+}
+
+# Bug caught (E6): history-scan.sh called plain gh api without the project's tracker.authRef token.
+t_historyscanauthref() {
+  local TG_BIN TG_HOME TG_XDG TG_REPO TG_LOG out rc saved terms
+  tg_setup
+  command -v gitleaks >/dev/null || return 0
+  saved='ghp_hscan_secret_8888'
+  printf '%s\n' "$saved" | env -u CONVEYOR_MAIN HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    bash "$SRC/conveyor.sh" tracker auth set gh-hs --type github --method token --token-stdin >/dev/null \
+    || fail "tracker auth set gh-hs failed"
+  # stub: records token env var name and returns an empty JSON array for every gh api call.
+  cat > "$TG_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+tok=none; [ -z "${GH_TOKEN:-}" ] || tok=GH_TOKEN
+printf '%s\t%s\n' "$tok" "$*" >> "${TG_LOG:?}"
+[ "${GH_TOKEN:-}" = "${TG_ACCEPT_TOK:-}" ] || { echo "wrong token" >&2; exit 1; }
+printf '[]\n'
+EOF
+  chmod +x "$TG_BIN/gh"
+  printf '{"tracker":{"type":"github","repo":"Acme/Alpha","authRef":"gh-hs"}}\n' > "$TG_REPO/.conveyor/project.json"
+  git -C "$TG_REPO" config user.email t@example.com
+  git -C "$TG_REPO" config user.name T
+  git -C "$TG_REPO" add .conveyor/project.json
+  git -C "$TG_REPO" commit -qm init
+  terms=$T/$CASE/terms; : > "$terms"
+  : > "$TG_LOG"
+  out=$(env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$saved" bash "$SRC/tools/history-scan.sh" --terms "$terms" "$TG_REPO" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] \
+    || fail "history-scan with saved token failed: rc=$rc out=$out"
+  [ "$(cut -f1 "$TG_LOG" | sort -u)" = 'GH_TOKEN' ] \
+    || fail "history-scan did not use GH_TOKEN on all gh api calls: $(cat "$TG_LOG")"
+}

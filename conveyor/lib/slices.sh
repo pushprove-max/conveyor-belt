@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The rule Split large issues (the control record's rules.split: off, shadow or on; on by default). card() asks
 # splitcheck() once, as the card starts, once its worktree is made and holds no stray staged change (cardtree(), lib/card.sh), and before the build, for an issue of its own (not a main-red fix
 # card, issue 0, nor a branch). Its issue is left out when it is a follow-up (the pack's follow-up label: the slices of
@@ -178,7 +179,7 @@ splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {rea
 # `retry` reads them (ownwho(), lib/paths.sh), read only when the issue has a comment.
 splitread() { # <issue>
   local r
-  issue=$(gh issue view "$1" --json number,title,body,labels,milestone,comments 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  issue=$(gh_run issue view "$1" --json number,title,body,labels,milestone,comments 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
   who=${PACKOWNERS:-[]}
   ! jq -e '.comments | arrays | length > 0' <<<"$issue" >/dev/null 2>&1 || { r=$(relhist "$1") && who=$(jq -c --argjson ow "$who" "$OWNCOMMENTS"'ownwho($ow)' <<<"$r"); } || return 1
   issue=$(relbody "$1" "$issue") && ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 && size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") \
@@ -581,7 +582,7 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
     || { echo "the slices that card $1 filed for #$2 could not be read"; return 1; }
   # Why each closed one was closed: GitHub's list does not give it.
   for x in $(jq -r '.[] | select(.closed) | .v' <<<"$l"); do
-    s=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F number="$x" -f query='query($owner: String!, $repo: String!, $number: Int!) {
+    s=$(gh_run api graphql -F owner='{owner}' -F repo='{repo}' -F number="$x" -f query='query($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) { issue(number: $number) { stateReason } } }' 2>/dev/null | jq -er '.data.repository.issue.stateReason | strings' 2>/dev/null) \
       || { echo "why #$x was closed could not be read, so whether card $1 withdrew it is not known"; return 1; }
     [ "$s" != NOT_PLANNED ] || d+=("$x")
@@ -927,7 +928,7 @@ attachparts() { # <parent> <issue>...
   if declare -F _tracker_cap >/dev/null 2>&1; then sub=$(_tracker_cap subissues); fi
   if [ "$sub" = false ]; then echo "sub-issues are not supported by this tracker"; return 1; fi
   for n; do
-    id=$(timeout 60 gh api graphql -F owner='{owner}' -F repo='{repo}' -F number="$n" -f query='query($owner: String!, $repo: String!, $number: Int!) {
+    id=$(gh_run --timeout 60 api graphql -F owner='{owner}' -F repo='{repo}' -F number="$n" -f query='query($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) { issue(number: $number) { fullDatabaseId } } }' 2>/dev/null \
       | jq -er '.data.repository.issue.fullDatabaseId | strings | select(test("^[0-9]+$"))' 2>/dev/null) || { echo "#$n could not be read"; return 1; }
     out=$(gh_write api "repos/{owner}/{repo}/issues/$p/sub_issues" -X POST -F "sub_issue_id=$id" 2>&1 >/dev/null) \

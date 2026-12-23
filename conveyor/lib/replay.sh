@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The judge replay study, run only when the owner asks (`conveyor.sh pick replay judge <model> [<effort>] [--last <n>]
 # [--estimate]`, or the Board's Cost panel): another judge is given the findings the project's judge already ruled on,
 # with their diffs, and its rulings are compared with the recorded ones. No card is touched, no setting is changed and
@@ -35,7 +36,7 @@ REPLAY_LAST=20
 replaybrief() { # <case json>
   local n iss b
   n=$(jq -r .issue <<<"$1")
-  if iss=$(gh issue view "$n" --json number,title,body 2>/dev/null) && jq -e 'objects | .number' <<<"$iss" >/dev/null 2>&1 \
+  if iss=$(gh_run issue view "$n" --json number,title,body 2>/dev/null) && jq -e 'objects | .number' <<<"$iss" >/dev/null 2>&1 \
     && b=$(issuepart "$iss"); then printf '%s\n' "$b"
   else printf '# Issue #%s (its text could not be read)\n\n# Card record\n' "$n"; fi
   stdb ask card "$(jq -r .card <<<"$1")" 2>/dev/null | jq -c --arg t "$(jq -r .time <<<"$1")" 'objects | select((.time | strings) < $t)' 2>/dev/null

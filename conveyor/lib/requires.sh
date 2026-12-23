@@ -130,6 +130,56 @@ req_need_gh() {
   prov=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from pylib.forge.slug import parse_remote; s = parse_remote(sys.argv[2]); print(s.provider if s is not None else "none")' "$root" "$url" 2>/dev/null) || return 0
   [ "$prov" = github ]
 }
+# True when setup should check `gh auth status` and run `gh auth login`: req_need_gh holds, and if the active GitHub
+# tracker block (or CONVEYOR_TRACKER_FILE before the pack has one) sets authRef, that profile uses method "cli".
+# Returns 1 for token, env, or missing/invalid authRef so setup checks the profile instead of starting gh auth login.
+# Must stay bash 3.2-safe.
+req_need_gh_login() {
+  local main p tf tt has_ref=0 ref='' root has_pk=0 m
+  req_need_gh || return 1
+  main=${MAIN:-${CONVEYOR_MAIN:-}}
+  p=${PACK:-}
+  [ -n "$p" ] || [ -z "$main" ] || p=$main/.conveyor/project.json
+  if [ -z "$p" ]; then
+    main=$PWD
+    p=$main/.conveyor/project.json
+  fi
+  tf=${CONVEYOR_TRACKER_FILE:-}
+  [ -n "$p" ] && [ -r "$p" ] && has_pk=1
+  type -P jq >/dev/null || return 0
+  if [ "$has_pk" = 1 ]; then
+    jq -e 'type == "object"' "$p" >/dev/null 2>&1 || return 0
+  fi
+  if [ "$has_pk" = 1 ] && jq -e 'has("tracker")' "$p" >/dev/null 2>&1; then
+    tt=$(jq -r '.tracker.type? // "github"' "$p" 2>/dev/null) || return 0
+    if jq -e '(.tracker | objects | has("authRef")) and .tracker.authRef != null' "$p" >/dev/null 2>&1; then
+      has_ref=1
+      ref=$(jq -r '(.tracker.authRef // "") | tostring' "$p" 2>/dev/null) || ref=''
+    fi
+  elif [ -n "$tf" ] && [ -r "$tf" ] && [ ! -d "$tf" ]; then
+    tt=$(jq -r 'if type == "object" then (.type? // "github") else error("not object") end' "$tf" 2>/dev/null) || return 0
+    if jq -e 'has("authRef") and .authRef != null' "$tf" >/dev/null 2>&1; then
+      has_ref=1
+      ref=$(jq -r '(.authRef // "") | tostring' "$tf" 2>/dev/null) || ref=''
+    fi
+  else
+    return 0
+  fi
+  case $tt in ''|github) ;; *) return 0 ;; esac
+  [ "$has_ref" = 1 ] || return 0
+  [ -n "$ref" ] || return 1
+  type -P python3 >/dev/null || return 1
+  root=$(cd "$REQ_HERE/.." 2>/dev/null && pwd -P) || return 1
+  m=$(python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.tracker.auth import AuthError, get_ref
+try:
+    e = get_ref(sys.argv[2])
+    print(e.get("method", "") if e.get("type") == "github" else "")
+except (AuthError, OSError, ValueError):
+    print("")' "$root" "$ref" 2>/dev/null) || m=''
+  [ "$m" = cli ]
+}
 # The requirements, in the order they are installed. AI CLIs are optional globally; gh, tmux and node are conditional;
 # the GNU tools are macOS's only.
 req_names() {

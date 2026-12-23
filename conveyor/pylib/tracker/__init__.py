@@ -193,7 +193,7 @@ def _resolve_with_pack(
     return out, pack
 
 
-def _gitlab_auth_ref(cfg: Mapping[str, Any]) -> str | None:
+def _auth_ref(cfg: Mapping[str, Any]) -> str | None:
     from .base import TrackerError
 
     auth_ref = cfg.get("authRef")
@@ -230,6 +230,7 @@ def get_tracker(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
+            auth_ref=_auth_ref(cfg),
             repo_root=cfg.get("repoRoot"),
             env=env,
         )
@@ -245,7 +246,7 @@ def get_tracker(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
-            auth_ref=_gitlab_auth_ref(cfg),
+            auth_ref=_auth_ref(cfg),
             use_work_items=raw_wi,
             owners=owners,
             repo_root=cfg.get("repoRoot"),
@@ -348,6 +349,7 @@ def get_forge(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
+            auth_ref=_auth_ref(cfg),
             repo_root=cfg.get("repoRoot"),
             env=env,
         )
@@ -358,7 +360,7 @@ def get_forge(
             host=cfg["host"],
             repo=cfg.get("repo"),
             remote=cfg.get("remote", "origin"),
-            auth_ref=_gitlab_auth_ref(cfg),
+            auth_ref=_auth_ref(cfg),
             repo_root=cfg.get("repoRoot"),
             env=env,
         )

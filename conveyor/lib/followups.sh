@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The last review said NO-GO: its finding lines are filed as follow-up issues once the card has landed (landfile(),
 # lib/cardland.sh); a line the review
 # repeats word for word is filed once. So is each finding the judge found real but not caused by the card's change
@@ -129,7 +130,7 @@ maintest() { # [now: the owner's own call, run whatever rules.nightly says]
   git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt".*
   pass=$(jq -r '.pass // ""' <<<"$was"); git rev-parse -q --verify "$pass^{commit}" >/dev/null 2>&1 || pass=''
   n=$(jq -r --slurpfile c <(printf '%s' "$cases") '$c[0] as $c | [.filed | arrays | .[] | select(.cases == $c) | .issue][-1] // empty' <<<"$was")
-  [ -z "$n" ] || state=$(timeout 20 gh issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
+  [ -z "$n" ] || state=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
   if [ -n "$short" ]; then
     body="The whole test on main (the pack's test.main) $short at ${sha:0:12}. It named no failing case, but it ran under 90% of the cases of its last full run, so it is not a pass.
 
@@ -567,7 +568,7 @@ declinedbuild() { # <id>
     [ -n "$l" ] || { echo "conveyor: the declined list has no line $1; nothing filed" >&2; exit 2; }
     num=$(jq -r '.built // empty' <<<"$l"); [ -z "$num" ] || { echo "conveyor: this finding is already filed as #$num; nothing filed"; exit 0; }
     src=$(jq -r '.issue' <<<"$l")
-    state=$(timeout 20 gh issue view "$src" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''; a=$(filearea "" "$(jq -r .finding <<<"$l")") || a=''
+    state=$(gh_run --timeout 20 issue view "$src" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''; a=$(filearea "" "$(jq -r .finding <<<"$l")") || a=''
     # Its Done-when item (gh_write files no issue without one): a [cleanup] finding, as followups() reads the mark, has no fault to test.
     dw="The finding's proof input no longer shows the problem, and a test runs that input."
     ! cleanmark "$(jq -r .finding <<<"$l")" || dw='The finding no longer holds, and the code does what it did before.'
@@ -781,7 +782,7 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
   [ -z "$ns" ] || hs=$(outsidesnap | outsideholds "$ns" 2>/dev/null) || hs=''
   for i in $ns; do
     [ "$i" != "$2" ] || continue
-    j=$(timeout 20 gh issue view "$i" --json number,title,state,body 2>/dev/null </dev/null \
+    j=$(gh_run --timeout 20 issue view "$i" --json number,title,state,body 2>/dev/null </dev/null \
       | jq -er 'objects | select(.number) | "\(.title) (\(.state))\n\(.body // "" | .[0:2000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n")' 2>/dev/null) || j="GitHub did not give this issue."
     h=$(awk -F'\t' -v i="$i" '$1 == i { print $2; exit }' <<<"${hs:-}"); o+=$'\n\n## Issue #'"$i"$'\n'"$j"$'\n'"Conveyor: ${h:-hold not read}"
   done
@@ -803,7 +804,7 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
   while IFS=$'\t' read -r i c rp; do
     [ -n "$c" ] || continue; k=$((k + 1)); [ "$k" -le 10 ] || continue
     # The gh call ends its line at the ), the one REST read shape the privacy scan (t_ghwrite) accepts.
-    j=$(</dev/null timeout 20 gh api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null) \
+    j=$(</dev/null gh_run --timeout 20 api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null) \
       && j=$(jq -er --arg i "$i" --arg rp "$rp" 'objects | select(.id) | (.issue_url // "" | strings | capture("/repos/(?<r>[^/]+/[^/]+)/issues/(?<n>[0-9]+)$") // {r: "", n: ""}) as $u
         | ($u.n // "") as $on | ($u.r // "") as $or
         | if $on != $i then "GitHub gives this comment on \(if $on == "" then "no issue it names" else "issue #\($on)" end), not on issue #\($i): its text is not shown."

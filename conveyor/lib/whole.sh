@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The whole-feature review (issue 3214). A card's review reads one part against that part's issue, so no review sees
 # what is missing between the parts of a parent issue. When the last open part of a parent with 2 parts or more lands,
 # umbrellas() (lib/slices.sh) asks wrgate() before it closes the parent: one review reads the parent's text, each
@@ -67,7 +68,7 @@ wrparts() { # <parent json> <records> <stored mockup, or "">
   e=$(mktemp) || return 1
   while IFS= read -r r; do
     # stdout alone is the answer: gh may write a notice to stderr even when it answers (farstates(), lib/issues.sh).
-    x=$(timeout 60 gh issue view "${r##*#}" --repo "${r%#*}" --json body 2>"$e" < /dev/null | jq -er '.body | strings') \
+    x=$(gh_run --timeout 60 issue view "${r##*#}" --repo "${r%#*}" --json body 2>"$e" < /dev/null | jq -er '.body | strings') \
       || { x=$(tr '\n' ' ' < "$e"); x="$WRFAR ${x:0:300}"; }
     # The bodies reach jq by file, as wrbrief()'s do: Linux refuses one argument over 128 KiB.
     far=$(jq -c --arg r "$r" --rawfile b <(printf '%s' "$x") '.[$r] = $b' <<<"$far") || { rm -f "$e"; return 1; }

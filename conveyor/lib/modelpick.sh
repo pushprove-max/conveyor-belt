@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The rule Pick settings (the control record's rules.pick: off, shadow or on; off by default). card() asks
 # modelpick() once, after the worktree is made (cardtree(), lib/card.sh) and the split check, and before the build, for an issue of its own (not a main-red fix card,
 # issue 0, nor a branch); the slices of a split issue are issues of their own, so each gets its own pick. Code
@@ -24,7 +25,7 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
   group=$(stdb ask issue retried "$2" -- issue cards "$2" 2>/dev/null | jq -rs --argjson n "$2" '
     map(objects | select(.issue == $n and (.pick.group | type) == "string")) | sort_by(.time) | last | .pick.group // empty' 2>/dev/null)
   if [ -z "$group" ]; then
-    issue=$(gh issue view "$2" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
+    issue=$(gh_run issue view "$2" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
     group=$(cardgroup "$issue") || return 0
   fi
   PICK=$(jq -cn --arg g "$group" --argjson b "$b" --arg by "$by" --arg m "$rule" '{group: $g, choice: $b, by: $by, mode: $m}') || return 0
@@ -108,7 +109,7 @@ PICKCLAMP="$MODELCAT"'def noeff($s; $g): $s == "builder" and $g == "opencode";
 # shellcheck disable=SC2034 # PICKSEAT and PICKSEATS are card()'s, read by seat() in lib/control.sh
 pickjudge() { # <card> <issue> <control record> [<issue json>]
   local asked issue=${4:-} a r k='' now x h ok=ok s0=${PICKSEAT:-} ss0=${PICKSEATS:-} p0=$PICK PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
-  { [ -n "$issue" ] || issue=$(gh issue view "$2" --json number,title,body,labels 2>/dev/null); } && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 \
+  { [ -n "$issue" ] || issue=$(gh_run issue view "$2" --json number,title,body,labels 2>/dev/null); } && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 \
     || PICKWHY="the issue could not be read"
   # The judge is given only the models the pick may give each seat, each at the efforts of its range (chosen()).
   packget pick r 2>/dev/null && [ -n "$r" ] || r='{}'

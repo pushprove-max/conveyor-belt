@@ -22,6 +22,7 @@ from ..forge.github import (
     normalize_visibility,
     parse_json,
     parse_number,
+    resolve_auth,
     resolve_host,
     run_gh,
     validate_repo,
@@ -144,14 +145,18 @@ class GitHubTracker(TrackerBase):
         host: str | None = None,
         repo: str | None = None,
         remote: str = "origin",
+        auth_ref: str | None = None,
         repo_root: str | None = None,
         env: Mapping[str, str] | None = None,
         timeout: float | None = DEFAULT_GH_TIMEOUT,
     ) -> None:
+        if auth_ref is not None and (not isinstance(auth_ref, str) or not auth_ref):
+            raise ValueError("invalid auth_ref: expected a non-empty string")
         self.host = resolve_host(host, env)
         self._explicit_repo = validate_repo(repo) if repo is not None and repo != "" else None
         self._repo = self._explicit_repo
         self._remote = remote or "origin"
+        self._auth_ref = auth_ref
         self.repo_root = repo_root
         self._env = env
         self.timeout = timeout
@@ -159,6 +164,7 @@ class GitHubTracker(TrackerBase):
             host=self.host,
             repo=self._explicit_repo,
             remote=self._remote,
+            auth_ref=auth_ref,
             repo_root=repo_root,
             env=env,
             timeout=timeout,
@@ -175,6 +181,7 @@ class GitHubTracker(TrackerBase):
             return run_gh(
                 args,
                 host=self.host,
+                auth_ref=self._auth_ref,
                 repo_root=self.repo_root,
                 env=self._env,
                 timeout=self.timeout,
@@ -194,6 +201,7 @@ class GitHubTracker(TrackerBase):
             return exec_gh(
                 args,
                 host=self.host,
+                auth_ref=self._auth_ref,
                 repo_root=self.repo_root,
                 env=self._env,
                 timeout=self.timeout,
@@ -237,8 +245,46 @@ class GitHubTracker(TrackerBase):
         """Return full GitHub capabilities keyed by CAPABILITY_KEYS."""
         return capabilities_for("github")
 
+    def _auth_ref_status(self, auth_ref: str) -> dict[str, Any]:
+        """Verify an authRef credential with a live GitHub user lookup."""
+        try:
+            _tok, method = resolve_auth(host=self.host, auth_ref=auth_ref, env=self._env)
+        except ForgeError as err:
+            return {
+                "ok": False,
+                "method": "authRef",
+                "authRef": auth_ref,
+                "host": self.host,
+                "detail": str(err),
+            }
+
+        def _fail(detail: str) -> dict[str, Any]:
+            if f"authRef {auth_ref!r}" not in detail:
+                detail = f"{detail} (authRef {auth_ref!r})"
+            return {"ok": False, "method": method, "authRef": auth_ref, "host": self.host, "detail": detail}
+
+        try:
+            proc = self._exec(["api", "user", "--jq", ".login"])
+        except TrackerError as err:
+            return _fail(str(err))
+        if proc.returncode != 0:
+            return _fail((proc.stderr or proc.stdout or f"gh api user exited {proc.returncode}").strip())
+        login = proc.stdout.strip()
+        if not login:
+            return _fail(f"gh api user returned no login for {self.host}")
+        return {
+            "ok": True,
+            "method": method,
+            "authRef": auth_ref,
+            "host": self.host,
+            "login": login,
+            "detail": f"authenticated as {login} on {self.host} (authRef {auth_ref!r})",
+        }
+
     def auth_status(self) -> dict[str, Any]:
-        """Verify `gh auth token` succeeds for self.host without exposing the raw token."""
+        """Verify GitHub credentials for self.host without exposing the raw token."""
+        if self._auth_ref is not None:
+            return self._auth_ref_status(self._auth_ref)
         try:
             proc = self._exec(["auth", "token"])
         except TrackerError as err:

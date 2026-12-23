@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # A build session's question to the owner (rules/card-core.md): it writes ASKFILE (lib/paths.sh) in its worktree,
 # {"question": "<text>", "options": ["<text>", ...]} with 2 to 4 options, and ends its turn. Only the card's own build
 # session asks: cardbuild() and mutsession() take its question, and session() removes any other session's file unread.
@@ -175,7 +176,7 @@ askfiled() { # <card> <option> <question> <follow-ups json>
   p=${1##*-}
   [ "$p" != 0 ] || p=$(tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')" | jq -r '.parent | numbers' 2>/dev/null) || p=''
   if [ -n "$p" ]; then
-    out=$(timeout 20 gh issue view "$p" --json labels 2>&1) && mapfile -t l < <(jq -r '.labels | arrays | .[].name | strings' <<<"$out" 2>/dev/null) \
+    out=$(gh_run --timeout 20 issue view "$p" --json labels 2>&1) && mapfile -t l < <(jq -r '.labels | arrays | .[].name | strings' <<<"$out" 2>/dev/null) \
       && jq -e '.labels | arrays' <<<"$out" >/dev/null 2>&1 \
       || { e=${out//[[:cntrl:]]/ }; echo "the labels of #$p, the issue of card $1, could not be read: ${e:0:200}; so no follow-up of the chosen option was filed"; return 1; }
   fi

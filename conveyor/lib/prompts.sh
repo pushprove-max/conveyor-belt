@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 . "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" && . "$HERE/lib/buildprompt.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE); the rule Build prompt and the card rules' end (buildlean(), leanargs(), cardrulesout())
 . "$HERE/lib/waittext.sh" || exit 1 # the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
@@ -440,7 +441,7 @@ inherit() { # <issue json>
     j=$(jq -cn --arg b "$body" '{body: $b}'); p=$(fuparent "$j"); s=''; [ -n "$p" ] || { p=$(sliceparent "$j"); s=1; }
     [ -n "$p" ] || return 0
     i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh), for the part pn, the issue whose body was read (a card with no issue: as cardopen() read it, SLICEP)
-    if [ -n "$s" ]; then j=$(sliceget "$p" "$pn"); else j=$(timeout 60 gh issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) && pn=$(jq -r '.number // 0' <<<"$j") || return 0
+    if [ -n "$s" ]; then j=$(sliceget "$p" "$pn"); else j=$(gh_run --timeout 60 issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) && pn=$(jq -r '.number // 0' <<<"$j") || return 0
     l=$(grep '^Visible change approved:' <<<"$body" | tail -n 1 | tr -d '\r')
     [ -z "$l" ] || break
   done

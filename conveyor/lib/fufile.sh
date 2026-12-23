@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # How followups() (lib/followups.sh, which sources this file) files one review follow-up: a card with no GitHub issue,
 # or an issue, for a group of findings of a card's last review. Also the follow-up depth of an issue and the filing at
 # the depth cap.
@@ -78,7 +79,7 @@ fulost() { # <title> <finding> [card]
     [ -n "$ks" ] || [ ! -e "$TACARDS" ] || stdb sync "$TACARDS" || rc=1
     return $rc
   fi
-  { [ -n "$open" ] || open=$(timeout 60 gh issue list --state open --limit 500 --label "$FOLLOWUP" --json number,title,body 2>/dev/null); } && jq -e 'arrays' <<<"$open" >/dev/null 2>&1 \
+  { [ -n "$open" ] || open=$(gh_run --timeout 60 issue list --state open --limit 500 --label "$FOLLOWUP" --json number,title,body 2>/dev/null); } && jq -e 'arrays' <<<"$open" >/dev/null 2>&1 \
     && ks=$(jq -r --arg t "$1" --arg c "${c%.review}" 'def tr: gsub("\t"; " ") | gsub("^\\s+|\\s+$"; "");
       .[] | select((.title | tr) == ($t | tr) and (.body // "" | test("card " + $c + "([^A-Za-z0-9-]|$)"))) | .number' <<<"$open") || { open=''; return 1; }
   for k in $ks; do

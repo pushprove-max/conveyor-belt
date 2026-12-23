@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-. "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" && . "${BASH_SOURCE[0]%/*}/grow.sh" && . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # issueform(), which tracker_write() asks of each issue it files; privmode(); ghissues(), the paged list openissues() reads; tracker_write() and UNESCAPE
+. "${BASH_SOURCE[0]%/*}/tracker.sh" && . "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" && . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # tracker_write(), gh_run() and UNESCAPE; issueform(); privmode(); ghissues(), the paged list openissues() reads
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
@@ -139,7 +139,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # a condition has the kept patch reviewed against it with no build. A card stopped for its lint policy change alone
   # (LINTYES) waits for no yes once the rule Lint check is off.
   # The issue is read as the next card reads it (cardissueof(), lib/card.sh): a released outside issue's body as the owner released it (relbody(), lib/pick.sh).
-  if names 2>/dev/null && yeskept "$p" && l=$(timeout 20 gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null); then
+  if names 2>/dev/null && yeskept "$p" && l=$(gh_run --timeout 20 issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null); then
     what=$(keptway "$l" "${ends%.patch}.body")
     if ! yesrule && { ! lintrule || ! jq -e '.policy | strings' "${ends%.patch}.body" >/dev/null 2>&1; }; then [ "$what" != wait ] && [ "$what" != land ] || what=off
     elif [ "$what" = wait ] && ! lintrule && [[ $(jq -r .reason <<<"$p") == "$LINTYES"* ]]; then what=lintoff
@@ -158,7 +158,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # A patch kept on a landing conflict (with the body its review read, landconflict()): a port of it is built from
   # nothing once the issue's section of what customers or staff will see has changed (card.sh resumeplan()).
   if [[ $(jq -r .reason <<<"$p") == "rebase onto main conflicts: "* ]] && [ -s "${ends%.patch}.body" ] && names 2>/dev/null \
-    && l=$(timeout 20 gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
+    && l=$(gh_run --timeout 20 issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
     echo "conveyor: its next card starts from the kept patch $ends only if it now applies to main; if not, it is built from nothing: the issue's section of what customers or staff will see changed since that patch was reviewed"; return 0
   fi
   echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge fails or leaves a conflict"
@@ -210,7 +210,7 @@ shut() { # <closed issue numbers, a json array, or a card id: of a card of an is
 reopened() { # <open issues, a json list>
   local n t
   while read -r n; do
-    t=$(timeout 20 gh issue view "$n" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || t=''
+    t=$(gh_run --timeout 20 issue view "$n" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || t=''
     [ "$t" != false ] || { locked retry "$n"; stdbkeeps; } || true
   # The open list goes in by file, not as an argument: one argument over 128 KiB (a few long bodies) fails to start jq on Linux.
   done < <(jq -rs --arg shut "$SHUT" --slurpfile open <(printf '%s' "$1") '$open[0] as $open | map(select(.step != "push")) | group_by(.issue)[]
@@ -406,7 +406,7 @@ healsbrief() { # <issue>
 # (a withdrawn follow-up once closed as "completed"). Exit 1 when GitHub or the card records do not answer.
 withdrawn() { # <issue>
   local out cards
-  out=$(timeout 60 gh issue list --state closed --limit 1000 --json number,title,body --label "$FOLLOWUP" --search "\"Follow-up to #$1\" in:body" 2>/dev/null) || return 1
+  out=$(gh_run --timeout 60 issue list --state closed --limit 1000 --json number,title,body --label "$FOLLOWUP" --search "\"Follow-up to #$1\" in:body" 2>/dev/null) || return 1
   cards=$(stdb ask lines cards 2>/dev/null) || return 1
   jq -r --argjson n "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --slurpfile cards <(printf '%s\n' "$cards") '($cards | map(select((.step == "landed" or .step == "closed" and (.reason | IN($shut, $own, $eng) | not))) | .issue)) as $done
     | sort_by(.number)[] | select((.body // "" | startswith("Follow-up to #\($n) (")) and (.number | IN($done[]) | not))
@@ -565,7 +565,8 @@ productpaths() { [ "$(testpaths -v | grep -Ec "$PRODUCT")" != 0 ]; }
 # Did this commit change product code (tests aside)?
 product() { git show --name-only --format= "$1" 2>/dev/null | productpaths; }
 
-# gh signed in: gh holds a token for the host. `gh auth token` reads it without the network, so a slow GitHub never
+# gh signed in: gh holds a token for the host. `gh auth token` (or `gh_auth_local` when tracker.authRef is set: checking
+# the stored token or env var, or `gh auth token` for method cli) reads it without the network, so a slow GitHub never
 # reads as signed out; a read that takes over 20 s (a loaded machine, a locked keyring) does. With a feed ($GITHUB), its answer (gh, and ghwhy when false); a feed with
 # no answer yet (watch.py's folder until its first GitHub read ends) reads gh itself: an answer not there is not a
 # signed-out gh (#490). When not signed in, GHWHY says why: a timeout, an empty token, or gh's own error text.
@@ -575,22 +576,42 @@ product() { git show --name-only --format= "$1" 2>/dev/null | productpaths; }
 GHWHY='' GHREAD=''
 # shellcheck disable=SC2034 # GHREAD is read by health() in lib/views.sh
 ghok() {
-  local o rc; GHWHY=
+  local o rc _GH_AUTH_HAS=0 _GH_AUTH_REF='' _GH_AUTH_HOST=''; GHWHY=
   if [ -n "$GITHUB" ] && [ -e "$GITHUB/gh" ]; then
     GHREAD=$(p_mtimens "$GITHUB/gh")
     { o=$(<"$GITHUB/gh"); } 2>/dev/null; [ "$o" = true ] && return 0
     GHWHY=$(head -c 300 "$GITHUB/ghwhy" 2>/dev/null); GHWHY=${GHWHY:-the GitHub folder says signed out, with no reason}; return 1
   fi
-  GHREAD=${EPOCHREALTIME/[.,]/}; o=$(timeout 20 gh auth token 2>&1); rc=$?
+  GHREAD=${EPOCHREALTIME/[.,]/}
+  _gh_auth_read
+  if [ "$_GH_AUTH_HAS" = 1 ]; then
+    o=$(gh_auth_local 2>&1); rc=$?
+    [ "$rc" != 0 ] || return 0
+    GHWHY=${o//[$'\n\t\r']/ }
+    GHWHY=${GHWHY:-"authRef '$_GH_AUTH_REF' check failed (exit $rc)"}
+    GHWHY=${GHWHY:0:200}
+    return 1
+  fi
+  o=$(timeout 20 gh auth token 2>&1); rc=$?
   [ "$rc" != 0 ] || [ -z "$o" ] || return 0
   if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then GHWHY='gh auth token timed out after 20 s'
   elif [ "$rc" = 0 ]; then GHWHY='gh auth token gave an empty token'
   else o=${o//[$'\n\t\r']/ }; GHWHY="gh auth token failed (exit $rc)${o:+: ${o:0:200}}"; fi
   return 1
 }
-# GitHub reached: `gh auth status` checks the token over the network. It fails when GitHub is slow, down or refuses the
-# token; health gives that as ghReached false, never as signed out.
-ghreach() { local r; if [ -n "$GITHUB" ]; then { r=$(<"$GITHUB/ghreach"); } 2>/dev/null; [ "$r" = true ]; else timeout 20 gh auth status >/dev/null 2>&1; fi; }
+# GitHub reached: `gh auth status` (or `tracker_auth_ok` / `gh api user` when tracker.authRef is set) checks the token
+# over the network. It fails when GitHub is slow, down or refuses the token; health gives that as ghReached false, never
+# as signed out.
+ghreach() {
+  local r _GH_AUTH_HAS=0 _GH_AUTH_REF='' _GH_AUTH_HOST=''
+  if [ -n "$GITHUB" ]; then { r=$(<"$GITHUB/ghreach"); } 2>/dev/null; [ "$r" = true ]; return; fi
+  _gh_auth_read
+  if [ "$_GH_AUTH_HAS" = 1 ]; then
+    TRACKER_TIMEOUT=20 tracker_auth_ok >/dev/null 2>&1
+    return
+  fi
+  timeout 20 gh auth status >/dev/null 2>&1
+}
 # UNESCAPE is defined in lib/tracker.sh (sourced above) so tracker_write() and gh_write() share the single jq decoder.
 # jq's row: a text as the check reads it, on one line: it, then each decoding (UNESCAPE); privwords(), prtext().
 PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");'
@@ -823,7 +844,7 @@ github() {
 # list does not say when a label was added). {} when GitHub does not answer: the snapshot then gives since as null.
 labelled() {
   [ -z "$GITHUB" ] || { cat "$GITHUB/labelled" 2>/dev/null || echo '{}'; return 0; }
-  gh api graphql -F owner='{owner}' -F repo='{repo}' -f label="$BUILT" -f query='query($owner: String!, $repo: String!, $label: String!) {
+  gh_run api graphql -F owner='{owner}' -F repo='{repo}' -f label="$BUILT" -f query='query($owner: String!, $repo: String!, $label: String!) {
     repository(owner: $owner, name: $repo) { issues(labels: [$label], states: OPEN, first: 100) { nodes { number
       timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes { ... on LabeledEvent { createdAt label { name } } } } } } } }' 2>/dev/null \
     | jq -ce --arg l "$BUILT" '[.data.repository.issues.nodes[] | {key: (.number | tostring), value: ([.timelineItems.nodes[] | select(.label.name == $l) | .createdAt] | max)}
@@ -868,7 +889,7 @@ openissues() { # <json fields> [gh issue list arguments]
     out=$(ghissues open "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; } # every page (ghissues(), lib/grow.sh)
     [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then
-    a=$(gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
+    a=$(gh_run api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
       repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number body authorAssociation author { login } editor { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
         pageInfo { hasNextPage endCursor } } } }') \
@@ -897,12 +918,12 @@ farstates() { # <open issues json>
   while IFS= read -r r; do
     p=${r%#*}
     if [ "${p% }" != "$p" ]; then
-      [ -n "$o" ] || { o=$(timeout 30 gh repo view --json owner --jq .owner.login 2>"$e") && [ -n "$o" ] \
+      [ -n "$o" ] || { o=$(gh_run --timeout 30 repo view --json owner --jq .owner.login 2>"$e") && [ -n "$o" ] \
         || o="!this repository's owner could not be read (gh repo view): $(tr '\n' ' ' < "$e")"; }
       [ "${o:0:1}" = '!' ] && p=$o || p=$o/${p% }
     fi
     # stdout alone is the answer: gh may write a notice to stderr even when it answers.
-    if [ "${p:0:1}" != '!' ] && out=$(timeout 30 gh issue view "${r##*#}" --repo "$p" --json state 2>"$e") && st=$(jq -er '.state | strings' <<<"$out" 2>/dev/null); then
+    if [ "${p:0:1}" != '!' ] && out=$(gh_run --timeout 30 issue view "${r##*#}" --repo "$p" --json state 2>"$e") && st=$(jq -er '.state | strings' <<<"$out" 2>/dev/null); then
       s=$(jq -c --arg r "$r" --arg st "$st" '.[$r] = {open: ($st | IN("CLOSED", "MERGED") | not)}' <<<"$s")
     else
       [ "${p:0:1}" = '!' ] && out=${p:1} || out=$(tr '\n' ' ' < "$e"); s=$(jq -c --arg r "$r" --arg e "${out:0:300}" '.[$r] = {open: true, error: ($e | if test("^\\s*$") then "gh gave no answer" else sub("\\s+$"; "") end)}' <<<"$s")
@@ -923,7 +944,7 @@ onlyparts() { # <the named issues json>
   local n p r i=0 walk=$1 only=$1
   # The walk, by index: the named issues and each part found under them, open or closed, read in turn and none twice.
   while n=$(jq -r --argjson i "$i" '.[$i] // empty' <<<"$walk") && [ -n "$n" ]; do i=$((i + 1))
-    r=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F n="$n" -f query='query onlyParts($owner: String!, $repo: String!, $n: Int!) {
+    r=$(gh_run api graphql -F owner='{owner}' -F repo='{repo}' -F n="$n" -f query='query onlyParts($owner: String!, $repo: String!, $n: Int!) {
       repository(owner: $owner, name: $repo) { nameWithOwner issue(number: $n) { subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } } } }' 2>/dev/null) || :
     p=$(jq -ce --argjson q "$walk" 'if (.errors // []) == [] then .data.repository | .nameWithOwner as $me | [.issue.subIssues.nodes[] | select(.repository.nameWithOwner == $me and (.number | numbers | IN($q[]) | not)) | {number, state}] elif (.data.repository.nameWithOwner | strings) and .data.repository.issue == null and all(.errors[]; .type == "NOT_FOUND") then [] else empty end' <<<"$r" 2>/dev/null) \
       && walk=$(jq -c --argjson p "$p" '. + [$p[].number]' <<<"$walk") \

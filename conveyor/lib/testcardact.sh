@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # What the owner does to a card with no GitHub issue before the loop picks it: `control hold <card id>...`, `control
 # release <card id>...` and `shut <card id>`. The card is an entry of $TACARDS (testcard(), lib/testaction.sh), and the
 # pick (testpick()) reads that record under the lock of it: a card held here is passed over by the pick that comes
@@ -59,7 +60,7 @@ testcardact() { # <hold | release | shut> <card id>...
     # GitHub did not give, is refused.
     while read -r x n; do
       [ -n "$n" ] || continue
-      st=$(timeout 20 gh issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
+      st=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
       [ "$st" != CLOSED ] || continue
       exec {lock}>&-
       if [ "$st" = OPEN ]; then echo "conveyor: $x is a part of the split of issue #$n, which waits for it; hold it with \`control hold $x\`, or close #$n by hand first; nothing changed" >&2
@@ -322,7 +323,7 @@ decidesaid() { echo "conveyor: card $1 keeps the owner's decision of $2: its nex
 carddecideissue() { # <card id> <decision>
   local ok n b at d k rc=0
   ok=$(locked decideissueok "$1") || return; n=${ok%% *}
-  b=$(cd "$MAIN" && timeout 60 gh issue view "$n" --json body < /dev/null) && b=$(jq -ce '.body | strings' <<<"$b") \
+  b=$(cd "$MAIN" && gh_run --timeout 60 issue view "$n" --json body < /dev/null) && b=$(jq -ce '.body | strings' <<<"$b") \
     || { echo "conveyor: the body of issue #$n could not be read on GitHub; nothing changed" >&2; return 1; }
   at=$(clock)
   d=$(mktemp -d) || { echo "conveyor: no temporary folder for the decision on issue #$n; nothing changed" >&2; return 1; }

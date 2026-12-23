@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run(), _tracker_type()
 # /conveyor-belt:setup (plan sections 7 and 9), run by the plugin copy in the project's checkout (MAIN), safe to run
 # again: it changes only what is not there yet.
 # The pack, when there is none: the owner, the product paths and the test command have no safe default and are passed
@@ -476,7 +477,7 @@ setup() { # as SETUP_USAGE
   boardvenv_sync "$BOARD_REQ" force || return 1
   packget labels l && l=$(jq -r '[.built, .followup, .type] + .priorities + .nonProductAreas | unique[]' <<<"$l") || return 1
   if [ "$(_tracker_type)" = github ]; then
-    have=$(timeout 60 gh label list --limit 10000 --json name --jq '.[].name') \
+    have=$(gh_run --timeout 60 label list --limit 10000 --json name --jq '.[].name') \
       || { echo "conveyor: the repo's labels could not be read (conveyor.sh doctor says why)" >&2; return 1; }
     while IFS= read -r n; do
       [ -z "$n" ] || grep -qixF -- "$n" <<<"$have" || { gh_write label create -- "$n" >/dev/null && have+=$'\n'$n && echo "conveyor: created the label $n"; } || return 1
@@ -571,7 +572,7 @@ heldstart() { # [board-only] [switch]
   if [ -e "$CONTROL.tracker-switch" ]; then sw=1; fi
   if [ -s "$CONTROL" ] && [ -z "$sw" ]; then return 0; fi
   top=$(newestissue) \
-    && { if [ "$(_tracker_type)" = github ]; then raw=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null)
+    && { if [ "$(_tracker_type)" = github ]; then raw=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number 2>/dev/null)
          else raw=$(TRACKER_TIMEOUT=60 tracker_openissues 2>/dev/null); fi; } \
     && open=$(jq -ce 'map(.number | numbers) | unique' <<<"$raw") \
     || { echo "conveyor: the control record $CONTROL could not be written with the open issues held (the tracker's issue list, or the folder); run setup again" >&2; return 1; }
@@ -1815,7 +1816,7 @@ doctorgraph() {
 doctormerge() {
   local a
   [ "$(landas 2>/dev/null)" = pr ] || return 0
-  a=$(timeout 20 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mergeCommitAllowed } }' --jq .data.repository.mergeCommitAllowed < /dev/null 2>/dev/null) || a=''
+  a=$(gh_run --timeout 20 api graphql -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { mergeCommitAllowed } }' --jq .data.repository.mergeCommitAllowed < /dev/null 2>/dev/null) || a=''
   case $a in
     true) echo "ok: the repository allows merge commits, which Land as pr needs to merge its pull request" ;;
     false) echo "missing: merge commits allowed on the repository: Land as is pr, and Merge of its pull request fails, as Conveyor merges with a merge commit; fix: turn on Allow merge commits in the repository's Settings on GitHub"
@@ -2037,6 +2038,7 @@ doctor() {
   if req_guards; then req_pulse || :; else bad=1; build_bad=1; fi
   if req_need_gh; then
     if ! command -v gh >/dev/null; then : # named by req_report
+    elif _gh_auth_read && [ "$_GH_AUTH_HAS" = 1 ]; then if TRACKER_TIMEOUT=20 tracker_auth_ok >/dev/null 2>&1; then ok "gh, signed in (authRef $_GH_AUTH_REF)"; else no "gh signed in" "check tracker.authRef '$_GH_AUTH_REF' with conveyor.sh tracker test"; fi
     elif timeout 20 gh auth status >/dev/null 2>&1; then ok "gh, signed in"; else no "gh signed in" "run /conveyor-belt:setup, which starts gh auth login"; fi
   fi
   if [ -n "$build_held" ]; then echo "not checked: the plugin $MPS, for /conveyor-belt:plan (Board-only hold; seats are not configured yet)"
@@ -2158,7 +2160,7 @@ doctor() {
   # open issues it holds.
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"
   elif c=$(ctl 2>/dev/null) \
-    && { if [ "$(_tracker_type)" = github ]; then e=$(timeout 60 gh issue list --state open --limit 100000 --json number 2>/dev/null)
+    && { if [ "$(_tracker_type)" = github ]; then e=$(gh_run --timeout 60 issue list --state open --limit 100000 --json number 2>/dev/null)
          else e=$(TRACKER_TIMEOUT=60 tracker_openissues 2>/dev/null); fi; } \
     && e=$(jq -e --argjson c "$c" '[.[].number | select(IN($c.held[]))] | length' <<<"$e"); then
     ok "$(heldline "$e")"

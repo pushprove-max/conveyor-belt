@@ -78,12 +78,16 @@ First install the requirements, then sign in, before step 1:
 - Sign in where a CLI is not signed in, each by the CLI's own login, run in the background with its output shown to
   the user as it comes (the address and code to open), waiting for it to end. Run each of these commands as
   `bash "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" run <command>`, so it finds a CLI the install put in
-  Homebrew's folder: only when `bash -c '. "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" && req_need_gh'` succeeds
+  Homebrew's folder: only when `bash -c '. "${CLAUDE_PLUGIN_ROOT}/conveyor/lib/requires.sh" && req_need_gh_login'` succeeds
   (when `--tracker-file <file>` was given, prefix it with `CONVEYOR_TRACKER_FILE=<file>`, quoted for the shell; the
-  tracker or forge is GitHub, or no project pack or tracker file is known yet) and `gh auth status` fails, run
-  `gh auth login --hostname github.com --git-protocol https --web`; when `claude` is installed and `claude auth status`
-  fails, run `claude auth login`; when `codex` is installed and `codex login status` fails, run `codex login`. When a
-  login fails, show its output, say which CLI is not signed in, and go on.
+  tracker or forge is GitHub with no non-`cli` `tracker.authRef`, or no project pack or tracker file is known yet) and
+  `gh auth status` fails, run `gh auth login --hostname github.com --git-protocol https --web`. When `req_need_gh`
+  succeeds but `req_need_gh_login` fails (the project sets a `tracker.authRef` whose method is not `cli`), do not run
+  `gh auth status` or `gh auth login`; test that profile with `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" tracker test`
+  (adding `--config <file>` when `--tracker-file <file>` was given) and show any error naming the profile. When
+  `claude` is installed and `claude auth status` fails, run `claude auth login`; when `codex` is installed and
+  `codex login status` fails, run `codex login`. When a login fails, show its output, say which CLI is not signed in,
+  and go on.
 
 1. Run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup` (the same entrypoint as standalone `conveyor setup`; because Claude Code runs commands without a TTY, it exits 2 with any unanswered flags rather than starting the interactive TTY questionnaire, keeping the AskUserQuestion-and-retry flow below).
    - When it exits 2 naming `--spine`, ask the user "Run a short list of core tests on each card (the Card Spine),

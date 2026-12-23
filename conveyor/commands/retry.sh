@@ -137,7 +137,7 @@ ownbodysec() { # <versions json> <logins json>
 # as the network does.
 ownersaid() { # <issue>
   local h c w v b r=null
-  names && h=$(relhist "$1") && c=$(timeout 60 gh issue view "$1" --json comments) || return 1
+  names && h=$(relhist "$1") && c=$(gh_run --timeout 60 issue view "$1" --json comments) || return 1
   w=$(jq -c --argjson ow "${PACKOWNERS:-[]}" "$OWNCOMMENTS"'ownwho($ow)' <<<"$h") \
     && v=$(jq -c --arg k "i$1" "$RELVJQ"'.data.repository[$k]? as $i | relv($i) // []
       | map(if .at == "" then .at = ($i.createdAt | if type == "string" then . else error("no createdAt") end) else . end)' <<<"$h") || return 1
@@ -625,7 +625,7 @@ if [ -n "${CONVEYOR_RETRYYES:-}" ] && [ "$RETRYBY" = owner ]; then RETRYREC=yes;
 # A retry by review-land reads its issue's follow-up depth from GitHub here, before the lock: every card's record
 # writes wait on that lock, and a GitHub call can take as long as the network does. Bug: it ran under the lock.
 RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
-[ "$RETRYBY" != review-land ] || [[ ! $2 =~ ^[0-9]+$ ]] || RLDEPTH=$(fudepth "$(gh issue view "$2" --json number,title,body,labels,milestone)") || RLDEPTH=''
+[ "$RETRYBY" != review-land ] || [[ ! $2 =~ ^[0-9]+$ ]] || RLDEPTH=$(fudepth "$(gh_run issue view "$2" --json number,title,body,labels,milestone)") || RLDEPTH=''
 # So is what the owner said on an issue whose card waits for the owner's decision (ownersaid(), ownerdecided()), or
 # whose card a retry gave back with the question's hold left (ownerback(), askheld()): unread when it is not asked or
 # cannot be read. SAIDFILE holds the answers ownerdecided() keeps for that card, SAIDCARD.

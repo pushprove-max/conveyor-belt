@@ -553,3 +553,39 @@ EOF
   exec 7>&- 6<&-
   wait "$spid" 2>/dev/null || true
 }
+
+# Bug caught (E6): research-file ran plain gh for issue view/edit/create instead of the project's tracker.authRef token.
+t_researchfileauthref() {
+  local saved='ghp_rf_saved_1111' bad='ghp_rf_bad_2222' resp
+  rf_setup
+  printf '%s\n' "$saved" | env -u CONVEYOR_MAIN bash "$SRC/conveyor.sh" tracker auth set rf-good --type github --method token --token-stdin >/dev/null || fail "set rf-good failed"
+  printf '%s\n' "$bad" | env -u CONVEYOR_MAIN bash "$SRC/conveyor.sh" tracker auth set rf-bad --type github --method token --token-stdin >/dev/null || fail "set rf-bad failed"
+  # stub: records token env var name and argv for issue view/edit/create, refusing any wrong token.
+  cat > "$STUB/rf-bin/gh" <<'EOF'
+#!/usr/bin/env bash
+tok=none; [ -z "${GH_TOKEN:-}" ] || tok=GH_TOKEN
+printf '%s\t%s\n' "$tok" "$*" >> "$RF_GHLOG"
+[ "${GH_TOKEN:-}" = "${RF_TOK:-}" ] || { echo "HTTP 401: Bad credentials for ${GH_TOKEN:-ambient}" >&2; exit 1; }
+case "${1:-}:${2:-}" in
+  issue:view) jq -cn --argjson n "${3:-0}" '{number:$n, url:"https://github.com/example/alpha/issues/\($n)"}' ;;
+  issue:edit) echo "https://github.com/example/alpha/issues/${3:-0}" ;;
+  issue:create) echo "https://github.com/example/alpha/issues/9" ;;
+  api:graphql) echo '{"data":{"repository":{"nameWithOwner":"example/alpha","issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+EOF
+  chmod +x "$STUB/rf-bin/gh"
+  local -x PATH="$RF_PATH" CONVEYOR_FOREMAN_ASK='case $CONVEYOR_CMD in control) echo "{\"start\":\"queue\"}" ;; "control adopt"*) echo "{\"held\":[9]}" ;; "plugin-issue --judge") echo "project: ok" ;; esac'
+  jq '.tracker = {type: "github", repo: "example/alpha", authRef: "rf-good"}' "$R/.conveyor/project.json" > "$R/.conveyor/project.json.tmp" && mv "$R/.conveyor/project.json.tmp" "$R/.conveyor/project.json"
+  : > "$RF_GHLOG"
+  resp=$(cd "$RF_W" && env -u GH_TOKEN -u GH_ENTERPRISE_TOKEN RF_TOK="$saved" CONVEYOR_LANE=research CONVEYOR_MAIN="$R" \
+    CONVEYOR_FOREMAN_DIR="$RF_FILER" bash "$SRC/lanes/research-file" --serve <<<$'{"edit":5,"body":"x"}\n{"title":"T","body":"Benefit: authRef check\\n\\n## Done when\\n- ok"}')
+  [ "$(grep -c '"ok":true' <<<"$resp")" = 2 ] && [[ $resp != *"$saved"* ]] || fail "rf-good edit/create failed or leaked: $resp"
+  [ "$(cut -f1 "$RF_GHLOG" | sort -u)" = 'GH_TOKEN' ] || fail "research-file missed GH_TOKEN: $(cat "$RF_GHLOG")"
+  jq '.tracker.authRef = "rf-bad"' "$R/.conveyor/project.json" > "$R/.conveyor/project.json.tmp" && mv "$R/.conveyor/project.json.tmp" "$R/.conveyor/project.json"
+  : > "$RF_GHLOG"
+  resp=$(cd "$RF_W" && env -u GH_TOKEN -u GH_ENTERPRISE_TOKEN RF_TOK="$saved" CONVEYOR_LANE=research CONVEYOR_MAIN="$R" \
+    CONVEYOR_FOREMAN_DIR="$RF_FILER" bash "$SRC/lanes/research-file" --serve <<<'{"title":"T","body":"Benefit: authRef check\n\n## Done when\n- ok"}')
+  jq -e '.ok == false and (.out | contains("rf-bad"))' <<<"$resp" >/dev/null && [[ $resp != *"$bad"* ]] || fail "rf-bad failed or leaked: $resp"
+  [ "$(cut -f1 "$RF_GHLOG" | sort -u)" = 'GH_TOKEN' ] || fail "rf-bad fell back to gh login: $(cat "$RF_GHLOG")"
+}

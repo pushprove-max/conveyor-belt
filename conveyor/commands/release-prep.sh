@@ -732,7 +732,7 @@ relatmerge() { # <n>
     m=$(jq -cn --argjson n "$1" '{number: $n}' | TRACKER_TIMEOUT=20 tracker_call forge.pr_view - 2>/dev/null \
       | jq -er '.mergeCommit.oid | strings' 2>/dev/null)
   else
-    m=$(timeout 20 gh pr view "$1" --json mergeCommit < /dev/null 2>/dev/null | jq -er '.mergeCommit.oid | strings' 2>/dev/null)
+    m=$(gh_run --timeout 20 pr view "$1" --json mergeCommit < /dev/null 2>/dev/null | jq -er '.mergeCommit.oid | strings' 2>/dev/null)
   fi \
     || { echo "pull request #$1 is merged, but $who did not give its merge commit, so it is not known that $BRANCH here is at it"; return 1; }
   ! git merge-base --is-ancestor "$m" HEAD 2>/dev/null || { echo "$m"; return 0; }
@@ -858,7 +858,7 @@ release() { # <version>
     # No suite runs and no status is posted: conveyor/release-suite stays the failure release-prep posted.
     echo "conveyor: release: $v goes out over the failed suite on ${sha:0:12}, by $RELBY; $(jq -r '"failed files: \(if .files == [] then "none named" else .files | join(", ") end); failed cases: \(if .cases == [] then "none named" else .cases | join(", ") end)"' <<<"$red")"
   else
-    state=$(timeout 60 gh api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" < /dev/null 2>/dev/null \
+    state=$(gh_run --timeout 60 api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" < /dev/null 2>/dev/null \
       | jq -r '[.[] | select(.context == "conveyor/release-suite")][0].state // "none"' 2>/dev/null)
     if [ "$state" = success ]; then
       # The record names the commit the pass is of; its cases, suite result, mode, files at once, machine and flaky verdicts are known

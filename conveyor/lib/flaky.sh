@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The flaky-test record (README.md, Flaky tests): each time a test case failed and then passed when run again with
 # nothing changed, or failed in a card and passed on main (flakycard()). A card's test run that passed on re-run (tests(): <worktree>.first) adds one entry for each case
 # that had not passed (flakyrun()); `conveyor.sh flaky add <case> <source> <note>` adds one from outside a card (the
@@ -25,7 +26,7 @@ flakyput() { printf '%s\n' "$1" > "$FLAKY.new" && mv -f "$FLAKY.new" "$FLAKY" ||
 # lock). Kept in this shell: flakyghread() is never called in a $(...), whose read would be lost.
 declare -gA FLAKYGH=()
 flakyghread() { # <issue>; sets FLAKYGH[<issue>] when this write has not read it yet
-  [ -n "${FLAKYGH[$1]+x}" ] || FLAKYGH[$1]=$(timeout 20 gh issue view "$1" --json state,closedAt 2>/dev/null \
+  [ -n "${FLAKYGH[$1]+x}" ] || FLAKYGH[$1]=$(gh_run --timeout 20 issue view "$1" --json state,closedAt 2>/dev/null \
     | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || FLAKYGH[$1]=''
 }
 # Each issue of <numbers> not yet in the array named <array>, read as flakyghread() reads one (`<state>\t<closedAt>`,
@@ -155,7 +156,7 @@ flakyprune() {
     else why="the case \"$k\" is no longer in $f or in a test file that runs it"; fi
     n=$(jq -r --arg c "$c" '[.filed[]? | select(.case == $c) | .issue][-1] // empty' <<<"$rec")
     if [ -n "$n" ]; then
-      s=$(timeout 20 gh issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
+      s=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
       if [ "$s" = OPEN ] && jq -e --arg c "$c" --argjson n "$n" --argjson g "$gone" 'any(.filed[]?; .issue == $n and .case != $c and (.case | IN($g[]) | not))' <<<"$rec" >/dev/null; then
         out=$(flakyunline "$c" "$n") || { echo "conveyor: flaky test $c: $why, but its Done-when line could not be taken out of #$n; kept: $out" >&2; continue; }
         out=$(gh_write issue comment "$n" --body "Conveyor: the flaky-test record dropped the case \`$c\`: $why. Nothing is kept off card test steps for it now; the other cases of this issue stay." 2>&1 </dev/null) \
@@ -202,7 +203,7 @@ flakyedit() { # <case> <body> <add or remove>
 # body cannot be read or written. The body goes to jq on its input, never as an argument, as flakybundle()'s does.
 flakyunline() { # <case> <issue>
   local ob nb out
-  ob=$(timeout 20 gh issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) || { echo "its body could not be read"; return 1; }
+  ob=$(gh_run --timeout 20 issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) || { echo "its body could not be read"; return 1; }
   nb=$(flakyedit "$1" "$ob" remove) || return 1
   [ "$nb" = "$ob" ] || out=$(printf '%s\n' "$nb" | gh_write issue edit "$2" --body-file - 2>&1 >/dev/null) || { echo "${out:0:300}"; return 1; }
 }
@@ -271,7 +272,7 @@ flakyfile() { # <case> <now>, under flaky()'s lock
 # issue's body was in the process list, which each user of the host reads).
 flakybundle() { # <case> <issue> <area> <the entries, a Markdown list> <the record>, under flaky()'s lock
   local out nb ob
-  ob=$(timeout 20 gh issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) \
+  ob=$(gh_run --timeout 20 issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) \
     || { echo "conveyor: flaky test $1: #$2's body could not be read; not added to it, asked again at the next entry" >&2; return 1; }
   nb=$(flakyedit "$1" "$ob" add) || return 1
   [ "$nb" = "$ob" ] || out=$(printf '%s\n' "$nb" | gh_write issue edit "$2" --body-file - 2>&1 >/dev/null) \
@@ -356,7 +357,7 @@ flakypush() { # <the commit pushed> <the hook's output> <test file>...
     n=$(jq -r --arg f "$f" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FLAKYAGAIN"'[.filed[]| select(mine($f)) | .issue | numbers][-1] // empty' <<<"$rec")
     [ -n "$n" ] || { new+=("$f"); continue; }
     s=${seen[$n]:-}
-    [ -n "$s" ] || s=$(timeout 20 gh issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
+    [ -n "$s" ] || s=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
     # seen: an issue a file before this one found open, or reopened (open now): one comment a push.
     if [ "$s" = OPEN ]; then
       [ -n "${seen[$n]:-}" ] || out=$(gh_write issue comment "$n" --body "The pre-push hook failed again at ${sha:0:12} naming \`$f\`, which passed when run alone, so the push went on." 2>&1 </dev/null) \

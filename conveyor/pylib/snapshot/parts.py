@@ -482,11 +482,11 @@ def presetlist(f):
 
 def newest(f):
     """presetnewestgh(): the newest issue's number (0 with none), None when it cannot be read."""
+    from .issues import GhFailed, gh
+
     try:
-        r = subprocess.run(["gh", "issue", "list", "--state", "all", "--limit", "1", "--json", "number"], capture_output=True,
-                           text=True, stdin=subprocess.DEVNULL, timeout=60, cwd=f.main, check=False)
-        v = loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+        v = loads(gh(f, ["issue", "list", "--state", "all", "--limit", "1", "--json", "number"], timeout=60))
+    except (GhFailed, ValueError):
         return None
     n = (v[0].get("number") if v and isinstance(v[0], dict) else None) if isinstance(v, list) else None
     return int(n or 0) if isinstance(n, (int, float)) or n is None and isinstance(v, list) else None

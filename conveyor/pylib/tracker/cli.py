@@ -13,13 +13,13 @@ from typing import Any
 
 from .. import local_checkout, nofollow
 from ..forge import github as forge_github
+from ..forge.base import ForgeError
 from ..forge.slug import parse_remote, redact_remote_url
 from .auth import (
     AUTH_TYPES,
     TOKEN_HOST_ENV,
     AuthError,
     _read_token_stdin,
-    get_ref,
     list_refs,
 )
 from .base import TrackerError, capabilities_for
@@ -109,9 +109,7 @@ def _read_config_file(path: str) -> dict[str, Any]:
 
 
 def _redact_secret(text: str, token: str | None) -> str:
-    if not token or not text:
-        return text
-    return text.replace(token, "[redacted]")
+    return forge_github._redact_token(text, token)
 
 
 def _redact_checks(checks: list[dict[str, Any]], token: str | None) -> list[dict[str, Any]]:
@@ -142,13 +140,7 @@ def _token_env(
             resolved = forge_github.resolve_host(clean_host or None, env)
         except (TypeError, ValueError) as err:
             raise TrackerError(str(err)) from None
-        env = forge_github.gh_env(resolved, env)
-        env.pop("GH_TOKEN", None)
-        env.pop("GH_ENTERPRISE_TOKEN", None)
-        if resolved != forge_github.DEFAULT_GITHUB_HOST:
-            env["GH_ENTERPRISE_TOKEN"] = token
-        else:
-            env["GH_TOKEN"] = token
+        env = forge_github.gh_env(resolved, env, token=token)
     elif tracker_type == "gitlab":
         env["GITLAB_TOKEN"] = token
     elif tracker_type == "azure-devops":
@@ -384,53 +376,6 @@ def _driver_reach(
     )
 
 
-def _github_auth_driver_env(
-    tracker: Mapping[str, Any], auth_ref: str, method: str, env: Mapping[str, str]
-) -> tuple[dict[str, str] | None, str | None, dict[str, Any] | None]:
-    """Resolve a GitHub env/token authRef into a scoped driver env, secret to redact, or failure check."""
-    try:
-        entry = get_ref(auth_ref)
-    except AuthError as err:
-        return None, None, {"name": "auth", "ok": False, "authRef": auth_ref, "method": method, "detail": str(err)}
-    entry_host = entry.get("host")
-    if entry_host is not None:
-        try:
-            target_host = forge_github.resolve_host(tracker.get("host"), env)
-            allowed_host = forge_github.validate_host(entry_host)
-        except (TypeError, ValueError) as err:
-            return None, None, {"name": "auth", "ok": False, "authRef": auth_ref, "method": method, "detail": str(err)}
-        if allowed_host != target_host:
-            return (
-                None,
-                None,
-                {
-                    "name": "auth",
-                    "ok": False,
-                    "authRef": auth_ref,
-                    "method": method,
-                    "detail": f"authRef {auth_ref!r} is scoped to {allowed_host!r}, not {target_host!r}",
-                },
-            )
-    if method == "token":
-        tok = entry.get("token", "")
-    else:
-        env_var = entry.get("envVar", "")
-        tok = env.get(env_var, "") if isinstance(env_var, str) else ""
-    if not tok:
-        return (
-            None,
-            None,
-            {
-                "name": "auth",
-                "ok": False,
-                "authRef": auth_ref,
-                "method": method,
-                "detail": f"authRef {auth_ref!r} resolved an empty token",
-            },
-        )
-    return _token_env(tracker, tok, base_env=env), tok, None
-
-
 def _redact_reach(
     host: str | None,
     repo: str | None,
@@ -462,18 +407,20 @@ def _run_auth_ref_driver_checks(
     gh_secret: str | None = None
     if tracker_type == "github" and auth_check.get("method") in ("env", "token"):
         environ = os.environ if env is None else env
-        driver_env, gh_secret, fail_check = _github_auth_driver_env(
-            tracker, auth_ref, auth_check["method"], environ
-        )
-        if fail_check is not None or driver_env is None:
-            checks[-1] = fail_check or {
+        try:
+            target_host = forge_github.resolve_host(tracker.get("host"), environ)
+            gh_secret, _method = forge_github.resolve_auth(host=target_host, auth_ref=auth_ref, env=environ)
+        except (ForgeError, TypeError, ValueError) as err:
+            checks[-1] = {
                 "name": "auth",
                 "ok": False,
                 "authRef": auth_ref,
-                "detail": "could not resolve GitHub authRef token",
+                "method": auth_check["method"],
+                "detail": str(err),
             }
             return tracker.get("host"), tracker.get("repo"), None
-    include_auth = tracker_type in ("gitlab", "linear")
+        driver_env = forge_github.gh_env(target_host, environ, token=gh_secret)
+    include_auth = tracker_type in ("github", "gitlab", "linear")
     try:
         if auth_only:
             resolved_host, resolved_repo, visibility, extra = _driver_reach(
@@ -493,7 +440,7 @@ def _run_auth_ref_driver_checks(
         )
     for item in extra:
         if item.get("name") == "auth":
-            if not item["ok"]:
+            if not item["ok"] or tracker_type == "github":
                 checks[-1] = {**item, "authRef": auth_ref}
         else:
             checks.append(item)

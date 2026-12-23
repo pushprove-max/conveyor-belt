@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The full test suite (README.md, The full test suite): the pack's test.full, run on main when the Board asks, never by
 # the loop or a card. `conveyor.sh full-test` (the Board's "Run full test suite") runs it and pushes nothing;
 # `full-test push` ("Push landed") runs it and, green, pushes the commit it tested; `full-test anyway <run id>
@@ -582,7 +583,7 @@ fullfix() { # <commit> <file>
       + "\n\n## Done when\n" + ([.cases[] | "- \(.case) passes on main, and a test covers its cause."] | join("\n"))' <<<"$b")
     if [ "$(jq -r .first <<<"$b")" = true ]; then open='' hold=''
       while IFS=$'\t' read -r x n; do
-        [ "$x" = "$a" ] || continue; state=$(timeout 20 gh issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
+        [ "$x" = "$a" ] || continue; state=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
         case $state in OPEN) open=$n; break ;; CLOSED) ;; *) hold=${hold:-$n} ;; esac
       done < "$2.past"
     fi
@@ -842,7 +843,7 @@ relfixes() { # [record]
   ef=$(mktemp) || { echo "conveyor: the fix cards of release $v's failed suite could not be read (mktemp)" >&2; return 1; }
   names 2>"$ef" || { relfixfail "$v" names "$ef"; return 1; }
   ct=$(ctl 2>"$ef") || { relfixfail "$v" ctl "$ef"; return 1; }
-  rc=0; is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>"$ef") || rc=$?
+  rc=0; is=$(gh_run --timeout 60 issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>"$ef") || rc=$?
   if [ "$rc" != 0 ]; then
     [ "$rc" = 124 ] && m='timed out after 60 s' || m="exit $rc"
     if jq -e '.rules.releaseissues == false' <<<"$ct" > /dev/null \

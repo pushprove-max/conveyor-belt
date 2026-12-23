@@ -85,7 +85,10 @@ Some pack settings that this site names:
     provider field names that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
     `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
   - GitHub credentials: without `authRef`, Conveyor uses the signed-in `gh` CLI for `tracker.host` (default
-    `github.com`). With a `cli` `authRef`, `tracker test` checks that `gh` is on `PATH` and checks repo and label access.
+    `github.com`). With an `authRef`, Conveyor uses that profile for `tracker test` and the project's GitHub calls,
+    passing `GH_TOKEN` (`GH_ENTERPRISE_TOKEN` for another host than `github.com`) only to each `gh` call and never
+    falling back to the `gh` login. For every `authRef` method (`cli`, `env` and `token`), `tracker test` runs
+    `gh api user` and then checks repo and label access.
   - GitLab credentials: without `authRef`, Conveyor reads `GITLAB_TOKEN` or runs `glab config get token --host <host>`.
     With an `authRef`, Conveyor validates that entry before calling the GitLab API.
   - Azure DevOps credentials: `AZDO_PAT` (Basic auth) and the `az account get-access-token` fallback (Entra bearer

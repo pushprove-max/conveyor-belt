@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run(), _tracker_type(), tracker_call()
 # GitHub's limit for the account gh signs in with, used up (issue 2024). A gh reply that GitHub refused for it
 # (ghlimited()) has the time the limit resets read (ghreset()) and kept in GHLIMIT (ghlimitput(), lib/paths.sh). Its
 # readers, through ghwait(), are the pick (pick(), lib/pick.sh), which takes no card before that time, and the loop's
@@ -72,9 +73,9 @@ ghreset() { # [retry-after seconds] [rest]
     return
   fi
   if [ "${2:-}" = rest ]; then
-    o=$(timeout 30 gh api -i rate_limit 2>/dev/null < /dev/null) || :
+    o=$(gh_run --timeout 30 api -i rate_limit 2>/dev/null < /dev/null) || :
   else
-    o=$(timeout 30 gh api -i graphql -f query='{rateLimit{remaining resetAt}}' 2>/dev/null < /dev/null) || :
+    o=$(gh_run --timeout 30 api -i graphql -f query='{rateLimit{remaining resetAt}}' 2>/dev/null < /dev/null) || :
   fi
   o=${o//$'\r'/}; b=${o#*$'\n\n'}; [ "$b" != "$o" ] || b=''
   a2=$(ghheader retry-after "$o")
@@ -130,7 +131,7 @@ ghissue() { # <issue> [fresh]
     return "$rc"
   fi
   # GH_DEBUG=api logs response headers (including Retry-After) on stderr; debug request/response blocks are stripped before printing.
-  v=$(GH_DEBUG=api gh issue view "$1" --json number,title,body,labels,milestone 2>"$f"); rc=$?
+  v=$(GH_DEBUG=api gh_run issue view "$1" --json number,title,body,labels,milestone 2>"$f"); rc=$?
   err=$(<"$f")
   if grep -q '^\* Request took ' "$f"; then awk '/^\* Request at /{s=1;next} s && /^\* Request took /{s=0;next} !s' "$f" >&2
   elif [ -s "$f" ]; then cat "$f" >&2; fi

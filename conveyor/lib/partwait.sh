@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # A card with no GitHub issue (a split part, say) whose `Depends on:` line names a sibling card of the record of such
 # cards (TACARDS, lib/testaction.sh) that ended shut or closed with no landed line (#1891). The pick (testpick()) waits
 # on a dependency until it lands (TADONE), and a shut card never writes a landed line, so the wait had no end and no
@@ -183,7 +184,7 @@ SPLITWAIT=$CARDENDS'def splitflight($l): cardendsof([$l[] | select((.card | type
 # gh prints it, {"data": {"repository": {"i<n>": {...}}}}, an issue it cannot give null with an error beside; nothing
 # when the question failed. Its callers batch 100 issues a question. The question may take <seconds> (30 when not given).
 issuesask() { # <the issue fields of one question> [seconds]
-  timeout "${2:-30}" gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$1 } }" 2>/dev/null
+  gh_run --timeout "${2:-30}" api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$1 } }" 2>/dev/null
 }
 # The <fields> of each issue of <numbers> as GitHub gives them, {"<n>": {<fields>}}: asked with issuesask() in one
 # question for each 100 distinct issues, not one `gh issue view` each (#3202), each question and read under <seconds>.
@@ -203,7 +204,7 @@ issuesread() { # <the fields, as `state closedAt`> <seconds> <the issue numbers,
     done
   fi
   for n in $(jq -r --slurpfile o <(printf '%s' "$out") '.[] | tostring | select($o[0][.] == null)' <<<"[$(IFS=,; printf '%s' "${ns[*]}")]"); do
-    j=$(timeout "$2" gh issue view "$n" --json "${1// /,}" < /dev/null 2>/dev/null | jq -ce 'objects' 2>/dev/null) \
+    j=$(gh_run --timeout "$2" issue view "$n" --json "${1// /,}" < /dev/null 2>/dev/null | jq -ce 'objects' 2>/dev/null) \
       && r=$(jq -c --arg n "$n" --slurpfile j <(printf '%s' "$j") '.[$n] = $j[0]' <<<"$out") && out=$r
   done
   printf '%s\n' "$out"
@@ -323,7 +324,7 @@ partlabels() { # <issue | card id> [<the issue's json>]
     && partsplitof "$1" 2>/dev/null && ! jq -e --arg e "$e" '.split.labels[$e]? | arrays' <<<"$s" >/dev/null 2>&1 \
     && n=$(jq -r '.issue | numbers' <<<"$s") && [ -n "$n" ] && { names 2>/dev/null || :; } \
     && ! jq -e --argjson n "$n" 'any(.[]?; .number == $n)' "$ISSUES" >/dev/null 2>&1 \
-    && j=$(timeout 20 gh issue view "$n" --json labels 2>/dev/null) && jq -ce --arg n "$n" '{($n): {labels}} | select(.[$n].labels | arrays)' <<<"$j" 2>/dev/null \
+    && j=$(gh_run --timeout 20 issue view "$n" --json labels 2>/dev/null) && jq -ce --arg n "$n" '{($n): {labels}} | select(.[$n].labels | arrays)' <<<"$j" 2>/dev/null \
     || echo '{}'
 }
 # Under the lock (retry()): split part <card>, given back (its lines in the retried file) and with no entry in TACARDS

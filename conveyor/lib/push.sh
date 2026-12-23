@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 . "${BASH_SOURCE[0]%/*}/repeats.sh" || return 1 # repeatfile(), which block() calls
 . "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # claudepurge(), ocpurge(), agypurge() and cardacctdir(), which tidy() calls
 . "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # dwopen(), which landone() calls (lib/claim.sh), and dwkept(), which pushone() calls
@@ -332,7 +333,7 @@ pushclosed() { # <card issue sha>...
     for a in "${pend[@]}"; do
       read -r c n s <<<"$a"
       if [ $((SECONDS - t)) -ge "$CLOSE_WAIT" ] && { [ -n "${said[$c]:-}" ] || [ "$round" -gt 1 ] || [ $((SECONDS - t)) -ge $((CLOSE_WAIT + 200)) ]; }; then rest+=("$a"); continue; fi
-      state=$(timeout 20 gh issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
+      state=$(gh_run --timeout 20 issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
       [ -z "$state" ] || said[$c]=1
       if [ "$state" = CLOSED ]; then record "$c" "$n" issue ok; else rest+=("$a"); fi
     done
@@ -454,7 +455,7 @@ pushfill() { # <Land as>
       m=$(jq -cn --arg h "$LANDING" --arg b "$BRANCH" --argjson l "$PRLIST" '{state: "merged", head: $h, base: $b, limit: $l}' \
         | TRACKER_TIMEOUT=20 tracker_call forge.pr_list - 2>/dev/null)
     else
-      m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,mergeCommit,isCrossRepository 2>/dev/null)
+      m=$(gh_run --timeout 20 pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,mergeCommit,isCrossRepository 2>/dev/null)
     fi \
       && m=$(jq -r 'map(select(.isCrossRepository == false and (.mergeCommit.oid | strings))) | sort_by(.mergedAt)[] | "\(.number) \(.mergeCommit.oid)"' <<<"$m" 2>/dev/null) \
       || { echo "the merged pull requests from $LANDING could not be read" >&2; echo 0; return 1; }
@@ -515,7 +516,7 @@ landingprs() { # [seconds to wait for gh, default 60]
     return
   fi
   b=$(jq -rn --arg b "$BRANCH" '$b | @uri') || return 1
-  out=$(timeout "${1:-60}" gh api "repos/{owner}/{repo}/pulls?head={owner}:$LANDING&base=$b&state=open&per_page=100" 2>&1) \
+  out=$(gh_run --timeout "${1:-60}" api "repos/{owner}/{repo}/pulls?head={owner}:$LANDING&base=$b&state=open&per_page=100" 2>&1) \
     && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url})' <<<"$out" 2>/dev/null \
     || { echo "$out"; return 1; }
 }
@@ -707,7 +708,7 @@ prclosed() { # <n>
   if _push_use_forge; then
     out=$(jq -cn --argjson n "$n" '{number: $n}' | TRACKER_TIMEOUT=20 tracker_call forge.pr_view - {lk}>&- 2>/dev/null)
   else
-    out=$(timeout 20 gh pr view "$n" --json state,mergedAt,closedAt {lk}>&- 2>/dev/null)
+    out=$(gh_run --timeout 20 pr view "$n" --json state,mergedAt,closedAt {lk}>&- 2>/dev/null)
   fi \
     && jq -e 'objects | .state | strings' <<<"$out" > /dev/null 2>&1 || return 0
   u=$(jq -r 'select(.state == "MERGED") | .mergedAt // "" | strings' <<<"$out")
@@ -720,7 +721,7 @@ prclosed() { # <n>
       m=$(jq -cn --arg h "$LANDING" --arg b "$BRANCH" --argjson l "$PRLIST" '{state: "merged", head: $h, base: $b, limit: $l}' \
         | TRACKER_TIMEOUT=20 tracker_call forge.pr_list - {lk}>&- 2>/dev/null)
     else
-      m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,isCrossRepository {lk}>&- 2>/dev/null)
+      m=$(gh_run --timeout 20 pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,isCrossRepository {lk}>&- 2>/dev/null)
     fi \
       && m=$(jq -c --arg c "$c" 'arrays | map(select(.isCrossRepository == false and (.mergedAt | strings) >= $c)) | max_by(.mergedAt)
         | if . == null then . else {number, mergedAt} end' <<<"$m" 2>/dev/null) && [ -n "$m" ] || return 0
@@ -749,9 +750,9 @@ _pr_close_issues() { # <pr number>
       fi
       continue
     fi
-    st=$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
+    st=$(gh_run --timeout 20 issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
     if [ "$st" = CLOSED ] || out=$(gh_write issue close "$i" --comment "Closed by the merge of pull request #$n." 2>&1 < /dev/null) \
-      || [ "$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = CLOSED ]; then record "$c" "$i" issue ok
+      || [ "$(gh_run --timeout 20 issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null)" = CLOSED ]; then record "$c" "$i" issue ok
     else rc=1; record "$c" "$i" issue fail "$(jq -cn --arg r "the merge of pull request #$n did not close the issue: ${out:0:600}" '{reason: $r}')"
       echo "conveyor: issue #$i was not closed after the merge: ${out:0:600}" >&2; fi
   done < <(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --slurpfile car <(jq -c --argjson n "$n" 'objects | select(.number == $n) | .carried // [] | arrays' "$LANDPR" 2>/dev/null) \

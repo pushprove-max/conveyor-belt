@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The planner: `conveyor.sh plan start | step | mockup | draft | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/askmodel.sh), no builder model in its place. The plan's state is this host's, in PLANS:
@@ -663,7 +664,7 @@ planstart() {
   if [ -n "$issue" ]; then
     repo=$(pfghrepo "plan start") || return 1
     repo=${repo#https://}
-    link=$(GH_REPO=${repo#github.com/} timeout 30 gh issue view "$issue" --json number,title,body < /dev/null) &&
+    link=$(GH_REPO=${repo#github.com/} gh_run --timeout 30 issue view "$issue" --json number,title,body < /dev/null) &&
       link=$(jq -ces --argjson n "$issue" --arg repo "$repo" '
         select(length == 1) | .[0] | select(.number == $n and (.title | type == "string") and (.body | type == "string"))
         | {issueNum: .number, issueTitle: .title, description: .body, issueRepo: $repo}' <<<"$link") ||

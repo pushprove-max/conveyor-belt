@@ -1,11 +1,62 @@
 # SPDX-License-Identifier: Apache-2.0
 """Optional Forge contract for PR/MR lifecycle, commit statuses, releases, and repository visibility."""
+from __future__ import annotations
+
+import os
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping
 from typing import Any
+
+from .. import local_checkout
+from ..tracker import auth as tracker_auth
 
 
 class ForgeError(RuntimeError):
     """Base error for forge contract failures."""
+
+
+def check_token(raw: object, source: str) -> str:
+    # Never include the token value in exception messages.
+    if not isinstance(raw, str) or not raw:
+        raise ForgeError(f"{source} is empty")
+    if local_checkout._has_control(raw) or any(c.isspace() for c in raw):
+        raise ForgeError(f"{source} contains invalid whitespace or control characters")
+    return raw
+
+
+def load_auth_entry(
+    auth_ref: str,
+    *,
+    expected_type: str,
+    host: str,
+    env: Mapping[str, str],
+    validate_host: Callable[[str | None], str],
+    fallback_os_env: bool = False,
+    host_msg: str = "configured for host",
+) -> tuple[str, dict[str, Any]]:
+    store_env = env if (not fallback_os_env or env.get("XDG_CONFIG_HOME") or env.get("HOME")) else os.environ
+    try:
+        clean_ref = tracker_auth._validate_ref(auth_ref)
+        entry = tracker_auth.get_ref(clean_ref, path=tracker_auth.auth_path(store_env))
+    except tracker_auth.AuthError as err:
+        msg = str(err)
+        if "not found in tracker-auth.json" in msg:
+            raise ForgeError(
+                f"authRef {auth_ref!r} not found in tracker-auth.json; "
+                f"run conveyor.sh tracker auth set {auth_ref} --type {expected_type} --method <cli|env|token>"
+            ) from None
+        raise ForgeError(msg) from None
+
+    if entry["type"] != expected_type:
+        raise ForgeError(f"authRef {clean_ref!r} is for type {entry['type']!r}, expected {expected_type!r}")
+    if "host" in entry:
+        try:
+            entry_host = validate_host(entry["host"])
+        except (TypeError, ValueError) as err:
+            raise ForgeError(f"authRef {clean_ref!r} has invalid host: {err}") from None
+        if entry_host != host:
+            raise ForgeError(f"authRef {clean_ref!r} is {host_msg} {entry_host!r}, not {host!r}")
+    return clean_ref, entry
 
 
 class ForgeBase(ABC):

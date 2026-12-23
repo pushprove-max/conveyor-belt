@@ -40,7 +40,7 @@ export GIT_OBJECT_DIRECTORY=$PCOBJ GIT_ALTERNATE_OBJECT_DIRECTORIES=$PCALT
 lintindex "$PCTOP" "$PCIDX" || { pcclean; echo "conveyor precheck: the worktree's files could not be read" >&2; exit 2; }
 if [ $# = 3 ]; then
   pcreply=$3; [[ $pcreply == /* ]] || pcreply=$CALLED/$pcreply
-  pcissue=$(gh issue view "$2" --json number,title,body,labels,milestone) && [ -r "$pcreply" ] || { pcclean; echo "conveyor precheck: the issue $2 or the reply file $3 could not be read" >&2; exit 2; }
+  pcissue=$(gh_run issue view "$2" --json number,title,body,labels,milestone) && [ -r "$pcreply" ] || { pcclean; echo "conveyor precheck: the issue $2 or the reply file $3 could not be read" >&2; exit 2; }
   # The draft reply is not part of the change: out of the index copy when it lies in the worktree and git does not track it.
   pcfull=$(cd "$(dirname "$pcreply")" && pwd -P)/${pcreply##*/}
   if [[ $pcfull == "$PCTOP"/* ]] && ! git -C "$PCTOP" ls-files --error-unmatch -- ":(literal)${pcfull#"$PCTOP"/}" > /dev/null 2>&1; then

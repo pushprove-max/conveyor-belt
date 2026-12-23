@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/../lib/tracker.sh" || return 1 # gh_run()
 # The filing of a plan: `conveyor.sh plan preflight <id> | plan file <id> [--queue]` (plancmd(), lib/planrun.sh). A plan's batch
 # is its decision artifact `batch` (a draft turn's, plandraftsave() of lib/plandraft.sh, or plan artifact <id> decision
 # batch <file>), so a review covers it with the rest. It is one JSON object, read as an allowlist (PFOK):
@@ -189,7 +190,7 @@ pfreport() {
 # unless the first argument names another).
 pfghrepo() {
   local u
-  u=$(timeout 30 gh repo view --json url --jq .url 2>&1 < /dev/null) && [[ $u =~ ^https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+$ ]] \
+  u=$(gh_run --timeout 30 repo view --json url --jq .url 2>&1 < /dev/null) && [[ $u =~ ^https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+$ ]] \
     || { echo "conveyor: ${1:-plan file}: the repository gh files issues in could not be read (gh repo view): ${u:0:300}; nothing changed" >&2; return 1; }
   printf '%s\n' "$u"
 }
@@ -209,7 +210,7 @@ pfrepo() {
 # from: GitHub lists the events oldest first), else nothing; exit 1 when it cannot be read.
 pfopened() {
   local t
-  t=$(GH_REPO=${1#github.com/} timeout 30 gh api "repos/${1#*/}/issues/$2/events" --hostname "${1%%/*}" --paginate --jq '.[] | select(.event == "renamed") | .rename.from | tostring' < /dev/null) || return 1
+  t=$(GH_REPO=${1#github.com/} gh_run --timeout 30 api "repos/${1#*/}/issues/$2/events" --hostname "${1%%/*}" --paginate --jq '.[] | select(.event == "renamed") | .rename.from | tostring' < /dev/null) || return 1
   printf '%s\n' "${t%%$'\n'*}"
 }
 # <id> <at> <number> <repository link>: exit 0 when issue <number> of the repository, read from GitHub now, is @<at> of
@@ -227,7 +228,7 @@ pffound() {
   w=$(planbatch "$1" | jq -c --argjson a "$2" '.[]? | select(.at == $a) | {title, body}') && [ -n "$w" ] \
     || { plandie "plan $1: @$2 of its frozen batch could not be read; nothing changed" 1; return; }
   r=${4#https://}
-  v=$(GH_REPO=${r#github.com/} timeout 30 gh issue view "$3" --json title,body,createdAt < /dev/null) || { plandie "plan $1: #$3 could not be read from GitHub; nothing changed" 1; return; }
+  v=$(GH_REPO=${r#github.com/} gh_run --timeout 30 issue view "$3" --json title,body,createdAt < /dev/null) || { plandie "plan $1: #$3 could not be read from GitHub; nothing changed" 1; return; }
   jq -e --argjson w "$w" "$same"' same($w)' <<<"$v" > /dev/null \
     || { plandie "plan $1: #$3 is not @$2: its title or body is not those of @$2, \"$(jq -r .title <<<"$w")\", as plan file files it; nothing changed. Look on GitHub for @$2 again"; return; }
   # An earlier filing of the same plan in this repository (its journal removed) filed the same title and body: only an
@@ -281,7 +282,7 @@ pffound() {
   # start t, the ambiguous and pending issues of filings that began at t or later each need an issue opened at t or
   # later, #$3 left out.
   local l=1000
-  while y=$(GH_REPO=${r#github.com/} timeout $((l * 3 / 50)) gh issue list --state all --limit "$l" --json number,title,body,createdAt < /dev/null) \
+  while y=$(GH_REPO=${r#github.com/} gh_run --timeout $((l * 3 / 50)) issue list --state all --limit "$l" --json number,title,body,createdAt < /dev/null) \
     || { plandie "plan $1: the issues of its repository could not be read from GitHub, so #$3 cannot be told from the issues of plan $ow; nothing changed" 1; return; }
     jq -e --argjson l "$l" --argjson t "$(jq min <<<"$need")" 'length >= $l and all(.[]; (.createdAt | fromdateiso8601) >= $t)' <<<"$y" > /dev/null
   do l=$((l * 4)); done
