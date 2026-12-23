@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Project wizard page (?tab=rules&view=add-project): add an existing project on the build machine
-// with its issue tracker through the admin-only /api/projects/* routes.
+// Project wizard page (?tab=rules&view=add-project): add an existing project or create a new project
+// on the build machine with its issue tracker through the admin-only /api/projects/* routes.
 // Loaded through DASH_PARTS in panels/index.js and wired by panels/rules.js (DASH_APP.use).
 // Reuses onbStudio() / onboard-* layout classes from parts/rules-setup.js, tracker form helpers
-// from parts/rules-tracker.js, and pure state/validation helpers from parts/project-wizard-state.js.
+// from parts/rules-tracker.js, pure state/validation helpers from parts/project-wizard-state.js,
+// and new-project UI/options helpers from parts/project-wizard-create.js.
 (() => {
   'use strict';
 
@@ -18,6 +19,11 @@
   ];
   const STEP_LABELS = {
     check: 'Check repository and tools',
+    mkdir: 'Create project folder',
+    copy: 'Copy starter files',
+    'first-commit': 'Create first commit',
+    repository: 'Create repository',
+    push: 'Push first commit',
     clone: 'Clone repository',
     credential: 'Save tracker credential',
     setup: 'Configure project',
@@ -28,10 +34,12 @@
 
   let sh = null;
   let ps = null;
+  let pc = null;
   let rootEl = null;
   let lastCtx = null;
   let lastView = false;
   let lastAdmin = false;
+  let lastStep = null;
   let pollTimer = null;
   let pollInFlight = false;
   let pollGen = 0;
@@ -91,6 +99,14 @@
 
   const isWizardView = () => Boolean(window.DASH_APP && window.DASH_APP.tab === 'rules' && paramOf('view') === 'add-project');
 
+  function invalidateTest(st) {
+    testGen += 1;
+    st.testing = false;
+    st.testResult = null;
+    st.testTime = null;
+    st.testError = null;
+  }
+
   function freshTrackerState() {
     const tf = trackerForm();
     const draft = tf ? tf.fromTracker({ type: 'github' }) : { type: 'github', host: 'github.com', repo: '' };
@@ -104,19 +120,15 @@
       showTestOk: true,
       onTest: runTestConnection,
       onChange: () => {
-        testGen += 1;
-        W.tracker.testing = false;
-        W.tracker.testResult = null; W.tracker.testTime = null; W.tracker.testError = null;
+        invalidateTest(W.tracker);
         W.needsToken = W.tracker.authMethod === 'token' && !W.tracker.tokenDraft.trim();
         W.fieldErrors.delete('tracker');
         ps.saveDraft(W, W.tracker);
         render();
       },
       onInput: () => {
-        testGen += 1;
         const hadTest = Boolean(W.tracker.testing || W.tracker.testResult || W.tracker.testTime || W.tracker.testError);
-        W.tracker.testing = false;
-        W.tracker.testResult = null; W.tracker.testTime = null; W.tracker.testError = null;
+        invalidateTest(W.tracker);
         W.needsToken = W.tracker.authMethod === 'token' && !W.tracker.tokenDraft.trim();
         W.fieldErrors.delete('tracker');
         ps.saveDraft(W, W.tracker);
@@ -127,12 +139,23 @@
   }
 
   const W = {
-    step: 0, maxStep: 0, target: '', targetDir: '', mode: 'folder',
+    step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', mode: 'folder',
+    createName: '', createFolder: '', createFolderTouched: false, folderBase: '',
+    starterChoice: '', templateUrl: '', homeChoice: 'github', homeUrl: '', repoPublic: false,
+    trackerHomeSynced: null, lastAutoRepo: '',
+    starters: [], github: null, optionsLoaded: false, optionsLoading: false, optionsError: null,
+    githubLoading: false, termChecked: false, termOn: false,
     inspecting: false, inspectResult: null, inspectedTarget: '',
     projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: null, needsToken: false,
     starting: false, startError: null, jobId: null, job: null, jobError: null,
     retrying: false, retryToken: '', fieldErrors: new Map(), draftLoaded: false,
   };
+
+  const currentInspect = () => (W.flow === 'create' ? null : W.inspectResult);
+  const currentName = () => (W.flow === 'create' ? W.createName : W.projectName);
+  const currentRemoteUrl = () => (W.flow === 'create'
+    ? (W.homeChoice === 'url' && W.homeUrl.trim() ? W.homeUrl.trim() : null)
+    : (W.inspectResult && W.inspectResult.remoteUrl ? W.inspectResult.remoteUrl : null));
 
   function ensureTracker() {
     if (!W.tracker) W.tracker = freshTrackerState();
@@ -141,11 +164,25 @@
 
   const apiCall = (url, opts) => trackerForm().apiJson(url, opts);
 
+  function isPlannedGithubRepo(st) {
+    if (W.flow !== 'create' || W.homeChoice !== 'github' || !st || !st.draft || st.draft.type !== 'github') return false;
+    const host = (st.draft.host || '').trim().toLowerCase();
+    if (host && host !== 'github.com') return false;
+    const repo = (st.draft.repo || '').trim().toLowerCase();
+    const planned = W.github && W.github.account && W.createName.trim()
+      ? `${W.github.account}/${W.createName.trim()}`.toLowerCase()
+      : '';
+    return !repo || (Boolean(planned) && repo === planned);
+  }
+
+  const testAuthOnly = (st) => isPlannedGithubRepo(st) && st.authMethod === 'cli';
+
   function trackerTestKey(st, tf) {
     return JSON.stringify({
       tracker: tf.toPackTracker(st.draft),
       auth: tf.buildAuthPayload(st),
-      remoteUrl: W.inspectResult && W.inspectResult.remoteUrl ? W.inspectResult.remoteUrl : null,
+      remoteUrl: currentRemoteUrl(),
+      authOnly: testAuthOnly(st),
     });
   }
 
@@ -214,9 +251,7 @@
     st.detected = det;
     st.remoteUrl = data.remoteUrl || null;
     if (targetChanged) {
-      testGen += 1;
-      st.testing = false;
-      st.testResult = null; st.testTime = null; st.testError = null;
+      invalidateTest(st);
       if (tf) {
         const dt = det && det.tracker && det.tracker.type ? det.tracker.type : 'github';
         st.draft = tf.defaultDraftFor(dt, st, W.projectName);
@@ -283,31 +318,37 @@
       return;
     }
     const reqGen = ++testGen;
+    const authOnly = testAuthOnly(st);
     const reqKey = trackerTestKey(st, tf);
     st.testing = true; st.testError = null; st.testResult = null;
     render();
     const body = { tracker: tf.toPackTracker(st.draft) };
     const auth = tf.buildAuthPayload(st);
+    const remoteUrl = currentRemoteUrl();
     if (auth) body.auth = auth;
-    if (W.inspectResult && W.inspectResult.remoteUrl) body.remoteUrl = W.inspectResult.remoteUrl;
+    if (remoteUrl) body.remoteUrl = remoteUrl;
+    if (authOnly) body.authOnly = true;
     apiCall('/api/projects/test', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
     }).then((r) => {
-      if (reqGen !== testGen || trackerTestKey(st, tf) !== reqKey) return;
+      if (reqGen !== testGen) return;
       st.testing = false;
+      if (trackerTestKey(st, tf) !== reqKey) { render(); return; }
       if (!r.ok) { st.testError = r.data.error || `Connection test failed (HTTP ${r.status}).`; st.testResult = null; }
       else { st.testResult = r.data; st.testTime = new Date().toLocaleTimeString(); }
       render();
     }).catch(() => {
-      if (reqGen !== testGen || trackerTestKey(st, tf) !== reqKey) return;
-      st.testing = false; st.testError = 'Connection test request failed.'; render();
+      if (reqGen !== testGen) return;
+      st.testing = false;
+      if (trackerTestKey(st, tf) !== reqKey) { render(); return; }
+      st.testError = 'Connection test request failed.'; render();
     });
   }
 
   function runStart() {
     const st = ensureTracker();
     if (W.starting || !isAdmin()) return;
-    if (st.draft.type !== 'local' && st.authMethod === 'token' && !st.tokenDraft.trim()) {
+    if (ps.usesAuthPayload(W, st) && st.authMethod === 'token' && !st.tokenDraft.trim()) {
       W.startError = 'Enter your token again before setting up the project.';
       render();
       return;
@@ -326,8 +367,10 @@
         return;
       }
       const id = r.data.id;
-      const dir = (ps.usesTargetDir(W) && W.targetDir.trim()) || W.target.trim();
-      const job = { id, state: r.data.state || 'running', name: W.projectName.trim(), targetDir: dir, steps: [] };
+      const dir = W.flow === 'create'
+        ? W.createFolder.trim()
+        : (ps.usesTargetDir(W) && W.targetDir.trim()) || W.target.trim();
+      const job = { id, state: r.data.state || 'running', name: currentName().trim(), targetDir: dir, steps: [] };
       st.tokenDraft = '';
       clearState();
       W.jobId = id; W.job = job; W.step = 5; W.maxStep = 5;
@@ -360,7 +403,10 @@
     draftPos = null;
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
-      step: 0, maxStep: 0, target: '', targetDir: '', mode: 'folder',
+      step: 0, maxStep: 0, flow: 'add', target: '', targetDir: '', mode: 'folder',
+      createName: '', createFolder: '', createFolderTouched: false,
+      starterChoice: W.starters.length ? W.starters[0] : '', templateUrl: '',
+      homeChoice: 'github', homeUrl: '', repoPublic: false, trackerHomeSynced: null, lastAutoRepo: '',
       inspecting: false, inspectResult: null, inspectedTarget: '',
       projectName: '', qAnswers: {}, projectAdvOpen: false, tracker: freshTrackerState(),
       needsToken: false, starting: false, startError: null,
@@ -385,6 +431,7 @@
   }
 
   function canLeaveRepo() {
+    if (W.flow === 'create') return ps.validateCreateRepo(W, W.fieldErrors);
     if (!checkTargetFields()) return false;
     if (!W.inspectResult || W.target.trim() !== W.inspectedTarget) {
       W.fieldErrors.set('target', 'Click Next to check this repository before continuing.');
@@ -394,13 +441,21 @@
   }
 
   function onNext() {
-    if (W.step === 0) { W.step = 1; W.maxStep = Math.max(W.maxStep, 1); ps.saveDraft(W, ensureTracker()); render(); focusFirst(); }
-    else if (W.step === 1) runInspect();
-    else if (W.step === 2) {
-      if (!ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors)) { render(); return; }
+    if (W.step === 0) {
+      W.step = 1; W.maxStep = Math.max(W.maxStep, 1);
+      if (W.flow === 'create') pc.loadOptions('init');
+      ps.saveDraft(W, ensureTracker()); render(); focusFirst();
+    } else if (W.step === 1) {
+      if (W.flow === 'create') {
+        if (!ps.validateCreateRepo(W, W.fieldErrors)) { render(); return; }
+        pc.syncCreateTracker();
+        W.step = 2; W.maxStep = Math.max(W.maxStep, 2); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
+      } else runInspect();
+    } else if (W.step === 2) {
+      if (!ps.validateTracker(ensureTracker(), currentInspect(), W.fieldErrors, W, trackerForm())) { render(); return; }
       W.step = 3; W.maxStep = Math.max(W.maxStep, 3); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     } else if (W.step === 3) {
-      if (!ps.validateProject(W.projectName, W.qAnswers, W.inspectResult, W.fieldErrors)) { render(); return; }
+      if (!ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors)) { render(); return; }
       W.step = 4; W.maxStep = Math.max(W.maxStep, 4); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     }
   }
@@ -419,8 +474,9 @@
     if (idx > W.step) {
       for (let s = W.step; s < idx; s += 1) {
         if (s === 1 && !canLeaveRepo()) { W.step = 1; render(); return; }
-        if (s === 2 && !ps.validateTracker(ensureTracker(), W.inspectResult, W.fieldErrors)) { W.step = 2; render(); return; }
-        if (s === 3 && !ps.validateProject(W.projectName, W.qAnswers, W.inspectResult, W.fieldErrors)) { W.step = 3; render(); return; }
+        if (s === 1 && W.flow === 'create') pc.syncCreateTracker();
+        if (s === 2 && !ps.validateTracker(ensureTracker(), currentInspect(), W.fieldErrors, W, trackerForm())) { W.step = 2; render(); return; }
+        if (s === 3 && !ps.validateProject(currentName(), W.qAnswers, currentInspect(), W.fieldErrors)) { W.step = 3; render(); return; }
       }
     }
     W.step = idx;
@@ -429,12 +485,40 @@
     focusFirst();
   }
 
+  function focusQuiet(target) {
+    if (!target) return;
+    if (lastCtx && typeof lastCtx.focusQuiet === 'function') lastCtx.focusQuiet(target);
+    else if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') window.DASH_FOCUS.focusQuiet(target);
+  }
+
+  function captureFocus(el) {
+    const a = document.activeElement;
+    if (!el || !a || !el.contains(a) || !a.dataset || !a.dataset.act) return null;
+    const canSel = (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && ['text', 'password', 'search', 'url'].includes(a.type)))
+      && typeof a.selectionStart === 'number' && typeof a.selectionEnd === 'number';
+    return {
+      act: a.dataset.act,
+      tag: a.tagName,
+      val: canSel ? a.value : null,
+      start: canSel ? a.selectionStart : null,
+      end: canSel ? a.selectionEnd : null,
+    };
+  }
+
+  function restoreFocus(el, saved) {
+    if (!el || !saved) return;
+    const next = Array.from(el.querySelectorAll('[data-act]')).find((n) => n.dataset.act === saved.act);
+    if (!next || next.disabled || next.tagName !== saved.tag) return;
+    focusQuiet(next);
+    if (saved.start !== null && next.value === saved.val && typeof next.setSelectionRange === 'function') {
+      next.setSelectionRange(saved.start, saved.end);
+    }
+  }
+
   function focusFirst() {
     if (!rootEl) return;
     const first = rootEl.querySelector('.onboard-body button:not([disabled]), .onboard-body input:not([disabled]), .onboard-body select:not([disabled])');
-    if (!first) return;
-    if (lastCtx && typeof lastCtx.focusQuiet === 'function') lastCtx.focusQuiet(first);
-    else if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') window.DASH_FOCUS.focusQuiet(first);
+    focusQuiet(first);
   }
 
   function errLine(key) {
@@ -465,14 +549,43 @@
   }
 
   function bodyStart() {
-    return [
-      hEl('h3', 'board-head', 'Start'),
-      hEl('p', 'board-from', 'Add an existing git repository on the build machine to Conveyor with its issue tracker. Nothing changes until you confirm Review.'),
-      hEl('p', 'board-from', 'Open issues that already exist start held, so Conveyor builds nothing until you release them.'),
-    ];
+    const grid = hEl('div', 'pw-choice-grid');
+    grid.setAttribute('role', 'radiogroup');
+    grid.setAttribute('aria-label', 'Project setup mode');
+    [
+      ['add', 'Add an existing project', 'Connect a git repository that already exists.'],
+      ['create', 'Create a new project', 'Start from a starter or template repository.'],
+    ].forEach(([val, label, desc]) => {
+      grid.append(pc.choiceCard(label, desc, `pw-flow-${val}`, W.flow === val, () => {
+        if (W.flow === val) return;
+        testGen += 1;
+        W.flow = val;
+        W.trackerHomeSynced = null;
+        W.lastAutoRepo = '';
+        W.inspectedTarget = '';
+        W.inspectResult = null;
+        W.tracker = freshTrackerState();
+        W.needsToken = false;
+        W.fieldErrors.clear();
+        W.startError = null;
+        W.maxStep = Math.min(W.maxStep, 1);
+        if (val === 'create') pc.loadOptions('init');
+        ps.saveDraft(W, ensureTracker());
+        render();
+      }));
+    });
+    const note = W.flow === 'create'
+      ? 'Create a new project from a starter or template repository. Nothing changes until you confirm Review.'
+      : 'Add an existing git repository on the build machine to Conveyor with its issue tracker. Nothing changes until you confirm Review.';
+    const out = [hEl('h3', 'board-head', 'Start'), grid, hEl('p', 'board-from', note)];
+    if (W.flow === 'add') {
+      out.push(hEl('p', 'board-from', 'Open issues that already exist start held, so Conveyor builds nothing until you release them.'));
+    }
+    return out;
   }
 
   function bodyRepo() {
+    if (W.flow === 'create') return pc.bodyCreateRepo(() => rootEl);
     const seg = hEl('div', 'tracker-seg');
     seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Repository source');
     [['folder', 'Folder on build machine'], ['url', 'Address to clone']].forEach(([val, label]) => {
@@ -506,21 +619,67 @@
     return out;
   }
 
+  function ghTrackerAuthBlock(tf, st) {
+    const p = tf.provOf(st.draft.type);
+    if (!p.cliLabel) {
+      const msg = `${p.name} needs a token or environment variable, which cannot be saved with Create on GitHub. Go back to Repository and choose Use an empty repository.`;
+      const note = hEl('div', 'tracker-banner tracker-banner-warn', msg);
+      note.setAttribute('role', 'status');
+      return note;
+    }
+    const msg = st.draft.type === 'github'
+      ? 'Uses the GitHub CLI login (`conveyor login gh`). Token and environment-variable profiles are not supported here; choose Use an empty repository in Repository to save one.'
+      : `Uses the host CLI login (${p.cliLabel}). Token and environment-variable profiles are not supported here; choose Use an empty repository in Repository to save one.`;
+    const box = hEl('div', 'pw-section');
+    const note = fillText(hEl('div', 'tracker-banner tracker-banner-warn'), msg);
+    note.setAttribute('role', 'status');
+    box.append(note);
+    if (st.authMethod !== 'cli') {
+      box.append(mkBtn('Use host CLI login', 'btn-quiet', 'pw-use-cli', 'Switch back to host CLI login', () => {
+        st.authMethod = 'cli'; st.tokenDraft = ''; st.authRef = ''; delete st.draft.authRef;
+        W.needsToken = false; W.fieldErrors.delete('tracker');
+        invalidateTest(st);
+        ps.saveDraft(W, st);
+        render();
+      }));
+    }
+    return box;
+  }
+
   function bodyTracker() {
     const tf = trackerForm(), st = ensureTracker();
     const out = [hEl('h3', 'board-head', 'Issue tracker')];
     if (!tf) { out.push(hEl('p', 'tracker-hint', 'Issue tracker form is not loaded.')); return out; }
-    if (W.inspectResult && W.inspectResult.hasUncommittedChanges) {
+    if (W.flow !== 'create' && W.inspectResult && W.inspectResult.hasUncommittedChanges) {
       out.push(hEl('div', 'tracker-banner tracker-banner-warn', 'Warning: this folder has changes that are not committed.'));
     }
-    if (W.needsToken && st.authMethod === 'token' && !st.tokenDraft.trim()) {
+    if (W.needsToken && ps.usesAuthPayload(W, st) && st.authMethod === 'token' && !st.tokenDraft.trim()) {
       const note = hEl('div', 'tracker-banner tracker-banner-warn', 'Enter your token again. The reload did not keep it.');
+      note.setAttribute('role', 'status'); out.push(note);
+    }
+    const localHome = W.flow === 'create' && W.homeChoice === 'local';
+    const ghHome = W.flow === 'create' && W.homeChoice === 'github';
+    if (localHome) {
+      const note = hEl('div', 'tracker-banner tracker-banner-warn', 'Projects kept on this machine only must use the Local Markdown tracker. Go back to Repository and choose Create on GitHub or Use an empty repository to use another tracker.');
       note.setAttribute('role', 'status'); out.push(note);
     }
     const grid = hEl('div', 'tracker-provider-grid');
     grid.setAttribute('role', 'radiogroup'); grid.setAttribute('aria-label', 'Issue tracker provider');
-    tf.PROVIDERS.forEach((p) => grid.append(tf.renderProviderCard(hEl, '', st, p)));
-    out.push(grid, tf.renderConnection(hEl, '', st), errLine('tracker'), tf.authControls(hEl, '', st), errLine('token'), tf.renderAdvanced(hEl, '', st), tf.renderTestBox(hEl, '', st));
+    tf.PROVIDERS.forEach((p) => {
+      const card = tf.renderProviderCard(hEl, '', st, p);
+      if (localHome && p.id !== 'local') {
+        card.disabled = true;
+        card.title = 'Not available with Keep on this machine only';
+      } else if (ghHome && !p.cliLabel && p.id !== 'local') {
+        card.disabled = true;
+        card.title = 'Not available with Create on GitHub';
+      }
+      grid.append(card);
+    });
+    const authBlock = (ghHome && st.draft.type !== 'local')
+      ? ghTrackerAuthBlock(tf, st)
+      : tf.authControls(hEl, '', st);
+    out.push(grid, tf.renderConnection(hEl, '', st), errLine('tracker'), authBlock, errLine('token'), tf.renderAdvanced(hEl, '', st), tf.renderTestBox(hEl, '', st));
     return out.filter(Boolean);
   }
 
@@ -546,6 +705,17 @@
   function bodyProject() {
     const out = [hEl('h3', 'board-head', 'Project')];
     const mainGrid = hEl('div', 'tracker-form-grid');
+    if (W.flow === 'create') {
+      mainGrid.append(textField('Project name', W.createName, 'my-project', 'pw-name', 'name', (v) => {
+        W.createName = v;
+        if (!W.createFolderTouched) W.createFolder = ps.proposeCreateFolder(v, W.folderBase);
+        pc.syncCreateTracker();
+        W.fieldErrors.delete('name');
+        ps.saveDraft(W, ensureTracker());
+      }));
+      out.push(mainGrid);
+      return out;
+    }
     mainGrid.append(textField('Project name', W.projectName, 'my-project', 'pw-name', 'name',
       (v) => { W.projectName = v; W.fieldErrors.delete('name'); ps.saveDraft(W, ensureTracker()); }));
     const qs = ps.questionsOf(W.inspectResult);
@@ -566,6 +736,7 @@
 
   function reviewAuthSummary(st) {
     if (st.draft.type === 'local') return 'No account needed.';
+    if (W.flow === 'create' && W.homeChoice === 'github' && st.draft.type === 'github') return 'GitHub CLI login (conveyor login gh)';
     if (st.authMethod === 'cli') return 'Host CLI login';
     if (st.authMethod === 'env') return `Environment variable ${st.envVar || ''}`;
     return `Local token store (${st.authRef || st.draft.authRef || 'default'}, 0600 file only)`;
@@ -576,21 +747,31 @@
     const pack = tf ? tf.toPackTracker(st.draft) : { type: st.draft.type };
     const coord = [pack.host, pack.org, pack.project, pack.repo, pack.team].filter(Boolean).join(' / ');
     const provName = tf ? tf.provOf(st.draft.type).name : st.draft.type;
-    const out = [hEl('h3', 'board-head', 'Review'), hEl('p', 'tracker-banner tracker-banner-ok', 'Nothing has changed yet. Open issues that already exist will start held.')];
-    if (W.inspectResult && W.inspectResult.hasUncommittedChanges) out.push(hEl('div', 'tracker-banner tracker-banner-warn', 'Warning: this folder has changes that are not committed.'));
+    const isCreate = W.flow === 'create';
+    const banner = isCreate
+      ? 'Nothing has changed yet.'
+      : 'Nothing has changed yet. Open issues that already exist will start held.';
+    const out = [hEl('h3', 'board-head', 'Review'), hEl('p', 'tracker-banner tracker-banner-ok', banner)];
+    if (!isCreate && W.inspectResult && W.inspectResult.hasUncommittedChanges) out.push(hEl('div', 'tracker-banner tracker-banner-warn', 'Warning: this folder has changes that are not committed.'));
     if (W.startError) { const er = hEl('div', 'tracker-banner tracker-banner-bad', W.startError); er.setAttribute('role', 'alert'); out.push(er); }
-    if (st.draft.type !== 'local' && st.authMethod === 'token' && !st.tokenDraft.trim()) {
+    if (ps.usesAuthPayload(W, st) && st.authMethod === 'token' && !st.tokenDraft.trim()) {
       const warn = hEl('div', 'tracker-banner tracker-banner-warn', 'Enter your token again before setting up the project. It was not kept across reload.');
       warn.setAttribute('role', 'status');
       const wrap = textField('Token', st.tokenDraft, 'Paste token', 'pw-review-token', null, (v) => { st.tokenDraft = v; W.needsToken = !v.trim(); W.startError = null; }, 'password');
       wrap.prepend(warn); out.push(wrap);
     }
     const list = hEl('dl', 'pw-review-list'), row = (k, v) => list.append(hEl('dt', 'tracker-label', k), hEl('dd', 'board-from', v));
-    row('Project name', W.projectName.trim()); row('Repository', W.target.trim());
-    if (ps.usesTargetDir(W) && W.targetDir.trim()) row('Target folder', W.targetDir.trim());
+    if (isCreate) {
+      pc.appendReviewRows(row);
+    } else {
+      row('Project name', W.projectName.trim()); row('Repository', W.target.trim());
+      if (ps.usesTargetDir(W) && W.targetDir.trim()) row('Target folder', W.targetDir.trim());
+    }
     row('Issue tracker', coord ? `${provName} (${coord})` : provName); row('Authentication', reviewAuthSummary(st));
-    const args = ps.buildSetupArgs(W.qAnswers, W.inspectResult);
-    row('Setup flags', args.length ? args.join(' ') : 'Defaults');
+    if (!isCreate) {
+      const args = ps.buildSetupArgs(W.qAnswers, W.inspectResult);
+      row('Setup flags', args.length ? args.join(' ') : 'Defaults');
+    }
     out.push(list);
     return out;
   }
@@ -736,23 +917,28 @@
     if (!el) return;
     if (!isWizardView()) {
       if (lastView) stopPolling();
-      lastView = false; lastAdmin = false; el.hidden = true;
+      lastView = false; lastAdmin = false; lastStep = null; el.hidden = true;
       return;
     }
     const admin = isAdmin(), entering = !lastView || !lastAdmin;
     lastView = true; lastAdmin = admin; el.hidden = false;
     if (!admin) {
       stopPolling();
+      lastStep = null;
       el.replaceChildren(hEl('h2', 'onboard-title', 'Add a project'), hEl('p', 'board-from', 'An admin is needed to add a project.'));
       return;
     }
     ps.loadDraft(W, paramOf('job'), freshTrackerState, trackerForm());
+    if (!W.optionsError) pc.loadOptions('init');
     syncJobFromUrl(entering);
     needsRender = false;
+    const savedFocus = lastStep === W.step ? captureFocus(el) : null;
+    lastStep = W.step;
     const body = hEl('div', 'onboard-body');
     const builders = [bodyStart, bodyRepo, bodyTracker, bodyProject, bodyReview, bodySetup];
     body.append(...builders[W.step]());
     el.replaceChildren(buildStudio(body, buildFoot()));
+    restoreFocus(el, savedFocus);
   }
 
   function refresh() {
@@ -777,6 +963,11 @@
   window.DASH_APP.part('project-wizard', (shared) => {
     sh = shared;
     ps = window.DASH_APP.use('project-wizard-state');
+    pc = window.DASH_APP.use('project-wizard-create').create({
+      W, ps, hEl, mkBtn, textField, errLine, fillText, trackerForm,
+      apiCall, isAdmin, isWizardView, ensureTracker, invalidateTest, hostName,
+      syncStepNav, render, lastCtxOf: () => lastCtx,
+    });
     const api = { redraw: refresh, reset: resetWizard, resetIfJob };
     window.DASH_APP.projectWizard = api;
     window.DASH_APP.overlay({ part: 'rules', draw(_d, ctx) { lastCtx = ctx; refresh(); } });

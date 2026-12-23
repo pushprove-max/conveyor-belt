@@ -26,6 +26,31 @@
   }
 
   const usesTargetDir = (W) => W.mode === 'url' || looksLikeUrl(W.target);
+  const starterLabel = (id) => {
+    const s = strOr(id).trim();
+    return s ? `${s.charAt(0).toUpperCase()}${s.slice(1)} starter` : '';
+  };
+  const proposeCreateFolder = (name, folderBase) => {
+    const clean = strOr(name).trim();
+    const base = strOr(folderBase).trim().replace(/\/+$/, '');
+    if (!clean || !NAME_RE.test(clean) || clean === '.' || clean === '..') return '';
+    if (!base || !isAbsPathNoDotDot(base)) return '';
+    return `${base}/${clean}`;
+  };
+  const usesAuthPayload = (W, st) => Boolean(
+    st && st.draft && st.draft.type !== 'local'
+    && !(W && W.flow === 'create' && (W.homeChoice === 'github' || W.homeChoice === 'local'))
+  );
+  const hasCtrl = (raw) => {
+    for (let i = 0; i < raw.length; i += 1) {
+      const c = raw.charCodeAt(i);
+      if (c < 32 || c === 127) return true;
+    }
+    return false;
+  };
+  const isAbsPathNoDotDot = (raw) => (
+    typeof raw === 'string' && raw.startsWith('/') && !raw.split('/').includes('..') && !hasCtrl(raw)
+  );
 
   function safeTrackerDraft(st) {
     return {
@@ -44,15 +69,26 @@
     const payload = {
       step: W.step,
       maxStep: W.maxStep,
+      flow: W.flow === 'create' ? 'create' : 'add',
       target: W.target,
       targetDir: W.targetDir,
       mode: W.mode,
+      createName: W.createName,
+      createFolder: W.createFolder,
+      createFolderTouched: Boolean(W.createFolderTouched),
+      starterChoice: W.starterChoice,
+      templateUrl: W.templateUrl,
+      homeChoice: W.homeChoice,
+      homeUrl: W.homeUrl,
+      repoPublic: Boolean(W.repoPublic),
+      trackerHomeSynced: W.trackerHomeSynced || null,
+      lastAutoRepo: strOr(W.lastAutoRepo),
       inspectResult: W.inspectResult,
       inspectedTarget: W.inspectedTarget,
       projectName: W.projectName,
       qAnswers: W.qAnswers,
       tracker: safeTrackerDraft(st),
-      needsToken: st.authMethod === 'token',
+      needsToken: st.authMethod === 'token' && usesAuthPayload(W, st),
     };
     try {
       window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
@@ -96,20 +132,91 @@
     if (!data) return false;
     W.step = intIn(data.step, 0, 4, 0);
     W.maxStep = intIn(data.maxStep, W.step, 4, W.step);
+    W.flow = data.flow === 'create' ? 'create' : 'add';
     W.target = strOr(data.target);
     W.targetDir = strOr(data.targetDir);
     W.mode = data.mode === 'url' ? 'url' : 'folder';
+    W.createName = strOr(data.createName);
+    W.createFolder = strOr(data.createFolder);
+    W.createFolderTouched = Boolean(data.createFolderTouched);
+    W.starterChoice = strOr(data.starterChoice);
+    W.templateUrl = strOr(data.templateUrl);
+    W.homeChoice = data.homeChoice === 'url' || data.homeChoice === 'local' ? data.homeChoice : 'github';
+    W.homeUrl = strOr(data.homeUrl);
+    W.repoPublic = Boolean(data.repoPublic);
+    W.trackerHomeSynced = data.trackerHomeSynced ? strOr(data.trackerHomeSynced) : null;
+    W.lastAutoRepo = strOr(data.lastAutoRepo);
     W.inspectResult = objOrNull(data.inspectResult);
     W.inspectedTarget = strOr(data.inspectedTarget);
-    if (!W.inspectResult || W.target.trim() !== W.inspectedTarget) {
+    if (W.flow === 'create') {
+      if (!W.createName.trim() || !W.createFolder.trim()) {
+        W.maxStep = Math.min(W.maxStep, 1);
+        W.step = Math.min(W.step, W.maxStep);
+      }
+    } else if (!W.inspectResult || W.target.trim() !== W.inspectedTarget) {
       W.maxStep = Math.min(W.maxStep, 1);
       W.step = Math.min(W.step, W.maxStep);
     }
     W.projectName = strOr(data.projectName);
     W.qAnswers = objOrNull(data.qAnswers) || {};
     W.tracker = restoreTracker(makeTracker(), objOrNull(data.tracker), W.inspectResult, tf);
-    W.needsToken = Boolean(data.needsToken) || W.tracker.authMethod === 'token';
+    W.needsToken = Boolean(data.needsToken) || (W.tracker.authMethod === 'token' && usesAuthPayload(W, W.tracker));
     return true;
+  }
+
+  function validateCreateStarter(W, fieldErrors) {
+    if (W.starterChoice === 'template') {
+      const tpl = strOr(W.templateUrl).trim();
+      if (!tpl) { fieldErrors.set('templateUrl', 'Enter a template repository address.'); return false; }
+      if (!looksLikeUrl(tpl)) { fieldErrors.set('templateUrl', 'Enter an https or ssh template address.'); return false; }
+      return true;
+    }
+    if (!W.starterChoice) { fieldErrors.set('starter', 'Choose a starter or template.'); return false; }
+    return true;
+  }
+
+  function validateCreateHome(W, fieldErrors) {
+    if (W.homeChoice === 'url') {
+      const homeUrl = strOr(W.homeUrl).trim();
+      if (!homeUrl) { fieldErrors.set('homeUrl', 'Enter the empty repository address.'); return false; }
+      if (!looksLikeUrl(homeUrl)) { fieldErrors.set('homeUrl', 'Enter an https or ssh repository address.'); return false; }
+      return true;
+    }
+    if (W.homeChoice === 'github') {
+      if (W.githubLoading) { fieldErrors.set('home', 'Checking GitHub sign-in…'); return false; }
+      if (W.optionsError) { fieldErrors.set('home', W.optionsError); return false; }
+      if (!W.github || W.github.signedIn !== true) {
+        fieldErrors.set('home', W.github && W.github.installed === false
+          ? 'Install the GitHub CLI and run conveyor login gh before continuing.'
+          : 'Sign in to GitHub with conveyor login gh before continuing.');
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function validateCreateRepo(W, fieldErrors) {
+    let ok = true;
+    fieldErrors.clear();
+    const name = strOr(W.createName).trim();
+    if (!name) {
+      fieldErrors.set('createName', 'Enter a project name.');
+      ok = false;
+    } else if (!NAME_RE.test(name) || name === '.' || name === '..') {
+      fieldErrors.set('createName', 'Project name may only use letters, numbers, dots, underscores, and hyphens.');
+      ok = false;
+    }
+    const folder = strOr(W.createFolder).trim();
+    if (!folder) {
+      fieldErrors.set('createFolder', 'Enter a folder path on the build machine.');
+      ok = false;
+    } else if (!isAbsPathNoDotDot(folder)) {
+      fieldErrors.set('createFolder', 'Enter an absolute folder path without .. segments.');
+      ok = false;
+    }
+    if (!validateCreateStarter(W, fieldErrors)) ok = false;
+    if (!validateCreateHome(W, fieldErrors)) ok = false;
+    return ok;
   }
 
   function trackerCoordError(d, hasRemote) {
@@ -123,13 +230,35 @@
     return req[d.type] ? req[d.type]() : null;
   }
 
-  function validateTracker(st, inspectResult, fieldErrors) {
+  function createHomeTrackerError(d, st, W, tf) {
+    if (!W || W.flow !== 'create') return null;
+    if (W.homeChoice === 'local' && d.type !== 'local') {
+      return 'Projects kept on this machine only must use the Local Markdown tracker. Go back to Repository and choose Create on GitHub or Use an empty repository to use another tracker.';
+    }
+    if (W.homeChoice === 'github' && d.type !== 'local') {
+      const hasCli = tf ? Boolean(tf.provOf(d.type).cliLabel) : d.type !== 'linear';
+      if (!hasCli) {
+        const name = tf ? tf.provOf(d.type).name : d.type;
+        return `${name} needs a token or environment variable, which cannot be saved with Create on GitHub. Go back to Repository and choose Use an empty repository.`;
+      }
+      if (st.authMethod === 'token' || st.authMethod === 'env') {
+        return 'Token and environment-variable credentials cannot be saved with Create on GitHub. Use the host CLI login, or go back to Repository and choose Use an empty repository.';
+      }
+    }
+    return null;
+  }
+
+  function validateTracker(st, inspectResult, fieldErrors, W, tf) {
     fieldErrors.delete('tracker');
     fieldErrors.delete('token');
     const d = st.draft;
-    const coordErr = trackerCoordError(d, Boolean(inspectResult && inspectResult.remoteUrl));
+    const homeErr = createHomeTrackerError(d, st, W, tf);
+    if (homeErr) { fieldErrors.set('tracker', homeErr); return false; }
+    const hasRemote = Boolean(inspectResult && inspectResult.remoteUrl)
+      || Boolean(W && W.flow === 'create' && (W.homeChoice === 'github' || (W.homeChoice === 'url' && strOr(W.homeUrl).trim())));
+    const coordErr = trackerCoordError(d, hasRemote);
     if (coordErr) { fieldErrors.set('tracker', coordErr); return false; }
-    if (d.type === 'local') return true;
+    if (W ? !usesAuthPayload(W, st) : d.type === 'local') return true;
     if (st.authMethod === 'token' && !st.tokenDraft.trim()) {
       fieldErrors.set('token', 'Enter your token to continue.');
       return false;
@@ -181,9 +310,30 @@
     return args;
   }
 
+  function buildCreatePayload(W, packTracker, authRef, token) {
+    const starter = W.starterChoice === 'template' ? W.templateUrl.trim() : W.starterChoice;
+    const home = W.homeChoice === 'url' ? W.homeUrl.trim() : W.homeChoice;
+    const answers = {
+      setupArgs: [],
+      tracker: packTracker,
+      ...(authRef ? { authRef } : {}),
+    };
+    return {
+      kind: 'create',
+      name: W.createName.trim(),
+      folder: W.createFolder.trim(),
+      starter,
+      home,
+      ...(W.homeChoice === 'github' ? { public: Boolean(W.repoPublic) } : {}),
+      answers,
+      ...(token ? { token } : {}),
+    };
+  }
+
   function buildStartPayload(W, st, tf) {
     const packTracker = tf ? tf.toPackTracker(st.draft) : { type: st.draft.type };
-    const auth = tf && typeof tf.buildAuthPayload === 'function' ? tf.buildAuthPayload(st) : null;
+    const allowAuth = W.flow !== 'create' || W.homeChoice === 'url';
+    const auth = allowAuth && tf && typeof tf.buildAuthPayload === 'function' ? tf.buildAuthPayload(st) : null;
     let authRef = null;
     let token = null;
     if (auth) {
@@ -194,6 +344,7 @@
     } else {
       delete packTracker.authRef;
     }
+    if (W.flow === 'create') return buildCreatePayload(W, packTracker, authRef, token);
     const dir = usesTargetDir(W) ? W.targetDir.trim() : '';
     const answers = {
       name: W.projectName.trim(),
@@ -209,9 +360,13 @@
     normalizeDetected,
     looksLikeUrl,
     usesTargetDir,
+    starterLabel,
+    proposeCreateFolder,
+    usesAuthPayload,
     saveDraft,
     clearDraft,
     loadDraft,
+    validateCreateRepo,
     validateTracker,
     questionsOf,
     validateProject,

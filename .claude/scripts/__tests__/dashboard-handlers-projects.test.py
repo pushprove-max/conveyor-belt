@@ -161,7 +161,9 @@ class ProjectsHandlerTests(unittest.TestCase):
 
         with (mock.patch.object(ds, 'host_argv', side_effect=spy_host_argv),
               mock.patch.object(ds, 'run_script', side_effect=fake_run)):
-            self.assertEqual(dh.get('/api/projects/options', self.adm).status, 200)
+            r_opts = dh.get('/api/projects/options', self.adm)
+            self.assertEqual(r_opts.status, 200)
+            self.assertEqual(r_opts.json().get('folderBase'), os.path.dirname(HM))
             self.assertEqual(dh.post('/api/projects/inspect', {'target': '/srv/repos/demo'}, self.adm).status, 200)
             self.assertEqual(dh.post('/api/projects/test', {
                 'tracker': {'type': 'github', 'repo': 'example/demo'},
@@ -562,6 +564,67 @@ PY
                 self.assertEqual(r.status, 400, f'{remote_url}: {r.text}')
                 self.assertNotIn(SECRET, r.text)
             spy_run.assert_not_called()
+
+
+    def test_options_folder_base_skips_root_and_bad_paths(self):
+        # Bug caught (E3): GET /api/projects/options proposed /repos/<name> instead of deriving a parent folder
+        # from host.json records, or returned '/' / traversed paths.
+        base_fn = ds._default_folder_base
+        self.assertEqual(base_fn({'root': '/demo', 'bad': '/a/../b', 'ok': '/home/u/work/app/'}), '/home/u/work')
+        self.assertIsNone(base_fn({'root': '/demo'}))
+        self.assertIsNone(base_fn({}))
+
+    def test_projects_post_test_auth_only_uses_check_tracker_and_validates(self):
+        # Bug caught (E11): POST /api/projects/test ran reach_check() on an uncreated GitHub repo instead of authOnly.
+        for bad in (
+            {'tracker': {'type': 'github'}, 'authOnly': 'yes'},
+            {'tracker': {'type': 'linear', 'team': 'ENG'}, 'authOnly': True},
+            {'tracker': {'type': 'github'}, 'auth': {'ref': 'gh-t', 'type': 'github', 'method': 'token', 'token': SECRET}, 'authOnly': True},
+        ):
+            with self.subTest(bad=bad), mock.patch.object(ds, 'run_script') as spy_run:
+                r = dh.post('/api/projects/test', bad, self.adm)
+                self.assertEqual(r.status, 400, r.text)
+                self.assertNotIn(SECRET, r.text)
+                spy_run.assert_not_called()
+
+        # Run the real _PROJECT_TEST_DRIVER -> pylib.project _check-tracker handoff with a fake gh on PATH.
+        bin_dir = os.path.join(dh.F, 'authonly-bin')
+        gh_path = os.path.join(bin_dir, 'gh')
+        # stub: simulate gh auth token succeeding while gh repo view fails for an uncreated GitHub repo.
+        dh.write(gh_path, '#!/usr/bin/env bash\nif [ "$1" = "auth" ] && [ "$2" = "token" ]; then echo "gho_fake"; exit 0; fi\necho "repo not found" >&2\nexit 1\n', 0o755)
+        gh_fail_dir = os.path.join(dh.F, 'authonly-bin-fail')
+        gh_fail = os.path.join(gh_fail_dir, 'gh')
+        # stub: simulate signed-out gh CLI so authOnly returns ok=False.
+        dh.write(gh_fail, '#!/usr/bin/env bash\necho "not logged into github" >&2\nexit 1\n', 0o755)
+
+        def run_local(extra_path):
+            def _fn(argv, timeout, env=None, stdin=None):
+                child_env = dict(os.environ, PATH=f'{extra_path}:{os.environ.get("PATH", "")}')
+                return subprocess.run(['bash', '-c', argv[-1]], input=stdin, env=child_env, capture_output=True, text=True, timeout=15, check=False)
+            return _fn
+
+        with mock.patch.object(ds, 'run_script', side_effect=run_local(bin_dir)):
+            r_ok = dh.post('/api/projects/test', {
+                'tracker': {'type': 'github', 'repo': 'octo-user/new-app', 'visibility': 'private'},
+                'authOnly': True,
+            }, self.adm)
+        self.assertEqual(r_ok.status, 200, r_ok.text)
+        ok_body = r_ok.json()
+        self.assertTrue(ok_body['ok'], ok_body)
+        self.assertEqual(ok_body['repo'], 'octo-user/new-app')
+        self.assertEqual([c['name'] for c in ok_body['checks']], ['auth', 'access', 'labels', 'visibility'])
+        self.assertTrue(all(c['ok'] for c in ok_body['checks']), ok_body)
+
+        with mock.patch.object(ds, 'run_script', side_effect=run_local(gh_fail_dir)):
+            r_bad = dh.post('/api/projects/test', {
+                'tracker': {'type': 'github', 'repo': 'octo-user/new-app'},
+                'authOnly': True,
+            }, self.adm)
+        self.assertEqual(r_bad.status, 200, r_bad.text)
+        bad_body = r_bad.json()
+        self.assertFalse(bad_body['ok'], bad_body)
+        self.assertFalse(bad_body['checks'][0]['ok'], bad_body)
+        self.assertIn('not logged into github', bad_body['checks'][0]['detail'])
 
 
 if __name__ == '__main__':

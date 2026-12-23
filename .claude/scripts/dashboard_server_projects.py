@@ -12,6 +12,7 @@
 import fcntl
 import json
 import os
+import posixpath
 import re
 import shlex
 import stat
@@ -42,7 +43,7 @@ _ADD_KEYS = frozenset({'kind', 'target', 'answers', 'token'})
 _CREATE_KEYS = frozenset({'kind', 'name', 'folder', 'starter', 'home', 'public', 'answers', 'token'})
 _ADD_ANSWER_KEYS = frozenset({'name', 'targetDir', 'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack'})
 _CREATE_ANSWER_KEYS = frozenset({'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack'})
-_TEST_KEYS = frozenset({'tracker', 'auth', 'remoteUrl'})
+_TEST_KEYS = frozenset({'tracker', 'auth', 'remoteUrl', 'authOnly'})
 _INSPECT_KEYS = frozenset({'target'})
 _RETRY_KEYS = frozenset({'id', 'token'})
 
@@ -62,6 +63,7 @@ engine = payload["engine"]
 cfg = dict(payload.get("tracker") or {"type": "github"})
 draft_auth = payload.get("auth")
 remote_url = payload.get("remoteUrl")
+auth_only = bool(payload.get("authOnly", False))
 ttype = cfg.get("type", "github")
 cfg["type"] = ttype
 
@@ -125,18 +127,26 @@ if isinstance(draft_auth, dict):
 tmpdir = tempfile.mkdtemp(prefix="conveyor-proj-test-")
 try:
     os.chmod(tmpdir, 0o700)
-    cfg_path = os.path.join(tmpdir, "tracker.json")
-    fd = os.open(cfg_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(cfg, fh, separators=(",", ":"))
-    cmd = ["bash", os.path.join(engine, "conveyor", "conveyor.sh"), "tracker", "test", "--config", cfg_path, "--json"]
-    if secret is not None:
-        cmd.append("--token-stdin")
-    run = subprocess.run(
-        cmd, cwd=tmpdir, env=env,
-        input=secret if secret is not None else None,
-        capture_output=True, text=True, timeout=40, check=False,
-    )
+    if auth_only:
+        spec_path = os.path.join(tmpdir, "spec.json")
+        fd = os.open(spec_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"tracker": cfg, "authOnly": True}, fh, separators=(",", ":"))
+        cmd = [sys.executable, "-S", "-m", "pylib.project", "_check-tracker", "--spec", spec_path]
+        run = subprocess.run(cmd, cwd=tmpdir, env=env, capture_output=True, text=True, timeout=40, check=False)
+    else:
+        cfg_path = os.path.join(tmpdir, "tracker.json")
+        fd = os.open(cfg_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, separators=(",", ":"))
+        cmd = ["bash", os.path.join(engine, "conveyor", "conveyor.sh"), "tracker", "test", "--config", cfg_path, "--json"]
+        if secret is not None:
+            cmd.append("--token-stdin")
+        run = subprocess.run(
+            cmd, cwd=tmpdir, env=env,
+            input=secret if secret is not None else None,
+            capture_output=True, text=True, timeout=40, check=False,
+        )
 finally:
     shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -149,6 +159,25 @@ if run.returncode != 2 and stdout.strip():
         parsed = None
     if isinstance(parsed, dict) and isinstance(parsed.get("checks"), list):
         checks = parsed["checks"]
+        if auth_only:
+            by_n = {c.get("name"): c for c in checks if isinstance(c, dict)}
+            if bool(by_n.get("auth", {}).get("ok")):
+                vis_hint = cfg.get("visibility")
+                vis_detail = f"{vis_hint} (set when repository is created)" if vis_hint in ("public", "private") else "set when repository is created"
+                checks = list(checks) + [
+                    {"name": "access", "ok": True, "detail": "skipped until repository is created"},
+                    {"name": "labels", "ok": True, "detail": "skipped until repository is created"},
+                    {"name": "visibility", "ok": True, "detail": vis_detail},
+                ]
+            else:
+                checks = list(checks) + [
+                    {"name": "access", "ok": False, "detail": "skipped until authenticated"},
+                    {"name": "labels", "ok": False, "detail": "skipped until authenticated"},
+                    {"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"},
+                ]
+            parsed.setdefault("type", ttype)
+            parsed.setdefault("host", cfg.get("host") or "github.com")
+            parsed.setdefault("repo", cfg.get("repo"))
         if linear_remote_url is not None:
             from pylib.tracker.linear_config import forge_pairing_check
             forge_check = forge_pairing_check(orig_forge, "origin", remote_url=linear_remote_url)
@@ -420,6 +449,30 @@ def _validate_inspect_body(body):
     return {'target': target}, None
 
 
+def _validate_test_auth(tracker, auth):
+    if auth is None:
+        return None
+    if auth['type'] != tracker['type']:
+        return 'auth.type must match tracker.type'
+    if tracker.get('authRef') is not None and tracker['authRef'] != auth['ref']:
+        return 'tracker.authRef must match auth.ref'
+    if tracker['type'] == 'local' and auth['method'] == 'token':
+        return "token auth is not supported for tracker type 'local'"
+    return None
+
+
+def _validate_test_auth_only(body, tracker, auth):
+    auth_only = body.get('authOnly', False)
+    if not isinstance(auth_only, bool):
+        return None, 'authOnly must be a boolean'
+    if auth_only:
+        if tracker['type'] != 'github':
+            return None, "authOnly is only supported for tracker type 'github'"
+        if auth is not None and auth['method'] != 'cli':
+            return None, 'authOnly is only supported with CLI authentication'
+    return auth_only, None
+
+
 def _validate_test_body(body):
     err = _base.check_extra(body, _TEST_KEYS)
     if err:
@@ -430,19 +483,18 @@ def _validate_test_body(body):
     auth, aerr = _tracker._validate_auth(body.get('auth'), tracker['type'])
     if aerr:
         return None, aerr
-    if auth is not None:
-        if auth['type'] != tracker['type']:
-            return None, 'auth.type must match tracker.type'
-        if tracker.get('authRef') is not None and tracker['authRef'] != auth['ref']:
-            return None, 'tracker.authRef must match auth.ref'
-        if tracker['type'] == 'local' and auth['method'] == 'token':
-            return None, "token auth is not supported for tracker type 'local'"
+    auerr = _validate_test_auth(tracker, auth)
+    if auerr:
+        return None, auerr
     remote_url = None
     if body.get('remoteUrl') is not None:
         remote_url, rerr = _validate_remote_url(body['remoteUrl'], 'remoteUrl')
         if rerr:
             return None, rerr
-    return {'tracker': tracker, 'auth': auth, 'remoteUrl': remote_url}, None
+    auth_only, aoerr = _validate_test_auth_only(body, tracker, auth)
+    if aoerr:
+        return None, aoerr
+    return {'tracker': tracker, 'auth': auth, 'remoteUrl': remote_url, 'authOnly': auth_only}, None
 
 
 def _validate_start_add(body, token):
@@ -616,6 +668,19 @@ def _conflict_payload(msg):
     return {'error': msg}
 
 
+def _default_folder_base(records):
+    for main in (records or {}).values():
+        if not isinstance(main, str) or not HOST_PATH_RE.fullmatch(main):
+            continue
+        clean = main.rstrip('/')
+        if not clean or '..' in clean.split('/'):
+            continue
+        parent = posixpath.dirname(clean)
+        if parent and parent != '/' and HOST_PATH_RE.fullmatch(parent):
+            return parent
+    return None
+
+
 class Projects:
     """Mixin adding /api/projects/* routes to Handler (between Terms and Plans in MRO)."""
 
@@ -700,10 +765,10 @@ class Projects:
     def _projects_get_options(self):
         if urllib.parse.urlsplit(self.path).query:
             return self._projects_reply_err(400, 'options accepts no query parameters')
-        info = self._projects_host()
-        if info is None:
-            return None
-        host, target, engine = info
+        try:
+            host, target, engine, records = _control.conveyor_host()
+        except ValueError as e:
+            return self._projects_reply_err(503, str(e))
         q = shlex.quote
         script = f'{_base.portable_path(engine)}env -u CONVEYOR_MAIN bash {q(engine + "/conveyor/conveyor.sh")} project options --json'
         err, run = self._tracker_exec(host, target, script, None, PROJECTS_READ_LIMIT)
@@ -718,6 +783,10 @@ class Projects:
             return self._projects_reply_err(502, f'{host} returned invalid JSON')
         if not isinstance(data, dict):
             return self._projects_reply_err(502, f'{host} returned an unexpected JSON shape')
+        if 'folderBase' not in data:
+            base = _default_folder_base(records)
+            if base:
+                data['folderBase'] = base
         return self.json_reply(200, data, {'Cache-Control': 'no-store'})
 
     def _record_finished_remote(self, data):
@@ -790,7 +859,13 @@ class Projects:
         secret = data['auth'].get('token') if isinstance(data.get('auth'), dict) else None
         script = _host_py_script(engine, _PROJECT_TEST_DRIVER)
         stdin_text = json.dumps(
-            {'engine': engine, 'tracker': data['tracker'], 'auth': data['auth'], 'remoteUrl': data['remoteUrl']},
+            {
+                'engine': engine,
+                'tracker': data['tracker'],
+                'auth': data['auth'],
+                'remoteUrl': data['remoteUrl'],
+                'authOnly': bool(data.get('authOnly')),
+            },
             separators=(',', ':'),
         )
         err, run = self._tracker_exec(host, target, script, stdin_text, PROJECTS_TEST_LIMIT)
