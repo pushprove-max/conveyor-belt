@@ -322,9 +322,9 @@ pausenotes() {
     || { echo "conveyor: the release record $f could not be read as a release that waits on its notes card; the pause holds every card" >&2; return 1; }
   printf '%s' "$r"
 }
-# The one place a pause lets a red release's fix cards through. Prints <control record> with its pause lifted (no
+# The one place a pause lets a red release's or a refused release step's fix cards through. Prints <control record> with its pause lifted (no
 # mode) when the owner paused the belt (`control pause`: mode pause, no signin) and the project's release record is a
-# run that failed and waits on its fix cards (ended, not started again, its wait not stopped), as the release limit
+# run that failed or a `release` step that was refused and waits on its fix cards (ended, not started again, its wait not stopped), as the release limit
 # reads it (rellimit(), lib/pick.sh); else prints the record as it is. Each reader that would let those cards start
 # judges the lifted record as a running belt's, with every other hold of it: the pick (pickrun()) and the dry pick
 # (drypick(), lib/pick.sh), the seats' guard (cardheld(), lib/pick.sh), the same-file check's lanes (overlap(),
@@ -334,11 +334,11 @@ pausenotes() {
 # is never lifted: each card would meet the same failure.
 pauselift() { # <control record>
   if jq -e 'objects | .mode == "pause" and .signin == null' <<<"${1:-null}" > /dev/null 2>&1 \
-    && jq -e 'objects | .state == "failed" and (.ended | type) == "string" and .restarted == null and .waitStopped == null' "$CARDS/release/run.json" > /dev/null 2>&1; then
+    && jq -e 'objects | (.state == "failed" or (.step == "release" and .state == "refused")) and (.ended | type) == "string" and .restarted == null and .waitStopped == null' "$CARDS/release/run.json" > /dev/null 2>&1; then
     jq -c 'del(.mode)' <<<"$1"
   else printf '%s\n' "${1:-}"; fi
 }
-# pickrun()'s state of its control record c (lib/pick.sh), in s. A pause a red release lifts (pauselift(), above) is
+# pickrun()'s state of its control record c (lib/pick.sh), in s. A pause a red release or a refused release step lifts (pauselift(), above) is
 # picked as a running belt, with all its holds, under the release limit (pickrel(), lib/pick.sh), which then takes the
 # fix cards alone: an empty MAINRED leaves the main-red fix card out of the whole pick (its pick, redpick(), and the
 # kinds the lanes keep a place for, lanequeue(), lib/cardlanes.sh), and PAUSEONLY gives no other card back and blocks
@@ -382,7 +382,7 @@ relfixset() { # <the release record file> <the open issues> <the open issues, by
         then $g else "wait" end
     else empty end' "$1"
 }
-# The release limit under a pause (rellimit(), lib/pick.sh, with the control record's mode pause) of a red run whose
+# The release limit under a pause (rellimit(), lib/pick.sh, with the control record's mode pause) of a red run or a refused `release` step whose
 # fix cards hold it: those fix cards alone, with none of their follow-ups. They are those relfixlist() (lib/fulltest.sh) counts and that are still
 # open: the open issues, by the text of the owner's yes (relfixtexts()), and the cards with no GitHub issue, each not
 # held and of kind release (cardkind(), lib/cardlanes.sh). So a land-branch card (kind hand) whose commit message has

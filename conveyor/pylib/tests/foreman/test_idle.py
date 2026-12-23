@@ -9,6 +9,7 @@ watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone
 conveyor/pylib/tests/foreman/test_idle.py."""
 # unit: conveyor/pylib/foreman/watch_jq.py
 # unit: conveyor/pylib/snapshot/snapbelt.py
+# unit: conveyor/pylib/snapshot/rellimit.py
 import calendar
 import contextlib
 import importlib
@@ -388,6 +389,7 @@ class Idle(unittest.TestCase):
                  dict(card, card="v1", release="1.0.0")]
         eleven = [{"issue": n, "title": "t"} for n in range(1, 12)]
         red = [{"kind": "release", "version": "1.0.0", "state": "failed", "ended": T}]
+        refused = [{"kind": "release", "step": "release", "version": "1.0.0", "state": "refused", "ended": T}]
         unserved = [{"kind": "test", "count": 2, "cards": [12, "r1"]}]
         # (name, mode, queue, the release run's suites, the line foreman status must print or None for no paused line)
         for name, mode, queue, suites, want in [
@@ -402,6 +404,15 @@ class Idle(unittest.TestCase):
                 # A red release with no fix card filed: the limit is off, so the pick takes nothing until the resume.
                 ("a red release with no fix card", "pause", {"next": [{"issue": 12}], "order": [{"issue": 12}], "cards": [],
                                                              "releaseLimit": None}, red, "paused: 1 released card(s) wait"),
+                ("a refused release lifts the pause", "pause", {"next": [{"issue": 12}], "order": [{"issue": 12}], "cards": [],
+                                                                "releaseLimit": {"issues": [12], "cards": [], "version": "1.0.0"}},
+                 refused, None),
+                ("a refused release with no fix card", "pause", {"next": [{"issue": 12}], "order": [{"issue": 12}], "cards": [],
+                                                                 "releaseLimit": None}, refused, "paused: 1 released card(s) wait"),
+                ("a refused release-prep stays paused", "pause", {"next": [{"issue": 12}], "order": [{"issue": 12}], "cards": [],
+                                                                  "releaseLimit": None},
+                 [{"kind": "release", "step": "release-prep", "version": "1.0.0", "state": "refused", "ended": T}],
+                 "paused: 1 released card(s) wait"),
                 ("not paused", "run", {"next": [], "order": [], "cards": cards}, [], idle.IDLETEXT)]:
             with contextlib.redirect_stdout(io.StringIO()) as o:
                 watch_conveyor.status_needs("acme", snap(control={"mode": mode}, queue=queue, suites=suites), NOW)
@@ -598,7 +609,7 @@ class RedRelease(unittest.TestCase):
     released card queued. A real snapshot, as no direct check shows that the snapshot's queue.releaseLimit is the
     release limit the pick reads and that pausewaits() reads it."""
 
-    def status(self, fix):
+    def status(self, fix, state="failed", step="release", signin=None):
         """The paused lines `foreman status` prints, a fix card of 1.0.0 queued too when fix."""
         from pylib.snapshot import assemble
         from pylib.tests import snapfix
@@ -614,8 +625,9 @@ class RedRelease(unittest.TestCase):
             cs.append({"id": "c20261109T130000-ex-0", "time": "2026-11-09T13:00:00Z", "title": "fix", "body": "Release fix: 1.0.0\n",
                        "release": "1.0.0"})
         snapfix.write(f"{st}/testactions/cards.json", json.dumps({"cards": cs}))
-        snapfix.write(f"{st}/control.json", json.dumps({"mode": "pause"}))
-        snapfix.write(f"{d}/cards/release/run.json", json.dumps({"kind": "release", "version": "1.0.0", "state": "failed",
+        ctl = {"mode": "pause"} if signin is None else {"mode": "pause", "signin": signin}
+        snapfix.write(f"{st}/control.json", json.dumps(ctl))
+        snapfix.write(f"{d}/cards/release/run.json", json.dumps({"kind": "release", "step": step, "version": "1.0.0", "state": state,
                                                                   "started": "2026-11-09T10:00:00Z", "ended": "2026-11-09T11:00:00Z"}))
         snapfix.write(f"{d}/bin/gh", GH)
         os.chmod(f"{d}/bin/gh", 0o755)
@@ -640,6 +652,18 @@ class RedRelease(unittest.TestCase):
         # Issue 3131. Bug it catches: with a fix card of the failed release queued, the pick takes it now and the
         # release limit holds the plain card, yet the pause was named; or queue.releaseLimit was not the pick's limit.
         self.assertEqual(self.status(True), [])
+
+    def test_refused_release_fix_card_lifts_the_pause(self):
+        # Bug it catches (#3992 E1): with a refused release step and a fix card queued, snapshot rellimit returned off
+        # and idle.lifted() returned False, so foreman status reported both cards waiting on the pause.
+        self.assertEqual(self.status(True, state="refused"), [])
+        self.assertEqual(self.status(False, state="refused"), ["needs you: paused: 1 released card(s) wait"])
+
+    def test_refused_release_under_signin_pause_keeps_all_waiting(self):
+        # Bug it catches (#3992 E3): snapshot rellimit turned on the refused release's limit during a sign-in pause,
+        # marking the plain card as waiting for the release so foreman status counted only the fix card instead of both.
+        self.assertEqual(self.status(True, state="refused", signin="build: failed"),
+                         ["needs you: paused: 2 released card(s) wait"])
 
 
 if __name__ == "__main__":

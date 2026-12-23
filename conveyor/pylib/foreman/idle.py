@@ -11,6 +11,7 @@ a wake's line of any form, which the waiter (waiter.sh) reads at its start by `i
 conveyor/pylib/tests/foreman/test_idle.py runs it on each form of snapshot."""
 from ..rowsview import each, g
 from ..snapshot.acts import values
+from ..snapshot.rellimit import pauselift
 
 # The idle row's text, "<repo>: " before it in a wake.
 IDLETEXT = "Conveyor is idle: nothing in flight and nothing to pick"
@@ -54,13 +55,12 @@ def idle(text):
 
 
 def lifted(v):
-    """Whether a red release lifts the pause of a snapshot value for its fix cards, as pauselift() (lib/relfix.sh)
-    reads the control record and the release run (CARDS/release/run.json, the snapshot's suites entry of kind
-    release): no sign-in hold, and a run that failed and ended, neither restarted nor stopped waiting."""
+    """Whether a red release or a refused release step lifts the pause of a snapshot value for its fix cards, as
+    pauselift() (lib/relfix.sh) reads the control record and the release run (CARDS/release/run.json, the snapshot's
+    suites entry of kind release)."""
     s = v.get("suites")
     r = next((x for x in s if isinstance(x, dict) and x.get("kind") == "release"), None) if isinstance(s, list) else None
-    return (g(v, "control", "signin") is None and isinstance(r, dict) and r.get("state") == "failed"
-            and isinstance(r.get("ended"), str) and r.get("restarted") is None and r.get("waitStopped") is None)
+    return pauselift(v.get("control"), r)
 
 
 def pausewaits(v):
@@ -69,12 +69,13 @@ def pausewaits(v):
     belt: each issue of queue.order (the whole pick list: queue.next has its first 10 alone) and each queued card that
     is released (not held), skipped by no rule and waiting on no issue or card; neither one the release limit keeps
     off the belt (release) nor one of a kind no lane takes (queue.unserved), as the pause does not hold those alone.
-    While a red release lifts the pause (lifted()), the release limit's state (queue.releaseLimit, as the pick reads
-    it) says which: on (its set), the pick takes the release's fix cards now and the limit holds each other card, so
-    0; off (null: no fix card filed), the pick takes nothing until the resume, so each one counts. 0 for any other
-    mode, for a snapshot made before the last change of the card records or the control record (as idle_of()), and
-    for a queue of no known shape: a queue.order that is not a list (not read), queue.cards or queue.unserved neither
-    a list nor missing, or, while a red release lifts the pause, a queue.releaseLimit missing or not null."""
+    While a red release or a refused release step lifts the pause (lifted()), the release limit's state
+    (queue.releaseLimit, as the pick reads it) says which: on (its set), the pick takes the release's fix cards now
+    and the limit holds each other card, so 0; off (null: no fix card filed), the pick takes nothing until the resume,
+    so each one counts. 0 for any other mode, for a snapshot made before the last change of the card records or the
+    control record (as idle_of()), and for a queue of no known shape: a queue.order that is not a list (not read),
+    queue.cards or queue.unserved neither a list nor missing, or, while a red release or a refused release step lifts
+    the pause, a queue.releaseLimit missing or not null."""
     if not isinstance(v, dict) or v.get("belt") != [] or v.get("recordsNewer") is True or v.get("controlNewer") is True:
         return 0
     c, q = v.get("control"), v.get("queue")

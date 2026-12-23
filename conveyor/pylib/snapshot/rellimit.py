@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 from . import procs, records
-from .cards import carddeps
+from .cards import carddeps, cardkind
 from .facts import PackError, readjson, readtext
 from .jqv import isnum, loads, sort_by, unique
 from .upnext import openedby
@@ -47,11 +47,22 @@ def held(f):
     return False
 
 
-def kind(r):
+def pauselift(ctl, r):
+    """Whether an owner pause (mode pause, no sign-in hold) is lifted for r's fix cards, as pauselift()
+    (lib/relfix.sh) checks the control record and the release run."""
+    return (isinstance(ctl, dict) and ctl.get("mode") == "pause" and ctl.get("signin") is None
+            and isinstance(r, dict)
+            and (r.get("state") == "failed" or (r.get("step") == "release" and r.get("state") == "refused"))
+            and isinstance(r.get("ended"), str) and r.get("restarted") is None and r.get("waitStopped") is None)
+
+
+def kind(r, lifted=False):
     if r.get("ended") is None or r.get("coverage") == "running":
         return "run"
     if r.get("state") in ("failed", "waiting") and r.get("restarted") is None and r.get("waitStopped") is None:
         return "red"
+    if lifted and r.get("step") == "release" and r.get("state") == "refused":
+        return "refused"
     return "off"
 
 
@@ -212,22 +223,40 @@ def fixes(f, r, issues, lines, ta, ctl):
     return None
 
 
+def pausefixes(f, r, issues, lines, ta, ctl):
+    """pausefixes() (lib/relfix.sh): open, unheld, kind-release fix issues and cards of r's version."""
+    fu = f.text("labels.followup")
+    hd = records.adoptnow(f, ctl, issues, sys.stderr).get("held") or []
+    ys = fixtexts(f, issues, ctl)
+    iss = [{**x, "state": "OPEN"} for x in ys
+           if not x.get("held") and cardkind(x, fu) == "release" and x.get("number") not in hd]
+    tc = [t for t in ta if not t.get("held") and cardkind(t, fu) == "release"]
+    fl = [x for x in fixlist(iss, r.get("version"), r.get("since") or r.get("ended"), "", lines, tc, [])
+          if x.get("state") == "open"]
+    return {"issues": unique([x["issue"] for x in fl if isnum(x.get("issue"))]),
+            "cards": unique([y for x in fl for y in (x.get("ids") or []) if isinstance(y, str)])}
+
+
 def rellimit(f, issues, ctl, cards, ended):
     """rellimit(): the release limit's set, None while it is off. cards: the card lines (text), ended: the ended list's."""
     r = readjson(os.path.join(f.cards, "release", "run.json"))
     if not isinstance(r, dict):
         return None
-    k = kind(r)
+    c = ctl if isinstance(ctl, dict) else {}
+    k = kind(r, pauselift(c, r))
     if k == "run" and not runs(str(r.get("pid") or "")):
         k = "off"
-    if k == "off" and os.path.exists(os.path.join(f.st, "release.hold")) and held(f):
+    if k in ("off", "refused") and os.path.exists(os.path.join(f.st, "release.hold")) and held(f):
         k = "held"
-    if k == "red":
+    if k in ("red", "refused"):
         lines = [o for o in (records.loads((ended or "").split("\n") + cards)) if isinstance(o, dict)]
         tv = readjson(os.path.join(f.st, "testactions", "cards.json"))
         ta = [t for t in (tv.get("cards") if isinstance(tv, dict) and isinstance(tv.get("cards"), list) else []) if isinstance(t, dict)]
         try:
-            s = fixes(f, r, issues, lines, ta, ctl if isinstance(ctl, dict) else {})
+            if k == "refused":
+                s = pausefixes(f, r, issues, lines, ta, c)
+                return s if s["issues"] or s["cards"] else None
+            s = fixes(f, r, issues, lines, ta, c)
         except (OSError, ValueError, PackError):
             return None
         k = "wait" if s == "wait" else "fix" if s else k
