@@ -191,8 +191,8 @@ t_projectaddcmdapproval() {
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "unapproved project add failed to start: rc=$rc id=$id"
   pa_wait_terminal "$id"
-  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [])' <<<"$PA_ST" >/dev/null \
-    || fail "unapproved project add did not finish cleanly: $PA_ST"
+  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [] and .commandsNotRun == true)' <<<"$PA_ST" >/dev/null \
+    || fail "unapproved project add did not finish cleanly with commandsNotRun: $PA_ST"
   [ ! -e "$marker" ] || fail "D1: unapproved lint command executed during project add"
   grep -qF "not run (--no-project-commands)" "$PA_JOBS/$id.log" \
     || fail "D1: doctor log missing skipped command line: $(cat "$PA_JOBS/$id.log")"
@@ -207,7 +207,7 @@ t_projectaddcmdapproval() {
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "commands:false project add failed to start: rc=$rc id=$id"
   pa_wait_terminal "$id"
-  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "commands:false project add did not finish: $PA_ST"
+  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .commandsNotRun == true)' <<<"$PA_ST" >/dev/null || fail "commands:false project add did not finish with commandsNotRun: $PA_ST"
   [ ! -e "$marker" ] || fail "D1: lint command executed with reviewed.commands=false"
 
   # With reviewed.commands=true at the inspected commit: lint command runs and creates marker.
@@ -220,8 +220,57 @@ t_projectaddcmdapproval() {
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "approved project add failed to start: rc=$rc id=$id"
   pa_wait_terminal "$id"
-  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "approved project add did not finish: $PA_ST"
+  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null || fail "approved project add did not finish without commandsNotRun: $PA_ST"
   [ -e "$marker" ] || fail "D2: approved lint command did not execute during project add: $(cat "$PA_JOBS/$id.log")"
+}
+
+# Bug caught (E1, E4): adding a repository with no pack before setup falsely set doctor.commandsNotRun=true
+# after setup wrote the user's test command into .conveyor/project.json (E1), or skipped --test-map yes in
+# setup because reviewed.commands=false was treated as a refusal even with no pre-setup pack commands (E4).
+t_projectaddnopackcmd() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local nopack_url=$T/$CASE/nopack.git nopack_sha nopack_src=$T/$CASE/nopack-src nopack_src2=$T/$CASE/nopack-src2 map_marker=$T/$CASE/testmap.ran ans id rc
+  pa_fresh_sample "$CASE"
+  git init -q --bare -b trunk "$nopack_url" || fail "could not init nopack bare repo"
+  git init -q -b trunk "$nopack_src" && git -C "$nopack_src" config user.name T && git -C "$nopack_src" config user.email t@example.com \
+    && mkdir -p "$nopack_src/test" && printf 'hi\n' > "$nopack_src/README.md" \
+    && printf '{"name":"demo","type":"module"}\n' > "$nopack_src/package.json" \
+    && printf 'import fs from "node:fs"; import test from "node:test"; test("m", () => { fs.writeFileSync(%s, "ran"); });\n' "$(jq -Rn --arg m "$map_marker" '$m')" > "$nopack_src/test/a.test.js" \
+    && git -C "$nopack_src" add README.md package.json test/a.test.js \
+    && git -C "$nopack_src" commit -q -m init && git -C "$nopack_src" remote add origin "$nopack_url" \
+    && git -C "$nopack_src" push -q -u origin trunk && git -C "$nopack_src" remote set-head origin trunk \
+    || fail "could not seed nopack repo"
+  git clone -q "$nopack_url" "$nopack_src2" && git -C "$nopack_src2" config user.name T && git -C "$nopack_src2" config user.email t@example.com \
+    || fail "could not clone nopack_src2"
+  nopack_sha=$(git -C "$nopack_src" rev-parse HEAD)
+
+  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
+  ans=$T/$CASE/answers-nopack-none.json
+  pa_answers_github "$ans"
+  jq 'del(.preset) | .name = "nopack-none" | .tracker = {type: "local", storage: "state", forge: "none"} | .setupArgs += ["--test-map", "no"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$nopack_src" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "nopack project add (no reviewed) failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null \
+    || fail "E1: nopack project add without reviewed wrongly set commandsNotRun: $PA_ST"
+
+  rm -f "$map_marker"
+  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
+  ans=$T/$CASE/answers-nopack-false.json
+  pa_answers_github "$ans"
+  jq --arg s "$nopack_sha" '
+    del(.preset) | .name = "nopack-false" | .tracker = {type: "local", storage: "state", forge: "none"}
+    | .reviewed = {commit: $s, commands: false}
+    | .setupArgs = ["--owner", "Dana", "--product", "src/", "--test", "node --test", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin", "--test-patterns", "no", "--file-command", "no", "--test-machine", "no", "--test-map", "yes"]
+  ' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$nopack_src2" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "nopack project add (commands:false) failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null \
+    || fail "E1: nopack project add with commands:false wrongly set commandsNotRun: $PA_ST"
+  ! grep -qF "skipped building the test map" "$PA_JOBS/$id.log" \
+    || fail "E4: nopack project add with commands:false skipped --test-map yes: $(cat "$PA_JOBS/$id.log")"
+  [ -e "$map_marker" ] || fail "E4: nopack project add with commands:false did not run test map build: $(cat "$PA_JOBS/$id.log")"
 }
 
 # Bug caught: repository changing between project inspect and project add was not stopped before setup (D3).

@@ -187,3 +187,50 @@ test('finishLinkHref builds URLs via CT_SHELL.addressOf, removes job, and sets p
 
   assert.equal(state.finishLinkHref(base, 'plan', null, 'demo', null), null);
 });
+
+// Bug caught: reviewed dropped the inspected commit when commands were empty (skipping commit verification),
+// approved unseen commands when commands were empty, omitted reviewed when commands existed with checkbox off,
+// or finishSummary dropped doctor.commandsNotRun.
+test('inspectCommands, buildReviewedAnswer, buildStartPayload, and commandsNotRun', () => {
+  const sha = 'a'.repeat(40);
+  const sha64 = 'f'.repeat(64);
+  const cmds = [{ field: 'lint.commands[0].run', command: 'npm run lint' }];
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(state.inspectCommands({ commands: [...cmds, { field: '', command: 'x' }, { field: 'a', command: '' }, null] }))),
+    cmds,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(state.inspectCommands({ commands: [] }))), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.inspectCommands(null))), []);
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(state.buildReviewedAnswer({ flow: 'add', inspectResult: { commit: sha, commands: [] }, commandsApproved: true }))),
+    { commit: sha, commands: false },
+  );
+  assert.equal(state.buildReviewedAnswer({ flow: 'add', inspectResult: { commit: 'short', commands: cmds }, commandsApproved: true }), null);
+  assert.equal(state.buildReviewedAnswer({ flow: 'create', inspectResult: { commit: sha, commands: cmds }, commandsApproved: true }), null);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(state.buildReviewedAnswer({ flow: 'add', inspectResult: { commit: sha, commands: cmds }, commandsApproved: false }))),
+    { commit: sha, commands: false },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(state.buildReviewedAnswer({ flow: 'add', inspectResult: { commit: sha64, commands: cmds }, commandsApproved: true }))),
+    { commit: sha64, commands: true },
+  );
+
+  const st = { draft: { type: 'local' } };
+  const payload = state.buildStartPayload({
+    flow: 'add', mode: 'folder', target: '/srv/demo', targetDir: '', projectName: 'demo',
+    qAnswers: {}, inspectResult: { commit: sha, commands: cmds, questions: [] }, commandsApproved: false,
+  }, st, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(payload.answers.reviewed)), { commit: sha, commands: false });
+
+  const noCmdPayload = state.buildStartPayload({
+    flow: 'add', mode: 'folder', target: '/srv/demo', targetDir: '', projectName: 'demo',
+    qAnswers: {}, inspectResult: { commit: sha, commands: [], questions: [] }, commandsApproved: false,
+  }, st, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(noCmdPayload.answers.reviewed)), { commit: sha, commands: false });
+
+  assert.equal(state.finishSummary({ state: 'done', steps: [{ name: 'doctor', state: 'done', commandsNotRun: true }] }, tf).commandsNotRun, true);
+  assert.equal(state.finishSummary({ state: 'done', steps: [{ name: 'doctor', state: 'done', commandsNotRun: 'yes' }] }, tf).commandsNotRun, false);
+  assert.equal(state.finishSummary({ state: 'done', steps: [{ name: 'doctor', state: 'done' }] }, tf).commandsNotRun, false);
+});

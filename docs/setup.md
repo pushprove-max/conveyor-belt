@@ -697,8 +697,9 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
 1. **Start**: choose **Add an existing project** or **Create a new project**. Existing open issues start held so
    Conveyor builds nothing until you release them. This step changes nothing.
 2. **Repository**: for an existing project, pick a folder on the build machine or an `https` or `ssh` address to clone
-   with a target folder. On **Next**, Conveyor inspects a private temporary copy without changing your folder and
-   removes the copy when done. For a new project, choose a name, a folder on the build machine, a starter (built-in
+   with a target folder. On **Next**, Conveyor inspects a private temporary copy without changing your folder, records
+   the commit SHA and each runnable command in `.conveyor/project.json` without running any command, and removes the
+   copy when done. For a new project, choose a name, a folder on the build machine, a starter (built-in
    `Node starter`, `Python starter`, or **My template**), and where the repository lives (**Create on GitHub**,
    **Use an empty repository**, or **Keep on this machine only**). This step changes nothing.
 3. **Issue tracker**: choose a tracker, enter connection details and authentication, and run **Test connection** if you
@@ -707,8 +708,15 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    **Local Markdown**. This step changes nothing.
 4. **Project**: confirm the project name. For an existing project, answer any setup questions that need input (detected
    answers are filled in). Questions with safe defaults appear under **Advanced**. This step changes nothing.
-5. **Review**: check the summary and click **Set up project**. If you reloaded the page and chose token
-   authentication, enter the token again here. Clicking **Set up project** starts a background job.
+5. **Review**: check the summary and click **Set up project**. When an inspected project's `.conveyor/project.json`
+   names runnable commands, **Review** lists them as plain text and asks you to check "I have read these commands. Run
+   them." before Conveyor runs them. The checkbox starts off, and leaving it off completes setup without running the
+   project's own commands (`doctor --no-project-commands`); the finish page then says "The project's own commands were
+   not run." Before setup and before doctor, the job verifies that `HEAD` and `.conveyor/project.json` still match the
+   inspected commit and stops with "The project changed after you read it: inspect it again" if they differ. Built-in
+   starters need no approval; template repository addresses run no commands without `reviewed` in the CLI `--answers`
+   file. If you reloaded the page and chose token authentication, enter the token again here. Clicking
+   **Set up project** starts a background job.
 6. **Set up**: follows each job step and shows the finish page when done or when `doctor` fails.
    - Adding an existing project runs `check` (verifies the record name, folder or clean checkout, Git name and email,
      Conveyor commit, and tracker before changing anything), `clone` (for a repository address), `credential` (saves
