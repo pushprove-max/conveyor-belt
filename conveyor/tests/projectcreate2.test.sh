@@ -243,10 +243,45 @@ t_projectcreateretrydir() {
   [ ! -e "$bare" ] || fail "retry created bare repository $bare despite non-empty target folder"
 }
 
+# stub: redirect template HTTPS ls-remote and clone calls to local bare repos while keeping real git behavior.
+pc_write_tpl_git_stub() { # <bin_dir> <tpl_url> <tpl_bare> [empty_tpl_url] [empty_tpl_bare]
+  local bin_dir=$1 tpl_url=$2 tpl_bare=$3 empty_url=${4:-} empty_bare=${5:-} real_git
+  real_git=$(command -v git)
+  cat > "$bin_dir/git" <<EOF
+#!/usr/bin/env bash
+REAL_GIT=${real_git@Q}
+TPL_URL=${tpl_url@Q}
+TPL_BARE=${tpl_bare@Q}
+EMPTY_URL=${empty_url@Q}
+EMPTY_BARE=${empty_bare@Q}
+args=("\$@")
+for ((i = 0; i < \${#args[@]}; i++)); do
+  case "\${args[i]}" in
+    ls-remote)
+      last=\${args[\${#args[@]}-1]}
+      if [ "\$last" = "\$TPL_URL" ]; then
+        exec "\$REAL_GIT" ls-remote -- "\$TPL_BARE"
+      elif [ -n "\$EMPTY_URL" ] && [ "\$last" = "\$EMPTY_URL" ]; then
+        exec "\$REAL_GIT" ls-remote -- "\$EMPTY_BARE"
+      fi
+      break ;;
+    clone)
+      if [ "\${args[\${#args[@]}-2]}" = "\$TPL_URL" ]; then
+        dst=\${args[\${#args[@]}-1]}
+        exec "\$REAL_GIT" -c protocol.file.allow=always clone --depth 1 --single-branch -- "file://\$TPL_BARE" "\$dst"
+      fi
+      break ;;
+  esac
+done
+exec "\$REAL_GIT" "\$@"
+EOF
+  chmod +x "$bin_dir/git" || fail "could not chmod template git stub"
+}
+
 # Build a 3-commit bare template repo (with a deleted file, executable script, symlink, and ignored tracked files),
 # an empty bare template repo, and a git stub redirecting template HTTPS ls-remote/clone calls to them.
 pc_setup_template_repos() { # <bin_dir> <tpl_src> <tpl_bare> <empty_tpl_bare> <tpl_url> <empty_tpl_url>
-  local bin_dir=$1 tpl_src=$2 tpl_bare=$3 empty_tpl_bare=$4 tpl_url=$5 empty_tpl_url=$6 real_git
+  local bin_dir=$1 tpl_src=$2 tpl_bare=$3 empty_tpl_bare=$4 tpl_url=$5 empty_tpl_url=$6
   mkdir -p "$tpl_src/src" "$tpl_src/test" "$tpl_src/scripts" "$tpl_src/dist" "$tpl_src/.vscode" || fail "could not create template source dirs"
   git -C "$tpl_src" init -q -b master || fail "could not init template source repo"
   printf '# Old README\n' > "$tpl_src/README.md"
@@ -268,35 +303,7 @@ pc_setup_template_repos() { # <bin_dir> <tpl_src> <tpl_bare> <empty_tpl_bare> <t
   git init -q --bare -b master "$tpl_bare" && git -C "$tpl_src" push -q "$tpl_bare" master \
     && git -C "$tpl_bare" symbolic-ref HEAD refs/heads/master || fail "could not build template bare repo"
   git init -q --bare -b main "$empty_tpl_bare" || fail "could not build empty template bare repo"
-  real_git=$(command -v git)
-  # stub: redirect template HTTPS ls-remote and clone calls to local bare repos while keeping real git behavior.
-  cat > "$bin_dir/git" <<EOF
-#!/usr/bin/env bash
-REAL_GIT=${real_git@Q}
-TPL_URL=${tpl_url@Q}
-TPL_BARE=${tpl_bare@Q}
-EMPTY_URL=${empty_tpl_url@Q}
-EMPTY_BARE=${empty_tpl_bare@Q}
-args=("\$@")
-for ((i = 0; i < \${#args[@]}; i++)); do
-  case "\${args[i]}" in
-    ls-remote)
-      case "\${args[\${#args[@]}-1]}" in
-        "\$TPL_URL") exec "\$REAL_GIT" ls-remote -- "\$TPL_BARE" ;;
-        "\$EMPTY_URL") exec "\$REAL_GIT" ls-remote -- "\$EMPTY_BARE" ;;
-      esac
-      break ;;
-    clone)
-      if [ "\${args[\${#args[@]}-2]}" = "\$TPL_URL" ]; then
-        dst=\${args[\${#args[@]}-1]}
-        exec "\$REAL_GIT" -c protocol.file.allow=always clone --depth 1 --single-branch -- "file://\$TPL_BARE" "\$dst"
-      fi
-      break ;;
-  esac
-done
-exec "\$REAL_GIT" "\$@"
-EOF
-  chmod +x "$bin_dir/git" || fail "could not chmod template git stub"
+  pc_write_tpl_git_stub "$bin_dir" "$tpl_url" "$tpl_bare" "$empty_tpl_url" "$empty_tpl_bare"
 }
 
 # Bug caught: project create rejected a template address starter, dropped tracked symlinks or ignored files,
@@ -388,17 +395,9 @@ t_projectcreatetemplate() {
   done
 }
 
-# Bug caught: _pa_step_setup omitted the local forge=none tracker file when answers.tracker was absent, so a
-# template containing .conveyor/project.json kept its GitHub tracker (or defaulted to GitHub) on --home local.
-t_projectcreatetemplatepack() {
-  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local dst bare spec out rc
-  mkdir -p "$T/$CASE" && cp "$T/gitconfig" "$T/$CASE/gitconfig" || fail "could not copy gitconfig"
-  export GIT_CONFIG_GLOBAL=$T/$CASE/gitconfig
-  pa_fresh_sample "$CASE"
-  dst=$T/$CASE/tpl-pack-app
-  bare=$T/$CASE/tpl-pack-app.git
+# Build a template repo with a GitHub tracker in .conveyor/project.json and set PC_PACK_SPEC to its create spec.
+pc_setup_template_pack() { # <name> <home> <dst> <bare> [source_url] -> sets PC_PACK_SPEC
+  local name=$1 home=$2 dst=$3 bare=$4 source_url=${5:-}
   mkdir -p "$dst/.conveyor" "$dst/src" "$dst/test" "$PA_JOBS" || fail "could not create template pack fixture"
   printf 'export const ok = true;\n' > "$dst/src/app.mjs"
   printf 'import { test } from "node:test"; test("ok", () => {});\n' > "$dst/test/app.test.mjs"
@@ -408,13 +407,30 @@ t_projectcreatetemplatepack() {
     && git -C "$dst" commit -q -m "Initial commit" && git -C "$dst" remote add origin "$bare" \
     && git -C "$dst" push -q -u origin main && git -C "$dst" remote set-head origin main \
     || fail "could not init template pack repo"
-  spec=$(jq -cn --arg d "$dst" --arg r "$bare" '{
-    kind: "create", home: "local", name: "tpl-pack-app", targetDir: $d, repoDir: $r, tracker: null,
-    setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin"]
-  }')
+  # shellcheck disable=SC2034 # read by caller after pc_setup_template_pack
+  PC_PACK_SPEC=$(jq -cn --arg n "$name" --arg h "$home" --arg d "$dst" --arg r "$bare" --arg u "$source_url" '
+    {
+      kind: "create", home: $h, name: $n, targetDir: $d, tracker: null,
+      setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test",
+        "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin"]
+    } + (if $u != "" then {source: $u} else {repoDir: $r} end)
+  ') || fail "could not build template pack spec"
+}
+
+# Bug caught: _pa_step_setup omitted the local forge=none tracker file when answers.tracker was absent, so a
+# template containing .conveyor/project.json kept its GitHub tracker (or defaulted to GitHub) on --home local.
+t_projectcreatetemplatepack() {
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local dst bare PC_PACK_SPEC out rc
+  mkdir -p "$T/$CASE" && cp "$T/gitconfig" "$T/$CASE/gitconfig" || fail "could not copy gitconfig"
+  export GIT_CONFIG_GLOBAL=$T/$CASE/gitconfig
+  pa_fresh_sample "$CASE"
+  dst=$T/$CASE/tpl-pack-app
+  bare=$T/$CASE/tpl-pack-app.git
+  pc_setup_template_pack tpl-pack-app local "$dst" "$bare"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$spec" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" != 0 ] && grep -qF "already has a tracker block that differs" <<<"$out" \
     && grep -qF "remove tracker from" <<<"$out" && grep -qF "project retry" <<<"$out" \
     && ! grep -qF "tracker-setup." <<<"$out" \
@@ -424,40 +440,10 @@ t_projectcreatetemplatepack() {
   jq 'del(.tracker)' "$dst/.conveyor/project.json" > "$dst/.conveyor/project.json.new" \
     && mv "$dst/.conveyor/project.json.new" "$dst/.conveyor/project.json" || fail "could not drop template tracker"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$spec" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "expected _pa_step_setup to set local tracker when template pack omits tracker (rc=$rc): $out"
   jq -e '.tracker == {"type":"local","storage":"state","forge":"none"}' "$dst/.conveyor/project.json" >/dev/null \
     || fail "template pack without tracker did not get local forge=none: $(cat "$dst/.conveyor/project.json")"
-}
-
-# stub: redirect template HTTPS ls-remote and clone calls to a single local bare repo while keeping real git behavior.
-pc_write_tpl_git_stub() { # <bin_dir> <tpl_url> <tpl_bare>
-  local bin_dir=$1 tpl_url=$2 tpl_bare=$3 real_git
-  real_git=$(command -v git)
-  cat > "$bin_dir/git" <<EOF
-#!/usr/bin/env bash
-REAL_GIT=${real_git@Q}
-TPL_URL=${tpl_url@Q}
-TPL_BARE=${tpl_bare@Q}
-args=("\$@")
-for ((i = 0; i < \${#args[@]}; i++)); do
-  case "\${args[i]}" in
-    ls-remote)
-      if [ "\${args[\${#args[@]}-1]}" = "\$TPL_URL" ]; then
-        exec "\$REAL_GIT" ls-remote -- "\$TPL_BARE"
-      fi
-      break ;;
-    clone)
-      if [ "\${args[\${#args[@]}-2]}" = "\$TPL_URL" ]; then
-        dst=\${args[\${#args[@]}-1]}
-        exec "\$REAL_GIT" -c protocol.file.allow=always clone --depth 1 --single-branch -- "file://\$TPL_BARE" "\$dst"
-      fi
-      break ;;
-  esac
-done
-exec "\$REAL_GIT" "\$@"
-EOF
-  chmod +x "$bin_dir/git" || fail "could not chmod template git stub"
 }
 
 # Bug caught: a template tracking a submodule (mode 160000) wrote partial files into the target folder and failed
@@ -556,26 +542,13 @@ t_projectcreatetemplatesymlinkretry() {
 t_projectcreatetemplateurlpack() {
   # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pa_fresh_sample for helpers/projectadd.sh
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
-  local dst bare spec out rc
+  local dst bare PC_PACK_SPEC out rc
   pa_fresh_sample "$CASE"
   dst=$T/$CASE/tpl-url-pack-app
   bare=$T/$CASE/tpl-url-pack-app.git
-  mkdir -p "$dst/.conveyor" "$dst/src" "$dst/test" "$PA_JOBS" || fail "could not create url template pack fixture"
-  printf 'export const ok = true;\n' > "$dst/src/app.mjs"
-  printf 'import { test } from "node:test"; test("ok", () => {});\n' > "$dst/test/app.test.mjs"
-  jq '.productPaths = ["src/"] | .test.command = "node --test" | .tracker = {"type":"github","repo":"example/template"}' \
-    "$SRC/lib/test-pack.json" > "$dst/.conveyor/project.json" || fail "could not write template pack"
-  git init -q --bare -b main "$bare" && git -C "$dst" init -q -b main && git -C "$dst" add -A \
-    && git -C "$dst" commit -q -m "Initial commit" && git -C "$dst" remote add origin "$bare" \
-    && git -C "$dst" push -q -u origin main && git -C "$dst" remote set-head origin main \
-    || fail "could not init url template pack repo"
-  spec=$(jq -cn --arg d "$dst" --arg u "https://github.com/example/new.git" '{
-    kind: "create", home: "url", name: "tpl-url-pack-app", targetDir: $d, source: $u, tracker: null,
-    setupArgs: ["--owner", "Dana", "--product", "src/", "--test", "node --test",
-      "--file-command", "yes", "--fast-lane", "no", "--research-lane", "no", "--spine", "no", "--survey", "no", "--pin"]
-  }')
+  pc_setup_template_pack tpl-url-pack-app url "$dst" "$bare" "https://github.com/example/new.git"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$spec" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" != 0 ] && grep -qF "already has a tracker block" <<<"$out" \
     && grep -qF "remove tracker from" <<<"$out" && grep -qF "project retry" <<<"$out" \
     && ! grep -qF "tracker-setup." <<<"$out" \
@@ -585,6 +558,6 @@ t_projectcreatetemplateurlpack() {
   jq 'del(.tracker)' "$dst/.conveyor/project.json" > "$dst/.conveyor/project.json.new" \
     && mv "$dst/.conveyor/project.json.new" "$dst/.conveyor/project.json" || fail "could not drop template tracker"
   rc=0
-  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$spec" 2>&1) || rc=$?
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_setup "$2"' _ "$SRC" "$PC_PACK_SPEC" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "expected _pa_step_setup to succeed after removing template tracker (rc=$rc): $out"
 }
