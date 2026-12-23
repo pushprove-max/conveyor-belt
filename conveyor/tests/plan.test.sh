@@ -584,6 +584,9 @@ t_planssot() {
   prompt=$(<"$p")
   [[ $prompt == *'single sources of truth rather than parallel implementations'*'separate file path and function() references in ## Design'*'unsuccessful search'* ]] \
     || fail "planprompt (PLANASK) missed SSOT grounding or separate file path / function() guidance: $(head -n 5 "$p")"
+  # Bug it catches (#4038): PLANASK dropped the no-silent-fallback rule or failure-display requirement for ## Design.
+  [[ $prompt == *'Plan no fallback that hides a failure. For each source that a task reads, say in ## Design what the user sees when it fails.'* ]] \
+    || fail "planprompt (PLANASK) missed the fallback rule: $(head -n 5 "$p")"
   body=$(sed -n '/^## Each issue body$/,/^## The items of the plan$/p' "$d")
   [[ $body == *'## Design'*'existing helpers, modules, or data sources'*'separate file path and `function()` references'*'unsuccessful search'* ]] \
     || fail "plandraftmsg (plan-issue-form.md) missed ## Design SSOT grounding under ## Each issue body: $body"

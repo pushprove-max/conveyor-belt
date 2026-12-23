@@ -188,7 +188,9 @@ changed behaviour, the callers and siblings of each shared function it changed, 
 names what it changed, each gate reader it changed, and reuse. The reuse rule tells each session to find the helper,
 parser, formatter, style or data source the project already has and use it, and to read each fact from the file
 that owns it, never copy it. The review gives a P1 `harm` finding for a copy of an existing helper, parser, formatter
-or fact, and a P2 `harm` finding for a style-only copy. A card adds
+or fact, and a P2 `harm` finding for a style-only copy. A card adds no fallback that hides a failure: when a source,
+call or setting fails or is missing, it says what failed and why where the result is used, and adds a substitute only
+when the issue asks for one and the user sees that it is one. A card adds
 a test for odd data, a timing or a limit only where that case can give a wrong result in use, not one for each kind of
 input. The review does not give a finding for a missing case of that kind unless it shows an input the change gets
 wrong. A card never deletes, skips or weakens a test so that a bug passes. When a card removes or redesigns a

@@ -169,6 +169,26 @@ t_promptcond() {
     'Cause: <file>:<line> <what is wrong>' 'Fix the verified cause'
 }
 
+# Bug it catches (#4038): a project with no .conveyor/card-rules.md built a full or lean prompt without the fallback rule, or repeated it.
+t_fallbackprompt() {
+  ckpt after_nogo
+  local dir=$T/$CASE
+  issue 7 2026-01-01 > "$dir/issue" || fail "could not write the fixture issue"
+  jq -r '"# Issue #\(.number): \(.title)\n\n\(.body)"' "$dir/issue" > "$dir/brief" || fail "could not make the brief"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$(declare -f promptcount)"'
+    dir=$T/$CASE
+    rm -f "$MAIN/.conveyor/card-rules.md"
+    issue=$(<"$dir/issue") && brief=$(<"$dir/brief") || exit 1
+    CARDCTL="{\"rules\":{\"teststeponly\":false}}"
+    rules=$(cardrules "$issue") && hdr=$(header) || exit 1
+    cardprompt c7 "$hdr" "$rules" "$brief" > "$dir/full" &&
+    leanprompt "$(<"$dir/full")" c7 > "$dir/lean" || exit 1
+    promptcount "$dir/full" 1 "No fallback that hides a failure. When a source, call or setting fails or is missing, say so where its result is used: name what failed and why. Do not put a typed list, a default, an old copy, another source or another model in its place in silence. A substitute is allowed only when the issue asks for it, and then the user sees that it is one."
+    promptcount "$dir/lean" 1 "No fallback that hides a failure: when a source or call fails, show what failed and why. Add a substitute only when the issue asks for it, and show that it is one."'
+  [ "$RC" = 0 ] || fail "fallback rule prompt check failed: $(cat "$dir/run.out")"
+}
+
 # Catch stale setting names in instructions sent to card sessions.
 t_promptrulekeys() {
   local missing
