@@ -219,8 +219,9 @@ function makeEnv({ visibility = 'visible', proposedDims = { cols: 120, rows: 40 
   }
 
   class FakeWebLinksAddon {
-    constructor(handler) {
+    constructor(handler, options) {
       this.handler = handler;
+      this.options = options;
       this.activated = false;
       this.disposed = false;
       webLinks.push(this);
@@ -484,6 +485,133 @@ test('OSC 8 file:// links open through /api/terms/<id>/file for empty, localhost
     }
     assert.deepEqual(env.openCalls, []);
     adapter.dispose();
+  } finally {
+    env.cleanup();
+  }
+});
+
+// Bug it catches (#3994): loadAddons() omitted urlRegex when constructing WebLinksAddon, so vendored
+// addon-web-links.js matched only http(s) and ignored plain-text file:// links (including Markdown links).
+test('WebLinksAddon receives file:// urlRegex and real addon routes or rejects plain-text file:// links', async () => {
+  const fakeEnv = makeEnv();
+  try {
+    const adapter = fakeEnv.makeAdapter({ sessionId: 'ct-abc123', sessionHost: 'build-box' });
+    await adapter.mount(fakeEnv.host);
+    const opts = fakeEnv.webLinks[0].options;
+    assert.equal(Object.prototype.toString.call(opts && opts.urlRegex), '[object RegExp]', 'WebLinksAddon must receive { urlRegex }');
+    assert.equal(opts.urlRegex.flags.includes('g'), false, 'urlRegex must not carry global flag state');
+    for (const sample of [
+      'http://127.0.0.1:8080/status',
+      'https://example.com/docs',
+      'file:///srv/repo/reports/x.html',
+      'FILE:///srv/repo/reports/x.html',
+    ]) {
+      assert.equal(opts.urlRegex.exec(sample)?.[0], sample);
+    }
+    assert.equal(opts.urlRegex.exec('[mockup](file:///path/to/file.html)')?.[0], 'file:///path/to/file.html');
+    adapter.dispose();
+  } finally {
+    fakeEnv.cleanup();
+  }
+
+  const env = makeRealXtermEnv();
+  const { window, doc, host } = env;
+  try {
+    const openCalls = [];
+    window.open = (url, target, features) => {
+      openCalls.push({ url, target, features });
+      return null;
+    };
+    let mountedTerm = null;
+    const providers = [];
+    class SpyTerminal extends window.Terminal {
+      constructor(options) {
+        super(options);
+        mountedTerm = this;
+      }
+      registerLinkProvider(provider) {
+        providers.push(provider);
+        return super.registerLinkProvider(provider);
+      }
+    }
+    const readLineLinks = (lineNum, provider = providers[0]) =>
+      new Promise((resolve) => provider.provideLinks(lineNum, (links) => resolve(links || [])));
+
+    const adapter = window.CT_TERM.createTermAdapter({
+      win: window,
+      doc,
+      Terminal: SpyTerminal,
+      sessionId: 'ct-abc123',
+      sessionHost: 'build-box',
+    });
+    await adapter.mount(host, { cols: 120, rows: 20 });
+    assert.equal(providers.length, 1);
+
+    const lines = [
+      'file:///srv/repo/reports/x.html',
+      'file://localhost/tmp/a%20b.md',
+      'file://BUILD-BOX/srv/repo/out.pdf',
+      'FILE:///srv/repo/upper.html',
+      '[mockup](file:///path/to/file.html)',
+      'file://other-host/etc/passwd',
+      'file:///tmp/bad%00name.html',
+      'file:///tmp/bad%ZZ.html',
+      'https://example.com/ok',
+    ];
+    await new Promise((resolve) => { adapter.write(`${lines.join('\r\n')}\r\n`, resolve); });
+
+    const matched = [];
+    for (let i = 1; i <= lines.length; i += 1) {
+      const links = await readLineLinks(i);
+      assert.equal(links.length, 1, `expected 1 link on line ${i}: ${lines[i - 1]}`);
+      matched.push(links[0]);
+    }
+    assert.equal(matched[4].text, 'file:///path/to/file.html');
+
+    for (let i = 0; i < 5; i += 1) matched[i].activate({}, matched[i].text);
+    assert.deepEqual(openCalls, [
+      { url: '/api/terms/ct-abc123/file?path=%2Fsrv%2Frepo%2Freports%2Fx.html', target: '_blank', features: 'noopener,noreferrer' },
+      { url: '/api/terms/ct-abc123/file?path=%2Ftmp%2Fa%20b.md', target: '_blank', features: 'noopener,noreferrer' },
+      { url: '/api/terms/ct-abc123/file?path=%2Fsrv%2Frepo%2Fout.pdf', target: '_blank', features: 'noopener,noreferrer' },
+      { url: '/api/terms/ct-abc123/file?path=%2Fsrv%2Frepo%2Fupper.html', target: '_blank', features: 'noopener,noreferrer' },
+      { url: '/api/terms/ct-abc123/file?path=%2Fpath%2Fto%2Ffile.html', target: '_blank', features: 'noopener,noreferrer' },
+    ]);
+
+    // Foreign host, control char, and invalid percent-encoding are still blocked by safeFileUrl().
+    openCalls.length = 0;
+    for (let i = 5; i < 8; i += 1) matched[i].activate({}, matched[i].text);
+    assert.deepEqual(openCalls, []);
+
+    // Drag-select and active selection still suppress plain-text file:// link activation.
+    mountedTerm.element.dispatchEvent(new window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
+    mountedTerm.element.dispatchEvent(new window.MouseEvent('mousemove', { clientX: 30, clientY: 10 }));
+    matched[0].activate({}, matched[0].text);
+    assert.deepEqual(openCalls, []);
+
+    mountedTerm.element.dispatchEvent(new window.MouseEvent('mousedown', { button: 0, clientX: 10, clientY: 10 }));
+    mountedTerm.select(0, 0, 5);
+    assert.equal(mountedTerm.hasSelection(), true);
+    matched[0].activate({}, matched[0].text);
+    assert.deepEqual(openCalls, []);
+
+    mountedTerm.clearSelection();
+    matched[8].activate({}, matched[8].text);
+    assert.deepEqual(openCalls, [
+      { url: 'https://example.com/ok', target: '_blank', features: 'noopener,noreferrer' },
+    ]);
+    adapter.dispose();
+
+    // Without sessionId, plain-text file:// links match but remain blocked by safeFileUrl().
+    openCalls.length = 0;
+    providers.length = 0;
+    const noSessionAdapter = window.CT_TERM.createTermAdapter({ win: window, doc, Terminal: SpyTerminal });
+    await noSessionAdapter.mount(host, { cols: 120, rows: 10 });
+    await new Promise((resolve) => { noSessionAdapter.write('file:///srv/repo/reports/x.html\r\n', resolve); });
+    const noSessionLinks = await readLineLinks(1);
+    assert.equal(noSessionLinks.length, 1);
+    noSessionLinks[0].activate({}, noSessionLinks[0].text);
+    assert.deepEqual(openCalls, []);
+    noSessionAdapter.dispose();
   } finally {
     env.cleanup();
   }
