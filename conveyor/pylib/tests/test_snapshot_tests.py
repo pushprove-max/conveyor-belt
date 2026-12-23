@@ -202,25 +202,33 @@ LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 
 # Each placeholder of golden_snapshot_tests.py and its value on this machine (snapfix.fill()).
 PLACES = {"{x1500}": "x" * 1500, "{linux}": sys.platform.startswith("linux")}
+# Free KB that suite.testtmpfs() needs on this fixture: 2 * testpool * testTmpMB * 1024 (testpool=2 from snapfix.snapargs(),
+# default testTmpMB=2048 with no host file).
+SHM_NEED_KB = 2 * 2 * 2048 * 1024
 
 
 class Same(unittest.TestCase):
-    def compare(self, case, full, kept=False):
-        """The Python snapshot's tests, testMap and testActions on the fixture, with 16 cores, each the same JSON text,
-        number for number and key for key, as the golden record (GOLDEN[case]: the bash snapshot's, with tests.spine, which
-        it never gave, the Python snapshot's alone). Gives (the record, those fields)."""
+    def build(self, full, kept=False, free_kb=SHM_NEED_KB):
+        """One Python snapshot build on the fixture, with 16 cores and free_kb free KB for suite.testtmpfs()."""
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, full, kept)
             out, err = io.StringIO(), io.StringIO()
-            with mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with mock.patch.object(procs, "ncpu", lambda: 16), mock.patch.object(procs, "dfk", lambda _: free_kb), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
             self.assertEqual(rc, 0, err.getvalue()[-2000:])
-            # The record as printed: each number keeps its text, so enc() gives each field's text back as printed.
-            py = jqv.loads(out.getvalue())
-            want = snapfix.fill(golden.GOLDEN[case], PLACES)
-            for k, v in want.items():
-                self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the golden record's the second")
-            return py, want
+            return jqv.loads(out.getvalue())
+
+    def compare(self, case, full, kept=False):
+        """The Python snapshot's tests, testMap and testActions on the fixture, with 16 cores and SHM_NEED_KB free KB,
+        each the same JSON text, number for number and key for key, as the golden record (GOLDEN[case]: the bash
+        snapshot's, with tests.spine, which it never gave, the Python snapshot's alone). Gives (the record, those fields)."""
+        # The record as printed: each number keeps its text, so enc() gives each field's text back as printed.
+        py = self.build(full, kept)
+        want = snapfix.fill(golden.GOLDEN[case], PLACES)
+        for k, v in want.items():
+            self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the golden record's the second")
+        return py, want
 
     def test_fields(self):
         """Bug caught: the Python snapshot has no tests, testMap or testActions (they were left to this part of the
@@ -272,6 +280,12 @@ class Same(unittest.TestCase):
         # Issue 2641: own names the project's own map, so the Board says "Project-maintained" and not "Made" beside
         # "No test map can be made".
         self.assertIs(m.get("own"), True, m)
+
+    def test_low_shm_turns_test_tmpfs_off(self):
+        """Bug caught: testTmpfs reports on when /dev/shm has less free space than the 2 * testpool * testTmpMB threshold
+        (SHM_NEED_KB = 8388608 KB with snapfix.snapargs's testpool=2 and the default testTmpMB of 2048)."""
+        got = self.build(False, free_kb=SHM_NEED_KB - 1)["tests"]["suiteNow"]["accelerators"]["testTmpfs"]
+        self.assertIs(got["on"], False, got)
 
 
 class LiveActs(unittest.TestCase):
