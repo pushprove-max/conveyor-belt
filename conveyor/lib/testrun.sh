@@ -312,7 +312,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # A card's run and the full test suite (fulltest(), release-prep's relsuite()) ask for the runner's report: setup
   # gives test.full the card's command. A card's run gives each file's run the report's args (listcmd()), each file its own report (reportask() files).
   # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
-  REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; testsuitecores "${3:-}" || return 1; fi
+  REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; testsuitecores "${3:-}" "$1" || return 1; fi
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
     OWNONLY=$([ "${3:-}" != pretest ] || echo 1) FAILSLEFT=$([ "${3:-}" = pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
@@ -761,15 +761,24 @@ nopass() { # <worktree> <the run's record>
 scoped() { # <name> <value> <command>...
   local +x "$1=$2"; shift 2; "$@"
 }
-# Sets TEST_SUITE_ONE_CMD and TEST_SUITE_CORES for a single-command test.full run (not alone, not FULLCMD, and
-# test.fullPerFile not true): parallel mode uses CONVEYOR_SUITE_AT_ONCE (or all usable cores when unset) through
-# slot_suite(); serial mode keeps slot_mine()'s one core and records it for fullcut().
-testsuitecores() { # [alone]
-  local per=''
+# Sets TEST_SUITE_ONE_CMD and TEST_SUITE_CORES for a single-command test.full run (not FULLCMD, and test.fullPerFile
+# not true), and for a rerun alone of the whole suite (one fail line, no pass lines, and its file equals test.full
+# or is not a path in the worktree, with or without a case name): parallel mode uses CONVEYOR_SUITE_AT_ONCE (or all
+# usable cores when unset) through slot_suite(); serial mode keeps slot_mine()'s one core and records it for fullcut().
+testsuitecores() { # [alone] [worktree]
+  local per='' full='' lines=() line='' f=''
   TEST_SUITE_ONE_CMD=''; TEST_SUITE_CORES=''
-  [ "${1:-}" != alone ] || return 0
-  packget test.fullPerFile per || return 1
+  packget test.fullPerFile per test.full full || return 1
   [ "$per" != true ] || return 0
+  if [ "${1:-}" = alone ]; then
+    [ -s "${2:-}.rerun" ] || return 0
+    mapfile -t lines < "$2.rerun" || return 0
+    [ "${#lines[@]}" = 1 ] || return 0
+    line=${lines[0]}
+    [[ $line == fail$'\t'?* ]] || return 0
+    f=${line#fail$'\t'}; f=${f%%$'\t'*}
+    [ -n "$f" ] && { [ "$f" = "$full" ] || [ ! -e "$2/$f" ]; } || return 0
+  fi
   TEST_SUITE_ONE_CMD=1
   [ "${CONVEYOR_SUITE_MODE:-}" != parallel ] || TEST_SUITE_CORES=${CONVEYOR_SUITE_AT_ONCE:-all}
 }
