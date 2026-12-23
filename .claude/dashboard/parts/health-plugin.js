@@ -4,6 +4,31 @@
 (() => {
   'use strict';
   const PRIVACY_KINDS = new Set(['email', 'home path', 'token', 'private term']);
+  const isAcceptablePrivacyHit = (hit) => Boolean(hit && PRIVACY_KINDS.has(hit.kind) && hit.kind !== 'token');
+  const privacyAcceptKey = (hit) => JSON.stringify([hit.field, hit.kind, hit.text]);
+  function buildAcceptedPayload(hits, acceptedKeys) {
+    if (!Array.isArray(hits) || !acceptedKeys || !acceptedKeys.size) return [];
+    const seen = new Set(), out = [];
+    hits.forEach((hit) => {
+      if (!isAcceptablePrivacyHit(hit)) return;
+      const key = privacyAcceptKey(hit);
+      if (acceptedKeys.has(key) && !seen.has(key)) {
+        seen.add(key);
+        out.push({ field: hit.field, kind: hit.kind, text: hit.text });
+      }
+    });
+    return out;
+  }
+  function pruneAcceptedKeys(hits, acceptedKeys) {
+    const next = new Set();
+    if (!Array.isArray(hits) || !acceptedKeys || !acceptedKeys.size) return next;
+    hits.forEach((hit) => {
+      if (!isAcceptablePrivacyHit(hit)) return;
+      const key = privacyAcceptKey(hit);
+      if (acceptedKeys.has(key)) next.add(key);
+    });
+    return next;
+  }
   function isPrivacyHit(x) {
     return Boolean(x && typeof x === 'object' && (x.field === 'title' || x.field === 'body')
       && Number.isInteger(x.line) && x.line >= 1 && Number.isInteger(x.start) && x.start >= 0
@@ -87,5 +112,7 @@
     const moved = typeof baseText === 'string' ? relocatePrivacyHit(text, hit, baseText) : null;
     return moved || { before: '', match: hit.text, after: '', selStart: null, selEnd: null };
   }
-  window.DASH_APP.part('health-plugin', () => ({ isPrivacyHit, parsePluginFileReply, privacyHitSlice }));
+  window.DASH_APP.part('health-plugin', () => ({
+    isPrivacyHit, isAcceptablePrivacyHit, privacyAcceptKey, buildAcceptedPayload, pruneAcceptedKeys, parsePluginFileReply, privacyHitSlice,
+  }));
 })();

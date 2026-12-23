@@ -3,7 +3,7 @@
 
 Orchestrates argument validation, terms reading, and output formatting in stdlib-only Python while
 retaining jq masking and GNU grep/sed binary-safe scanning verbatim. Default output never prints
-matched secret text; --json includes each hit's matched text for callers that show it to the author.
+matched secret text; --json includes each hit's matched text for callers that match or show hits without logging them.
 """
 from __future__ import annotations
 
@@ -51,6 +51,10 @@ PATTERNS = (
     ("home path", HOME_RX),
     ("token", TOKEN_RX),
 )
+PRIVACY_KINDS = frozenset(name for name, _ in PATTERNS) | frozenset({"private term"})
+ACCEPTABLE_KINDS = PRIVACY_KINDS - frozenset({"token"})
+ACCEPTED_FIELDS = frozenset({"title", "body"})
+ACCEPTED_KEYS = frozenset({"field", "kind", "text"})
 HOME_SED = ":a\ns#([A-Za-z0-9_.~$})*-])/(Users|home)/#\\1/\\2_/#g\nta"
 _NESTED_HOME_PREV_RE = re.compile(rb"[A-Za-z0-9_.~$})*-]")
 _RENAMED_HOME_RE = re.compile(rb"/(Users|home)/(Users|home)_$")
@@ -69,6 +73,274 @@ MASK_APPLY_JQ = (
 
 class PrivacyError(RuntimeError):
     """A read or scanner failure that must exit 2 without printing matched content."""
+
+
+def parse_accepted_hits(raw):
+    """Validate accepted privacy hits ({field, kind, text}) and deduplicate them; refuse token hits."""
+    if not isinstance(raw, list):
+        raise TypeError("accepted privacy hits must be a list")
+    out = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != ACCEPTED_KEYS:
+            raise ValueError("each accepted privacy hit must have field, kind and text")
+        field, kind, text = item["field"], item["kind"], item["text"]
+        if field not in ACCEPTED_FIELDS:
+            raise ValueError("accepted privacy hit field must be title or body")
+        if kind not in PRIVACY_KINDS:
+            raise ValueError("unknown accepted privacy hit kind")
+        if kind == "token":
+            raise ValueError("token hits cannot be accepted")
+        if not isinstance(text, str) or not text or "\n" in text or "\r" in text:
+            raise ValueError("accepted privacy hit text must be a non-empty line")
+        key = (field, kind, text)
+        if key not in seen:
+            seen.add(key)
+            out.append({"field": field, "kind": kind, "text": text})
+    return out
+
+
+def load_accepted_file(path):
+    """Read and validate an accepted-hits JSON file; raise PrivacyError on unreadable, malformed, or token input."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raise PrivacyError("the accepted privacy hits file cannot be read") from None
+    try:
+        return parse_accepted_hits(raw)
+    except (TypeError, ValueError) as e:
+        raise PrivacyError(str(e)) from None
+
+
+def partition_accepted(hits, accepted):
+    """Split privacy hits into (matched, unaccepted) using exact (field, kind, text) triples."""
+    allowed = {(a["field"], a["kind"], a["text"]) for a in accepted}
+    matched = []
+    unaccepted = []
+    for h in hits:
+        if (h["field"], h["kind"], h["text"]) in allowed:
+            matched.append(h)
+        else:
+            unaccepted.append(h)
+    return matched, unaccepted
+
+
+def accepted_counts_note(hits):
+    """Format an audit-log suffix containing only counts per kind, never matched text."""
+    if not hits:
+        return ""
+    counts = {}
+    for h in hits:
+        kind = h["kind"]
+        counts[kind] = counts.get(kind, 0) + 1
+    parts = ", ".join(f"{kind}: {counts[kind]}" for kind in sorted(counts))
+    return f" (accepted privacy hits: {parts})"
+
+
+def _validate_scan_entries(raw):
+    if not isinstance(raw, list):
+        raise PrivacyError("the privacy check failed")
+    for entry in raw:
+        if (not isinstance(entry, dict) or type(entry.get("line")) is not int or entry["line"] < 1
+                or entry.get("kind") not in PRIVACY_KINDS
+                or not isinstance(entry.get("text"), str) or not entry["text"]):
+            raise PrivacyError("the privacy check failed")
+    return raw
+
+
+def validate_scan_output(raw_json, rc):
+    """Parse check.sh --json output and verify its exit code matches whether hits were found."""
+    if rc not in (0, 1):
+        raise PrivacyError("the privacy check failed")
+    try:
+        raw = json.loads(raw_json)
+    except ValueError:
+        raise PrivacyError("the privacy check failed") from None
+    if not isinstance(raw, list) or (rc == 1) != bool(raw):
+        raise PrivacyError("the privacy check failed")
+    return _validate_scan_entries(raw)
+
+
+def check_accepted_hits(raw_json, field, accepted):
+    """Return redacted '<field> line <n>: <kind>' strings for unaccepted hits in check.sh --json output."""
+    try:
+        raw = json.loads(raw_json)
+    except ValueError:
+        raise PrivacyError("the privacy check failed") from None
+    entries = _validate_scan_entries(raw)
+    allowed = {(a["field"], a["kind"], a["text"]) for a in accepted if a["kind"] in ACCEPTABLE_KINDS}
+    prefix = f"{field} " if field in ACCEPTED_FIELDS else ""
+    blocked = []
+    for entry in entries:
+        if entry["kind"] == "token" or (field, entry["kind"], entry["text"]) not in allowed:
+            blocked.append(f"{prefix}line {entry['line']}: {entry['kind']}")
+    return blocked
+
+
+def _line_offsets(text):
+    lines = text.split("\n")
+    offsets = []
+    pos = 0
+    for ln in lines:
+        offsets.append(pos)
+        pos += len(ln) + 1
+    return lines, offsets
+
+
+def _hit_cp_span(lines, offsets, entry):
+    line_no, s, e = entry["line"], entry.get("start"), entry.get("end")
+    if (type(s) is not int or type(e) is not int or s < 0 or e <= s
+            or not (1 <= line_no <= len(lines))):
+        raise PrivacyError("the privacy check failed")
+    u16 = lines[line_no - 1].encode("utf-16-le")
+    if e * 2 > len(u16):
+        raise PrivacyError("the privacy check failed")
+    try:
+        cp_s = len(u16[:s * 2].decode("utf-16-le"))
+        cp_e = len(u16[:e * 2].decode("utf-16-le"))
+    except UnicodeDecodeError:
+        raise PrivacyError("the privacy check failed") from None
+    base = offsets[line_no - 1]
+    return base + cp_s, base + cp_e
+
+
+def _segs_origin(segs, start, end, cursor):
+    while cursor < len(segs) and segs[cursor][1] <= start:
+        cursor += 1
+    idx = cursor
+    orig_s = None
+    orig_e = None
+    while idx < len(segs) and segs[idx][0] < end:
+        cs, ce, rs, re, is_lit = segs[idx]
+        lo = max(start, cs)
+        hi = min(end, ce)
+        seg_rs = rs + (lo - cs) if is_lit else rs
+        seg_re = rs + (hi - cs) if is_lit else re
+        orig_s = seg_rs if orig_s is None else min(orig_s, seg_rs)
+        orig_e = seg_re if orig_e is None else max(orig_e, seg_re)
+        idx += 1
+    if orig_s is None or orig_e is None:
+        raise PrivacyError("the privacy check failed")
+    return orig_s, orig_e, cursor
+
+
+def _slice_segs(segs, start, end, out_pos, cursor, out):
+    while cursor < len(segs) and segs[cursor][1] <= start:
+        cursor += 1
+    idx = cursor
+    while idx < len(segs) and segs[idx][0] < end:
+        cs, ce, rs, re, is_lit = segs[idx]
+        lo = max(start, cs)
+        hi = min(end, ce)
+        n = hi - lo
+        if is_lit:
+            out.append((out_pos, out_pos + n, rs + (lo - cs), rs + (hi - cs), True))
+        else:
+            out.append((out_pos, out_pos + n, rs, re, False))
+        out_pos += n
+        idx += 1
+    return out_pos, cursor
+
+
+def _build_trace_passes(raw_text, trace_passes):
+    if not isinstance(trace_passes, list):
+        raise PrivacyError("the privacy check failed")
+    cur_text = raw_text
+    cur_segs = [(0, len(raw_text), 0, len(raw_text), True)] if raw_text else []
+    passes = []
+    start_line = 1
+    rebuilt = []
+    for edits in trace_passes:
+        if not isinstance(edits, list) or not edits:
+            raise PrivacyError("the privacy check failed")
+        parts = []
+        nxt_segs = []
+        pos = 0
+        out_pos = 0
+        copy_cur = 0
+        orig_cur = 0
+        for edit in edits:
+            if not isinstance(edit, dict):
+                raise PrivacyError("the privacy check failed")
+            o, l, r = edit.get("o"), edit.get("l"), edit.get("r")
+            if (type(o) is not int or type(l) is not int or not isinstance(r, str)
+                    or o < pos or l <= 0 or o + l > len(cur_text) or not r):
+                raise PrivacyError("the privacy check failed")
+            if o > pos:
+                parts.append(cur_text[pos:o])
+                out_pos, copy_cur = _slice_segs(cur_segs, pos, o, out_pos, copy_cur, nxt_segs)
+            esc_rs, esc_re, orig_cur = _segs_origin(cur_segs, o, o + l, orig_cur)
+            parts.append(r)
+            nxt_segs.append((out_pos, out_pos + len(r), esc_rs, esc_re, False))
+            out_pos += len(r)
+            pos = o + l
+        if pos < len(cur_text):
+            parts.append(cur_text[pos:])
+            out_pos, copy_cur = _slice_segs(cur_segs, pos, len(cur_text), out_pos, copy_cur, nxt_segs)
+        cur_text = "".join(parts)
+        cur_segs = nxt_segs
+        line_count = cur_text.count("\n") + 1
+        passes.append((start_line, start_line + line_count, cur_text, cur_segs))
+        rebuilt.append(cur_text + "\n")
+        start_line += line_count
+    return "".join(rebuilt), passes
+
+
+def _explained_by_raw_hit(dec_s, dec_e, dec_kind, segs, raw_spans):
+    orig_s, orig_e, cursor = _segs_origin(segs, dec_s, dec_e, 0)
+    # _segs_origin stops at the first segment with seg[1] > dec_s; when dec_s starts on its boundary, check the prior escape.
+    prev_seg = segs[cursor - 1] if cursor > 0 and segs[cursor][0] == dec_s else None
+    for raw_s, raw_e, raw_kind in raw_spans:
+        if raw_kind != dec_kind or orig_s < raw_s or orig_e > raw_e:
+            continue
+        if orig_s == raw_s:
+            return True
+        if prev_seg is not None and not prev_seg[4] and prev_seg[2] < raw_s < prev_seg[3] and prev_seg[3] == orig_s:
+            return True
+    return False
+
+
+def check_decoded_hits(raw_text, raw_hits, dec_text, dec_scan, dec_rc, field, accepted, trace_passes=None):
+    """Check UNESCAPE-decoded check.sh --json output against accepted hits using exact edit provenance.
+
+    Returns (blocked_lines, needs_trace). Non-token decoded hits that are not literally accepted pass only when
+    they match an accepted raw hit of the same kind whose raw span produced the decoded hit (without overlapping
+    into unaccepted text or changing kind). Any token hit is always blocked.
+    """
+    dec_hits = validate_scan_output(dec_scan, dec_rc)
+    if not dec_hits:
+        return [], False
+    allowed = {(a["field"], a["kind"], a["text"]) for a in accepted if a["kind"] in ACCEPTABLE_KINDS}
+    prefix = f"{field} " if field in ACCEPTED_FIELDS else ""
+    token_blocked = [f"{prefix}line {e['line']}: token" for e in dec_hits if e["kind"] == "token"]
+    if token_blocked:
+        return token_blocked, False
+    unmatched = [e for e in dec_hits if (field, e["kind"], e["text"]) not in allowed]
+    if not unmatched:
+        return [], False
+    if not raw_hits:
+        return [f"{prefix}line {e['line']}: {e['kind']}" for e in unmatched], False
+    if trace_passes is None:
+        return [], True
+    rebuilt, passes = _build_trace_passes(raw_text, trace_passes)
+    if rebuilt != dec_text:
+        raise PrivacyError("the privacy check failed")
+    raw_lines, raw_offsets = _line_offsets(raw_text)
+    raw_spans = [(*_hit_cp_span(raw_lines, raw_offsets, h), h["kind"]) for h in raw_hits]
+    pass_lines = [(lo, hi, *_line_offsets(p_text), p_segs) for lo, hi, p_text, p_segs in passes]
+    blocked = []
+    for entry in unmatched:
+        ln = entry["line"]
+        hit_pass = next((p for p in pass_lines if p[0] <= ln < p[1]), None)
+        if hit_pass is None:
+            raise PrivacyError("the privacy check failed")
+        lo, _, p_lines, p_offsets, p_segs = hit_pass
+        local = {**entry, "line": ln - lo + 1}
+        dec_s, dec_e = _hit_cp_span(p_lines, p_offsets, local)
+        if not _explained_by_raw_hit(dec_s, dec_e, entry["kind"], p_segs, raw_spans):
+            blocked.append(f"{prefix}line {ln}: {entry['kind']}")
+    return blocked, False
 
 
 def _usage():

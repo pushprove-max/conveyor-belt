@@ -672,7 +672,10 @@ function pluginHitList(p, ctx) {
     const target = hit.field === 'title' ? p.title : p.body;
     const base = p.hitBase ? p.hitBase[hit.field] : undefined;
     const slice = rules.privacyHitSlice(target.value, hit, base);
-    const li = h('li', hit.kind === 'token' ? 'plugin-hit plugin-hit-token' : 'plugin-hit');
+    const acceptable = rules.isAcceptablePrivacyHit(hit), key = rules.privacyAcceptKey(hit);
+    const accepted = acceptable && p.accepted && p.accepted.has(key);
+    const li = h('li', hit.kind === 'token' ? 'plugin-hit plugin-hit-token' : accepted ? 'plugin-hit plugin-hit-accepted' : 'plugin-hit');
+    li.dataset.key = `hit:${hit.field}:${hit.line}:${hit.start}:${hit.end}:${hit.kind}`;
     const where = hit.field === 'title' ? 'title' : `body line ${hit.line}`;
     const snippet = h('span', 'plugin-hit-context');
     if (slice.before) snippet.append(slice.before);
@@ -686,6 +689,13 @@ function pluginHitList(p, ctx) {
       if (now.selStart !== null && now.selEnd !== null) target.setSelectionRange(now.selStart, now.selEnd);
     });
     li.append(ctx.chip(hit.kind, hit.kind === 'token' ? 'bad' : 'warn'), h('span', 'row-meta', where), snippet, change);
+    if (acceptable) {
+      if (accepted) li.append(ctx.chip('Accepted', 'ok'));
+      const toggle = h('button', 'btn btn-quiet', accepted ? 'Undo' : 'Accept');
+      toggle.type = 'button'; toggle.dataset.act = 'plugin-hit-toggle'; toggle.setAttribute('aria-pressed', accepted ? 'true' : 'false'); toggle.disabled = p.busy;
+      toggle.addEventListener('click', () => { if (accepted) p.accepted.delete(key); else p.accepted.add(key); ctx.redraw(); });
+      li.append(toggle);
+    }
     ul.append(li);
   });
   return ul;
@@ -702,10 +712,12 @@ function pluginPreview(n, k, ctx) {
   send.addEventListener('click', () => {
     // The title as sent: the field stays editable while the request is out, and the filed list names what was filed.
     const title = p.title.value, body = p.body.value;
+    const rules = window.DASH_APP.use('health-plugin', {});
+    const accepted = rules.buildAcceptedPayload(p.hits, p.accepted);
+    const payload = accepted.length ? { file: n.file, line: n.line, title, body, accepted } : { file: n.file, line: n.line, title, body };
     p.busy = true; p.error = null;
     ctx.redraw();
-    const rules = window.DASH_APP.use('health-plugin', {});
-    ctx.post('plugin-file', { file: n.file, line: n.line, title, body })
+    ctx.post('plugin-file', payload)
       .then((r) => r.text().then((t) => rules.parsePluginFileReply(r.ok, r.status, t)), () => rules.parsePluginFileReply(false, 0, 'the Board did not answer'))
       .then((res) => {
         const far = !res.ok && /^filed as (\S+) and removed here, but (.*?)\.?$/.exec(res.said); p.busy = false;  // the build machine kept its copy: the filed list says so
@@ -713,7 +725,10 @@ function pluginPreview(n, k, ctx) {
           PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ title, url: far ? far[1] : res.said, warn: far ? `Removed here, but ${far[2]}.` : '' });
         } else {
           // "filed as <link>, but the note could not be removed": filed all the same, so not "Not filed".
-          p.hits = res.hits; p.hitBase = res.hits.length ? { title, body } : null; p.error = res.error;
+          if (res.hits.length) {
+            p.hits = res.hits; p.accepted = rules.pruneAcceptedKeys(res.hits, p.accepted); p.hitBase = { title, body };
+          }
+          p.error = res.error;
         }
         ctx.redraw();
       });
@@ -774,7 +789,7 @@ function pluginPane(bugs, ctx) {
           if (got && typeof got.title === 'string' && typeof got.body === 'string' && typeof got.repo === 'string') {
             const title = h('input', 'plugin-title'), body = h('textarea', 'plugin-body');
             title.type = 'text'; title.value = got.title; body.rows = 8; body.value = got.body;
-            PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null, hits: [], hitBase: null });
+            PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null, hits: [], hitBase: null, accepted: new Set() });
           } else PLUGIN_FAILED.set(k, `Not filed: ${(got ? 'the Board sent no issue to preview' : said).replace(/\.$/, '')}.`);
           ctx.redraw();
         });

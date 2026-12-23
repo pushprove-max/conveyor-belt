@@ -11,7 +11,10 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/health-plugin.js'
   Map,
   Set,
 });
-const { isPrivacyHit, parsePluginFileReply, privacyHitSlice } = parts['health-plugin']();
+const {
+  isPrivacyHit, isAcceptablePrivacyHit, privacyAcceptKey, buildAcceptedPayload, pruneAcceptedKeys,
+  parsePluginFileReply, privacyHitSlice,
+} = parts['health-plugin']();
 const AT = '@';
 const H = '/home';
 
@@ -86,4 +89,25 @@ test('privacyHitSlice relocates untouched hits after edits when baseText is supp
   const bothSidesEdited = `contact x and ${home} end y`;
   const sMid = privacyHitSlice(bothSidesEdited, midHit, three);
   assert.equal(bothSidesEdited.slice(sMid.selStart, sMid.selEnd), home);
+});
+
+// Bug it catches (#4010 slice 2): token hits could be added to the accepted payload, duplicate hits sent twice, or
+// accepted keys for removed hits stayed sticky after a 422 re-check.
+test('accepted-hit helpers exclude tokens, deduplicate payload triples, and prune stale keys', () => {
+  const email = `bob${AT}gmail.com`, home = `${H}/alice`, tok = 'sk-' + 'f'.repeat(24);
+  const hits = [
+    { field: 'body', line: 1, start: 0, end: email.length, text: email, kind: 'email' },
+    { field: 'body', line: 2, start: 0, end: email.length, text: email, kind: 'email' },
+    { field: 'body', line: 3, start: 0, end: home.length, text: home, kind: 'home path' },
+    { field: 'body', line: 4, start: 0, end: tok.length, text: tok, kind: 'token' },
+  ];
+  assert.equal(isAcceptablePrivacyHit(hits[0]), true);
+  assert.equal(isAcceptablePrivacyHit(hits[3]), false);
+  const keys = new Set(hits.map(privacyAcceptKey));
+  assert.equal(JSON.stringify(buildAcceptedPayload(hits, keys)), JSON.stringify([
+    { field: 'body', kind: 'email', text: email },
+    { field: 'body', kind: 'home path', text: home },
+  ]));
+  const pruned = pruneAcceptedKeys([hits[2], hits[3]], keys);
+  assert.deepEqual([...pruned], [privacyAcceptKey(hits[2])]);
 });

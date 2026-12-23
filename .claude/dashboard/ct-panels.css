@@ -92,6 +92,7 @@
 .plugin-hit-context { flex: 1 1 20ch; min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
 .plugin-hit-mark { background: var(--warn-bg); color: var(--warn); font-weight: 700; padding: 0 2px; border-radius: 3px; }
 .plugin-hit-token .plugin-hit-mark { background: var(--bad-bg); color: var(--bad); }
+.plugin-hit-accepted { background: var(--surface); }
 .num { font-variant-numeric: tabular-nums; }
 /* A text the Board rewrites in place (each second, or as a figure counts to its new value) never wraps, and its digits
    are all one width: a timer ticking from "9 min" to "10 min" moves no line under it.

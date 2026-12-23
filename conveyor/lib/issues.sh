@@ -601,9 +601,9 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # <x>, --field=<x>, --input=<x>, --notes-file=<x>; - is standard input; and all of it again with its string escapes
 # decoded) is checked by privacy/check.sh, with the terms file the host file names (terms; ~/ is the user's home); a
 # file that cannot be read posts nothing. The terms file is optional: with no host file, or one that names none, the
-# check runs with no word list. In a public repository (privmode(); any repository but the pack remote's: privhere()), a hit, or a terms file named and not readable (or a
+# check runs with no word list. In a public repository (privmode(); any repository but the pack remote's: privhere()), an unaccepted hit (any hit without PRIVACY_ACCEPT_FILE, or any token hit), or a terms file named and not readable (or a
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
-# goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
+# goes to stderr, and it returns 3. With private, the check does not run (unless PRIVACY_ACCEPT_FILE is set, which still rejects token accepts and non-issue-create calls) and the text is posted, with no warning.
 # Before that check, an `issue create` whose last --body, -b or
 # --body-file text fails issueform() posts nothing: it prints issueform()'s reason (ISSUEFORM_WHY, ISSUEFORM_TWICE for two Done-when headings, or ISSUEFORM_FENCED for a fenced line that changes the section's items, or the Data check's, read in MAIN, with ISSUEPART of ISSUEPARTS when heldissues() files a part, and none with ISSUEFROZEN) on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
@@ -623,8 +623,113 @@ ghvalue() { # <gh arguments>: the value options of this command, space-separated
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 ghnamed() { local -n gn_v=$1; gn_v=${2//"$CARDS"/<cards>}; gn_v=${gn_v//"${STATE%/*}"/<state>}; } # <name> <text>: the text as gh_write() posts it, into <name>: the cards and state folders named <cards> and <state>
+# Check one check.sh --json scan result against an accepted-hits file. Prints only redacted
+# '<field> line <n>: <kind>' lines on failure; fails closed on any error or token accept.
+privcheck_accept_scan() { # <root> <accept_file> <field> <scan_rc> <scan_json>
+  PYTHONPATH="$1" python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.privacy import check_accepted_hits, load_accepted_file, validate_scan_output, PrivacyError
+try:
+    raw_s = sys.stdin.read()
+    validate_scan_output(raw_s, int(sys.argv[3]))
+    b = check_accepted_hits(raw_s, sys.argv[2], load_accepted_file(sys.argv[1]))
+except (OSError, ValueError, PrivacyError) as e:
+    sys.stdout.write(str(e)); sys.exit(2)
+if b:
+    sys.stdout.write("\n".join(b)); sys.exit(1)' "$2" "$3" "$4" <<<"$5" 2>/dev/null
+}
+# Check one split field file (raw, then UNESCAPE-decoded, using UNESCAPE_TRACE edit provenance when raw hits
+# may explain non-token decoded differences). Prints redacted '<field> line <n>: <kind>' lines on failure.
+privcheck_accept_field() { # <root> <terms> <accept_file> <field> <field_file>
+  local root=$1 terms=$2 accept_file=$3 field=$4 f=$5 dec=$5.dec trace=$5.trace.json scan rc dec_rc dec_rc_py blocked py
+  py='import sys
+if sys.path[:1] == [""]: del sys.path[0]
+import json
+from pylib.privacy import check_decoded_hits, load_accepted_file, validate_scan_output, PrivacyError
+try:
+    with open(sys.argv[1], encoding="utf-8") as rf:
+        raw_hits = validate_scan_output(rf.read(), int(sys.argv[5]))
+    with open(sys.argv[2], encoding="utf-8", errors="replace") as tf:
+        raw_text = tf.read()
+    with open(sys.argv[7], encoding="utf-8", errors="replace") as df:
+        dec_text = df.read()
+    with open(sys.argv[8], encoding="utf-8") as sf:
+        dec_scan = sf.read()
+    trace_passes = None
+    if len(sys.argv) > 9:
+        with open(sys.argv[9], encoding="utf-8") as trf:
+            trace_passes = json.load(trf)
+    b, needs_trace = check_decoded_hits(
+        raw_text, raw_hits, dec_text, dec_scan, int(sys.argv[6]),
+        sys.argv[4], load_accepted_file(sys.argv[3]), trace_passes,
+    )
+except (OSError, ValueError, PrivacyError) as e:
+    sys.stdout.write(str(e)); sys.exit(2)
+if b:
+    sys.stdout.write("\n".join(b)); sys.exit(1)
+if needs_trace:
+    sys.exit(10)'
+  scan=$("$root/privacy/check.sh" ${terms:+--terms "$terms"} --json "$f"); rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+    echo "the privacy check failed"; return 1
+  fi
+  printf '%s' "$scan" > "$f.raw.json" || { echo "the privacy check failed"; return 1; }
+  if ! blocked=$(privcheck_accept_scan "$root" "$accept_file" "$field" "$rc" "$scan"); then
+    printf '%s\n' "${blocked:-the privacy check failed}"; return 1
+  fi
+  jq -Rrs "$UNESCAPE" "$f" > "$dec" || { echo "the privacy check failed"; return 1; }
+  [ -s "$dec" ] || return 0
+  scan=$("$root/privacy/check.sh" ${terms:+--terms "$terms"} --json "$dec"); dec_rc=$?
+  if [ "$dec_rc" -ne 0 ] && [ "$dec_rc" -ne 1 ]; then
+    echo "the privacy check failed"; return 1
+  fi
+  printf '%s' "$scan" > "$dec.json" || { echo "the privacy check failed"; return 1; }
+  blocked=$(PYTHONPATH="$root" python3 -S -c "$py" "$f.raw.json" "$f" "$accept_file" "$field" "$rc" "$dec_rc" "$dec" "$dec.json" 2>/dev/null); dec_rc_py=$?
+  [ "$dec_rc_py" -ne 0 ] || return 0
+  if [ "$dec_rc_py" -ne 10 ]; then
+    printf '%s\n' "${blocked:-the privacy check failed}"; return 1
+  fi
+  jq -Rrs "$UNESCAPE_TRACE" "$f" > "$trace" || { echo "the privacy check failed"; return 1; }
+  blocked=$(PYTHONPATH="$root" python3 -S -c "$py" "$f.raw.json" "$f" "$accept_file" "$field" "$rc" "$dec_rc" "$dec" "$dec.json" "$trace" 2>/dev/null); dec_rc_py=$?
+  [ "$dec_rc_py" -ne 0 ] || return 0
+  printf '%s\n' "${blocked:-the privacy check failed}"; return 1
+}
+# Validate an accepted-hits file (non-token {field, kind, text} objects) and check each issue-create field
+# (title, body, other) with UNESCAPE decoding and check.sh --json. Prints only redacted '<field> line <n>: <kind>'
+# lines on failure; fails closed on any error or token accept.
+privcheck_accept() { # <root> <mode> <terms> <h> <accept_file> <cmd> <args...>
+  local root=$1 mode=$2 terms=$3 h=$4 accept_file=$5 cmd=$6 out field f hits blocked; shift 6
+  if ! out=$(PYTHONPATH="$root" python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.privacy import load_accepted_file, PrivacyError
+try: load_accepted_file(sys.argv[1])
+except PrivacyError as e: sys.stdout.write(str(e)); sys.exit(1)' "$accept_file" 2>/dev/null); then
+    printf '%s\n' "${out:-the accepted privacy hits file cannot be read}"; return 1
+  fi
+  if [[ $cmd != "issue create" && $cmd != "issue new" ]]; then
+    echo "accepted privacy hits are only valid for issue create"; return 1
+  fi
+  [ "$mode" = public ] || return 0
+  if [ -z "$terms" ] && declare -F termsnamed >/dev/null 2>&1 && termsnamed; then
+    echo "the host file's terms file cannot be read"; return 1
+  fi
+  if ! PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker.writegate split-fields "$h.body.f" \
+      3< <([ $# -eq 0 ] || printf '%s\0' "$@") 2>/dev/null; then
+    echo "the privacy check failed"; return 1
+  fi
+  hits=''
+  for field in title body other; do
+    f=$h.body.f.$field
+    [ -s "$f" ] || continue
+    if ! blocked=$(privcheck_accept_field "$root" "$terms" "$accept_file" "$field" "$f"); then
+      hits+="${hits:+$'\n'}${blocked:-the privacy check failed}"
+    fi
+  done
+  [ -z "$hits" ] || { printf '%s\n' "$hits"; return 1; }
+  return 0
+}
 # Compatibility wrapper delegating every GitHub write through the unified tracker_write() privacy gate (lib/tracker.sh).
-gh_write() { tracker_write gh "$@"; }
+gh_write() { PRIVACY_ACCEPT_FILE=${PRIVACY_ACCEPT_FILE:-} tracker_write gh "$@"; }
 # <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.
 privhit() {
   local hits; hits=$("$HERE/privacy/check.sh" ${2:+--terms "$2"} "$1"); [ $? -le 1 ] || return 1

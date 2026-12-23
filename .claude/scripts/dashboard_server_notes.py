@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: plugin-bugs.md note parsing, issue drafting, plugin repo lookup, and privacy check.
+import contextlib
 import json
 import os
 import platform
 import re
 import subprocess
 import sys
+import tempfile
 
 import dashboard_server_control as _control
 
@@ -31,6 +33,65 @@ def filed_note():
 NOTE_PRICE = re.compile(r' · No built-in price for (?P<model>[^ :]+): ')  # the Foreman's note for a model with no price (noprice(), lib/control.sh)
 PRIVACY_KINDS = frozenset({'email', 'home path', 'token', 'private term'})
 PRIVACY_KEYS = frozenset({'field', 'line', 'start', 'end', 'text', 'kind'})
+_PRIVACY_MOD = None
+
+
+def _privacy_module():
+    """Lazily load conveyor/pylib/privacy.py so standalone imports stay cheap and rules have one source of truth."""
+    global _PRIVACY_MOD
+    if _PRIVACY_MOD is None:
+        conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
+        if conveyor_dir not in sys.path:
+            sys.path.insert(0, conveyor_dir)
+        from pylib import privacy
+        _PRIVACY_MOD = privacy
+    return _PRIVACY_MOD
+
+
+def parse_accepted_hits(raw):
+    """Validate accepted privacy hits ({field, kind, text}) and refuse token hits."""
+    return _privacy_module().parse_accepted_hits(raw)
+
+
+def partition_accepted(hits, accepted):
+    """Split privacy hits into (matched, unaccepted) using exact (field, kind, text) triples."""
+    return _privacy_module().partition_accepted(hits, accepted)
+
+
+def plugin_note_body_ok(act, body):
+    """Validate the top-level JSON shape of POST /plugin-dismiss, /plugin-preview or /plugin-file."""
+    base = ('file', 'line', 'title', 'body') if act == 'file' else ('file', 'line')
+    allowed = set(base) | ({'accepted'} if act == 'file' else set())
+    if not set(base).issubset(body) or not set(body).issubset(allowed) \
+            or not all(isinstance(body[k], str) for k in base) \
+            or not body['line'].startswith('- ') or '\n' in body['line'] or '\r' in body['line']:
+        return False
+    return act != 'file' or (bool(body['title'].strip()) and '\n' not in body['title'] and '\r' not in body['title'])
+
+
+def accepted_counts_note(hits):
+    """Audit-line suffix containing only counts per kind, never matched text."""
+    return _privacy_module().accepted_counts_note(hits)
+
+
+@contextlib.contextmanager
+def accepted_temp_file(matched):
+    """Write matched non-token hits as a 0600 temp JSON file for gh_write, removing it on exit."""
+    if not matched:
+        yield None
+        return
+    dedup = parse_accepted_hits([{'field': h['field'], 'kind': h['kind'], 'text': h['text']} for h in matched])
+    fd, path = tempfile.mkstemp(prefix='conveyor-accept-', suffix='.json')
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(dedup, f)
+        yield path
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def notes_lock(path):

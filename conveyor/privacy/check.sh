@@ -4,7 +4,7 @@
 # Usage: check.sh [--terms <file>] [--json] [<file>...]   (no file: piped or redirected stdin, named -; exits 2 on a terminal)
 #        check.sh --terms <file> --mask <key>...
 # Prints one line per hit, <file>:<line>: <pattern name>, never the matched text; with --json, prints a JSON array
-# of {field, line, start, end, text, kind} objects for the Board preview only (never logs). Exit 0 with no hit, 1 with
+# of {field, line, start, end, text, kind} objects for callers that match or show hits without logging them. Exit 0 with no hit, 1 with
 # any, 2 when a file or the terms file cannot be read (a directory cannot).
 # Orchestration lives in conveyor/pylib/privacy.py, retaining jq masking and GNU grep/sed binary-safe scanning verbatim.
 set -uo pipefail

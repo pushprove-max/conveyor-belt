@@ -1784,7 +1784,13 @@ The Board records each successful action in the ruling log.
 - Before the Board files the issue, `conveyor/privacy/check.sh` reads the title and the body. If it finds a private
   term, an email, a home path, or a token, the Board files nothing. The preview lists one row for each hit, with its
   kind, its field and line, and the matched text marked in the words around it. Click **Change it** to focus the field
-  and select the match. Edit the text and click **File the issue** again to check again and clear the row.
+  and select the match. Edit the text and click **File the issue** again to check again and clear the row. For a hit
+  that is not a token, you can also click **Accept** to keep the text for this filing only. The row then shows
+  **Accepted** and **Undo**. Click **Undo** to require a change or another accept. When you click **File the issue**,
+  the Board checks the submitted text again. If you added a new hit or moved a hit to another field, the Board files
+  nothing and shows the new row. Accepting a hit does not change the terms file, and the Board logs only the count of
+  accepted hits for each kind. A token hit has no **Accept** button, and the Board refuses any request that accepts a
+  token hit.
 - When the issue is filed, the note leaves the list and `plugin-bugs.md`, and the pane shows a link to the new issue
   until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
