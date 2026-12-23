@@ -605,3 +605,48 @@ test('E2/E3/E6/E7: Add project resets ended job, snapshot keeps focus/fold, 504 
   await settle();
   assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start', 'Add project must open Start after job ended');
 });
+
+// Bug caught: Back to a done job and Forward to a new project URL called clearState() in syncJobFromUrl, deleting the typed folder and its saved draft.
+test('F1: Back to a done job and Forward keeps the new project typed folder and saved draft', async () => {
+  const draftKey = 'conveyor-project-wizard-draft';
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-600',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-600',
+        state: 'done',
+        name: 'demo',
+        targetDir: '/repos/demo',
+        steps: [{ name: 'check', state: 'done', lastLine: 'ok', reason: null }],
+      }),
+    },
+  });
+  assert.match(wiz(w).textContent, /Project added/);
+
+  // Click Add project, advance to Repository, and type a new folder.
+  $(w, '#pill-scope').click(); await settle();
+  act($(w, '#scope-pop'), 'add-project').click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), null);
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const inp = act(wiz(w), 'pw-target');
+  inp.value = '/repos/new-draft';
+  inp.dispatchEvent(new w.Event('input'));
+  assert.equal(JSON.parse(w.sessionStorage.getItem(draftKey)).target, '/repos/new-draft');
+
+  // Press Back to the done job, let it load as done, then press Forward to the new project.
+  w.history.back();
+  await settle(); await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), 'job-600');
+  assert.match(wiz(w).textContent, /Project added/);
+
+  w.history.forward();
+  await settle(); await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), null, 'Forward must stay on the no-job URL');
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository', 'Forward must return to the Repository step');
+  assert.equal(act(wiz(w), 'pw-target').value, '/repos/new-draft', 'Forward must keep the typed folder');
+  const saved = JSON.parse(w.sessionStorage.getItem(draftKey) || 'null');
+  assert.ok(saved, 'Forward must not delete the saved draft');
+  assert.equal(saved.target, '/repos/new-draft', 'saved draft must keep the typed folder');
+});

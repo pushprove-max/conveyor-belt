@@ -37,6 +37,7 @@
   let pollGen = 0;
   let inspectGen = 0;
   let testGen = 0;
+  let draftPos = null;
   let needsRender = false;
 
   const trackerForm = () => (sh && sh.trackerForm ? sh.trackerForm : null);
@@ -324,12 +325,13 @@
         render();
         return;
       }
-      st.tokenDraft = ''; W.needsToken = false; W.jobId = r.data.id;
+      const id = r.data.id;
       const dir = (ps.usesTargetDir(W) && W.targetDir.trim()) || W.target.trim();
-      W.job = { id: r.data.id, state: r.data.state || 'running', name: W.projectName.trim(), targetDir: dir, steps: [] };
-      W.step = 5; W.maxStep = 5;
-      ps.clearDraft();
-      setUrlJob(W.jobId);
+      const job = { id, state: r.data.state || 'running', name: W.projectName.trim(), targetDir: dir, steps: [] };
+      st.tokenDraft = '';
+      clearState();
+      W.jobId = id; W.job = job; W.step = 5; W.maxStep = 5;
+      setUrlJob(id);
       render();
       startPolling();
     }).catch(() => { W.starting = false; W.startError = 'Could not reach the Board server to start setup.'; render(); });
@@ -355,6 +357,7 @@
 
   function clearState() {
     inspectGen += 1; testGen += 1;
+    draftPos = null;
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
       step: 0, maxStep: 0, target: '', targetDir: '', mode: 'folder',
@@ -687,12 +690,30 @@
   function syncJobFromUrl(entering) {
     const urlJob = paramOf('job');
     if (urlJob && urlJob !== W.jobId) {
+      if (W.step < 5 && !W.jobId) draftPos = { step: W.step, maxStep: W.maxStep };
       W.jobId = urlJob; W.step = 5; W.maxStep = 5; W.job = null; W.jobError = null;
       startPolling();
       return;
     }
     if (!urlJob && W.step >= 5) {
-      if (!W.jobId || isJobDone()) { clearState(); return; }
+      if (!W.jobId || isJobDone()) {
+        stopPolling();
+        if (draftPos) {
+          const pos = draftPos;
+          draftPos = null;
+          Object.assign(W, {
+            step: pos.step, maxStep: pos.maxStep, jobId: null, job: null, jobError: null, retrying: false, retryToken: '',
+          });
+          return;
+        }
+        W.draftLoaded = false;
+        if (!ps.loadDraft(W, null, freshTrackerState, trackerForm())) {
+          clearState();
+        } else {
+          Object.assign(W, { jobId: null, job: null, jobError: null, retrying: false, retryToken: '' });
+        }
+        return;
+      }
       setUrlJob(W.jobId);
     }
     if (W.step === 5 && W.jobId && ((entering && (!W.job || W.job.state === 'running')) || (!W.job && !pollInFlight && !W.jobError))) {

@@ -79,21 +79,21 @@
   }
 
   function loadDraft(W, urlJob, makeTracker, tf) {
-    if (W.draftLoaded) return;
+    if (W.draftLoaded) return false;
     W.draftLoaded = true;
     if (urlJob) {
       W.jobId = urlJob;
       W.step = 5;
       W.maxStep = 5;
       W.tracker = makeTracker();
-      return;
+      return false;
     }
     let data = null;
     try {
       const raw = window.sessionStorage.getItem(DRAFT_KEY);
       data = raw ? objOrNull(JSON.parse(raw)) : null;
     } catch { /* ignore corrupt draft */ }
-    if (!data) return;
+    if (!data) return false;
     W.step = intIn(data.step, 0, 4, 0);
     W.maxStep = intIn(data.maxStep, W.step, 4, W.step);
     W.target = strOr(data.target);
@@ -109,6 +109,7 @@
     W.qAnswers = objOrNull(data.qAnswers) || {};
     W.tracker = restoreTracker(makeTracker(), objOrNull(data.tracker), W.inspectResult, tf);
     W.needsToken = Boolean(data.needsToken) || W.tracker.authMethod === 'token';
+    return true;
   }
 
   function trackerCoordError(d, hasRemote) {
