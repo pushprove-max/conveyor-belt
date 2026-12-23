@@ -20,7 +20,7 @@ from pylib.tracker import linear_config
 class ProjectUnitTests(unittest.TestCase):
     def test_run_git_timeout_does_not_leak_url_or_command(self):
         # Bug caught: TimeoutExpired formatted the raw git command containing a token-in-username URL.
-        secret_url = "https://ghp_timeout_secret@github.com/acme/private.git"
+        secret_url = "https://ghp_timeout_secret@github.example.com/acme/private.git"
         timeout_err = subprocess.TimeoutExpired(
             cmd=["git", "clone", "--", secret_url, "/tmp/copy"],
             timeout=60,
@@ -37,10 +37,10 @@ class ProjectUnitTests(unittest.TestCase):
         # Bug caught: git errors printing only scheme://TOKEN@host or user:pass@host leaked credentials.
         self.assertEqual(
             project._redact_text(
-                "fatal: could not read Password for 'https://ghp_abc@github.com': terminal prompts disabled",
-                ("https://ghp_abc@github.com/acme/private.git",),
+                "fatal: could not read Password for 'https://ghp_abc@github.example.com': terminal prompts disabled",
+                ("https://ghp_abc@github.example.com/acme/private.git",),
             ),
-            "fatal: could not read Password for 'https://github.com': terminal prompts disabled",
+            "fatal: could not read Password for 'https://github.example.com': terminal prompts disabled",
         )
         self.assertEqual(
             project._redact_text(
@@ -426,8 +426,8 @@ class ProjectUnitTests(unittest.TestCase):
             for bad_home in (
                 "file:///tmp/repo.git",
                 "http://git.example.com/team/empty.git",
-                "https://user@github.com/example/empty.git",
-                "https://user:pass@github.com/example/empty.git",
+                "https://user@github.example.com/example/empty.git",
+                "https://user:pass@github.example.com/example/empty.git",
                 "/tmp/local.git",
             ):
                 with self.subTest(bad_home=bad_home), self.assertRaises(project._UsageError):
@@ -470,7 +470,7 @@ class ProjectUnitTests(unittest.TestCase):
                 json.dump({"setupArgs": ["--owner", "Dana"]}, fh)
             valid_cases = (
                 ("https://github.com/example/tpl.git", "https://github.com/example/tpl.git"),
-                ("https://alice@github.com/example/tpl.git", "https://github.com/example/tpl.git"),
+                ("https://alice@github.example.com/example/tpl.git", "https://github.example.com/example/tpl.git"),
                 ("ssh://git@git.example.com/team/tpl.git", "ssh://git@git.example.com/team/tpl.git"),
                 ("git@git.example.com:team/tpl.git", "git@git.example.com:team/tpl.git"),
             )
@@ -494,7 +494,7 @@ class ProjectUnitTests(unittest.TestCase):
                 "ruby",
                 "file:///tmp/tpl.git",
                 "http://example.com/org/tpl.git",
-                "https://user:pass@github.com/example/tpl.git",
+                "https://user:pass@github.example.com/example/tpl.git",
                 "-bad",
                 folder,
             ):

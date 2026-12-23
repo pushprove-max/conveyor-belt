@@ -245,7 +245,7 @@ t_projectaddcheckmore() {
 
   # E9: https URL with token in username is refused with exit 2 and no leak.
   pa_answers_github "$ans" "$T/$CASE/u-dst"
-  err=$(PATH="$PA_BIN:$PATH" bash "$X" project add 'https://ghp_secret_abc@github.com/example/sample.git' --answers "$ans" 2>&1); rc=$?
+  err=$(PATH="$PA_BIN:$PATH" bash "$X" project add 'https://ghp_secret_abc@github.example.com/example/sample.git' --answers "$ans" 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $err != *'ghp_secret_abc'* ]] || fail "E9: https userinfo URL not refused cleanly: rc=$rc err=$err"
 
   # E8: no tracker in answers, no pack, GitHub origin, signed-out gh fails in check before writing pack.
