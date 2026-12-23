@@ -389,6 +389,7 @@ set-option -s focus-events on
 # Tradeoff: tmux's 'on' answers ? locally from tmux's own top paste buffer ('external' drops plain OSC 52 writes).
 set-option -s set-clipboard on
 set-option -g default-terminal "$default_term"
+set-environment -g CONVEYOR_TERM 1
 EOF
   if term_probe_window_size "$bin"; then
     printf 'set-option -gw window-size latest\n'

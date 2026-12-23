@@ -385,6 +385,7 @@ case_config_terminfo_and_probes() {
   check_has "$cfg_ok" 'set-option -s set-clipboard on' "config set-clipboard on"
   check_lacks "$cfg_ok" 'prefix None|unbind-key C-b' "config preserves default tmux prefix"
   check_has "$cfg_ok" 'set-option -g default-terminal "tmux-256color"' "config default-terminal tmux-256color"
+  check_has "$cfg_ok" 'set-environment -g CONVEYOR_TERM 1' "config sets CONVEYOR_TERM=1"
   check_has "$cfg_ok" 'set-option -gw window-size latest' "config window-size latest when probed"
   check_has "$cfg_ok" 'set-option -s extended-keys on' "config extended-keys on when probed"
   check_has "$cfg_ok" 'set-option -gw allow-passthrough on' "config allow-passthrough on when probed"
