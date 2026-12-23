@@ -108,6 +108,67 @@ check "MultiEdit with missing top-level file_path is refused" rc=2 \
 check "MultiEdit with non-array edits is refused" rc=2 \
   "$(run_json '{"tool_name":"MultiEdit","tool_input":{"file_path":"src/a.js","edits":"bad"}}')"
 
+# Bug (#4047): quoted search text inside a for loop was read as a pip install and falsely refused.
+check "for loop with quoted pip install search argument passes" rc=0 \
+  "$(run 'for i in 1 2; do gh issue list --search "pip install x"; done')"
+check "quoted npm ci search argument passes" rc=0 \
+  "$(run 'gh issue list --search "npm ci"')"
+# Bug (#4047): Done-when D2 -- real installs, bash -c, and heredocs to bash must stay refused.
+check "npm install left-pad is refused" rc=2 "$(run 'npm install left-pad')"
+check "bash -c npm install left-pad is refused" rc=2 "$(run 'bash -c "npm install left-pad"')"
+check "unquoted heredoc to bash with npm install left-pad is refused" rc=2 \
+  "$(run $'bash <<EOF\nnpm install left-pad\nEOF')"
+check "quoted heredoc to bash with npm install left-pad is refused" rc=2 \
+  "$(run $'bash <<\x27EOF\x27\nnpm install left-pad\nEOF')"
+check "quoted heredoc piped to bash with npm install left-pad is refused" rc=2 \
+  "$(run $'cat <<\x27EOF\x27 | bash\nnpm install left-pad\nEOF')"
+check "eval npm install left-pad is refused" rc=2 "$(run 'eval "npm install left-pad"')"
+check "ssh npm install left-pad is refused" rc=2 "$(run 'ssh devhost "npm install left-pad"')"
+check "git -c alias running npm install left-pad is refused" rc=2 \
+  "$(run "git -c alias.d='!npm install left-pad' d")"
+check "python3 -m pip install left-pad is refused" rc=2 "$(run 'python3 -m pip install left-pad')"
+check "python3 -c running npm install left-pad is refused" rc=2 \
+  "$(run "python3 -c \"import os; os.system('npm install left-pad')\"")"
+check "bash -nc syntax check with npm install left-pad passes" rc=0 \
+  "$(run 'bash -nc "npm install left-pad"')"
+check "npm install left-pad after && passes no bypass" rc=2 \
+  "$(run 'echo "ok" && npm install left-pad')"
+check "npm install left-pad with quotes in command words is refused" rc=2 \
+  "$(run "n'p'm \"i\" left-pad")"
+# Bug (#4047): npm ci into a symlinked node_modules after cd must still be refused.
+mkdir -p "$T/linked" "$T/real_nm"
+ln -s "$T/real_nm" "$T/linked/node_modules"
+check "cd into folder with symlinked node_modules and npm ci is refused" rc=2 \
+  "$(run 'cd linked && npm ci')"
+check "npm --omit dev ci still protects linked/node_modules" rc=2 \
+  "$(run 'npm --omit dev --prefix linked ci')"
+
+# A variable command must not recursively read its own script for each occurrence.
+check 'bash t.sh with "$BIN" one and "$BIN" two terminates' rc=0 "$(run 'cat > t.sh <<\EOF
+set -euo pipefail
+"$BIN" one
+"$BIN" two
+EOF
+bash t.sh')"
+
+# These launchers, stdin sources, option values and compound commands used to hide the install.
+for cmd in \
+  $'ssh devhost bash -s <<\\EOF\nnpm install left-pad\nEOF' \
+  'echo "npm install left-pad" > s.sh && bash < s.sh' \
+  'echo "npm install left-pad" > s.sh && cat s.sh | bash' \
+  '{ echo "npm install left-pad"; } | bash' \
+  'python3.14 -m pip install flask' \
+  'uv run pip install flask' \
+  'corepack pnpm add left-pad' \
+  'docker exec app npm install left-pad' \
+  'time -p npm install left-pad' \
+  'uv --directory web add flask' \
+  'npm --omit dev install left-pad' \
+  'case "$1" in y) echo ok ;; a | b ) npm install left-pad ;; esac' \
+  'function f { npm install left-pad; }; f'; do
+  check "refuse $cmd" rc=2 "$(run "$cmd")"
+done
+
 # Bug (#3787): guard-dispatch.sh disables fast() when edits[] carries file_path; verifies the real dispatcher runs
 # dependency-addition-guard.sh and blocks a per-edit package.json addition behind a benign top-level path.
 printf -v dispatch_cmd "'%s'/conveyor/guards/dependency-addition-guard.sh" "${SRC//\'/\'\\\'\'}"

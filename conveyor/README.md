@@ -2602,11 +2602,10 @@ string `tool_name`, an object `tool_input`, a string `command` and `file_path` (
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only
 outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a card session does not name them.
-Quoted text in a command is ignored when every command on the line is a plain text sender (`gh`, `git commit|tag|notes|status|log|diff|show|add`,
-`echo`, `printf`, `cat`, `tee`, `rg`, `grep`, or a verified standalone `decision.sh` call) with no command substitution
-and only quoted here-document end words. A quoted-end here-document given directly to a sender is also ignored when the
-line's other commands are safe helpers (`mkdir`, `cd`, `ls`, `wc`, `head`, `tail`, `exit`, `true`) or named-package
-installs (whose own package names are still checked). Any other line is read whole.
+The guard checks the program and its arguments. A search for `"pip install x"` passes. A here-document that
+writes a note also passes. The guard checks commands in substitutions and input that a shell or an interpreter
+runs. This includes commands sent through `eval` or `ssh`, piped to a shell or written to a script and run in
+the same call.
 
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
