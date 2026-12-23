@@ -79,7 +79,7 @@ def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: f
       | (if $c == "\\" then .e = true elif $c == "\u0027" then .k += [if .p == "$" then "q" else "s" end] elif $c == "\"" then .k += ["d"]
       elif $c == "`" then (if $t == "b" then .k |= .[:-1] else .k += ["b"] end)
       elif $c == "{" and .p == "$" then .k += ["P"] elif $c == "}" and $t == "P" then .k |= .[:-1]
-      elif $c == "(" then .k += [if .p == "$" then "C" elif .p == "(" then "m" else "c" end]
+      elif $c == "(" then (if .p == "$" then .k += ["C"] elif $t == "P" and .p != "<" and .p != ">" then . else .k += [if .p == "(" then "m" else "c" end] end)
       elif $c == ")" and ($t == "c" or $t == "C" or $t == "m") then .k |= .[:-1]
       elif $w and (.o | join("") | test("(^|[;&|()`{!\\n]|\\b(do|then|else|if|elif|while|until|time)\\s)\\s*case$")) then .k += ["a"] else . end) | .o += [$c]
       | .p = (if ($c == "`" and $t == "b") or ($c == ")" and $t == "C") or ($c == "$" and .p == "$") then "a" elif $c == "\\" then .p else $c end)
@@ -137,7 +137,7 @@ def sh_parts:
       elif $t == "}" and (.k[-1] // "") == "P" then
         push("u"; $t) | .k |= .[:-1] | .p = $t | .dol = false
       elif $t == "(" then
-        push("u"; $t) | .k += [if .dol then "C" else "c" end] | .p = $t | .dol = false
+        push("u"; $t) | (if .dol then .k += ["C"] elif (.k[-1] // "") == "P" and .p != "<" and .p != ">" then . else .k += ["c"] end) | .p = $t | .dol = false
       elif $t == ")" and ((.k[-1] // "") == "C" or (.k[-1] // "") == "c") then
         push("u"; $t) | .k |= .[:-1] | .p = $t | .dol = false
       elif $t == ";" or $t == "\n" or ($t == "&" and (.p != "<" and .p != ">")) or ($t == "|" and .p != ">") then
@@ -361,45 +361,50 @@ def url_computed:
   gsub("\\s+(--?(?:request|header|data(?:-raw|-binary|-ascii|-urlencode)?|json|output|user|max-time|connect-timeout|retry|retry-delay|retry-max-time|form|upload-file|cookie|cookie-jar|user-agent|referer|resolve|connect-to|write-out|proxy|proxy-user|oauth2-bearer|cacert|cert|key|capath|interface|range|dump-header|trace|trace-ascii)|-[sSLfiIknvGV]*[XHdmouAFbeEwT])(?:=|\\s+)?(?:'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\S+)"; " ")
   | gsub("\\s+(-[sSLfiIknvGV]+|--[a-z][a-z-]*)(?=\\s|$)"; " ")
   | test("[$`]");
+def cmd_why_s($raw; $s):
+  if ($s | test("\\bcurl\\b.*\\s(-[a-zA-Z]*K\\s*-|--config(=|\\s+)-)(?=\\s|$)")) then
+    "this curl reads a config from stdin (-K -), which the hook cannot read (pipe a literal printf or echo with no url line, or remove -K), so it may be an issue filing"
+  elif ($s | test(curl_k_re)) then
+    "this curl reads a config file (-K/--config), which the hook cannot read, so it may be an issue filing"
+  elif ($s | test(wget_cfg_re)) then
+    "this wget reads a config or input file, which the hook cannot read, so it may be an issue filing"
+  elif ($s | test(expand_re) and test("\\{\\{") and writes) then
+    "this curl expands its address (--expand-url or --expand-request-target), so its address is computed and it may be an issue filing"
+  elif ($s | test("\\bcurl\\b") and test("[$`]") and writes) then
+    if ($raw | url_computed) then
+      "this curl's address is computed, so it may be an issue filing"
+    elif ($s | test(issues_re)) then
+      "this curl writes to a GitHub issues or GraphQL address, so it may be an issue filing"
+    else
+      "this curl sends a write with a variable or command substitution, so it may be an issue filing"
+    end
+  elif ($s | test("\\bwget\\b") and test("[$`]") and writes) then
+    if ($s | test(issues_re)) then
+      "this wget writes to a GitHub issues or GraphQL address, so it may be an issue filing"
+    else
+      "this wget sends a write with a variable or command substitution, so it may be an issue filing"
+    end
+  elif ($s | test(issues_re)) then
+    "this command names a GitHub issues or GraphQL endpoint, so it may be an issue filing"
+  elif ($s | test(issue_var_re)) then
+    "this command has a variable or command substitution after the word issue, so it may be an issue filing"
+  else null end;
 def cmd_why:
   . as $raw
-  | (strip_quotes | unedits) as $s
-  | if ($s | test("\\bcurl\\b.*\\s(-[a-zA-Z]*K\\s*-|--config(=|\\s+)-)(?=\\s|$)")) then
-      "this curl reads a config from stdin (-K -), which the hook cannot read (pipe a literal printf or echo with no url line, or remove -K), so it may be an issue filing"
-    elif ($s | test(curl_k_re)) then
-      "this curl reads a config file (-K/--config), which the hook cannot read, so it may be an issue filing"
-    elif ($s | test(wget_cfg_re)) then
-      "this wget reads a config or input file, which the hook cannot read, so it may be an issue filing"
-    elif ($s | test(expand_re) and test("\\{\\{") and writes) then
-      "this curl expands its address (--expand-url or --expand-request-target), so its address is computed and it may be an issue filing"
-    elif ($s | test("\\bcurl\\b") and test("[$`]") and writes) then
-      if ($raw | url_computed) then
-        "this curl's address is computed, so it may be an issue filing"
-      elif ($s | test(issues_re)) then
-        "this curl writes to a GitHub issues or GraphQL address, so it may be an issue filing"
-      else
-        "this curl sends a write with a variable or command substitution, so it may be an issue filing"
-      end
-    elif ($s | test("\\bwget\\b") and test("[$`]") and writes) then
-      if ($s | test(issues_re)) then
-        "this wget writes to a GitHub issues or GraphQL address, so it may be an issue filing"
-      else
-        "this wget sends a write with a variable or command substitution, so it may be an issue filing"
-      end
-    elif ($s | test(issues_re)) then
-      "this command names a GitHub issues or GraphQL endpoint, so it may be an issue filing"
-    elif ($s | test(issue_var_re)) then
-      "this command has a variable or command substitution after the word issue, so it may be an issue filing"
-    else null end;
+  | ($raw | decode_sep) as $d
+  | cmd_why_s($raw; $d | strip_quotes | unedits)
+    // (if $d != $raw then cmd_why_s($raw; $raw | strip_quotes | unedits) else null end);
+def match_filing:
+  test(filing_re)
+  or test(issues_re)
+  or (cmds | any(test(curl_k_re) or test(wget_cfg_re)
+    or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)
+    or (test(expand_re) and test("\\{\\{") and writes)));
 def kept_filing($kept; $g):
   ($kept | map(.c) | join(";")) as $raw
-  | ($raw | strip_quotes | unedits) as $s
-  | $g or ($raw | decode_sep | strip_quotes | unedits | test(filing_re))
-    or ($s | test(filing_re))
-    or ($s | test(issues_re))
-    or ($s | cmds | any(test(curl_k_re) or test(wget_cfg_re)
-      or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)
-      or (test(expand_re) and test("\\{\\{") and writes)));
+  | ($raw | decode_sep) as $d
+  | $g or ($d | strip_quotes | unedits | match_filing)
+    or ($d != $raw and ($raw | strip_quotes | unedits | match_filing));
 # checkissue_dq: double-quoted capture `out="$(foreman check-issue ...)"` (including `| head -5`) stays one token in
 # qtokens, so unwrap it only when the whole token ends at `)"`, holds no unsafe arg or text after `)`, runs a
 # checkissue_plain command, and has no filing anywhere in its inner tokens.

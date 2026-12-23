@@ -209,9 +209,14 @@ allowed "curl -s -H \"x-goog-api-key: a%20\$K\" -d ${q}{}${q} http://127.0.0.1:4
 allowed "curl -fsSG https://api.github.com/repos/o/n/issues -d state=open"
 allowed "curl https://api.github.com/repos/o/n/issues --get --data-urlencode ${q}q=a b${q}"
 filing "curl -H -G https://api.github.com/repos/o/n/issues -d title=x"
+}
+
 # Bug caught (#3981): `curl -K -` piped from a literal `printf` or `echo` with safe config directives (no `url`,
 # `config` or `next` line) to a non-GitHub host was refused as a filing, and a `curl` to a computed address gave a
 # generic "command list (;)" refusal that did not name the curl part.
+t_curl_cfg() {
+case_ curl_cfg
+local q="'" c
 local k1="printf 'header = \"Authorization: Bearer %s\"\\n' \"\$K\" | curl -sS -K - https://api.resend.com/webhooks | jq '...'"
 allowed "$k1"
 allowed "echo start; $k1; echo end"
@@ -266,6 +271,23 @@ c="echo hi; gh issue create --title x --body-file b.md"
 out=$(hook "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("has a command list (;)"))' <<<"$out" >/dev/null \
   || fail "a real filing in a command list did not keep its existing refusal; command: $c; output: $out"
+# Bug caught (follow-up F2 of #3981): kept_filing and cmd_why omitted decode_sep for issues_re, curl_k_re,
+# wget_cfg_re, curl/wget writes and expand_re, so \x3b hid curl filings and broke cmd_why.
+for c in \
+  "bash -c \$${q}curl -d @b.json https://api.github.com/repos/o/n/issues\\x3btrue${q}" \
+  "bash -c \$${q}cd /tmp\\x3bcurl -K c${q}" \
+  "curl%3b -d x \$U"; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
+    || fail "files.jq dropped a curl command with an encoded delimiter; command: $c"
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg why 1 -f "$SRC/files.jq" | jq -e '.kind == "other"' >/dev/null \
+    || fail "files.jq --arg why 1 gave no reason for a curl command with an encoded delimiter; command: $c"
+done
+for c in \
+  "bash -c \$${q}curl -d @b.json https://api.github.com/repos/o/n/issues\\x3btrue${q}" \
+  'cd /tmp\x3bcurl -K c'; do
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
+    || fail "the strict read dropped a curl command with an encoded delimiter; command: $c"
+done
 }
 
 # Bug caught (#3981): `foreman check-issue` matched `\bissue ... $f.md` after the hyphen in `check-issue`, so the draft
@@ -280,7 +302,8 @@ allowed 'out="$(foreman check-issue /tmp/iss/$f.md --kind fix)"'
 allowed 'conveyor.sh foreman check-issue /tmp/iss/$f.md --kind fix'
 allowed 'bash /opt/conveyor/foreman.sh ask alpha foreman check-issue "$f" --kind fix'
 allowed 'foreman check-issue /tmp/iss/$f.md --kind fix'
-# Bug caught (follow-ups of #3981: F2, F3, F4): # comments and $'...' quotes broke quote pairing in qtokens/args_unsafe/scan,
+# Bug caught (follow-ups of #3981: F1, F2, F3, F4): # comments and $'...' quotes broke quote pairing in qtokens/args_unsafe/scan,
+# bare ( inside ${...} popped P context so # hid the rest of the line, decoded %0a must not end a comment before qtokens,
 # and checkissue_ok ignored commands after the closing `)` of `out=$(...)` or `out="$(...)"`.
 for c in \
   'foreman.sh ask alpha foreman check-issue "$(gh issue create --title x --body-file b.md)"' \
@@ -288,6 +311,10 @@ for c in \
   $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF' \
   'foreman.sh ask alpha foreman check-issue /tmp/a.md && gh issue create --title x --body-file b.md' \
   $'foreman check-issue b.md # it\'s a draft\ngh issue create --title \'x\' --body-file b.md' \
+  $'foreman check-issue b.md # %0aforeman check-issue \'\ngh issue create --title it\\\'s --body-file b.md' \
+  'foreman check-issue ${x:- ( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- (( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- $((1+2)) # } ; gh issue create --title x --body-file b.md' \
   "foreman check-issue \$'\\'' \$(gh issue create --title x --body-file b.md) \$'\\''" \
   'out=$(foreman check-issue a.md) gh issue create --title x --body-file b.md' \
   'out=$(foreman check-issue a.md) "gh issue create"' \
@@ -298,9 +325,13 @@ for c in \
   jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e -f "$SRC/files.jq" >/dev/null \
     || fail "files.jq dropped a check-issue command with a filing or substitution; command: $c"
 done
-# The strict read (foreman.sh filed) catches F2b ($'\''...) and F3 (command after closing paren) too.
+# The strict read (foreman.sh filed) catches F1 (bare ( inside ${...}), F2b ($'\''...), F3 (%0a in comment and command after closing paren) too.
 for c in \
   $'foreman check-issue b.md # it\'s a draft\ngh issue create --title \'x\' --body-file b.md' \
+  $'foreman check-issue b.md # %0aforeman check-issue \'\ngh issue create --title it\\\'s --body-file b.md' \
+  'foreman check-issue ${x:- ( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- (( # } ; gh issue create --title x --body-file b.md' \
+  'foreman check-issue ${x:- $((1+2)) # } ; gh issue create --title x --body-file b.md' \
   "foreman check-issue \$'\\'' \$(gh issue create --title x --body-file b.md) \$'\\''" \
   'out=$(foreman check-issue a.md) gh issue create --title x --body-file b.md' \
   'out="$(foreman check-issue a.md)" gh issue create --title x --body-file b.md' \
@@ -336,7 +367,7 @@ printf '%s\n' '#!/usr/bin/env bash' "exec bash $(printf %q "$SRC/foreman.sh") \"
 grep -qF '"permissionDecision":"deny"' "$T/err" || fail "the hook gave no deny on stderr, so the case proves nothing; command: $c; stderr: $(cat "$T/err" 2>/dev/null); calls: $(cat "$T/calls" 2>/dev/null)"
 }
 
-cases=(edit api settings search comment curl checkissue heredoc stderr)
+cases=(edit api settings search comment curl curl_cfg checkissue heredoc stderr)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
