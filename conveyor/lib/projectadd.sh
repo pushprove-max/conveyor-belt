@@ -945,7 +945,7 @@ project_status() { # <job id> --json
 }
 
 project_retry() { # <job id> [--token-stdin]
-  local id='' tok_stdin=0 has_tok=0 state='' job='' spec='' prev='' jst='' cred_st='' method='' cur=''
+  local id='' tok_stdin=0 has_tok=0 state='' job='' spec='' prev='' jst='' cred_st='' method='' home='' cur=''
   while [ $# -gt 0 ]; do
     case $1 in
       --token-stdin) [ "$tok_stdin" = 0 ] || { echo "conveyor: project: --token-stdin may be given only once" >&2; return 2; }; tok_stdin=1; shift ;;
@@ -980,10 +980,12 @@ project_retry() { # <job id> [--token-stdin]
       return 2
     fi
   fi
-  cur=$(jq -c --arg ua "$(_pa_now_utc)" --argjson redo_cred "$has_tok" '
-    .state = "running" | .workerPid = null | .workerStarted = null | .completedAt = null | .updatedAt = $ua
+  home=$(jq -r '.home // ""' <<<"$spec") || { PA_TOKEN=''; return 1; }
+  cur=$(jq -c --arg ua "$(_pa_now_utc)" --argjson redo_cred "$has_tok" --arg home "$home" '
+    ($home == "github" and ((.repositoryState // "") != "created" or (.repositoryId // "") == "") and any(.steps[]; .name == "push" and .state != "done")) as $redo_repo
+    | .state = "running" | .workerPid = null | .workerStarted = null | .completedAt = null | .updatedAt = $ua
     | .steps |= map(
-        if .state == "done" and ($redo_cred == 0 or .name != "credential") then .
+        if .state == "done" and ($redo_cred == 0 or .name != "credential") and (($redo_repo | not) or .name != "repository") then .
         else {name: .name, state: "waiting", lastLine: .lastLine, reason: null}
         end)
   ' <<<"$prev") || { PA_TOKEN=''; return 1; }

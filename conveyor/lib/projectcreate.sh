@@ -318,7 +318,7 @@ _pa_gh_origin_url() { # <host> <full_repo>
 _pa_gh_repo_view() { # <host> <full_repo>
   local host=$1 full=$2 out='' err='' err_f='' rc=0 low=''
   err_f=$(mktemp "$PA_DIR/gh-err.XXXXXX") || { echo "could not check repository $full on $host"; return 1; }
-  out=$(_pa_gh "$host" repo view "$full" --json nameWithOwner,url,isEmpty,isPrivate 2>"$err_f") || rc=$?
+  out=$(_pa_gh "$host" repo view "$full" --json id,nameWithOwner,url,isEmpty,isPrivate 2>"$err_f") || rc=$?
   err=$(<"$err_f")
   rm -f "$err_f"
   if [ "$rc" != 0 ]; then
@@ -332,13 +332,19 @@ _pa_gh_repo_view() { # <host> <full_repo>
     echo "could not inspect repository $full on $host: $(_pa_redact "${err:-exit $rc}")"
     return 1
   fi
-  jq -e 'type == "object" and (.isEmpty | type == "boolean")' <<<"$out" >/dev/null 2>&1 \
+  jq -e '
+    type == "object"
+    and (.id | type == "string" and length > 0)
+    and (.nameWithOwner | type == "string" and length > 0)
+    and (.isEmpty | type == "boolean")
+    and (.isPrivate | type == "boolean")
+  ' <<<"$out" >/dev/null 2>&1 \
     || { echo "could not read repository $full on $host: unexpected gh repo view output"; return 1; }
   printf '%s\n' "$out"
 }
 
-_pa_gh_repo_matches_first_commit() { # <host> <full_repo> <target_dir>
-  local host=$1 full=$2 dir=$3 first_sha='' out='' err='' err_f='' rc=0 low=''
+_pa_gh_repo_matches_first_commit() { # <host> <full_repo> <target_dir> [require]
+  local host=$1 full=$2 dir=$3 mode=${4:-allow-empty} first_sha='' out='' err='' err_f='' rc=0 low=''
   first_sha=$(git -C "$dir" rev-list --max-parents=0 HEAD 2>/dev/null || :)
   [[ $first_sha =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
     || { echo "could not determine first commit in $dir"; return 1; }
@@ -349,6 +355,7 @@ _pa_gh_repo_matches_first_commit() { # <host> <full_repo> <target_dir>
   if [ "$rc" != 0 ]; then
     low=${err,,}
     if [[ $low == *"git repository is empty"* ]]; then
+      [ "$mode" = require ] && { echo "repository $full on $host is empty"; return 1; }
       return 0
     fi
     err=${err//$'\n'/; }
@@ -359,24 +366,76 @@ _pa_gh_repo_matches_first_commit() { # <host> <full_repo> <target_dir>
     echo "could not read refs of repository $full on $host: unexpected response"
     return 1
   fi
-  if jq -e --arg s "$first_sha" '
-    length == 0 or (length == 1 and .[0].ref == "refs/heads/main" and .[0].object.sha == $s)
+  if jq -e --arg s "$first_sha" --arg m "$mode" '
+    ($m != "require" and length == 0)
+    or (length == 1 and .[0].ref == "refs/heads/main" and .[0].object.sha == $s)
   ' <<<"$out" >/dev/null 2>&1; then
     return 0
+  fi
+  if [ "$mode" = require ] && jq -e 'length == 0' <<<"$out" >/dev/null 2>&1; then
+    echo "repository $full on $host is empty"
+    return 1
   fi
   echo "repository $full on $host already has other commits"
   return 1
 }
 
-_pa_state_set_github_repo() { # <job_id> <full_repo> <host> <origin_url>
-  local id=$1 full=$2 host=$3 url=$4 dst cur now next
+_pa_state_read_github_repo() { # <job_id> -> prints repo, host, source, state, id joined by \037
+  local id=$1 st=''
+  if [ -z "$id" ]; then
+    printf '\037\037\037\037\n'
+    return 0
+  fi
+  st=$(_pa_state_path "$id")
+  if [ ! -r "$st" ]; then
+    printf '\037\037\037\037\n'
+    return 0
+  fi
+  jq -r '
+    if type != "object" then error("not object") else
+      [.repository // "", .repositoryHost // "", .source // "", .repositoryState // "", .repositoryId // ""]
+      | map(if type == "string" then . else error("non-string field") end)
+      | join("\u001f")
+    end
+  ' "$st" 2>/dev/null || { echo "could not read recorded repository state from $st"; return 1; }
+}
+
+_pa_state_set_github_repo() { # <job_id> <full_repo> <host> <origin_url> [creating|created] [repo_id]
+  local id=$1 full=$2 host=$3 url=$4 rstate=${5:-} rid=${6:-} dst cur now next
   [ -n "$id" ] || { echo "cannot record repository name: missing job id"; return 1; }
+  case $rstate in
+    ""|creating) ;;
+    created) [ -n "$rid" ] || { echo "cannot record repository id: missing id"; return 1; } ;;
+    *) echo "invalid repository state '$rstate'"; return 1 ;;
+  esac
   dst=$(_pa_state_path "$id")
   cur=$(<"$dst") || { echo "cannot read job state $dst"; return 1; }
   now=$(_pa_now_utc)
-  next=$(jq -c --arg r "$full" --arg h "$host" --arg u "$url" --arg ua "$now" \
-    '.repository = $r | .repositoryHost = $h | .source = $u | .updatedAt = $ua' <<<"$cur") || return 1
+  next=$(jq -c --arg r "$full" --arg h "$host" --arg u "$url" --arg rs "$rstate" --arg ri "$rid" --arg ua "$now" '
+    .repository = $r | .repositoryHost = $h | .source = $u | .updatedAt = $ua
+    | if $rs == "creating" then .repositoryState = "creating" | del(.repositoryId)
+      elif $rs == "created" then .repositoryState = "created" | .repositoryId = $ri
+      else . end
+  ' <<<"$cur") || return 1
   _pa_state_write "$id" "$next"
+}
+
+_pa_check_github_identity() { # <host> <full_repo> <expected_id> <is_public:true|false> <view_json>
+  local host=$1 full=$2 exp_id=$3 is_public=$4 view=$5 got_id='' got_priv='' want_priv=true actual_vis=''
+  [ "$is_public" != true ] || want_priv=false
+  IFS=$'\037' read -r got_id got_priv < <(
+    jq -r '[.id, (.isPrivate | tostring)] | join("\u001f")' <<<"$view"
+  ) || { echo "could not read repository $full on $host: unexpected gh repo view output"; return 1; }
+  if [ "$got_id" != "$exp_id" ]; then
+    echo "$full on $host is not the repository this job created"
+    return 1
+  fi
+  if [ "$got_priv" != "$want_priv" ]; then
+    actual_vis=private
+    [ "$got_priv" != false ] || actual_vis=public
+    echo "$full on $host is $actual_vis, not as you chose"
+    return 1
+  fi
 }
 
 _pa_gh_repo_create() { # <host> <full_repo> <is_public:true|false>
@@ -386,6 +445,23 @@ _pa_gh_repo_create() { # <host> <full_repo> <is_public:true|false>
     echo "could not create repository $full on $host: $(_pa_redact "${err//$'\n'/; }")"
     return 1
   fi
+}
+
+_pa_gh_create_and_record() { # <host> <full_repo> <origin_url> <is_public:true|false>
+  local host=$1 full=$2 url=$3 is_public=$4 view='' vrc=0 repo_id=''
+  _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" creating || return 1
+  _pa_gh_repo_create "$host" "$full" "$is_public" || return 1
+  view=$(_pa_gh_repo_view "$host" "$full") || vrc=$?
+  if [ "$vrc" = 3 ]; then
+    echo "created repository $full on $host, but could not read its id"
+    return 1
+  elif [ "$vrc" != 0 ]; then
+    echo "$view"
+    return 1
+  fi
+  repo_id=$(jq -r '.id' <<<"$view") || { echo "could not read repository id for $full on $host"; return 1; }
+  _pa_check_github_identity "$host" "$full" "$repo_id" "$is_public" "$view" || return 1
+  _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" created "$repo_id" || return 1
 }
 
 _pa_check_github_home() { # <spec_json> <name> -> prints planned https://<host>/<owner>/<name>.git
@@ -404,32 +480,66 @@ _pa_check_github_home() { # <spec_json> <name> -> prints planned https://<host>/
   printf 'https://%s/%s.git\n' "$host" "$full"
 }
 
+_pa_github_unfinished_msg() { # <full_repo> <host>
+  echo "The create of $1 did not finish and a repository with that name exists. Delete it on $2 or choose another name, then retry."
+}
+
+_pa_adopt_legacy_github_repo() { # <host> <full_repo> <url> <dir> <is_public:true|false> <view_json>
+  local host=$1 full=$2 url=$3 dir=$4 is_public=$5 view=$6 repo_id=''
+  _pa_gh_repo_matches_first_commit "$host" "$full" "$dir" require || return 1
+  repo_id=$(jq -r '.id' <<<"$view") || { echo "could not read repository id for $full on $host"; return 1; }
+  _pa_check_github_identity "$host" "$full" "$repo_id" "$is_public" "$view" || return 1
+  _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" created "$repo_id" || return 1
+}
+
 _pa_repo_github() { # <spec_json> <name> <dir> <is_public:true|false> -> prints origin_url
-  local spec=$1 name=$2 dir=$3 is_public=$4 host='' owner='' full='' recorded='' rec_host='' rec_source='' view='' vrc=0 url='' st=''
-  if [ -n "${PA_W_ID:-}" ]; then
-    st=$(_pa_state_path "$PA_W_ID")
-    if [ -r "$st" ]; then
-      IFS=$'\037' read -r recorded rec_host rec_source < <(
-        jq -r '[.repository // "", .repositoryHost // "", .source // ""] | join("\u001f")' "$st" 2>/dev/null || printf '\037\037\n'
-      )
-    fi
-  fi
+  local spec=$1 name=$2 dir=$3 is_public=$4 host='' owner='' full='' row=''
+  local recorded='' rec_host='' rec_source='' rec_state='' rec_id='' view='' vrc=0 url=''
+  row=$(_pa_state_read_github_repo "${PA_W_ID:-}") || { echo "$row"; return 1; }
+  IFS=$'\037' read -r recorded rec_host rec_source rec_state rec_id <<<"$row"
   if [ -n "$recorded" ]; then
     full=$recorded
     host=${rec_host:-$(_pa_github_host "$spec")}
     url=$(_pa_gh_origin_url "$host" "$full")
-    if [ "$url" != "$rec_source" ]; then
-      _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" || return 1
-    fi
-    view=$(_pa_gh_repo_view "$host" "$full") || vrc=$?
-    if [ "$vrc" = 3 ]; then
-      _pa_gh_repo_create "$host" "$full" "$is_public" || return 1
-    elif [ "$vrc" != 0 ]; then
-      echo "$view"
-      return 1
-    elif [ "$(jq -r '.isEmpty' <<<"$view")" != true ]; then
-      _pa_gh_repo_matches_first_commit "$host" "$full" "$dir" || return 1
-    fi
+    case $rec_state in
+      created)
+        [ -n "$rec_id" ] || { echo "recorded repository state for $full on $host is missing its repository id"; return 1; }
+        view=$(_pa_gh_repo_view "$host" "$full") || vrc=$?
+        if [ "$vrc" = 3 ]; then
+          echo "$full on $host is not the repository this job created"
+          return 1
+        elif [ "$vrc" != 0 ]; then
+          echo "$view"
+          return 1
+        fi
+        _pa_check_github_identity "$host" "$full" "$rec_id" "$is_public" "$view" || return 1
+        if [ "$(jq -r '.isEmpty' <<<"$view")" != true ]; then
+          _pa_gh_repo_matches_first_commit "$host" "$full" "$dir" || return 1
+        fi
+        if [ "$url" != "$rec_source" ]; then
+          _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" || return 1
+        fi
+        ;;
+      creating|"")
+        [ -z "$rec_id" ] || { echo "recorded repository state for $full on $host has an unexpected repository id"; return 1; }
+        view=$(_pa_gh_repo_view "$host" "$full") || vrc=$?
+        if [ "$vrc" = 3 ]; then
+          _pa_gh_create_and_record "$host" "$full" "$url" "$is_public" || return 1
+        elif [ "$vrc" != 0 ]; then
+          echo "$view"
+          return 1
+        elif [ -z "$rec_state" ] && [ "$(jq -r '.isEmpty' <<<"$view")" != true ]; then
+          _pa_adopt_legacy_github_repo "$host" "$full" "$url" "$dir" "$is_public" "$view" || return 1
+        else
+          _pa_github_unfinished_msg "$full" "$host"
+          return 1
+        fi
+        ;;
+      *)
+        echo "unexpected repositoryState '$rec_state' for $full on $host"
+        return 1
+        ;;
+    esac
   else
     host=$(_pa_github_host "$spec")
     owner=$(_pa_gh_owner "$host") || { echo "$owner"; return 1; }
@@ -443,8 +553,7 @@ _pa_repo_github() { # <spec_json> <name> <dir> <is_public:true|false> -> prints 
       return 1
     fi
     url=$(_pa_gh_origin_url "$host" "$full")
-    _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" || return 1
-    _pa_gh_repo_create "$host" "$full" "$is_public" || return 1
+    _pa_gh_create_and_record "$host" "$full" "$url" "$is_public" || return 1
   fi
   printf '%s\n' "$url"
 }
@@ -489,14 +598,70 @@ _pa_step_repository() { # <spec_json>
   fi
 }
 
+_pa_check_github_push_target() { # <spec_json> <dir> <origin_url> <is_public:true|false>
+  local spec=$1 dir=$2 origin_url=$3 is_public=$4 row='' recorded='' rec_host='' rec_source='' rec_state='' rec_id='' host='' view='' vrc=0
+  row=$(_pa_state_read_github_repo "${PA_W_ID:-}") || { echo "$row"; return 1; }
+  IFS=$'\037' read -r recorded rec_host rec_source rec_state rec_id <<<"$row"
+  if [ -z "$recorded" ]; then
+    echo "cannot push to GitHub: recorded repository name is missing"
+    return 1
+  fi
+  host=${rec_host:-$(_pa_github_host "$spec")}
+  if [ "$origin_url" != "https://$host/$recorded.git" ] && [ "$origin_url" != "git@$host:$recorded.git" ]; then
+    echo "remote origin $origin_url does not match recorded repository $recorded on $host"
+    return 1
+  fi
+  case $rec_state in
+    created)
+      [ -n "$rec_id" ] || { echo "cannot push to $recorded on $host: repository id is not recorded"; return 1; }
+      view=$(_pa_gh_repo_view "$host" "$recorded") || vrc=$?
+      if [ "$vrc" = 3 ]; then
+        echo "$recorded on $host is not the repository this job created"
+        return 1
+      elif [ "$vrc" != 0 ]; then
+        echo "$view"
+        return 1
+      fi
+      _pa_check_github_identity "$host" "$recorded" "$rec_id" "$is_public" "$view"
+      ;;
+    "")
+      [ -z "$rec_id" ] || { echo "recorded repository state for $recorded on $host has an unexpected repository id"; return 1; }
+      view=$(_pa_gh_repo_view "$host" "$recorded") || vrc=$?
+      if [ "$vrc" = 3 ]; then
+        echo "$recorded on $host does not exist; run project retry to create it"
+        return 1
+      elif [ "$vrc" != 0 ]; then
+        echo "$view"
+        return 1
+      elif [ "$(jq -r '.isEmpty' <<<"$view")" != true ]; then
+        _pa_adopt_legacy_github_repo "$host" "$recorded" "$origin_url" "$dir" "$is_public" "$view"
+      else
+        _pa_github_unfinished_msg "$recorded" "$host"
+        return 1
+      fi
+      ;;
+    creating)
+      echo "cannot push to $recorded on $host: repository id is not recorded"
+      return 1
+      ;;
+    *)
+      echo "unexpected repositoryState '$rec_state' for $recorded on $host"
+      return 1
+      ;;
+  esac
+}
+
 _pa_step_push() { # <spec_json>
-  local home dir source repo_dir host='' err='' rc=0
+  local spec=$1 home dir source repo_dir is_public=false host='' err='' rc=0
   local -a push_args=()
-  IFS=$'\037' read -r home dir source repo_dir < <(
-    jq -r '[.home // "", .targetDir, .source // "", .repoDir // ""] | join("\u001f")' <<<"$1"
+  IFS=$'\037' read -r home dir source repo_dir is_public < <(
+    jq -r '[.home // "", .targetDir, .source // "", .repoDir // "", (.public // false | tostring)] | join("\u001f")' <<<"$spec"
   )
   if [ "$home" = url ] || [ "$home" = github ]; then
-    [ "$home" != github ] || source=$(git -C "$dir" remote get-url -- origin 2>/dev/null || printf 'github')
+    if [ "$home" = github ]; then
+      source=$(git -C "$dir" remote get-url -- origin 2>/dev/null || printf 'github')
+      _pa_check_github_push_target "$spec" "$dir" "$source" "$is_public" || return 1
+    fi
     push_args=(-C "$dir" push -q -u origin main)
     if [ "$home" = github ] && [[ $source == https://* ]]; then
       host=${source#https://}

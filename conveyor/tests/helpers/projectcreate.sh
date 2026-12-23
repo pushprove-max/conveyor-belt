@@ -45,7 +45,7 @@ EOF
 
 # Pre-seed a repository on the stateful stand-in GitHub created by pc_write_github_stub.
 pc_seed_github_repo() { # <gh_state_dir> <owner/name> <is_private:true|false> [bare_source]
-  local st_dir=$1 full=$2 priv=$3 src=${4:-} key rdir
+  local st_dir=$1 full=$2 priv=$3 src=${4:-} key rdir id_n=0
   key=${full//\//__}
   rdir=$st_dir/repos/$key
   mkdir -p "$rdir" || fail "could not create seeded gh repo dir $rdir"
@@ -54,8 +54,10 @@ pc_seed_github_repo() { # <gh_state_dir> <owner/name> <is_private:true|false> [b
   else
     git init -q --bare -b main "$rdir/bare.git" || fail "could not init seeded bare repo"
   fi
-  jq -cn --arg n "$full" --arg u "https://github.com/$full" --argjson p "$priv" \
-    '{nameWithOwner: $n, url: $u, isPrivate: $p}' > "$rdir/meta.json" || fail "could not write seeded repo meta"
+  [ ! -f "$st_dir/id.seq" ] || read -r id_n < "$st_dir/id.seq"
+  id_n=$((id_n + 1)); printf '%s\n' "$id_n" > "$st_dir/id.seq"
+  jq -cn --arg i "R_stub_$id_n" --arg n "$full" --arg u "https://github.com/$full" --argjson p "$priv" \
+    '{id: $i, nameWithOwner: $n, url: $u, isPrivate: $p}' > "$rdir/meta.json" || fail "could not write seeded repo meta"
 }
 
 # stub: wrap real git so ls-remote/push for github.com (HTTPS or SSH) hit <gh_state_dir>/repos bare repos and selected steps can fail cleanly.
@@ -149,6 +151,10 @@ pc_append_gh_repo_cases() { # <gh_script_path>
     if [ -f "$ST_DIR/view-fail" ]; then
       echo "HTTP 502: Bad Gateway" >&2; exit 1
     fi
+    if [ -f "$ST_DIR/view-fail-once" ]; then
+      rm -f "$ST_DIR/view-fail-once"
+      echo "HTTP 502: Bad Gateway" >&2; exit 1
+    fi
     key=${full//\//__}
     rdir=$ST_DIR/repos/$key
     if [ ! -f "$rdir/meta.json" ]; then
@@ -173,14 +179,20 @@ pc_append_gh_repo_cases() { # <gh_script_path>
       echo "GraphQL: Name already exists on this account" >&2; exit 1
     fi
     mkdir -p "$rdir" && "$REAL_GIT" init -q --bare -b main "$rdir/bare.git" || exit 1
-    jq -cn --arg n "$full" --arg u "https://github.com/$full" --argjson p "$priv" \
-      '{nameWithOwner: $n, url: $u, isPrivate: $p}' > "$rdir/meta.json" || exit 1
+    id_n=0; [ ! -f "$ST_DIR/id.seq" ] || read -r id_n < "$ST_DIR/id.seq"
+    id_n=$((id_n + 1)); printf '%s\n' "$id_n" > "$ST_DIR/id.seq"
+    jq -cn --arg i "R_stub_$id_n" --arg n "$full" --arg u "https://github.com/$full" --argjson p "$priv" \
+      '{id: $i, nameWithOwner: $n, url: $u, isPrivate: $p}' > "$rdir/meta.json" || exit 1
     c=0; [ ! -f "$ST_DIR/create.count" ] || read -r c < "$ST_DIR/create.count"
     printf '%s\n' "$((c + 1))" > "$ST_DIR/create.count"
     if [ -f "$ST_DIR/fail-after-create-once" ]; then
       rm -f "$ST_DIR/fail-after-create-once"
       echo "connection reset by peer" >&2
       exit 1
+    fi
+    if [ -f "$ST_DIR/fail-view-after-create-once" ]; then
+      rm -f "$ST_DIR/fail-view-after-create-once"
+      touch "$ST_DIR/view-fail-once"
     fi
     echo "https://github.com/$full"
     exit 0 ;;
@@ -241,4 +253,20 @@ EOF
   pc_append_gh_repo_cases "$bin_dir/gh"
   chmod +x "$bin_dir/gh" || fail "could not chmod github stub"
   pc_write_github_git_stub "$bin_dir" "$st_dir" "$real_git"
+}
+
+# Run _pa_step_repository directly for <job_id> against <pa_bin> and <pa_jobs>.
+pc_step_repo_direct() { # <pa_bin> <pa_jobs> <job_id>
+  PATH="$1:$PATH" PA_W_ID="$3" bash -c '
+    HERE=$1; PA_DIR=$2; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"
+    _pa_step_repository "$3"
+  ' _ "$SRC" "$2" "$(cat "$2/$3.job.json")" 2>&1
+}
+
+# Run _pa_step_push directly for <job_id> against <pa_bin> and <pa_jobs>.
+pc_step_push_direct() { # <pa_bin> <pa_jobs> <job_id>
+  PATH="$1:$PATH" PA_W_ID="$3" bash -c '
+    HERE=$1; PA_DIR=$2; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"
+    _pa_step_push "$3"
+  ' _ "$SRC" "$2" "$(cat "$2/$3.job.json")" 2>&1
 }
