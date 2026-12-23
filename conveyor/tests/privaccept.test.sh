@@ -101,3 +101,40 @@ t_privaccept() {
   [ "$rc" = 3 ] && [ ! -e "$STUB/filed" ] && grep -q 'body line 1: email' <<<"$out" \
     || fail "rogue json.py in cwd bypassed privcheck_accept: rc=$rc out=$out"
 }
+
+# Bug it catches (follow-up to #4010): reading raw or decoded field files without newline="" turned \r and \r\n into
+# \n while UNESCAPE_TRACE kept \r, so accepted filings with \r escapes or CRLF failed with "the privacy check failed".
+t_privacceptcr() {
+  local H=/home email="alice${AT}gmail.com" home accept body_cr body_win body_crlf out rc
+  home=$H/alice
+  export XDG_CONFIG_HOME=$T/$CASE/config
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  : > "$STUB/terms"
+  jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  echo PUBLIC > "$STUB/visibility"
+
+  accept=$T/$CASE/accept.json
+  body_cr=$T/$CASE/body-cr.md
+  body_win=$T/$CASE/body-win.md
+  body_crlf=$T/$CASE/body-crlf.md
+
+  # Literal \r escape before an accepted email (decodes to a carriage return).
+  printf 'foo\\r%s\n\n## Done when\n- ok\n' "$email" > "$body_cr"
+  jq -cn --arg e "r$email" '[{"field":"body","kind":"email","text":$e}]' > "$accept"
+  out=$(PRIVACY_ACCEPT_FILE=$accept loop gh-write issue create --repo example/conveyor-belt --title "clean" --body-file - < "$body_cr" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ -s "$STUB/filed" ] || fail "gh-write blocked accepted \\r-escaped email: rc=$rc out=$out"
+  rm -f "$STUB/filed"
+
+  # Windows path containing \r alongside an accepted backslash-escaped home path.
+  printf 'dir C:\\repos\nopen \\"%s\\" failed\n\n## Done when\n- ok\n' "$home" > "$body_win"
+  jq -cn --arg h "$home\\\"" '[{"field":"body","kind":"home path","text":$h}]' > "$accept"
+  out=$(PRIVACY_ACCEPT_FILE=$accept loop gh-write issue create --repo example/conveyor-belt --title "clean" --body-file - < "$body_win" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ -s "$STUB/filed" ] || fail "gh-write blocked accepted hit with Windows path \\r: rc=$rc out=$out"
+  rm -f "$STUB/filed"
+
+  # Raw CRLF line ending before an accepted backslash-escaped home path (tests raw_text newline="").
+  printf 'hdr\r\nopen \\"%s\\" failed\r\n\r\n## Done when\r\n- ok\r\n' "$home" > "$body_crlf"
+  out=$(PRIVACY_ACCEPT_FILE=$accept loop gh-write issue create --repo example/conveyor-belt --title "clean" --body-file - < "$body_crlf" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ -s "$STUB/filed" ] || fail "gh-write blocked accepted hit after raw CRLF: rc=$rc out=$out"
+}

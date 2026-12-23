@@ -649,9 +649,9 @@ from pylib.privacy import check_decoded_hits, load_accepted_file, validate_scan_
 try:
     with open(sys.argv[1], encoding="utf-8") as rf:
         raw_hits = validate_scan_output(rf.read(), int(sys.argv[5]))
-    with open(sys.argv[2], encoding="utf-8", errors="replace") as tf:
+    with open(sys.argv[2], encoding="utf-8", errors="replace", newline="") as tf:
         raw_text = tf.read()
-    with open(sys.argv[7], encoding="utf-8", errors="replace") as df:
+    with open(sys.argv[7], encoding="utf-8", errors="replace", newline="") as df:
         dec_text = df.read()
     with open(sys.argv[8], encoding="utf-8") as sf:
         dec_scan = sf.read()
