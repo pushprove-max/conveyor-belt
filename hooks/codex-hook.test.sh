@@ -136,6 +136,13 @@ expect_state() {
   [ "$got_s" = "$want_s" ] || { echo "state mismatch for $label: got [$got_s], want [$want_s]" >&2; exit 1; }
 }
 
+# Bug caught (#4015 D3): run_state_case stubs bash(), so it skips guard.sh; run one real Codex Bash PreToolUse
+# through run_shared_guards() on hooks/hooks.json and verify term-state.sh writes state once (not twice).
+rm -rf "$tmp/opts" "$tmp/tmux.log"
+expect_allow PreToolUse-single-state-write \
+  "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"echo ok"}}')"
+expect_state PreToolUse-single-state-write working
+
 run_state_case() (
   local ev=$1 payload=$2 process=${3:-pts/1 codex} drain_text=${4:-}
   mkdir -p "$CONVEYOR_FOREMAN_DIR/pending"

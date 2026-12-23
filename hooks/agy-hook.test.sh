@@ -89,6 +89,8 @@ out=$(run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$
 eq "$out" '{"decision":"allow"}' "PreToolUse ask_question reply"
 expect_state PreToolUse-ask_question waiting question
 
+# Bug caught (#4015 D3): run_command goes through run_shared_guards() on hooks/hooks.json; without excluding
+# hooks/term-state.sh, guard.sh also invokes term-state.sh claude PreToolUse and writes state twice.
 reset_log
 out=$(run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"run_command",id:"b1",args:{CommandLine:"echo ok"}}}')")
 eq "$out" '{"decision":"allow"}' "PreToolUse run_command reply"
