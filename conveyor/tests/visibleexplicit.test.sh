@@ -199,6 +199,8 @@ t_fixreviewdiffers() {
     grep -qF "res=GO vis=differs: more gate=pass:" <<<"$out" || { echo "case5a: $out"; exit 19; }
     out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"INHERITED: part"$'\''\n'\''"USER-VISIBLE: yes: caption"$'\''\n'\''"VERDICT: GO" any "INHERITED: beyond: guests") || exit 5
     grep -qxF "res=GO vis=yes: caption gate=pass: inh=beyond: guests blk=" <<<"$out" || { echo "case5b: $out"; exit 20; }
+    # Bug: fixvisible() dropped USER-VISIBLE: from the review file when replacing only INHERITED:.
+    [ "$(grep -c "^USER-VISIBLE:" "$FXWT.review")" = 1 ] && grep -qxF "USER-VISIBLE: yes: caption" "$FXWT.review" || { echo "case5b review: $(cat "$FXWT.review")"; exit 24; }
     out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"VERDICT: GO" any "") || exit 5
     grep -qF "res=none vis= gate=pass: inh= blk=review 2 ended without one clear verdict: it does not hold exactly one USER-VISIBLE line" <<<"$out" || { echo "case5c: $out"; exit 21; }
     # 6. Direct 4-arg rereview() reads the previous differs line from the review file.
