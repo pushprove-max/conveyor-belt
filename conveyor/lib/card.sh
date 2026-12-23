@@ -589,7 +589,7 @@ freshreview() {
   # review.rereviewWhole share of the change's lines (donewhen.sh fixonly()), or a retried card's (no fixtree: its session may have changed more): then the whole change.
   ins=$rv${fin:+$'\n\n'"$prv"$'\n'"The difference is the file $wt.port."}; rr=''; pinh=''; rm -f "$wt.trust" # pinh: the last review's INHERITED answer, read before this review takes its file (fixvisible()); <worktree>.trust: review() added the security check to this review (trustreview(), lib/trust.sh), which its line records as trust
   [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
-  warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr")"; } \
+  warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr" "${vis:-}")"; } \
     && { [ ! -s "$wt.tfixseen" ] || more+=$'\n\n'"$(<"$wt.tfixseen")"; } && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active"); rc=$?
   local attempt ft='' jh
   for attempt in 1 2; do
@@ -684,7 +684,7 @@ cardreview() {
       rv=$ins freshreview; sx=$?; [ -z "$go" ] || return $sx; go=end
     fi
     scr=$refix; refix=''; rm -f "$wt.tfixbase" "$wt.tfixafter" "$wt.tfixcases" "$wt.tfixpart" "$wt.tfixseen" "$wt.fitseen" # the test fix's section (tfixseen(), lib/failat.sh) and the fast resolver's merge's (fithigh(), lib/claim.sh), in the review above, not in seen, are this review's alone, reused or not
-    pvis=${vis:-}; res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; } # fixvisible(): a fix review's no leaves the last yes standing
+    pvis=${vis:-}; res=$(reviewverdict "$wt.review" "$active"); vis=$(visible "$wt.review" "$vmode"); unclear=''; [ "$rr" != fix ] || vis=$(fixvisible "$wt.review" "$vis" "$pvis" "$pinh") || { block "$c" "$n" "$wt" "review $pass: the engine could not keep the last review's USER-VISIBLE answer in the review of the fix"; return; } # fixvisible(): keep the last yes on no/matches, or the last differs on a missing or invalid answer
     [ -n "$vis" ] || { [ "$res" = none ] || unclear=": it does not hold exactly one USER-VISIBLE line, written as asked"; res=none; }
     [ "$res" = none ] || [ ! -d "$wt.rounds" ] || { : > "$wt.rounds/answered"; [ "$rr" = reused ] || : > "$wt.rounds/told"; } # a review with a verdict answered the fix rounds before it, until the next round (donewhen.sh rounded()): told, which resumeplan() reads, not for a reused one, written before the round (bug: a retry's first review lost the round's finding ids and diff); answered, which keptrep() reads, for a reused one too, as the loop blocks on its repeats
     # A NO-GO's line names the findings that came back after a fix round told to fix them (survived: id, rounds), for the Board.

@@ -4,6 +4,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
 
 # Turning off approval used to drop both explicit sections and conditions from review.
 t_visibleexplicit() {
@@ -144,3 +145,67 @@ t_splitparityoff() { parityvisible off split; }
 t_splitparityon() { parityvisible on split; }
 t_grownparityoff() { parityvisible off grown; }
 t_grownparityon() { parityvisible on grown; }
+
+# Bug (#4019): a fix-only review after a differs answer was not shown the old differs text for the whole staged diff,
+# and fixvisible() overwrote its matches answer with the old differs text so visgate() blocked the card.
+t_fixreviewdiffers() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # Run cardreview() and visgate() inside the engine shell with the real prompt helpers.
+  fx_in "$(declare -f told)"'
+    run_case() {
+      local prev=$1 reply=$2 vm=$3 pinh_line=$4 out blk=""
+      rm -rf "$FXWT.rounds" "$FXWT.review" "$T/$CASE/prompt"
+      printf "%s\n" "[P1] a.txt:1 wrong wording" ${pinh_line:+"$pinh_line"} "USER-VISIBLE: $prev" "VERDICT: NO-GO" > "$FXWT.review"
+      c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold=""
+      pass=1 rounds=0 rv="$REVIEW"$'\''\n\n'\''"$HELD" prv="" refix="" fixtree="" vmode="$vm" vrule=on heldto=""
+      [ "$vm" != held ] || heldto=1
+      issue=$(jq -c ".[0]" "$STUB/issues.json")
+      redbrief() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { return 1; }
+      productpaths() { cat >/dev/null; }; block() { blk=$4; }
+      vis=$prev nyes=1 vl=null ph="" pf="" seen=change ybase=0 inh=""
+      fixtree=$(git -C "$wt" write-tree) && told 1 "echo fix >> a.txt" && refix=1 && pass=2 || exit 3
+      reviewed() {
+        printf "%s\n" "$2" > "$T/$CASE/prompt"
+        printf "%s\n" "$reply" > "$1.review"
+        echo "{}"
+      }
+      cardreview || exit 4
+      err=""
+      if out=$(visgate 2>&1); then out="pass:$out"; else out="block:$err"; fi
+      printf "res=%s vis=%s gate=%s inh=%s blk=%s\n" "$res" "$vis" "$out" "$(inheritance "$FXWT.review")" "$blk"
+      grep -qF "## The visible difference to check again" "$T/$CASE/prompt" && echo "asked=yes" || echo "asked=no"
+    }
+    # 1. Removed differs effect + matches for the whole change passes without blocking.
+    out=$(run_case "differs: old effect" "EARLIER: E1 holds"$'\''\n'\''"USER-VISIBLE: matches"$'\''\n'\''"VERDICT: GO" held "") || exit 5
+    grep -qF "res=GO vis=matches gate=pass:conveyor: card c7: what it shows matches the change " <<<"$out" && grep -qxF "asked=yes" <<<"$out" || { echo "case1: $out"; exit 11; }
+    grep -qF "USER-VISIBLE: differs: old effect" "$T/$CASE/prompt" && grep -qF "git diff --cached" "$T/$CASE/prompt" || { echo "case1 prompt missing differs or staged diff"; exit 12; }
+    [ "$(grep -c "^USER-VISIBLE:" "$FXWT.review")" = 1 ] && grep -qxF "USER-VISIBLE: matches" "$FXWT.review" || { echo "case1 review: $(cat "$FXWT.review")"; exit 13; }
+    # 2. Differing effect still in the change keeps blocking even when all findings hold.
+    out=$(run_case "differs: old effect" "EARLIER: E1 holds"$'\''\n'\''"USER-VISIBLE: differs: still wrong"$'\''\n'\''"VERDICT: GO" held "") || exit 5
+    grep -qF "res=GO vis=differs: still wrong gate=block:" <<<"$out" && grep -qF "still wrong" <<<"$out" || { echo "case2: $out"; exit 14; }
+    # 3. Missing, invalid, duplicate, or wrong-mode answer keeps the previous differs standing (with special chars).
+    for bad in "" "USER-VISIBLE: maybe" "USER-VISIBLE: no" "USER-VISIBLE: matches"$'\''\n'\''"USER-VISIBLE: differs: x"; do
+      out=$(run_case "differs: a & \ \$1" "EARLIER: E1 holds"$'\''\n'\''"${bad:+$bad$'\''\n'\''}VERDICT: GO" held "") || exit 5
+      grep -qF "res=GO vis=differs: a & \ \$1 gate=block:" <<<"$out" && grep -qF "a & \ \$1" <<<"$out" || { echo "case3 ($bad): $out"; exit 15; }
+      [ "$(grep -c "^USER-VISIBLE:" "$FXWT.review")" = 1 ] && [ "$(tail -n 1 "$FXWT.review")" = "VERDICT: GO" ] \
+        && grep -qxF "USER-VISIBLE: differs: a & \ \$1" "$FXWT.review" || { echo "case3 review ($bad): $(cat "$FXWT.review")"; exit 16; }
+    done
+    # 4. Last answer yes still stands after a fix-only review that says no, and prompt omits REREVIEWDIFFERS.
+    out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"USER-VISIBLE: no"$'\''\n'\''"VERDICT: GO" any "") || exit 5
+    grep -qxF "res=GO vis=yes: Pay button gate=pass: inh= blk=" <<<"$out" && grep -qxF "asked=no" <<<"$out" || { echo "case4: $out"; exit 17; }
+    grep -qxF "USER-VISIBLE: yes: Pay button" "$FXWT.review" || { echo "case4 review: $(cat "$FXWT.review")"; exit 18; }
+    # 5. Last answer yes exceptions: differs overrides, INHERITED part does not replace beyond, missing blocks unclear.
+    out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"USER-VISIBLE: differs: more"$'\''\n'\''"VERDICT: GO" any "") || exit 5
+    grep -qF "res=GO vis=differs: more gate=pass:" <<<"$out" || { echo "case5a: $out"; exit 19; }
+    out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"INHERITED: part"$'\''\n'\''"USER-VISIBLE: yes: caption"$'\''\n'\''"VERDICT: GO" any "INHERITED: beyond: guests") || exit 5
+    grep -qxF "res=GO vis=yes: caption gate=pass: inh=beyond: guests blk=" <<<"$out" || { echo "case5b: $out"; exit 20; }
+    out=$(run_case "yes: Pay button" "EARLIER: E1 holds"$'\''\n'\''"VERDICT: GO" any "") || exit 5
+    grep -qF "res=none vis= gate=pass: inh= blk=review 2 ended without one clear verdict: it does not hold exactly one USER-VISIBLE line" <<<"$out" || { echo "case5c: $out"; exit 21; }
+    # 6. Direct 4-arg rereview() reads the previous differs line from the review file.
+    printf "%s\n" "USER-VISIBLE: differs: file effect" "VERDICT: NO-GO" > "$FXWT.review"
+    out=$(rereview c7 "$FXWT" 1 fix) || exit 22
+    grep -qF "## The visible difference to check again" <<<"$out" && grep -qF "USER-VISIBLE: differs: file effect" <<<"$out" || { echo "case6: $out"; exit 23; }
+    echo ok'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = ok ] \
+    || fail "t_fixreviewdiffers (exit $RC): $(cat "$T/$CASE/run.out")"
+}
