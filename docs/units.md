@@ -846,7 +846,7 @@ per record, the same stream the Board shows, and beside it `units-feed.json`: th
 parts `/pulse` and the pane draw, so the Tests page's history does not grow it. The mod reads `units-feed.json`. It names that folder at the session's start the way
 `.claude/scripts/dashboard.sh` does, from the Board job installed on this machine (the Mac's
 `~/Library/LaunchAgents/com.conveyor.dashboard.plist`, else `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/dashboard.service`), with the job's
-own settings, not the session's: the Board's folder in its project's state folder. When it cannot be named (no Board
+own settings, not the session's: the Board's folder outside the project checkout (`conveyor.sh state-dir --dashboard`, or `dashboard/` in the state folder on an older engine). When it cannot be named (no Board
 job here, or no state folder), each poll asks again, the board is read from the host, and a line under it says
 `units: the live feed's folder was not found (no Board job here, or its state folder cannot be named); reading the host`.
 While that file is fresh (written in the last 30 s), the board is read from it: once a second the mod looks at it, and

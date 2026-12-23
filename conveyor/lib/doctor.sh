@@ -387,3 +387,17 @@ termaiddoctor() {
     echo "note: termaid $ver (bundled), needs Python 3.9 or later on PATH for Mermaid rendering"
   fi
 }
+
+# Advisory check for doctor() and setup(): notes when a root ESLint flat config does not ignore conveyor/state/**,
+# so project lint does not walk Conveyor's state folder (issue #3990). Never fails doctor or setup.
+eslint_state_note() { # [<checkout dir>]
+  local d=${1:-$MAIN} f cfg=''
+  for f in eslint.config.js eslint.config.mjs eslint.config.cjs eslint.config.ts eslint.config.mts eslint.config.cts; do
+    [ -f "$d/$f" ] && [ -r "$d/$f" ] && [ ! -L "$d/$f" ] || continue
+    cfg=$f; break
+  done
+  [ -n "$cfg" ] || return 0
+  if ! awk '!/^[[:space:]]*(\/\/|\*)/ && /['\''"](\*\*\/)?conveyor\/state(\/\*\*|\/)?['\''"]/ { f=1; exit } END { exit !f }' "$d/$cfg" 2>/dev/null; then
+    echo "note: $cfg does not leave out conveyor/state/**; add { ignores: ['conveyor/state/**'] } to it so ESLint skips Conveyor's state folder"
+  fi
+}

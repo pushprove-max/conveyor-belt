@@ -72,16 +72,16 @@ t_reloadsec() {
 # Bug it catches: each card that meets a new commit between two steps (switchcode()) made its own git archive of the
 # engine at the commit it ran, and cards on the same commits made the same archive once each. Here c-5 and c-6, on $A,
 # both take $B, the checkout's new commit, at their build step: each must switch, and the engine must be archived once
-# for $A and once for $B, into $ST/codecache, with no conveyor/tests ($B adds a test file to see it). c-7, which a
+# for $A and once for $B, into codecachedir(), with no conveyor/tests ($B adds a test file to see it). c-7, which a
 # loop on $A then starts on $B (cardload()), must archive neither again. Bug it catches too: with the cache inside the
-# checkout (the state folder's default place, here by a link), both copies read the checkout's HEAD as their RAN, so the
+# checkout (here by a link), both copies read the checkout's HEAD as their RAN, so the
 # load set no RAN and the card's build start line named no commit. Odd data: a part folder a killed maker left goes at
 # the next make, and a name that is no commit id makes no folder.
 t_codecache() {
   local out c k
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
   mkdir -p "$D/conveyor/tests" && echo : > "$D/conveyor/tests/x.test.sh" && git -C "$D" add conveyor/tests && git -C "$D" commit -qm B2 \
-    && B=$(git -C "$D" rev-parse HEAD) && mkdir -p "$D/conveyor/state/codecache/.part.left" "$ST" && ln -s "$D/conveyor/state/codecache" "$c" \
+    && B=$(git -C "$D" rev-parse HEAD) && mkdir -p "$D/conveyor/state/codecache/.part.left" "${c%/*}" && ln -s "$D/conveyor/state/codecache" "$c" \
     || fail "commit B2 with a test file, or the cache in the checkout, was not made"
   out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
     git() { [ "${3:-}" != archive ] || echo "git $*" >> "$STUB/archives"; command git "$@" 8>&-; }
@@ -106,8 +106,8 @@ t_codecache() {
 # names and must go. A cache that is not there, or is empty, is swept with no error.
 t_codesweep() {
   local out c i n=() keep=()
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; c=$ST/codecache
-  out=$(serveeng "$SRC" 'codesweep && echo "none swept"; mkdir -p "$ST/codecache" && codesweep && echo "empty swept"' 2>&1)
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
+  out=$(serveeng "$SRC" 'codesweep && echo "none swept"; mkdir -p "$(codecachedir)" && codesweep && echo "empty swept"' 2>&1)
   grep -qxF "none swept" <<<"$out" && grep -qxF "empty swept" <<<"$out" || fail "codesweep failed on a missing or empty cache: $out"
   for i in $(seq 1 22); do n[i]=$(printf '%040x' $((100 - i))); mkdir "$c/${n[i]}" && touch -t "2026010100$(printf %02d "$i")" "$c/${n[i]}" || fail "folder $i was not made"
     [ "$i" -le 2 ] || keep+=("${n[i]}"); done
@@ -183,7 +183,7 @@ swland() {
 # while a card reads them, and remove them at the next sweep.
 t_switchsteps() {
   local out c i wt=$T/$CASE/wtc lp
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
   git -C "$D" worktree add -q --detach "$wt" "$B" && sed 's/^STEPFILES=1$/STEPFILES=2/' "$wt/conveyor/lib/card.sh" > "$T/$CASE/card.sh" \
     && mv "$T/$CASE/card.sh" "$wt/conveyor/lib/card.sh" && git -C "$wt" add conveyor/lib/card.sh || fail "commit C's worktree was not made"
@@ -192,7 +192,7 @@ t_switchsteps() {
     eval "$(declare -f noengine | sed "1s/^noengine /realnoengine /")"; eval "$(declare -f codecache | sed "1s/^codecache /realcache /")"
     noengine() { local r=0; realnoengine "$@" || r=$?; ev_signal swc && ev_wait swcdone || exit 9; return "$r"; }
     codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || ( codesweep ); }
-    began c-5 5 build && echo "on $RAN"; codesweep; ls "$ST/codecache" | grep -c "^new" | sed "s/^/kept /"; ls "$ST/codecache" | grep -vc "^new" | sed "s/^/others /"' 2>&1)
+    began c-5 5 build && echo "on $RAN"; codesweep; ls "$(codecachedir)" | grep -c "^new" | sed "s/^/kept /"; ls "$(codecachedir)" | grep -vc "^new" | sed "s/^/others /"' 2>&1)
   [ -e "$T/$CASE/land.rc" ] || kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
   [ "$(cat "$T/$CASE/land.rc" 2>/dev/null)" = 0 ] || fail "commit C did not land onto $D: $(cat "$T/$CASE/land.out" 2>&1) $out"
   grep -qxF "conveyor: card c-5: Conveyor took commit $B; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
@@ -258,11 +258,11 @@ t_switchmoved() {
 # sweep, so only the lock keeps the copies.
 t_cardsweep() {
   local out c i
-  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
   out=$(serveeng "$D/conveyor" 'RAN=$A; eval "$(declare -f codecache | sed "1s/^codecache /realcache /")"
     codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || { touch -h -t 202001010000 "$CARDS/c-5.code.pid" && ( codesweep ); }; }
-    ( cardload "$B" c-5 && echo "on $RAN" ); codesweep; ls "$ST/codecache" | grep -vc "^new" | sed "s/^/after /"' 2>&1)
+    ( cardload "$B" c-5 && echo "on $RAN" ); codesweep; ls "$(codecachedir)" | grep -vc "^new" | sed "s/^/after /"' 2>&1)
   grep -qxF "on $B" <<<"$out" || fail "c-5 did not load on $B when a loop start swept the cache during its load: $out"
   grep -qxF "after 0" <<<"$out" || fail "the sweep after c-5's load did not remove the copies of $A and $B, past the 20 newest: $out"
 }
@@ -277,7 +277,7 @@ t_cardsweep() {
 # a card that died starting) holds the cache no longer, nor c-7 once its worktree line is written.
 t_oldcardsweep() {
   local out c i
-  setup "[$(issue 6 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  setup "[$(issue 6 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; fx_in 'codecachedir'; [ "$RC" = 0 ] && c=$(cat "$T/$CASE/run.out") || fail "codecachedir failed"
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
   ocsline() { jq -cn --arg c "$1" --arg s "$2" --argjson a "$3" '{card: $c, issue: 7, step: $s, time: (now - $a | todate), tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}'; } # <card> <step> <seconds ago>
   ocsline c-8 picked 700 > "$ST/cards.jsonl" || fail "the card records were not written"

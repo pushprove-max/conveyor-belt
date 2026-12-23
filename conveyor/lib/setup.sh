@@ -527,6 +527,7 @@ setup() { # as SETUP_USAGE
   # languages the entry covers (lintother()), one the pack has already too.
   [ "${#szf[@]}" = 0 ] || setupsize "$p" "$sz" "${szf[@]}" || return 1
   [ -n "$bo" ] || lintother "$MAIN" || return 1
+  { declare -F eslint_state_note >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && eslint_state_note "$MAIN"
   if [ -n "$bo" ]; then
     if boardonlyhold >/dev/null; then
       echo "conveyor: Board-only setup finished; the project is held until seats are configured and resumed (conveyor.sh control resume)"
@@ -2138,6 +2139,7 @@ doctor() {
   spinedoctor || { bad=1; build_bad=1; }
   # Each of the pack's lint commands, tried once (lintdoctor(), lib/lint.sh): nothing when the pack has no lint field.
   lintdoctor || { bad=1; build_bad=1; }
+  { declare -F eslint_state_note >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && eslint_state_note "$MAIN"
   # The control record setup writes (heldstart()): with none, the loop would queue every open issue. With one, the
   # open issues it holds.
   if [ ! -s "$CONTROL" ]; then no "the control record $CONTROL (with none, the loop queues every open issue)" "run /conveyor-belt:setup, which writes it with every open issue held"

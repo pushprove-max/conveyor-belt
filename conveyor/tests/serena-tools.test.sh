@@ -115,9 +115,9 @@ t_serenaclosure() {
     bash "$c/conveyor/tools/closure.sh" $args "$c" > "$o" || fail "closure.sh $args failed"
     grep -qxF 'conveyor/data/serena-tools.json' "$o" || fail "closure.sh $args omitted conveyor/data/serena-tools.json"
   done
-  ST=$T/$CASE/state
-  cached=$(ST="$ST" bash -c '. "$1/lib/install.sh" && codecache "$2" "$3"' _ "$SRC" "$commit1" "$c") || fail "codecache failed"
+  cached=$(CONVEYOR_MAIN="$c" bash -c 'HERE=$1; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" && . "$1/lib/install.sh" && codecache "$2" "$3"' _ "$SRC" "$commit1" "$c") || fail "codecache failed"
   [ -f "$cached/data/serena-tools.json" ] || fail "codecache copy omitted data/serena-tools.json"
+  case $cached in "$c"/*) fail "codecache wrote inside the checkout: $cached" ;; esac
   jq '.SERENAREAD += ["extra_tool"]' "$c/conveyor/data/serena-tools.json" > "$c/conveyor/data/serena-tools.json.new" \
     && mv "$c/conveyor/data/serena-tools.json.new" "$c/conveyor/data/serena-tools.json" \
     && git -C "$c" commit -qam bump || fail "cannot commit data change"

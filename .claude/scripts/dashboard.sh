@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older|--donewhen|--shot|--excerpts|--reviews|--diff|--debug|--bench] --the collector of the Conveyor dashboard (the
-# strip-down to Conveyor). It writes one file, data.js in dashboard/ of the state folder (`conveyor.sh state-dir`)
+# strip-down to Conveyor). It writes one file, data.js in the project's external Board folder (`conveyor.sh state-dir --dashboard`)
 # (`window.DASH = {...};`), which the static page in .claude/dashboard/ reads, through the page server's /events as it
 # changes, or every 15 s when that stream is not open, and beside it limit.json, the usage limit alone, which the
 # plugin's pane in Claude Code reads. No model call, ever.
@@ -108,16 +108,16 @@ host_os() { printf '%s' "${CONVEYOR_HOST_OS:-$(uname -s)}"; }
 xml() { local s=${1//&/\&amp;}; s=${s//</\&lt;}; printf '%s' "${s//>/\&gt;}"; }
 # The cycle runs this script again as "$HERE/$NAME.sh"; the mark tells tools/closure.sh what that load reaches.
 NAME=dashboard # closure: load
-# The Board's folder: dashboard/ in the state folder of the primary checkout, as `conveyor.sh state-dir` names it
-# (the engine beside this Board's files). A state folder that cannot be named (a host file that cannot be read)
+# The Board's folder: the project's external dashboard folder outside the checkout, as `conveyor.sh state-dir --dashboard`
+# names it (the engine beside this Board's files). A folder that cannot be named (a host file that cannot be read)
 # stops the Board, as it stops the engine. Resolved on first use so --check, --uninstall and --restart skip state-dir.
 OUT=${CONVEYOR_DASHBOARD_DIR:-}
+OUT_DEFAULT=0
 CACHE=${OUT:+$OUT/cache}
 ensure_out() {
   if [ -z "$OUT" ]; then
-    OUT=$(CONVEYOR_MAIN=$PP_MAIN bash "${HERE%/*/*}/conveyor/conveyor.sh" state-dir) && [ -n "$OUT" ] \
-      || { echo "dashboard: the state folder cannot be named; set CONVEYOR_DASHBOARD_DIR" >&2; exit 1; }
-    OUT=$OUT/dashboard
+    OUT=$(CONVEYOR_MAIN=$PP_MAIN bash "${HERE%/*/*}/conveyor/conveyor.sh" state-dir --dashboard) && [ -n "$OUT" ] \
+      || { echo "dashboard: the Board's folder cannot be named; set CONVEYOR_DASHBOARD_DIR" >&2; exit 1; }
   fi
   CACHE=$OUT/cache
 }
@@ -904,7 +904,7 @@ cycle() {
 }
 
 case "${1:-}" in
-  --install) ensure_board; ensure_out
+  --install) ensure_board; drop_legacy_dashboard_env; ensure_out
              install || { echo "dashboard: install FAILED" >&2; exit 1; }
              echo "dashboard installed; open $OUT/index.html, or https://<this host>.local:$PORT/ from the LAN"; exit 0 ;;
   --uninstall) uninstall; echo "dashboard uninstalled"; exit 0 ;;
@@ -912,10 +912,12 @@ case "${1:-}" in
   --update) ensure_board; ensure_out
             mkdir -p "$OUT" || exit 1
             update || exit 1 ;;
-  --loop) ensure_board; ensure_out
+  --loop) [ -n "${CONVEYOR_DASHBOARD_DIR:-}" ] || OUT_DEFAULT=1
+          ensure_board; ensure_out
           export CONVEYOR_MAIN=$PP_MAIN CONVEYOR_DASHBOARD_DIR=$OUT
           mkdir -p "$OUT" || exit 1
           rm -f "$OUT/.cycle"
+          [ "$OUT_DEFAULT" != 1 ] || migrate_legacy_dashboard || :
           scrub_install || echo "dashboard: could not clear a previous install's Dashboard code row from data.js" >&2
           write_started_commit
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
@@ -931,7 +933,7 @@ case "${1:-}" in
             # files a feed that ended mid-write left are removed first: no feed writes them now.
             [ -n "$STM" ] && kill -0 "$STM" 2>/dev/null \
               || { rm -f "$OUT"/.stream.json.*; python3 "$HERE/dashboard_stream.py" "$OUT" "$PP_MAIN" >/dev/null & STM=$!; }
-            copy_view || echo "dashboard: page refresh FAILED; the page keeps the last copy" >&2
+            copy_view && drop_legacy_dashboard "$OUT_DEFAULT" || echo "dashboard: page refresh FAILED; the page keeps the last copy" >&2
             t0=$EPOCHSECONDS; cycle "$t0" "$last"
             # The cycle is this script run once more, so a hung read can be killed from outside. TERM first,
             # KILL 10 s later; a KILLed cycle runs no exit trap, so its temporary files are cleared here.

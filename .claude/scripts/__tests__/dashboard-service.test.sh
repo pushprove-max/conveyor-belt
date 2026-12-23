@@ -118,7 +118,7 @@ git init -q -b main "$LP/main"
 git -C "$LP/main" config user.name test && git -C "$LP/main" config user.email test@example.com
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LP/main/.claude/scripts/"
 cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$LP/main/conveyor/lib/"
-printf '#!/usr/bin/env bash\n[ "${1-}" = state-dir ] && { printf "%%s\\n" "%s/state"; exit 0; }\nexit 1\n' "$LP" > "$LP/main/conveyor/conveyor.sh"
+printf '#!/usr/bin/env bash\n[ "${1-}" = state-dir ] && { [ "${2-}" = --dashboard ] && printf "%%s\\n" "%s/ext-dashboard" || printf "%%s\\n" "%s/state"; exit 0; }\nexit 1\n' "$LP" "$LP" > "$LP/main/conveyor/conveyor.sh"
 chmod +x "$LP/main/conveyor/conveyor.sh"
 printf '<html></html>\n' > "$LP/main/.claude/dashboard/index.html"
 git -C "$LP/main" add . && git -C "$LP/main" commit -qm init
@@ -168,7 +168,7 @@ wait "$LOOP_PID" 2>/dev/null || true
 kill -TERM -- -"$LOOP_PID" 2>/dev/null || true
 LOOP_PID=''
 [ "$lp_s:$lp_f:$lp_c" = ok:ok:ok ] || fail "--loop did not launch server, stream, and cycle (got $lp_s:$lp_f:$lp_c; err: $(cat "$LP/loop.err"))"
-want_env="$LP/main"$'\t'"$LP/state/dashboard"
+want_env="$LP/main"$'\t'"$LP/ext-dashboard"
 for role in srv stm cyc; do
   [ "$(cat "$LP/$role.env")" = "$want_env" ] || fail "--loop did not export resolved CONVEYOR_MAIN/CONVEYOR_DASHBOARD_DIR to $role: $(cat "$LP/$role.env") != $want_env"
 done
@@ -179,7 +179,7 @@ for role in srv stm; do
     || fail "--loop did not write HEAD ($lp_head) to started-commit before starting $role: got [$(cat "$LP/$role.started" 2>/dev/null)]"
 done
 # With exported CONVEYOR_MAIN/CONVEYOR_DASHBOARD_DIR, ensure_board preserves checkout, worktree, and installed-Board selection.
-board_of() { CONVEYOR_MAIN=$LP/main CONVEYOR_DASHBOARD_DIR=$LP/state/dashboard bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); ensure_board; printf "%s\t%s\n" "$BOARD" "$VIEW_SRC"' "$1"; }
+board_of() { CONVEYOR_MAIN=$LP/main CONVEYOR_DASHBOARD_DIR=$LP/ext-dashboard bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); ensure_board; printf "%s\t%s\n" "$BOARD" "$VIEW_SRC"' "$1"; }
 [ "$(board_of "$LP/main/.claude/scripts/dashboard.sh")" = "$LP/main/.claude"$'\t'"$LP/main/.claude/dashboard" ] || fail "checkout ensure_board mismatch"
 [ "$(board_of "$LP/wt/.claude/scripts/dashboard.sh")" = "$LP/main/.claude"$'\t'"$LP/main/.claude/dashboard" ] || fail "worktree ensure_board mismatch"
 [ "$(board_of "$LP/inst/.claude/scripts/dashboard.sh")" = "$LP/inst/.claude"$'\t'"$LP/inst/.claude/dashboard" ] || fail "installed-Board ensure_board mismatch"
@@ -753,5 +753,129 @@ umg commit -q --allow-empty -m "feat: four"
 umrun
 umrec '.error == "main has 1 commit(s) that origin/main does not; it is left as it is" and .ahead == 1' \
   "a Board in its own checkout no longer reports that checkout's unpushed commits"
+
+# Bug caught (#3990 E1): drop_legacy_dashboard removed the legacy <state-dir>/dashboard folder without migrating
+# saved settings (open.json, time.json, billing.json, update-dismissed.json), usage history, or Foreman notes,
+# and deleted it even if migration failed; --loop must also migrate before starting dashboard_server.py.
+LM=$T/legacy-migrate
+mkdir -p "$LM/main/.claude/scripts" "$LM/main/.claude/dashboard/parts" "$LM/main/conveyor/lib" \
+  "$LM/state/dashboard/cache" "$LM/state/dashboard/foremen/demo" "$LM/ext-dashboard" \
+  "$LM/home" "$LM/cfg" "$LM/data/conveyor/board-venv/bin" "$LM/bin" "$LM/custom"
+cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LM/main/.claude/scripts/"
+cp "$HERE/dashboard_term_service.sh" "$HERE/dashboard_term_probe.sh" "$LM/main/.claude/scripts/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$LM/main/conveyor/lib/"
+printf '#!/usr/bin/env bash\n[ "${1-}" = state-dir ] && { [ "${2-}" = --dashboard ] && printf "%%s\\n" "%s/ext-dashboard" || printf "%%s\\n" "%s/state"; exit 0; }\nexit 1\n' "$LM" "$LM" > "$LM/main/conveyor/conveyor.sh"
+chmod +x "$LM/main/conveyor/conveyor.sh"
+printf '<html></html>\n' > "$LM/main/.claude/dashboard/index.html"
+printf 'body{}\n' > "$LM/main/.claude/dashboard/ct-shell.css"
+printf '/* shell */\n' > "$LM/main/.claude/dashboard/parts/ct-shell.js"
+printf '<html></html>\n' > "$LM/main/.claude/dashboard/terminal.html"
+printf 'body{}\n' > "$LM/main/.claude/dashboard/terminal.css"
+seed_legacy() {
+  mkdir -p "$LM/state/dashboard/cache" "$LM/state/dashboard/foremen/demo"
+  printf '{"openAtStart":false}\n' > "$LM/state/dashboard/open.json"
+  printf '{"time":"24-hour"}\n' > "$LM/state/dashboard/time.json"
+  printf '{"mode":"api","weeklyLimit":100}\n' > "$LM/state/dashboard/billing.json"
+  printf '{"skipped":"v1.65.0"}\n' > "$LM/state/dashboard/update-dismissed.json"
+  printf '{"at":1,"used":10}\n' > "$LM/state/dashboard/cache/limit-history.jsonl"
+  printf '{"at":2,"used":20}\n' > "$LM/state/dashboard/cache/limit-5h-history.jsonl"
+  printf '{"at":3,"used":30}\n' > "$LM/state/dashboard/cache/codex-limit-history.jsonl"
+  printf '{"demo":"2026-12-01T00:00:00Z"}\n' > "$LM/state/dashboard/cache/foreman-notes.json"
+  printf '%s\n' '- 2026-12-01T00:00:00Z · card c1 · note' > "$LM/state/dashboard/foremen/demo/plugin-bugs.md"
+  ln -sf "$LM/state/dashboard/open.json" "$LM/state/dashboard/foremen/demo/link.md"
+}
+# Failure branch: regular file blocks $OUT/foremen, so drop_legacy_dashboard must keep $LM/state/dashboard.
+seed_legacy
+: > "$LM/state/dashboard/cache/.publish.lock"
+printf '<html></html>\n' > "$LM/ext-dashboard/index.html"
+printf 'blocker\n' > "$LM/ext-dashboard/foremen"
+env -u CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN="$LM/main" bash -c '
+  source <(sed "/^case \"\${1:-}\" in/,\$d" "$0")
+  ensure_board; ensure_out; drop_legacy_dashboard 1
+' "$LM/main/.claude/scripts/dashboard.sh" 2>/dev/null || fail "drop_legacy_dashboard exited non-zero on failed migration"
+[ -d "$LM/state/dashboard" ] || fail "drop_legacy_dashboard deleted legacy folder after migration failed"
+rm -f "$LM/ext-dashboard/foremen"
+# Locked branch: migrates saved files, preserves existing time.json, skips symlink, then deletes legacy folder.
+printf '{"time":"12-hour"}\n' > "$LM/ext-dashboard/time.json"
+env -u CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN="$LM/main" bash -c '
+  source <(sed "/^case \"\${1:-}\" in/,\$d" "$0")
+  ensure_board; ensure_out; drop_legacy_dashboard 1
+' "$LM/main/.claude/scripts/dashboard.sh" 2>/dev/null || fail "drop_legacy_dashboard failed (with .publish.lock)"
+[ ! -e "$LM/state/dashboard" ] || fail "drop_legacy_dashboard did not remove idle legacy folder"
+for rel in open.json billing.json update-dismissed.json \
+  cache/limit-history.jsonl cache/limit-5h-history.jsonl cache/codex-limit-history.jsonl \
+  cache/foreman-notes.json foremen/demo/plugin-bugs.md; do
+  [ -s "$LM/ext-dashboard/$rel" ] || fail "drop_legacy_dashboard did not migrate $rel"
+done
+[ ! -e "$LM/ext-dashboard/foremen/demo/link.md" ] || fail "migrate_legacy_dashboard copied symlink foremen/demo/link.md"
+grep -qxF '{"openAtStart":false}' "$LM/ext-dashboard/open.json" || fail "open.json mismatch after migration"
+grep -qxF '{"skipped":"v1.65.0"}' "$LM/ext-dashboard/update-dismissed.json" || fail "update-dismissed.json mismatch after migration"
+grep -qxF '{"time":"12-hour"}' "$LM/ext-dashboard/time.json" || fail "migrate_legacy_dashboard overwrote existing time.json"
+# No-lock branch (else branch of drop_legacy_dashboard).
+rm -rf "$LM/ext-dashboard" && mkdir -p "$LM/ext-dashboard"
+printf '<html></html>\n' > "$LM/ext-dashboard/index.html"
+seed_legacy
+env -u CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN="$LM/main" bash -c '
+  source <(sed "/^case \"\${1:-}\" in/,\$d" "$0")
+  ensure_board; ensure_out; drop_legacy_dashboard 1
+' "$LM/main/.claude/scripts/dashboard.sh" 2>/dev/null || fail "drop_legacy_dashboard failed (no .publish.lock)"
+[ ! -e "$LM/state/dashboard" ] || fail "drop_legacy_dashboard (no lock) did not remove idle legacy folder"
+grep -qxF '{"openAtStart":false}' "$LM/ext-dashboard/open.json" || fail "no-lock branch did not migrate open.json"
+grep -qxF '{"at":1,"used":10}' "$LM/ext-dashboard/cache/limit-history.jsonl" || fail "no-lock branch did not migrate limit-history.jsonl"
+# Real --loop caller: migration runs before dashboard_server.py starts.
+rm -rf "$LM/ext-dashboard" && mkdir -p "$LM/ext-dashboard"
+seed_legacy
+mkfifo "$LM/srv.fifo"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$LM/bin/systemctl"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$LM/bin/timeout"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$LM/bin/python3"
+cat > "$LM/data/conveyor/board-venv/bin/python3" <<EOF
+#!/usr/bin/env bash
+case "\${2:-}" in
+  make-cert) echo "certificate kept: stub"; exit 0 ;;
+  can-open) exit 0 ;;
+esac
+if [ "\${1:-}" = -c ]; then exit 0; fi
+if [ -n "\${3:-}" ] && [ ! -e "$LM/srv.seen" ]; then
+  [ -s "\$3/open.json" ] && [ -s "\$3/cache/limit-history.jsonl" ] && echo ok > "$LM/srv.seen" || echo missing > "$LM/srv.seen"
+  echo started > "$LM/srv.fifo"
+fi
+exit 0
+EOF
+chmod +x "$LM/bin/systemctl" "$LM/bin/timeout" "$LM/bin/python3" "$LM/data/conveyor/board-venv/bin/python3"
+python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
+  env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_DASHBOARD_DIR HOME="$LM/home" XDG_CONFIG_HOME="$LM/cfg" XDG_DATA_HOME="$LM/data" PATH="$LM/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$LM/main" \
+  bash "$LM/main/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$LM/loop.err" &
+LOOP_PID=$!
+lm_s=$(timeout "$(loadlimit 15)" head -n 1 "$LM/srv.fifo" 2>/dev/null) || true
+kill -TERM "$LOOP_PID" 2>/dev/null || true
+wait "$LOOP_PID" 2>/dev/null || true
+kill -TERM -- -"$LOOP_PID" 2>/dev/null || true
+LOOP_PID=''
+[ "$lm_s" = started ] && [ "$(cat "$LM/srv.seen" 2>/dev/null)" = ok ] \
+  || fail "--loop started dashboard_server.py before migrating open.json/limit-history.jsonl (got $lm_s / $(cat "$LM/srv.seen" 2>/dev/null); err: $(cat "$LM/loop.err"))"
+
+# Bug caught (#3990 E2): self-update from an older Board inherited CONVEYOR_DASHBOARD_DIR=<state-dir>/dashboard, so
+# dashboard.sh --install pinned the new service unit back into the checkout instead of moving to the external folder.
+rm -rf "$LM/ext-dashboard" "$LM/state/dashboard" && mkdir -p "$LM/state/dashboard"
+lm_svc=$LM/cfg/systemd/user/dashboard.service
+env -u CONVEYOR_HOOK_FIRE_LOG HOME="$LM/home" XDG_CONFIG_HOME="$LM/cfg" XDG_DATA_HOME="$LM/data" PATH="$LM/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$LM/main" CONVEYOR_DASHBOARD_DIR="$LM/state/dashboard" \
+  bash "$LM/main/.claude/scripts/dashboard.sh" --install >/dev/null 2>&1 \
+  || fail "dashboard.sh --install failed with legacy CONVEYOR_DASHBOARD_DIR"
+[ -s "$lm_svc" ] || fail "dashboard.sh --install wrote no $lm_svc"
+if grep -q '^Environment="CONVEYOR_DASHBOARD_DIR=' "$lm_svc"; then
+  fail "dashboard.sh --install pinned legacy CONVEYOR_DASHBOARD_DIR in service unit: $(cat "$lm_svc")"
+fi
+[ -f "$LM/ext-dashboard/index.html" ] || fail "dashboard.sh --install did not populate $LM/ext-dashboard"
+[ ! -e "$LM/state/dashboard/index.html" ] || fail "dashboard.sh --install copied index.html into legacy $LM/state/dashboard"
+# A custom CONVEYOR_DASHBOARD_DIR override stays in the service unit.
+env -u CONVEYOR_HOOK_FIRE_LOG HOME="$LM/home" XDG_CONFIG_HOME="$LM/cfg" XDG_DATA_HOME="$LM/data" PATH="$LM/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$LM/main" CONVEYOR_DASHBOARD_DIR="$LM/custom" \
+  bash "$LM/main/.claude/scripts/dashboard.sh" --install >/dev/null 2>&1 \
+  || fail "dashboard.sh --install failed with custom CONVEYOR_DASHBOARD_DIR"
+grep -qxF "Environment=\"CONVEYOR_DASHBOARD_DIR=$LM/custom\"" "$lm_svc" \
+  || fail "dashboard.sh --install dropped custom CONVEYOR_DASHBOARD_DIR override: $(cat "$lm_svc")"
 
 echo "dashboard-service: ok"
