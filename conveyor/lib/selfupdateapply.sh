@@ -98,26 +98,30 @@ _su_busy_json() { # <busy string from restartbusy()>
 }
 
 _su_add_warning() { # <step> <message>
-  local step=$1 msg=$2
-  SU_J_WARNINGS=$(jq -cn --argjson w "${SU_J_WARNINGS:-[]}" --arg s "$step" --arg m "$msg" \
-    '$w + [{step: $s, message: $m}]') || return 1
+  local step=$1 msg=$2 c=${SU_J_SHA:-}
+  SU_J_WARNINGS=$(jq -cn --argjson w "${SU_J_WARNINGS:-[]}" --arg s "$step" --arg m "$msg" --arg c "$c" \
+    '$w + [if $c != "" then {step: $s, message: $m, commit: $c} else {step: $s, message: $m} end]') || return 1
 }
 
 _su_write_phase() { # <state> <step> [busy_json] [error] [completed]
-  local st=$1 step=$2 busy=${3:-[]} err=${4:-} done_at='' au=false js
+  local st=$1 step=$2 busy=${3:-[]} err=${4:-} done_at='' au=false warns=${SU_J_WARNINGS:-[]} js
   [ "${5:-}" != 1 ] || done_at=$(_su_now_utc)
   [ "${SU_J_AUTO:-0}" != 1 ] || au=true
+  if [ "$au" = true ] && [ "$st" != "done" ] && [ "$warns" = '[]' ] && [ -n "${SU_J_PREV_WARNS:-}" ] && [ "$SU_J_PREV_WARNS" != '[]' ]; then
+    warns=$(_su_carry_mr_warnings "$SU_J_PREV_WARNS" "$SU_J_SHA")
+  fi
   js=$(_su_state_build "$st" "$SU_J_KIND" "$step" "$SU_J_FROM_VER" "$SU_J_FROM_SHA" \
-    "$SU_J_VER" "$SU_J_SHA" "$SU_J_AUTOPIN" "$SU_J_REASON" "$busy" "$err" "$SU_J_STARTED" "$done_at" "$au" "${SU_J_WARNINGS:-[]}") || return 1
+    "$SU_J_VER" "$SU_J_SHA" "$SU_J_AUTOPIN" "$SU_J_REASON" "$busy" "$err" "$SU_J_STARTED" "$done_at" "$au" "$warns") || return 1
   # Record history before publishing the terminal state so readers that observe completion also see the entry.
   [ "${5:-}" != 1 ] || _su_history_append "$js" || return 1
   _su_state_write "$js" || return 1
 }
 
-# Returns unresolved machine-restart warnings from $SU_STATE (or an optional JSON array) so belt-busy polls do not
-# erase them while the machine still has not restarted onto a commit (or onto the target for other failures).
+# Returns unresolved machine-restart warnings from $SU_STATE (or an optional JSON array) so belt-busy polls and
+# auto-update phases keep each warning's own target commit and clear it when the machine runs that commit or the
+# state's target commit.
 _su_carry_mr_warnings() { # [warnings_json] [target_commit]
-  local src='' ms='' st='' mc='' tc=''
+  local src='' ms='' st='' mc='' tc='' stamp=0
   if ms=$(machinestate 2>/dev/null); then
     IFS=$'\t' read -r st _ mc <<<"$ms"
   fi
@@ -127,15 +131,22 @@ _su_carry_mr_warnings() { # [warnings_json] [target_commit]
   elif [ -f "$SU_STATE" ]; then
     src=$(jq -c '.warnings // []' "$SU_STATE" 2>/dev/null || printf '[]\n')
     tc=$(jq -r '.target.commit // ""' "$SU_STATE" 2>/dev/null || :)
+    stamp=1
   else
     printf '[]\n'; return 0
   fi
-  jq -cn --argjson w "$src" --arg st "$st" --arg mc "$mc" --arg tc "$tc" '
+  jq -cn --argjson w "$src" --arg st "$st" --arg mc "$mc" --arg tc "$tc" --argjson stamp "$stamp" '
     if $st == "commit" and $mc != "" and $tc != "" and $mc == $tc then []
-    else ($w | if type == "array" then . else [] end) | map(select(
-      type == "object" and .step == "machine-restart" and (.message | type) == "string"
-      and (($st == "commit" and $mc != "" and (.message | startswith("machine process runs with no commit"))) | not)
-    ))
+    else ($w | if type == "array" then . else [] end) | map(
+      select(type == "object" and .step == "machine-restart" and (.message | type) == "string")
+      | (if (.commit | type) == "string" and .commit != "" then .commit else "" end) as $own
+      | select((($st == "commit" and $mc != "") and (
+          ($own != "" and $mc == $own) or (.message | startswith("machine process runs with no commit"))
+        )) | not)
+      | if $own != "" then .commit = $own
+        elif $stamp == 1 and $tc != "" then .commit = $tc
+        else del(.commit) end
+    )
     end' 2>/dev/null || printf '[]\n'
 }
 
@@ -832,7 +843,7 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason> 
   [ -z "$from_sha" ] || from_ver=$(_su_commit_ver "$from_sha")
   [ "$is_auto" != true ] || prev_warns=$(_su_carry_mr_warnings)
   started=$(_su_now_utc)
-  init=$(_su_state_build staging "$kind" 1 "$from_ver" "$from_sha" "$ver" "$sha" "$ap" "$reason" '[]' '' "$started" '' "$is_auto") || return 1
+  init=$(_su_state_build staging "$kind" 1 "$from_ver" "$from_sha" "$ver" "$sha" "$ap" "$reason" '[]' '' "$started" '' "$is_auto" "$prev_warns") || return 1
   _su_state_write "$init" || return 1
   job=$(mktemp "$MACH/self-update.job.XXXXXX") || return 1
   chmod 600 "$job" || { rm -f "$job"; return 1; }

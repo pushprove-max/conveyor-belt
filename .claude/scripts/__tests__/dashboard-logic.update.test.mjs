@@ -535,6 +535,45 @@ test('healthChecksOf surfaces machine-restart warnings and clears them once the 
   }), { me: ADMIN }));
   assert.equal(otherWarnPinned.some((r) => r.key === 'machine-restart'), true);
 
+  // Bug caught (E1): a carried warning about commit A stored under target B stayed visible after the machine ran A,
+  // because healthChecksOf compared only against worker.target.commit instead of the warning's own commit.
+  const carriedWorker = {
+    ...mrWorker,
+    target: { version: '1.62.0', commit: SHA_NEW },
+    warnings: [
+      { step: 'machine-restart', message: 'install-service failed: boom', commit: SHA_PIN },
+      { step: 'machine-restart', message: 'restart failed: other', commit: SHA_NEW },
+    ],
+  };
+  const onPin = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.60.0', commit: SHA_PIN, source: 'install', machineState: 'commit', machineCommit: SHA_PIN, defaultVersion: SHA_PIN },
+    worker: carriedWorker,
+  }), { me: ADMIN }));
+  const onPinRow = onPin.find((r) => r.key === 'machine-restart');
+  assert.ok(onPinRow, 'expected warning for SHA_NEW to stay while machine runs SHA_PIN');
+  assert.equal(onPinRow.text, 'restart failed: other');
+
+  const onlyPinWarn = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.60.0', commit: SHA_PIN, source: 'install', machineState: 'commit', machineCommit: SHA_PIN, defaultVersion: SHA_PIN },
+    worker: { ...carriedWorker, warnings: [carriedWorker.warnings[0]] },
+  }), { me: ADMIN }));
+  assert.equal(onlyPinWarn.some((r) => r.key === 'machine-restart'), false);
+
+  // Bug caught (E2): a carried warning about commit A stayed visible while the machine ran the state target B.
+  const onTarget = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.62.0', commit: SHA_NEW, source: 'install', machineState: 'commit', machineCommit: SHA_NEW, defaultVersion: SHA_NEW },
+    worker: { ...carriedWorker, warnings: [carriedWorker.warnings[0]] },
+  }), { me: ADMIN }));
+  assert.equal(onTarget.some((r) => r.key === 'machine-restart'), false);
+
+  const onThird = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.61.0', commit: SHA_OLD, source: 'install', machineState: 'commit', machineCommit: SHA_OLD, defaultVersion: SHA_OLD },
+    worker: { ...carriedWorker, warnings: [carriedWorker.warnings[0]] },
+  }), { me: ADMIN }));
+  const onThirdRow = onThird.find((r) => r.key === 'machine-restart');
+  assert.ok(onThirdRow, 'expected carried warning for SHA_PIN to stay while machine runs a third commit');
+  assert.equal(onThirdRow.text, 'install-service failed: boom');
+
   const stoppedStale = plain(R.healthChecksOf(baseCu({
     current: { version: '1.62.0', commit: SHA_NEW, source: 'install', machineState: 'stopped', machineCommit: SHA_NEW, defaultVersion: SHA_NEW },
     worker: mrWorker,

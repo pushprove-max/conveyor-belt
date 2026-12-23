@@ -196,7 +196,10 @@
     const from = isObj(w.from) ? { version: fmtVersion(w.from.version) || shortSha(w.from.commit), commit: nonEmpty(w.from.commit) } : { version: '', commit: '' };
     const busyCards = Array.isArray(w.busyCards) ? w.busyCards.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim()) : [];
     const warnings = Array.isArray(w.warnings)
-      ? w.warnings.filter((x) => isObj(x) && nonEmpty(x.step) && nonEmpty(x.message)).map((x) => ({ step: nonEmpty(x.step), message: nonEmpty(x.message) }))
+      ? w.warnings.filter((x) => isObj(x) && nonEmpty(x.step) && nonEmpty(x.message)).map((x) => {
+        const commit = nonEmpty(x.commit);
+        return commit ? { step: nonEmpty(x.step), message: nonEmpty(x.message), commit } : { step: nonEmpty(x.step), message: nonEmpty(x.message) };
+      })
       : [];
     return {
       state,
@@ -697,10 +700,15 @@
     const cur = isObj(cu.current) ? cu.current : {};
     const ms = nonEmpty(cur.machineState);
     const mc = nonEmpty(cur.machineCommit);
-    const targetResolved = Boolean(isHex(w.target.commit) && (ms === 'commit' || !ms) && isHex(mc) && sameCommit(mc, w.target.commit));
+    const commitKnown = Boolean((ms === 'commit' || !ms) && isHex(mc));
     const commitRunning = Boolean(ms === 'commit' && isHex(mc));
-    const mrWarns = targetResolved ? [] : w.warnings.filter((x) => x.step === 'machine-restart'
-      && !(commitRunning && /^machine process runs with no commit\b/i.test(x.message)));
+    const targetResolved = Boolean(commitKnown && isHex(w.target.commit) && sameCommit(mc, w.target.commit));
+    const mrWarns = targetResolved ? [] : w.warnings.filter((x) => {
+      if (x.step !== 'machine-restart') return false;
+      if (commitRunning && /^machine process runs with no commit\b/i.test(x.message)) return false;
+      if (commitKnown && isHex(x.commit) && sameCommit(mc, x.commit)) return false;
+      return true;
+    });
     if (!mrWarns.length) return null;
     return healthRow('machine-restart', 'Machine restart', { label: 'Warning', tone: 'warn', spinner: false },
       mrWarns.map((x) => x.message).join('; '), {
