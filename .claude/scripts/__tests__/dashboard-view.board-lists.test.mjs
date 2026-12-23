@@ -274,3 +274,38 @@ test('Queue: Held & Queued sub-tab badge matches deduplicated lanesOf(), held ca
   next(w, unread);
   assert.equal($(w, '#sub-board .sub-count'), null, 'sub-tab badge stays hidden when queue or held is not listed');
 });
+
+// Bug it catches (#4000): issues landed with 1 unmet Done-when item showed "Skipped by a rule" in All open issues
+// and Queue forecast, and unknown reason kinds were dropped from Held Back by reasonsOf() in panels/board.js.
+test('Board: landed-open issues show Landed, open for 1 item(s) across lists, and unknown reasons stay visible', () => {
+  const d = full(), data = d.panels.board.data, rdata = d.panels.rules.data, open = clone(OPEN);
+  open.held = [
+    { issue: 4461, title: 'Landed with unmet item', url: `${P}/4461`, landedOpen: 1, reasons: [{ kind: 'card', step: 'landed', open: 1 }] },
+    { issue: 99, title: 'Unknown hold', url: `${P}/99`, reasons: [{ kind: 'mystery' }] },
+    { issue: 84, title: 'Rule skipped', url: `${P}/84`, reasons: [{ kind: 'rule', rule: 'area:infra' }] },
+  ];
+  open.issues = open.held.map(({ issue, title, url }) => ({ issue, title, url, labels: [] }));
+  for (const part of [data, rdata]) {
+    part.open = clone(open);
+    part.queue = [];
+    part.held = [];
+    part.waits = [];
+    part.skipped = [];
+    part.control.held = [];
+  }
+  const w = v2({ list: ['board', 'rules'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const held = column(w, 'held');
+  assert.match(bcard(w, 4461).textContent, /Landed, open for 1 item\(s\)/);
+  assert.doesNotMatch(bcard(w, 4461).textContent, /Skipped by a rule/);
+  assert.match(bcard(w, 99).textContent, /Held: reason not known/);
+  assert.match(held.querySelector('[data-group="other"]').textContent, /Held: reason not known/);
+  assert.match(bcard(w, 84).textContent, /Skipped by a rule: area:infra/);
+  const rulesPanel = shown(w, 'rules-issues');
+  assert.match(rulesPanel.querySelector('[data-issue="4461"]').textContent, /Landed, open for 1 item\(s\)/);
+  assert.doesNotMatch(rulesPanel.querySelector('[data-issue="4461"]').textContent, /Skipped by a rule/);
+  assert.match(rulesPanel.querySelector('[data-issue="99"]').textContent, /Held: reason not known/);
+  assert.match(rulesPanel.querySelector('[data-issue="84"]').textContent, /Skipped by a rule/);
+  const forecast = shown(w, 'rules-produce');
+  assert.equal(forecast.querySelector('[data-figure="skipped"] .rules-big').textContent, '1', 'only the named rule skip counts');
+});

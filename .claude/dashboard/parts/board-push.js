@@ -694,7 +694,7 @@
       });
       return b;
     });
-    const extra = [['landed', 'Landed, not pushed'], ['landedOpen', 'Landed, open for unmet items']]
+    const extra = [['landed', 'Landed, not pushed'], ['landedOpen', window.DASH_REASONS.LANDED_OPEN_GROUP]]
       .map(([k, label]) => [label, countNow(k, raw)])
       .filter(([, n]) => num(n) > 0)
       .map(([label, n]) => {

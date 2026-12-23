@@ -2894,9 +2894,12 @@ it, and the row of its parent issue shows it as landed. The push closes it.
 An issue whose card landed and was pushed, and that stays open only for Done-when items that are not met, does not
 wait for you. Held Back shows it after the other issue groups (before **Held cards with no GitHub issue**,
 when there are any), in the group **Landed, open for unmet items**, with the chip
-**Landed, open for <n> item(s)**. The count of open issues names it apart, and "Holds keep N issues back" does not
+**Landed, open for <n> item(s)**. **All open issues** shows the same chip, and **Queue forecast** does not count it as
+skipped by a rule. The count of open issues names it apart, and "Holds keep N issues back" does not
 count it. The issue stays there when GitHub refuses the comment that names its items. When something else also holds
 the issue, such as your hold or a label, it stays in the group of that hold, with the same chip.
+**Skipped by a rule** shows only when a rule is named. An issue whose hold reason is unknown or names no rule shows
+**Held: reason not known**.
 An issue whose first hold reason is an existing card that landed, is blocked or was stopped (other than one in
 **Landed, open for unmet items**) is in the group **Already has a card**. When another hold also applies, such as
 your hold or a label, the issue goes in that hold's group instead. The line under **Already has a card** says what

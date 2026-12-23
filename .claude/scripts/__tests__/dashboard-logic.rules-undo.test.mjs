@@ -26,7 +26,7 @@ const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z', T3 = '2026-01-02
 const MOVES_ROWCOPY = { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] };
 function produce(rec, sent) {
   const { keptPhrase } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S: {} });
-  return part('rules-produce', ['parts/app-followups.js', 'parts/rules-produce.js'])({ RELEASE_MAX: 50,
+  return part('rules-produce', ['parts/app-followups.js', 'parts/app-reasons.js', 'parts/rules-produce.js'])({ RELEASE_MAX: 50,
     S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`, keptPhrase, say: () => {},
     run: (steps, what, done, back) => Object.assign(sent, { steps, what, back }) });
 }
