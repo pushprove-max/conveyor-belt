@@ -278,11 +278,46 @@ def run_conv(engine, root, args, timeout=30, stdin_text=None):
     )
 '''
 
+_AUGMENT_CHECKS_PY = r'''
+def augment_tracker_checks(ttype, cfg, vis, checks):
+    if ttype == "local" and checks and all(bool(c.get("ok")) for c in checks):
+        storage = cfg.get("storage", "state")
+        path_txt = cfg.get("path") or "<state>/local-issues"
+        checks = list(checks) + [
+            {"name": "access", "ok": True, "detail": f"storage target: {path_txt if storage == 'repo' else '<state>/local-issues'}"},
+            {"name": "labels", "ok": True, "detail": "local Markdown frontmatter labels supported"},
+            {"name": "visibility", "ok": True, "detail": "private (local storage); paired forge controls repo visibility"},
+        ]
+    if ttype == "linear" and checks:
+        by_n = {c.get("name"): c for c in checks if isinstance(c, dict)}
+        extra = []
+        if "access" not in by_n:
+            if not bool(by_n.get("auth", {}).get("ok")):
+                extra.append({"name": "access", "ok": False, "detail": "skipped until authenticated"})
+            else:
+                parts = [by_n[k] for k in ("team", "project", "states", "forge") if k in by_n]
+                bad = [c for c in parts if not c.get("ok")]
+                if not parts:
+                    extra.append({"name": "access", "ok": False, "detail": "team not checked"})
+                elif bad:
+                    extra.append({"name": "access", "ok": False, "detail": "; ".join(f"{c['name']}: {c.get('detail') or 'failed'}" for c in bad)})
+                else:
+                    extra.append({"name": "access", "ok": True, "detail": "; ".join(c.get("detail") or f"{c['name']} ok" for c in parts)})
+        if "visibility" not in by_n:
+            if vis in ("public", "private"):
+                extra.append({"name": "visibility", "ok": True, "detail": f"{vis} (Linear workspace); paired forge controls repo visibility"})
+            else:
+                extra.append({"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"})
+        if extra:
+            checks = list(checks) + extra
+    return checks
+'''
+
 _LOCAL_HOST_DRIVER = _HOST_COMMON + _local.LOCAL_HOST_BODY
 
 # Executed on the Conveyor host (local or over SSH) with payload on stdin (JSON).
 # Reuses conveyor/pylib/tracker/{auth,base,cli}, conveyor/lib/testfiles.sh (packset), and conveyor.sh cards/control.
-_HOST_DRIVER = _HOST_COMMON + r'''
+_HOST_DRIVER = _HOST_COMMON + _AUGMENT_CHECKS_PY + r'''
 from pylib.tracker import auth as tauth, base as tbase, cli as tcli
 
 def active_cards(engine, root):
@@ -379,36 +414,7 @@ def test_tracker(engine, root, payload):
         clean_env = dict(os.environ)
         clean_env.pop(tauth.TOKEN_HOST_ENV, None)
         host, repo, vis, checks = _run_test_path(cfg, root, remote, env=clean_env)
-        if ttype == "local" and checks and all(bool(c.get("ok")) for c in checks):
-            storage = cfg.get("storage", "state")
-            path_txt = cfg.get("path") or "<state>/local-issues"
-            checks = list(checks) + [
-                {"name": "access", "ok": True, "detail": f"storage target: {path_txt if storage == 'repo' else '<state>/local-issues'}"},
-                {"name": "labels", "ok": True, "detail": "local Markdown frontmatter labels supported"},
-                {"name": "visibility", "ok": True, "detail": "private (local storage); paired forge controls repo visibility"},
-            ]
-    if ttype == "linear" and checks:
-        by_n = {c.get("name"): c for c in checks if isinstance(c, dict)}
-        extra = []
-        if "access" not in by_n:
-            if not bool(by_n.get("auth", {}).get("ok")):
-                extra.append({"name": "access", "ok": False, "detail": "skipped until authenticated"})
-            else:
-                parts = [by_n[k] for k in ("team", "project", "states", "forge") if k in by_n]
-                bad = [c for c in parts if not c.get("ok")]
-                if not parts:
-                    extra.append({"name": "access", "ok": False, "detail": "team not checked"})
-                elif bad:
-                    extra.append({"name": "access", "ok": False, "detail": "; ".join(f"{c['name']}: {c.get('detail') or 'failed'}" for c in bad)})
-                else:
-                    extra.append({"name": "access", "ok": True, "detail": "; ".join(c.get("detail") or f"{c['name']} ok" for c in parts)})
-        if "visibility" not in by_n:
-            if vis in ("public", "private"):
-                extra.append({"name": "visibility", "ok": True, "detail": f"{vis} (Linear workspace); paired forge controls repo visibility"})
-            else:
-                extra.append({"name": "visibility", "ok": False, "detail": "fail-closed to public until verified"})
-        if extra:
-            checks = list(checks) + extra
+    checks = augment_tracker_checks(ttype, cfg, vis, checks)
     if repo is None:
         repo = cfg.get("project")
     ms = int((time.monotonic() - t0) * 1000)

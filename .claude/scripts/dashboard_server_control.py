@@ -920,6 +920,19 @@ def _pipe_text(chunk):
     return chunk.decode('utf-8', 'replace') if isinstance(chunk, bytes) else (chunk or '')
 
 
+def dash_env(directory):
+    """Environment for dashboard.sh subprocesses: propagate CONVEYOR_MAIN (resolved via board_main() when unset) and
+    CONVEYOR_DASHBOARD_DIR (the served directory) so child calls skip git rev-parse and state-dir."""
+    env = dict(os.environ)
+    if not env.get('CONVEYOR_MAIN'):
+        try:
+            env['CONVEYOR_MAIN'] = board_main()
+        except ValueError:
+            pass
+    env['CONVEYOR_DASHBOARD_DIR'] = directory
+    return env
+
+
 def run_script(args, timeout, env=None, stdin=None):
     """subprocess.run for this server's scripts, in a process group of their own: a timeout kills the whole group, so
     no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none."""

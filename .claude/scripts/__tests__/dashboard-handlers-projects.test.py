@@ -1,0 +1,568 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for /api/projects/* (dashboard_server_projects.py) through Handler in-process
+(dashboard_handlers.py): admin-only auth and CSRF on all six routes, unsaved tracker testing, async 202 start/retry
+with ruling logs, 404 unknown job id and 409 running job id, token isolation across responses/logs/argv/files,
+host_argv() routing on two-machine SSH setups, and idempotent host.json record updates."""
+import json
+import os
+import shlex
+import subprocess
+import unittest
+from unittest import mock
+
+import dashboard_handlers as dh
+from dashboard_handlers import HM, LOG, RULINGS, M, ds
+
+PW_MEMBER = 'ana horse battery'
+SECRET = 'tok_super_secret_9876543210'
+JOB_1 = 'pa-20261223T010000Z-101-1'
+JOB_2 = 'pa-20261223T010500Z-102-2'
+
+OPTIONS_OK = {'starters': ['node', 'python'], 'github': {'installed': True, 'signedIn': True, 'account': 'octo'}}
+INSPECT_OK = {
+    'source': '/srv/repos/demo',
+    'kind': 'folder',
+    'remoteUrl': 'https://github.com/example/demo.git',
+    'name': 'demo',
+    'defaultBranch': 'main',
+    'hasUncommittedChanges': False,
+    'tracker': {'type': 'github', 'repo': 'example/demo'},
+    'questions': [],
+}
+JOB_RUNNING = {
+    'id': JOB_1,
+    'kind': 'folder',
+    'name': 'newproj',
+    'targetDir': '/srv/repos/newproj',
+    'state': 'running',
+    'steps': [
+        {'name': 'check', 'state': 'done', 'lastLine': 'ok', 'reason': None},
+        {'name': 'setup', 'state': 'running', 'lastLine': '', 'reason': None},
+        {'name': 'doctor', 'state': 'waiting', 'lastLine': '', 'reason': None},
+    ],
+}
+JOB_DONE = {
+    **JOB_RUNNING,
+    'state': 'done',
+    'steps': [
+        {'name': 'check', 'state': 'done', 'lastLine': 'ok', 'reason': None},
+        {'name': 'setup', 'state': 'done', 'lastLine': 'ok', 'reason': None},
+        {'name': 'doctor', 'state': 'done', 'lastLine': 'ok', 'reason': None},
+    ],
+}
+
+POST_BODIES = (
+    ('/api/projects/inspect', {'target': '/srv/repos/demo'}),
+    ('/api/projects/test', {'tracker': {'type': 'github', 'repo': 'example/demo'}}),
+    ('/api/projects/start', {'kind': 'add', 'target': '/srv/repos/demo', 'answers': {}}),
+    ('/api/projects/retry', {'id': JOB_1}),
+)
+
+
+def _cp(argv, rc=0, out='', err=''):
+    return subprocess.CompletedProcess(argv, rc, out, err)
+
+
+def _rulings():
+    return [json.loads(line) for line in dh.lines(RULINGS) if line.strip()]
+
+
+def _wrap_driver(rc=0, stdout='', stderr='', latency_ms=12):
+    return json.dumps({'rc': rc, 'stdout': stdout, 'stderr': stderr, 'latencyMs': latency_ms}) + '\n'
+
+
+def _read_host_json():
+    with open(ds.host_path(), encoding='utf-8') as f:
+        return json.load(f)
+
+
+class ProjectsHandlerTests(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+        dh.control_setup()
+        self.adm = dh.login(trust=True, label='proj-admin')[1]
+        self.assertIsNone(dh.cli_add('ana', PW_MEMBER, admin=False))
+        self.mem = dh.login(user='ana', password=PW_MEMBER, trust=True, label='proj-mem')[1]
+
+    def _mock_host(self, target='user@buildhost', host='buildhost', engine=HM):
+        return mock.patch.object(ds, 'conveyor_host', return_value=(host, target, engine, {'sample': HM}))
+
+    def test_non_admin_gets_403_and_anon_gets_401_on_all_six_routes(self):
+        # Bug caught: any signed-in non-admin or anonymous caller inspecting, testing, starting, reading, or retrying project jobs.
+        for path in ('/api/projects/options', f'/api/projects/job?id={JOB_1}'):
+            self.assertEqual(dh.get(path, self.mem).status, 403, path)
+            self.assertEqual(dh.get(path, dh.Jar()).status, 401, path)
+        for path, body in POST_BODIES:
+            self.assertEqual(dh.post(path, body, self.mem).status, 403, path)
+            self.assertEqual(dh.post(path, body, dh.Jar()).status, 401, path)
+
+    def test_cross_site_post_refused_on_all_post_routes(self):
+        # Bug caught: CSRF via cross-origin Origin or non-JSON Content-Type triggering project inspection, tests, or jobs.
+        for path, body in POST_BODIES:
+            self.assertEqual(dh.post(path, body, self.adm, origin='https://evil.example').status, 403, f'origin {path}')
+            self.assertEqual(dh.post(path, body, self.adm, ctype='text/plain').status, 403, f'ctype {path}')
+
+    def test_start_returns_202_while_running_and_job_returns_steps(self):
+        # Bug caught: POST /api/projects/start blocking or omitting the job id, or GET /api/projects/job dropping steps.
+        def fake_run(argv, timeout, env=None, stdin=None):
+            if stdin is not None:
+                return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
+            return _cp(argv, 0, json.dumps(JOB_RUNNING))
+
+        with mock.patch.object(ds, 'run_script', side_effect=fake_run):
+            r_start = dh.post('/api/projects/start', {
+                'kind': 'add',
+                'target': '/srv/repos/newproj',
+                'answers': {'name': 'newproj'},
+            }, self.adm)
+            self.assertEqual(r_start.status, 202, r_start.text)
+            self.assertEqual(r_start.json(), {'id': JOB_1, 'state': 'running'})
+            self.assertEqual(r_start.headers.get('Cache-Control'), 'no-store')
+
+            r_job = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+            self.assertEqual(r_job.status, 200, r_job.text)
+            body = r_job.json()
+            self.assertEqual(body['id'], JOB_1)
+            self.assertEqual(body['state'], 'running')
+            self.assertEqual([s['name'] for s in body['steps']], ['check', 'setup', 'doctor'])
+
+    def test_remote_ssh_uses_host_argv_and_adds_host_record_once(self):
+        # Bug caught: remote build host commands bypassing host_argv(), or GET /api/projects/job failing to add / duplicating host.json records.
+        host_argv_calls = []
+        real_host_argv = ds.host_argv
+
+        def spy_host_argv(target, script):
+            host_argv_calls.append((target, script))
+            return real_host_argv(target, script)
+
+        def fake_run(argv, timeout, env=None, stdin=None):
+            if 'project options --json' in argv[-1]:
+                return _cp(argv, 0, json.dumps(OPTIONS_OK))
+            if 'project inspect' in argv[-1]:
+                return _cp(argv, 0, json.dumps(INSPECT_OK))
+            if 'project status' in argv[-1]:
+                return _cp(argv, 0, json.dumps(JOB_DONE))
+            if stdin is not None and '"tracker"' in stdin:
+                raw_test = json.dumps({
+                    'ok': True,
+                    'type': 'github',
+                    'host': 'github.com',
+                    'repo': 'example/demo',
+                    'visibility': 'private',
+                    'checks': [
+                        {'name': 'auth', 'ok': True, 'detail': 'ok'},
+                        {'name': 'access', 'ok': True, 'detail': 'ok'},
+                        {'name': 'labels', 'ok': True, 'detail': 'ok'},
+                        {'name': 'visibility', 'ok': True, 'detail': 'private'},
+                    ],
+                })
+                return _cp(argv, 0, _wrap_driver(0, stdout=raw_test))
+            return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
+
+        with (mock.patch.object(ds, 'host_argv', side_effect=spy_host_argv),
+              mock.patch.object(ds, 'run_script', side_effect=fake_run)):
+            self.assertEqual(dh.get('/api/projects/options', self.adm).status, 200)
+            self.assertEqual(dh.post('/api/projects/inspect', {'target': '/srv/repos/demo'}, self.adm).status, 200)
+            self.assertEqual(dh.post('/api/projects/test', {
+                'tracker': {'type': 'github', 'repo': 'example/demo'},
+            }, self.adm).status, 200)
+            self.assertEqual(dh.post('/api/projects/start', {
+                'kind': 'create',
+                'name': 'newproj',
+                'folder': '/srv/repos/newproj',
+                'starter': 'node',
+                'home': 'local',
+                'answers': {},
+            }, self.adm).status, 202)
+            r1 = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+            r2 = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+            self.assertEqual(r1.status, 200, r1.text)
+            self.assertEqual(r2.status, 200, r2.text)
+            self.assertEqual(dh.post('/api/projects/retry', {'id': JOB_1}, self.adm).status, 202)
+
+        # Bug caught (E5): all six routes (options, inspect, test, start, job x2, retry) must pass through host_argv().
+        self.assertEqual(len(host_argv_calls), 7)
+        self.assertTrue(all(target == 'user@buildhost' for target, _ in host_argv_calls))
+
+        doc = _read_host_json()
+        added = [r for r in doc['records'] if r.get('repo') == 'newproj']
+        self.assertEqual(added, [{'repo': 'newproj', 'main': '/srv/repos/newproj'}])
+        # read_host_file() sees the newly added record right away.
+        got = ds.read_host_file(M)
+        self.assertIn({'repo': 'newproj', 'main': '/srv/repos/newproj'}, got['records'])
+
+    def test_remote_host_record_refuses_conflicting_name_and_skips_one_machine(self):
+        # Bug caught: overwriting an existing host.json entry with a different main path, or modifying host.json on a local setup.
+        dh.host_file([
+            {'repo': 'sample', 'main': HM},
+            {'repo': 'newproj', 'main': '/srv/other/newproj'},
+        ])
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(JOB_DONE))):
+            r = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+            self.assertEqual(r.status, 500, r.text)
+            self.assertIn('different record named newproj', r.json()['error'])
+
+        # One-machine setup (target=None) leaves host.json untouched.
+        before = _read_host_json()
+        with (self._mock_host(target=None, host='local', engine=M),
+              mock.patch.object(ds, 'run_script', return_value=_cp(['bash'], 0, json.dumps(JOB_DONE)))):
+            r = dh.get(f'/api/projects/job?id={JOB_1}', self.adm)
+            self.assertEqual(r.status, 200, r.text)
+        self.assertEqual(_read_host_json(), before)
+
+    def test_token_never_leaks_in_response_logs_or_argv(self):
+        # Bug caught: raw token appearing in HTTP responses, ruling logs, stderr logs, command argv, or temp answers files.
+        seen_argv = []
+        seen_stdin = []
+        seen_files = []
+
+        def fake_run(argv, timeout, env=None, stdin=None):
+            seen_argv.append(list(argv))
+            seen_stdin.append(stdin)
+            # Execute the real host driver with a stub conveyor.sh that echoes the token back on stderr and checks answers file.
+            stub = os.path.join(HM, 'conveyor', 'conveyor.sh')
+            dh.write(stub, f'''#!/usr/bin/env bash
+for a in "$@"; do
+  if [ "$prev" = "--answers" ]; then cat "$a" > "{dh.F}/seen-answers.json"; fi
+  prev=$a
+done
+if [ "$1" = "tracker" ]; then
+  echo '{{"ok":false,"type":"gitlab","host":"gitlab.example.com","repo":"g/p","checks":[{{"name":"auth","ok":false,"detail":"bad {SECRET}"}}]}}'
+  exit 1
+fi
+echo "failed with {SECRET}" >&2
+exit 1
+''', 0o755)
+            # Run the generated bash script locally through bash -c (replacing ssh).
+            res = subprocess.run(['bash', '-c', argv[-1]], input=stdin, capture_output=True, text=True, timeout=15, check=False)
+            ans_path = os.path.join(dh.F, 'seen-answers.json')
+            if os.path.isfile(ans_path):
+                seen_files.append(dh.read(ans_path))
+                os.remove(ans_path)
+            return res
+
+        with mock.patch.object(ds, 'run_script', side_effect=fake_run):
+            r_test = dh.post('/api/projects/test', {
+                'tracker': {'type': 'gitlab', 'host': 'gitlab.example.com', 'repo': 'g/p'},
+                'auth': {'ref': 'gl-tok', 'type': 'gitlab', 'method': 'token', 'token': SECRET},
+            }, self.adm)
+            r_start = dh.post('/api/projects/start', {
+                'kind': 'add',
+                'target': 'https://gitlab.example.com/g/p.git',
+                'answers': {
+                    'targetDir': '/srv/repos/gp',
+                    'tracker': {'type': 'gitlab', 'host': 'gitlab.example.com', 'repo': 'g/p', 'authRef': 'gl-tok'},
+                    'authRef': {'ref': 'gl-tok', 'type': 'gitlab', 'method': 'token', 'host': 'gitlab.example.com'},
+                },
+                'token': SECRET,
+            }, self.adm)
+            r_retry = dh.post('/api/projects/retry', {'id': JOB_1, 'token': SECRET}, self.adm)
+
+        self.assertEqual(r_test.status, 200, r_test.text)
+        self.assertEqual(r_start.status, 409, r_start.text)
+        self.assertEqual(r_retry.status, 502, r_retry.text)
+        for resp in (r_test.text, r_start.text, r_retry.text):
+            self.assertNotIn(SECRET, resp)
+            self.assertIn('[redacted]', resp)
+        for argv in seen_argv:
+            self.assertNotIn(SECRET, ' '.join(argv))
+        self.assertTrue(all(SECRET in (s or '') for s in seen_stdin))
+        self.assertTrue(seen_files)
+        for ans_txt in seen_files:
+            self.assertNotIn(SECRET, ans_txt)
+        self.assertNotIn(SECRET, LOG.getvalue())
+        self.assertNotIn(SECRET, json.dumps(_rulings()))
+
+    def test_start_and_retry_each_log_one_ruling_row_with_user_and_no_secret(self):
+        # Bug caught: missing or secret-bearing ruling log rows on project start or retry.
+        def fake_run(argv, timeout, env=None, stdin=None):
+            return _cp(argv, 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))
+
+        with mock.patch.object(ds, 'run_script', side_effect=fake_run):
+            r_start = dh.post('/api/projects/start', {
+                'kind': 'add',
+                'target': 'https://gitlab.example.com/g/p.git',
+                'answers': {'authRef': {'ref': 'gl-tok', 'type': 'gitlab', 'method': 'token'}},
+                'token': SECRET,
+            }, self.adm)
+            r_retry = dh.post('/api/projects/retry', {'id': JOB_1, 'token': SECRET}, self.adm)
+
+        self.assertEqual(r_start.status, 202, r_start.text)
+        self.assertEqual(r_retry.status, 202, r_retry.text)
+        rows = _rulings()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]['question'], 'Board project add')
+        self.assertEqual(rows[0]['user'], 'max')
+        self.assertIn(JOB_1, rows[0]['answer'])
+        self.assertEqual(rows[1]['question'], 'Board project retry')
+        self.assertEqual(rows[1]['user'], 'max')
+        self.assertEqual(rows[1]['answer'], JOB_1)
+        self.assertNotIn(SECRET, json.dumps(rows))
+
+    def test_unknown_job_returns_404_and_running_job_returns_409_with_id(self):
+        # Bug caught: unknown job ids returning 502 instead of 404, or start/retry during an active job dropping the running job id.
+        def fake_run(argv, timeout, env=None, stdin=None):
+            if 'project status' in argv[-1]:
+                return _cp(argv, 1, '', f'conveyor: project job {JOB_2} not found\n')
+            payload = json.loads(stdin or '{}')
+            if payload.get('cliArgs', [''])[0] == 'retry' and payload['cliArgs'][1] == JOB_2:
+                return _cp(argv, 0, _wrap_driver(1, stderr=f'conveyor: project job {JOB_2} not found\n'))
+            return _cp(argv, 0, _wrap_driver(1, stderr=f'conveyor: project job {JOB_1} is already running\n'))
+
+        with mock.patch.object(ds, 'run_script', side_effect=fake_run):
+            r_job = dh.get(f'/api/projects/job?id={JOB_2}', self.adm)
+            self.assertEqual(r_job.status, 404, r_job.text)
+
+            r_retry_missing = dh.post('/api/projects/retry', {'id': JOB_2}, self.adm)
+            self.assertEqual(r_retry_missing.status, 404, r_retry_missing.text)
+
+            r_start_busy = dh.post('/api/projects/start', {
+                'kind': 'add',
+                'target': '/srv/repos/demo',
+                'answers': {},
+            }, self.adm)
+            self.assertEqual(r_start_busy.status, 409, r_start_busy.text)
+            self.assertEqual(r_start_busy.json().get('runningJobId'), JOB_1)
+
+            r_retry_busy = dh.post('/api/projects/retry', {'id': JOB_1}, self.adm)
+            self.assertEqual(r_retry_busy.status, 409, r_retry_busy.text)
+            self.assertEqual(r_retry_busy.json().get('runningJobId'), JOB_1)
+
+        # Bad job id shape is refused with 400.
+        self.assertEqual(dh.get('/api/projects/job?id=../etc/passwd', self.adm).status, 400)
+        self.assertEqual(dh.post('/api/projects/retry', {'id': '../bad'}, self.adm).status, 400)
+
+    def test_validation_rejects_secrets_in_answers_and_mismatched_auth(self):
+        # Bug caught: accepting secrets inside answers/tracker, mismatched auth/tracker types, or unsupported flags for local home.
+        # Secret inside tracker
+        r = dh.post('/api/projects/test', {'tracker': {'type': 'github', 'token': SECRET}}, self.adm)
+        self.assertEqual(r.status, 400, r.text)
+        self.assertNotIn(SECRET, r.text)
+        # Mismatched auth type
+        r = dh.post('/api/projects/test', {
+            'tracker': {'type': 'github'},
+            'auth': {'ref': 'gl', 'type': 'gitlab', 'method': 'cli'},
+        }, self.adm)
+        self.assertEqual(r.status, 400, r.text)
+        # Secret inside answers
+        r = dh.post('/api/projects/start', {
+            'kind': 'add',
+            'target': '/srv/repos/demo',
+            'answers': {'authRef': {'ref': 'gl', 'type': 'gitlab', 'method': 'token', 'token': SECRET}},
+        }, self.adm)
+        self.assertEqual(r.status, 400, r.text)
+        self.assertNotIn(SECRET, r.text)
+        # Token without authRef.method == 'token'
+        r = dh.post('/api/projects/start', {
+            'kind': 'add',
+            'target': '/srv/repos/demo',
+            'answers': {},
+            'token': SECRET,
+        }, self.adm)
+        self.assertEqual(r.status, 400, r.text)
+        self.assertNotIn(SECRET, r.text)
+        # public with home='local'
+        r = dh.post('/api/projects/start', {
+            'kind': 'create',
+            'name': 'demo',
+            'folder': '/srv/repos/demo',
+            'starter': 'node',
+            'home': 'local',
+            'public': True,
+            'answers': {},
+        }, self.adm)
+        self.assertEqual(r.status, 400, r.text)
+
+    def _run_test_driver_stub(self, seen_cfgs):
+        def fake_run(argv, timeout, env=None, stdin=None):
+            stub = os.path.join(HM, 'conveyor', 'conveyor.sh')
+            dh.write(stub, f'''#!/usr/bin/env bash
+prev=""
+cfg=""
+for a in "$@"; do
+  if [ "$prev" = "--config" ]; then cfg=$a; fi
+  prev=$a
+done
+cat "$cfg" > "{dh.F}/seen-tracker-cfg.json"
+python3 - "$cfg" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1], encoding='utf-8'))
+if c['type'] == 'linear':
+    print(json.dumps({{
+        'ok': True, 'type': 'linear', 'host': 'api.linear.app', 'repo': None, 'visibility': 'private',
+        'checks': [
+            {{'name': 'config', 'ok': True, 'detail': 'linear'}},
+            {{'name': 'auth', 'ok': True, 'detail': 'ok'}},
+            {{'name': 'team', 'ok': True, 'detail': 'team ENG'}},
+            {{'name': 'states', 'ok': True, 'detail': 'states ok'}},
+            {{'name': 'labels', 'ok': True, 'detail': 'labels ok'}},
+            {{'name': 'forge', 'ok': c.get('forge') == 'none', 'detail': 'forge none' if c.get('forge') == 'none' else 'no git checkout'}},
+        ],
+    }}))
+elif c['type'] == 'gitlab':
+    print(json.dumps({{
+        'ok': True, 'type': 'gitlab', 'host': c.get('host'), 'repo': c.get('repo'), 'visibility': 'private',
+        'checks': [
+            {{'name': 'auth', 'ok': True, 'detail': 'ok'}},
+            {{'name': 'access', 'ok': True, 'detail': 'ok'}},
+            {{'name': 'labels', 'ok': True, 'detail': 'ok'}},
+            {{'name': 'visibility', 'ok': True, 'detail': 'private'}},
+        ],
+    }}))
+else:
+    print(json.dumps({{
+        'ok': True, 'type': 'local', 'checks': [
+            {{'name': 'config', 'ok': True, 'detail': 'local'}},
+            {{'name': 'auth', 'ok': True, 'detail': 'no auth'}},
+            {{'name': 'storage', 'ok': True, 'detail': 'writable'}},
+        ],
+    }}))
+PY
+''', 0o755)
+            # Point PYTHONPATH at PLUGIN_ROOT/conveyor for pylib imports while engine stays HM (stubbed conveyor.sh).
+            old_pp = f'PYTHONPATH={shlex.quote(HM + "/conveyor")}'
+            new_pp = f'PYTHONPATH={shlex.quote(os.path.join(ds.PLUGIN_ROOT, "conveyor"))}'
+            self.assertIn(old_pp, argv[-1])
+            script = argv[-1].replace(old_pp, new_pp, 1)
+            res = subprocess.run(['bash', '-c', script], input=stdin, capture_output=True, text=True, timeout=15, check=False)
+            cfg_path = os.path.join(dh.F, 'seen-tracker-cfg.json')
+            if os.path.isfile(cfg_path):
+                seen_cfgs.append(json.loads(dh.read(cfg_path)))
+                os.remove(cfg_path)
+            return res
+
+        return fake_run
+
+    def test_unsaved_linear_and_local_tracker_checks_succeed(self):
+        # Bug caught (E1): unsaved Linear and local tracker tests failed because raw checks lacked access/visibility
+        # and Linear forge pairing failed inside an empty temp dir instead of using remoteUrl.
+        seen_cfgs = []
+        with mock.patch.object(ds, 'run_script', side_effect=self._run_test_driver_stub(seen_cfgs)):
+            r_ln = dh.post('/api/projects/test', {
+                'tracker': {'type': 'linear', 'team': 'ENG'},
+                'auth': {'ref': 'ln-tok', 'type': 'linear', 'method': 'token', 'token': SECRET},
+                'remoteUrl': 'https://github.com/example/demo.git',
+            }, self.adm)
+            r_ln_bad_forge = dh.post('/api/projects/test', {
+                'tracker': {'type': 'linear', 'team': 'ENG'},
+                'auth': {'ref': 'ln-tok', 'type': 'linear', 'method': 'token', 'token': SECRET},
+                'remoteUrl': 'ssh://git@internal.example/demo.git',
+            }, self.adm)
+            r_loc = dh.post('/api/projects/test', {
+                'tracker': {'type': 'local', 'storage': 'state'},
+            }, self.adm)
+
+        self.assertEqual(r_ln.status, 200, r_ln.text)
+        ln_body = r_ln.json()
+        self.assertTrue(ln_body['ok'], ln_body)
+        self.assertTrue(all(c['ok'] for c in ln_body['checks']), ln_body)
+        self.assertEqual(seen_cfgs[0].get('forge'), 'none')
+        self.assertNotIn(SECRET, r_ln.text)
+
+        self.assertEqual(r_ln_bad_forge.status, 200, r_ln_bad_forge.text)
+        bad_body = r_ln_bad_forge.json()
+        self.assertFalse(bad_body['ok'], bad_body)
+        by_name = {c['name']: c for c in bad_body['checks']}
+        self.assertFalse(by_name['access']['ok'], bad_body)
+        self.assertIn('forge:', by_name['access']['detail'])
+        self.assertNotIn(SECRET, r_ln_bad_forge.text)
+
+        self.assertEqual(r_loc.status, 200, r_loc.text)
+        loc_body = r_loc.json()
+        self.assertTrue(loc_body['ok'], loc_body)
+        self.assertEqual([c['name'] for c in loc_body['checks']], ['auth', 'access', 'labels', 'visibility'])
+        self.assertTrue(all(c['ok'] for c in loc_body['checks']), loc_body)
+
+    def test_url_credentials_and_bad_remote_url_rejected(self):
+        # Bug caught (E3/E4): inspect/start passing URL credentials into argv, and bad remoteUrl swallowed instead of 400.
+        bad_targets = (
+            f'https://{SECRET}@github.com/example/demo.git',
+            f'ssh://user:{SECRET}@github.com/example/demo.git',
+            f'user:{SECRET}@github.com:example/demo.git',
+        )
+        with mock.patch.object(ds, 'run_script') as spy_run:
+            for target in bad_targets:
+                r_ins = dh.post('/api/projects/inspect', {'target': target}, self.adm)
+                self.assertEqual(r_ins.status, 400, f'inspect {target}: {r_ins.text}')
+                self.assertNotIn(SECRET, r_ins.text)
+
+                r_add = dh.post('/api/projects/start', {'kind': 'add', 'target': target, 'answers': {}}, self.adm)
+                self.assertEqual(r_add.status, 400, f'start add {target}: {r_add.text}')
+                self.assertNotIn(SECRET, r_add.text)
+
+            r_bad_remote = dh.post('/api/projects/test', {
+                'tracker': {'type': 'github'},
+                'remoteUrl': 'ssh://[bad/x',
+            }, self.adm)
+            self.assertEqual(r_bad_remote.status, 400, r_bad_remote.text)
+            spy_run.assert_not_called()
+
+        # Valid SSH URL without password and folder paths remain accepted.
+        with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(INSPECT_OK))):
+            r_ok_ssh = dh.post('/api/projects/inspect', {'target': 'ssh://git@github.com/example/demo.git'}, self.adm)
+            self.assertEqual(r_ok_ssh.status, 200, r_ok_ssh.text)
+            r_ok_dir = dh.post('/api/projects/inspect', {'target': '/srv/repos/demo'}, self.adm)
+            self.assertEqual(r_ok_dir.status, 200, r_ok_dir.text)
+
+        # Bug caught (E4): driver itself must report rc=2 instead of swallowing parse_remote() ValueError.
+        proj_mod = __import__('dashboard_server_projects')
+        res = subprocess.run(
+            ['python3', '-S', '-c', proj_mod._PROJECT_TEST_DRIVER],
+            env={**os.environ, 'PYTHONPATH': os.path.join(ds.PLUGIN_ROOT, 'conveyor')},
+            input=json.dumps({'engine': ds.PLUGIN_ROOT, 'tracker': {'type': 'github'}, 'auth': None, 'remoteUrl': 'ssh://[bad/x'}),
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        wrap = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(wrap['rc'], 2, wrap)
+        self.assertIn('invalid remoteUrl', wrap['stderr'])
+
+    def test_remote_url_allows_http_and_local_folder_origins(self):
+        # Bug caught (E6): POST /api/projects/test and its driver refused http:// and local directory remoteUrl values
+        # that POST /api/projects/inspect itself returns for folder origins.
+        seen_cfgs = []
+        with mock.patch.object(ds, 'run_script', side_effect=self._run_test_driver_stub(seen_cfgs)):
+            r_http = dh.post('/api/projects/test', {
+                'tracker': {'type': 'gitlab'},
+                'remoteUrl': 'http://gitlab.example.com/g/p.git',
+            }, self.adm)
+            r_dir = dh.post('/api/projects/test', {
+                'tracker': {'type': 'local', 'storage': 'state'},
+                'remoteUrl': '/srv/repos/origin.git',
+            }, self.adm)
+            r_rel = dh.post('/api/projects/test', {
+                'tracker': {'type': 'local', 'storage': 'state'},
+                'remoteUrl': '../origin.git',
+            }, self.adm)
+            r_file = dh.post('/api/projects/test', {
+                'tracker': {'type': 'local', 'storage': 'state'},
+                'remoteUrl': 'file:///srv/repos/origin.git',
+            }, self.adm)
+
+        self.assertEqual(r_http.status, 200, r_http.text)
+        self.assertTrue(r_http.json()['ok'], r_http.text)
+        self.assertEqual(seen_cfgs[0].get('host'), 'gitlab.example.com')
+        self.assertEqual(seen_cfgs[0].get('repo'), 'g/p')
+        for r in (r_dir, r_rel, r_file):
+            self.assertEqual(r.status, 200, r.text)
+            self.assertTrue(r.json()['ok'], r.text)
+
+        # Credentials and malformed addresses on the expanded remoteUrl schemes remain refused.
+        bad_remotes = (
+            f'http://{SECRET}@gitlab.example.com/g/p.git',
+            f'git+ssh://user:{SECRET}@example.com/org/repo.git',
+            f'git://{SECRET}@example.com/org/repo.git',
+            f'file://user:{SECRET}@host/srv/repos/origin.git',
+            'http://[bad/x',
+            'ftp://example.com/g/p.git',
+        )
+        with mock.patch.object(ds, 'run_script') as spy_run:
+            for remote_url in bad_remotes:
+                r = dh.post('/api/projects/test', {'tracker': {'type': 'gitlab'}, 'remoteUrl': remote_url}, self.adm)
+                self.assertEqual(r.status, 400, f'{remote_url}: {r.text}')
+                self.assertNotIn(SECRET, r.text)
+            spy_run.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
