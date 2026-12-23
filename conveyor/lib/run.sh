@@ -275,8 +275,9 @@ cardsother() { # <the loop's own cards, one a line>
 # (kill -0), and returns at once when one is not.
 # A wake (wakeloop(), lib/control.sh) ends it too: the URG trap run() sets kills the timer and sets nudged, so a wake
 # that came after the turn read the control record, and before its timer started, ends the wait at once as well.
+# Optional pid arguments are jobs runends() saw live (RUNWAIT), waited on even if they ended before p_jobruns() runs here.
 turnwait() {
-  local j=() p
+  local j=("$@") p
   [ -z "${nudged:-}" ] || { nudged=''; return 0; }
   [ -z "$pusher" ] || j+=("$pusher")
   for p in "$prober" "${sorter:-}" "${keeper:-}"; do [ -z "$p" ] || ! p_jobruns "$p" || j+=("$p"); done
@@ -285,8 +286,14 @@ turnwait() {
 }
 # A `run` (not a serve) may end at this turn, read in run()'s own variables: no card of its own runs or is left in mine (one
 # whose job ended after turnended() is in no count until the next turn ends it), no push (pusher), machine-hold look (prober) or Self-heals upkeep job (keeper) is under way, and no pick waits.
+# Sets RUNWAIT to the live prober or keeper pids keeping the run open, so run() passes them to turnwait() and never
+# sleeps IDLE when one ends between runends() and turnwait().
 runends() {
-  [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$serve" ] && [ -z "$pusher" ] && [ -z "$waits" ] && { [ -z "$prober" ] || ! p_jobruns "$prober"; } && ! upkeeps
+  RUNWAIT=()
+  [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$serve" ] && [ -z "$pusher" ] && [ -z "$waits" ] || return 1
+  [ -z "$prober" ] || ! p_jobruns "$prober" || RUNWAIT+=("$prober")
+  ! upkeeps || RUNWAIT+=("$keeper")
+  [ ${#RUNWAIT[@]} = 0 ]
 }
 # Sets due, in run()'s own variables: the script a `serve` restarts on once its code is stale (the pinned commit's
 # install, or the checkout's own), so the loop goes on picking on its stale code until it restarts (fresh(),
@@ -840,7 +847,7 @@ run() { # [max-cards] [serve]
   # moves RAN on (samecode()); kids: a card's processes at the last turn, as "<pid> <started>" lines; at a restart,
   # the list the loop before it took just before it restarted (CONVEYOR_KIDS), so a card that ends before this loop's
   # first turn still has its review and tests ended before its worktree goes.
-  local -A mine=() took=() ranon=() kids=() shuts=(); RANCOPY=$(copyon) # RANCOPY: the cards' copies of RAN (lib/install.sh)
+  local -A mine=() took=() ranon=() kids=() shuts=(); local -a RUNWAIT=(); RANCOPY=$(copyon) # RANCOPY: the cards' copies of RAN (lib/install.sh)
   # One loop per checkout: the cap counts this loop's own cards, so a second loop beside it would double it.
   # A loop restarted on new code with cards in flight (CONVEYOR_ADOPT, below) keeps the lock it was given on fd 8:
   # those cards hold it too, so a lock taken anew would be refused. Only an fd 8 open on this run file is kept, and
@@ -915,7 +922,7 @@ run() { # [max-cards] [serve]
     turnmark wait; { [ "$running" != 0 ] || [ -n "$pusher" ] || [ -n "$waits" ]; } && t=$POLL || t=$IDLE
     sleep "$t" 8>&- & timer=$!
     # The timer is cleared once it is waited for: a wake then kills no other process given its pid.
-    turnwait; kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=''
+    turnwait "${RUNWAIT[@]}"; kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=''
   done; runfin; turnlog
   if [ -n "$old" ]; then echo "conveyor: this run ends: the pack pins another Conveyor commit; start it again from that commit's install"
   elif [ "$started" = 0 ] && [ -z "$tried" ]; then
