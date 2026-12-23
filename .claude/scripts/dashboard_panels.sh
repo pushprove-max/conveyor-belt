@@ -94,7 +94,8 @@
 #           {from, to, at, restart, restartFailed?} | null, install? (the plugin's install an installed Board runs from:
 #           board_install; head, error, ahead and moved are then null)}; null before its first run, or when its install
 #           is not this Board's), conveyorUpdate (conveyor-update.json for this install when present, plus skipped from
-#           update-dismissed.json, drift, host {name, version, commit}, and board {version, commit}).
+#           update-dismissed.json, drift, host {name, version, commit}, and board {version, commit}), cliVersions
+#           (cli-versions.json object when regular and valid, else null).
 #   lanes   records: for each record of the host file, its repo, fast (branch, commits ahead of main, landing: the
 #           card of that record that lands them) and research (branch, run); a lane the record does not name is null.
 #   cost    todayUsd, weekUsd, perLandedUsd (the priced steps' dollars), todayLeftOut, weekLeftOut, perLandedLeftOut (the
@@ -524,7 +525,7 @@ _PANELS_JQ='
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
         records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (if (.snap.snapshotAt | type) == "string" then .readAt // null else null end), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, guard, state: (.state // null), newest, stuck, unpushed, pushing: (.pushing | if type == "object" then {stale: (.stale == true)} else null end), pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null), snapshotBuildP95: (.snapshotBuildP95 // null)} + (if has("trackerType") then {trackerType} else {} end) + (if has("trackerHealth") then {trackerHealth} else {} end)) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
         # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
-        limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd, conveyorUpdate: $conveyorUpdate,
+        limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd, conveyorUpdate: $conveyorUpdate, cliVersions: (((try ($cliv | fromjson) catch null) | objects) // null),
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads
         # it), so a grouped Foreman'"'"'s show whichever of its projects is picked; the page shows each file once.
         pluginBugs: [$fm.foremen | arrays | .[] | select((.pluginBugs | numbers) > 0) | . as $f | .projects[]
@@ -736,7 +737,7 @@ render() {
 # panels [limit|history] -- {updatedAt, idleCycleSec, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
 # not read}), from the same build call. With `history`, only the four historical panels (landed, metrics, cost, declined),
-# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (jq -e on the fallback). When conveyor/pylib/snapshot/panels.py is present (panels_use_py), python3 -S -m pylib.snapshot.panels builds the payload and reads update.json, conveyor-update.json, update-dismissed.json and plugin.json directly; otherwise panels() falls back to PANELS_JQ / PANELS_HISTORY_JQ. Once the kept parts exist, a --publish runs jq 2 times with Python (3 on the jq fallback), up to 4 (5 on the fallback) if stream.json changes mid-read and foreman_notes_merge() must re-merge.
+# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes. It fails when the build fails or gives nothing (jq -e on the fallback). When conveyor/pylib/snapshot/panels.py is present (panels_use_py), python3 -S -m pylib.snapshot.panels builds the payload and reads update.json, conveyor-update.json, update-dismissed.json, cli-versions.json and plugin.json directly; otherwise panels() falls back to PANELS_JQ / PANELS_HISTORY_JQ. Once the kept parts exist, a --publish runs jq 2 times with Python (3 on the jq fallback), up to 4 (5 on the fallback) if stream.json changes mid-read and foreman_notes_merge() must re-merge.
 # A record whose install (none: "") is not the one this Board runs from (board_install) is null: the service publishes
 # before its first --update, so a record kept from the last release, or from a checkout's Board, would name the wrong code.
 panels() {
@@ -758,7 +759,8 @@ panels() {
       --dec "$RUN/decisions.json" --lanes "$RUN/lanes.json" --fm "$RUN/foremen.json" \
       --kinds "$HERE/dashboard_needs.json" --ctl0 "$board_root/conveyor/lib/control-defaults.json" \
       --upd-file "$OUT/update.json" --conveyor-upd-file "$OUT/conveyor-update.json" \
-      --dismissed-file "$OUT/update-dismissed.json" --board-root "$board_root" \
+      --dismissed-file "$OUT/update-dismissed.json" --cli-versions-file "$OUT/cli-versions.json" \
+      --board-root "$board_root" \
       --fnt "$fnt" --inst "$inst" --at "$at" \
       --idle "${IDLE_CYCLE:-null}" --local-day "$local_day" "${lim_flag[@]}"
     return
@@ -770,15 +772,16 @@ panels() {
     return
   fi
   [ -n "${PANELS_JQ-}" ] || panels_jq_init || return 1
-  local upd cupd='' dism='' pver='' two=''
+  local upd cupd='' dism='' cliv='' pver='' two=''
   [ "$mode" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
   upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
   [ -f "$OUT/conveyor-update.json" ] && [ ! -L "$OUT/conveyor-update.json" ] && { cupd=$(cat -- "$OUT/conveyor-update.json" 2>/dev/null) || cupd=''; }
   [ -f "$OUT/update-dismissed.json" ] && [ ! -L "$OUT/update-dismissed.json" ] && { dism=$(cat -- "$OUT/update-dismissed.json" 2>/dev/null) || dism=''; }
+  [ -f "$OUT/cli-versions.json" ] && [ ! -L "$OUT/cli-versions.json" ] && { cliv=$(cat -- "$OUT/cli-versions.json" 2>/dev/null) || cliv=''; }
   [ -f "$board_root/.claude-plugin/plugin.json" ] && [ ! -L "$board_root/.claude-plugin/plugin.json" ] && { pver=$(cat -- "$board_root/.claude-plugin/plugin.json" 2>/dev/null) || pver=''; }
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
-    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --arg cupd "$cupd" --arg dism "$dism" --arg pver "$pver" --arg boardRoot "$board_root" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" --slurpfile ctl0 "$board_root/conveyor/lib/control-defaults.json" --arg inst "$(board_install)" \
+    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --arg cupd "$cupd" --arg dism "$dism" --arg cliv "$cliv" --arg pver "$pver" --arg boardRoot "$board_root" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" --slurpfile ctl0 "$board_root/conveyor/lib/control-defaults.json" --arg inst "$(board_install)" \
     --arg at "$(iso "$NOW")" --argjson idle "${IDLE_CYCLE:-null}" --arg localDay "$(printf '%(%Y-%m-%d)T' "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (($ctl0[0].defaults.suiteMachine | objects) // null) as $sd0 | (((try ($upd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $upd | {updatedAt: $at, idleCycleSec: $idle, panels: ('"$PANELS_JQ"')}'"$two"
 }
 # board_install -- the install this Board runs from, as update.json's install names it: nothing when its code is the
