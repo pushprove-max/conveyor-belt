@@ -964,6 +964,19 @@ def keptblocked(live, repos, after=None):
     return out
 
 
+def report_term_state(state, detail=""):
+    """Report live Foreman terminal state to conveyor-term tmux options."""
+    if not (os.environ.get("TMUX") and os.environ.get("TMUX_PANE")):
+        return
+    script = os.path.join(os.path.dirname(CODE), "hooks", "term-state.sh")
+    argv = ["bash", script, "set", state, detail] if detail else ["bash", script, "set", state]
+    try:
+        subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 _WAKE_EXPORTS = frozenset({"recheck", "renewnotes", "restuck", "retryable", "rrheld", "setasidekeep", "status_tail"})
 
 

@@ -157,6 +157,7 @@ def _input(ask):
         print(f'{i}. {option["label"]}  {option["description"]}')
     print("Number to select, Enter to confirm, Tab for text, Esc to cancel.", flush=True)
     saved = termios.tcgetattr(sys.stdin) if sys.stdin.isatty() else None
+    common.report_term_state("waiting", "question")
     try:
         if saved:
             tty.setcbreak(sys.stdin, termios.TCSANOW)
@@ -164,6 +165,7 @@ def _input(ask):
     finally:
         if saved:
             termios.tcsetattr(sys.stdin, termios.TCSANOW, saved)
+        common.report_term_state("working")
         print(flush=True)
 
 

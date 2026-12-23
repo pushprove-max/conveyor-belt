@@ -5,6 +5,7 @@ import os
 import re
 import select
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import (
@@ -169,19 +170,29 @@ def _signal(ready):
     raise step.Pause("The Foreman waiter stopped. Check waiter.log.")
 
 
+@contextmanager
+def _term_state(state, detail=""):
+    common.report_term_state(state, detail)
+    try:
+        yield
+    finally:
+        common.report_term_state("clear")
+
+
 def _prompt(sid, ready):
     if ready:
         _health(sid)
     _band()
-    while ready:
-        inputs = select.select([sys.stdin, ready], [], [], 1)[0]
-        if not common.holds(sid):
-            return ""
-        if ready in inputs and _signal(ready):
-            return None
-        if sys.stdin in inputs:
-            break
-    return input().strip()
+    with _term_state("idle"):
+        while ready:
+            inputs = select.select([sys.stdin, ready], [], [], 1)[0]
+            if not common.holds(sid):
+                return ""
+            if ready in inputs and _signal(ready):
+                return None
+            if sys.stdin in inputs:
+                break
+        return input().strip()
 
 
 class _Modes:
@@ -262,12 +273,13 @@ def _turns(driver, reader, record, checks, parts, resume, ready, modes):
         if wake:
             wakes.notified = False
             wakes.deferred = True
-        try:
-            step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
-                      rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume,
-                      wake=wakes.batch if wake else None, check=wakes.check)
-        except picker.Message as exc:
-            message = str(exc)
+        with _term_state("working"):
+            try:
+                step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
+                          rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume,
+                          wake=wakes.batch if wake else None, check=wakes.check)
+            except picker.Message as exc:
+                message = str(exc)
         retry = wakes.deferred and not wake and not message
         resume = None
     common.locked(common_claim.told, sid)
@@ -312,13 +324,14 @@ def _connect(cli, path, model=None, effort=None):
         if cli == "antigravity":
             print("Interactive agy sign-in needs a local browser callback; on a remote host, set GEMINI_API_KEY "
                   'and modelProvider: "gemini" instead.', flush=True)
-        try:
-            answer = input("Sign in now? [Y/n] ").strip().lower()
-        except EOFError as eof:
-            raise exc from eof
-        if answer not in ("", "y", "yes"):
-            raise
-        rc = client.run_login(cli, path)
+        with _term_state("waiting", "auth"):
+            try:
+                answer = input("Sign in now? [Y/n] ").strip().lower()
+            except EOFError as eof:
+                raise exc from eof
+            if answer not in ("", "y", "yes"):
+                raise
+            rc = client.run_login(cli, path)
         if rc != 0:
             raise step.Pause(f"{cli} sign-in exited with status {rc}.\n{exc}")
         return _open()
@@ -335,8 +348,11 @@ def launch(cli, path, new, model=None, effort=None):
         if previous == 1:
             return 1
         mark, live, native = previous
-        if live and not takeover and input("Take over / Leave it [Leave it] ").strip().lower() != "take over":
-            return 0
+        if live and not takeover:
+            with _term_state("waiting", "question"):
+                answer = input("Take over / Leave it [Leave it] ").strip().lower()
+            if answer != "take over":
+                return 0
         if native and driver.exists(native, client.profile(cli)) is not True:
             raise step.Pause("Conversation missing from this profile. Start again with --new.")
         with common_claim.terminal_claim(cli, mark) as sid:
