@@ -32,12 +32,12 @@ _USAGE = (
     "usage: conveyor.sh project inspect <folder | address> --json\n"
     "       conveyor.sh project options --json\n"
     "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
-    "       conveyor.sh project create --name <name> --folder <path> --starter node|python|<template address> --home local|<repository address> --answers <file> [--token-stdin]\n"
+    "       conveyor.sh project create --name <name> --folder <path> --starter node|python|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]\n"
     "       conveyor.sh project status <job id> --json\n"
     "       conveyor.sh project retry <job id> [--token-stdin]"
 )
 _ADD_KEYS = frozenset({"name", "targetDir", "setupArgs", "tracker", "authRef", "preset", "commitPack"})
-_CHECK_TRACKER_KEYS = frozenset({"tracker", "authRef", "remoteUrl"})
+_CHECK_TRACKER_KEYS = frozenset({"tracker", "authRef", "remoteUrl", "authOnly"})
 _AUTHREF_KEYS = frozenset({"ref", "type", "method", "host", "org", "envVar"})
 _FORBIDDEN_SETUP_FLAGS = frozenset({"--tracker-file", "--questions", "--json", "--token"})
 _NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")

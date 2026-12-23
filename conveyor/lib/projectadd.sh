@@ -338,8 +338,9 @@ _pa_check_host_name() { # <name>
   [ -z "$taken" ] || { echo "record name '$taken' is already taken in $PA_HOST"; return 1; }
 }
 
-_pa_check_tracker() { # <spec_json> <target_dir> <kind>
-  local spec=$1 dir=$2 kind=$3 cjson='' auth_json='null' remote_url='' tmp='' out='' rc=0 run_dir='' detail=''
+_pa_check_tracker() { # <spec_json> <target_dir> <kind> [planned_remote_url]
+  local spec=$1 dir=$2 kind=$3 planned_url=${4:-} cjson='' auth_json='null' remote_url='' tmp='' out='' rc=0 run_dir='' detail=''
+  local home='' t_type='' t_repo='' t_host='' p_host='' p_repo='' rest='' auth_only=false
   local -a cargs=()
   cjson=$(jq -c '.checkTracker // empty' <<<"$spec")
   if [ -z "$cjson" ]; then
@@ -349,8 +350,25 @@ _pa_check_tracker() { # <spec_json> <target_dir> <kind>
       cjson=$(jq -c '.tracker // empty' "$dir/.conveyor/project.json" 2>/dev/null || :)
     fi
   fi
+  home=$(jq -r '.home // ""' <<<"$spec")
+  if [ "$kind" = create ] && [ "$home" = github ]; then
+    [ -n "$cjson" ] || return 0
+    IFS=$'\037' read -r t_type t_repo t_host < <(
+      jq -r '[.type // "", .repo // "", .host // ""] | join("\u001f")' <<<"$cjson"
+    )
+    rest=${planned_url#https://}
+    rest=${rest%.git}
+    p_host=${rest%%/*}
+    p_repo=${rest#*/}
+    # The planned GitHub repo does not exist yet during check: validate auth/authRef without reading the repo.
+    if [ "$t_type" = github ] \
+      && { [ -z "$t_host" ] || [ "${t_host,,}" = "${p_host,,}" ]; } \
+      && { [ -z "$t_repo" ] || [ "${t_repo,,}" = "${p_repo,,}" ]; }; then
+      auth_only=true
+    fi
+  fi
   if [ -z "$cjson" ]; then
-    if [ "$kind" = create ] && [ "$(jq -r '.home // ""' <<<"$spec")" = local ]; then
+    if [ "$kind" = create ] && [ "$home" = local ]; then
       return 0
     fi
     if [ -d "$dir" ] && _origin_is_local_dir "$dir"; then
@@ -362,12 +380,14 @@ _pa_check_tracker() { # <spec_json> <target_dir> <kind>
     return 0
   fi
   auth_json=$(jq -c '.authRef // null' <<<"$spec")
-  if [ "$kind" = url ] || { [ "$kind" = create ] && [ "$(jq -r '.home // ""' <<<"$spec")" = url ]; }; then
+  if [ "$kind" = url ] || { [ "$kind" = create ] && [ "$home" = url ]; }; then
     remote_url=$(jq -r '.source // ""' <<<"$spec")
+  elif [ "$kind" = create ] && [ "$home" = github ]; then
+    remote_url=$planned_url
   fi
   tmp=$(mktemp "$PA_DIR/tracker-check.XXXXXX") || { echo "could not create temporary tracker config"; return 1; }
-  chmod 600 "$tmp" && jq -cn --argjson t "$cjson" --argjson a "$auth_json" --arg ru "$remote_url" \
-    '{tracker: $t, authRef: $a} + (if $ru != "" then {remoteUrl: $ru} else {} end)' > "$tmp" \
+  chmod 600 "$tmp" && jq -cn --argjson t "$cjson" --argjson a "$auth_json" --arg ru "$remote_url" --argjson ao "$auth_only" \
+    '{tracker: $t, authRef: $a} + (if $ru != "" then {remoteUrl: $ru} else {} end) + (if $ao then {authOnly: true} else {} end)' > "$tmp" \
     || { rm -f "$tmp"; echo "could not write temporary tracker config"; return 1; }
   if [ "$kind" = folder ] && [ -d "$dir" ]; then run_dir=$dir; else run_dir=$PA_DIR; fi
   cargs=(_check-tracker --spec "$tmp")
@@ -388,7 +408,7 @@ _pa_check_tracker() { # <spec_json> <target_dir> <kind>
 }
 
 _pa_step_check() { # <spec_json>
-  local spec=$1 kind source dir name root gn ge msg='' home='' starter='' starter_kind='' safe_starter='' repo_dir=''
+  local spec=$1 kind source dir name root gn ge msg='' home='' starter='' starter_kind='' safe_starter='' repo_dir='' gh_url=''
   IFS=$'\037' read -r kind source dir name < <(
     jq -r '[.kind, .source, .targetDir, .name] | join("\u001f")' <<<"$spec"
   )
@@ -397,7 +417,7 @@ _pa_step_check() { # <spec_json>
     IFS=$'\037' read -r home starter starter_kind safe_starter repo_dir < <(
       jq -r '[.home // "", .starter // "", .starterKind // "", .safeStarter // "", .repoDir // ""] | join("\u001f")' <<<"$spec"
     )
-    [ "$home" = local ] || [ "$home" = url ] || { echo "unsupported home '$home'"; return 1; }
+    [ "$home" = local ] || [ "$home" = url ] || [ "$home" = github ] || { echo "unsupported home '$home'"; return 1; }
     case $starter_kind in
       builtin) [ -d "$HERE/starters/$starter" ] || { echo "starter '$starter' not found at $HERE/starters/$starter"; return 1; } ;;
       url) _pa_check_template_remote "$starter" "$safe_starter" || return 1 ;;
@@ -406,6 +426,8 @@ _pa_step_check() { # <spec_json>
     _pa_check_empty_dir "$dir" || return 1
     if [ "$home" = local ]; then
       [ ! -e "$repo_dir" ] || { echo "repository $repo_dir already exists"; return 1; }
+    elif [ "$home" = github ]; then
+      gh_url=$(_pa_check_github_home "$spec" "$name") || { echo "$gh_url"; return 1; }
     else
       _pa_check_empty_remote "$source" || return 1
     fi
@@ -437,7 +459,7 @@ _pa_step_check() { # <spec_json>
   [ -n "$gn" ] || { echo "git user.name is not set"; return 1; }
   [ -n "$ge" ] || { echo "git user.email is not set"; return 1; }
   msg=$(_pa_check_machine "$dir" "$spec" 2>&1) || { echo "$msg"; return 1; }
-  msg=$(_pa_check_tracker "$spec" "$dir" "$kind") || { echo "$msg"; return 1; }
+  msg=$(_pa_check_tracker "$spec" "$dir" "$kind" "$gh_url") || { echo "$msg"; return 1; }
   echo "checks passed"
 }
 
@@ -741,6 +763,9 @@ project_worker() { # <job_id> <ack_fifo> <has_tok:0|1>
   cur=$(jq -c --argjson pid "$$" --arg ws "$wstart" '.workerPid = $pid | .workerStarted = (if $ws != "" then $ws else null end) | .state = "running" | .completedAt = null' "$state") \
     && _pa_state_write "$id" "$cur" || return 1
   spec=$(<"$job") || return 1
+  if jq -e '.kind == "create" and .home == "github"' <<<"$spec" >/dev/null 2>&1; then
+    export GH_PROMPT_DISABLED=1
+  fi
   mapfile -t steps < <(jq -r '.steps[] | "\(.name)\t\(.state)"' "$state") || return 1
   local entry
   for entry in "${steps[@]}"; do

@@ -231,13 +231,233 @@ _pa_step_first_commit() { # <spec_json>
   echo "created first commit in $dir"
 }
 
+_pa_github_host() { # <spec_json>
+  local thost=''
+  thost=$(jq -r 'if .tracker.type == "github" then (.tracker.host // "") else "" end' <<<"$1") || thost=''
+  if [ -n "$thost" ]; then
+    printf '%s\n' "$thost"
+  elif [ -n "${GH_HOST:-}" ]; then
+    printf '%s\n' "$GH_HOST"
+  else
+    printf 'github.com\n'
+  fi
+}
+
+_pa_gh() { # <host> <gh args...>
+  local host=$1; shift
+  # Match pylib/forge/github.py:gh_env() and disable interactive prompts for every gh call.
+  if [ "$host" != github.com ] || [ -n "${GH_HOST:-}" ]; then
+    GH_HOST="$host" GH_PROMPT_DISABLED=1 gh "$@" </dev/null
+  else
+    GH_PROMPT_DISABLED=1 gh "$@" </dev/null
+  fi
+}
+
+_pa_gh_owner() { # <host>
+  local host=$1 opts='' installed='' signed='' account='' err_f='' err='' rc=0
+  if [ "$host" != github.com ] || [ -n "${GH_HOST:-}" ]; then
+    opts=$(GH_HOST="$host" GH_PROMPT_DISABLED=1 pymod_run project pylib.project options --json 2>&1) || rc=$?
+  else
+    opts=$(GH_PROMPT_DISABLED=1 pymod_run project pylib.project options --json 2>&1) || rc=$?
+  fi
+  if [ "$rc" != 0 ]; then
+    echo "could not check GitHub sign-in: $(_pa_redact "${opts//$'\n'/; }")"
+    return 1
+  fi
+  IFS=$'\037' read -r installed signed account < <(
+    jq -r '[(.github.installed // false | tostring), (.github.signedIn // false | tostring), (.github.account // "")] | join("\u001f")' <<<"$opts"
+  ) || { echo "could not read GitHub sign-in options"; return 1; }
+  if [ "$installed" != true ]; then
+    echo "gh is not installed; install the GitHub CLI and run conveyor login gh"
+    return 1
+  fi
+  if [ "$signed" != true ]; then
+    echo "gh is not signed in; run conveyor login gh"
+    return 1
+  fi
+  if [ -z "$account" ]; then
+    err_f=$(mktemp "$PA_DIR/gh-err.XXXXXX") || { echo "could not check GitHub account"; return 1; }
+    account=$(_pa_gh "$host" api user --jq .login 2>"$err_f") || rc=$?
+    err=$(<"$err_f")
+    rm -f "$err_f"
+    account=${account//$'\r'/}
+    if [ "$rc" != 0 ]; then
+      err=${err//$'\n'/; }
+      echo "could not determine GitHub account name (${err:-exit $rc}); run conveyor login gh"
+      return 1
+    fi
+  fi
+  [[ $account =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
+    || { echo "could not determine GitHub account name; run conveyor login gh"; return 1; }
+  printf '%s\n' "$account"
+}
+
+_pa_gh_git_protocol() { # <host>
+  local host=$1 proto='' rc=0
+  proto=$(_pa_gh "$host" config get git_protocol -h "$host" 2>/dev/null) || rc=$?
+  proto=${proto//$'\r'/}
+  proto=${proto,,}
+  if [ "$rc" = 0 ] && [ "$proto" = ssh ]; then
+    printf 'ssh\n'
+  else
+    printf 'https\n'
+  fi
+}
+
+_pa_gh_origin_url() { # <host> <full_repo>
+  local host=$1 full=$2 proto=''
+  proto=$(_pa_gh_git_protocol "$host")
+  if [ "$proto" = ssh ]; then
+    printf 'git@%s:%s.git\n' "$host" "$full"
+  else
+    printf 'https://%s/%s.git\n' "$host" "$full"
+  fi
+}
+
+# Returns 0 (prints repo JSON on stdout), 3 (not found), or 1 (error message on stdout).
+_pa_gh_repo_view() { # <host> <full_repo>
+  local host=$1 full=$2 out='' err='' err_f='' rc=0 low=''
+  err_f=$(mktemp "$PA_DIR/gh-err.XXXXXX") || { echo "could not check repository $full on $host"; return 1; }
+  out=$(_pa_gh "$host" repo view "$full" --json nameWithOwner,url,isEmpty,isPrivate 2>"$err_f") || rc=$?
+  err=$(<"$err_f")
+  rm -f "$err_f"
+  if [ "$rc" != 0 ]; then
+    low=${err,,}
+    if [[ $low == *"could not resolve to a repository"* ]] \
+      || [[ $low == *"http 404"* ]] \
+      || [[ $low == *"repository not found"* ]]; then
+      return 3
+    fi
+    err=${err//$'\n'/; }
+    echo "could not inspect repository $full on $host: $(_pa_redact "${err:-exit $rc}")"
+    return 1
+  fi
+  jq -e 'type == "object" and (.isEmpty | type == "boolean")' <<<"$out" >/dev/null 2>&1 \
+    || { echo "could not read repository $full on $host: unexpected gh repo view output"; return 1; }
+  printf '%s\n' "$out"
+}
+
+_pa_gh_repo_matches_first_commit() { # <host> <full_repo> <target_dir>
+  local host=$1 full=$2 dir=$3 first_sha='' out='' err='' err_f='' rc=0 low=''
+  first_sha=$(git -C "$dir" rev-list --max-parents=0 HEAD 2>/dev/null || :)
+  [[ $first_sha =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] \
+    || { echo "could not determine first commit in $dir"; return 1; }
+  err_f=$(mktemp "$PA_DIR/gh-err.XXXXXX") || { echo "could not read refs of $full on $host"; return 1; }
+  out=$(_pa_gh "$host" api "repos/$full/git/refs" 2>"$err_f") || rc=$?
+  err=$(<"$err_f")
+  rm -f "$err_f"
+  if [ "$rc" != 0 ]; then
+    low=${err,,}
+    if [[ $low == *"git repository is empty"* ]]; then
+      return 0
+    fi
+    err=${err//$'\n'/; }
+    echo "could not read refs of repository $full on $host: $(_pa_redact "${err:-exit $rc}")"
+    return 1
+  fi
+  if ! jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1; then
+    echo "could not read refs of repository $full on $host: unexpected response"
+    return 1
+  fi
+  if jq -e --arg s "$first_sha" '
+    length == 0 or (length == 1 and .[0].ref == "refs/heads/main" and .[0].object.sha == $s)
+  ' <<<"$out" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "repository $full on $host already has other commits"
+  return 1
+}
+
+_pa_state_set_github_repo() { # <job_id> <full_repo> <host> <origin_url>
+  local id=$1 full=$2 host=$3 url=$4 dst cur now next
+  [ -n "$id" ] || { echo "cannot record repository name: missing job id"; return 1; }
+  dst=$(_pa_state_path "$id")
+  cur=$(<"$dst") || { echo "cannot read job state $dst"; return 1; }
+  now=$(_pa_now_utc)
+  next=$(jq -c --arg r "$full" --arg h "$host" --arg u "$url" --arg ua "$now" \
+    '.repository = $r | .repositoryHost = $h | .source = $u | .updatedAt = $ua' <<<"$cur") || return 1
+  _pa_state_write "$id" "$next"
+}
+
+_pa_gh_repo_create() { # <host> <full_repo> <is_public:true|false>
+  local host=$1 full=$2 is_public=$3 vis=--private err=''
+  [ "$is_public" != true ] || vis=--public
+  if ! err=$(_pa_gh "$host" repo create "$full" "$vis" 2>&1); then
+    echo "could not create repository $full on $host: $(_pa_redact "${err//$'\n'/; }")"
+    return 1
+  fi
+}
+
+_pa_check_github_home() { # <spec_json> <name> -> prints planned https://<host>/<owner>/<name>.git
+  local spec=$1 name=$2 host='' owner='' full='' view='' vrc=0
+  host=$(_pa_github_host "$spec")
+  owner=$(_pa_gh_owner "$host") || { echo "$owner"; return 1; }
+  full=$owner/$name
+  view=$(_pa_gh_repo_view "$host" "$full") || vrc=$?
+  if [ "$vrc" = 0 ]; then
+    echo "repository $full already exists on $host; choose another --name or use --home https://$host/$full.git"
+    return 1
+  elif [ "$vrc" != 3 ]; then
+    echo "$view"
+    return 1
+  fi
+  printf 'https://%s/%s.git\n' "$host" "$full"
+}
+
+_pa_repo_github() { # <spec_json> <name> <dir> <is_public:true|false> -> prints origin_url
+  local spec=$1 name=$2 dir=$3 is_public=$4 host='' owner='' full='' recorded='' rec_host='' rec_source='' view='' vrc=0 url='' st=''
+  if [ -n "${PA_W_ID:-}" ]; then
+    st=$(_pa_state_path "$PA_W_ID")
+    if [ -r "$st" ]; then
+      IFS=$'\037' read -r recorded rec_host rec_source < <(
+        jq -r '[.repository // "", .repositoryHost // "", .source // ""] | join("\u001f")' "$st" 2>/dev/null || printf '\037\037\n'
+      )
+    fi
+  fi
+  if [ -n "$recorded" ]; then
+    full=$recorded
+    host=${rec_host:-$(_pa_github_host "$spec")}
+    url=$(_pa_gh_origin_url "$host" "$full")
+    if [ "$url" != "$rec_source" ]; then
+      _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" || return 1
+    fi
+    view=$(_pa_gh_repo_view "$host" "$full") || vrc=$?
+    if [ "$vrc" = 3 ]; then
+      _pa_gh_repo_create "$host" "$full" "$is_public" || return 1
+    elif [ "$vrc" != 0 ]; then
+      echo "$view"
+      return 1
+    elif [ "$(jq -r '.isEmpty' <<<"$view")" != true ]; then
+      _pa_gh_repo_matches_first_commit "$host" "$full" "$dir" || return 1
+    fi
+  else
+    host=$(_pa_github_host "$spec")
+    owner=$(_pa_gh_owner "$host") || { echo "$owner"; return 1; }
+    full=$owner/$name
+    view=$(_pa_gh_repo_view "$host" "$full") || vrc=$?
+    if [ "$vrc" = 0 ]; then
+      echo "repository $full already exists on $host; choose another --name or use --home https://$host/$full.git"
+      return 1
+    elif [ "$vrc" != 3 ]; then
+      echo "$view"
+      return 1
+    fi
+    url=$(_pa_gh_origin_url "$host" "$full")
+    _pa_state_set_github_repo "${PA_W_ID:-}" "$full" "$host" "$url" || return 1
+    _pa_gh_repo_create "$host" "$full" "$is_public" || return 1
+  fi
+  printf '%s\n' "$url"
+}
+
 _pa_step_repository() { # <spec_json>
-  local home dir source repo_dir refs='' head_sha='' cur_url='' origin_url=''
-  IFS=$'\037' read -r home dir source repo_dir < <(
-    jq -r '[.home // "", .targetDir, .source // "", .repoDir // ""] | join("\u001f")' <<<"$1"
+  local spec=$1 home dir source repo_dir name='' is_public=false refs='' head_sha='' cur_url='' origin_url=''
+  IFS=$'\037' read -r home dir source repo_dir name is_public < <(
+    jq -r '[.home // "", .targetDir, .source // "", .repoDir // "", .name // "", (.public // false | tostring)] | join("\u001f")' <<<"$spec"
   )
   if [ "$home" = url ]; then
     origin_url=$source
+  elif [ "$home" = github ]; then
+    origin_url=$(_pa_repo_github "$spec" "$name" "$dir" "$is_public") || { echo "$origin_url"; return 1; }
   elif [ "$home" = local ]; then
     origin_url=$repo_dir
     if [ -e "$repo_dir" ]; then
@@ -262,7 +482,7 @@ _pa_step_repository() { # <spec_json>
   else
     git -C "$dir" remote add -- origin "$origin_url" || { echo "could not add remote origin $origin_url"; return 1; }
   fi
-  if [ "$home" = url ]; then
+  if [ "$home" = url ] || [ "$home" = github ]; then
     echo "connected origin $origin_url"
   else
     echo "ready bare repository $origin_url"
@@ -270,12 +490,27 @@ _pa_step_repository() { # <spec_json>
 }
 
 _pa_step_push() { # <spec_json>
-  local home dir source repo_dir err=''
+  local home dir source repo_dir host='' err='' rc=0
+  local -a push_args=()
   IFS=$'\037' read -r home dir source repo_dir < <(
     jq -r '[.home // "", .targetDir, .source // "", .repoDir // ""] | join("\u001f")' <<<"$1"
   )
-  if [ "$home" = url ]; then
-    if ! err=$(_pa_git_remote 60 -C "$dir" push -q -u origin main 2>&1); then
+  if [ "$home" = url ] || [ "$home" = github ]; then
+    [ "$home" != github ] || source=$(git -C "$dir" remote get-url -- origin 2>/dev/null || printf 'github')
+    push_args=(-C "$dir" push -q -u origin main)
+    if [ "$home" = github ] && [[ $source == https://* ]]; then
+      host=${source#https://}
+      host=${host%%/*}
+      push_args=(-c "credential.https://$host.helper=" -c "credential.https://$host.helper=!gh auth git-credential" "${push_args[@]}")
+      if [ "$host" != github.com ] || [ -n "${GH_HOST:-}" ]; then
+        err=$(GH_HOST="$host" GH_PROMPT_DISABLED=1 _pa_git_remote 60 "${push_args[@]}" 2>&1) || rc=$?
+      else
+        err=$(GH_PROMPT_DISABLED=1 _pa_git_remote 60 "${push_args[@]}" 2>&1) || rc=$?
+      fi
+    else
+      err=$(_pa_git_remote 60 "${push_args[@]}" 2>&1) || rc=$?
+    fi
+    if [ "$rc" != 0 ]; then
       echo "push to $source failed: $(_pa_redact "${err//$'\n'/; }")"
       return 1
     fi
@@ -289,14 +524,17 @@ _pa_step_push() { # <spec_json>
   echo "pushed main to $source"
 }
 
-project_create() { # --name <name> --folder <path> --starter node|python|<url> --home local|<url> --answers <file> [--token-stdin]
-  local tok_stdin=0 has_tok=0 spec='' rc=0
+project_create() { # --name <name> --folder <path> --starter node|python|<url> --home github|<url>|local --answers <file> [--public] [--token-stdin]
+  local tok_stdin=0 is_public=0 has_tok=0 spec='' rc=0
   local -a vargs=(_validate-create)
   while [ $# -gt 0 ]; do
     case $1 in
       --token-stdin)
         [ "$tok_stdin" = 0 ] || { echo "conveyor: project: --token-stdin may be given only once" >&2; project_usage; return 2; }
         tok_stdin=1; shift ;;
+      --public)
+        [ "$is_public" = 0 ] || { echo "conveyor: project: --public may be given only once" >&2; project_usage; return 2; }
+        is_public=1; vargs+=(--public); shift ;;
       --name|--folder|--starter|--home|--answers)
         if [ $# -ge 2 ]; then vargs+=("$1" "$2"); shift 2
         else vargs+=("$1"); shift; fi ;;

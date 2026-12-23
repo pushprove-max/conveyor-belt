@@ -90,6 +90,9 @@ def cmd_check_tracker(
     data = read_answers_file(spec_path, allowed_keys=allowed_keys)
     raw_remote_url = data.get("remoteUrl")
     has_remote_url = isinstance(raw_remote_url, str) and bool(raw_remote_url)
+    auth_only = data.get("authOnly", False)
+    if not isinstance(auth_only, bool):
+        raise usage_error("authOnly must be a boolean")
     try:
         tracker = tracker_cli._validate_tracker_block(data.get("tracker"), "tracker")
         # A remoteUrl check targets that repository address, never a git repo enclosing cwd (e.g. ~/.config).
@@ -97,6 +100,8 @@ def cmd_check_tracker(
         pack = tracker_cli._read_pack(root)
     except TrackerError as err:
         raise usage_error(str(err)) from None
+    if auth_only and tracker["type"] != "github":
+        raise usage_error("authOnly is only supported for tracker type 'github'")
     if has_remote_url:
         tracker = apply_remote_defaults(tracker, parse_remote(raw_remote_url))
     token = tracker_auth._read_token_stdin() if has_token else None
@@ -110,9 +115,14 @@ def cmd_check_tracker(
         test_tracker = {**test_tracker, "forge": "none"}
     try:
         with scoped_cm:
-            _h, _r, _v, checks = tracker_cli._run_test_checks(
-                test_tracker, root, remote=tracker_cli._default_remote(pack), env=env
-            )
+            if auth_only:
+                _h, _r, _v, checks = tracker_cli._run_test_checks(
+                    test_tracker, root, remote=tracker_cli._default_remote(pack), env=env, auth_only=True
+                )
+            else:
+                _h, _r, _v, checks = tracker_cli._run_test_checks(
+                    test_tracker, root, remote=tracker_cli._default_remote(pack), env=env
+                )
     except (TrackerError, tracker_auth.AuthError) as err:
         sys.stderr.write(f"conveyor: tracker: {_redact_all(str(err), secrets)}\n")
         return 1

@@ -330,7 +330,7 @@ class ProjectUnitTests(unittest.TestCase):
             for bad_args in (
                 ["--name", "../evil", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
                 ["--name", "demo", "--folder", folder, "--starter", "ruby", "--home", "local", "--answers", ans],
-                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "github", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--public", "--answers", ans],
             ):
                 with self.subTest(bad_args=bad_args), self.assertRaises(project._UsageError):
                     project._cmd_validate_create(bad_args)
@@ -360,7 +360,7 @@ class ProjectUnitTests(unittest.TestCase):
             with open(ans, "w", encoding="utf-8") as fh:
                 json.dump({"tracker": {"type": "github"}}, fh)
             cases = [
-                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "github", "--answers", ans],
+                ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--public", "--answers", ans],
                 ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
                 ["--name", "demo", "--name", "other", "--folder", folder, "--starter", "node", "--home", "local", "--answers", ans],
                 ["--name", "demo", "--folder", folder, "--starter", "node", "--home", "local", "--answers", os.path.join(tmp, "missing.json")],
@@ -424,7 +424,6 @@ class ProjectUnitTests(unittest.TestCase):
                     self.assertEqual(spec["checkTracker"]["repo"], want_repo)
                     self.assertEqual(spec["authRef"], {"ref": "gh-tok", "type": "github", "method": "token"})
             for bad_home in (
-                "github",
                 "file:///tmp/repo.git",
                 "http://git.example.com/team/empty.git",
                 "https://user@github.com/example/empty.git",
@@ -506,6 +505,125 @@ class ProjectUnitTests(unittest.TestCase):
                             "--home", "local", "--answers", ans,
                         ]
                     )
+
+
+    def test_validate_create_github_home(self):
+        # Bug caught: _validate-create rejected --home github, dropped --public, or accepted --public on non-github
+        # homes or --token-stdin/authRef with --home github.
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "app")
+            ans = os.path.join(tmp, "answers.json")
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({"setupArgs": ["--owner", "Dana"]}, fh)
+            for extra, want_pub in (([], False), (["--public"], True)):
+                with (
+                    self.subTest(extra=extra),
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+                ):
+                    rc = project._cmd_validate_create(
+                        [
+                            "--name", "demo", "--folder", folder, "--starter", "node",
+                            "--home", "github", "--answers", ans, *extra,
+                        ]
+                    )
+                    self.assertEqual(rc, 0)
+                    spec = json.loads(out.getvalue())
+                    self.assertEqual(spec["home"], "github")
+                    self.assertIs(spec["public"], want_pub)
+                    self.assertEqual(spec["safeSource"], "github")
+                    self.assertEqual(spec["source"], "")
+                    self.assertIsNone(spec["repoDir"])
+                    self.assertIsNone(spec["authRef"])
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_create(
+                    [
+                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--home", "github", "--public", "--public", "--answers", ans,
+                    ]
+                )
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_create(
+                    [
+                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--home", "https://github.com/example/empty.git", "--public", "--answers", ans,
+                    ]
+                )
+            with (
+                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"ghp_tok\n"))),
+                self.assertRaises(project._UsageError),
+            ):
+                project._cmd_validate_create(
+                    [
+                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--home", "github", "--answers", ans, "--has-token",
+                    ]
+                )
+            auth_ans = os.path.join(tmp, "auth.json")
+            with open(auth_ans, "w", encoding="utf-8") as fh:
+                json.dump({"authRef": {"ref": "gh", "type": "github", "method": "cli"}}, fh)
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_create(
+                    [
+                        "--name", "demo", "--folder", folder, "--starter", "node",
+                        "--home", "github", "--answers", auth_ans,
+                    ]
+                )
+
+    def test_check_tracker_auth_only_skips_repo_reach_and_validates_shape(self):
+        # Bug caught: --home github either skipped authRef checks or called gh repo view on the uncreated repo.
+        from pylib.tracker import auth as tracker_auth
+
+        class FakeDriver:
+            host = "github.com"
+
+            def __init__(self):
+                self.auth_calls = 0
+                self.reach_calls = 0
+
+            def auth_status(self):
+                self.auth_calls += 1
+                return {"ok": True, "method": "cli", "host": self.host, "detail": "ok"}
+
+            def reach_check(self):
+                self.reach_calls += 1
+                return {"ok": False, "checks": [{"name": "repo", "ok": False, "detail": "not found"}]}
+
+        drv = FakeDriver()
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = os.path.join(tmp, "spec.json")
+            with open(spec, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "tracker": {"type": "github", "authRef": "my-gh"},
+                        "remoteUrl": "https://github.com/octocat/new-app.git",
+                        "authOnly": True,
+                    },
+                    fh,
+                )
+            with (
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp}),
+                mock.patch("pylib.tracker.get_tracker", return_value=drv),
+                mock.patch("pylib.tracker.cli._check_cli", return_value={"name": "auth", "ok": True, "method": "cli", "detail": "ok"}),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                tracker_auth.set_ref("my-gh", tracker_type="github", method="cli")
+                rc = project._cmd_check_tracker(["--spec", spec])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(out.getvalue())["ok"])
+            self.assertEqual(drv.auth_calls, 1)
+            self.assertEqual(drv.reach_calls, 0)
+
+            for bad_spec in (
+                {"tracker": {"type": "github"}, "authOnly": "yes"},
+                {"tracker": {"type": "linear", "team": "ENG"}, "authOnly": True},
+            ):
+                with self.subTest(bad_spec=bad_spec):
+                    with open(spec, "w", encoding="utf-8") as fh:
+                        json.dump(bad_spec, fh)
+                    with self.assertRaises(project._UsageError):
+                        project._cmd_check_tracker(["--spec", spec])
 
 
 if __name__ == "__main__":

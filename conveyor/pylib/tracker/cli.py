@@ -357,11 +357,22 @@ def _driver_reach(
     include_auth: bool,
     remote: str | None = None,
     env: Mapping[str, str] | None = None,
+    auth_only: bool = False,
 ) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
     from . import get_tracker
 
     cfg = tracker if remote is None or "remote" in tracker else {**tracker, "remote": remote}
-    reach = get_tracker(cfg, repo_root=root, env=env).reach_check()
+    drv = get_tracker(cfg, repo_root=root, env=env)
+    if auth_only:
+        auth = drv.auth_status()
+        items = [{"name": "auth", **auth}] if (include_auth or not auth["ok"]) else []
+        return (
+            getattr(drv, "host", None) or tracker.get("host"),
+            tracker.get("repo"),
+            None,
+            items,
+        )
+    reach = drv.reach_check()
     items = reach.get("checks", [])
     if not include_auth:
         items = [item for item in items if item.get("name") != "auth" or not item.get("ok")]
@@ -444,6 +455,7 @@ def _run_auth_ref_driver_checks(
     *,
     remote: str | None,
     env: Mapping[str, str] | None,
+    auth_only: bool = False,
 ) -> tuple[str | None, str | None, str | None]:
     tracker_type = tracker["type"]
     driver_env: Mapping[str, str] | None = env
@@ -463,9 +475,14 @@ def _run_auth_ref_driver_checks(
             return tracker.get("host"), tracker.get("repo"), None
     include_auth = tracker_type in ("gitlab", "linear")
     try:
-        resolved_host, resolved_repo, visibility, extra = _driver_reach(
-            tracker, root, include_auth=include_auth, remote=remote, env=driver_env
-        )
+        if auth_only:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=include_auth, remote=remote, env=driver_env, auth_only=True
+            )
+        else:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=include_auth, remote=remote, env=driver_env
+            )
     except (TrackerError, AuthError) as err:
         if gh_secret:
             raise type(err)(_redact_secret(str(err), gh_secret)) from None
@@ -489,6 +506,7 @@ def _run_test_checks(
     *,
     remote: str | None = None,
     env: Mapping[str, str] | None = None,
+    auth_only: bool = False,
 ) -> tuple[str | None, str | None, str | None, list[dict[str, Any]]]:
     tracker_type = tracker["type"]
     auth_ref = tracker.get("authRef")
@@ -505,13 +523,23 @@ def _run_test_checks(
         checks.append(auth_check)
         use_driver = auth_check["ok"] and tracker_type in ("github", "gitlab", "azure-devops", "linear")
         if use_driver:
-            resolved_host, resolved_repo, visibility = _run_auth_ref_driver_checks(
-                tracker, root, auth_ref, auth_check, checks, remote=remote, env=env
-            )
+            if auth_only:
+                resolved_host, resolved_repo, visibility = _run_auth_ref_driver_checks(
+                    tracker, root, auth_ref, auth_check, checks, remote=remote, env=env, auth_only=True
+                )
+            else:
+                resolved_host, resolved_repo, visibility = _run_auth_ref_driver_checks(
+                    tracker, root, auth_ref, auth_check, checks, remote=remote, env=env
+                )
     elif tracker_type in ("github", "gitlab", "azure-devops", "linear"):
-        resolved_host, resolved_repo, visibility, extra = _driver_reach(
-            tracker, root, include_auth=True, remote=remote, env=env
-        )
+        if auth_only:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=True, remote=remote, env=env, auth_only=True
+            )
+        else:
+            resolved_host, resolved_repo, visibility, extra = _driver_reach(
+                tracker, root, include_auth=True, remote=remote, env=env
+            )
         checks.extend(extra)
     else:
         checks.append(_check_cli(tracker_type))
