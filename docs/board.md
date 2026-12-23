@@ -1763,9 +1763,10 @@ The Board records each successful action in the ruling log.
   `filed as #449`, `filed as conveyor-belt #449`, or `filed as <owner>/conveyor-belt#449` (with words before its
   evidence), is filed already, so it has no **File on GitHub**. A note that names an issue of another repository, as
   in `filed as other-repo #12`, keeps **File on GitHub**.
-- Before the Board files the issue, `conveyor/privacy/check.sh` reads the title and the body. If it finds a home path,
-  an email or another private text, the Board files nothing. The preview names each hit by its line, for
-  example "body line 3: home path". Change that line and click **File the issue** again.
+- Before the Board files the issue, `conveyor/privacy/check.sh` reads the title and the body. If it finds a private
+  term, an email, a home path, or a token, the Board files nothing. The preview lists one row for each hit, with its
+  kind, its field and line, and the matched text marked in the words around it. Click **Change it** to focus the field
+  and select the match. Edit the text and click **File the issue** again to check again and clear the row.
 - When the issue is filed, the note leaves the list and `plugin-bugs.md`, and the pane shows a link to the new issue
   until you load the page again. If the Board files the issue but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each

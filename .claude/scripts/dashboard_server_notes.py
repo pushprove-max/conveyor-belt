@@ -29,6 +29,25 @@ def filed_note():
 
 
 NOTE_PRICE = re.compile(r' · No built-in price for (?P<model>[^ :]+): ')  # the Foreman's note for a model with no price (noprice(), lib/control.sh)
+PRIVACY_KINDS = frozenset({'email', 'home path', 'token', 'private term'})
+PRIVACY_KEYS = frozenset({'field', 'line', 'start', 'end', 'text', 'kind'})
+
+
+def notes_lock(path):
+    """The lock file serve appends its price notes to the plugin-bugs.md path under (noprice.lock beside it, noprice(),
+    lib/control.sh), opened: the caller takes the lock on it, and closing it frees the lock."""
+    return open(os.path.join(os.path.dirname(path), 'noprice.lock'), 'a')
+
+
+def price_model(line):
+    """The model a note of the Foreman's for a model with no built-in price names (NOTE_PRICE), else None."""
+    m = NOTE_PRICE.search(line)
+    return m.group('model') if m else None
+
+
+def is_filed(line):
+    """Whether the note line names the issue it was filed as (filed_note())."""
+    return bool(filed_note().search(line))
 # Any card id a note's text or evidence names (its card field's, or another card's, or a card's evidence file name): it
 # ends at its last '-<issue or lane>' part, so a file's extension (c...-alpha-7.err) and the stop that ends a sentence
 # (see c...-alpha-7.) stay out of it.
@@ -99,11 +118,9 @@ def plugin_repo():
     return m.group(1)
 
 
-def privacy_hits(title, body):
-    """conveyor/privacy/check.sh on the title (line 1) and the body (the lines after it), with the host file's terms
-    file as gh_write reads it (lib/issues.sh): each hit as 'the title: <pattern>' or 'body line <n>: <pattern>', never
-    the matched text. ValueError when the check could not be made, which files nothing either. As in gh_write, a host
-    file that is there but does not read may name a terms file, so it fails the check; only a missing one means no terms."""
+def _privacy_terms():
+    """The host file's readable terms file path, or None when no host file or terms path is set.
+    ValueError when the host file exists but cannot be read, or when its terms file cannot be read."""
     try:
         cfg = _control.host_file()
     except ValueError:
@@ -111,16 +128,52 @@ def privacy_hits(title, body):
             raise ValueError("the host file does not read, so its terms file cannot be read") from None
         cfg = None
     terms = cfg.get('terms') if isinstance(cfg, dict) else None
-    if terms:
-        terms = os.path.expanduser(terms) if isinstance(terms, str) and terms.startswith('~/') else terms
-        if not (isinstance(terms, str) and os.path.isfile(terms) and os.access(terms, os.R_OK)):
-            raise ValueError("the host file's terms file cannot be read")
+    if not terms:
+        return None
+    if isinstance(terms, str) and terms.startswith('~/'):
+        terms = os.path.expanduser(terms)
+    if not (isinstance(terms, str) and os.path.isfile(terms) and os.access(terms, os.R_OK)):
+        raise ValueError("the host file's terms file cannot be read")
+    return terms
+
+
+def _privacy_hit(entry, idx, title_lines, total_lines):
+    """Validate one raw privacy check hit and map its combined line to a title or body hit dict."""
+    if (not isinstance(entry, dict) or set(entry) != PRIVACY_KEYS or entry['field'] != '-'
+            or type(entry['line']) is not int or not (1 <= entry['line'] <= total_lines)
+            or type(entry['start']) is not int or entry['start'] < 0
+            or type(entry['end']) is not int or entry['end'] <= entry['start']
+            or not isinstance(entry['text'], str) or not entry['text']
+            or entry['kind'] not in PRIVACY_KINDS):
+        raise ValueError(f'the privacy check failed at entry {idx}')
+    if entry['line'] <= title_lines:
+        field, line_no = 'title', entry['line']
+    else:
+        field, line_no = 'body', entry['line'] - title_lines
+    return {'field': field, 'line': line_no, 'start': entry['start'], 'end': entry['end'], 'text': entry['text'], 'kind': entry['kind']}
+
+
+def privacy_hits(title, body):
+    """conveyor/privacy/check.sh --json on the title and body, with the host file's terms file as gh_write reads it
+    (lib/issues.sh): each hit as {field, line, start, end, text, kind} with field 'title' or 'body', line 1-based in
+    that field, and no terms file line number. Only note_file() returns these hits to a user allowed to file; never
+    log them or include matched text in errors. ValueError when the check could not run or returned unexpected output,
+    which files nothing either. As in gh_write, a host file that is there but does not read may name a terms file, so
+    it fails the check; only a missing one means no terms."""
+    terms = _privacy_terms()
     try:
-        r = subprocess.run(['bash', os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'privacy', 'check.sh')] + (['--terms', terms] if terms else []),
+        r = subprocess.run(['bash', os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'privacy', 'check.sh')] + (['--terms', terms] if terms else []) + ['--json'],
                            input=title + '\n' + body + '\n', capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as e:
         raise ValueError('the privacy check could not run') from e
-    hits = [re.fullmatch(r'-:([0-9]+): (.+)', x) for x in r.stdout.splitlines()]
-    if r.returncode not in (0, 1) or not all(hits) or (r.returncode == 1) != bool(hits):
+    if r.returncode not in (0, 1):
         raise ValueError('the privacy check failed')
-    return [f'the title: {h.group(2)}' if h.group(1) == '1' else f'body line {int(h.group(1)) - 1}: {h.group(2)}' for h in hits]
+    try:
+        raw = json.loads(r.stdout)
+    except ValueError:
+        raise ValueError('the privacy check failed') from None
+    if not isinstance(raw, list) or (r.returncode == 1) != bool(raw):
+        raise ValueError('the privacy check failed')
+    title_lines = title.count('\n') + 1
+    total_lines = title_lines + body.count('\n') + 1
+    return [_privacy_hit(h, idx, title_lines, total_lines) for idx, h in enumerate(raw, 1)]

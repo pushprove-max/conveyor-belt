@@ -108,6 +108,74 @@ test('File on GitHub is hidden for filed conveyor-belt and plain issues, kept fo
   }
 });
 
+// Bug it catches (#4010): the plugin problem preview showed no per-hit rows with marked text, no Change it jump that
+// focuses and selects the match, and did not clear fixed rows and file on the next check after an edit.
+test('plugin preview shows hit rows, Change it selects the match, and re-check clears rows then files', async () => {
+  const AT = '@', H = '/home', tok = 'sk-' + 'd'.repeat(24);
+  const email = `bob${AT}gmail.com`, home = `${H}/alice`;
+  const titleInit = 'fix SecretWord bug';
+  const bodyInit = `contact ${email}\npath ${home}\nkey ${tok}`;
+  const w = page(plugins(two()));
+  w.replies = {
+    'plugin-preview': { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ title: titleInit, body: bodyInit, repo: 'example/conveyor-belt' })) },
+  };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file-open"]').click();
+  await settle(); await settle();
+
+  const hits1 = [
+    { field: 'title', line: 1, start: 4, end: 14, text: 'SecretWord', kind: 'private term' },
+    { field: 'body', line: 1, start: 8, end: 8 + email.length, text: email, kind: 'email' },
+    { field: 'body', line: 2, start: 5, end: 5 + home.length, text: home, kind: 'home path' },
+    { field: 'body', line: 3, start: 4, end: 4 + tok.length, text: tok, kind: 'token' },
+  ];
+  w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 4 hits', hits: hits1 })) };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+
+  const rows1 = () => Array.from(panel(w, 'health').querySelectorAll('.plugin-hits .plugin-hit'));
+  assert.equal(rows1().length, 4, 'four hit rows rendered');
+  assert.equal(panel(w, 'health').querySelector('.plugin-filed'), null, 'nothing was filed');
+  assert.equal(rows1()[0].querySelector('mark').textContent, 'SecretWord');
+  assert.equal(rows1()[1].querySelector('mark').textContent, email);
+  assert.equal(rows1()[2].querySelector('mark').textContent, home);
+  assert.equal(rows1()[3].querySelector('mark').textContent, tok);
+  assert.ok(rows1()[3].classList.contains('plugin-hit-token'), 'token hit styled as token');
+
+  // Change it on title hit focuses input and selects SecretWord.
+  rows1()[0].querySelector('[data-act="plugin-hit-change"]').click();
+  const titleEl = panel(w, 'health').querySelector('input.plugin-title');
+  assert.equal(w.document.activeElement, titleEl);
+  assert.equal(titleEl.value.slice(titleEl.selectionStart, titleEl.selectionEnd), 'SecretWord');
+
+  // Change it on body line 2 hit focuses textarea and selects the home path.
+  rows1()[2].querySelector('[data-act="plugin-hit-change"]').click();
+  const bodyEl = panel(w, 'health').querySelector('textarea.plugin-body');
+  assert.equal(w.document.activeElement, bodyEl);
+  assert.equal(bodyEl.value.slice(bodyEl.selectionStart, bodyEl.selectionEnd), home);
+
+  // Edit line 1 shorter without redrawing (E1): Change it on line 2 still selects the home path.
+  bodyEl.value = `contact x\npath ${home}\nkey ${tok}`;
+  rows1()[2].querySelector('[data-act="plugin-hit-change"]').click();
+  assert.equal(bodyEl.value.slice(bodyEl.selectionStart, bodyEl.selectionEnd), home);
+
+  // Edit title and re-submit: fixed row goes, remaining hits stay.
+  titleEl.value = 'fix generic bug';
+  w.replies['plugin-file'] = { ok: false, status: 422, text: () => Promise.resolve(JSON.stringify({ error: 'nothing was filed: the privacy check found 3 hits', hits: hits1.slice(1) })) };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  assert.equal(rows1().length, 3, 'fixed private term row cleared after re-check');
+  assert.doesNotMatch(panel(w, 'health').querySelector('.plugin-hits').textContent, /SecretWord/);
+
+  // Edit body and re-submit: clean check files the issue with the new text.
+  bodyEl.value = 'clean body';
+  w.replies['plugin-file'] = { ok: true, status: 200, text: () => Promise.resolve('https://github.com/example/conveyor-belt/issues/9') };
+  noteRow(w, 'sample note').querySelector('[data-act="plugin-file"]').click();
+  await settle(); await settle(); await settle();
+  const lastPost = w.posts.filter((p) => p.url === 'plugin-file').at(-1).body;
+  assert.deepEqual([lastPost.title, lastPost.body], ['fix generic bug', 'clean body']);
+  assert.match(panel(w, 'health').querySelector('.plugin-filed').textContent, /Filed "fix generic bug" as/);
+});
+
 // Bug it catches (#2628's issue for the Flaky row, left in the Last push row): a failing push's whole log was drawn
 // into its closed "Show output" on every draw.
 test('a closed Last push Show output holds no output rows until it is opened', () => {

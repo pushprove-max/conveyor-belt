@@ -23,31 +23,19 @@ import dashboard_server_base as _base
 import dashboard_server_bundle as _bundle
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
+import dashboard_server_notes as _notes
 import dashboard_server_ssh as _ssh
 import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_policy as _term_policy
+
+is_filed = _notes.is_filed
+notes_lock = _notes.notes_lock
+price_model = _notes.price_model
 
 
 def _norm_path(raw):
     """Normalize a URL path (percent-decode, collapse leading/extra slashes and dot segments, lowercase) for policy checks."""
     return posixpath.normpath('/' + urllib.parse.unquote(raw).lstrip('/')).lower()
-
-
-def notes_lock(path):
-    """The lock file serve appends its price notes to the plugin-bugs.md path under (noprice.lock beside it, noprice(),
-    lib/control.sh), opened: the caller takes the lock on it, and closing it frees the lock."""
-    return open(os.path.join(os.path.dirname(path), 'noprice.lock'), 'a')
-
-
-def price_model(line):
-    """The model a note of the Foreman's for a model with no built-in price names (NOTE_PRICE), else None."""
-    m = _control.NOTE_PRICE.search(line)
-    return m.group('model') if m else None
-
-
-def is_filed(line):
-    """Whether the note line names the issue it was filed as (filed_note(), the control part's)."""
-    return bool(_control.filed_note().search(line))
 
 
 # GET /perf, /tuning and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
@@ -814,12 +802,15 @@ class Pages:
         was filed."""
         plugin_repo, privacy_hits, board_main, PLUGIN_ROOT, GH_LIMIT = (
             _control.plugin_repo, _control.privacy_hits, _control.board_main, _control.PLUGIN_ROOT, _base.GH_LIMIT)
+        if not user or self.authed() != user:
+            return self.reply(401, 'log in to file a note')
         try:
             repo, hits = plugin_repo(), privacy_hits(body['title'], body['body'])
         except ValueError as e:
             return self.reply(500, f'nothing was filed: {e}')
         if hits:
-            return self.reply(422, 'nothing was filed: the privacy check found ' + '; '.join(hits))
+            n = len(hits)
+            return self.json_reply(422, {'error': f'nothing was filed: the privacy check found {n} {"hit" if n == 1 else "hits"}', 'hits': hits})
         try:
             main = board_main()
         except ValueError as e:

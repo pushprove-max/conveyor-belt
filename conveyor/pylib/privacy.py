@@ -2,18 +2,20 @@
 """Privacy scanner and term masker (conveyor/privacy/check.sh).
 
 Orchestrates argument validation, terms reading, and output formatting in stdlib-only Python while
-retaining jq masking and GNU grep/sed binary-safe scanning verbatim. Never prints matched secret text.
+retaining jq masking and GNU grep/sed binary-safe scanning verbatim. Default output never prints
+matched secret text; --json includes each hit's matched text for callers that show it to the author.
 """
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
 
-USAGE = "usage: check.sh [--terms <file>] [<file>...] | check.sh --terms <file> --mask <key>..."
+USAGE = "usage: check.sh [--terms <file>] [--json] [<file>...] | check.sh --terms <file> --mask <key>..."
 MEDIA_RE = re.compile(r"\.(gif|mp4|png|jpe?g|webm|webp)$", re.IGNORECASE)
 
 # name, extended regular expression, matched with grep -E. An email is a hit unless it is the login of a web address
@@ -50,6 +52,8 @@ PATTERNS = (
     ("token", TOKEN_RX),
 )
 HOME_SED = ":a\ns#([A-Za-z0-9_.~$})*-])/(Users|home)/#\\1/\\2_/#g\nta"
+_NESTED_HOME_PREV_RE = re.compile(rb"[A-Za-z0-9_.~$})*-]")
+_RENAMED_HOME_RE = re.compile(rb"/(Users|home)/(Users|home)_$")
 # Each term as "<grep options>\t<term>", split at its first tab, so a tab or a space in the term is kept. A whole word
 # as grep -w finds it: no word character just before or after it; an empty term (`case:` alone) masks nothing.
 MASK_BUILD_JQ = (
@@ -73,21 +77,32 @@ def _usage():
 
 
 def parse_args(argv):
-    """Parse check.sh CLI arguments. Returns (terms, mask, rest) or None on usage error."""
+    """Parse check.sh CLI arguments. Returns (terms, mask, as_json, rest) or None on usage error."""
     args = list(argv)
     terms = ""
     mask = False
-    if args and args[0] == "--terms":
-        if len(args) < 2:
-            return None
-        terms = args[1]
-        args = args[2:]
+    as_json = False
+    while args:
+        if args[0] == "--terms":
+            if len(args) < 2 or terms:
+                return None
+            terms = args[1]
+            args = args[2:]
+        elif args[0] == "--json":
+            if as_json:
+                return None
+            as_json = True
+            args = args[1:]
+        else:
+            break
     if args and args[0] == "--mask":
-        if not terms or len(args) < 2:
+        if as_json or not terms or len(args) < 2:
             return None
         mask = True
         args = args[1:]
-    return terms, mask, args
+        if "--json" in args:
+            return None
+    return terms, mask, as_json, args
 
 
 def read_terms(path):
@@ -194,14 +209,31 @@ def _keep_email_match(match):
     return not _EMAIL_UNIT_RE.match(match)
 
 
+def _email_pattern(rx):
+    # Take any <scheme>://<userinfo> prefix and trailing : or ...@ with each match so URL logins and git SSH
+    # addresses can be told apart from real email addresses without scanning the rest of the line.
+    return f"({_EMAIL_URL_PRE})?{rx}{_EMAIL_URL_TAIL}"
+
+
+def _home_pipeline(rx, src):
+    # A nested home or Users folder is renamed (home_) first, so the pattern needs no character before the slash:
+    # a match that took that character would take it from the next path too (the : between the exempt dev home and
+    # another user's home in one PATH value).
+    c_env = {**os.environ, "LC_ALL": "C"}
+    stages = [
+        (["sed", "-E", HOME_SED], c_env),
+        (["grep", "-anoE", "--", rx], None),
+        (["grep", "-avE", r"^[0-9]+:/(Users|home)/dev\.*([^A-Za-z0-9._-].*)?$"], None),
+    ]
+    return _run_pipeline(stages, src_path=src)
+
+
 # grep -a: a file holding a NUL or bytes that are not text is still searched line by line; without it grep reports
 # only "binary file matches", and every hit in the file is missed.
 def _scan_pattern(name, rx, src):
     # Each match alone (grep -o, as <line>:<match>), so an exception passes over that match, never its whole line.
     if name == "email":
-        # Take any <scheme>://<userinfo> prefix and trailing : or ...@ with each match so URL logins and git SSH
-        # addresses can be told apart from real email addresses without scanning the rest of the line.
-        raw = _run_pipeline([(["grep", "-anoE", "--", f"({_EMAIL_URL_PRE})?{rx}{_EMAIL_URL_TAIL}", src], None)])
+        raw = _run_pipeline([(["grep", "-anoE", "--", _email_pattern(rx), src], None)])
         found = set()
         for line in raw.split(b"\n"):
             head, sep, match = line.partition(b":")
@@ -209,25 +241,153 @@ def _scan_pattern(name, rx, src):
                 found.add(int(head))
         return [f"{n}: {name}" for n in sorted(found)]
     elif name == "home path":
-        # A nested home or Users folder is renamed (home_) first, so the pattern needs no character before the slash:
-        # a match that took that character would take it from the next path too (the : between the exempt dev home and
-        # another user's home in one PATH value).
-        c_env = {**os.environ, "LC_ALL": "C"}
-        stages = [
-            (["sed", "-E", HOME_SED], c_env),
-            (["grep", "-anoE", "--", rx], None),
-            (["grep", "-avE", r"^[0-9]+:/(Users|home)/dev\.*([^A-Za-z0-9._-].*)?$"], None),
-        ]
-        raw = _run_pipeline(stages, src_path=src)
+        raw = _home_pipeline(rx, src)
     else:
         raw = _run_pipeline([(["grep", "-anE", "--", rx, src], None)])
     return [f"{n}: {name}" for n in sorted(set(_grep_lines(raw)))]
 
 
-def scan_file(src, shown, terms):
+def _split_file_lines(raw_bytes):
+    raw_lines = raw_bytes.split(b"\n")
+    starts = []
+    off = 0
+    for rl in raw_lines:
+        starts.append(off)
+        off += len(rl) + 1
+    return raw_lines, starts
+
+
+def _parse_grep_ob(raw):
+    out = []
+    for line in raw.split(b"\n"):
+        if not line:
+            continue
+        parts = line.split(b":", 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            out.append((int(parts[0]), int(parts[1]), parts[2]))
+    return out
+
+
+def _utf16_len(s):
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _span_to_utf16(raw_line, start_b, end_b):
+    prefix = raw_line[:start_b].decode("utf-8", errors="replace")
+    matched = raw_line[start_b:end_b].decode("utf-8", errors="replace")
+    start = _utf16_len(prefix)
+    return start, start + _utf16_len(matched), matched
+
+
+def _find_home_match(rl, match, pos):
+    # HOME_SED inserts "_" only before "/" after a nested home or Users folder, so a match ending in
+    # "/(Users|home)/(Users|home)_" can come from either literal text or ".../(Users|home)/" in the source line.
+    renamed = match[:-1] + b"/" if _RENAMED_HOME_RE.match(match) else None
+    while True:
+        i_lit = rl.find(match, pos)
+        i_ren = rl.find(renamed, pos) if renamed is not None else -1
+        if i_lit == -1 and i_ren == -1:
+            return None
+        if i_ren != -1 and (i_lit == -1 or i_ren < i_lit):
+            idx, end = i_ren, i_ren + len(match) - 1
+        else:
+            idx, end = i_lit, i_lit + len(match)
+        if idx > 0 and _NESTED_HOME_PREV_RE.match(rl[idx - 1:idx]):
+            pos = idx + 1
+            continue
+        return idx, end
+
+
+def _scan_home_json(shown, rx, src, raw_lines):
+    raw = _home_pipeline(rx, src)
+    hits = []
+    cursors = {}
+    for line in raw.split(b"\n"):
+        head, sep, match = line.partition(b":")
+        if not (sep and head.isdigit() and match):
+            continue
+        n = int(head)
+        if n < 1 or n > len(raw_lines):
+            continue
+        rl = raw_lines[n - 1]
+        found = _find_home_match(rl, match, cursors.get(n, 0))
+        if found is None:
+            raise PrivacyError("privacy: could not locate matched home path")
+        idx, end_b = found
+        cursors[n] = end_b
+        start, end, text = _span_to_utf16(rl, idx, end_b)
+        hits.append({"field": shown, "line": n, "start": start, "end": end, "text": text, "kind": "home path"})
+    return hits
+
+
+def _scan_pattern_json(name, rx, src, shown, raw_lines, starts):
+    if name == "home path":
+        return _scan_home_json(shown, rx, src, raw_lines)
+    pat = _email_pattern(rx) if name == "email" else rx
+    raw = _run_pipeline([(["grep", "-anobE", "--", pat, src], None)])
+    hits = []
+    for n, b_off, match in _parse_grep_ob(raw):
+        if n < 1 or n > len(raw_lines):
+            continue
+        if name == "email" and not _keep_email_match(match):
+            continue
+        rel_start = b_off - starts[n - 1]
+        rel_end = rel_start + len(match)
+        if name == "email" and match.endswith(b":") and not match.endswith(b"@"):
+            rel_end -= 1
+        elif name == "token" and len(match) >= 4 and match[1:4] == b"sk-" and not match[:1].isalnum():
+            rel_start += 1
+        if rel_start < 0 or rel_end <= rel_start or rel_end > len(raw_lines[n - 1]):
+            continue
+        start, end, text = _span_to_utf16(raw_lines[n - 1], rel_start, rel_end)
+        hits.append({"field": shown, "line": n, "start": start, "end": end, "text": text, "kind": name})
+    return hits
+
+
+def _scan_terms_json(src, shown, terms, raw_lines, starts):
+    hits = []
+    for _, opts, term in terms:
+        if b"\0" in term:
+            raise PrivacyError("privacy: the terms file cannot be read")
+        raw = _run_pipeline([(["grep", opts.replace("-anw", "-anobw", 1), "--", term, src], None)])
+        for n, b_off, match in _parse_grep_ob(raw):
+            if n < 1 or n > len(raw_lines):
+                continue
+            rel_start = b_off - starts[n - 1]
+            rel_end = rel_start + len(match)
+            if rel_start < 0 or rel_end <= rel_start or rel_end > len(raw_lines[n - 1]):
+                continue
+            start, end, text = _span_to_utf16(raw_lines[n - 1], rel_start, rel_end)
+            hits.append({"field": shown, "line": n, "start": start, "end": end, "text": text, "kind": "private term"})
+    return hits
+
+
+def _scan_file_json(src, shown, terms, media):
+    with open(src, "rb") as fh:
+        raw_lines, starts = _split_file_lines(fh.read())
+    hits = []
+    for name, rx in PATTERNS:
+        if name == "email" and media:
+            continue
+        hits.extend(_scan_pattern_json(name, rx, src, shown, raw_lines, starts))
+    if terms and not media:
+        hits.extend(_scan_terms_json(src, shown, terms, raw_lines, starts))
+    seen = set()
+    unique = []
+    for h in sorted(hits, key=lambda x: (x["line"], x["start"], x["end"], x["kind"], x["text"])):
+        key = (h["field"], h["line"], h["start"], h["end"], h["text"], h["kind"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(h)
+    return unique
+
+
+def scan_file(src, shown, terms, *, as_json=False):
     """Scan src (shown as shown in output) for built-in patterns and private terms."""
     # Compressed bytes can read as emails or private terms. OCR checks the rendered media where it is made (docs/demo/make.sh).
     media = bool(MEDIA_RE.search(shown))
+    if as_json:
+        return _scan_file_json(src, shown, terms, media)
     hits = []
     for name, rx in PATTERNS:
         if name == "email" and media:
@@ -283,8 +443,9 @@ def run_mask(terms, keys):
     return 0 if proc.returncode == 0 else 2
 
 
-def _scan_inputs(files, terms):
+def _scan_inputs(files, terms, as_json=False):
     hit = 0
+    json_hits = []
     try:
         with tempfile.TemporaryDirectory() as d:
             stdin_tmp = os.path.join(d, "stdin")
@@ -299,13 +460,18 @@ def _scan_inputs(files, terms):
                     return 2
                 else:
                     src = f
-                out = scan_file(src, f, terms)
+                out = scan_file(src, f, terms, as_json=as_json)
                 if out:
-                    sys.stdout.write("\n".join(out) + "\n")
+                    if as_json:
+                        json_hits.extend(out)
+                    else:
+                        sys.stdout.write("\n".join(out) + "\n")
                     hit = 1
     except OSError as e:
         sys.stderr.write(f"privacy: {e}\n")
         return 2
+    if as_json:
+        sys.stdout.write(json.dumps(json_hits, separators=(",", ":")) + "\n")
     return hit
 
 
@@ -313,7 +479,7 @@ def _main(argv=None):
     parsed = parse_args(sys.argv[1:] if argv is None else argv)
     if parsed is None:
         return _usage()
-    terms_path, mask, files = parsed
+    terms_path, mask, as_json, files = parsed
     terms = read_terms(terms_path)
     if mask:
         return run_mask(terms, files)
@@ -322,7 +488,7 @@ def _main(argv=None):
             sys.stderr.write("privacy: no files given and stdin is a terminal; pass file paths, or pipe stdin (or pass -)\n")
             return _usage()
         files = ["-"]
-    return _scan_inputs(files, terms)
+    return _scan_inputs(files, terms, as_json=as_json)
 
 
 def main(argv=None):

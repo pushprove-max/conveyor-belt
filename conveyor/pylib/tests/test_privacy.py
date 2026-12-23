@@ -297,6 +297,142 @@ class PrivacyTests(unittest.TestCase):
             self.assertEqual(p.stdout, b"")
             self.assertIn(b"no PYMOD", p.stderr)
 
+    def test_json_mode_reports_spans_and_default_stays_redacted(self):
+        # Bug it catches (#4010): --json must report exact UTF-16 field/line/start/end/text/kind for private term,
+        # email, home path, and token (stripping delimiters, skipping nested homes, deduplicating) while default output
+        # stays unchanged and never reveals matched text.
+        import json as _json
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "note.txt")
+            terms = os.path.join(d, "terms")
+            tok = "sk-" + "b" * 24
+            email = f"alice{AT}gmail.com"
+            home = f"{H}/alice"
+            lines = [
+                f"note · \U0001f534 {email}: check Zed and zed",
+                f"$C{home} then {home} and {home}",
+                f"KEY={tok}",
+            ]
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+            with open(terms, "w", encoding="utf-8") as fh:
+                fh.write("case:Zed\nzed\n")
+
+            rc_def, out_def, err_def = self._run_main(["--terms", terms, f])
+            self.assertEqual(rc_def, 1)
+            self.assertEqual(err_def, b"")
+            def_text = out_def.decode("utf-8")
+            for secret in (email, home, tok, "Zed", "zed"):
+                self.assertNotIn(secret, def_text)
+
+            rc, out, err = self._run_main(["--terms", terms, "--json", f])
+            self.assertEqual(rc, 1)
+            self.assertEqual(err, b"")
+            hits = _json.loads(out.decode("utf-8"))
+            self.assertNotIn("terms file line", out.decode("utf-8"))
+            got = [(h["field"], h["line"], h["text"], h["kind"]) for h in hits]
+            self.assertEqual(got, [
+                (f, 1, email, "email"),
+                (f, 1, "Zed", "private term"),
+                (f, 1, "zed", "private term"),
+                (f, 2, home, "home path"),
+                (f, 2, home, "home path"),
+                (f, 3, tok, "token"),
+            ])
+            for h in hits:
+                u16 = lines[h["line"] - 1].encode("utf-16-le")
+                sliced = u16[h["start"] * 2:h["end"] * 2].decode("utf-16-le")
+                self.assertEqual(sliced, h["text"], h)
+            # Duplicate real home path hits must occupy distinct offsets, skipping nested $C/home/alice.
+            self.assertLess(hits[3]["end"], hits[4]["start"])
+
+    def test_json_mode_clean_usage_and_errors(self):
+        # Bug it catches (#4010): --json on clean input, invalid flag combinations, or unreadable terms must return
+        # exact exit codes (0, 2, 2) with valid [] JSON on clean and empty stdout on errors, never leaking text.
+        import json as _json
+        with tempfile.TemporaryDirectory() as d:
+            ok = os.path.join(d, "ok")
+            with open(ok, "w", encoding="utf-8") as fh:
+                fh.write("all clean\n")
+            rc, out, err = self._run_main(["--json", ok])
+            self.assertEqual((rc, _json.loads(out.decode("utf-8")), err), (0, [], b""))
+
+            for bad_args in (
+                ("--terms", ok, "--json", "--mask", "k"),
+                ("--terms", ok, "--mask", "k", "--json"),
+                ("--json", "--json", ok),
+                ("--terms", os.path.join(d, "missing"), "--json", ok),
+            ):
+                with self.subTest(args=bad_args):
+                    rc, out, err = self._run_main(bad_args)
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(out, b"")
+                    self.assertNotEqual(err, b"")
+
+            terms = os.path.join(d, "terms")
+            with open(terms, "w", encoding="utf-8") as fh:
+                fh.write("SecretWord\n")
+            p = subprocess.run(
+                ["bash", CHECK_SH, "--json", "--terms", terms],
+                input=f"SecretWord {H}/bob\n".encode("ascii"),
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(p.returncode, 1, p.stderr)
+            self.assertEqual(_json.loads(p.stdout.decode("utf-8")), [
+                {"field": "-", "line": 1, "start": 0, "end": 10, "text": "SecretWord", "kind": "private term"},
+                {"field": "-", "line": 1, "start": 11, "end": 20, "text": f"{H}/bob", "kind": "home path"},
+            ])
+
+    def test_json_mode_home_named_home_or_users(self):
+        # Bug it catches (E2): HOME_SED renames nested /home/ or /Users/ segments to home_/Users_, so --json dropped
+        # paths like /Users/home/notes or /home/home/x and reported them clean instead of matching default output.
+        import json as _json
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "h.txt")
+            lines = [
+                f"{U}/home/notes",
+                f"{H}/home/x",
+                f"{H}/Users/x",
+                f"{U}/Users/x",
+                f"{H}/home/home/x",
+                f"{U}/home_ {U}/home/x",
+                f"{U}/home/x {U}/home_",
+                f"PATH={H}/dev:{U}/home/bin",
+                f"x{U}/home/nested",
+            ]
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+
+            rc_def, out_def, err_def = self._run_main([f])
+            self.assertEqual((rc_def, err_def), (1, b""))
+            def_lines = [int(ln.split(":")[1]) for ln in out_def.decode("utf-8").splitlines()]
+            self.assertEqual(def_lines, [1, 2, 3, 4, 5, 6, 7, 8])
+
+            rc, out, err = self._run_main(["--json", f])
+            self.assertEqual((rc, err), (1, b""))
+            hits = _json.loads(out.decode("utf-8"))
+            self.assertEqual([(h["line"], h["text"], h["kind"]) for h in hits], [
+                (1, f"{U}/home", "home path"),
+                (2, f"{H}/home", "home path"),
+                (3, f"{H}/Users", "home path"),
+                (4, f"{U}/Users", "home path"),
+                (5, f"{H}/home", "home path"),
+                (6, f"{U}/home_", "home path"),
+                (6, f"{U}/home", "home path"),
+                (7, f"{U}/home", "home path"),
+                (7, f"{U}/home_", "home path"),
+                (8, f"{U}/home", "home path"),
+            ])
+            for h in hits:
+                self.assertEqual(lines[h["line"] - 1][h["start"]:h["end"]], h["text"], h)
+
+            with mock.patch.object(privacy, "_find_home_match", return_value=None):
+                rc_err, out_err, err_err = self._run_main(["--json", f])
+                self.assertEqual(rc_err, 2)
+                self.assertEqual(out_err, b"")
+                self.assertIn(b"could not locate matched home path", err_err)
+
 
 if __name__ == "__main__":
     unittest.main()
