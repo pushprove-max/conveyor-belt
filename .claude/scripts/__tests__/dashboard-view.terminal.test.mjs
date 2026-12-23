@@ -5515,11 +5515,14 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
     assert.equal(tab.querySelector('.term-progress'), null);
     assert.equal(rail.querySelector('.term-progress'), null);
 
-    // WebSocket disconnect clears active progress bar and exposes reconnect.
+    // Bug it catches (F1): server WebSocket close left the stale progress bar visible during "Connecting…"
+    // when the ws close handler did not clear entry.progress (unlike Disconnect, which clears it in closeEntryWs).
     adapters[0].emitProgress({ state: 1, value: 55 });
     assert.ok(doc.querySelector('#tab-list .gtab .term-progress'));
-    doc.getElementById('btn-sbar-disconnect').click();
+    sockets[0].close(1000, 'session detached');
     await settle();
+    await settle();
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
     assert.equal(doc.querySelector('#tab-list .gtab .term-progress'), null);
     assert.equal(doc.querySelector('#srail-list .sitem .term-progress'), null);
 
