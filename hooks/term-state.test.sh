@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Tests for hooks/term-state.sh: fast-path socket guards, sanitization, tmux option writes, clear,
+# Tests for hooks/term-state.sh: fast-path socket guards, detail allowlist, tmux option writes, clear,
 # term_tmux_bin() fallback resolution, failure suppression, and claude <event> mapping.
 set -euo pipefail
 
 script=$(cd "${BASH_SOURCE[0]%/*}" && pwd)/term-state.sh
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "${script%/*}/../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
@@ -136,46 +138,73 @@ want=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nAR
 at=$(sed -n 's/^ARG:\([0-9][0-9]*\)$/\1/p' "$T/tmux.log" | tail -n 1)
 [[ $at =~ ^[0-9]{10,}$ ]] || fail "missing epoch timestamp in @conveyor_agent_at: $log"
 
-# Bug caught: CONVEYOR_TERM=1 and CONVEYOR_TERM_SOCKET allow custom owned sockets.
+# Bug caught: CONVEYOR_TERM=1 alone (or with mismatched CONVEYOR_TERM_SOCKET) must not allow custom sockets,
+# while exact CONVEYOR_TERM_SOCKET matches allow custom owned sockets.
 reset_logs
-CONVEYOR_TERM=1 CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" TMUX="$alt_sock,1,0" TMUX_PANE=%3 \
-  bash "$script" set working
-eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "CONVEYOR_TERM=1 writes to custom socket"
+CONVEYOR_TERM=1 CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM_SOCKET TMUX="$alt_sock,1,0" TMUX_PANE=%3 \
+  PATH="$T/spy:$PATH" bash "$script" set working
+[ ! -e "$T/spy.log" ] || fail "CONVEYOR_TERM=1 alone bypassed socket check: $(cat "$T/spy.log")"
+CONVEYOR_TERM=1 CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" TMUX="$other_sock,1,0" TMUX_PANE=%3 \
+  PATH="$T/spy:$PATH" bash "$script" set working
+[ ! -e "$T/spy.log" ] || fail "CONVEYOR_TERM=1 with mismatched CONVEYOR_TERM_SOCKET wrote: $(cat "$T/spy.log")"
 reset_logs
 CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$alt_sock,1,0" TMUX_PANE=%3 \
   bash "$script" set idle
 eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "CONVEYOR_TERM_SOCKET writes to exact matching socket"
 
-# Bug caught: unsanitized detail leaks control, bidi, zero-width, uncollapsed whitespace, or >40 chars.
-detail_in=$(printf ' \x07\x1b\x7f\u0085\u009b\u00ad\u034f\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u202a\u202e\u2060\u2064\u2066\u2069\ufeffa\tb\nc   d  ')
-reset_logs
-CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
-  bash "$script" set waiting "$detail_in"
-got_detail=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
-eq "$got_detail" "a b c d" "control/bidi/zero-width stripped and whitespace collapsed"
+# Bug caught (#4015 D2): a personal tmux server inheriting CONVEYOR_TERM=1 and CONVEYOR_TERM_SOCKET
+# must receive no @conveyor_* option when term-state.sh runs inside one of its panes.
+if real_tmux=$(command -v tmux 2>/dev/null); then
+  personal_sock=$T/personal/tmux.sock
+  fifo=$T/personal.fifo
+  mkdir -p "$T/personal"
+  mkfifo "$fifo"
+  trap 'env -u TMUX "$real_tmux" -N -S "$personal_sock" kill-server >/dev/null 2>&1 || true; rm -rf "$T" "/tmp/ct-test-$$"' EXIT
+  env -u TMUX CONVEYOR_TERM=1 CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
+    "$real_tmux" -S "$personal_sock" -f /dev/null start-server \; \
+    set-option -s exit-empty off \; set-option -gw remain-on-exit on \; \
+    new-session -d -s personal \
+    "bash -c 'bash \"\$1\" set waiting permission; printf \"%s|%s|%s|%s\\n\" \"\${CONVEYOR_TERM:-}\" \"\${CONVEYOR_TERM_SOCKET:-}\" \"\${TMUX%%,*}\" \"\${TMUX_PANE:-}\" > \"\$2\"' _ '$script' '$fifo'" \
+    || fail "could not start personal tmux server"
+  IFS='|' read -r got_ct got_cts got_tmux_sock got_pane < <(timeout "$(loadlimit 10)" cat "$fifo") \
+    || fail "personal tmux pane did not finish"
+  eq "$got_ct" "1" "personal pane inherited CONVEYOR_TERM=1"
+  eq "$got_cts" "$alt_sock" "personal pane inherited CONVEYOR_TERM_SOCKET"
+  eq "$got_tmux_sock" "$personal_sock" "personal pane TMUX points at personal server"
+  [ -n "$got_pane" ] || fail "personal pane had empty TMUX_PANE"
+  # Confirm server stayed alive so show-options reads live state rather than failing on an exited server.
+  env -u TMUX "$real_tmux" -N -S "$personal_sock" display-message -p '#{pid}' >/dev/null \
+    || fail "personal tmux server exited before options were inspected"
+  pane_opts=$(env -u TMUX "$real_tmux" -N -S "$personal_sock" show-options -t "$got_pane") \
+    || fail "could not read personal pane options"
+  global_opts=$(env -u TMUX "$real_tmux" -N -S "$personal_sock" show-options -g) \
+    || fail "could not read personal global options"
+  server_opts=$(env -u TMUX "$real_tmux" -N -S "$personal_sock" show-options -s) \
+    || fail "could not read personal server options"
+  for scope_opts in "$pane_opts" "$global_opts" "$server_opts"; do
+    case $scope_opts in
+      *@conveyor_*) fail "personal tmux server received @conveyor_* option: $scope_opts" ;;
+    esac
+  done
+  env -u TMUX "$real_tmux" -N -S "$personal_sock" kill-server >/dev/null 2>&1 || true
+fi
 
-# All-stripped detail becomes empty string.
-reset_logs
-CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
-  bash "$script" set waiting "$(printf ' \x07\u200b\u202e\t ')"
-got_empty=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
-eq "$got_empty" "" "detail with only control/bidi/zero-width/whitespace becomes empty"
-
-# 40-char cap on multibyte UTF-8 and trailing-space trim after truncation.
-utf8_in=$(printf 'é%.0s' {1..50})
-reset_logs
-CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
-  bash "$script" set working "$utf8_in"
-got_utf8=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
-got_len=$(jq -rn --arg s "$got_utf8" '$s | length')
-eq "$got_len" "40" "multibyte UTF-8 detail capped at 40 code points"
-
-space_cut="$(printf 'a%.0s' {1..39}) b"
-reset_logs
-CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
-  bash "$script" set working "$space_cut"
-got_cut=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
-eq "$got_cut" "$(printf 'a%.0s' {1..39})" "trailing space trimmed after 40-char cap"
+# Bug caught (#4015 D5): detail must use the fixed allowlist (permission, question, auth);
+# any unknown word, whitespace, newline, or control junk must be written as empty string.
+for allowed_d in permission question auth; do
+  reset_logs
+  CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
+    bash "$script" set waiting "$allowed_d"
+  got_detail=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
+  eq "$got_detail" "$allowed_d" "allowlisted detail '$allowed_d' preserved"
+done
+for bad_d in "unknown" "perm" "PERMISSION" "permission " $'permission\n' $' \x07\u200b\u202e\t ' ""; do
+  reset_logs
+  CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
+    bash "$script" set waiting "$bad_d"
+  got_detail=$(awk '/^ARG:@conveyor_agent_detail$/{getline; sub(/^ARG:/,""); print}' "$T/tmux.log")
+  eq "$got_detail" "" "non-allowlisted detail written as empty"
+done
 
 # Bug caught: clear must unset all three options in one tmux call.
 reset_logs

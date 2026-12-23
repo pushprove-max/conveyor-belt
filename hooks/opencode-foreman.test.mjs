@@ -606,8 +606,8 @@ test('opencode-foreman emits live state transitions and ignores child sessions',
   ])
 })
 
-// Bug caught (#4005): opencode-hook.sh state must run before interactive.sh (working outside Foreman/repo pack),
-// flatten multiline details, clear options, and be a zero-write no-op when TMUX is unset.
+// Bug caught (#4005, #4015): opencode-hook.sh state must run before interactive.sh (working outside Foreman/repo pack),
+// preserve allowlisted details, clear non-allowlisted details, clear options, and be a zero-write no-op when TMUX is unset.
 test('opencode-hook.sh state writes to conveyor-term tmux socket before sourcing interactive.sh', t => {
   const tmp = mkdtempSync(join(tmpdir(), 'oc-state-'))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
@@ -635,14 +635,23 @@ test('opencode-hook.sh state writes to conveyor-term tmux socket before sourcing
   assert.equal(runState({ TMUX: '', TMUX_PANE: '%1' }, { state: 'working', detail: '' }), '')
   assert.equal(childProcess.execFileSync('test', ['!', '-e', log]).length, 0)
 
-  // Non-repo cwd proves interactive.sh was bypassed.
+  // Non-repo cwd proves interactive.sh was bypassed; unknown/multiline detail becomes empty.
   assert.equal(
     runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_1', cwd: tmp, state: 'waiting', detail: 'perm\nline\t2' }),
     '',
   )
   const waitingLog = readFileSync(log, 'utf8')
   assert.match(waitingLog, /ARG:@conveyor_agent_state\nARG:waiting\n/)
-  assert.match(waitingLog, /ARG:@conveyor_agent_detail\nARG:perm line 2\n/)
+  assert.match(waitingLog, /ARG:@conveyor_agent_detail\nARG:\n/)
+
+  writeFileSync(log, '')
+  assert.equal(
+    runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { session_id: 'ses_1', cwd: tmp, state: 'waiting', detail: 'permission' }),
+    '',
+  )
+  const permLog = readFileSync(log, 'utf8')
+  assert.match(permLog, /ARG:@conveyor_agent_state\nARG:waiting\n/)
+  assert.match(permLog, /ARG:@conveyor_agent_detail\nARG:permission\n/)
 
   writeFileSync(log, '')
   assert.equal(runState({ TMUX: `${sock},1,0`, TMUX_PANE: '%8' }, { state: 'clear' }), '')

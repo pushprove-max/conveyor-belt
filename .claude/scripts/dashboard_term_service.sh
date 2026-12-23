@@ -369,10 +369,20 @@ term_lock_release() {
 # shellcheck source=dashboard_term_probe.sh
 . "$(dirname "${BASH_SOURCE[0]}")/dashboard_term_probe.sh"
 
-# term_render_config [tmux_bin] -- prints the managed tmux configuration for conveyor-term.
+# term_render_config [tmux_bin] [socket_path] -- prints the managed tmux configuration for conveyor-term.
 term_render_config() {
-  local bin=${1:-} default_term tf=RGB:usstyle
+  local bin=${1:-} sock=${2:-} default_sock='' default_term tf=RGB:usstyle
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
+  if [ -n "$sock" ]; then
+    sock=$(CONVEYOR_TERM_SOCKET="$sock" term_socket_path) || return 1
+  elif [ -n "${CONVEYOR_TERM_SOCKET:-}${CONVEYOR_TERM_SOCKET_DIR:-}" ]; then
+    sock=$(term_socket_path) || return 1
+  else
+    sock=$(term_socket_path 2>/dev/null) || sock=''
+  fi
+  if [ -n "$sock" ]; then
+    default_sock=$(CONVEYOR_TERM_SOCKET='' CONVEYOR_TERM_SOCKET_DIR='' term_socket_path 2>/dev/null) || default_sock=''
+  fi
   default_term=$(term_default_terminal)
   cat <<EOF
 # Managed by Conveyor standalone terminal service ($TERM_SERVICE_NAME)
@@ -391,6 +401,9 @@ set-option -s set-clipboard on
 set-option -g default-terminal "$default_term"
 set-environment -g CONVEYOR_TERM 1
 EOF
+  if [ -n "$sock" ] && [ "$sock" != "$default_sock" ]; then
+    printf "set-environment -g CONVEYOR_TERM_SOCKET '%s'\n" "${sock//\'/"'\\''"}"
+  fi
   if term_probe_window_size "$bin"; then
     printf 'set-option -gw window-size latest\n'
   fi
@@ -414,9 +427,9 @@ source-file -q ~/.tmux.conf
 EOF
 }
 
-# term_write_config [config_path] [tmux_bin] -- atomically writes the managed 0600 tmux config.
+# term_write_config [config_path] [tmux_bin] [socket_path] -- atomically writes the managed 0600 tmux config.
 term_write_config() {
-  local cfg=${1:-} bin=${2:-} tmp
+  local cfg=${1:-} bin=${2:-} sock=${3:-} tmp
   [ -n "$cfg" ] || cfg=$(term_config_path) || return 1
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
   term_verify_path_safe "$cfg" || return 1
@@ -426,7 +439,7 @@ term_write_config() {
   fi
   mkdir -p -- "${cfg%/*}" || return 1
   tmp=$(umask 077 && mktemp "${cfg}.new.XXXXXX") || return 1
-  if ! term_render_config "$bin" > "$tmp" || ! chmod 600 "$tmp" || ! mv -f "$tmp" "$cfg"; then
+  if ! term_render_config "$bin" "$sock" > "$tmp" || ! chmod 600 "$tmp" || ! mv -f "$tmp" "$cfg"; then
     rm -f "$tmp"
     return 1
   fi
@@ -441,17 +454,18 @@ term_reload_config() {
 
 # term_write_config_reload [config_path] [tmux_bin] -- writes managed tmux config and reloads an active server.
 term_write_config_reload() {
-  local cfg=${1:-} bin=${2:-} sock='' sock_dir=''
+  local cfg=${1:-} bin=${2:-} sock='' sock_dir='' reload=0
   [ -n "$cfg" ] || cfg=$(term_config_path) || return 1
   [ -n "$bin" ] || bin=$(term_tmux_bin) || return 1
-  term_write_config "$cfg" "$bin" || return 1
   if [ -n "${CONVEYOR_TERM_SOCKET:-}${CONVEYOR_TERM_SOCKET_DIR:-}" ]; then
     sock=$(term_socket_path) || return 1
+    reload=1
   elif [ -z "${1:-}${CONVEYOR_TERM_CONFIG:-}" ]; then
-    sock=$(term_socket_path 2>/dev/null) || return 0
-  else
-    return 0
+    sock=$(term_socket_path 2>/dev/null) || sock=''
+    [ -z "$sock" ] || reload=1
   fi
+  term_write_config "$cfg" "$bin" "$sock" || return 1
+  [ "$reload" -eq 1 ] || return 0
   sock_dir=${sock%/*}
   [ -e "$sock" ] || [ -L "$sock" ] || return 0
   term_verify_socket_dir "$sock_dir" || return 1
@@ -662,7 +676,7 @@ term_run() {
     rc=1
   fi
   if [ "$rc" -eq 0 ]; then
-    term_write_config "$cfg" "$bin" || rc=1
+    term_write_config "$cfg" "$bin" "$sock" || rc=1
   fi
   if [ "$rc" -eq 0 ]; then
     env -u TMUX "$bin" -S "$sock" -f "$cfg" -D &
@@ -722,7 +736,7 @@ term_install() {
     term_lock_acquire "$sock_dir" || exit 1
     locked=1
     term_verify_socket_file "$sock" || exit 1
-    term_write_config "$cfg" "$bin" || exit 1
+    term_write_config "$cfg" "$bin" "$sock" || exit 1
     term_reload_config "$sock" "$cfg" "$bin" || exit 1
     unit=$(term_unit_path) || exit 1
     if [ -L "$unit" ] || [ -d "$unit" ]; then
@@ -844,7 +858,7 @@ term_ensure_server() {
       exit 0
     fi
     cfg=$(term_config_path) || exit 1
-    term_write_config "$cfg" "$bin" || exit 1
+    term_write_config "$cfg" "$bin" "$sock" || exit 1
     term_has_systemd_unit || unit_rc=$?
     [ "$unit_rc" -eq 2 ] && exit 1
     if [ "$unit_rc" -eq 0 ]; then
