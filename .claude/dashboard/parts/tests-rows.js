@@ -275,17 +275,33 @@
     }
     const ul = h('ul', 'tests-runs tests-fail-list');
     ul.setAttribute('aria-label', `Failed test steps of ${f.file}, newest first`);
-    xs.flatMap(partsOf).forEach((x) => {
-      const li = h('li', 'tests-fail');
-      li.dataset.verdict = x.verdict === null ? 'none' : x.verdict;
-      li.dataset.item = `${x.time}|${x.issue}|${li.dataset.verdict}`;  // its key (PLACE): a newer failure comes above it
-      // partsOf() gives each verdict its own line, so the line's cases all have its verdict.
-      li.append(h('span', 'board-from', S.ctx.when(x.time)), ' · ', h('span', 'board-label', kindSaid(x.verdict)), ' · card ', S.ctx.issueLink(x), ` · ${casesSaid(x)}`);
-      if (!readOnly) {
-        // Debug, on each case of the line: the "Debug a case" box opens under this list (parts/tests-debug.js).
-        const dbg = h('span', 'tests-debug-cases');
-        list(x.cases).filter((c) => typeof c === 'string').forEach((c) => dbg.append(' ', debugBtn(f.file, c, 'failures')));
-        li.append(dbg);
+    const openOuts = new Set(S.el ? Array.from(S.el.querySelectorAll('details.tests-fail-out[open]'), (d) => d.dataset.item) : []);
+    xs.forEach((step) => {
+      const stepKey = `${step.time ?? ''}|${step.issue ?? ''}|${step.card ?? ''}`;
+      const li = h('li', 'tests-fail-step');
+      li.dataset.item = `step|${stepKey}`;
+      partsOf(step).forEach((x) => {
+        const line = h('div', 'tests-fail');
+        line.dataset.verdict = x.verdict === null ? 'none' : x.verdict;
+        line.dataset.item = `${x.time}|${x.issue}|${line.dataset.verdict}`;  // its key (PLACE): a newer failure comes above it
+        // partsOf() gives each verdict its own line, so the line's cases all have its verdict.
+        line.append(h('span', 'board-from', S.ctx.when(x.time)), ' · ', h('span', 'board-label', kindSaid(x.verdict)), ' · card ', S.ctx.issueLink(x), ` · ${casesSaid(x)}`);
+        if (!readOnly) {
+          // Debug, on each case of the line: the "Debug a case" box opens under this list (parts/tests-debug.js).
+          const dbg = h('span', 'tests-debug-cases');
+          list(x.cases).filter((c) => typeof c === 'string').forEach((c) => dbg.append(' ', debugBtn(f.file, c, 'failures')));
+          line.append(dbg);
+        }
+        li.append(line);
+      });
+      if (typeof step.tail === 'string' && step.tail.trim()) {
+        const det = h('details', 'tests-fail-out'), outKey = `out|${dk(f.file)}|${stepKey}`;
+        det.dataset.item = outKey;
+        det.open = openOuts.has(outKey);
+        det.append(h('summary', 'tests-fail-out-sum', 'Show output · End of failed output'), h('pre', 'tests-out', step.tail));
+        li.append(det);
+      } else {
+        li.append(h('p', 'board-from tests-fail-no-out', 'No output kept'));
       }
       ul.append(li);
     });

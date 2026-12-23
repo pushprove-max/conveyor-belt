@@ -809,3 +809,88 @@ test('Expanded row tabs: lazily constructs only the active pane while preserving
   assert.equal(detail.querySelector('[data-act="issue-body"]').value, 'Edited custom draft body',
     'Optimize draft body survives switching away from Overview and back');
 });
+
+// Bug it catches: Overview → Failures dropped retained failure output, duplicated the disclosure per verdict line
+// when partsOf() split one step, closed an opened disclosure on live redraws, or parsed tail text as HTML.
+test('File Explorer Overview → Failures: shows one collapsed text-only output disclosure per step and keeps it open on redraw', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const d = snap();
+  const f = d.panels.tests.data.tests.files.find((x) => x.file === MERGE);
+  const rawTail = 'Assertion failed\n<img src=x onerror=alert(1)>\n<script>window.__xss=1</script>';
+  f.failures = [
+    { card: 'c-1', issue: 501, url: `${P}/501`, time: at(2), verdict: 'main', cases: ['main_case', 'flaky_case'],
+      caseVerdicts: { main_case: 'main', flaky_case: 'flaky' }, tail: rawTail },
+    { card: 'c-2', issue: 502, url: `${P}/502`, time: at(4), verdict: 'flaky', cases: ['old_case'], tail: null },
+    { card: 'c-3', issue: 503, url: `${P}/503`, time: at(6), verdict: 'flaky', cases: ['blank_case'], tail: '   ' },
+  ];
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const detail = TA.open(w, MERGE);
+  const steps = () => Array.from(detail.querySelectorAll('.tests-fail-step'));
+  assert.equal(steps().length, 3, 'one step wrapper per failed test step');
+
+  // Mixed-verdict step renders two verdict lines but exactly one collapsed disclosure with literal escaped text.
+  const [mixed, older, blank] = steps();
+  assert.equal(mixed.querySelectorAll('.tests-fail').length, 2, 'partsOf() splits mixed-verdict step into two lines');
+  assert.equal(mixed.querySelectorAll('details.tests-fail-out').length, 1, 'mixed-verdict step shows output disclosure once');
+  const det = mixed.querySelector('details.tests-fail-out');
+  assert.equal(det.open, false, 'output disclosure starts collapsed');
+  assert.equal(det.querySelector('summary').textContent, 'Show output · End of failed output');
+  const pre = det.querySelector('pre.tests-out');
+  assert.equal(pre.textContent, rawTail, 'output text matches raw tail verbatim');
+  assert.equal(pre.children.length, 0, 'output pre contains no parsed HTML elements');
+  assert.equal(w.__xss, undefined, 'script tag inside tail was not executed');
+  assert.ok(det.dataset.item, 'disclosure has a stable data-item key');
+
+  // Older null-tail and whitespace-tail steps show "No output kept" with no disclosure toggle.
+  for (const [label, el] of [['null tail', older], ['whitespace tail', blank]]) {
+    assert.equal(el.querySelector('details.tests-fail-out'), null, `${label} omits disclosure toggle`);
+    assert.match(el.querySelector('.tests-fail-no-out').textContent, /No output kept/, `${label} shows No output kept`);
+  }
+
+  // Opening the disclosure keeps it expanded across live redraws, including a prepended step and updated tail.
+  const key = det.dataset.item;
+  det.querySelector('summary').click();
+  assert.equal(det.open, true, 'clicking summary opens the disclosure');
+  const updatedTail = `${rawTail}\nre-run line`;
+  f.failures = [
+    { card: 'c-0', issue: 500, url: `${P}/500`, time: at(1), verdict: 'flaky', cases: ['new_case'], tail: 'new failure' },
+    { ...f.failures[0], tail: updatedTail },
+    f.failures[1],
+    f.failures[2],
+  ];
+  next(w, d);
+  const kept = detail.querySelector(`details.tests-fail-out[data-item="${key}"]`);
+  assert.ok(kept, 'disclosure keeps the same data-item after a newer failure is prepended');
+  assert.equal(kept.open, true, 'opened disclosure stays expanded across live redraw');
+  assert.equal(kept.querySelector('pre.tests-out').textContent, updatedTail, 'live redraw updates text-only output');
+  assert.equal(detail.querySelectorAll('.tests-fail-step')[0].querySelector('details.tests-fail-out').open, false,
+    'newly prepended failure disclosure starts collapsed');
+
+  // Collapsing the disclosure keeps it closed on the next live redraw.
+  kept.querySelector('summary').click();
+  assert.equal(kept.open, false, 'clicking summary again closes the disclosure');
+  next(w, d);
+  assert.equal(detail.querySelector(`details.tests-fail-out[data-item="${key}"]`).open, false,
+    'closed disclosure stays closed across live redraw');
+});
+
+// Bug it catches: historical deleted files either hid retained failure output or exposed Debug/action buttons when
+// showing it inline.
+test('History view: deleted historical file shows read-only failure output without Debug or action buttons', () => {
+  const { d, DELETED } = splitSnap();
+  const del = d.panels.tests.data.tests.files.find((x) => x.file === DELETED);
+  del.failures[0].tail = 'old fail line\n<b>not bold</b>';
+  const w = v2({ query: '?tab=tests&view=history' }); deliver(w, d);
+  const hist = tp(w).querySelector('.tests-historical');
+  hist.querySelector('[data-act="open"]').click();
+  const detail = hist.querySelector('.tests-historical-open');
+  const det = detail.querySelector('details.tests-fail-out');
+  assert.ok(det, 'deleted historical file shows output disclosure for retained tail');
+  assert.equal(det.open, false, 'historical output disclosure starts collapsed');
+  det.querySelector('summary').click();
+  const pre = det.querySelector('pre.tests-out');
+  assert.equal(pre.textContent, 'old fail line\n<b>not bold</b>', 'historical output shows raw text');
+  assert.equal(pre.children.length, 0, 'historical output escapes markup as text');
+  const forbidden = ['judge', 'optimize', 'fix-failures', 'run', 'more', 'debug-case', 'flaky-back', 'optimize-verdict', 'stop'];
+  forbidden.forEach((act) => assert.equal(detail.querySelector(`[data-act="${act}"]`), null, `read-only detail must not render ${act}`));
+});

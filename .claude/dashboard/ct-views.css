@@ -259,6 +259,15 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-why { font-size: var(--fs-xs); color: var(--muted); }
 .tests-progress { width: 12ch; }
 .tests-out { max-height: 24em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-xs); margin: 0; }
+/* Inline failure output disclosure on Overview → Failures: one per failed test step, reusing .tests-out. */
+.tests-fail-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); min-width: 0; }
+.tests-fail { min-width: 0; overflow-wrap: anywhere; }
+.tests-fail-out { min-width: 0; }
+.tests-fail-out-sum { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
+.tests-fail-out-sum:hover, .tests-fail-out-sum:focus-visible { color: var(--text); }
+.tests-fail-out > .tests-out { margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-2); background: var(--surface-2); border-radius: var(--radius-sm); }
+.tests-fail-no-out { font-size: var(--fs-xs); margin: 0; }
+@media (max-width: 700px) { .tests-fail-out-sum { padding: var(--sp-1) 0; } }
 .tests-body { width: 100%; font-family: inherit; }
 /* A judge's or explain's text, formatted (issue 74): the page's own font, at most about 80 characters a line. */
 .tests-md { max-width: 80ch; font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }

@@ -3792,6 +3792,10 @@ control tests on the same build machine failed with it and no change on main to 
 to it, explains the failure. Fails often does not count it. Overview of an open row lists the failed steps, each row
 with its time, its card, and a verdict with the cases that have it. A step whose cases have several verdicts can show
 as several rows, for example one case as "failed on main too" and another as "caught a card change".
+Each failed step with kept output has a collapsed **Show output · End of failed output** toggle that opens the end of
+that step's failed output in a scrollable text box. A step split into several verdict rows shows that toggle once.
+The box stays open when the Board refreshes. It can include output from another file in the same step when no output
+was kept for this file alone. Older failures with no kept output show "No output kept" and no toggle.
 
 To fix a file that fails often, open its row and click **Fix failures**. The button shows when the file has a flaky or
 main failure. It opens the same issue preview as Optimize, with the title "Fix the failures of the test file
@@ -4048,7 +4052,7 @@ these are the test files that the review of its card named.
 A test file deleted from `main` outside Optimize is not in the File Explorer table. It does not count in the Explorer
 figures or the Tests tab badge, and it has no selection checkbox. It appears under **Deleted from main** in the view of
 the edits, separate from **Removed by Optimize**. Click its name to open its read-only history. You can inspect its
-runs, Timeline, test edits, past Judge reports and mutation records, with no action buttons that run or change the file.
+runs, Timeline, test edits, past Judge reports, mutation records and kept failure output, with no action buttons that run or change the file.
 
 Recent actions is closed until you open it. Its heading shows how many actions run and how many are queued. It lists
 the test actions, the Optimize issues and the cards with no GitHub issue, newest first, each with its state. A test
