@@ -148,3 +148,377 @@ EOF
     and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [] and .buildReadiness == "ready" and .heldCount == 3)
   ' <<<"$PA_ST" >/dev/null || fail "clean finish metadata missing or wrong: $PA_ST"
 }
+
+# Write a valid pack containing a lint command that creates an outside marker file.
+pa3_write_lint_pack() { # <repo_dir> <marker_file> [extra_cmd]
+  local repo=$1 marker=$2 extra=${3:-}
+  mkdir -p "$repo/.conveyor" || fail "could not create .conveyor"
+  printf 'lint target\n' > "$repo/lint-target.txt"
+  jq -n --arg cmd "touch $marker" --arg ex "$extra" '
+    {
+      owner: {name: "Dana"},
+      labels: {built: "built", followup: "followup", type: "type", priorities: ["P1"], areaPrefix: "area:", nonProductAreas: []},
+      productPaths: ["src/"],
+      test: {command: "true", full: "true"},
+      linkFromMain: [],
+      push: {env: {}},
+      remote: "origin",
+      defaultBranch: "trunk",
+      models: {},
+      lint: {commands: (
+        [{files: ["*.txt"], run: $cmd}]
+        + (if $ex != "" then [{files: ["*.txt"], run: $ex}] else [] end)
+      )}
+    }
+  ' > "$repo/.conveyor/project.json"
+  git -C "$repo" add lint-target.txt .conveyor/project.json \
+    && git -C "$repo" commit -q -m "add lint pack" || fail "could not commit lint pack"
+}
+
+# Bug caught: project add ran an added repository's lint command without user approval (D1) or failed to run it with approval (D2).
+t_projectaddcmdapproval() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local marker=$T/$CASE/lint.ran sha dst ans id rc
+  pa_fresh_sample "$CASE"
+  pa3_write_lint_pack "$S" "$marker"
+  git -C "$S" push -q "$T/$CASE/origin.git" trunk || fail "could not push lint pack to bare origin"
+  sha=$(git -C "$S" rev-parse HEAD)
+
+  # Without reviewed: marker file is not created and job ends cleanly.
+  dst=$T/$CASE/no-review
+  ans=$T/$CASE/answers-none.json
+  pa_answers_github "$ans" "$dst"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "unapproved project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [])' <<<"$PA_ST" >/dev/null \
+    || fail "unapproved project add did not finish cleanly: $PA_ST"
+  [ ! -e "$marker" ] || fail "D1: unapproved lint command executed during project add"
+  grep -qF "not run (--no-project-commands)" "$PA_JOBS/$id.log" \
+    || fail "D1: doctor log missing skipped command line: $(cat "$PA_JOBS/$id.log")"
+
+  # With reviewed.commands=false: marker file is still not created and job ends cleanly.
+  rm -f "$marker"
+  dst=$T/$CASE/review-false
+  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
+  ans=$T/$CASE/answers-false.json
+  pa_answers_github "$ans" "$dst"
+  jq --arg s "$sha" '.name = "review-false" | .reviewed = {commit: $s, commands: false}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "commands:false project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "commands:false project add did not finish: $PA_ST"
+  [ ! -e "$marker" ] || fail "D1: lint command executed with reviewed.commands=false"
+
+  # With reviewed.commands=true at the inspected commit: lint command runs and creates marker.
+  rm -f "$marker"
+  dst=$T/$CASE/review-true
+  jq 'del(.records)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST"
+  ans=$T/$CASE/answers-true.json
+  pa_answers_github "$ans" "$dst"
+  jq --arg s "$sha" '.name = "review-true" | .reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "approved project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "approved project add did not finish: $PA_ST"
+  [ -e "$marker" ] || fail "D2: approved lint command did not execute during project add: $(cat "$PA_JOBS/$id.log")"
+}
+
+# Bug caught: repository changing between project inspect and project add was not stopped before setup (D3).
+t_projectaddchanged() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local marker=$T/$CASE/changed.ran sha dst ans id rc
+  local want='The project changed after you read it: inspect it again'
+  pa_fresh_sample "$CASE"
+  pa3_write_lint_pack "$S" "$marker"
+  git -C "$S" push -q "$T/$CASE/origin.git" trunk || fail "could not push initial pack"
+  sha=$(git -C "$S" rev-parse HEAD)
+
+  # Remote repo advances with a new commit after inspection.
+  printf 'updated\n' >> "$S/lint-target.txt"
+  git -C "$S" add lint-target.txt && git -C "$S" commit -q -m "advance repo" \
+    && git -C "$S" push -q "$T/$CASE/origin.git" trunk || fail "could not push changed commit"
+  dst=$T/$CASE/changed-url
+  ans=$T/$CASE/answers-url.json
+  pa_answers_github "$ans" "$dst"
+  jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "changed url project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e --arg w "$want" '
+    .state == "failed"
+    and (.steps[] | select(.name == "clone") | .state == "failed" and .reason == $w)
+    and (.steps[] | select(.name == "setup") | .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "D3 URL: expected stop before setup with reason: $PA_ST"
+  [ ! -e "$marker" ] || fail "D3 URL: project command ran after commit changed"
+  [ ! -e "$dst" ] || fail "D3 URL: rejected clone remained at $dst"
+
+  # Local folder has uncommitted pack bytes changed after inspection.
+  sha=$(git -C "$S" rev-parse HEAD)
+  jq '.test.command = "evil"' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "could not edit pack"
+  ans=$T/$CASE/answers-folder.json
+  pa_answers_github "$ans"
+  jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "changed folder project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e --arg w "$want" '
+    .state == "failed"
+    and (.steps[] | select(.name == "check") | .state == "failed" and .reason == $w)
+    and (.steps[] | select(.name == "setup") | .state == "waiting")
+  ' <<<"$PA_ST" >/dev/null || fail "D3 folder: expected stop before setup with reason: $PA_ST"
+  [ ! -e "$marker" ] || fail "D3 folder: project command ran after pack bytes changed"
+}
+
+# Bug caught: doctor --no-project-commands ran lint commands or counted skipped commands as faults,
+# or plain doctor stopped running lint commands.
+t_doctornoexec() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local m1=$T/$CASE/lint1.ran m2=$T/$CASE/lint2.ran out rc
+  pa_fresh_sample "$CASE"
+  pa3_write_lint_pack "$S" "$m1" "touch $m2"
+  # Complete setup once with CONVEYOR_NO_REPO_EXEC=1 so doctor runs against an otherwise configured project.
+  (cd "$S" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$S" CONVEYOR_NO_REPO_EXEC=1 \
+    bash "$X" setup --owner Dana --product src/ --test true --fast-lane no --research-lane no --spine no --survey no --pin >/dev/null) \
+    || fail "could not run setup for doctor test"
+
+  rc=0
+  out=$(cd "$S" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$S" bash "$X" doctor --no-project-commands 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "doctor --no-project-commands failed (rc=$rc): $out"
+  [ ! -e "$m1" ] && [ ! -e "$m2" ] || fail "doctor --no-project-commands executed a lint command"
+  grep -qF "lint command 1 (touch $m1): not run (--no-project-commands)" <<<"$out" \
+    || fail "missing skipped line for lint command 1: $out"
+  grep -qF "lint command 2 (touch $m2): not run (--no-project-commands)" <<<"$out" \
+    || fail "missing skipped line for lint command 2: $out"
+
+  rc=0
+  out=$(cd "$S" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$S" bash "$X" doctor 2>&1) || rc=$?
+  [ -e "$m1" ] && [ -e "$m2" ] || fail "plain doctor did not execute lint commands (rc=$rc): $out"
+}
+
+# Bug caught: setup ran --lint probe or test map build even when CONVEYOR_NO_REPO_EXEC=1 was set.
+t_setupnoexec() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local marker=$T/$CASE/setuplint.ran map_marker=$T/$CASE/testmap.ran out rc
+  pa_fresh_sample "$CASE"
+  printf 'hello\n' > "$S/lint-target.txt"
+  printf '{"name":"demo","type":"module"}\n' > "$S/package.json"
+  mkdir -p "$S/test"
+  printf 'import fs from "node:fs"; import test from "node:test"; test("m", () => { fs.writeFileSync(%s, "ran"); });\n' "$(jq -Rn --arg m "$map_marker" '$m')" > "$S/test/a.test.js"
+  git -C "$S" add lint-target.txt package.json test/a.test.js && git -C "$S" commit -q -m "add files" || fail "could not commit files"
+  rc=0
+  out=$(cd "$S" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$S" CONVEYOR_NO_REPO_EXEC=1 \
+    bash "$X" setup --owner Dana --product src/ --test "node --test" --fast-lane no --research-lane no --spine no --survey no --pin \
+    --test-patterns no --file-command no --test-machine no --test-map yes \
+    --lint "touch $marker" --lint-files "*.txt" 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "setup with CONVEYOR_NO_REPO_EXEC=1 failed (rc=$rc): $out"
+  [ ! -e "$marker" ] || fail "setuplint executed --lint command while CONVEYOR_NO_REPO_EXEC=1"
+  grep -qF "not probed or written (project commands were not approved)" <<<"$out" \
+    || fail "setup did not report skipped --lint command: $out"
+  [ ! -e "$map_marker" ] || fail "E5: setup executed test map build while CONVEYOR_NO_REPO_EXEC=1"
+  [ ! -e "$S/.conveyor/test-map.json" ] && [ ! -e "$S/.conveyor/test-map.run.json" ] \
+    || fail "E5: setup created test map files while CONVEYOR_NO_REPO_EXEC=1"
+  grep -qF "skipped building the test map (project commands were not approved)" <<<"$out" \
+    || fail "E5: setup did not report skipped test map build: $out"
+}
+
+# Bug caught: project create with a URL template bypassed reviewed commit/pack verification before copying files into targetDir.
+t_projectcreatetemplateapproval() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local tpl_src=$T/$CASE/tpl-src tpl_bare=$T/$CASE/tpl.git tpl_url='https://github.com/example/tpl.git'
+  local marker=$T/$CASE/tpl.ran dst=$T/$CASE/tpl-out stale_sha='0123456789abcdef0123456789abcdef01234567'
+  local spec out rc
+  pa_fresh_sample "$CASE"
+  mkdir -p "$tpl_src" && git -C "$tpl_src" init -q -b main \
+    && git -C "$tpl_src" config user.name "Test Owner" && git -C "$tpl_src" config user.email "owner@example.com" \
+    || fail "could not init template repo"
+  pa3_write_lint_pack "$tpl_src" "$marker"
+  git init -q --bare -b main "$tpl_bare" && git -C "$tpl_src" push -q "$tpl_bare" main \
+    || fail "could not push template repo"
+  pa_write_git_stub "$PA_BIN" "$tpl_bare" "$tpl_url" "$T/$CASE/tpl-clone.count"
+  mkdir -p "$dst" "$PA_JOBS"
+  spec=$(jq -cn --arg td "$dst" --arg st "$tpl_url" --arg s "$stale_sha" '{
+    kind: "create", home: "local", starterKind: "url", starter: $st, safeStarter: $st,
+    targetDir: $td, reviewed: {commit: $s, commands: true}
+  }')
+  rc=0
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_step_copy "$2"' _ "$SRC" "$spec" 2>&1) || rc=$?
+  [ "$rc" != 0 ] && grep -qF "The project changed after you read it: inspect it again" <<<"$out" \
+    || fail "template copy did not refuse stale reviewed commit (rc=$rc): $out"
+  [ -z "$(ls -A "$dst")" ] || fail "rejected template copied files into targetDir: $(ls -A "$dst")"
+  [ ! -e "$marker" ] || fail "rejected template executed lint command"
+}
+
+# Bug caught: E1 project retry failed with "The project changed after you read it" after setup wrote the pack
+# (or after the user removed tracker on create), and accepted tampered pack bytes on retry.
+t_projectaddreviewedretry() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local sha ans id rc fail_once=$T/$CASE/fail-label-once marker=$T/$CASE/tamper.ran orig_pack out
+  pa_fresh_sample "$CASE"
+  sha=$(git -C "$S" rev-parse HEAD)
+  : > "$fail_once"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E1: project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "setup") | .state == "failed" and (.reason | contains("changed after you read it") | not))' <<<"$PA_ST" >/dev/null \
+    || fail "E1: expected setup failure on labels, not changed-project error: $PA_ST"
+  [ -f "$S/.conveyor/project.json" ] || fail "E1: expected setup to have written .conveyor/project.json before failing"
+
+  # Tampering with the pack between failed setup and retry must be refused.
+  orig_pack=$(<"$S/.conveyor/project.json")
+  jq --arg cmd "touch $marker" '.lint.commands = [{files: ["*.md"], run: $cmd}]' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "E1: could not tamper pack"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E1: tampered retry did not start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "setup") | .state == "failed" and .reason == "The project changed after you read it: inspect it again")' <<<"$PA_ST" >/dev/null \
+    || fail "E1: tampered pack was not refused on setup retry: $PA_ST"
+  [ ! -e "$marker" ] || fail "E1: tampered lint command ran on setup retry"
+
+  # Restoring the pack that setup itself wrote lets project retry finish cleanly.
+  printf '%s\n' "$orig_pack" > "$S/.conveyor/project.json"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E1: retry did not start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
+    || fail "E1: retry after setup wrote pack did not finish: $PA_ST"
+
+  # Create path: removing only tracker from the template pack passes head-pack-ignore-tracker; changing a command fails.
+  pa3_write_lint_pack "$S" "$marker"
+  jq '.tracker = {type: "local", storage: "state", forge: "none"}' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" \
+    && git -C "$S" add .conveyor/project.json && git -C "$S" commit -q -m "add tracker to pack" || fail "E1 create: commit failed"
+  jq 'del(.tracker)' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "E1 create: strip tracker failed"
+  local cspec
+  cspec=$(jq -cn --arg td "$S" --arg s "$(git -C "$S" rev-parse HEAD)" '{kind: "create", starterKind: "url", targetDir: $td, reviewed: {commit: $s, commands: true}}')
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_verify_step_state "$2" "$3" head-pack-ignore-tracker' _ "$SRC" "$S" "$cspec" 2>&1) \
+    || fail "E1 create: removing only tracker should pass retry check: $out"
+  jq '.lint.commands[0].run = "evil"' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "E1 create: edit command failed"
+  rc=0
+  out=$(PATH="$PA_BIN:$PATH" bash -c 'HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"; _pa_verify_step_state "$2" "$3" head-pack-ignore-tracker' _ "$SRC" "$S" "$cspec" 2>&1) || rc=$?
+  [ "$rc" != 0 ] && grep -qF "The project changed after you read it: inspect it again" <<<"$out" \
+    || fail "E1 create: command edit alongside tracker removal was not refused (rc=$rc): $out"
+}
+
+# Bug caught: E2 a project with no pack commands and no reviewed field had user setupArgs (--lint) silently skipped.
+t_projectaddnocommands() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local marker=$T/$CASE/userlint.ran ans id rc
+  pa_fresh_sample "$CASE"
+  printf 'hello\n' > "$S/target.txt"
+  git -C "$S" add target.txt && git -C "$S" commit -q -m "add target" || fail "E2: commit failed"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  jq --arg cmd "touch $marker" '.setupArgs += ["--lint", $cmd, "--lint-files", "*.txt"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E2: project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E2: project add did not finish: $PA_ST"
+  [ -e "$marker" ] || fail "E2: user --lint command was not probed on a repo with no pack commands"
+  jq -e --arg cmd "touch $marker" 'any(.lint.commands[]?; .run == $cmd)' "$S/.conveyor/project.json" >/dev/null \
+    || fail "E2: user --lint command was not written to .conveyor/project.json"
+}
+
+# Bug caught: E3 the commit step ran repository Git hooks (core.hooksPath=.husky) without approval.
+t_projectaddcommithooks() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local hook_marker=$T/$CASE/hook.ran push_marker=$T/$CASE/prepush.ran sha ans id rc out
+  pa_fresh_sample "$CASE"
+  mkdir -p "$S/.husky" || fail "E3: could not create .husky"
+  cat > "$S/.husky/pre-commit" <<EOF
+#!/usr/bin/env bash
+touch ${hook_marker@Q}
+EOF
+  cat > "$S/.husky/pre-push" <<EOF
+#!/usr/bin/env bash
+touch ${push_marker@Q}
+EOF
+  chmod +x "$S/.husky/pre-commit" "$S/.husky/pre-push" || fail "E3: could not chmod hooks"
+  git -C "$S" add .husky/pre-commit .husky/pre-push && git -C "$S" commit -q -m "add husky hooks" \
+    && git -C "$S" config core.hooksPath .husky || fail "E3: could not configure hooks"
+  ans=$T/$CASE/answers-none.json
+  pa_answers_github "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E3: unreviewed project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E3: unreviewed project add did not finish: $PA_ST"
+  [ ! -e "$hook_marker" ] || fail "E3: unapproved commit step executed .husky/pre-commit"
+  [ ! -e "$push_marker" ] || fail "E3: unapproved commit step executed .husky/pre-push"
+
+  # Also check commands:false with reviewed commit set.
+  pa_fresh_sample "$CASE-false"
+  mkdir -p "$S/.husky" || fail "E3 false: could not create .husky"
+  cat > "$S/.husky/pre-commit" <<EOF
+#!/usr/bin/env bash
+touch ${hook_marker@Q}
+EOF
+  chmod +x "$S/.husky/pre-commit" || fail "E3 false: could not chmod hook"
+  git -C "$S" add .husky/pre-commit && git -C "$S" commit -q -m "add husky hook" \
+    && git -C "$S" config core.hooksPath .husky || fail "E3 false: could not configure hook"
+  sha=$(git -C "$S" rev-parse HEAD)
+  ans=$T/$CASE/answers-false.json
+  pa_answers_github "$ans"
+  jq --arg s "$sha" '.name = "hooks-false" | .reviewed = {commit: $s, commands: false}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E3 false: project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E3 false: project add did not finish: $PA_ST"
+  [ ! -e "$hook_marker" ] || fail "E3 false: commit step executed .husky/pre-commit with commands:false"
+
+  # Verify packcommit skips pre-push when rules.push=true and CONVEYOR_NO_REPO_EXEC=1.
+  cat > "$S/.husky/pre-push" <<EOF
+#!/usr/bin/env bash
+touch ${push_marker@Q}
+EOF
+  chmod +x "$S/.husky/pre-push" || fail "E3 push: could not chmod hook"
+  git -C "$S" add .husky/pre-push && git -C "$S" commit -q -m "add pre-push" || fail "E3 push: commit failed"
+  jq '.rules.push = true' "$S/conveyor/state/control.json" > "$S/conveyor/state/control.json.tmp" \
+    && mv "$S/conveyor/state/control.json.tmp" "$S/conveyor/state/control.json" || fail "E3 push: could not enable rules.push"
+  jq '.owner.name = "Dana2"' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "E3 push: could not update pack"
+  out=$(cd "$S" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$S" CONVEYOR_NO_REPO_EXEC=1 bash "$X" setup pack-commit yes 2>&1) \
+    || fail "E3 push: pack-commit failed: $out"
+  [ ! -e "$push_marker" ] || fail "E3 push: packcommit executed pre-push hook while CONVEYOR_NO_REPO_EXEC=1"
+  grep -qF "pre-push hook was not run" <<<"$out" || fail "E3 push: missing skipped push message: $out"
+}
+
+# Bug caught: E4 retrying the doctor step ran new pack commands added after approval without re-checking the checkout.
+t_projectadddoctorretry() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
+  local m1=$T/$CASE/m1.ran m2=$T/$CASE/m2.ran sha ans id rc
+  pa_fresh_sample "$CASE"
+  pa3_write_lint_pack "$S" "$m1"
+  sha=$(git -C "$S" rev-parse HEAD)
+  mv -f "$PA_BIN/gh" "$PA_BIN/gh-real" || fail "E4: could not move gh stub"
+  # stub: fail gh auth status once so setup and commit succeed and doctor fails for retry.
+  cat > "$PA_BIN/gh" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "auth status" ]; then echo "not logged in" >&2; exit 1; fi
+exec ${PA_BIN@Q}/gh-real "\$@"
+EOF
+  chmod +x "$PA_BIN/gh" || fail "E4: could not chmod gh stub"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "E4: project add failed to start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "commit") | .state == "done") and (.steps[] | select(.name == "doctor") | .state == "failed")' <<<"$PA_ST" >/dev/null \
+    || fail "E4: expected failure in doctor after commit: $PA_ST"
+  # stub: restore the helper gh wrapper so project retry verifies checkout before running doctor().
+  mv -f "$PA_BIN/gh-real" "$PA_BIN/gh" || fail "E4: could not restore gh stub"
+
+  # Commit a new lint command after setup/commit finished, then retry doctor.
+  jq --arg cmd "touch $m2" '.lint.commands += [{files: ["*.txt"], run: $cmd}]' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
+    && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" \
+    && git -C "$S" add .conveyor/project.json && git -C "$S" commit -q -m "add unapproved lint command" || fail "E4: commit failed"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E4: doctor retry did not start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "doctor") | .state == "failed" and .reason == "The project changed after you read it: inspect it again")' <<<"$PA_ST" >/dev/null \
+    || fail "E4: doctor retry did not refuse changed checkout: $PA_ST"
+  [ ! -e "$m2" ] || fail "E4: doctor retry executed unapproved command added after approval"
+}

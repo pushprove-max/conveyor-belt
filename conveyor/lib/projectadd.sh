@@ -477,6 +477,7 @@ _pa_step_check() { # <spec_json>
     root=$(git -C "$source" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git repository: $source"; return 1; }
     root=$(p_realpath "$root") || root=$source
     [ "$dir" = "$root" ] || { echo "targetDir $dir does not match repository root $root"; return 1; }
+    _pa_verify_reviewed "$root" "$spec" || return 1
     local st_out='' st_err='' st_err_f='' st_rc=0
     st_err_f=$(mktemp "$PA_DIR/git-status.XXXXXX") || { echo "could not read git status of $root"; return 1; }
     st_out=$(git -C "$root" status --porcelain 2>"$st_err_f") || st_rc=$?
@@ -582,6 +583,15 @@ _pa_step_clone() { # <spec_json>
       echo "clone failed: $(_pa_redact "${err//$'\n'/; }")"
       return 1
     fi
+    if ! err=$(_pa_verify_reviewed "$dir" "$spec"); then
+      if _pa_clear_dir_contents "$dir"; then
+        [ -z "${PA_W_ID:-}" ] || rm -f "$(_pa_clone_marker_path "$PA_W_ID")"
+      else
+        echo "could not clear partial clone folder $dir"
+      fi
+      printf '%s\n' "$err"
+      return 1
+    fi
     echo "cloned into $dir"
     return 0
   fi
@@ -598,6 +608,11 @@ _pa_step_clone() { # <spec_json>
   if ! err=$(_pa_git_clone "$source" "$tmp"); then
     rm -rf -- "$tmp" || echo "could not remove partial clone folder $tmp"
     echo "clone failed: $(_pa_redact "${err//$'\n'/; }")"
+    return 1
+  fi
+  if ! err=$(_pa_verify_reviewed "$tmp" "$spec"); then
+    rm -rf -- "$tmp" || echo "could not remove partial clone folder $tmp"
+    printf '%s\n' "$err"
     return 1
   fi
   if [ -e "$dir" ] || [ -L "$dir" ]; then
@@ -654,69 +669,32 @@ _pa_step_credential() { # <spec_json>
   fi
 }
 
-_pa_step_setup() { # <spec_json>
-  local spec=$1 dir name='' kind='' home='' tjson='' exp='' tmp='' rc=0 msg=''
-  local -a sargs=()
-  IFS=$'\037' read -r dir name kind home < <(
-    jq -r '[.targetDir, .name // "", .kind // "", .home // ""] | join("\u001f")' <<<"$spec"
-  )
-  msg=$(_pa_check_machine "$dir" "$spec" 2>&1) || { echo "$msg"; return 1; }
-  if [ "$kind" = url ] && jq -e '.checkTracker == null' <<<"$spec" >/dev/null 2>&1; then
-    msg=$(_pa_check_tracker "$spec" "$dir" folder) || { echo "$msg"; return 1; }
-  fi
-  mapfile -d '' -t sargs < <(jq -j '.setupArgs[] | . + "\u0000"' <<<"$spec")
-  ! _pa_auto_pin_local "$spec" || sargs+=(--pin)
-  tjson=$(jq -c '.tracker // empty' <<<"$spec")
-  if [ "$kind" = create ]; then
-    if [ -z "$tjson" ] && [ "$home" = local ]; then
-      tjson='{"type":"local","storage":"state","forge":"none"}'
-    fi
-    if [ -f "$dir/.conveyor/project.json" ] && jq -e 'has("tracker")' "$dir/.conveyor/project.json" >/dev/null 2>&1; then
-      if [ -n "$tjson" ]; then
-        exp=$tjson
-        [ "$home" != local ] || exp=$(jq -c '. + {forge: "none"}' <<<"$exp") || return 1
-        if ! jq -en --argjson tr "$exp" --slurpfile pk "$dir/.conveyor/project.json" '$pk[0].tracker == $tr' >/dev/null 2>&1; then
-          echo "$dir/.conveyor/project.json already has a tracker block that differs from the project's tracker; remove tracker from $dir/.conveyor/project.json and run project retry"
-          return 1
-        fi
-      else
-        echo "$dir/.conveyor/project.json already has a tracker block; remove tracker from $dir/.conveyor/project.json and run project retry"
-        return 1
-      fi
-    fi
-  fi
-  if [ -n "$tjson" ]; then
-    tmp=$(mktemp "$PA_DIR/tracker-setup.XXXXXX") || { echo "could not create temporary tracker config"; return 1; }
-    chmod 600 "$tmp" && printf '%s\n' "$tjson" > "$tmp" || { rm -f "$tmp"; echo "could not write temporary tracker config"; return 1; }
-    sargs+=(--tracker-file "$tmp")
-  fi
-  (cd "$dir" && CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
-  [ -z "$tmp" ] || rm -f "$tmp"
+_pa_step_preset() { # <spec_json>
+  local dir preset kind='' rc=0
+  IFS=$'\037' read -r dir preset kind < <(jq -r '[.targetDir, .preset, .kind // ""] | join("\u001f")' <<<"$spec")
+  if [ "$kind" = create ]; then _pa_verify_step_state "$dir" "$spec" head-pack-only || return 1
+  else _pa_verify_step_state "$dir" "$spec" || return 1; fi
+  (cd "$dir" && CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" preset apply "$preset") || rc=$?
+  _pa_save_reviewed_state "$dir" "$spec" || return 1
   return "$rc"
 }
 
-_pa_step_preset() { # <spec_json>
-  local dir preset
-  dir=$(jq -r '.targetDir' <<<"$spec")
-  preset=$(jq -r '.preset' <<<"$spec")
-  (cd "$dir" && CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" preset apply "$preset")
-}
-
 _pa_step_commit() { # <spec_json>
-  local spec=$1 dir cp
-  dir=$(jq -r '.targetDir' <<<"$spec")
-  cp=$(jq -r 'if .commitPack == false then "false" else "true" end' <<<"$spec")
+  local spec=$1 dir cp kind='' rc=0
+  IFS=$'\037' read -r dir cp kind < <(jq -r '[.targetDir, (if .commitPack == false then "false" else "true" end), .kind // ""] | join("\u001f")' <<<"$spec")
   if [ "$cp" = false ]; then
     echo "skipped (commitPack is false)"
     return 0
   fi
-  (cd "$dir" && CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" setup pack-commit yes)
-}
-
-_pa_step_doctor() { # <spec_json>
-  local dir
-  dir=$(jq -r '.targetDir' <<<"$spec")
-  (cd "$dir" && CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" doctor)
+  if [ "$kind" = create ]; then _pa_verify_step_state "$dir" "$spec" head-pack-only || return 1
+  else _pa_verify_step_state "$dir" "$spec" || return 1; fi
+  if _pa_explicitly_approved "$spec"; then
+    (cd "$dir" && CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" setup pack-commit yes) || rc=$?
+  else
+    (cd "$dir" && CONVEYOR_MAIN=$dir CONVEYOR_NO_REPO_EXEC=1 "$BASH" "$HERE/conveyor.sh" setup pack-commit yes) || rc=$?
+  fi
+  [ "$rc" != 0 ] || _pa_save_reviewed_state "$dir" "$spec" allow-head-move || return 1
+  return "$rc"
 }
 
 _pa_close_lock() {
@@ -869,6 +847,8 @@ project_add() { # <folder | address> --answers <file> [--token-stdin]
   _pa_enqueue_job "$spec" "$has_tok"
 }
 
+# shellcheck source=projectreview.sh
+. "${BASH_SOURCE[0]%/*}/projectreview.sh"
 # shellcheck source=projectcreate.sh
 . "${BASH_SOURCE[0]%/*}/projectcreate.sh"
 

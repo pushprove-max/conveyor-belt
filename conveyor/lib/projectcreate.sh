@@ -98,8 +98,8 @@ _pa_ensure_copy_parent() { # <root_dir> <rel_path>
   done
 }
 
-_pa_copy_template_url() { # <target_dir> <starter_url> <safe_starter>
-  local dir=$1 starter=$2 safe_starter=$3 tmp='' src_dir='' err='' entry='' meta='' rel='' mode='' f='' dst='' parent='' pass='' i=0 count=0
+_pa_copy_template_url() { # <target_dir> <starter_url> <safe_starter> <spec_json>
+  local dir=$1 starter=$2 safe_starter=$3 spec=${4:-'{}'} tmp='' src_dir='' err='' entry='' meta='' rel='' mode='' f='' dst='' parent='' pass='' i=0 count=0
   local -a modes=() rels=()
   local -A symlinks=()
   tmp=$(mktemp -d "$PA_DIR/template.XXXXXX") || { echo "could not create temporary template folder"; return 1; }
@@ -107,6 +107,11 @@ _pa_copy_template_url() { # <target_dir> <starter_url> <safe_starter>
   if ! err=$(_pa_git_remote 60 clone --depth 1 --single-branch -- "$starter" "$src_dir" 2>&1); then
     rm -rf -- "$tmp"
     echo "could not clone template $safe_starter: $(_pa_redact_url_text "${err//$'\n'/; }" "$starter" "$safe_starter")"
+    return 1
+  fi
+  if ! err=$(_pa_verify_reviewed "$src_dir" "$spec"); then
+    rm -rf -- "$tmp"
+    printf '%s\n' "$err"
     return 1
   fi
   if ! git -C "$src_dir" ls-files -s -z >"$tmp/files"; then
@@ -206,7 +211,7 @@ _pa_step_copy() { # <spec_json>
       echo "copied $count starter file(s) into $dir"
       ;;
     url)
-      _pa_copy_template_url "$dir" "$starter" "$safe_starter"
+      _pa_copy_template_url "$dir" "$starter" "$safe_starter" "$1"
       ;;
     *)
       echo "unsupported starterKind '$starter_kind'"

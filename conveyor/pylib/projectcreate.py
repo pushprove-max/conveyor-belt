@@ -7,11 +7,12 @@ import sys
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from . import projectreview
 from .forge.slug import parse_remote, redact_remote_url
 from .tracker import cli as tracker_cli
 from .tracker.base import TrackerError
 
-_CREATE_KEYS = frozenset({"setupArgs", "tracker", "authRef", "preset", "commitPack"})
+_CREATE_KEYS = frozenset({"setupArgs", "tracker", "authRef", "preset", "commitPack", "reviewed"})
 _STARTERS = frozenset({"node", "python"})
 
 
@@ -182,6 +183,7 @@ def cmd_validate_create(
     commit_pack = data.get("commitPack", True)
     if not isinstance(commit_pack, bool):
         raise usage_error("commitPack must be a boolean")
+    reviewed = projectreview.validate_reviewed(data.get("reviewed"), usage_error)
     source, safe_source, repo_dir, tracker, check_tracker, auth_ref = _resolve_home_fields(
         home_kind, url, raw_name, data, has_token, usage_error, validate_auth_ref_spec, validate_add_tracker
     )
@@ -203,6 +205,7 @@ def cmd_validate_create(
         "authRef": auth_ref,
         "preset": preset,
         "commitPack": commit_pack,
+        "reviewed": reviewed,
     }
     sys.stdout.write(json.dumps(payload) + "\n")
     return 0

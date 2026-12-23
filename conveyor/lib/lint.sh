@@ -802,13 +802,20 @@ lintprobe() { # <command json> <scratch folder>
 }
 
 # doctor's probe of the pack's lint commands (lintprobe), one line each: `lint command <n> (<run>): <result>`.
-lintdoctor() {
-  local l c n=0 t
+# With --no-project-commands, skips every runnable command (.run) and prints `not run (--no-project-commands)` instead.
+lintdoctor() { # [--no-project-commands]
+  local no_cmd=0 l c n=0 t=''
+  [ "${1:-}" != --no-project-commands ] || no_cmd=1
   packget lint l || { echo "missing: a readable lint field in the pack $PACK; fix: correct it"; return 1; }
   [ -n "$l" ] || return 0
-  t=$(mktemp -d) || return 1
   while IFS= read -r c; do
-    n=$((n + 1)); echo "lint command $n ($(jq -r "$LINTRUN" <<<"$c")): $(lintprobe "$c" "$t")"
+    n=$((n + 1))
+    if [ "$no_cmd" = 1 ] && jq -e '.run | strings | select(. != "")' <<<"$c" >/dev/null 2>&1; then
+      echo "lint command $n ($(jq -r "$LINTRUN" <<<"$c")): not run (--no-project-commands)"
+    else
+      [ -n "$t" ] || t=$(mktemp -d) || return 1
+      echo "lint command $n ($(jq -r "$LINTRUN" <<<"$c")): $(lintprobe "$c" "$t")"
+    fi
   done < <(jq -c '.commands // [] | .[]' <<<"$l")
-  rm -rf "$t"
+  [ -z "$t" ] || rm -rf "$t"
 }

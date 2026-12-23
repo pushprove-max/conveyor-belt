@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from pylib import local_checkout, project
+from pylib import local_checkout, project, projectreview
 from pylib.forge.base import ForgeError
 from pylib.tracker import linear_config
 
@@ -624,6 +624,233 @@ class ProjectUnitTests(unittest.TestCase):
                         json.dump(bad_spec, fh)
                     with self.assertRaises(project._UsageError):
                         project._cmd_check_tracker(["--spec", spec])
+
+    def test_extract_pack_commands_lists_all_runnable_fields(self):
+        # Bug caught: project inspect omitted runnable pack command fields (lint, test, setup, release, checks, land.parse)
+        # or treated built-in lint size entries as shell commands.
+        self.assertEqual(projectreview.extract_pack_commands({}), [])
+        pack = {
+            "test": {
+                "command": "pytest",
+                "fileCommand": "pytest -q",
+                "poolCommand": "pool.py",
+                "checkCommand": "check.sh",
+                "main": "pytest --all",
+                "full": "pytest --full",
+                "changed": "changed.sh",
+                "wholeCommands": ["npm test", "yarn test"],
+            },
+            "worktree": {"setup": "npm ci"},
+            "coverageMap": {"command": "cov.sh", "file": "map.json"},
+            "release": {"after": "notify.sh", "versionCommand": "bump.sh {version}"},
+            "review": {"screenshots": {"dir": "shots", "command": "shots.sh"}},
+            "lint": {
+                "commands": [
+                    {"files": ["*.py"], "run": "ruff check {files}"},
+                    {"files": ["*.py"], "size": {"file": 1000, "exempt": "exempt.txt"}},
+                ]
+            },
+            "checks": {"run": ["c1.sh", "c2.sh"], "progress": "prog.sh"},
+            "land": {"parse": {"*.sh": "bash -n"}},
+        }
+        got = projectreview.extract_pack_commands(pack)
+        self.assertEqual(
+            got,
+            [
+                {"field": "test.command", "command": "pytest"},
+                {"field": "test.fileCommand", "command": "pytest -q"},
+                {"field": "test.poolCommand", "command": "pool.py"},
+                {"field": "test.checkCommand", "command": "check.sh"},
+                {"field": "test.main", "command": "pytest --all"},
+                {"field": "test.full", "command": "pytest --full"},
+                {"field": "test.changed", "command": "changed.sh"},
+                {"field": "worktree.setup", "command": "npm ci"},
+                {"field": "coverageMap.command", "command": "cov.sh"},
+                {"field": "release.after", "command": "notify.sh"},
+                {"field": "release.versionCommand", "command": "bump.sh {version}"},
+                {"field": "review.screenshots.command", "command": "shots.sh"},
+                {"field": "test.wholeCommands[0]", "command": "npm test"},
+                {"field": "test.wholeCommands[1]", "command": "yarn test"},
+                {"field": "lint.commands[0].run", "command": "ruff check {files}"},
+                {"field": "checks.run[0]", "command": "c1.sh"},
+                {"field": "checks.run[1]", "command": "c2.sh"},
+                {"field": "checks.progress", "command": "prog.sh"},
+                {"field": "land.parse.*.sh", "command": "bash -n"},
+            ],
+        )
+        # Array form of checks is also reported.
+        self.assertEqual(
+            projectreview.extract_pack_commands({"checks": ["a.sh", "b.sh"]}),
+            [{"field": "checks[0]", "command": "a.sh"}, {"field": "checks[1]", "command": "b.sh"}],
+        )
+
+    def test_validate_reviewed_allowlist(self):
+        # Bug caught: malformed reviewed objects (short/uppercase SHA, non-bool commands, missing/extra keys) passed validation.
+        sha40 = "a" * 40
+        sha64 = "b" * 64
+        self.assertIsNone(projectreview.validate_reviewed(None, project._UsageError))
+        self.assertEqual(
+            projectreview.validate_reviewed({"commit": sha40, "commands": True}, project._UsageError),
+            {"commit": sha40, "commands": True},
+        )
+        self.assertEqual(
+            projectreview.validate_reviewed({"commit": sha64, "commands": False}, project._UsageError),
+            {"commit": sha64, "commands": False},
+        )
+        for bad in (
+            True,
+            [],
+            {},
+            {"commit": sha40},
+            {"commands": True},
+            {"commit": sha40, "commands": True, "extra": 1},
+            {"commit": "a" * 39, "commands": True},
+            {"commit": "A" * 40, "commands": True},
+            {"commit": sha40, "commands": "yes"},
+            {"commit": sha40, "commands": 1},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(project._UsageError):
+                projectreview.validate_reviewed(bad, project._UsageError)
+
+    def test_verify_reviewed_checkout_detects_commit_and_pack_changes(self):
+        # Bug caught: changed commit SHA, edited/added/deleted pack bytes, or symlinked pack escaped verification.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "repo")
+            os.makedirs(os.path.join(repo, ".conveyor"))
+            pack_path = os.path.join(repo, ".conveyor", "project.json")
+            env = {**os.environ, "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+            def git(*args):
+                return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+            git("init", "-q", "-b", "main")
+            with open(os.path.join(repo, "README.md"), "w", encoding="utf-8") as fh:
+                fh.write("hello\n")
+            git("add", "README.md")
+            git("commit", "-q", "-m", "no-pack")
+            sha_nopack = git("rev-parse", "HEAD")
+            self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_nopack), (True, ""))
+            with open(pack_path, "w", encoding="utf-8") as fh:
+                fh.write("{}\n")
+            self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_nopack), (False, projectreview.CHANGED_MSG))
+            git("add", ".conveyor/project.json")
+            git("commit", "-q", "-m", "with-pack")
+            sha_pack = git("rev-parse", "HEAD")
+            self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_pack), (True, ""))
+            self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_nopack), (False, projectreview.CHANGED_MSG))
+            with open(pack_path, "w", encoding="utf-8") as fh:
+                fh.write('{"changed":true}\n')
+            self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_pack), (False, projectreview.CHANGED_MSG))
+            os.unlink(pack_path)
+            self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_pack), (False, projectreview.CHANGED_MSG))
+            outside = os.path.join(tmp, "outside.json")
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("{}\n")
+            os.symlink(outside, pack_path)
+            self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_pack), (False, projectreview.CHANGED_MSG))
+
+    def test_validate_add_and_create_handle_reviewed(self):
+        # Bug caught: _validate-add or _validate-create dropped or rejected valid reviewed, or accepted invalid reviewed.
+        sha = "c" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "repo")
+            os.mkdir(repo)
+            ans = os.path.join(tmp, "answers.json")
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({"reviewed": {"commit": sha, "commands": False}}, fh)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                rc = project._cmd_validate_add([repo, "--answers", ans])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out.getvalue())["reviewed"], {"commit": sha, "commands": False})
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                rc = project._cmd_validate_create([
+                    "--name", "demo",
+                    "--folder", os.path.join(tmp, "new-demo"),
+                    "--starter", "node",
+                    "--home", "local",
+                    "--answers", ans,
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out.getvalue())["reviewed"], {"commit": sha, "commands": False})
+            with open(ans, "w", encoding="utf-8") as fh:
+                json.dump({"reviewed": {"commit": "short", "commands": True}}, fh)
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_add([repo, "--answers", ans])
+            with self.assertRaises(project._UsageError):
+                project._cmd_validate_create([
+                    "--name", "demo",
+                    "--folder", os.path.join(tmp, "new-demo"),
+                    "--starter", "node",
+                    "--home", "local",
+                    "--answers", ans,
+                ])
+
+    def test_has_pack_commands_and_saved_state_and_ignore_tracker(self):
+        # Bug caught: E1/E2/E4 helpers misclassified packs with no commands, rejected tracker-only removal on create,
+        # or accepted a changed commit, tampered pack bytes, or malformed saved state file.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "repo")
+            os.mkdir(repo)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.com")
+            self.assertFalse(projectreview.has_pack_commands(repo))
+            pack_dir = os.path.join(repo, ".conveyor")
+            os.mkdir(pack_dir)
+            pack_path = os.path.join(pack_dir, "project.json")
+            with open(pack_path, "w", encoding="utf-8") as fh:
+                json.dump({"owner": {"name": "Dana"}, "tracker": {"type": "local"}, "lint": {"commands": []}}, fh)
+            self.assertFalse(projectreview.has_pack_commands(repo))
+            with open(pack_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "owner": {"name": "Dana"},
+                        "tracker": {"type": "local"},
+                        "lint": {"commands": [{"files": ["*.py"], "run": "ruff check {files}"}]},
+                    },
+                    fh,
+                )
+            self.assertTrue(projectreview.has_pack_commands(repo))
+            git("add", ".conveyor/project.json")
+            git("commit", "-q", "-m", "pack")
+            state = projectreview.read_reviewed_state(repo)
+            assert state is not None
+            state_path = os.path.join(tmp, "reviewed-state.json")
+            with open(state_path, "w", encoding="utf-8") as fh:
+                json.dump(state, fh)
+            self.assertEqual(projectreview.verify_saved_state(repo, state_path), (True, ""))
+            with open(pack_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "owner": {"name": "Dana"},
+                        "lint": {"commands": [{"files": ["*.py"], "run": "ruff check {files}"}]},
+                    },
+                    fh,
+                )
+            self.assertEqual(projectreview.verify_saved_state(repo, state_path), (False, projectreview.CHANGED_MSG))
+            self.assertEqual(projectreview.verify_pack_matches_head_ignore_tracker(repo), (True, ""))
+            with open(pack_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "owner": {"name": "Dana"},
+                        "lint": {"commands": [{"files": ["*.py"], "run": "evil"}]},
+                    },
+                    fh,
+                )
+            self.assertEqual(
+                projectreview.verify_pack_matches_head_ignore_tracker(repo), (False, projectreview.CHANGED_MSG)
+            )
+            with open(pack_path, "w", encoding="utf-8") as fh:
+                fh.write("{not json")
+            self.assertTrue(projectreview.has_pack_commands(repo))
+            bad_state = os.path.join(tmp, "bad-state.json")
+            with open(bad_state, "w", encoding="utf-8") as fh:
+                json.dump({**state, "extra": 1}, fh)
+            self.assertEqual(projectreview.verify_saved_state(repo, bad_state), (False, projectreview.CHANGED_MSG))
 
 
 if __name__ == "__main__":

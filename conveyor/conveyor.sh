@@ -197,7 +197,7 @@ cmd bench bench.sh 'bench drift [<engine commit>] | bench swe <1-500> [--arm <ar
 cmd setup setup.sh 'setup [--questions --json] [--owner <name>] [--product <path>]... [--test <command>] [--tracker-file <file>] [--survey yes|no] [--test-patterns yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--matt-skills yes|no] [--pin] [--foreman]'
 cmd setup setup.sh 'setup pack-commit [yes | no]'
 cmd setup setup.sh 'setup desktop'
-cmd doctor doctor.sh 'doctor'
+cmd doctor doctor.sh 'doctor [--no-project-commands]'
 cmd lint lint.sh 'lint'
 cmd precheck precheck.sh 'precheck [<issue> <reply file>]'
 cmd size size.sh 'size --list'
