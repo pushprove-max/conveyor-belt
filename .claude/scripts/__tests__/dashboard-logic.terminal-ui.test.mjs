@@ -783,4 +783,34 @@ test('Research lane setup helpers handle default, registered, exception, and con
   assert.deepEqual(modals.buildResearchSetupPayload('fresh', 'antigravity', 'gemini-4-neon-high', ''), {
     repo: 'fresh', cli: 'antigravity', model: 'gemini-4-neon-high',
   });
+  // Bug it catches (#4011 slice 3): newFolder flag omitted or dirty-branch summary dropped branch/pluralized file count.
+  assert.deepEqual(modals.buildResearchSetupPayload('fresh', 'claude', 'claude-fable-5-2', 'medium', true), {
+    repo: 'fresh', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium', newFolder: true,
+  });
+  assert.equal(modals.researchDirtySummary(null), null);
+  assert.deepEqual(modals.researchDirtySummary({ folder: '/srv/old-wt', branch: 'wip', changedFiles: 1 }), {
+    title: 'Registered folder has changes',
+    desc: '/srv/old-wt is on branch wip with 1 changed file. Choose Use a new folder to leave it untouched and register a new folder, or Cancel.',
+  });
+  assert.deepEqual(modals.researchDirtySummary({ folder: '/srv/old-wt', branch: 'feature/x', changedFiles: 3 }), {
+    title: 'Registered folder has changes',
+    desc: '/srv/old-wt is on branch feature/x with 3 changed files. Choose Use a new folder to leave it untouched and register a new folder, or Cancel.',
+  });
+  // Bug it catches (E2, #4011 slice 3): dirty summary/note contradicted the Use a new folder / Try again button text.
+  assert.deepEqual(modals.researchDirtySummary({ folder: '/srv/old-wt', branch: 'feature/x', changedFiles: 3 }, true), {
+    title: 'Registered folder has changes',
+    desc: '/srv/old-wt is on branch feature/x with 3 changed files. Choose Try again to leave it untouched and register a new folder, or Cancel.',
+  });
+  const dirtyState = {
+    newKind: 'lane-research',
+    researchClis: {},
+    researchSetup: {
+      fresh: { status: 'setup', folder: '/srv/old-wt', registered: true, defaultCli: 'claude', defaultModel: 'claude-fable-5-2' },
+    },
+    researchSetupDirty: { repo: 'fresh', folder: '/srv/old-wt', branch: 'feature/x', changedFiles: 3 },
+  };
+  assert.deepEqual(modals.choiceSummaryFor(dirtyState, 'fresh', 'claude'), {
+    title: 'Choose a new Research lane folder',
+    desc: 'Leaves /srv/old-wt untouched, registers a new folder beside fresh, and saves your choice on this machine. Commits nothing to fresh.',
+  });
 });

@@ -7,7 +7,10 @@
 #   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
 #   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
 #   it is not there (detached at the pack's defaultBranch), or detaches an existing one that is on a clean branch
-#   (refusing if tracked files changed), at the matching record's lanes.research.worktree in the host
+#   (when a registered folder is on a branch with tracked changes, refuses and reports the branch name and changed file
+#   count without touching it; --new-folder leaves that folder untouched, creates a new detached worktree beside the
+#   main checkout, <main checkout>-research or <main checkout>-research-2 and so on, registers it, and removes the new
+#   worktree if setup or saving the choice fails), at the matching record's lanes.research.worktree in the host
 #   file, else top-level lanes.research.worktree (~/ is the
 #   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
@@ -145,8 +148,41 @@ print("" if err == "missing" or cfg is None else json.dumps(cfg))
   fi
 }
 
-prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effort]
-  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} pack lane_cli pin shim jail pd err b cfg branch st host_repo=''
+research_dirty_count() { # <worktree>
+  git --no-optional-locks -C "$1" status --porcelain=v1 -z --untracked-files=no | python3 -IS -c '
+import sys
+parts = sys.stdin.buffer.read().split(b"\0")
+n = i = 0
+while i < len(parts):
+    e = parts[i]
+    if not e:
+        break
+    n += 1
+    i += 2 if (e[0:1] in (b"R", b"C") or e[1:2] in (b"R", b"C")) else 1
+print(n)
+'
+}
+
+research_new_folder() { # <main checkout>
+  local base="$1-research" n=2 cand
+  if [ ! -e "$base" ] && [ ! -L "$base" ]; then
+    printf '%s\n' "$base"
+    return 0
+  fi
+  while [ "$n" -le 1000 ]; do
+    cand="${base}-${n}"
+    if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+    n=$((n + 1))
+  done
+  echo "conveyor: could not pick a new research lane folder beside $base" >&2
+  return 1
+}
+
+prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effort] [new_folder]
+  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} new_folder=${6:-} pack lane_cli pin shim jail pd err b cfg branch count host_repo=''
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   resolve_lane_cfg "$mode" "$models" "$want_cli" "$want_model" "$want_effort" || return $?
@@ -165,29 +201,34 @@ prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effo
     echo "conveyor: made no research lane: its commands run in an operating-system sandbox (bubblewrap on Linux, sandbox-exec on macOS), which does not run here: ${err%%$'\n'*}" >&2; return 1; }
   rm -rf "$pd"
   b=$("$HERE/../lib/pack.sh" get defaultBranch "$pack") || return 1
-  w=$(python3 -IS -c '
+  if [ "$mode" = create ] && [ -n "$new_folder" ]; then
+    w=$(research_new_folder "$main") || return 1
+  else
+    w=$(python3 -IS -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 from pylib.snapshot.facts import research_worktree
 print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4], repo=sys.argv[5] or None))
 ' "${HERE%/lanes}" "$HOSTF" "$main" "${HOME:-}" "$host_repo") || return 1
-  [ -n "$w" ] || w=$(jq -r '.lanes.research.worktree // empty | strings' "$HOSTF" 2>/dev/null)
-  [[ $w != "~/"* ]] || w=$HOME/${w#"~/"}
-  w=${w:-$main-research}
+    [ -n "$w" ] || w=$(jq -r '.lanes.research.worktree // empty | strings' "$HOSTF" 2>/dev/null)
+    [[ $w != \~/* ]] || w=$HOME/${w:2}
+    w=${w:-$main-research}
+  fi
   if [ ! -e "$w" ]; then
     if [ "$mode" = exec ]; then
       echo "conveyor: the research lane's worktree $w does not exist; run conveyor.sh lane research create first" >&2
       return 1
     fi
     git -C "$main" worktree add -q --detach "$w" "$b" || return 1
+    [ -z "$new_folder" ] || created_w=$w
     echo "conveyor: made the research lane's worktree $w"
   elif [ "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" != "$(git -C "$main" rev-parse --path-format=absolute --git-common-dir)" ] \
     || [ "$(git -C "$w" rev-parse --show-toplevel)" != "$(cd "$w" && pwd -P)" ] || [ "$(cd "$w" && pwd -P)" = "$(cd "$main" && pwd -P)" ]; then
     echo "conveyor: $w is there and is not a worktree of $main of its own (the main checkout, or a folder inside a worktree)" >&2; return 1
   elif [ "$mode" = create ] && branch=$(git -C "$w" symbolic-ref -q --short HEAD); then
-    st=$(git -C "$w" status --porcelain --untracked-files=no) || return 1
-    if [ -n "$st" ]; then
-      echo "conveyor: the research lane's worktree $w is on $branch with changes; commit or drop them, then run create again" >&2
+    count=$(research_dirty_count "$w") || return 1
+    if [ "$count" -gt 0 ]; then
+      echo "conveyor: the research lane's worktree $w is on $branch with $count changed file$([ "$count" = 1 ] || echo s); commit or drop them, or run create with --new-folder" >&2
       return 1
     fi
     git -C "$w" checkout -q --detach HEAD || return 1
@@ -217,7 +258,7 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4], repo=sys.argv[5] 
 }
 
 parse_lane_flags() { # <create|exec> <usage> <flag args...>
-  local mode=$1 usage=$2 seen_cli='' seen_model='' seen_effort='' seen_mode=''
+  local mode=$1 usage=$2 seen_cli='' seen_model='' seen_effort='' seen_mode='' seen_new_folder=''
   shift 2
   while [ "$#" -gt 0 ]; do
     case $1 in
@@ -230,6 +271,9 @@ parse_lane_flags() { # <create|exec> <usage> <flag args...>
       --effort)
         [ -z "$seen_effort" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
         seen_effort=1; want_effort=$2; shift 2 ;;
+      --new-folder)
+        [ "$mode" = create ] && [ -z "$seen_new_folder" ] || { echo "$usage" >&2; return 2; }
+        seen_new_folder=1; new_folder=1; shift ;;
       --mode)
         [ "$mode" = exec ] && [ -z "$seen_mode" ] && [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; return 2; }
         seen_mode=1; perm_mode=$2; shift 2 ;;
@@ -259,19 +303,29 @@ parse_lane_flags() { # <create|exec> <usage> <flag args...>
   fi
 }
 
-create() { # <models in force> [--cli <cli>] [--model <model>] [--effort <effort>]
-  local usage="usage: research.sh create <models in force> [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>]"
-  local models=${1:-} want_cli='' want_model='' want_effort='' perm_mode=auto choice=''
+create() { # <models in force> [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
+  local usage="usage: research.sh create <models in force> [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]"
+  local models=${1:-} want_cli='' want_model='' want_effort='' new_folder='' perm_mode=auto choice='' created_w='' rc=0
   local main lane w ld f empty cli model effort agy_effort='' settings='' launch=() skipped=''
   [ "$#" -eq 0 ] || shift
   parse_lane_flags create "$usage" "$@" || return 2
-  prepare create "$models" "$want_cli" "$want_model" "$want_effort" || return $?
+  prepare create "$models" "$want_cli" "$want_model" "$want_effort" "$new_folder" || rc=$?
+  if [ "$rc" != 0 ]; then
+    [ -z "$created_w" ] || tadrop "$created_w"
+    return "$rc"
+  fi
   [ -z "$skipped" ] || return 0
   if [ -n "$want_cli$want_model$want_effort" ]; then
     choice=$(jq -cn --arg cli "$cli" --arg model "$model" --arg effort "${agy_effort:-}" \
-      '{cli: $cli, model: $model} + {effort: (if $effort != "" then $effort else null end)}') || return 1
+      '{cli: $cli, model: $model} + {effort: (if $effort != "" then $effort else null end)}') || {
+      [ -z "$created_w" ] || tadrop "$created_w"
+      return 1
+    }
   fi
-  lanenote "$HOSTF" research "$main" "$w" "$choice" || return 1
+  lanenote "$HOSTF" research "$main" "$w" "$choice" || {
+    [ -z "$created_w" ] || tadrop "$created_w"
+    return 1
+  }
   printf 'conveyor: start the research lane with: cd %q &&' "$w"
   printf ' %q' "${launch[@]}"
   printf '\n'
@@ -656,5 +710,5 @@ case ${1:-} in
     HERE=$HERE/lanes
     if [ "$1" = exec ]; then execlane "${@:2}"; else create "${@:2}"; fi ;;
   start | guard) "$1" ;;
-  *) echo "usage: research.sh create <models in force> [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] | exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
+  *) echo "usage: research.sh create <models in force> [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder] | exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
 esac

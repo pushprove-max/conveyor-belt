@@ -58,6 +58,7 @@
       researchSetup: {},
       researchSetupRunning: false,
       researchSetupError: false,
+      researchSetupDirty: null,
       models: {},
       efforts: {},
       activeId: null,
@@ -669,6 +670,7 @@
     state.researchSetup = {};
     state.researchSetupRunning = false;
     state.researchSetupError = false;
+    state.researchSetupDirty = null;
     state.models = {};
     state.efforts = {};
     closeAllTabs();

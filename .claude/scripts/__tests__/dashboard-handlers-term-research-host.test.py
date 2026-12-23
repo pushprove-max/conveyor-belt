@@ -363,6 +363,110 @@ class ResearchHostConfigTests(unittest.TestCase):
         self.assertEqual(after['researchModels']['api'], 'claude-fable-5-2')
         self.assertNotIn('api', after['researchSetup'])
 
+    def _dirty_setup_fixture(self):
+        pin = 'b234567890123456789012345678901234567890'
+        pack = {
+            'owner': {'name': 'owner'},
+            'labels': {
+                'built': 'awaiting-deploy',
+                'followup': 'conveyor-followup',
+                'type': 'bug',
+                'priorities': ['P0', 'P1'],
+                'areaPrefix': 'area:',
+                'nonProductAreas': ['area:engine'],
+            },
+            'productPaths': ['src/'],
+            'linkFromMain': [],
+            'push': {'env': {}, 'check': False},
+            'remote': 'origin',
+            'defaultBranch': 'main',
+            'models': {'allowed': {'claude': ['claude-fable-5-2'], 'codex': ['gpt-6.1-sol'], 'claude-reviewer': ['claude-fable-5-2']}},
+            'test': {'command': 'true'},
+            'plugin': {'commit': pin},
+        }
+        api = _init_repo(os.path.join(dh.M, 'api'), pack=pack)
+        dirty_wt = os.path.join(dh.M, 'custom-dirty')
+        new_wt = f'{os.path.realpath(api)}-research'
+        dh.write(os.path.join(api, 'second.txt'), 'two\n')
+        subprocess.run(['git', '-C', api, 'add', 'second.txt'], check=True)
+        subprocess.run(['git', '-C', api, 'commit', '-qm', 'add second'], check=True)
+        subprocess.run(['git', '-C', api, 'worktree', 'add', '-q', '-b', 'wip-notes', dirty_wt, 'HEAD'], check=True)
+        dh.write(os.path.join(dirty_wt, 'README.md'), 'changed\n')
+        dh.write(os.path.join(dirty_wt, 'second.txt'), 'also changed\n')
+        dh.write(os.path.join(dirty_wt, 'reports', 'keep.md'), 'untracked\n')
+        self._write_host([{'repo': 'api', 'main': api, 'lanes': {'research': {'worktree': dirty_wt}}}])
+        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {'claude': ['claude-fable-5-2']}}))
+        xdg_data = os.path.join(dh.M, 'xdg-data')
+        ver_lanes = os.path.join(xdg_data, 'conveyor', 'versions', pin, 'conveyor', 'lanes')
+        os.makedirs(ver_lanes, exist_ok=True)
+        os.symlink(shutil.which('true'), os.path.join(ver_lanes, 'research-bash'))
+        stub_bin = os.path.join(dh.M, 'stub-bin')
+        # stub: provide claude on PATH so real research.sh does not skip setup when Claude Code is absent.
+        dh.write(os.path.join(stub_bin, 'claude'), '#!/usr/bin/env bash\necho "2.1.329 (Claude Code)"\n', mode=0o755)
+        self.addCleanup(self._chmod_tree, dirty_wt)
+        self.addCleanup(self._chmod_tree, new_wt)
+        return dirty_wt, new_wt, os.path.join(dh.M, 'conveyor', 'host.json'), xdg_data, stub_bin
+
+    @staticmethod
+    def _chmod_tree(root_dir):
+        if not os.path.isdir(root_dir):
+            return
+        for root, _, files in os.walk(root_dir):
+            os.chmod(root, 0o755)
+            for fn in files:
+                p = os.path.join(root, fn)
+                if not os.path.islink(p):
+                    os.chmod(p, 0o644)
+
+    def test_research_setup_dirty_branch_and_new_folder(self):
+        # Bug (#4011 slice 3): POST /api/terms/research/setup treated a dirty registered Research lane folder as a
+        # plain error with no branch/file count, rejected no invalid newFolder, and could not create/register a new folder.
+        dirty_wt, new_wt, host_path, xdg_data, stub_bin = self._dirty_setup_fixture()
+        with open(host_path, encoding='utf-8') as f:
+            host_before = json.load(f)
+        conveyor_sh = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
+        jar = self._enroll_and_unlock()
+        base_body = {'repo': 'api', 'cli': 'claude', 'model': 'claude-fable-5-2', 'effort': 'medium'}
+
+        # Non-boolean newFolder is strictly rejected with 400.
+        for bad_val in ('true', 1, None, []):
+            self.assertEqual(dh.post('/api/terms/research/setup', {**base_body, 'newFolder': bad_val}, jar).status, 400)
+
+        # First setup runs real conveyor.sh lane research create and reports dirty branch + exact count.
+        env_patch = {'XDG_CONFIG_HOME': dh.M, 'XDG_DATA_HOME': xdg_data, 'PATH': f'{stub_bin}:{os.environ.get("PATH", "")}'}
+        with mock.patch.dict(os.environ, env_patch), \
+                mock.patch.object(ds._term_foreman, '_term_foreman_script', return_value=conveyor_sh):
+            evs_dirty = self._parse_ndjson(dh.post('/api/terms/research/setup', base_body, jar).body)
+            self.assertEqual(evs_dirty[-1]['type'], 'dirty')
+            self.assertEqual(evs_dirty[-1]['folder'], dirty_wt)
+            self.assertEqual(evs_dirty[-1]['branch'], 'wip-notes')
+            self.assertEqual(evs_dirty[-1]['changedFiles'], 2)
+            self.assertIn('wip-notes', evs_dirty[-1]['error'])
+            self.assertIn('2 changed files', evs_dirty[-1]['error'])
+            with open(host_path, encoding='utf-8') as f:
+                self.assertEqual(json.load(f), host_before)
+            self.assertFalse(os.path.exists(os.path.join(dirty_wt, '.claude', 'settings.local.json')))
+            self.assertFalse(os.path.exists(new_wt))
+
+            # Retrying with newFolder: True leaves old folder untouched and registers the working new lane.
+            evs_new = self._parse_ndjson(dh.post('/api/terms/research/setup', {**base_body, 'newFolder': True}, jar).body)
+            self.assertEqual(evs_new[-1], {'type': 'done', **base_body})
+
+        self.assertTrue(os.path.isdir(new_wt))
+        branch = subprocess.run(['git', '-C', dirty_wt, 'symbolic-ref', '-q', '--short', 'HEAD'],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(branch, 'wip-notes')
+        with open(os.path.join(dirty_wt, 'README.md'), encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'changed\n')
+        self.assertFalse(os.path.exists(os.path.join(dirty_wt, '.claude', 'settings.local.json')))
+        with open(host_path, encoding='utf-8') as f:
+            saved = json.load(f)['records'][0]['lanes']['research']
+        self.assertEqual(saved, {'worktree': new_wt, 'cli': 'claude', 'model': 'claude-fable-5-2', 'effort': 'medium'})
+        after = dh.get('/api/terms', jar).json()
+        self.assertEqual((after['researchClis']['api'], after['researchModels']['api']), ('claude', 'claude-fable-5-2'))
+        self.assertNotIn('api', after['researchSetup'])
+        self.assertEqual(ds._term_resolve_research_lane('api')[1], new_wt)
+
 
 if __name__ == '__main__':
     unittest.main()

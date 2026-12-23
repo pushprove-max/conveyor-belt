@@ -6178,3 +6178,169 @@ test('Research lane setup resets stale agent CLI to defaults and keeps submitted
     page.close();
   }
 });
+
+// Bug it catches (#4011 slice 3): New terminal treated a dirty registered Research lane folder as a plain error
+// instead of showing branch name + changed file count with Use a new folder and Cancel, or sent newFolder on Cancel.
+test('New terminal dirty Research lane folder shows branch and count, supports Cancel, and starts via Use a new folder', async () => {
+  const models = {
+    api: { claude: ['claude-fable-5-2'] },
+    other: { claude: ['claude-fable-5-2'] },
+  };
+  const efforts = { claude: { 'claude-fable-5-2': ['low', 'medium'] } };
+  const targets = [
+    { kind: 'shell-local', repo: 'api', label: 'api shell' },
+    { kind: 'shell-local', repo: 'other', label: 'other shell' },
+  ];
+  let setupDone = false;
+  let failNewFolderOnce = true;
+  const setupBodies = [];
+  const startBodies = [];
+  const ndjsonResp = (events) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/x-ndjson' },
+    text: async () => events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+  });
+  const page = await bootPage('https://localhost:8443/terminal', (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    if (url === '/api/terms' && method === 'GET') {
+      return jsonResp({
+        mode: 'local',
+        enrolled: true,
+        unlocked: true,
+        sessions: [],
+        targets,
+        foremen: [],
+        researchClis: setupDone ? { api: 'claude' } : {},
+        researchModels: setupDone ? { api: 'claude-fable-5-2' } : {},
+        researchSetup: setupDone ? {} : {
+          api: {
+            status: 'setup', folder: '/srv/custom-dirty', registered: true,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+          other: {
+            status: 'setup', folder: '/srv/other-research', registered: false,
+            defaultCli: 'claude', defaultModel: 'claude-fable-5-2', defaultEffort: 'medium',
+          },
+        },
+        models,
+        efforts,
+      });
+    }
+    if (url === '/api/terms/research/setup' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      setupBodies.push(body);
+      if (!body.newFolder) {
+        return ndjsonResp([
+          { type: 'progress', line: "conveyor: the research lane's worktree /srv/custom-dirty is on wip-notes with 2 changed files; commit or drop them, or run create with --new-folder" },
+          {
+            type: 'dirty',
+            folder: '/srv/custom-dirty',
+            branch: 'wip-notes',
+            changedFiles: 2,
+            error: "conveyor: the research lane's worktree /srv/custom-dirty is on wip-notes with 2 changed files; commit or drop them, or run create with --new-folder",
+          },
+        ]);
+      }
+      if (failNewFolderOnce) {
+        failNewFolderOnce = false;
+        return ndjsonResp([
+          { type: 'progress', line: 'conveyor: codex is not on PATH' },
+          { type: 'error', error: 'conveyor: codex is not on PATH' },
+        ]);
+      }
+      setupDone = true;
+      return ndjsonResp([
+        { type: 'progress', line: 'conveyor: made the research lane worktree' },
+        { type: 'done', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium' },
+      ]);
+    }
+    if (url === '/api/terms' && method === 'POST') {
+      const body = JSON.parse(opts.body);
+      startBodies.push(body);
+      return jsonResp({ id: 's-res-nf', ...body, label: 'api research lane (claude)' }, 201);
+    }
+    if (url === '/api/terms/ticket' && method === 'POST') {
+      return jsonResp({ ticket: 'tok-res-nf' });
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  });
+  try {
+    const { w, doc } = page;
+    const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
+    const dirtyBox = doc.getElementById('new-research-dirty');
+    const submitBtn = doc.getElementById('new-submit');
+    const cancelBtn = doc.getElementById('new-cancel');
+
+    // Trigger dirty response -> shows branch name and changed file count with Use a new folder and Cancel.
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-session'), 'lane-research');
+    submitBtn.click();
+    await settle();
+    await settle();
+    assert.equal(dirtyBox.hidden, false);
+    assert.match(dirtyBox.textContent, /wip-notes/);
+    assert.match(dirtyBox.textContent, /2 changed files/);
+    assert.equal(doc.getElementById('new-error').hidden, true);
+    assert.equal(submitBtn.textContent, 'Use a new folder');
+    assert.equal(cancelBtn.textContent, 'Cancel');
+    // Bug it catches (E2, #4011 slice 3): summary/note contradicted the Use a new folder button.
+    assert.doesNotMatch(doc.getElementById('new-choice-desc').textContent, /Uses \/srv\/custom-dirty/);
+    assert.match(doc.getElementById('new-choice-desc').textContent, /Leaves \/srv\/custom-dirty untouched/);
+    assert.doesNotMatch(doc.getElementById('new-cli-note').textContent, /Set up and start/);
+    assert.match(doc.getElementById('new-cli-note').textContent, /Use a new folder.*--new-folder/);
+    assert.equal(startBodies.length, 0);
+
+    // Switching projects clears the dirty banner and resets submit text.
+    change(doc.getElementById('new-project'), 'other');
+    assert.equal(dirtyBox.hidden, true);
+    assert.equal(submitBtn.textContent, 'Set up and start');
+
+    // Trigger dirty again -> Cancel closes modal with no second setup call or terminal start.
+    change(doc.getElementById('new-project'), 'api');
+    submitBtn.click();
+    await settle();
+    await settle();
+    assert.equal(dirtyBox.hidden, false);
+    cancelBtn.click();
+    assert.equal(doc.getElementById('modal-new').hidden, true);
+    assert.equal(setupBodies.length, 2);
+    assert.equal(startBodies.length, 0);
+
+    // Reopen -> dirty banner is cleared; trigger dirty -> Use a new folder fails once -> Try again keeps newFolder:true.
+    doc.getElementById('btn-new').click();
+    change(doc.getElementById('new-session'), 'lane-research');
+    assert.equal(dirtyBox.hidden, true);
+    assert.equal(submitBtn.textContent, 'Set up and start');
+    submitBtn.click();
+    await settle();
+    await settle();
+    assert.equal(dirtyBox.hidden, false);
+    assert.equal(submitBtn.textContent, 'Use a new folder');
+    submitBtn.click();
+    await settle();
+    await settle();
+    // Bug it catches (E1, #4011 slice 3): failed Use a new folder dropped newFolder so Try again lost the choice.
+    assert.equal(doc.getElementById('new-error').textContent, 'conveyor: codex is not on PATH');
+    assert.equal(submitBtn.textContent, 'Try again');
+    assert.equal(dirtyBox.hidden, false);
+    assert.match(dirtyBox.textContent, /Choose Try again/);
+    assert.equal(startBodies.length, 0);
+    submitBtn.click();
+    await settle();
+    await settle();
+    await settle();
+    assert.deepEqual(setupBodies.at(-2), {
+      repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium', newFolder: true,
+    });
+    assert.deepEqual(setupBodies.at(-1), {
+      repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium', newFolder: true,
+    });
+    assert.deepEqual(startBodies, [{
+      kind: 'lane-research', repo: 'api', cli: 'claude', model: 'claude-fable-5-2', effort: 'medium',
+    }]);
+    assert.equal(dirtyBox.hidden, true);
+  } finally {
+    page.close();
+  }
+});

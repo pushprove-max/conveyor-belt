@@ -410,7 +410,7 @@ t_researchdetach() {
   # 1. Tracked change on branch: refuse with the expected message, stay on branch, write no settings.
   echo dirty > "$w/a.txt"
   out=$(loop lane research create 2>&1) && fail "create detached a worktree with tracked changes: $out"
-  grep -qxF "conveyor: the research lane's worktree $w is on research with changes; commit or drop them, then run create again" <<<"$out" \
+  grep -qxF "conveyor: the research lane's worktree $w is on research with 1 changed file; commit or drop them, or run create with --new-folder" <<<"$out" \
     || fail "unexpected dirty-branch message: $out"
   [ "$(git -C "$w" symbolic-ref -q --short HEAD)" = research ] || fail "worktree left branch research despite tracked changes"
   [ "$(cat "$w/a.txt")" = dirty ] || fail "tracked change was lost"

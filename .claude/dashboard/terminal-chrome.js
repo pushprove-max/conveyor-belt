@@ -859,6 +859,9 @@
       newChoiceTitle: byId('new-choice-title'),
       newChoiceDesc: byId('new-choice-desc'),
       newCliNote: byId('new-cli-note'),
+      newResearchDirty: byId('new-research-dirty'),
+      newResearchDirtyTitle: byId('new-research-dirty-title'),
+      newResearchDirtyDesc: byId('new-research-dirty-desc'),
       newError: byId('new-error'),
     };
   }

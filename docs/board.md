@@ -152,8 +152,11 @@ will use (`<main checkout>-research`, or the folder already registered in the ho
 locally without committing to the project checkout. Select **Set up and start** to run
 `conveyor.sh lane research create` with the selected CLI, model and effort, show the command's last output line while
 it runs, and start the terminal. After setup, including after a reload, the dialog shows the lane as set up with the
-chosen CLI and model. If setup fails, the dialog shows the command's own reason with **Try again**, and a failed first
-setup saves no choice in the host file. A project with no main checkout on this machine shows no setup option and
+chosen CLI and model. If a registered folder is on a branch with tracked changes, the dialog shows the branch name and
+number of changed files with **Use a new folder** and **Cancel**. **Cancel** closes the dialog and leaves the folder
+and host file unchanged. **Use a new folder** leaves the old folder untouched, registers the lane at a new folder in the
+host file, and starts the terminal. If setup fails, the dialog shows the command's own reason with **Try again**, and a
+failed first setup saves no choice in the host file. A project with no main checkout on this machine shows no setup option and
 says so. A project with an invalid `lanes.research` setting shows its fault and no setup option. Setup uses the same
 permission check, origin check, session lock and model validation as starting a terminal.
 

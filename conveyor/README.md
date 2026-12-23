@@ -1137,7 +1137,11 @@ setup names the first model on the list and writes it in the pack. Setup keeps a
 
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the
 matching record's `lanes.research.worktree` in the host file, else the top-level `lanes.research.worktree`
-(default: `<main checkout>-research`). If `lanes.research.model` is outside the
+(default: `<main checkout>-research`). If a registered worktree is on a branch with tracked changes, `create`
+leaves it untouched, saves no choice, and reports the branch name and number of changed files. Pass `--new-folder`
+to leave that folder untouched, make a new detached worktree beside the main checkout (`<main checkout>-research`,
+or `<main checkout>-research-2` and so on when that path exists), and register it in the host file. If a
+`--new-folder` setup fails, `create` removes the new worktree it made. If `lanes.research.model` is outside the
 builder list for `lanes.research.cli` (default: `claude`), `create` lists the models in force and stops before it
 changes the worktree or settings. Run it again to update the settings and keep the worktree. If that worktree is on
 a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the branch. Use the command it

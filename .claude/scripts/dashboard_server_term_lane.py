@@ -5,6 +5,7 @@
 # exclusively through `conveyor.sh lane research exec --cli <cli>` so research guards stay intact.
 import json
 import os
+import re
 import shlex
 import signal
 import stat
@@ -604,12 +605,34 @@ def term_create_lane_research(repo, cli, owner, *, mode='auto', model=None, effo
     )
 
 
+_RESEARCH_DIRTY_RE = re.compile(
+    r"^conveyor: the research lane's worktree (.+) is on (\S+) with ([1-9][0-9]*) changed (file|files); "
+    r"commit or drop them, or run create with --new-folder$",
+)
+
+
+def _parse_research_dirty(line, expected_folder=None):
+    """Parse research.sh dirty-branch refusal line into {'folder', 'branch', 'changedFiles'}, or None."""
+    if not isinstance(line, str) or not line:
+        return None
+    m = _RESEARCH_DIRTY_RE.fullmatch(line)
+    if not m:
+        return None
+    folder, branch, count_s, noun = m.groups()
+    count = int(count_s)
+    if noun != ('file' if count == 1 else 'files'):
+        return None
+    if expected_folder and folder != expected_folder:
+        return None
+    return {'folder': folder, 'branch': branch, 'changedFiles': count}
+
+
 def parse_research_setup_body(body):
     """Validate POST /api/terms/research/setup body strictly. Returns (parsed_dict, err_msg)."""
     if not isinstance(body, dict):
         return None, None
     keys = set(body)
-    if not ({'repo', 'cli', 'model'} <= keys <= {'repo', 'cli', 'model', 'effort'}):
+    if not ({'repo', 'cli', 'model'} <= keys <= {'repo', 'cli', 'model', 'effort', 'newFolder'}):
         return None, None
     repo, cli = body.get('repo'), body.get('cli')
     if not (isinstance(repo, str) and bool(_base.REPO.fullmatch(repo))):
@@ -623,7 +646,10 @@ def parse_research_setup_body(body):
     effort_ok, effort = tc._parse_effort(body)
     if not effort_ok:
         return None, 'Select a valid effort for the Research lane.'
-    return {'repo': repo, 'cli': cli, 'model': model, 'effort': effort}, None
+    new_folder = body.get('newFolder', False)
+    if not isinstance(new_folder, bool):
+        return None, 'Invalid newFolder value: expected a boolean.'
+    return {'repo': repo, 'cli': cli, 'model': model, 'effort': effort, 'newFolder': new_folder}, None
 
 
 def _term_lane_create_env(main_real):
@@ -702,10 +728,10 @@ def _term_stream_research_create(handler, argv, env, timeout=TERM_RESEARCH_SETUP
     return timed_out, rc, last_line, client_gone
 
 
-def _term_prepare_research_setup(repo, cli, model, effort):
+def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
     """Validate checkout, config state, model/effort, and conveyor.sh path under TERM_LOCAL_SESSIONS_LOCK."""
     refuse = _term_grants._term_refuse
-    _, _, main_real = _term_resolve_host_main(repo)
+    raw_host, host_json, main_real = _term_resolve_host_main(repo)
     _, cli_err = _term_read_research_cli(main_real, repo=repo)
     if cli_err is None:
         raise refuse(f'Research lane for {repo} is already configured.', 409, 'already-configured')
@@ -717,19 +743,34 @@ def _term_prepare_research_setup(repo, cli, model, effort):
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
+    folder, _ = _term_research_folder(raw_host, host_json, main_real, repo)
     m_flag, e_flag = _term_research_exec_flags(cli, model, effort, raw_agy)
     argv = ['bash', conveyor_sh, 'lane', 'research', 'create', '--cli', cli, '--model', m_flag]
     if e_flag:
         argv.extend(['--effort', e_flag])
-    return main_real, argv
+    if new_folder:
+        argv.append('--new-folder')
+    return main_real, folder, argv
 
 
-def _term_finish_research_setup(handler, user, grant, repo, parsed, more, outcome, main_real):
+def _term_finish_research_setup(handler, user, grant, repo, parsed, more, outcome, main_real, folder):
     """Audit and emit the terminal NDJSON event for handle_research_setup()."""
     timed_out, rc, last_line, client_gone = outcome
     if timed_out:
         status, reason, msg = 504, 'timeout', 'Research lane setup timed out.'
     elif rc != 0:
+        dirty = None if parsed['newFolder'] else _parse_research_dirty(last_line, folder)
+        if dirty is not None:
+            handler._term_audit('term-research-setup', user, grant['user'], result='refused',
+                                status=409, reason='dirty-branch', repo=repo, **more)
+            _term_try_ndjson(handler, client_gone, {
+                'type': 'dirty',
+                'folder': dirty['folder'],
+                'branch': dirty['branch'],
+                'changedFiles': dirty['changedFiles'],
+                'error': last_line,
+            })
+            return
         status, reason, msg = 409, 'setup-failed', last_line or 'Research lane setup failed.'
     elif _term_read_research_cli(main_real, repo=repo)[1] is not None:
         status, reason, msg = 409, 'setup-failed', last_line or f'Research lane setup for {repo} did not save a configuration.'
@@ -753,8 +794,14 @@ def handle_research_setup(handler, user, store, max_bytes):
     if parsed is None:
         handler._term_audit('term-research-setup', user, result='refused', status=400, reason='bad-body')
         return handler.reply(400, err_msg) if err_msg else handler.send_error(400)
-    repo, cli, model, effort = parsed['repo'], parsed['cli'], parsed['model'], parsed['effort']
-    more = {'cli': cli, 'model': model, **({'effort': effort} if effort else {})}
+    repo, cli, model, effort, new_folder = (
+        parsed['repo'], parsed['cli'], parsed['model'], parsed['effort'], parsed['newFolder'],
+    )
+    more = {
+        'cli': cli, 'model': model,
+        **({'effort': effort} if effort else {}),
+        **({'newFolder': True} if new_folder else {}),
+    }
     try:
         _, grant = _term_grants.term_require_grant(
             handler.headers.get('Cookie', ''),
@@ -770,7 +817,7 @@ def handle_research_setup(handler, user, store, max_bytes):
         return handler.reply(e.code, str(e))
     with _term.TERM_LOCAL_SESSIONS_LOCK:
         try:
-            main_real, argv = _term_prepare_research_setup(repo, cli, model, effort)
+            main_real, folder, argv = _term_prepare_research_setup(repo, cli, model, effort, new_folder=new_folder)
         except _auth.Refused as e:
             reason = getattr(e, 'reason', None) or 'refused'
             handler._term_audit('term-research-setup', user, grant['user'], result='refused', status=e.code, reason=reason, repo=repo, **more)
@@ -781,7 +828,7 @@ def handle_research_setup(handler, user, store, max_bytes):
             handler._term_audit('term-research-setup', user, grant['user'], result='refused', status=503,
                                 reason='service-unavailable', repo=repo, **more)
             return handler.reply(503, f'Could not run conveyor.sh lane research create: {e}')
-        _term_finish_research_setup(handler, user, grant, repo, parsed, more, outcome, main_real)
+        _term_finish_research_setup(handler, user, grant, repo, parsed, more, outcome, main_real, folder)
     return None
 
 

@@ -33,12 +33,16 @@ with `lanes.research` only in `.conveyor/project.json` works as before, and an i
 To save the choice for this machine without changing the project checkout, pass flags to `create`:
 
 ```sh
-conveyor.sh lane research create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>]
+conveyor.sh lane research create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]
 ```
 
 `create` checks `--model` against that CLI's model list on this machine (`clis.json`, or the built-in defaults) and
 checks `--effort` against the model's supported efforts, then saves `cli`, `model`, and `effort` to the host file
-after setup finishes. If a first setup fails, Conveyor saves no choice. Choose any `cli` installed on this machine, any
+after setup finishes. If a first setup fails, Conveyor saves no choice. If a registered Research lane folder is on a
+branch with tracked changes, `create` leaves that folder untouched, saves no choice, and reports the branch name and
+number of changed files. Pass `--new-folder` to leave the existing folder untouched, create a new detached worktree
+beside the main checkout (`<main checkout>-research`, or `<main checkout>-research-2` and so on when that path exists),
+and register the lane at the new folder in the host file. Choose any `cli` installed on this machine, any
 well-formed `model` for it, and an `effort` that the CLI takes. `lanes.research.cli` is the default CLI and the initial
 selection.
 

@@ -801,7 +801,7 @@ class Terms:
         return _term_create.handle_create(self, user, store, TERM_CREATE_BODY, term_create_local_shell)
 
     def terms_research_setup(self, user, store):
-        """POST /api/terms/research/setup {repo, cli, model, effort?}: run lane research create and stream progress."""
+        """POST /api/terms/research/setup {repo, cli, model, effort?, newFolder?}: run lane research create and stream progress."""
         return _term_lane.handle_research_setup(self, user, store, TERM_CREATE_BODY)
 
     def terms_kill(self, user, store):
