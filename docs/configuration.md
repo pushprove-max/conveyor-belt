@@ -1915,6 +1915,19 @@ On the Board, any signed-in user can view update status and the version list. On
 policy, trigger checks, apply updates, roll back, pin, unpin, skip a version, cancel a drain, or sync the Board
 ([Board update endpoints](#board-update-endpoints)).
 
+When a loop runs from a checkout with no commit in `machine/loop.json`, `conveyor.sh self-update status` prints
+`checkout` for the machine instead of `stopped` (and sets `running.machineState` to `"checkout"` with
+`running.machineCommit` as `null` in `--json` output). When no machine process runs, `self-update status` still prints
+`stopped`, and an update or `conveyor.sh install-service` starts the service as before. In the `checkout` state,
+`self-update apply --auto` and the Board's update pass do not treat a project's engine commit as the running machine
+commit, so an automatic update still starts while keeping the `failed-before` and `cancelled-before` rules. If
+`updates.mode` is `off` or no installed version exists for the target, the update leaves the running checkout process
+alone; if no unpinned, non-checkout project exists to restart it from, the update fails and leaves the checkout process
+running so automatic updates do not repeat. In any of these cases you can restart it by hand with
+`conveyor.sh install-service` in a project checkout that pins or follows a commit. A skipped or failed restart is
+recorded with step `machine-restart` and shown as a warning in **Telemetry › Health** until the machine runs the target
+commit (or any known commit for a no-commit warning).
+
 Each update refreshes `default-version` and a regular-file `~/.local/bin/conveyor` launcher atomically. Conveyor
 leaves symlinked launchers (such as Homebrew installs) and absent launchers unchanged. It also leaves other file types
 unchanged and reports a warning in **Telemetry › Health**.

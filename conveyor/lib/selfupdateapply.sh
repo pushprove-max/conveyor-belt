@@ -13,10 +13,15 @@ _su_now_utc() {
   jq -nr 'now | floor | todate'
 }
 
-_su_running_commit() {
-  local mc='' ec='' dv=''
-  mc=$(machinecommit 2>/dev/null || :)
-  [ -z "$mc" ] || { printf '%s\n' "$mc"; return 0; }
+_su_running_commit() { # [--allow-fallback]
+  local ms='' st='' mc='' ec='' dv='' allow_fb=0
+  [ "${1:-}" != --allow-fallback ] || allow_fb=1
+  if ms=$(machinestate 2>/dev/null); then
+    IFS=$'\t' read -r st _ mc <<<"$ms"
+    if [ "$st" = commit ] && [ -n "$mc" ]; then printf '%s\n' "$mc"; return 0; fi
+    # Never fall back to a project or install commit while a live machine process runs with no commit.
+    [ "$allow_fb" = 1 ] || [ "$st" != checkout ] || return 0
+  fi
   if [ -n "${OWN:-}" ]; then printf '%s\n' "$OWN"; return 0; fi
   ec=$(enginecommit "$ENGINE" 2>/dev/null || :)
   [ -z "$ec" ] || { printf '%s\n' "$ec"; return 0; }
@@ -37,7 +42,7 @@ _su_commit_ver() { # <commit>
   printf '%s\n' "$v"
 }
 
-_su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver> <target_commit> <auto_pin> <reason> <busy_json> <error> <started_at> <completed_at> [auto]
+_su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver> <target_commit> <auto_pin> <reason> <busy_json> <error> <started_at> <completed_at> [auto] [warnings_json]
   local now
   now=$(_su_now_utc)
   jq -cn \
@@ -45,7 +50,7 @@ _su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver
     --arg fv "$4" --arg fc "$5" --arg tv "$6" --arg tc "$7" \
     --argjson ap "$8" --arg r "$9" --argjson busy "${10}" \
     --arg err "${11}" --arg sa "${12}" --arg ua "$now" --arg ca "${13}" \
-    --argjson au "${14:-false}" \
+    --argjson au "${14:-false}" --argjson warns "${15:-[]}" \
     '{
       state: $st,
       kind: $k,
@@ -56,6 +61,7 @@ _su_state_build() { # <state> <kind> <step> <from_ver> <from_commit> <target_ver
       auto: $au,
       reason: $r,
       busyCards: $busy,
+      warnings: $warns,
       error: (if $err != "" then $err else null end),
       startedAt: (if $sa != "" then $sa else $ua end),
       updatedAt: $ua,
@@ -91,23 +97,59 @@ _su_busy_json() { # <busy string from restartbusy()>
   jq -cn --arg b "$1" '$b | split(", ") | map(select(length > 0))'
 }
 
+_su_add_warning() { # <step> <message>
+  local step=$1 msg=$2
+  SU_J_WARNINGS=$(jq -cn --argjson w "${SU_J_WARNINGS:-[]}" --arg s "$step" --arg m "$msg" \
+    '$w + [{step: $s, message: $m}]') || return 1
+}
+
 _su_write_phase() { # <state> <step> [busy_json] [error] [completed]
   local st=$1 step=$2 busy=${3:-[]} err=${4:-} done_at='' au=false js
   [ "${5:-}" != 1 ] || done_at=$(_su_now_utc)
   [ "${SU_J_AUTO:-0}" != 1 ] || au=true
   js=$(_su_state_build "$st" "$SU_J_KIND" "$step" "$SU_J_FROM_VER" "$SU_J_FROM_SHA" \
-    "$SU_J_VER" "$SU_J_SHA" "$SU_J_AUTOPIN" "$SU_J_REASON" "$busy" "$err" "$SU_J_STARTED" "$done_at" "$au") || return 1
+    "$SU_J_VER" "$SU_J_SHA" "$SU_J_AUTOPIN" "$SU_J_REASON" "$busy" "$err" "$SU_J_STARTED" "$done_at" "$au" "${SU_J_WARNINGS:-[]}") || return 1
   # Record history before publishing the terminal state so readers that observe completion also see the entry.
   [ "${5:-}" != 1 ] || _su_history_append "$js" || return 1
   _su_state_write "$js" || return 1
 }
 
+# Returns unresolved machine-restart warnings from $SU_STATE (or an optional JSON array) so belt-busy polls do not
+# erase them while the machine still has not restarted onto a commit (or onto the target for other failures).
+_su_carry_mr_warnings() { # [warnings_json] [target_commit]
+  local src='' ms='' st='' mc='' tc=''
+  if ms=$(machinestate 2>/dev/null); then
+    IFS=$'\t' read -r st _ mc <<<"$ms"
+  fi
+  if [ $# -ge 1 ]; then
+    src=$1
+    tc=${2:-}
+  elif [ -f "$SU_STATE" ]; then
+    src=$(jq -c '.warnings // []' "$SU_STATE" 2>/dev/null || printf '[]\n')
+    tc=$(jq -r '.target.commit // ""' "$SU_STATE" 2>/dev/null || :)
+  else
+    printf '[]\n'; return 0
+  fi
+  jq -cn --argjson w "$src" --arg st "$st" --arg mc "$mc" --arg tc "$tc" '
+    if $st == "commit" and $mc != "" and $tc != "" and $mc == $tc then []
+    else ($w | if type == "array" then . else [] end) | map(select(
+      type == "object" and .step == "machine-restart" and (.message | type) == "string"
+      and (($st == "commit" and $mc != "" and (.message | startswith("machine process runs with no commit"))) | not)
+    ))
+    end' 2>/dev/null || printf '[]\n'
+}
+
 # Writes idle/belt-busy to self-update.json without appending to history (busy polls must not crowd history or look
 # like a failed or cancelled attempt).
-_su_write_belt_busy() { # <step> <from_ver> <from_sha> <ver> <sha> <busy_json> [started_at]
-  local step=$1 fv=$2 fc=$3 tv=$4 tc=$5 busy=$6 sa=${7:-} now js
+_su_write_belt_busy() { # <step> <from_ver> <from_sha> <ver> <sha> <busy_json> [started_at] [warnings_json]
+  local step=$1 fv=$2 fc=$3 tv=$4 tc=$5 busy=$6 sa=${7:-} warns=${8:-} now js
   now=$(_su_now_utc)
-  js=$(_su_state_build idle update "$step" "$fv" "$fc" "$tv" "$tc" false belt-busy "$busy" "" "${sa:-$now}" "$now" true) || return 1
+  if [ -n "$warns" ]; then
+    warns=$(_su_carry_mr_warnings "$warns" "$tc")
+  else
+    warns=$(_su_carry_mr_warnings)
+  fi
+  js=$(_su_state_build idle update "$step" "$fv" "$fc" "$tv" "$tc" false belt-busy "$busy" "" "${sa:-$now}" "$now" true "$warns") || return 1
   _su_state_write "$js"
 }
 
@@ -353,10 +395,15 @@ _su_phase_precheck() {
 
 # Runs restartgo() under mlocked() so RNPROJ/RNOUT stay in one shell across restartnowput() and restartnowafter(),
 # holding the machine lock and release freeze continuously through machinekick().
-_su_restart_locked() { # <mine_or_empty> <go>
-  local mine=$1 go=$2 rc=0
+_su_restart_locked() { # <mine_or_empty> <go> [idle]
+  local mine=$1 go=$2 idle=${3:-0} rc=0 b=''
   _su_close_lock
   if [ -z "$mine" ]; then
+    # Check restartbusy() before relfreeze(): restartbusy() calls relunder(), which flocks the same release lock files.
+    if [ "$idle" = 1 ]; then
+      if ! b=$(restartbusy); then echo "the projects of the host file could not be read"; return 2
+      elif [ -n "$b" ]; then echo "$b"; return 2; fi
+    fi
     if relfreeze; then :
     elif [ $? = 1 ]; then echo "$RELBUSY (a release run is under way)"; return 2
     else echo "the projects of the host file could not be read"; return 2
@@ -430,7 +477,7 @@ _su_phase_drain_auto() { # <pid> <rrc> <rrel>
     return 1
   fi
   if [ "$rc" = 1 ]; then
-    _su_write_belt_busy 3 "$SU_J_FROM_VER" "$SU_J_FROM_SHA" "$SU_J_VER" "$SU_J_SHA" "$(_su_busy_json "$busy")" "$SU_J_STARTED" || :
+    _su_write_belt_busy 3 "$SU_J_FROM_VER" "$SU_J_FROM_SHA" "$SU_J_VER" "$SU_J_SHA" "$(_su_busy_json "$busy")" "$SU_J_STARTED" "${SU_J_PREV_WARNS:-}" || :
     return 1
   fi
   if [ "$SU_J_NOW" = 1 ]; then
@@ -449,7 +496,7 @@ _su_phase_drain_auto() { # <pid> <rrc> <rrel>
   busy=$(mlocked _su_auto_go_locked "$go"); rc=$?
   case $rc in
     0) SU_GO_MARKER=$go; return 0 ;;
-    1) _su_write_belt_busy 3 "$SU_J_FROM_VER" "$SU_J_FROM_SHA" "$SU_J_VER" "$SU_J_SHA" "$(_su_busy_json "$busy")" "$SU_J_STARTED" || :; return 1 ;;
+    1) _su_write_belt_busy 3 "$SU_J_FROM_VER" "$SU_J_FROM_SHA" "$SU_J_VER" "$SU_J_SHA" "$(_su_busy_json "$busy")" "$SU_J_STARTED" "${SU_J_PREV_WARNS:-}" || :; return 1 ;;
     2) _su_write_phase blocked 3 '[]' "${busy:-another machine restart is already waiting or going}" 1; return 1 ;;
     4) rm -f "$SU_CANCEL"; _su_write_phase idle 3 '[]' "cancelled" 1; return 1 ;;
     *) _su_write_phase failed 3 '[]' "${busy:-could not mark restart as going}" 1; return 1 ;;
@@ -567,38 +614,18 @@ _su_upgrade_now_end() { # <restarted: 0|1>
   SU_GO_MARKER=''
 }
 
-_su_phase_apply() {
-  local me=$BASHPID list='' r m rel='' svc_main='' err='' mc_before='' mc_after='' go='' busy='' rc=0 used_now_put=0 restarted=0
-  _su_write_phase applying 4 || return 1
-  list=$(_su_target_projects) || { _su_write_phase failed 4 '[]' "could not read host project records" 1; return 1; }
-  if ! err=$(_su_launcher_ok "$SU_J_SHA" 2>&1); then
-    _su_write_phase failed 4 '[]' "launcher refresh failed: ${err//$'\n'/; }" 1
-    return 1
-  fi
-  [[ $SU_J_VER =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && rel=$SU_J_VER
-  while IFS=$'\t' read -r r m; do
-    [ -n "$r" ] || continue
-    enginerecord "$m/.git/conveyor-engine.json" "$SU_J_SHA" "" "$rel" || { _su_write_phase failed 4 '[]' "could not update $m/.git/conveyor-engine.json" 1; return 1; }
-    if [ -z "$svc_main" ] || [ "$m" -ef "$MAIN" ]; then svc_main=$m; fi
-  done <<<"$list"
-  if ! err=$(default_version_set "$SU_J_SHA" 2>&1); then
-    _su_write_phase failed 4 '[]' "default_version_set failed: ${err//$'\n'/; }" 1
-    return 1
-  fi
-  if ! err=$(_su_refresh_launcher "$SU_J_SHA" 2>&1); then
-    _su_write_phase failed 4 '[]' "launcher refresh failed: ${err//$'\n'/; }" 1
-    return 1
-  fi
-  if [ "$SU_J_AUTOPIN" = true ]; then
-    if ! err=$(_su_write_pin "$SU_J_SHA" "$SU_J_VER" "$SU_J_BY" "$SU_J_REASON" 2>&1); then
-      _su_write_phase failed 4 '[]' "could not write updates.pin: ${err//$'\n'/; }" 1
-      return 1
-    fi
-  fi
-  if [ -n "$svc_main" ]; then
-    go=$SU_GO_MARKER
-    [ -n "$go" ] || go=$(restartme "$me" | jq -c '.go = true') || { _su_write_phase failed 4 '[]' "could not build restart marker" 1; return 1; }
-    mc_before=$(machinecommit 2>/dev/null || :)
+_su_apply_service() { # <svc_main> <me> [skip_msg]
+  local svc_main=$1 me=$2 skip_msg=${3:-} ms_st='' mc_before='' ms_st_after='' mc_after='' err='' go='' busy='' rc=0 used_now_put=0 restarted=0 run_board=1
+  go=$SU_GO_MARKER
+  [ -n "$go" ] || go=$(restartme "$me" | jq -c '.go = true') || { _su_write_phase failed 4 '[]' "could not build restart marker" 1; return 1; }
+  IFS=$'\t' read -r ms_st _ mc_before < <(machinestate 2>/dev/null || :)
+  [ "$ms_st" = commit ] || mc_before=''
+  if [ -n "$skip_msg" ]; then
+    [ -z "${SU_GO_MARKER:-}" ] || { mlocked restartdrop "$SU_GO_MARKER" || :; SU_GO_MARKER=''; }
+    _su_add_warning machine-restart "$skip_msg" || return 1
+    _su_write_phase applying 4 || return 1
+    installed "$SU_J_SHA" ro || run_board=0
+  else
     if [ "$SU_J_NOW" = 1 ] && [ -n "$mc_before" ] && olderthan "$mc_before" "$SU_J_SHA"; then
       _su_upgrade_now_begin "$go" || return 1
       used_now_put=1
@@ -608,25 +635,30 @@ _su_phase_apply() {
       [ "$used_now_put" != 1 ] || { [ "$mc_after" = "$mc_before" ] || restarted=1; _su_upgrade_now_end "$restarted"; }
       [ -z "${SU_MINE_MARKER:-}" ] || { mlocked restartdrop "$SU_MINE_MARKER" || :; SU_MINE_MARKER=''; }
       [ -z "${SU_GO_MARKER:-}" ] || { mlocked restartdrop "$SU_GO_MARKER" || :; SU_GO_MARKER=''; }
-      if [[ $err == *'a release run of '* ]]; then
+      if [[ $err == *'a release run of '* || $err == *'cards are running '* ]]; then
+        _su_add_warning machine-restart "install-service refused: ${err//$'\n'/; }" || :
         _su_write_phase blocked 4 '[]' "install-service refused: ${err//$'\n'/; }" 1
       else
+        _su_add_warning machine-restart "install-service failed: ${err//$'\n'/; }" || :
         _su_write_phase failed 4 '[]' "install-service failed: ${err//$'\n'/; }" 1
       fi
       return 1
     fi
-    mc_after=$(machinecommit 2>/dev/null || :)
+    IFS=$'\t' read -r ms_st_after _ mc_after < <(machinestate 2>/dev/null || :)
+    [ "$ms_st_after" = commit ] || mc_after=''
     if [ "$used_now_put" = 1 ]; then
       [ "$mc_after" = "$mc_before" ] || restarted=1
       _su_upgrade_now_end "$restarted"
     fi
-    if [ -n "$mc_after" ] && [ "$mc_after" != "$SU_J_SHA" ]; then
-      busy=$(mlocked _su_restart_locked "$SU_GO_MARKER" "$go" 2>&1); rc=$?
+    if [ "$ms_st_after" = checkout ] || { [ -n "$mc_after" ] && [ "$mc_after" != "$SU_J_SHA" ]; }; then
+      busy=$(mlocked _su_restart_locked "$SU_GO_MARKER" "$go" "$([ "$ms_st_after" = checkout ] && echo 1 || echo 0)" 2>&1); rc=$?
       if [ "$rc" != 0 ]; then
         [ -z "${SU_GO_MARKER:-}" ] || { mlocked restartdrop "$SU_GO_MARKER" || :; SU_GO_MARKER=''; }
         if [ "$rc" = 2 ]; then
+          _su_add_warning machine-restart "restart refused: ${busy//$'\n'/; }" || :
           _su_write_phase blocked 4 "$(_su_busy_json "$busy")" "restart refused: ${busy//$'\n'/; }" 1
         else
+          _su_add_warning machine-restart "restart failed: ${busy//$'\n'/; }" || :
           _su_write_phase failed 4 '[]' "restart failed: ${busy//$'\n'/; }" 1
         fi
         return 1
@@ -636,18 +668,81 @@ _su_phase_apply() {
       [ -z "${SU_GO_MARKER:-}" ] || { mlocked restartdrop "$SU_GO_MARKER" || :; SU_GO_MARKER=''; }
     fi
     if ! err=$(_su_close_lock; servicecheck "$SU_J_SHA" 2>&1); then
+      _su_add_warning machine-restart "servicecheck failed: ${err//$'\n'/; }" || :
       _su_write_phase failed 4 '[]' "servicecheck failed: ${err//$'\n'/; }" 1
       return 1
     fi
+    SU_SVC_MAIN=$svc_main
+  fi
+  if [ "$run_board" = 1 ]; then
     if ! err=$(_su_close_lock; cd "$svc_main" && CONVEYOR_MAIN="$svc_main" "$BASH" "$VERSIONS/$SU_J_SHA/conveyor/conveyor.sh" board </dev/null 8>&- 2>&1); then
       _su_write_phase failed 4 '[]' "board restart failed: ${err//$'\n'/; }" 1
       return 1
     fi
   fi
+}
+
+_su_phase_apply() {
+  local me=$BASHPID list='' r m rel='' svc_main='' err='' ms_st='' pol='' skip_msg='' skip_install=0
+  SU_SVC_MAIN=''
+  [ -n "${SU_J_WARNINGS:-}" ] || SU_J_WARNINGS='[]'
+  _su_write_phase applying 4 || return 1
+  list=$(_su_target_projects) || { _su_write_phase failed 4 '[]' "could not read host project records" 1; return 1; }
+  IFS=$'\t' read -r ms_st _ < <(machinestate 2>/dev/null || :)
+  if [ "$ms_st" = checkout ]; then
+    if ! pol=$(selfupdate_policy 2>&1); then
+      _su_write_phase failed 4 '[]' "could not read updates policy: ${pol//$'\n'/; }" 1
+      return 1
+    fi
+    if [ "$(jq -r '.mode' <<<"$pol")" = off ]; then
+      skip_msg="machine process runs with no commit and updates.mode is off; left running (run conveyor.sh install-service to restart it)"
+    elif ! installed "$SU_J_SHA" ro; then
+      skip_msg="machine process runs with no commit and no installed version exists for ${SU_J_SHA:0:7}; left running (run conveyor.sh install-service to restart it)"
+      skip_install=1
+    fi
+  fi
+  if [ "$skip_install" = 0 ]; then
+    if ! err=$(_su_launcher_ok "$SU_J_SHA" 2>&1); then
+      _su_write_phase failed 4 '[]' "launcher refresh failed: ${err//$'\n'/; }" 1
+      return 1
+    fi
+    [[ $SU_J_VER =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && rel=$SU_J_VER
+    while IFS=$'\t' read -r r m; do
+      [ -n "$r" ] || continue
+      enginerecord "$m/.git/conveyor-engine.json" "$SU_J_SHA" "" "$rel" || { _su_write_phase failed 4 '[]' "could not update $m/.git/conveyor-engine.json" 1; return 1; }
+      if [ -z "$svc_main" ] || [ "$m" -ef "$MAIN" ]; then svc_main=$m; fi
+    done <<<"$list"
+    if ! err=$(default_version_set "$SU_J_SHA" 2>&1); then
+      _su_write_phase failed 4 '[]' "default_version_set failed: ${err//$'\n'/; }" 1
+      return 1
+    fi
+    if ! err=$(_su_refresh_launcher "$SU_J_SHA" 2>&1); then
+      _su_write_phase failed 4 '[]' "launcher refresh failed: ${err//$'\n'/; }" 1
+      return 1
+    fi
+    if [ "$SU_J_AUTOPIN" = true ]; then
+      if ! err=$(_su_write_pin "$SU_J_SHA" "$SU_J_VER" "$SU_J_BY" "$SU_J_REASON" 2>&1); then
+        _su_write_phase failed 4 '[]' "could not write updates.pin: ${err//$'\n'/; }" 1
+        return 1
+      fi
+    fi
+  fi
+  if [ -n "$svc_main" ]; then
+    _su_apply_service "$svc_main" "$me" "$skip_msg" || return 1
+  elif [ -n "$skip_msg" ]; then
+    [ -z "${SU_GO_MARKER:-}" ] || { mlocked restartdrop "$SU_GO_MARKER" || :; SU_GO_MARKER=''; }
+    _su_add_warning machine-restart "$skip_msg" || return 1
+    _su_write_phase applying 4 || return 1
+  elif [ "$ms_st" = checkout ]; then
+    [ -z "${SU_GO_MARKER:-}" ] || { mlocked restartdrop "$SU_GO_MARKER" || :; SU_GO_MARKER=''; }
+    skip_msg="machine process runs with no commit and no unpinned, non-checkout project exists to restart it from; left running (run conveyor.sh install-service in a project checkout that pins or follows a commit to restart it)"
+    _su_add_warning machine-restart "$skip_msg" || return 1
+    _su_write_phase failed 4 '[]' "$skip_msg" 1
+    return 1
+  fi
   if ! err=$(_su_close_lock; prune 2>&1); then
     echo "conveyor: self-update prune warning: ${err//$'\n'/; }" >&2
   fi
-  SU_SVC_MAIN=$svc_main
   return 0
 }
 
@@ -699,12 +794,13 @@ selfupdate_worker() { # <job_file>
   mkdir -p "$MACH" || return 1
   exec {fd}>>"$SU_LOCK" || return 1
   flock -n "$fd" || { echo "conveyor: another self-update worker holds $SU_LOCK" >&2; exec {fd}>&-; return 1; }
-  SU_LOCK_FD=$fd SU_MINE_MARKER='' SU_GO_MARKER='' SU_SVC_MAIN='' SU_J_AUTO=0
+  SU_LOCK_FD=$fd SU_MINE_MARKER='' SU_GO_MARKER='' SU_SVC_MAIN='' SU_J_AUTO=0 SU_J_WARNINGS='[]' SU_J_PREV_WARNS=''
   IFS=$'\037' read -r SU_J_KIND SU_J_SHA SU_J_VER SU_J_NOW SU_J_AUTOPIN SU_J_BY SU_J_FROM_SHA SU_J_FROM_VER SU_J_STARTED < <(
     jq -r '[.kind, .sha, .ver, (.now | tostring), (.autoPin | tostring), .by, (.fromSha // ""), (.fromVer // ""), .startedAt] | join("\u001f")' "$job"
   ) || { rm -f "$job"; exec {fd}>&-; return 1; }
   SU_J_AUTO=$(jq -r 'if .auto == true then "1" else "0" end' "$job") || { rm -f "$job"; exec {fd}>&-; return 1; }
   SU_J_REASON=$(jq -r '.reason // ""' "$job") || { rm -f "$job"; exec {fd}>&-; return 1; }
+  SU_J_PREV_WARNS=$(jq -c '.prevMrWarnings // []' "$job") || { rm -f "$job"; exec {fd}>&-; return 1; }
   rm -f "$job"
   trap _su_worker_cleanup EXIT
   _su_phase_stage && _su_phase_precheck && _su_phase_drain && _su_phase_apply && _su_phase_verify
@@ -717,7 +813,7 @@ selfupdate_worker() { # <job_file>
 }
 
 _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason> [auto:0|1]
-  local kind=$1 sha=$2 ver=$3 now=$4 ap_n=$5 by=$6 reason=$7 auto_n=${8:-0} ap=false is_auto=false from_sha='' from_ver='' started='' init='' job=''
+  local kind=$1 sha=$2 ver=$3 now=$4 ap_n=$5 by=$6 reason=$7 auto_n=${8:-0} ap=false is_auto=false from_sha='' from_ver='' started='' init='' job='' prev_warns='[]'
   [ "$ap_n" != 1 ] || ap=true
   [ "$auto_n" != 1 ] || is_auto=true
   if [ "$ap" = true ]; then
@@ -734,14 +830,15 @@ _su_start_switch() { # <kind> <sha> <ver> <now:0|1> <autoPin:0|1> <by> <reason> 
   rm -f "$SU_CANCEL"
   from_sha=$(_su_running_commit)
   [ -z "$from_sha" ] || from_ver=$(_su_commit_ver "$from_sha")
+  [ "$is_auto" != true ] || prev_warns=$(_su_carry_mr_warnings)
   started=$(_su_now_utc)
   init=$(_su_state_build staging "$kind" 1 "$from_ver" "$from_sha" "$ver" "$sha" "$ap" "$reason" '[]' '' "$started" '' "$is_auto") || return 1
   _su_state_write "$init" || return 1
   job=$(mktemp "$MACH/self-update.job.XXXXXX") || return 1
   chmod 600 "$job" || { rm -f "$job"; return 1; }
   jq -cn --arg k "$kind" --arg s "$sha" --arg v "$ver" --argjson n "$now" --argjson ap "$ap" --argjson au "$is_auto" \
-    --arg b "$by" --arg r "$reason" --arg fs "$from_sha" --arg fv "$from_ver" --arg sa "$started" \
-    '{kind: $k, sha: $s, ver: $v, now: $n, autoPin: $ap, auto: $au, by: $b, reason: $r, fromSha: $fs, fromVer: $fv, startedAt: $sa}' > "$job" \
+    --arg b "$by" --arg r "$reason" --arg fs "$from_sha" --arg fv "$from_ver" --arg sa "$started" --argjson pw "$prev_warns" \
+    '{kind: $k, sha: $s, ver: $v, now: $n, autoPin: $ap, auto: $au, by: $b, reason: $r, fromSha: $fs, fromVer: $fv, startedAt: $sa, prevMrWarnings: $pw}' > "$job" \
     || { rm -f "$job"; return 1; }
   (
     exec </dev/null >>"$SU_LOG" 2>&1 8>&-
@@ -793,10 +890,15 @@ selfupdate_apply() {
       echo "conveyor: already on $ver (${sha:0:7})"
       return 0
     fi
-    src=$(releaserepo 2>/dev/null || :)
-    order=$(p_commit_order "$sha" "$run" "${VERSIONS:-}" "${HERE:+${HERE%/*}}" "$src")
-    if [ -n "$order" ]; then
-      echo "conveyor: auto-update skipped ($order) for $ver (${sha:0:7})"
+    if [ -n "$run" ]; then
+      src=$(releaserepo 2>/dev/null || :)
+      order=$(p_commit_order "$sha" "$run" "${VERSIONS:-}" "${HERE:+${HERE%/*}}" "$src")
+      if [ -n "$order" ]; then
+        echo "conveyor: auto-update skipped ($order) for $ver (${sha:0:7})"
+        return 0
+      fi
+    elif [ "$(machinestate 2>/dev/null | cut -f1)" != checkout ]; then
+      echo "conveyor: auto-update skipped (unknown-order) for $ver (${sha:0:7})"
       return 0
     fi
     hskip=$(p_auto_hist_skip "$SU_HIST" "$sha" 2>&1) || {
@@ -845,7 +947,7 @@ selfupdate_rollback() {
     resolved=$(_su_resolve_target "$target") || return $?
     IFS=$'\t' read -r sha ver <<<"$resolved"
   else
-    run=$(_su_running_commit)
+    run=$(_su_running_commit --allow-fallback)
     installs=$(_su_local_installs)
     sha=$(_su_prev_commit "$run" "$installs")
     [ -n "$sha" ] || { echo "conveyor: no previous local version found to roll back to" >&2; return 1; }
@@ -854,49 +956,4 @@ selfupdate_rollback() {
   _su_start_switch rollback "$sha" "$ver" "$now" 1 "${USER:-cli}" "$reason"
 }
 
-_su_cancel_precheck() {
-  local cur_st='' locked=0
-  if restartgoing; then
-    echo "conveyor: the machine's Conveyor restarts already: the switch cannot be cancelled" >&2
-    return 1
-  fi
-  if [ -f "$SU_LOCK" ] && ! ( flock -n 9 ) 9<"$SU_LOCK" 2>/dev/null; then
-    locked=1
-  fi
-  if [ -f "$SU_STATE" ]; then
-    cur_st=$(jq -r '.state // ""' "$SU_STATE" 2>/dev/null || :)
-    if [ "$locked" = 1 ] && { [ "$cur_st" = applying ] || [ "$cur_st" = verifying ]; }; then
-      echo "conveyor: self-update is already in $cur_st: it cannot be cancelled" >&2
-      return 1
-    fi
-    if [ "$locked" = 1 ] && { [ "$cur_st" = staging ] || [ "$cur_st" = precheck ]; }; then
-      : > "$SU_CANCEL" || return 1
-      return 0
-    fi
-  fi
-  return 3
-}
-
-# `conveyor.sh self-update cancel`
-selfupdate_cancel() {
-  local rc=0 cur_st='' js=''
-  [ $# = 0 ] || { echo "usage: conveyor.sh self-update cancel" >&2; return 2; }
-  mlocked _su_cancel_precheck; rc=$?
-  case $rc in
-    0) echo "conveyor: self-update cancel requested"; return 0 ;;
-    1) return 1 ;;
-    3) ;;
-    *) return 1 ;;
-  esac
-  machinerestart --cancel || return 1
-  if [ -f "$SU_STATE" ]; then
-    cur_st=$(jq -r '.state // ""' "$SU_STATE" 2>/dev/null || :)
-    if [ "$cur_st" = draining ]; then
-      if [ ! -f "$SU_LOCK" ] || ( flock -n 9 ) 9<"$SU_LOCK" 2>/dev/null; then
-        js=$(jq -c --arg now "$(_su_now_utc)" '.state = "idle" | .busyCards = [] | .error = "cancelled" | .updatedAt = $now | .completedAt = $now' "$SU_STATE" 2>/dev/null) \
-          && _su_history_append "$js" && _su_state_write "$js" || :
-      fi
-    fi
-  fi
-  return 0
-}
+. "${BASH_SOURCE[0]%/*}/selfupdatecancel.sh" || return 1

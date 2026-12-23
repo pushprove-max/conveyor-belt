@@ -302,19 +302,21 @@ _update_plugin_src() {
 # Prints a short skip reason when auto-apply must not run, or prints nothing when all guards allow apply --auto.
 update_auto_skip() {
   local check_ok=$1 in_backoff=$2 status_ok=$3 sjson=$4 tver=$5 tcommit=$6 now=$7 d_ok=$8 skipped=$9 h_ok=${10} hist_skip=${11}
-  local mode pin_set when win run_commit vers=${XDG_DATA_HOME:-${HOME:-}/.local/share}/conveyor/versions root=${BOARD:+${BOARD%/*}} order='' src=''
+  local mode pin_set when win mstate='' run_commit vers=${XDG_DATA_HOME:-${HOME:-}/.local/share}/conveyor/versions root=${BOARD:+${BOARD%/*}} order='' src=''
   [ "$in_backoff" = 0 ] || { echo backoff; return 0; }
   [ "$check_ok" = 1 ] || { echo check-failed; return 0; }
   [ "$status_ok" = 1 ] || { echo status-failed; return 0; }
-  IFS=$'\037' read -r mode pin_set when win run_commit < <(
-    jq -r '[(.policy.mode // ""), (if .pin != null or .policy.pin != null then "1" else "0" end), (.policy.when // ""), (.policy.windowUtc // ""), ((.running.machineCommit | strings) // (.running.commit | strings) // (.running.defaultVersion | strings) // "")] | join("\u001f")' <<<"$sjson" 2>/dev/null
+  IFS=$'\037' read -r mode pin_set when win mstate run_commit < <(
+    jq -r '[(.policy.mode // ""), (if .pin != null or .policy.pin != null then "1" else "0" end), (.policy.when // ""), (.policy.windowUtc // ""), (.running.machineState // ""), (if .running.machineState == "checkout" then "" else ((.running.machineCommit | strings) // (.running.commit | strings) // (.running.defaultVersion | strings) // "") end)] | join("\u001f")' <<<"$sjson" 2>/dev/null
   ) || { echo status-failed; return 0; }
   [ "$mode" = auto ] || { echo "mode:${mode:-unknown}"; return 0; }
   [ "$pin_set" = 0 ] || { echo pinned; return 0; }
   [[ $tcommit =~ ^[0-9a-f]{40}$ ]] || { echo no-target; return 0; }
-  [ "$tcommit" != "$run_commit" ] || { echo up-to-date; return 0; }
-  order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root")
-  [ "$order" != older ] || { echo older; return 0; }
+  if [ "$mstate" != checkout ]; then
+    [ "$tcommit" != "$run_commit" ] || { echo up-to-date; return 0; }
+    order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root")
+    [ "$order" != older ] || { echo older; return 0; }
+  fi
   [ "$d_ok" = 1 ] || { echo dismissed-invalid; return 0; }
   [ -z "$skipped" ] || { [ "$tver" != "$skipped" ] && [ "$tcommit" != "$skipped" ]; } || { echo skipped; return 0; }
   if jq -e --arg tc "$tcommit" 'any(.projects[]?; (.refused | objects) and .refused.commit == $tc)' <<<"$sjson" >/dev/null 2>&1; then
@@ -327,7 +329,7 @@ update_auto_skip() {
   elif [ "$when" != idle ]; then
     echo "when:${when:-unknown}"; return 0
   fi
-  if [ "$order" = unknown-order ]; then
+  if [ "$mstate" != checkout ] && [ "$order" = unknown-order ]; then
     src=$(_update_plugin_src) || src=''
     [ -z "$src" ] || order=$(p_commit_order "$tcommit" "$run_commit" "$vers" "$root" "$src")
     [ -z "$order" ] || { echo "$order"; return 0; }
@@ -366,6 +368,7 @@ _conveyor_update_payload() {
         commit: ($sj.running.commit // null),
         source: ($sj.running.source // null),
         machineCommit: ($sj.running.machineCommit // null),
+        machineState: ($sj.running.machineState // null),
         defaultVersion: ($sj.running.defaultVersion // null)
       } else null end),
       latest: ($cj.latest // null),

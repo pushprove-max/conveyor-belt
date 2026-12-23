@@ -360,4 +360,13 @@ cu_run "$E_2330" && ! grep -qF 'self-update apply' "$CU/conv.log" \
   || fail "symlinked history did not fail closed: $(cat "$CU/out/conveyor-update.json")"
 rm -f "$HIST" "$CU/hist-target.jsonl"
 
+# 13. Bug it catches (#3999 slice 2): update_auto_skip skipped auto-apply in checkout state by falling back to
+# running.commit, or dropped current.machineState / worker.warnings from conveyor-update.json.
+cu_fixtures auto idle 03:00-05:00 null null v1.0.0 "$CU_SHA_OLD" null "$CU_SHA_OLD"
+jq '.running.machineState = "checkout" | .running.machineCommit = null' "$CU/status.json" > "$CU/status.tmp" && mv -f "$CU/status.tmp" "$CU/status.json"
+CU_APPLY_WORKER='{"state":"done","step":5,"warnings":[{"step":"machine-restart","message":"mode is off"}]}' cu_run "$E_2330" \
+  && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
+  && [ "$(jq -c '[.autoApplied, .autoSkipReason, .current.machineState, .worker.warnings[0].step]' "$CU/out/conveyor-update.json")" = '[true,null,"checkout","machine-restart"]' ] \
+  || fail "checkout state did not trigger auto-apply or lost machineState/warnings: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
+
 echo "dashboard-service-conveyor-update: ok"

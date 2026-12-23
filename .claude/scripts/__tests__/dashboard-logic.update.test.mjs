@@ -6,8 +6,10 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/update-rules.js', import.meta.url), 'utf8');
+const scopeSrc = readFileSync(new URL('../../dashboard/parts/update-scope.js', import.meta.url), 'utf8');
 const ctx = { window: {} };
 vm.runInNewContext(src, ctx);
+vm.runInNewContext(scopeSrc, ctx);
 const R = ctx.window.UPDATE_RULES;
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
@@ -478,4 +480,64 @@ test('validatePinSha and versionsRowsOf enforce full SHAs, filtering, and admin-
   const filtered = plain(R.versionsRowsOf(resp, baseCu(), { me: ADMIN, query: 'rollback' }));
   assert.deepEqual(filtered.map((r) => r.version), ['v1.60.0']);
   assert.deepEqual(plain(R.versionsRowsOf(null, baseCu(), { me: ADMIN })), []);
+});
+
+// Bug it catches (#3999 slice 2, E5): healthChecksOf omitted machine-restart warnings from worker.warnings, or kept
+// showing the warning after the machine restarted onto the target commit.
+test('healthChecksOf surfaces machine-restart warnings and clears them once the machine runs the target', () => {
+  const mrWorker = {
+    state: 'done',
+    kind: 'update',
+    step: 5,
+    target: { version: '1.62.0', commit: SHA_NEW },
+    busyCards: [],
+    warnings: [{ step: 'machine-restart', message: 'machine process runs with no commit and updates.mode is off' }],
+    completedAt: '2026-12-23T12:00:00Z',
+  };
+  const withoutWarn = plain(R.healthChecksOf(baseCu(), { me: ADMIN }));
+  assert.equal(withoutWarn.some((r) => r.key === 'machine-restart'), false);
+
+  const withWarn = plain(R.healthChecksOf(baseCu({ worker: mrWorker }), { me: ADMIN }));
+  const row = withWarn.find((r) => r.key === 'machine-restart');
+  assert.ok(row, 'expected machine-restart warning row');
+  assert.equal(row.chip.label, 'Warning');
+  assert.equal(row.chip.tone, 'warn');
+  assert.match(row.text, /updates\.mode is off/);
+
+  const stillCheckout = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.62.0', commit: SHA_NEW, source: 'install', machineState: 'checkout', machineCommit: null, defaultVersion: SHA_NEW },
+    worker: mrWorker,
+  }), { me: ADMIN }));
+  assert.equal(stillCheckout.some((r) => r.key === 'machine-restart'), true);
+
+  const resolved = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.62.0', commit: SHA_NEW, source: 'install', machineState: 'commit', machineCommit: SHA_NEW, defaultVersion: SHA_NEW },
+    worker: mrWorker,
+  }), { me: ADMIN }));
+  assert.equal(resolved.some((r) => r.key === 'machine-restart'), false);
+
+  // Bug caught (#3999 E12): a "no commit" warning stayed visible after install-service restarted the machine on a
+  // pinned commit different from the target.
+  const resolvedOtherCommit = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.60.0', commit: SHA_PIN, source: 'install', machineState: 'commit', machineCommit: SHA_PIN, defaultVersion: SHA_PIN },
+    worker: mrWorker,
+  }), { me: ADMIN }));
+  assert.equal(resolvedOtherCommit.some((r) => r.key === 'machine-restart'), false);
+
+  // Other machine-restart warnings still stay visible until the machine runs the target commit.
+  const otherWarn = {
+    ...mrWorker,
+    warnings: [{ step: 'machine-restart', message: 'install-service failed: boom' }],
+  };
+  const otherWarnPinned = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.60.0', commit: SHA_PIN, source: 'install', machineState: 'commit', machineCommit: SHA_PIN, defaultVersion: SHA_PIN },
+    worker: otherWarn,
+  }), { me: ADMIN }));
+  assert.equal(otherWarnPinned.some((r) => r.key === 'machine-restart'), true);
+
+  const stoppedStale = plain(R.healthChecksOf(baseCu({
+    current: { version: '1.62.0', commit: SHA_NEW, source: 'install', machineState: 'stopped', machineCommit: SHA_NEW, defaultVersion: SHA_NEW },
+    worker: mrWorker,
+  }), { me: ADMIN }));
+  assert.equal(stoppedStale.some((r) => r.key === 'machine-restart'), true);
 });

@@ -195,6 +195,9 @@
     const target = isObj(w.target) ? { version: fmtVersion(w.target.version) || shortSha(w.target.commit), commit: nonEmpty(w.target.commit) } : { version: '', commit: '' };
     const from = isObj(w.from) ? { version: fmtVersion(w.from.version) || shortSha(w.from.commit), commit: nonEmpty(w.from.commit) } : { version: '', commit: '' };
     const busyCards = Array.isArray(w.busyCards) ? w.busyCards.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim()) : [];
+    const warnings = Array.isArray(w.warnings)
+      ? w.warnings.filter((x) => isObj(x) && nonEmpty(x.step) && nonEmpty(x.message)).map((x) => ({ step: nonEmpty(x.step), message: nonEmpty(x.message) }))
+      : [];
     return {
       state,
       kind,
@@ -202,6 +205,7 @@
       target,
       from,
       busyCards,
+      warnings,
       error: nonEmpty(w.error),
       completedAt: nonEmpty(w.completedAt),
       autoPin: w.autoPin === true,
@@ -688,6 +692,23 @@
       });
   }
 
+  function healthMachineRestartRow(cu, w) {
+    if (!w) return null;
+    const cur = isObj(cu.current) ? cu.current : {};
+    const ms = nonEmpty(cur.machineState);
+    const mc = nonEmpty(cur.machineCommit);
+    const targetResolved = Boolean(isHex(w.target.commit) && (ms === 'commit' || !ms) && isHex(mc) && sameCommit(mc, w.target.commit));
+    const commitRunning = Boolean(ms === 'commit' && isHex(mc));
+    const mrWarns = targetResolved ? [] : w.warnings.filter((x) => x.step === 'machine-restart'
+      && !(commitRunning && /^machine process runs with no commit\b/i.test(x.message)));
+    if (!mrWarns.length) return null;
+    return healthRow('machine-restart', 'Machine restart', { label: 'Warning', tone: 'warn', spinner: false },
+      mrWarns.map((x) => x.message).join('; '), {
+        next: 'Run `conveyor.sh install-service` in a project checkout that pins or follows a commit to restart the machine service.',
+        alwaysShow: false,
+      });
+  }
+
   // Computes ordered Health Status check descriptors from conveyorUpdate (null when absent).
   function healthChecksOf(cu, opts = {}) {
     if (!isObj(cu)) return null;
@@ -700,11 +721,14 @@
       ? `Checked ${opts.checkedAgo}`
       : (nonEmpty(cu.checkedAt) ? 'Checked recently' : 'Not checked yet');
     const pinAgo = typeof opts.pinAgo === 'string' ? opts.pinAgo.trim() : '';
+    const w = workerOf(cu);
     const rows = [healthVerRow(cu, state, {
-      admin, run, lat, pin: pinOf(cu), pol: policyOf(cu), w: workerOf(cu), drift,
+      admin, run, lat, pin: pinOf(cu), pol: policyOf(cu), w, drift,
       checking: opts.checking === true, upd: hasUpdate(cu),
       ref: lat ? refusedProjectOf(cu, lat.commit) : null, checkedPart, pinAgo,
     })];
+    const mr = healthMachineRestartRow(cu, w);
+    if (mr) rows.push(mr);
     if (drift.drift) {
       rows.push(healthRow('host-board-drift', 'Host / Board drift', { label: 'Version mismatch', tone: 'warn', spinner: false }, drift.summary, {
         actions: filterActions([{ id: 'sync-board', label: run.version ? `Sync Board to ${run.version}` : 'Sync Board', primary: false }], admin),
@@ -874,56 +898,6 @@
     return STEP_DEFS.map(([num, title, desc]) => ({ num, title, desc, status: stepStatusFor(num, state, w) }));
   }
 
-  function launcherScopeAction(l) {
-    if (!l || !nonEmpty(l.state) || l.state === 'user-managed') return { label: 'Atomic refresh', tone: 'ok' };
-    if (l.state === 'homebrew') return { label: 'Homebrew (left alone)', tone: 'quiet' };
-    if (l.state === 'absent') return { label: 'Not found', tone: 'quiet' };
-    return { label: 'Unmanaged (left alone)', tone: 'warn' };
-  }
-
-  function projectScopeRow(p, runVer, targetVer, targetCommit, blocked) {
-    const repo = nonEmpty(p.repo);
-    if (p.pinned === true) {
-      const ver = fmtVersion(p.release) || shortSha(p.pluginCommit) || 'pinned';
-      return { kind: 'project', label: repo, current: ver, target: ver, action: 'Pinned (unchanged)', tone: 'quiet', pinned: true };
-    }
-    const curVer = fmtVersion(p.release) || shortSha(p.engineCommit) || runVer || '—';
-    const refMatch = isObj(p.refused) && isHex(targetCommit) && sameCommit(p.refused.commit, targetCommit);
-    if (refMatch) return { kind: 'project', label: repo, current: curVer, target: targetVer || '—', action: 'Pack check failed', tone: 'bad', pinned: false };
-    if (blocked) return { kind: 'project', label: repo, current: curVer, target: targetVer || '—', action: 'Pre-check passed', tone: 'ok', pinned: false };
-    return { kind: 'project', label: repo, current: curVer, target: targetVer || curVer, action: 'Machine-wide', tone: 'info', pinned: false };
-  }
-
-  function boardScopeAction(drift, runVer, blocked) {
-    if (!blocked) return { label: 'Install & renew', tone: 'ok' };
-    return drift.drift && runVer ? { label: `Behind host (${runVer})`, tone: 'warn' } : { label: 'Untouched', tone: 'quiet' };
-  }
-
-  function componentScopeRows(cu, run, targetVer, drift, blocked) {
-    const l = isObj(cu.launcher) ? cu.launcher : null;
-    const lp = (l && nonEmpty(l.path)) || '~/.local/bin/conveyor';
-    const lAct = blocked ? { label: 'Untouched', tone: 'quiet' } : launcherScopeAction(l);
-    const bAct = boardScopeAction(drift, run.version, blocked);
-    return [
-      { kind: 'component', label: run.name ? `conveyor-machine (${run.name})` : 'conveyor-machine', current: run.version || '—', target: targetVer || '—', action: blocked ? 'Staged, untouched' : 'Install & restart', tone: blocked ? 'quiet' : 'ok', pinned: false },
-      { kind: 'component', label: 'Board & conveyor-term', current: drift.board.version || run.version || '—', target: targetVer || '—', action: bAct.label, tone: bAct.tone, pinned: false },
-      { kind: 'component', label: `default-version & ${lp}`, current: run.version || '—', target: targetVer || '—', action: lAct.label, tone: lAct.tone, pinned: false },
-    ];
-  }
-
-  function scopeRowsOf(cu) {
-    if (!isObj(cu)) return [];
-    const run = runningOf(cu), lat = latestOf(cu), w = workerOf(cu), drift = driftOf(cu);
-    const blocked = stateOf(cu) === 'blocked';
-    const activeW = w && !w.completedAt ? w : null;
-    const targetVer = (activeW && activeW.target.version) || (lat ? lat.version : run.version);
-    const targetCommit = (activeW && activeW.target.commit) || (lat ? lat.commit : '');
-    const rows = componentScopeRows(cu, run, targetVer, drift, blocked);
-    const projects = Array.isArray(cu.projects) ? cu.projects.filter((p) => isObj(p) && nonEmpty(p.repo)) : [];
-    projects.forEach((p) => rows.push(projectScopeRow(p, run.version, targetVer, targetCommit, blocked)));
-    return rows;
-  }
-
   function previousVersionOf(cu, versionsData) {
     if (isObj(versionsData) && Array.isArray(versionsData.versions)) {
       const prevCommit = nonEmpty(versionsData.previous).toLowerCase();
@@ -950,6 +924,10 @@
   }
 
   window.UPDATE_RULES = Object.freeze({
+    isObj,
+    nonEmpty,
+    isHex,
+    sameCommit,
     isAdmin,
     shortSha,
     fmtVersion,
@@ -965,7 +943,6 @@
     validateWindow,
     skipTagOf,
     stepperOf,
-    scopeRowsOf,
     previousVersionOf,
     rulesStatusChipOf,
     bannerOf,
