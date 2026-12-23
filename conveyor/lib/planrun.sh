@@ -15,18 +15,22 @@
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
 #                       mockup: the newest version, decisions or null}, at the start of that turn, before its prompt is
 #                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
+#                       draftRepair (the repair note when the saved draft's issues block was repaired, plandraftsave();
+#                       removed when another batch replaces it, prvput(), planeditfinish(), plandraftsave()),
 #                       and ground, the grounding state of its runs once one has started: running (set as a run
 #                       starts, before its worktree is made), complete (its worktree made and the plan holds 1 or
 #                       more decisions, plangrounded()) or failed (no worktree, or a run ended with no decision in the plan),
 #                       planrun() and planfinish(), with no planRev more (planground()); plan list gives pending for a record with none}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
-#                       decision block of the answer not saved, plandecsave()), text, time}, and on an assistant line
+#                       decision block of the answer not saved, plandecsave(), or a repaired draft note, plandraftsave()),
+#                       text, time}, and on an assistant line
 #                       usd (the run's spend, planfinish(); none on a line written before it was added) and mockup:
 #                       the version its mockup turn saved, or null (planline()). A generated version keeps its sha256 and from paths here.
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
 #                       (and sharedAccount: true when the run spends the cards' Claude account, plango()),
 #                       {run, kind: text, time, text} as the model writes, {run, kind: saved, time, artifact} and
-#                       {run, kind: note, time, level: error, text} for its decision blocks (plandecsave()),
+#                       {run, kind: note, time, level (error for a decision block not saved, plandecsave(), or info for
+#                       a repaired draft, plandraftsave()), text},
 #                       {run, kind: end, time, state, reason, usd} (no usd on an event written before it was added). A
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
 #   <id>/runs/<n>.out   run n's CLI output less mockup deltas, and <n>.err its errors; <n>.cap when the run was cut at the
@@ -52,7 +56,7 @@ PLANDECBYTES=65536
 # and its batch: the form of the answer. The rules of form that the filing's checks apply (pfdraftcheck(),
 # commands/plan-file.sh; planissues and heldcheck(), commands/parts.sh) are in PLANFORM, which plandraftmsg() puts
 # after it. Bug: the message named some of those rules only, so each draft that followed it met the next check.
-PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown (if the plan contains triple-backtick code fences, wrap the outer block in four backticks, ````plan, or tildes, ~~~plan), and one fenced block that starts with three backticks and the word issues and holds a JSON array of 1 to 40 objects with title and body. Prefer one standalone issue for a small, cohesive change. Conveyor can split large issues automatically. Only for distinct phases, put the parent issue first, then its parts in the order they land. The plan and each body follow the rules below.'
+PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown (if the plan contains triple-backtick code fences, wrap the outer block in four backticks, ````plan, or tildes, ~~~plan), and one fenced block that starts with three backticks and the word issues and holds a JSON array of 1 to 40 objects with title and body. Escape every quote mark, backslash and line break inside a JSON string. Prefer one standalone issue for a small, cohesive change. Conveyor can split large issues automatically. Only for distinct phases, put the parent issue first, then its parts in the order they land. The plan and each body follow the rules below.'
 PLANFORM=$HERE/lib/plan-issue-form.md # the rules of form of a plan and its issues, the one text of them a planner gets
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
@@ -360,7 +364,7 @@ planspend() {
 # <id> <run> <why>: a note of the engine on run n: a note event and a note line in the talk, so the chat shows it after
 # a reload (plandecsave()).
 plandecnote() {
-  planevent "$1" "$(jq -cn --argjson n "$2" --arg now "$(clock)" --arg t "$3" '{run: $n, kind: "note", time: $now, level: "error", text: $t}')" \
+  planevent "$1" "$(jq -cn --argjson n "$2" --arg now "$(clock)" --arg t "$3" --arg l "${4:-error}" '{run: $n, kind: "note", time: $now, level: $l, text: $t}')" \
     && planline "$2" note "$3" >> "$PLANS/$1/messages.jsonl"
 }
 # <folder of a plan> <id of a decision>: the name of the decision saved with that id (the first, as `plan list` and the

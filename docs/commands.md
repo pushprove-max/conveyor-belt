@@ -1097,7 +1097,13 @@ Plans:
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block for `plan` and one for `issues` (three or more backticks or tildes,
   with optional horizontal space and the word in any case). The `issues` block holds a JSON array of issues with
-  `title` and `body`. For a small change that fits in one issue, the planner prefers one standalone issue.
+  `title` and `body`, with every quote mark, backslash and line break inside a string escaped. If a closed `issues`
+  block fails to parse only because of unescaped quote marks, line breaks or tabs inside strings, Conveyor escapes
+  them (up to 500 quote marks), checks that no text changed and that each item has only text `title` and `body`,
+  writes the repair count (for example `10 quote marks repaired`) to the talk and events, and shows it on the Plan
+  page. A block with no closing line fails and says the closing line is missing. A closed block that is cut off or
+  fails repair (including a repeated key) fails with the issue number (when inside an issue), line and nearby text.
+  For a small change that fits in one issue, the planner prefers one standalone issue.
   It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision

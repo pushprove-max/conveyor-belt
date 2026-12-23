@@ -879,6 +879,11 @@
       bar.append(ctx.chip(ps.pill, ps.tone), fill(ctx, h('span'), preflightLine(g, ps)));
       section.append(bar);
     }
+    if (typeof p.draftRepair === 'string' && p.draftRepair.trim()) {
+      const bar = h('div', 'plan-preflight-summary plan-draft-repair');
+      bar.append(ctx.chip('Draft repaired', 'info'), fill(ctx, h('span'), p.draftRepair.trim()));
+      section.append(bar);
+    }
     const status = window.PLAN_REVIEW.statusEl(h, ctx, api, review);
     if (status) section.append(status);
     const shots = Array.isArray(p.shots) ? p.shots.filter((x) => x?.id && x.name) : [];

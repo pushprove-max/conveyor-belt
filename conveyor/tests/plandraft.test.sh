@@ -116,3 +116,91 @@ p4=done::issues=3:planfence=1
 p2done=1' ] \
     || fail "planfinish on antigravity did not recover/deduplicate draft blocks (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Issue 4002. Bug it catches: plandraftsave() parsed the issues block with jq fromjson alone, discarding a finished
+# draft whose body held unescaped shell quotes (such as [ -S "$sock" ]) with no location, and plango() did not tell
+# the retry turn where a cut-off or invalid repaired issues block failed.
+t_plandraftrepair() {
+  local b2_raw b2_esc
+  pd_setup
+  b2_raw=$PFB2$'\nCheck `[ -S "$sock" ]`, `[ -f "$pid" ]`, `echo "$a" "$b" "$c"`.'
+  b2_esc=${b2_raw//\"/\\\"}
+  # 1: Unescaped shell quotes (10 marks) in issue 2.
+  printf '```plan\n%s\n```\n\n```issues\n[\n  {"title": "Plan stepper", "body": %s},\n  {"title": "Plan batch store", "body": "%s"},\n  {"title": "Start button", "body": %s}\n]\n```\n' \
+    "$(<"$T/$CASE/plan.md")" "$(jq -Rn --arg s "$PFB1" '$s')" "${b2_raw//$'\n'/\\n}" "$(jq -Rn --arg s "$PFB3" '$s')" \
+    > "$T/$CASE/a_unesc"
+  # 2: Clean escaped quotes (no repair line, clears any prior draftRepair).
+  printf '```plan\n%s\n```\n\n```issues\n[\n  {"title": "Plan stepper", "body": %s},\n  {"title": "Plan batch store", "body": "%s"},\n  {"title": "Start button", "body": %s}\n]\n```\n' \
+    "$(<"$T/$CASE/plan.md")" "$(jq -Rn --arg s "$PFB1" '$s')" "${b2_esc//$'\n'/\\n}" "$(jq -Rn --arg s "$PFB3" '$s')" \
+    > "$T/$CASE/a_clean"
+  # 3: Cut-off block inside issue 2.
+  printf '```plan\n%s\n```\n\n```issues\n[\n  {"title": "Plan stepper", "body": %s},\n  {\n    "title": "Plan batch store",\n    "body": "cut off here\n```\n' \
+    "$(<"$T/$CASE/plan.md")" "$(jq -Rn --arg s "$PFB1" '$s')" \
+    > "$T/$CASE/a_cutoff"
+  # 4: Unescaped quotes plus an extra key on issue 2.
+  printf '```plan\n%s\n```\n\n```issues\n[\n  {"title": "Plan stepper", "body": %s},\n  {\n    "title": "Plan batch store",\n    "body": "Check [ -S "$sock" ]",\n    "extra": "nope"\n  },\n  {"title": "Start button", "body": %s}\n]\n```\n' \
+    "$(<"$T/$CASE/plan.md")" "$(jq -Rn --arg s "$PFB1" '$s')" "$(jq -Rn --arg s "$PFB3" '$s')" \
+    > "$T/$CASE/a_extra"
+  printf '%s' "$b2_raw" > "$T/$CASE/want_b2"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" || exit 1
+    planrun() { :; }; planseat() { :; }
+    kd=$T/$CASE p=0000000000b1
+    mkdir -p "$PLANS/$p/artifacts/decision" "$PLANS/$p/artifacts/mockup" && : > "$PLANS/$p/messages.jsonl" && : > "$PLANS/$p/events.jsonl" || exit 1
+    cp "$kd/ui.html" "$PLANS/$p/artifacts/mockup/ui" || exit 1
+    jq -cn "{id: \"D-01\", title: \"Store\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"A\"}" > "$PLANS/$p/artifacts/decision/d1" || exit 1
+    of=$(plandraftof "$p") || exit 1
+    jq -cn --arg p "$p" --arg of "$of" "{id: \$p, planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, draftRun: 1, draftFrom: {of: \$of, mockup: \"ui\"}, created: \"2026-01-01T00:00:00Z\"}" > "$PLANS/$p/plan.json" || exit 1
+    why=$(plandraftsave "$p" 1 "$(<"$kd/a_unesc")" 0.2); rc=$?
+    echo "unesc=$rc${why:+:$why}"
+    jq -j ".issues[1].body" "$PLANS/$p/artifacts/decision/batch" > "$kd/got_b2"
+    cmp -s "$kd/want_b2" "$kd/got_b2" && echo "body=exact" || echo "body=mismatch"
+    echo "repair_rec=$(jq -r ".draftRepair // \"none\"" "$PLANS/$p/plan.json")"
+    echo "repair_msg=$(jq -r "select(.run == 1 and .role == \"note\") | .text" "$PLANS/$p/messages.jsonl")"
+    echo "repair_ev=$(jq -r "select(.run == 1 and .kind == \"note\") | .level + \":\" + .text" "$PLANS/$p/events.jsonl")"
+    # Clean draft clears draftRepair and adds no note.
+    why=$(plandraftsave "$p" 2 "$(<"$kd/a_clean")" 0.1); rc=$?
+    echo "clean=$rc${why:+:$why}"
+    echo "clean_rec=$(jq -r ".draftRepair // \"none\"" "$PLANS/$p/plan.json")"
+    echo "clean_msg=$(jq -r "select(.run == 2 and .role == \"note\") | .text" "$PLANS/$p/messages.jsonl")"
+    # Replacing decision/batch via plan edit clears draftRepair.
+    why=$(plandraftsave "$p" 2 "$(<"$kd/a_unesc")" 0.1) || exit 1
+    plansave "$p" ". + {state: \"done\", pid: null, pstart: null}" || exit 1
+    rev=$(jq -r .planRev "$PLANS/$p/plan.json") || exit 1
+    jq -cn --rawfile md "$PLANS/$p/artifacts/decision/plan" --slurpfile b "$PLANS/$p/artifacts/decision/batch" \
+      "{markdown: \$md, issues: (\$b[0].issues | .[0].title = \"Plan stepper v3\")}" \
+      | plancmd edit "$p" --rev "$rev" - > /dev/null || exit 1
+    echo "edit_batch_rec=$(jq -r ".draftRepair // \"none\"" "$PLANS/$p/plan.json")"
+    # Replacing decision/batch via plan artifact clears draftRepair; another decision keeps it.
+    why=$(plandraftsave "$p" 2 "$(<"$kd/a_unesc")" 0.1) || exit 1
+    printf "keep\n" > "$kd/other_dec"
+    plancmd artifact "$p" decision other "$kd/other_dec" > /dev/null || exit 1
+    echo "other_dec_rec=$(jq -r ".draftRepair // \"none\"" "$PLANS/$p/plan.json")"
+    jq -c ".issues[0].title = \"Plan stepper v2\"" "$PLANS/$p/artifacts/decision/batch" > "$kd/clean_batch" || exit 1
+    plancmd artifact "$p" decision batch "$kd/clean_batch" > /dev/null || exit 1
+    echo "artifact_batch_rec=$(jq -r ".draftRepair // \"none\"" "$PLANS/$p/plan.json")"
+    # Cut-off and extra-key failures name issue and place and flow into plango() retry.
+    w_cut=$(plandraftsave "$p" 3 "$(<"$kd/a_cutoff")" 0.1); rc_cut=$?
+    echo "cut=$rc_cut:$(grep -q "issue 2, line 3" <<<"$w_cut" && echo has_place || echo "bad:$w_cut")"
+    w_ext=$(plandraftsave "$p" 4 "$(<"$kd/a_extra")" 0.1); rc_ext=$?
+    echo "ext=$rc_ext:$(grep -q "extra.*issue 2, line 4" <<<"$w_ext" && echo has_place || echo "bad:$w_ext")"
+    plansave "$p" ". + {state: \"failed\", run: 4, draftRun: 4, pid: null, pstart: null, reason: \$w}" --arg w "$w_ext" || exit 1
+    planline 4 user "$(plandraftmsg)" >> "$PLANS/$p/messages.jsonl" || exit 1
+    plancmd resume "$p" || exit 2
+    grep -qF "Your last draft failed this check: ${w_ext%.}." "$PLANS/$p/runs/5.prompt" && echo "retry=has_reason" || echo "retry=missing"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'unesc=0
+body=exact
+repair_rec=10 quote marks repaired
+repair_msg=10 quote marks repaired
+repair_ev=info:10 quote marks repaired
+clean=0
+clean_rec=none
+clean_msg=
+edit_batch_rec=none
+other_dec_rec=10 quote marks repaired
+artifact_batch_rec=none
+cut=3:has_place
+ext=3:has_place
+retry=has_reason' ] \
+    || fail "plandraftsave quote repair / retry did not match expected output (exit $RC): $(cat "$T/$CASE/run.out")"
+}
