@@ -753,8 +753,8 @@ function pluginPane(bugs, ctx) {
           ctx.redraw();
         });
     });
-    // A note that names the issue it was filed as (the Foreman's own test) gets no File on GitHub: it is filed already.
-    if (/[\s,;]filed as #[1-9][0-9]*\s*\.? · evidence: /i.test(n.line)) li.append(head, meta, off);
+    // A note that names the issue it was filed as (conveyor/foreman/filed-note.ere) gets no File on GitHub: it is filed already.
+    if (/(\s|[,;])filed as\s+(([A-Za-z0-9][A-Za-z0-9._-]*\/)?conveyor-belt\s*)?#[1-9][0-9]*([^0-9A-Za-z].*)? · evidence: /i.test(n.line)) li.append(head, meta, off);
     else li.append(head, meta, file, off);
     if (PLUGIN_FAILED.has(k)) li.append(h('p', 'warn-note', PLUGIN_FAILED.get(k)));
     if (PLUGIN_PREVIEW.has(k)) li.append(pluginPreview(n, k, ctx));

@@ -81,6 +81,33 @@ test('a dismissed note and an edited preview of one project stay after another p
   assert.equal(title && title.value, 'Edited title', 'the preview and its edit were lost');
 });
 
+// Bug it catches (#4012): Health showed File on GitHub for a note already filed as `conveyor-belt #3988, held for your
+// release. · evidence: ...`; it must hide the button for that note and `filed as #449` while keeping it for another
+// repository's issue and a plain mention without `filed as`.
+test('File on GitHub is hidden for filed conveyor-belt and plain issues, kept for other repos and mentions', () => {
+  const d = full();
+  const notes = [
+    ['plugin-3988', 'bug, filed as conveyor-belt #3988, held for your release. · evidence: conveyor/lib/testrun.sh:767', false],
+    ['plain-449', 'bug, filed as #449 · evidence: one.log', false],
+    ['other-12', 'bug, filed as other-repo #12 · evidence: one.log', true],
+    ['mention-3988', 'see conveyor-belt #3988 for context · evidence: one.log', true],
+  ];
+  health(d).pluginBugs = [{
+    repo: 'sample',
+    projects: ['sample'],
+    count: notes.length,
+    file: '$HOME/.conveyor/sample/plugin-bugs.md',
+    url: 'plugin-bugs/sample.md',
+    notes: notes.map(([tag, body]) => ({ line: `- 2026-12-23T15:00:00Z · card c1 · ${tag}: ${body}`, text: `${tag}: ${body}`, at: iso(T0), card: 'c1' })),
+  }];
+  const w = page(d);
+  for (const [tag, , shown] of notes) {
+    const row = noteRow(w, tag);
+    assert.ok(row, `row for ${tag} is missing`);
+    assert.equal(Boolean(row.querySelector('[data-act="plugin-file-open"]')), shown, `File on GitHub visibility for ${tag}`);
+  }
+});
+
 // Bug it catches (#2628's issue for the Flaky row, left in the Last push row): a failing push's whole log was drawn
 // into its closed "Show output" on every draw.
 test('a closed Last push Show output holds no output rows until it is opened', () => {

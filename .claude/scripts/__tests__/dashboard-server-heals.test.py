@@ -7,11 +7,14 @@ tab's Models & AI (heals <step> [<cli>] <model> [<effort>] | default) runs `conv
 page server's fixes of the Board's self-heals findings."""
 import base64
 import gzip
+import importlib
 import io
 import json
 import math
 import os
+import re
 import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -875,6 +878,80 @@ class BoardServer(unittest.TestCase):
             self.assertEqual(dh.get('/bundle/panels.js', self.jar).status, 404)
         plain_idx = dh.get('/index.html', self.jar)
         self.assertEqual((plain_idx.status, plain_idx.text), (200, 'page\n'))
+
+    def test_filed_note_pattern_matches_plugin_repo_and_stays_in_sync(self):
+        # Bug it catches (#4012): filed_note() and conveyor/foreman/filed-note.ere matched only `filed as #<n>` directly
+        # before ` · evidence: `, so `filed as conveyor-belt #3988, held for your release. · evidence: ...` was still
+        # offered for filing while other-repo issues and plain mentions must remain unfiled across every consumer.
+        root = dh.ds.PLUGIN_ROOT
+        ere_path = os.path.join(root, 'conveyor', 'foreman', 'filed-note.ere')
+        with open(ere_path, encoding='utf-8') as f:
+            ere = f.read().rstrip('\n')
+        conveyor_dir = os.path.join(root, 'conveyor')
+        if conveyor_dir not in sys.path:
+            sys.path.insert(0, conveyor_dir)
+        ctx_mod = importlib.import_module('pylib.foreman.context')
+        ctx_re = ctx_mod.filed_note()
+        health_path = os.path.join(root, '.claude', 'dashboard', 'panels', 'health.js')
+        with open(health_path, encoding='utf-8') as f:
+            health_src = f.read()
+        m = re.search(r'if \((/.*?/i)\.test\(n\.line\)\) li\.append\(head, meta, off\);', health_src)
+        self.assertIsNotNone(m, 'could not find filed-note regex in panels/health.js')
+        js_lit = m.group(1)
+        cases = [
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as conveyor-belt #3988, held for your release. · evidence: conveyor/lib/testrun.sh:767', True),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as #449 · evidence: one.log', True),
+            ('- 2026-12-01T00:00:00Z · card c1 · setup fails, filed as #12 . · evidence: one.log', True),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as conveyor-belt#449 · evidence: one.log', True),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as example/conveyor-belt#449 · evidence: one.log', True),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as example/conveyor-belt #449, held · evidence: one.log', True),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug; Filed As Conveyor-Belt #449 (held) · evidence: one.log', True),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug\tfiled as #449 · evidence: one.log', True),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as other-repo #12 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as example/other-repo#12 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as my-conveyor-belt #12 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as conveyor-belt-docs #12 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as owner/sub/conveyor-belt #12 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as other-repo #12, mentions conveyor-belt #99 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · see conveyor-belt #3988 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as #0 · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as #12abc · evidence: one.log', False),
+            ('- 2026-12-23T15:00:00Z · card c1 · bug, filed as #12', False),
+        ]
+        # Check health.js regex in one node call.
+        node_got = json.loads(subprocess.check_output(
+            ['node', '-e', f'const rx = {js_lit}; console.log(JSON.stringify(JSON.parse(process.argv[1]).map(s => rx.test(s))));',
+             json.dumps([line for line, _ in cases])], text=True))
+        for (line, want), got_js in zip(cases, node_got):
+            with self.subTest(line=line):
+                got_py = bool(dh.ds.filed_note().search(line))
+                got_ctx = bool(ctx_re.search(line))
+                got_jq = subprocess.run(['jq', '-e', '--arg', 're', ere, 'test($re; "i")'],
+                                        input=json.dumps(line), text=True, capture_output=True, check=False).returncode == 0
+                got_c = subprocess.run(['grep', '-qiEf', ere_path], input=line + '\n', text=True,
+                                       env={**os.environ, 'LC_ALL': 'C'}, check=False).returncode == 0
+                got_u = subprocess.run(['grep', '-qiEf', ere_path], input=line + '\n', text=True,
+                                       env={**os.environ, 'LC_ALL': 'C.UTF-8'}, check=False).returncode == 0
+                self.assertEqual((got_py, got_ctx, got_jq, got_c, got_u, got_js), (want,) * 6, line)
+
+    def test_plugin_note_endpoints_refuse_plugin_repo_and_allow_other_repo(self):
+        # Bug it catches (#4012): POST /plugin-preview and POST /plugin-file allowed filing a plugin note already
+        # filed as `conveyor-belt #3988, held for your release. · evidence: ...` instead of refusing with 409.
+        filed_plugin = '- 2026-12-23T15:00:00Z · card c1 · bug, filed as conveyor-belt #3988, held for your release. · evidence: conveyor/lib/testrun.sh:767'
+        filed_plain = '- 2026-12-23T15:00:00Z · card c2 · bug, filed as #449 · evidence: one.log'
+        other_repo = '- 2026-12-23T15:00:00Z · card c3 · bug, filed as other-repo #12 · evidence: one.log'
+        plain_mention = '- 2026-12-23T15:00:00Z · card c4 · see conveyor-belt #3988 for context · evidence: one.log'
+        for line in (filed_plugin, filed_plain):
+            notes = self.note_feed(line)
+            for ep, payload in (('/plugin-preview', {'file': notes, 'line': line}),
+                                ('/plugin-file', {'file': notes, 'line': line, 'title': 't', 'body': 'b'})):
+                r = dh.post(ep, payload, self.jar)
+                self.assertEqual(r.status, 409, f'{ep} on {line!r} answered {r!r}')
+                self.assertIn('that note names the issue it was filed as', r.text)
+        for line in (other_repo, plain_mention):
+            notes = self.note_feed(line)
+            r = dh.post('/plugin-preview', {'file': notes, 'line': line}, self.jar)
+            self.assertEqual(r.status, 200, f'/plugin-preview on {line!r} answered {r!r}')
 
 
 if __name__ == '__main__':

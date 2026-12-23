@@ -5,14 +5,29 @@ import os
 import platform
 import re
 import subprocess
+import sys
 
 import dashboard_server_control as _control
 
 NOTE_LINE = re.compile(r'- (?P<at>\S+) · card (?P<card>\S+) · (?P<text>.*)')  # a plugin-bugs.md note (foreman/stop.sh)
-# A note that names the issue it was filed as (foreman/stop.sh's and foreman.sh's test): it is not filed again.
 # The note's guessed cause (foreman/stop.sh's "cause not checked: <text>" part): it ends at the card, evidence or filed part, each in its own shape, a card id or "-", a path or "-" (so a cause that says ", card lookups" goes on).
 NOTE_CAUSE = re.compile(r'(?:, |^)cause not checked: (?P<cause>.*?)(?=, card (?:(?:c[0-9]{8}T[0-9]{6}-|<card>)\S*|-)(?:, |$)|, evidence (?:\S*/\S*|-)(?:, |$)|, filed as #|$)', re.IGNORECASE)
-NOTE_FILED = re.compile(r'[\s,;]filed as #[1-9][0-9]*\s*\.? · evidence: ', re.IGNORECASE)
+_NOTE_FILED = None
+
+
+def filed_note():
+    """The compiled pattern of a note that names the issue it was filed as, from
+    conveyor/pylib/foreman/context.py:filed_note() (loaded lazily so standalone imports skip pylib)."""
+    global _NOTE_FILED
+    if _NOTE_FILED is None:
+        conveyor_dir = os.path.join(_control.PLUGIN_ROOT, 'conveyor')
+        if conveyor_dir not in sys.path:
+            sys.path.insert(0, conveyor_dir)
+        from pylib.foreman import context
+        _NOTE_FILED = context.filed_note()
+    return _NOTE_FILED
+
+
 NOTE_PRICE = re.compile(r' · No built-in price for (?P<model>[^ :]+): ')  # the Foreman's note for a model with no price (noprice(), lib/control.sh)
 # Any card id a note's text or evidence names (its card field's, or another card's, or a card's evidence file name): it
 # ends at its last '-<issue or lane>' part, so a file's extension (c...-alpha-7.err) and the stop that ends a sentence

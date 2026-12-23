@@ -1760,7 +1760,9 @@ The Board records each successful action in the ruling log.
   You can change the
   title and the body. Nothing is filed until you click **File the issue**. The issue goes to the repository that
   `.claude-plugin/plugin.json` names. Click **Cancel** to close the preview. A note that names its issue, as in
-  "filed as #449", is filed already, so it has no **File on GitHub**.
+  `filed as #449`, `filed as conveyor-belt #449`, or `filed as <owner>/conveyor-belt#449` (with words before its
+  evidence), is filed already, so it has no **File on GitHub**. A note that names an issue of another repository, as
+  in `filed as other-repo #12`, keeps **File on GitHub**.
 - Before the Board files the issue, `conveyor/privacy/check.sh` reads the title and the body. If it finds a home path,
   an email or another private text, the Board files nothing. The preview names each hit by its line, for
   example "body line 3: home path". Change that line and click **File the issue** again.

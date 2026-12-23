@@ -1,1 +1,1 @@
-[ ,;]filed as #[1-9][0-9]*[[:space:]]*\.? · evidence:[ ]
+([[:space:]]|[,;])filed as[[:space:]]+(([A-Za-z0-9][A-Za-z0-9._-]*/)?conveyor-belt[[:space:]]*)?#[1-9][0-9]*([^0-9A-Za-z].*)? · evidence:[ ]

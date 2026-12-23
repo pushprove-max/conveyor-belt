@@ -46,8 +46,8 @@ def price_model(line):
 
 
 def is_filed(line):
-    """Whether the note line names the issue it was filed as (NOTE_FILED, the control part's)."""
-    return bool(_control.NOTE_FILED.search(line))
+    """Whether the note line names the issue it was filed as (filed_note(), the control part's)."""
+    return bool(_control.filed_note().search(line))
 
 
 # GET /perf, /tuning and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
@@ -735,7 +735,7 @@ class Pages:
         (422); then the issue is created on the repository .claude-plugin/plugin.json names, through conveyor.sh gh-write (the engine's
         privacy gate, gh_write(), lib/issues.sh) run on this machine's checkout (board_main()); only once gh answers the new issue's link is
         the note removed, as dismiss removes it, and the reply is that link (or note_remove()'s 502). A failed gh call leaves the note and
-        the reply is gh's error (502). A note that names the issue it was filed as (NOTE_FILED) is neither previewed nor filed (409), nor is
+        the reply is gh's error (502). A note that names the issue it was filed as (filed_note()) is neither previewed nor filed (409), nor is
         a price note whose model a filed line of the file names; a filed line can be dismissed, and takes that model's price note with it."""
         if not self.own_page():
             return self.send_error(403)
@@ -788,7 +788,7 @@ class Pages:
             return self.reply(500, 'the note could not be read: %s' % (getattr(e, 'strerror', None) or e))
         if body['line'] not in lines:
             return self.reply(409, 'that note is no longer in the file; nothing was changed')
-        if act != 'dismiss' and _control.NOTE_FILED.search(body['line']):
+        if act != 'dismiss' and is_filed(body['line']):
             return self.reply(409, 'that note names the issue it was filed as; nothing was filed')
         # Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the price note: a page that
         # still shows the note (a preview open from before) must not file the model's note a second time.

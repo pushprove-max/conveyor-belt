@@ -531,7 +531,7 @@ foreman_remote_main() { # <host file> <repo>
 }
 foremen() { # <conveyor part>
   local status
-  local cfg=$HOST_FILE rows projects main hm sd here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0
+  local cfg=$HOST_FILE rows projects main hm sd here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0 filed_ere
   # The model a price note (noprice()'s form) names, for each jq program below that reads one.
   local pm='def pmod: capture(" · No built-in price for (?<m>[^ :]+): ").m;'
   # The copies are made again each read: a Foreman whose notes are gone has none left.
@@ -604,8 +604,9 @@ foremen() { # <conveyor part>
     [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || since=''
     wake=$(stat -c %Y "$dir/last-wake.txt" 2>/dev/null) && wake=$(iso "$wake") || wake=''
     waiting=$(PYTHONPATH="${HERE%/*/*}/conveyor" python3 -S -m pylib.snapshot.wakes "$dir") || return 1
+    filed_ere=$(tr -d '\n' < "${HERE%/*/*}/conveyor/foreman/filed-note.ere") || return 1
     notes=$({ grep '^- ' "$dir/plugin-bugs.md" 2>/dev/null || true; } | jq -Rc '(capture("^- (?<at>[^ ]+) · card (?<card>[^ ]+) · (?<text>.*)$")
-      // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs "$pm"'def mod: (.line | pmod) // null; def filed: .line | test("filed as #[1-9][0-9]*[[:space:]]*\\.? · evidence: "; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
+      // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs --arg filed "$filed_ere" "$pm"'def mod: (.line | pmod) // null; def filed: .line | test($filed; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
     bugs=$(jq length <<<"$notes") || bugs=0
     url=plugin-bugs/$fn.txt
     [ "$bugs" -eq 0 ] || { mkdir -p "$OUT/plugin-bugs" && cp -- "$dir/plugin-bugs.md" "$OUT/$url" && chmod 644 "$OUT/$url"; } || url=''
