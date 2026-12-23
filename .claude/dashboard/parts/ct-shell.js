@@ -77,6 +77,7 @@
     healthView();
     testsView();
     healsView();
+    if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
     // Panels of the active tab deferred while hidden under data-ct-off draw immediately once shown again (unless collapsed).
     if (tab === app.tab) {
       ids.forEach((id) => {
@@ -151,12 +152,12 @@
   // A view of Rules or Benchmarks picked while it is in view (was: the tab before): parts/rules-studio.js and
   // panels/bench.js read the view from the address at their draw, and app.js draws no panel for a tab that stays.
   function viewChanged(was) { if ((was === 'rules' || was === 'bench') && app.tab === was) app.redrawAll(); }
-  function go(dest, sub, push = true, auto = false, openParams = null) {
+  function go(dest, sub, push = true, auto = false, openParams = null, set = null) {
     const d = destOf(dest), was = app.tab;
     if (!d || (dest === 'terminal' && !term.isOn())) return;
     if (!auto) { userMoved = true; autoOpenTerm = false; }
     cur = { dest, sub: subOf(dest, sub) ? sub : firstSub(dest) };
-    write(push);
+    write(push, set);
     markView();
     jumping = true;
     try { base.setTab(d[2], false); } finally { jumping = false; }
@@ -404,7 +405,7 @@
   // Its buttons are named by data-act: they have no id (a lookup by #rules-view-<k> found none, so no Rules view had a figure).
   const rulesCount = (k) => { const c = document.querySelector(`#rules-subnav [data-act="rules-view-${k}"] > .panel-count`); return c && c.textContent !== '' ? c.textContent : null; };
   function drawSub() {
-    const el = byId('subribbon'), subs = subsOf(cur.dest), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
+    const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => !(cur.dest === 'rules' && k === 'add-project')), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     // Rules with no view in the address: the view parts/rules-studio.js shows.
     const on = cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
     const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount, faults: healthFaults(), money: app.money, one });
@@ -496,6 +497,12 @@
     const list = h('div', 'ct-col pop-list'), body = h('div', 'sheet-body'), sort = h('label', 'ct-row pop-sort'), box = h('input');
     list.append(scopeButton(null, `${repos.length} repos`, !one));
     repos.forEach((r) => { const p = projects.get(r); list.append(scopeButton(r, p ? `${fig(p.used)}/${fig(p.cap)} · ${p.state}` : '', one === r)); });
+    if (upd.isAdmin()) {
+      const add = h('button', 'btn btn-quiet pop-row', 'Add project');
+      add.type = 'button'; add.dataset.act = 'add-project';
+      add.addEventListener('click', () => { OV.close(false); DA.openAddProject(); });
+      list.append(add);
+    }
     box.type = 'checkbox'; box.checked = app.projectSort(); box.dataset.act = 'psort';
     box.addEventListener('change', () => app.setProjectSort(box.checked));
     sort.append(box, h('span', null, 'Sort every multi-project list by project'));
@@ -824,8 +831,16 @@
     if (hp && hp.ctx && hp.state === 'ready' && !hp.body.hidden && !hp.el.hasAttribute('data-ct-off')) hp.ctx.redraw();
     const mp = app.panels.get('machine-all');
     if (mp && mp.ctx && mp.state === 'ready' && !mp.body.hidden && !mp.el.hasAttribute('data-ct-off')) mp.ctx.redraw();
+    const mc = app.panels.get('machine');
+    if (mc && mc.ctx && mc.state === 'ready' && !mc.body.hidden && !mc.el.hasAttribute('data-ct-off')) mc.ctx.redraw();
+    if (OV.shows(byId('scope-pop'))) drawScopePop();
+    if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
   } });
   DA.update = upd;
+  DA.openAddProject = () => {
+    const reset = DA.projectWizard && typeof DA.projectWizard.resetIfJob === 'function' ? DA.projectWizard.resetIfJob() : false;
+    go('rules', 'add-project', true, false, null, reset ? { job: null } : null);
+  };
   const term = CT_TERM.create({
     app: () => app,
     CT,
@@ -914,7 +929,7 @@
       if (!ev.data || typeof ev.data !== 'object' || ev.data.type !== 'conveyor-term-focus-escape') return;
       DASH_FOCUS.focusQuiet(byId('nav-terminal') || byId('top-nav'));
     });
-    window.addEventListener('popstate', () => { userMoved = true; autoOpenTerm = false; cur = fromAddress(); if (cur.dest === 'terminal' && term.isKnown() && !term.isOn()) cur = { dest: 'live', sub: firstSub('live') }; apply(); draw(); });
+    window.addEventListener('popstate', () => { const was = app.tab; userMoved = true; autoOpenTerm = false; cur = fromAddress(); if (cur.dest === 'terminal' && term.isKnown() && !term.isOn()) cur = { dest: 'live', sub: firstSub('live') }; viewChanged(was); apply(); draw(); });
   }
   const start0 = DA.start;
   // The shell starts once app.js's start has drawn the panels, even when its last step (the first read of the data)

@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: Apache-2.0
+// jsdom view tests for the project wizard page (?tab=rules&view=add-project, parts/project-wizard.js),
+// its entry buttons in the project picker (parts/ct-shell.js) and Rules (panels/machine.js), and
+// shared tracker form reuse (parts/rules-tracker.js).
+import assert from 'node:assert/strict';
+import { cases, full, deliver, next, settle, advance, act, panel } from './dashboard-view.helpers.mjs';
+import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+
+function jsonRes(status, data) {
+  return Promise.resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    text: () => Promise.resolve(JSON.stringify(data)),
+    json: () => Promise.resolve(data),
+  });
+}
+
+function mockFetch(w, { role = 'admin', handlers = {} } = {}) {
+  const calls = [];
+  const orig = w.fetch;
+  w.fetch = (url, opts = {}) => {
+    const u = String(url);
+    const method = (opts.method || 'GET').toUpperCase();
+    const path = u.split('?')[0];
+    if (path === 'me' || path === '/me') {
+      calls.push({ method, url: u, body: null });
+      return jsonRes(200, { user: role === 'admin' ? 'alice' : 'bob', role });
+    }
+    if (path.startsWith('/api/projects/')) {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      calls.push({ method, url: u, body });
+      const key = `${method} ${path}`;
+      if (handlers[key]) return handlers[key](u, body, opts);
+      return jsonRes(404, { error: `unmocked ${key}` });
+    }
+    return orig ? orig(url, opts) : jsonRes(404, {});
+  };
+  return calls;
+}
+
+const sampleInspect = (overrides = {}) => ({
+  source: '/repos/demo',
+  kind: 'folder',
+  remoteUrl: 'https://github.com/acme/demo.git',
+  name: 'demo',
+  defaultBranch: 'main',
+  hasUncommittedChanges: true,
+  tracker: {
+    provider: 'github',
+    host: 'github.com',
+    slug: 'acme/demo',
+    tracker: { type: 'github', repo: 'acme/demo' },
+  },
+  questions: [
+    { flag: '--owner', text: 'Owner name', kind: 'text', choices: [], detected: '', required: true, safeDefault: false },
+    { flag: '--test', text: 'Test command', kind: 'text', choices: [], detected: 'npm test', required: true, safeDefault: false },
+    { flag: '--fast-lane', text: 'Make a fast lane?', kind: 'choice', choices: ['yes', 'no'], detected: 'no', required: true, safeDefault: true },
+  ],
+  ...overrides,
+});
+
+function wiz(w) { return $(w, '#project-wizard'); }
+
+async function bootWizard(opts = {}) {
+  const { query = '?tab=rules&view=add-project', role = 'admin', handlers = {}, sessionData = null } = opts;
+  const user = role === 'admin' ? 'alice' : 'bob';
+  const before = `window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: ${JSON.stringify(user)}, role: ${JSON.stringify(role)} }) };`;
+  const w = v2({ query, before });
+  if (sessionData) {
+    Object.entries(sessionData).forEach(([k, v]) => w.sessionStorage.setItem(k, v));
+  }
+  const calls = mockFetch(w, {
+    role,
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
+      ...handlers,
+    },
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  return { w, calls };
+}
+
+async function toTrackerStep(w, target = '/repos/demo') {
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const inp = act(wiz(w), 'pw-target');
+  inp.value = target;
+  inp.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle(); await settle();
+}
+
+// Bug caught: Add project button missing from project picker or Rules All projects, or failing to open Start at ?tab=rules&view=add-project.
+test('D1: clicking Add project in project picker and in Rules opens Start at wizard address', async () => {
+  const { w } = await bootWizard({ query: '?tab=rules&view=projects' });
+  // From Rules -> All projects
+  const rulesBtn = act(panel(w, 'machine-all'), 'add-project');
+  assert.ok(rulesBtn && rulesBtn.textContent === 'Add project', 'Rules All projects should show Add project button');
+  rulesBtn.click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('tab'), 'rules');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'add-project');
+  assert.equal(wiz(w).hidden, false);
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start');
+
+  // Navigate back to live and open via project picker (Scope popover)
+  $(w, '#nav-live').click();
+  await settle();
+  assert.equal(wiz(w).hidden, true, 'leaving wizard should hide it');
+  $(w, '#pill-scope').click();
+  await settle();
+  const scopeBtn = act($(w, '#scope-pop'), 'add-project');
+  assert.ok(scopeBtn && scopeBtn.textContent === 'Add project', 'project picker should show Add project button');
+  scopeBtn.click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('tab'), 'rules');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'add-project');
+  assert.equal(wiz(w).hidden, false);
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start');
+});
+
+// Bug caught: non-admin members seeing Add project buttons or entering the wizard form instead of an admin-needed notice.
+test('D2: non-admin sees no Add project button and wizard address says an admin is needed', async () => {
+  const { w, calls } = await bootWizard({ query: '?tab=rules&view=projects', role: 'member' });
+  assert.equal(panel(w, 'machine-all').querySelector('[data-act="add-project"]'), null, 'Rules must hide Add project for non-admin');
+  $(w, '#pill-scope').click();
+  await settle();
+  assert.equal($(w, '#scope-pop').querySelector('[data-act="add-project"]'), null, 'project picker must hide Add project for non-admin');
+
+  w.history.pushState(null, '', '?tab=rules&view=add-project');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  assert.equal(wiz(w).hidden, false);
+  assert.match(wiz(w).textContent, /admin is needed/i);
+  assert.equal(wiz(w).querySelector('[data-act="pw-next"]'), null, 'non-admin must not see wizard controls');
+  assert.equal(calls.filter((c) => c.url.startsWith('/api/projects/')).length, 0, 'non-admin must make no project API calls');
+});
+
+// Bug caught: provider picker leaking another tracker's fields or missing Local's no-account message.
+test('D3: selecting each of the five trackers shows only its own fields', async () => {
+  const { w } = await bootWizard();
+  await toTrackerStep(w);
+  const el = () => wiz(w);
+
+  // GitHub
+  act(el(), 'tracker-pick-github').click();
+  await settle();
+  assert.ok(el().querySelector('[data-act="tracker-repo"]'), 'GitHub needs repository field');
+  assert.ok(el().querySelector('[data-act="tracker-auth-cli"]'), 'GitHub needs sign-in choices');
+  assert.equal(el().querySelector('[data-act="tracker-org"]'), null);
+  assert.equal(el().querySelector('[data-act="tracker-team"]'), null);
+
+  // GitLab
+  act(el(), 'tracker-pick-gitlab').click();
+  await settle();
+  assert.ok(el().querySelector('[data-act="tracker-host"]'), 'GitLab needs host field');
+  assert.ok(el().querySelector('[data-act="tracker-repo"]'), 'GitLab needs project path field');
+  assert.equal(el().querySelector('[data-act="tracker-org"]'), null);
+  assert.equal(el().querySelector('[data-act="tracker-team"]'), null);
+
+  // Azure DevOps
+  act(el(), 'tracker-pick-azure-devops').click();
+  await settle();
+  assert.ok(el().querySelector('[data-act="tracker-org"]'), 'Azure DevOps needs organization field');
+  assert.ok(el().querySelector('[data-act="tracker-project"]'), 'Azure DevOps needs project field');
+  assert.equal(el().querySelector('[data-act="tracker-repo"]'), null);
+  assert.equal(el().querySelector('[data-act="tracker-team"]'), null);
+
+  // Linear
+  act(el(), 'tracker-pick-linear').click();
+  await settle();
+  assert.ok(el().querySelector('[data-act="tracker-team"]'), 'Linear needs team field');
+  assert.equal(el().querySelector('[data-act="tracker-repo"]'), null);
+  assert.equal(el().querySelector('[data-act="tracker-org"]'), null);
+
+  // Local
+  act(el(), 'tracker-pick-local').click();
+  await settle();
+  assert.match(el().textContent, /No account is needed/i);
+  assert.equal(el().querySelector('[data-act="tracker-repo"]'), null);
+  assert.equal(el().querySelector('[data-act="tracker-org"]'), null);
+  assert.equal(el().querySelector('[data-act="tracker-team"]'), null);
+  assert.equal(el().querySelector('[data-act="tracker-auth-token"]'), null);
+});
+
+// Bug caught: stale "Connection works" result staying visible after editing owner/repository, or test failures hiding reasons.
+test('D4 & D5: Test connection shows success and failed check reasons, and typing in owner/repository clears old result', async () => {
+  let okReply = true;
+  const { w } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
+      'POST /api/projects/test': () => jsonRes(200, okReply ? {
+        ok: true,
+        checks: [
+          { name: 'auth', ok: true, detail: 'token valid' },
+          { name: 'access', ok: true, detail: 'readable' },
+        ],
+      } : {
+        ok: false,
+        checks: [
+          { name: 'auth', ok: false, detail: 'bad credentials' },
+        ],
+      }),
+    },
+  });
+  await toTrackerStep(w);
+
+  // Good connection test
+  act(wiz(w), 'tracker-test').click();
+  await settle(); await settle();
+  assert.match(wiz(w).textContent, /Connection works/);
+
+  // Typing in owner/repository clears old result immediately
+  const repoInp = wiz(w).querySelector('input[placeholder="owner/repository"]');
+  assert.ok(repoInp, 'GitHub repository field should have placeholder owner/repository');
+  repoInp.value = 'acme/other';
+  repoInp.dispatchEvent(new w.Event('input'));
+  assert.doesNotMatch(wiz(w).textContent, /Connection works/, 'editing owner/repository must clear old result');
+
+  // Bad connection test shows failed check with reason
+  okReply = false;
+  act(wiz(w), 'tracker-test').click();
+  await settle(); await settle();
+  assert.doesNotMatch(wiz(w).textContent, /Connection works/);
+  assert.match(wiz(w).textContent, /auth/);
+  assert.match(wiz(w).textContent, /bad credentials/);
+});
+
+// Bug caught: Next advancing past a step with missing required answer, or Back / step-list losing answers.
+test('D6 & D7: Next enforces required fields inline, and Back plus step-list links keep answers', async () => {
+  const { w } = await bootWizard();
+
+  // Start -> Repository
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  // Missing target stays on Repository with error
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
+  assert.ok(wiz(w).querySelector('.pw-field-err'), 'missing required target must show inline error');
+
+  // Fill target -> inspect -> Issue tracker
+  const tInp = act(wiz(w), 'pw-target');
+  tInp.value = '/repos/demo';
+  tInp.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle(); await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Issue tracker');
+  assert.match(wiz(w).textContent, /changes that are not committed/i, 'should warn about uncommitted changes');
+
+  // Issue tracker -> Project
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Project');
+  // Missing required --owner stays on Project with inline error
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Project');
+  assert.ok(wiz(w).querySelector('.pw-field-err'), 'missing required setup question must show inline error');
+
+  // Fill required --owner -> Review
+  const ownerInp = act(wiz(w), 'pw-q-owner');
+  ownerInp.value = 'team-a';
+  ownerInp.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Review');
+
+  // Back to Project keeps answer
+  act(wiz(w), 'pw-back').click();
+  await settle();
+  assert.equal(act(wiz(w), 'pw-q-owner').value, 'team-a');
+
+  // Click Start in step list, then Repository in step list; answers stay
+  act(wiz(w), 'pw-step-0').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start');
+  act(wiz(w), 'pw-step-1').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
+  assert.equal(act(wiz(w), 'pw-target').value, '/repos/demo');
+});
+
+// Bug caught: start POST sent before clicking Set up project on Review, or token leaked into URL/storage.
+test('D8 & D12: zero start requests before Review confirm, one after, and token never in URL or storage', async () => {
+  const secretTok = 'ghp_super_secret_token_987654';
+  const { w, calls } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
+      'POST /api/projects/start': () => jsonRes(202, { id: 'job-101', state: 'running' }),
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-101',
+        state: 'done',
+        name: 'demo',
+        targetDir: '/repos/demo',
+        steps: [{ name: 'check', state: 'done', lastLine: 'ok', reason: null }],
+      }),
+    },
+  });
+  await toTrackerStep(w);
+  act(wiz(w), 'tracker-auth-token').click();
+  await settle();
+  const tokInp = act(wiz(w), 'tracker-token-input');
+  tokInp.value = secretTok;
+  tokInp.dispatchEvent(new w.Event('input'));
+
+  // Advance to Project -> fill required owner -> advance to Review
+  act(wiz(w), 'pw-next').click();
+  await settle();
+  const ownerInp = act(wiz(w), 'pw-q-owner');
+  ownerInp.value = 'team-a';
+  ownerInp.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click();
+  await settle();
+
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Review');
+  assert.equal(calls.filter((c) => c.url === '/api/projects/start').length, 0, 'no start call before Set up project');
+
+  // Verify token is nowhere in URL or browser storage before start
+  assert.ok(!w.location.href.includes(secretTok), 'token must not appear in URL');
+  assert.ok(!JSON.stringify(Object.entries(w.localStorage)).includes(secretTok), 'token must not appear in localStorage');
+  assert.ok(!JSON.stringify(Object.entries(w.sessionStorage)).includes(secretTok), 'token must not appear in sessionStorage');
+
+  // Confirm start
+  act(wiz(w), 'pw-start').click();
+  await settle(); await settle();
+  const starts = calls.filter((c) => c.url === '/api/projects/start');
+  assert.equal(starts.length, 1, 'exactly one start POST after clicking Set up project');
+  assert.equal(starts[0].body.token, secretTok, 'token sent at top level');
+  assert.equal('token' in (starts[0].body.answers || {}), false, 'answers must not contain token');
+
+  // Verify token is nowhere in URL or browser storage after start
+  assert.ok(!w.location.href.includes(secretTok), 'token must not appear in URL after start');
+  assert.ok(!JSON.stringify(Object.entries(w.localStorage)).includes(secretTok), 'token must not appear in localStorage after start');
+  assert.ok(!JSON.stringify(Object.entries(w.sessionStorage)).includes(secretTok), 'token must not appear in sessionStorage after start');
+
+  // Reload before Review with saved draft (no token) keeps answers and asks for token again.
+  const draftRaw = JSON.stringify({
+    step: 4, maxStep: 4, target: '/repos/demo', targetDir: '', mode: 'folder',
+    inspectResult: sampleInspect(), inspectedTarget: '/repos/demo', projectName: 'demo',
+    qAnswers: { '--owner': 'team-a', '--test': 'npm test', '--fast-lane': 'no' },
+    tracker: { draft: { type: 'github', host: 'github.com', repo: 'acme/demo' }, authMethod: 'token', authRef: 'gh-default', envVar: 'GH_TOKEN', template: 'Agile', advOpen: false },
+    needsToken: true,
+  });
+  const rel = await bootWizard({ query: '?tab=rules&view=add-project', sessionData: { 'conveyor-project-wizard-draft': draftRaw } });
+  assert.equal(wiz(rel.w).querySelector('.onboard-body h3').textContent, 'Review');
+  assert.match(wiz(rel.w).textContent, /Enter your token again/i);
+  assert.ok(wiz(rel.w).querySelector('[data-act="pw-review-token"]'), 'reload before Review must prompt for token again');
+});
+
+// Bug caught: job status not polling every 2s, failing to stop polling when done, or losing job id on reload.
+test('D9 & D10: Set up polls within 2s until done, stops polling after done, and reload restores the same job', async () => {
+  let finishJob = false;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-202',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, finishJob ? {
+        id: 'job-202',
+        state: 'done',
+        name: 'demo',
+        targetDir: '/repos/demo',
+        steps: [
+          { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+          { name: 'setup', state: 'done', lastLine: 'pack written', reason: null },
+        ],
+      } : {
+        id: 'job-202',
+        state: 'running',
+        name: 'demo',
+        targetDir: '/repos/demo',
+        steps: [
+          { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+          { name: 'setup', state: 'running', lastLine: 'writing pack', reason: null },
+        ],
+      }),
+    },
+  });
+
+  // Initial load restores job-202 from URL (D10) and draws setup step as running (D9)
+  assert.equal(new URL(w.location.href).searchParams.get('job'), 'job-202');
+  assert.match(wiz(w).textContent, /job-202/);
+  const stepsBefore = Array.from(wiz(w).querySelectorAll('.pw-job-step'));
+  assert.equal(stepsBefore.length, 2);
+  assert.ok(stepsBefore[0].classList.contains('pw-job-done'));
+  assert.equal(stepsBefore[0].querySelector('.chip').textContent, 'done');
+  assert.ok(stepsBefore[1].classList.contains('pw-job-running'));
+  assert.equal(stepsBefore[1].querySelector('.chip').textContent, 'running');
+
+  // E11: leaving a running job to Live and returning via Rules restores ?job= and keeps it running.
+  $(w, '#nav-live').click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), null, 'leaving wizard must drop job param');
+  $(w, '#nav-rules').click();
+  await settle(); await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), 'job-202', 'returning via Rules must restore running job id');
+  assert.match(wiz(w).textContent, /job-202/);
+  assert.ok(wiz(w).querySelectorAll('.pw-job-step')[1].classList.contains('pw-job-running'));
+  // Clicking Add project while the job runs must keep it and its URL id.
+  $(w, '#pill-scope').click(); await settle();
+  act($(w, '#scope-pop'), 'add-project').click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), 'job-202', 'Add project must not drop a running job id');
+
+  // Advance virtual clock 2000ms -> polls again, setup step transitions running -> done (D9, E13)
+  const pollsBeforeDone = calls.filter((c) => c.url.startsWith('/api/projects/job')).length;
+  finishJob = true;
+  advance(w, 2000);
+  await settle(); await settle();
+  const jobCallsAfterDone = calls.filter((c) => c.url.startsWith('/api/projects/job')).length;
+  assert.equal(jobCallsAfterDone, pollsBeforeDone + 1);
+  const stepsAfter = Array.from(wiz(w).querySelectorAll('.pw-job-step'));
+  assert.equal(stepsAfter.length, 2);
+  assert.ok(stepsAfter[0].classList.contains('pw-job-done'));
+  assert.equal(stepsAfter[0].querySelector('.chip').textContent, 'done');
+  assert.ok(stepsAfter[1].classList.contains('pw-job-done'));
+  assert.equal(stepsAfter[1].querySelector('.chip').textContent, 'done');
+  assert.match(wiz(w).textContent, /Project added/);
+
+  // Advance another 6000ms -> no further polls after terminal state
+  advance(w, 6000);
+  await settle(); await settle();
+  assert.equal(calls.filter((c) => c.url.startsWith('/api/projects/job')).length, jobCallsAfterDone, 'must stop polling after job ends');
+});
+
+// Bug caught: Try again failing to retry the failed job or dropping done status on earlier steps.
+test('D11: Try again retries failed job from failed step while keeping earlier steps done', async () => {
+  let retried = false;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-303',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, retried ? {
+        id: 'job-303',
+        state: 'running',
+        name: 'demo',
+        targetDir: '/repos/demo',
+        steps: [
+          { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+          { name: 'credential', state: 'done', lastLine: 'saved', reason: null },
+          { name: 'setup', state: 'running', lastLine: 'retrying setup', reason: null },
+        ],
+      } : {
+        id: 'job-303',
+        state: 'failed',
+        name: 'demo',
+        targetDir: '/repos/demo',
+        steps: [
+          { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+          { name: 'credential', state: 'done', lastLine: 'saved', reason: null },
+          { name: 'setup', state: 'failed', lastLine: 'boom', reason: 'missing flag' },
+        ],
+      }),
+      'POST /api/projects/retry': () => {
+        retried = true;
+        return jsonRes(202, { id: 'job-303', state: 'running' });
+      },
+    },
+  });
+
+  assert.match(wiz(w).textContent, /missing flag/);
+  // E11: leaving a failed job to Live and returning via Rules keeps it and its Try again action.
+  $(w, '#nav-live').click();
+  await settle();
+  $(w, '#nav-rules').click();
+  await settle(); await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), 'job-303');
+  const retryBtn = act(wiz(w), 'pw-retry');
+  assert.ok(retryBtn, 'failed job must show Try again button');
+  retryBtn.click();
+  await settle(); await settle();
+
+  const retryCalls = calls.filter((c) => c.url === '/api/projects/retry');
+  assert.equal(retryCalls.length, 1);
+  assert.equal(retryCalls[0].body.id, 'job-303');
+  const items = Array.from(wiz(w).querySelectorAll('.pw-job-step'), (el) => el.textContent);
+  assert.match(items[0], /done/);
+  assert.match(items[1], /done/);
+  assert.match(items[2], /running/);
+});
+
+// Bug caught (E1, E5, E8, E9): Start showed unrequested "next update" text; step list jumped past an edited target;
+// changing to a repo with no detected tracker kept the old tracker; switching from clone URL to folder sent a hidden targetDir.
+test('E1/E5/E8/E9: no next-update line, step list blocks uninspected target, undetected repo clears tracker, hidden targetDir omitted', async () => {
+  const { w, calls } = await bootWizard({
+    handlers: {
+      'POST /api/projects/inspect': (_u, body) => (body.target === '/repos/b'
+        ? jsonRes(200, sampleInspect({ source: '/repos/b', remoteUrl: null, name: 'b', tracker: null }))
+        : jsonRes(200, sampleInspect({ source: body.target }))),
+      'POST /api/projects/start': () => jsonRes(202, { id: 'job-401', state: 'running' }),
+      'GET /api/projects/job': () => jsonRes(200, { id: 'job-401', state: 'done', name: 'b', targetDir: '/repos/b', steps: [] }),
+    },
+  });
+  assert.doesNotMatch(wiz(w).textContent, /next update/i, 'Start step must not show coming-soon text');
+
+  // Switch to URL mode, enter a clone folder, then switch back to folder mode.
+  act(wiz(w), 'pw-next').click(); await settle();
+  act(wiz(w), 'pw-mode-url').click(); await settle();
+  const dirInp = act(wiz(w), 'pw-target-dir');
+  dirInp.value = '/srv/stale-clone'; dirInp.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-mode-folder').click(); await settle();
+  assert.equal(wiz(w).querySelector('[data-act="pw-target-dir"]'), null);
+
+  // Inspect /repos/a and walk to Review.
+  const tInp = act(wiz(w), 'pw-target');
+  tInp.value = '/repos/a'; tInp.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click(); await settle(); await settle();
+  assert.equal(act(wiz(w), 'tracker-repo').value, 'acme/demo');
+  act(wiz(w), 'pw-next').click(); await settle();
+  const owner = act(wiz(w), 'pw-q-owner');
+  owner.value = 'team-a'; owner.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click(); await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Review');
+
+  // Go back to Repository, change target to /repos/b, verify Review step cannot be jumped to without re-inspect.
+  act(wiz(w), 'pw-step-1').click(); await settle();
+  const tInp2 = act(wiz(w), 'pw-target');
+  tInp2.value = '/repos/b'; tInp2.dispatchEvent(new w.Event('input'));
+  assert.equal(act(wiz(w), 'pw-step-4').disabled, true, 'forward step link must disable after target change');
+  act(wiz(w), 'pw-step-4').click(); await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Repository');
+
+  // Inspect /repos/b (no detected tracker) -> tracker repo must clear, not keep acme/demo.
+  act(wiz(w), 'pw-next').click(); await settle(); await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Issue tracker');
+  assert.equal(act(wiz(w), 'tracker-repo').value, '', 'undetected tracker must clear previous repository');
+
+  // Switch to Local, answer required field, verify Review and start payload omit hidden /srv/stale-clone.
+  act(wiz(w), 'tracker-pick-local').click(); await settle();
+  act(wiz(w), 'pw-next').click(); await settle();
+  const owner2 = act(wiz(w), 'pw-q-owner');
+  owner2.value = 'team-b'; owner2.dispatchEvent(new w.Event('input'));
+  act(wiz(w), 'pw-next').click(); await settle();
+  assert.doesNotMatch(wiz(w).textContent, /\/srv\/stale-clone/);
+  act(wiz(w), 'pw-start').click(); await settle(); await settle();
+  const startCall = calls.find((c) => c.url === '/api/projects/start');
+  assert.ok(startCall, 'start request should have been sent');
+  assert.equal(startCall.body.target, '/repos/b');
+  assert.equal('targetDir' in startCall.body.answers, false, 'hidden clone folder must not be sent');
+});
+
+// Bug caught (E2, E3, E6, E7): ended job reopened instead of Start; live update dropped focus/fold;
+// one 504 stopped polling; stale connection test showed "Connection works" for a changed repo.
+test('E2/E3/E6/E7: Add project resets ended job, snapshot keeps focus/fold, 504 keeps polling, stale test ignored', async () => {
+  let resolveTest;
+  let pollN = 0;
+  const { w, calls } = await bootWizard({
+    handlers: {
+      'POST /api/projects/test': () => new Promise((res) => { resolveTest = res; }),
+      'GET /api/projects/job': () => {
+        pollN += 1;
+        if (pollN === 1) return jsonRes(504, { error: 'timed out' });
+        return jsonRes(200, { id: 'job-500', state: 'done', name: 'demo', targetDir: '/repos/demo', steps: [{ name: 'check', state: 'done' }] });
+      },
+    },
+  });
+
+  // E7: start Test connection for acme/demo, change to acme/other before reply, resolve old reply ok.
+  await toTrackerStep(w);
+  act(wiz(w), 'tracker-test').click(); await settle();
+  const repoInp = act(wiz(w), 'tracker-repo');
+  repoInp.value = 'acme/other'; repoInp.dispatchEvent(new w.Event('input'));
+  resolveTest({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ok: true, checks: [{ name: 'auth', ok: true }] })), json: () => Promise.resolve({ ok: true, checks: [{ name: 'auth', ok: true }] }) });
+  await settle(); await settle();
+  assert.doesNotMatch(wiz(w).textContent, /Connection works/, 'stale test reply must not appear for edited repo');
+
+  // E3: on Project step, open Advanced, focus Project name, deliver live snapshot -> focus & fold survive.
+  act(wiz(w), 'pw-next').click(); await settle();
+  const adv = wiz(w).querySelector('details.tracker-adv');
+  adv.open = true; adv.dispatchEvent(new w.Event('toggle'));
+  const nameInp = act(wiz(w), 'pw-name');
+  nameInp.focus();
+  next(w, full());
+  await settle(); await settle();
+  assert.equal(w.document.activeElement, nameInp, 'live snapshot must keep focus on Project name');
+  assert.equal(wiz(w).querySelector('details.tracker-adv').open, true, 'live snapshot must keep Advanced fold open');
+
+  // E6: 504 on first job poll shows error but schedules retry; next poll finishes and clears error.
+  w.history.pushState(null, '', '?tab=rules&view=add-project&job=job-500');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  assert.match(wiz(w).textContent, /timed out/);
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal(calls.filter((c) => c.url.startsWith('/api/projects/job')).length, 2, 'polling must continue after 504');
+  assert.match(wiz(w).textContent, /Project added/);
+  assert.doesNotMatch(wiz(w).textContent, /timed out/);
+
+  // E2 & E11: clicking Add project on an ended job opens Start without ?job=, and Back still holds the ended job id.
+  $(w, '#pill-scope').click(); await settle();
+  act($(w, '#scope-pop'), 'add-project').click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), null, 'Add project on ended job must drop job param');
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start', 'Add project must open Start after job ended');
+  w.history.back();
+  await settle(); await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), 'job-500', 'previous history entry must keep ended job id');
+  // Leaving an ended job to Live and clicking Add project in picker also opens Start without ?job=.
+  $(w, '#nav-live').click();
+  await settle();
+  assert.equal(new URL(w.location.href).searchParams.get('job'), null, 'leaving wizard must drop job param');
+  $(w, '#pill-scope').click(); await settle();
+  act($(w, '#scope-pop'), 'add-project').click();
+  await settle();
+  assert.equal(wiz(w).querySelector('.onboard-body h3').textContent, 'Start', 'Add project must open Start after job ended');
+});

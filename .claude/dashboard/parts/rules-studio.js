@@ -27,6 +27,7 @@
   // undoRepo: the project of the Undo bar's last Undo, whose answer its own line holds.
   const N = { nav: null, undo: null, d: null, ctx: null, rule: ['rule', 'group'].some((k) => new URLSearchParams(window.location.search).has(k)), shown: null, setupFor: null, busy: false, undoRepo: null };
   const onTab = () => window.DASH_APP.tab === 'rules' && !!N.d && !!sh.S.d && !N.ctx.picking();
+  const isWizard = () => window.DASH_APP.tab === 'rules' && !!N.ctx && N.ctx.param('view') === 'add-project';
   const record = () => (sh.S.d && sh.S.d.repo !== null ? sh.ctl() : null);
   function viewNow() {
     const v = N.ctx.param('view');
@@ -148,7 +149,7 @@
     const grid = document.getElementById('grid'), ctx = N.ctx;
     if (!grid || !ctx || N.busy) return;
     N.busy = true;
-    try { paintNow(grid, ctx); } finally { N.busy = false; }
+    try { if (isWizard()) paintWizard(grid, ctx); else paintNow(grid, ctx); } finally { N.busy = false; }
   }
   // The Undo bar (#2538, slice 2): after #grid, pinned to the bottom of the window (ct-base.css), the line Last change here
   // as the Rules panel's head draws it (lastLine), shown in each view while that line has an Undo; so its Undo asks
@@ -184,6 +185,15 @@
     const note = kept || ctx.h('p', 'board-note rules-note');
     if (!note.isConnected) N.undo.append(note);
     if (at) sh.placed(N.undo, () => [line], sh.lock, at.ctx); else { sh.lock(line); N.undo.replaceChildren(line, note); }
+  }
+  function paintWizard(grid, ctx) {
+    if (N.nav) ctx.setHidden(N.nav, true);
+    if (N.undo) { ctx.setHidden(N.undo, true); N.undo.replaceChildren(); }
+    if (sh.OB && sh.OB.box) { sh.OB.open = false; ctx.setHidden(sh.OB.box, true); }
+    if (sh.OB && sh.OB.line) ctx.setHidden(sh.OB.line, true);
+    ctx.setAttr(grid, 'data-rules-view', 'add-project');
+    grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', 'true'));
+    N.shown = 'add-project';
   }
   function paintNow(grid, ctx) {
     const on = onTab(), at = Array.from(sh.S.at.values()).find((p) => p.ctx && typeof p.ctx.list === 'function');
