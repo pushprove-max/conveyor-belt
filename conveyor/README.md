@@ -3259,16 +3259,20 @@ until then, and with none filed) and `after` (`{time, wall, cpu}`: the newest fu
 commit that holds the landed commit of each filed card, or null). `tests.suiteNow` is what the Suite speed box shows
 now: `run` (the newest whole-suite run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took
 from start to end, `files` how many files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the
-CPU budget of a target) and `accelerators` (`testTmpfs`, `test.poolCommand` and `test.cache`, each `{value, on}`; null
-where it cannot be read). The Python snapshot also adds `trend` and `comparison`, built from eligible whole-suite runs
-(numeric `wall`, not a run by hand): `trend` holds up to the 20 newest runs, oldest first, each
-`{time, sha, wall, cpu, files, yieldSec}` with no per-file map; `comparison` compares the two newest runs (`previous`
-and `latest`, or null with fewer than two), with `populationChanged`, `counts` (`startedFailing`, `passedAgain`,
-`added`, `absent`, `unknown`, `latestUnknown`), `skip` (`skipped`, `todo`, `reportingFiles`, `totalFiles`; missing or
-null counts stay null and are left out of `reportingFiles`), `preview` (up to 10 names each for `startedFailing`,
-`passedAgain`, `added` and `absent`) and `slower` (up to 5 files with valid timings in both runs that got slower,
-`{file, previous, latest, delta, metric}`). `before`, `after`, `run`, `trend` and `comparison` count only the runs on or
-after the test history's start (`test-settings history-start`).
+CPU budget of a target), `accelerators` (`testTmpfs`, `test.poolCommand` and `test.cache`, each `{value, on}`; null
+where it cannot be read) and `weeklyCardCost` (`{days, top, unmeasuredRuns}`, the top five tracked test files by
+recorded card-test CPU seconds in the last seven days on or after the test history's start, each `{file, cpu, runs,
+spine}`, excluding surveys, hand runs, whole-suite runs, reused passes, carried timings, skipped steps and failed
+`test.checkCommand` lines; `unmeasuredRuns` counts card runs in the window with no CPU measurement). The Python
+snapshot also adds `trend` and `comparison`, built from eligible whole-suite runs (numeric `wall`, not a run by hand):
+`trend` holds up to the 20 newest runs, oldest first, each `{time, sha, wall, cpu, files, yieldSec}` with no per-file
+map; `comparison` compares the two newest runs (`previous` and `latest`, or null with fewer than two), with
+`populationChanged`, `counts` (`startedFailing`, `passedAgain`, `added`, `absent`, `unknown`, `latestUnknown`), `skip`
+(`skipped`, `todo`, `reportingFiles`, `totalFiles`; missing or null counts stay null and are left out of
+`reportingFiles`), `preview` (up to 10 names each for `startedFailing`, `passedAgain`, `added` and `absent`) and
+`slower` (up to 5 files with valid timings in both runs that got slower, `{file, previous, latest, delta, metric}`).
+`before`, `after`, `run`, `trend`, `comparison` and `weeklyCardCost` count only the runs on or after the test
+history's start (`test-settings history-start`).
 
 `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of the plan `<id>`: all of them, or the
 card numbers you give. It files them in wave order, so a card is filed after each card that it needs, and the body of

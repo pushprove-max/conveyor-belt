@@ -169,7 +169,8 @@ LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None}, "suitePlan": None,
         "suiteNow": {"run": None, "cores": 16, "accelerators": {"testTmpfs": {"value": "auto", "on": "{linux}"},
                                                                "test.poolCommand": {"value": None, "on": False}, "test.cache": {"value": "off", "on": False}},
-                     "trend": [], "comparison": None},
+                     "trend": [], "comparison": None,
+                     "weeklyCardCost": {"days": 7, "top": [], "unmeasuredRuns": 0}},
         "patternScan": {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None, "lastScanId": None, "lastScanAt": None,
                         "patterns": [], "tracked": []},
         "serena": {"installed": False, "path": None, "version": None}, "bench": None}
@@ -194,7 +195,8 @@ FULL = {
                                 "counts": {"startedFailing": 0, "passedAgain": 0, "added": 0, "absent": 1, "unknown": 0, "latestUnknown": 0},
                                 "skip": {"skipped": None, "todo": None, "reportingFiles": 0, "totalFiles": 0},
                                 "preview": {"startedFailing": [], "passedAgain": [], "added": [], "absent": ["a"]},
-                                "slower": []}},
+                                "slower": []},
+                 "weeklyCardCost": {"days": 7, "top": [], "unmeasuredRuns": 0}},
     "patternScan": {
         "running": {**SCANKEYS, "state": "queued", "patterns": False, "cards": [{"n": 1}], "skipped": [{"line": 3, "why": "CARD 2 names no pattern"}], "id": "0000000000a6",
                     "start": "2026-11-10T01:00:00Z", "asked": 1},

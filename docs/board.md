@@ -3538,6 +3538,14 @@ that target: the cores of this machine, less the cores that `reserveCores` in th
 minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
 shows in its chip at once.
 
+In the Suite speed box, the folded list **Most CPU used by card tests · 7 days** shows up to five tracked test files
+ranked by summed recorded card-test CPU seconds over the last seven days (bounded by `testsFrom` when set). It has three
+columns: **File** (with the **Spine** chip when the file is in the Card Spine), **Recorded CPU** and **Timed card
+runs**. Click a file name to open its row in **File Explorer**. The totals sum recorded card-test CPU only: surveys,
+hand runs, whole-suite runs, reused passes and carried timings are excluded. When card runs in the window had no CPU
+measurement (wall-only or untimed runs), the note under the table states how many. When no card-test CPU was recorded
+in the last seven days, the list shows "No card-test CPU was recorded in the last 7 days."
+
 **Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
 change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
 [commands](commands.md)). It changes nothing. With no Tests model, the button is off and says "Set the Tests model

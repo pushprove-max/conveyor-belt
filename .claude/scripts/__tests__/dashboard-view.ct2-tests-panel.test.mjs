@@ -1023,3 +1023,83 @@ test('Timeline & historical row: label legacy Optimize mutants as (of generated)
   assert.equal(hMut.querySelector('.tests-survivor a.tests-survivor-at').getAttribute('href'), `${REPO}/blob/${SHA}/lib/old.sh#L12`);
   ['judge', 'optimize', 'run', 'more', 'mutate'].forEach((act) => assert.equal(hMut.querySelector(`[data-act="${act}"]`), null));
 });
+
+// Bug it catches: Suite speed's weekly card-test CPU list opened by default, hid the Spine chip, exclusions note or
+// unmeasuredRuns count, collapsed on refresh, disabled its file buttons while another Tests action waited for its answer
+// (because it used a custom act name instead of goto, which still() keeps enabled), or failed to navigate to the
+// file's row in File Explorer via goto(file).
+test('Suite speed: weekly card-test CPU list starts folded, renders columns/Spine/note, stays open, stays enabled while busy, and opens File Explorer', async () => {
+  const d = snap();
+  d.panels.tests.data.tests.suiteNow = {
+    run: { time: new Date(T0 - 3600000).toISOString(), wall: 40, yieldSec: null, cpu: 12.5, files: 3 },
+    cores: 8,
+    accelerators: {},
+    weeklyCardCost: {
+      days: 7,
+      top: [
+        { file: MERGE, cpu: 18.2, runs: 4, spine: true },
+        { file: TA.X, cpu: 5.5, runs: 2, spine: false },
+      ],
+      unmeasuredRuns: 3,
+    },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, d);
+  const fold = () => tp(w).querySelector('.tests-speed-weekly');
+  assert.ok(fold(), 'Suite speed renders the weekly card-test CPU fold');
+  assert.equal(fold().open, false, 'the weekly CPU fold starts collapsed');
+  assert.equal(fold().querySelector('summary').textContent, 'Most CPU used by card tests · 7 days');
+  assert.deepEqual(Array.from(fold().querySelectorAll('thead th'), (th) => th.textContent), ['File', 'Recorded CPU', 'Timed card runs']);
+  const rows = Array.from(fold().querySelectorAll('tbody tr'));
+  assert.equal(rows.length, 2, 'renders one row per weekly consumer');
+  assert.match(rows[0].textContent, /Spine/, 'marks a Spine file with the Spine chip');
+  assert.doesNotMatch(rows[1].textContent, /Spine/, 'does not mark a non-Spine file as Spine');
+  assert.match(rows[0].textContent, /18\.2 CPU s/, 'renders recorded CPU seconds');
+  assert.equal(rows[0].children[2].textContent, '4', 'renders timed card runs count');
+  const note = fold().querySelector('.tests-speed-weekly-note').textContent;
+  assert.match(note, /surveys, hand runs, whole-suite runs, reused passes, and carried timings are excluded/);
+  assert.match(note, /3 card runs in this window had no CPU measurement/);
+  // Open the fold and ensure a snapshot refresh preserves its open state.
+  fold().open = true;
+  next(w, d);
+  assert.equal(fold().open, true, 'weekly CPU fold stays open across refresh');
+  // Start a Tests page action and hold its reply so S.busy is true; the file button must stay enabled (act "goto").
+  w.replies = { control: new Promise(() => {}) };
+  tp(w).querySelector('[data-act="suite-plan"]').click();
+  await settle();
+  assert.equal(tp(w).querySelector('[data-act="suite-plan"]').disabled, true, 'panel is busy: Plan suite speedup is disabled');
+  const goBtn = fold().querySelector('tbody [data-act="goto"]');
+  assert.ok(goBtn, 'weekly CPU file button uses the shared goto action name');
+  assert.equal(goBtn.disabled, false, 'weekly CPU file button stays enabled while a Tests action waits for its answer');
+  // Click the first file to navigate to File Explorer and open its row via goto(file).
+  goBtn.click();
+  await settle();
+  assert.equal(w.document.documentElement.dataset.ctSub, 'explorer', 'clicking a file switches to File Explorer');
+  assert.ok(rowOf(w, MERGE), 'File Explorer renders the clicked file row');
+  assert.ok(tp(w).querySelector(`tr[data-detail][data-file="${MERGE}"]`), 'File Explorer opens the clicked file row');
+});
+
+// Bug it catches: an empty 7-day window rendered an empty table or hid unmeasuredRuns, or a missing weeklyCardCost
+// object from an older snapshot falsely showed zero card-test CPU recorded; or the change added an Explorer column/chart.
+test('Suite speed: empty weekly CPU window shows empty-state line; missing field omits fold; Explorer has no new column or chart', () => {
+  const empty = snap();
+  empty.panels.tests.data.tests.suiteNow = {
+    run: null, cores: 4, accelerators: {},
+    weeklyCardCost: { days: 7, top: [], unmeasuredRuns: 1 },
+  };
+  const w = v2({ query: '?tab=tests&view=map' }); deliver(w, empty);
+  const fold = tp(w).querySelector('.tests-speed-weekly');
+  assert.ok(fold, 'empty weeklyCardCost renders the fold');
+  assert.equal(fold.querySelector('table'), null, 'empty weeklyCardCost renders no table');
+  assert.equal(fold.querySelector('.tests-speed-weekly-empty').textContent, 'No card-test CPU was recorded in the last 7 days.');
+  assert.match(fold.querySelector('.tests-speed-weekly-note').textContent, /1 card run in this window had no CPU measurement/);
+
+  const older = snap();
+  older.panels.tests.data.tests.suiteNow = { run: null, cores: 4, accelerators: {} };
+  const wOld = v2({ query: '?tab=tests&view=map' }); deliver(wOld, older);
+  assert.equal(tp(wOld).querySelector('.tests-speed-weekly'), null, 'missing weeklyCardCost omits the fold');
+
+  const wExp = v2({ query: '?tab=tests&view=explorer' }); deliver(wExp, empty);
+  const heads = Array.from(tp(wExp).querySelectorAll('.tests-table thead th'), (th) => th.textContent.trim());
+  assert.ok(!heads.some((h) => /7 days|weekly/i.test(h)), `File Explorer must not add a weekly column: ${heads.join(', ')}`);
+  assert.equal(tp(wExp).querySelector('.tests-files .tests-speed-weekly, .tests-files svg circle, .tests-files canvas'), null, 'File Explorer must not add a scatter chart');
+});

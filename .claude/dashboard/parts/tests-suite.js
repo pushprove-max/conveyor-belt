@@ -4,7 +4,8 @@
 // The box shows the newest full-suite run timed start to end (the snapshot's tests.suiteNow.run: its wall and CPU
 // seconds and its files, and how long it waited for card test runs: yieldLine), the CPU budget of the Target (min) typed (the machine's cores now, tests.suiteNow.cores, x
 // the minutes x 60, as conveyor/tools/suiteaudit.py counts it), and the tmpfs, worker pool and manifest cache chips
-// (the accelerators now, tests.suiteNow.accelerators, so a setting applied shows at once). Plan suite speedup sends POST control {action: suite-plan, args:
+// (the accelerators now, tests.suiteNow.accelerators, so a setting applied shows at once), and a folded list of the
+// top 5 tracked test files by recorded card-test CPU over the last 7 days (tests.suiteNow.weeklyCardCost). Plan suite speedup sends POST control {action: suite-plan, args:
 // [--target, <min>]} (`conveyor.sh testaction suite-plan`); with no Tests model it is disabled and says so. While a plan
 // runs, the box shows a bar of its time used, its text as it comes, Stop (suite-plan [stop, <id>]) and Copy. The newest
 // plan that ended done (tests.suitePlan) opens in a drawer: a checkbox for each TOGGLE line with Apply N settings
@@ -17,7 +18,7 @@
 (function () {
   'use strict';
   let S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, NAME;
+    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto, NAME;
   const TARGET = '10';  // the target's minutes until one is typed: suiteaudit.py's default (--target)
   const MINUTES = /^[1-9][0-9]{0,3}$/, MINUTES_MAX = 1440;  // a target, as dashboard_server.py's suite_plan_ok and lib/suiteplan.sh take it
   const FILE_MAX = 4 * 8192;  // the most a filing's texts may be, as dashboard_server.py's SUITE_FILE_BODY
@@ -25,6 +26,7 @@
   const CHIPS = [['testTmpfs', 'tmpfs'], ['test.poolCommand', 'Worker pool'], ['test.cache', 'Manifest cache']];
   const now = () => obj(tests() && tests().suiteNow);
   const suite = () => obj(now() && now().run);
+  const weekly = () => obj(now() && now().weeklyCardCost);
   const plan = () => { const p = obj(tests() && tests().suitePlan); return p && typeof p.id === 'string' ? p : null; };
   const cardsOf = (p) => list(p.cards).filter((c) => obj(c) && num(c.n) !== null && typeof c.title === 'string' && typeof c.body === 'string');
   const togglesOf = (p) => list(p.toggles).filter((t) => obj(t) && typeof t.setting === 'string');
@@ -219,13 +221,51 @@
     return d;
   }
 
+  // Top 5 tracked test files by recorded card-test CPU over the last 7 days (tests.suiteNow.weeklyCardCost), folded
+  // until opened. Clicking a file opens its File Explorer row via goto(file).
+  function weeklyCostPart() {
+    const w = weekly();
+    if (!w) return null;
+    const h = S.ctx.h, d = h('details', 'tests-speed-weekly'), was = S.el && S.el.querySelector('.tests-speed-weekly');
+    d.open = !!(was && was.open);
+    d.append(h('summary', null, 'Most CPU used by card tests · 7 days'));
+    const rows = list(w.top).filter((x) => obj(x) && typeof x.file === 'string' && num(x.cpu) !== null && num(x.runs) !== null).slice(0, 5);
+    if (!rows.length) {
+      d.append(h('p', 'board-from tests-speed-weekly-empty', 'No card-test CPU was recorded in the last 7 days.'));
+    } else {
+      const wrap = h('div', 'tests-speed-weekly-wrap'), table = h('table', 'tests-speed-weekly-table');
+      const thead = h('thead'), hr = h('tr');
+      hr.append(h('th', null, 'File'), h('th', 'tests-speed-weekly-num', 'Recorded CPU'), h('th', 'tests-speed-weekly-num', 'Timed card runs'));
+      thead.append(hr);
+      const tbody = h('tbody');
+      rows.forEach((x) => {
+        const tr = h('tr'), fileTd = h('td'), fileWrap = h('div', 'tests-speed-weekly-file');
+        tr.dataset.item = `weekly:${x.file}`;
+        fileWrap.append(button(x.file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${x.file}`, () => goto(x.file)));
+        if (x.spine === true) fileWrap.append(S.ctx.chip('Spine', 'info'));
+        fileTd.append(fileWrap);
+        tr.append(fileTd, h('td', 'tests-speed-weekly-num', `${one(x.cpu)} CPU s`), h('td', 'tests-speed-weekly-num', String(x.runs)));
+        tbody.append(tr);
+      });
+      table.append(thead, tbody);
+      wrap.append(table);
+      d.append(wrap);
+    }
+    const unm = num(w.unmeasuredRuns), unmeasured = unm !== null && unm > 0 ? Math.floor(unm) : 0;
+    const note = 'Totals sum recorded card-test CPU only; surveys, hand runs, whole-suite runs, reused passes, and carried timings are excluded.'
+      + (unmeasured > 0 ? ` ${plural(unmeasured, 'card run', 'card runs')} in this window had no CPU measurement.` : '');
+    d.append(h('p', 'board-from tests-speed-weekly-note', note));
+    return d;
+  }
+
   function suitePart() {
-    const h = S.ctx.h, el = h('section', 'tests-speed'), a = running(), p = plan();
+    const h = S.ctx.h, el = h('section', 'tests-speed'), a = running(), p = plan(), wc = weeklyCostPart();
     el.append(h('h3', 'board-head', 'Suite speed'), runLine());
     const waited = yieldLine();
     if (waited) el.append(waited);
     el.append(targetRow(), chipsRow());
     el.append(a ? runBox(a) : planRow());
+    if (wc) el.append(wc);
     if (p) el.append(drawer(p));
     return el;
   }
@@ -274,7 +314,7 @@
 
   window.DASH_APP.part('tests-suite', function (shared) {
     ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
-      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
+      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, goto } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
     return { suitePart, editor, fileCards, filedOf, headChips, folded };

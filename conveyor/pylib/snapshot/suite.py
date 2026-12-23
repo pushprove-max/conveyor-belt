@@ -346,8 +346,9 @@ def _suite_comparison(eligible):
 
 
 def spnow(f, c, pool):
-    """tests.suiteNow: {run, cores, accelerators, trend, comparison} of this machine now; None where the shell's jq
-    does not start. trend and comparison exclude hand runs, non-numeric wall and time < historyStart."""
+    """tests.suiteNow: {run, cores, accelerators, trend, comparison} of this machine now (snaptail.suitein() adds
+    weeklyCardCost from tests.py's cached part via withweekly()); None where the shell's jq does not start. trend and
+    comparison exclude hand runs, non-numeric wall and time < historyStart."""
     n = procs.ncpu()
     cores = n - len(procs.reserved(procs.hostjson(f), n))
     # The host file's testTmpfs: "auto" with no file or no value, None when the file does not read or holds no object;
@@ -463,6 +464,11 @@ def pstracked(q):
         return {"id": q["id"], "landedSha": q.get("landedSha"), "before": None, "after": None, "outcome": None,
                 "estimate": {"baselinePerWeek": q["baselinePerWeek"], "afterPerWeek": q["afterPerWeek"]}}
     return None
+
+
+def withweekly(sn, wcc):
+    """suiteNow with weeklyCardCost attached when both sn and wcc are dicts."""
+    return {**sn, "weeklyCardCost": wcc} if isinstance(sn, dict) and isinstance(wcc, dict) else sn
 
 
 def parts(f, k, c, pool):
