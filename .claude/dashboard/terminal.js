@@ -436,8 +436,8 @@
       window.DASH_TERM_WS.clearReconnectTimer(entry);
       window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
-      if (ev && (ev.code === 1008 || (ev.code === 1000 && ev.reason === 'attachment evicted'))) {
-        if (ev.code === 1008) state.unlocked = false;
+      if (ev && ev.code === 1008) {
+        state.unlocked = false;
         setEntryStatus(entry, 'disconnected');
         clearExternalNotice(entry.id);
         renderChrome();

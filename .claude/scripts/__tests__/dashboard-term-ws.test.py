@@ -3,7 +3,7 @@
 - Subprotocol ticket auth (echoes only conveyor-term-v1, atomic consumption, replay/bad-origin rejection).
 - Bidirectional PTY I/O (16 KiB chunks), resize TIOCSWINSZ ioctl, buffered rfile preservation, TLS pending()
   draining and SSLWantReadError/SSLWantWriteError handling, 256 KiB / 64 KiB backpressure and stall detach,
-  MAX_TERM_ATTACHMENTS = 4 cap, userInput-only idle refresh, and attach child reaping leaving tmux alive.
+  no limit on open attachments, and attach child reaping leaving tmux alive.
 - 5-second exact grant recheck disconnecting on lock, logout, expiry, and MFA/enrollment change.
 - Read-only GET /api/terms/<id>/history plain-text capture (2000/10000 lines, alternateOn) behind pp_term.
 - Concurrent multi-window attach to one session with independent close.
@@ -168,7 +168,7 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
 
     def test_bidi_pty_resize_rfile_userinput_attachments_and_reap_keeps_tmux(self):
         # Bug: broken bidirectional PTY I/O, resize not reaching TIOCSWINSZ, dropped pipelined rfile bytes,
-        # 5th attachment hard-failing instead of evicting the stalest, PTY bytes leaking into audit logs,
+        # a further attachment refused or closing one that is open, PTY bytes leaking into audit logs,
         # or disconnect killing tmux.
         jar, sid = self._setup_local_session()
 
@@ -199,73 +199,31 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
                      'data': 'for _ in $(seq 1 40); do [ "$(stty size)" = "29 97" ] && break; sleep 0.05; done; stty size; echo IN""PUT_DONE\r'})
         self.assertRegex(c.wait_for_bytes(b'INPUT_DONE'), rb'29\s+97')
 
-        extra_sids = [self._create_session(jar) for _ in range(3)]
+        extra_sids = [self._create_session(jar) for _ in range(9)]
         extra_tickets = [self._issue_ticket(jar, esid) for esid in extra_sids]
         extras = [self._connect(esid, tok, jar) for esid, tok in zip(extra_sids, extra_tickets)]
-        self.assertEqual([ex.status for ex in extras], [101, 101, 101])
-        self._wait_attachments(4)
-        # Refresh c and wait for its echo so c's last_activity is strictly newer than extras[0].
-        c.send_json({'type': 'userInput', 'data': 'echo RE""FRESH_OK\r'})
-        c.wait_for_bytes(b'REFRESH_OK')
-        fifth_sid = self._create_session(jar)
-        fifth_tok = self._issue_ticket(jar, fifth_sid)
-        fifth = self._connect(fifth_sid, fifth_tok, jar)
-        self.assertEqual(fifth.status, 101)
-        self.assertEqual(extras[0].wait_close(timeout=3.0).code, 1000)
-        self._wait_attachments(4)
-        self.assertTrue(self._tmux_has(extra_sids[0]), 'evicting a WS attachment must leave its tmux session alive')
-        evict_rows = [r for r in _audit_rows() if r.get('action') == 'term-ws-evict']
-        self.assertTrue(any(r.get('sessionId') == fifth_sid and r.get('evictedSessionId') == extra_sids[0]
-                            for r in evict_rows), f'missing term-ws-evict audit row in {evict_rows!r}')
+        self.assertEqual([ex.status for ex in extras], [101] * 9)
+        self._wait_attachments(10)
+        # A second device opens the same sessions too: every terminal that was open stays open and still answers.
+        second = [self._connect(esid, self._issue_ticket(jar, esid), jar) for esid in extra_sids]
+        self.assertEqual([s.status for s in second], [101] * 9)
+        self._wait_attachments(19)
+        for i, conn in enumerate([c, *extras]):
+            conn.send_json({'type': 'userInput', 'data': f'echo STILL""_{i}_OPEN\r'})
+            conn.wait_for_bytes(f'STILL_{i}_OPEN'.encode())
+        self.assertEqual([r for r in _audit_rows() if r.get('action') == 'term-ws-close'], [])
         audit_blob = json.dumps(_audit_rows())
-        for secret_val in ('BINARY_OK', 'INPUT_DONE', 'REFRESH_OK', fifth_tok, *extra_tickets):
+        for secret_val in ('BINARY_OK', 'INPUT_DONE', '_OPEN', *extra_tickets):
             self.assertNotIn(secret_val, audit_blob)
 
         c.close()
-        fifth.close()
-        for ex in extras[1:]:
+        for ex in [*extras, *second]:
             ex.close()
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline and self._tmux_cmd(sid, '#{session_attached}') != '0':
             time.sleep(0.05)  # wait for async tmux attach client exit after WS close
         self.assertTrue(self._tmux_has(sid), 'closing WS attachments must leave tmux session alive')
         self.assertEqual(self._tmux_cmd(sid, '#{session_attached}'), '0')
-
-    def test_attachment_cap_rank_prefers_disconnected_stalled_and_skips_bad_handshake(self):
-        # Bug: eviction ranking failing to prioritize disconnected/stalled attachments over active ones,
-        # or a malformed WebSocket upgrade request evicting a live attachment before handshake validation.
-        a_active = ds._TermAttachment('s-active', 'max', 1)
-        a_active.created_at = 1.0
-        a_active.last_activity = 5.0
-        a_stale = ds._TermAttachment('s-stale', 'max', 2)
-        a_stale.created_at = 2.0
-        a_stale.last_activity = 2.0
-        a_stalled = ds._TermAttachment('s-stalled', 'max', 3)
-        a_stalled.created_at = 3.0
-        a_stalled.last_activity = 10.0
-        a_stalled.stall_since = 4.0
-        a_disc = ds._TermAttachment('s-disc', 'max', 4)
-        a_disc.created_at = 4.0
-        a_disc.last_activity = 20.0
-        a_disc.disconnected = True
-        ordered = [a.session_id for a in sorted([a_active, a_stale, a_stalled, a_disc], key=ds._term_evict_rank)]
-        self.assertEqual(ordered, ['s-disc', 's-stalled', 's-stale', 's-active'])
-
-        # Malformed wsproto handshake (400) when at cap must not evict any active attachment.
-        jar, sid = self._setup_local_session()
-        sids = [sid, *(self._create_session(jar) for _ in range(3))]
-        conns = [self._connect(s, self._issue_ticket(jar, s), jar) for s in sids]
-        self.assertEqual([c.status for c in conns], [101, 101, 101, 101])
-        self._wait_attachments(4)
-        fifth_sid = self._create_session(jar)
-        with mock.patch.object(ds, '_term_ws_accept', return_value=(None, None, None, None)):
-            bad = self._connect(fifth_sid, self._issue_ticket(jar, fifth_sid), jar)
-        self.assertEqual(bad.status, 400)
-        self.assertEqual([r for r in _audit_rows() if r.get('action') == 'term-ws-evict'], [])
-        self._wait_attachments(4)
-        for c in conns:
-            c.close()
-        self._wait_attachments(0)
 
     def test_backpressure_watermarks_and_stall_detach(self):
         # Bug: flood output growing memory unboundedly, >16 KiB binary frames, resuming above 64 KiB low watermark,
@@ -794,7 +752,7 @@ class TerminalWebSocketLoopbackTests(unittest.TestCase):
         self._wait_attachments(1)
 
         # Register a stalled attachment slot whose released Event is never set.
-        stalled = ds._TermAttachment('ct-stalled00002', 'max', 999)
+        stalled = ds._TermAttachment('ct-stalled00002', 'max')
         with ds.TERM_ATTACH_LOCK:
             ds.TERM_ATTACHMENTS.add(stalled)
 

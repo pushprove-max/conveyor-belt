@@ -504,8 +504,8 @@ def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False, mo
 
 
 def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto', model=None, effort=None):
-    """Validate cli, model, effort, and repo, resolve verified local checkout (or group's first project), enforce
-    MAX_TERM_SESSIONS, detect external Foremen (refusing with 409 when external and takeover is False), and start the
+    """Validate cli, model, effort, and repo, resolve verified local checkout (or group's first project),
+    detect external Foremen (refusing with 409 when external and takeover is False), and start the
     official `foreman --cli <cli>` (with `--new`, `--model <m>`, `--effort <e>`, and `--permission-mode <...>` for
     Claude) inside conveyor-term tmux. Non-Claude Foremen run terminal.launch (deny_all) with no interactive CLI
     permission prompts and accept only mode='auto' (the POST handler validates mode once and refuses mode='yolo').

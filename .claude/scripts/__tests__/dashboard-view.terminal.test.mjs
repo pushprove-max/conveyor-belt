@@ -3514,66 +3514,6 @@ test('embedded /terminal handles allowlisted conveyor-term-open messages and rej
   }
 });
 
-// Bug it catches (F1, #3765 follow-up): close handler auto-reconnected after server eviction (1000, 'attachment evicted'),
-// resetting reconnectAttempts on open and causing windows over the attachment limit to evict each other forever.
-test('server attachment eviction stops on Disconnected banner without auto-reconnect', async () => {
-  const sessions = [{ id: 's-ev', kind: 'shell-local', repo: 'api', label: 'evict shell' }];
-  const timers = [];
-  let nextTimerId = 1;
-  let termsCalls = 0;
-  const page = await bootTerminalPage({
-    fetchHandler: (url, opts) => {
-      const method = (opts && opts.method) || 'GET';
-      if (url === '/api/terms' && method === 'GET') {
-        termsCalls += 1;
-        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [] });
-      }
-      if (url === '/api/terms/ticket' && method === 'POST') return jsonResp({ ticket: 'tok-ev' });
-      throw new Error(`unexpected fetch: ${method} ${url}`);
-    },
-    setup: (w) => {
-      w.setTimeout = (fn, ms) => {
-        const rec = { id: nextTimerId++, fn, ms, cleared: false };
-        timers.push(rec);
-        return rec.id;
-      };
-      w.clearTimeout = (id) => {
-        const rec = timers.find((t) => t.id === id);
-        if (rec) rec.cleared = true;
-      };
-    },
-  });
-  try {
-    const { doc, sockets } = page;
-    doc.querySelector('#srail-list .sitem[data-session-id="s-ev"]').click();
-    await settle();
-    await settle();
-    sockets[0].open();
-    const termsBefore = termsCalls;
-    const timersBefore = timers.length;
-
-    sockets[0].close(1000, 'attachment evicted');
-    await settle();
-    await settle();
-    assert.equal(termsCalls, termsBefore, 'eviction must not reconcile /api/terms to auto-reconnect');
-    assert.equal(timers.length, timersBefore, 'eviction must not schedule a reconnect timer');
-    assert.equal(doc.getElementById('banner-disc').hidden, false);
-    assert.equal(doc.getElementById('btn-reconnect').hidden, false);
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
-
-    // Manual Reconnect still re-attaches cleanly.
-    doc.getElementById('btn-reconnect').click();
-    await settle();
-    await settle();
-    assert.equal(sockets.length, 2);
-    sockets[1].open();
-    assert.equal(doc.getElementById('banner-disc').hidden, true);
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
-  } finally {
-    page.close();
-  }
-});
-
 // Bug it catches (F2, #3765 follow-up): after a 1006 drop, reconcileClosedSession returned early on the locked
 // /api/terms payload (no sessions array), leaving the tab stuck on Connecting… with no banner or unlock button.
 test('reconcileClosedSession locks cleanly when /api/terms returns locked payload after 1006 drop', async () => {
@@ -5578,7 +5518,7 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
     // WebSocket disconnect clears active progress bar and exposes reconnect.
     adapters[0].emitProgress({ state: 1, value: 55 });
     assert.ok(doc.querySelector('#tab-list .gtab .term-progress'));
-    sockets[0].close(1000, 'attachment evicted');
+    doc.getElementById('btn-sbar-disconnect').click();
     await settle();
     assert.equal(doc.querySelector('#tab-list .gtab .term-progress'), null);
     assert.equal(doc.querySelector('#srail-list .sitem .term-progress'), null);
@@ -5660,10 +5600,11 @@ test('program status badges render via textContent on tabs and rail while connec
     assert.equal(doc.querySelector('#srail-list .sitem-pstatus'), null);
 
     // WebSocket close clears entry.programStatus (checked after reconnect before any new status arrives).
-    ws.close(1000, 'attachment evicted');
+    ws.close(1000, 'session detached');
+    await settle();
     await settle();
     assertNoProgramStatus();
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
+    assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5716,7 +5657,7 @@ test('program status badges render via textContent on tabs and rail while connec
     assert.ok(afterErr.i.querySelector('.dot').classList.contains('dot-ok'));
 
     // Status emitted while disconnected is ignored by setProgramStatus and must not reappear on reconnect.
-    ws4.close(1000, 'attachment evicted');
+    doc.getElementById('btn-sbar-disconnect').click();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
     assertNoProgramStatus();

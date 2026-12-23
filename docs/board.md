@@ -258,13 +258,13 @@ local and remote sessions, the rail header shows each label separated by a comma
   command exits while a terminal is open, the status updates to **Exited** (with the exit code when known) and shows the
   **Session exited** banner. When terminals are unlocked, the banner for an exited Foreman pane also offers
   **Start fresh** to start a new Foreman conversation (`--new`). In the left rail, exited sessions show an **exited**
-  badge. When the session limit is reached, `conveyor-term` reclaims exited sessions first. If a session is no longer
+  badge. If a session is no longer
   in `conveyor-term`, the banner reads **Session ended.** and offers **Close**.
 - Focusing or showing `/terminal` reloads the session list and closes tabs whose session is gone, including a tab
   showing the **Session ended.** banner.
-- More than one window can attach to and type in the same session at the same time (up to the attachment limit in
-  [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other windows open
-  and writable.
+- More than one window can attach to and type in the same session at the same time, with no limit on open terminals
+  (see [Session limits and timing](configuration.md#session-limits-and-timing)). Closing one window leaves the other
+  windows open and writable.
 - Press `F6` or `Ctrl+Shift+Escape` to move keyboard focus from the terminal pane to the terminal toolbar. When
   embedded in the Board, press `Ctrl+Shift+Escape`, `Shift+F6`, or `F6` again from that toolbar button to move focus
   back to the Board shell.

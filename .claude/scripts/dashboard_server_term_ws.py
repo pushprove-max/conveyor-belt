@@ -32,7 +32,6 @@ import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_ws_attach as _term_ws_attach
 import dashboard_server_term_ws_proto as _term_ws_proto
 
-MAX_TERM_ATTACHMENTS = 4          # hard cap on concurrent WebSocket PTY attachments
 TERM_WS_CHUNK_SIZE = 16 * 1024    # 16 KiB binary WS frame chunks for PTY output
 TERM_WS_HIGH_WATER = 256 * 1024   # pause PTY reads when unacked output reaches 256 KiB
 TERM_WS_LOW_WATER = 64 * 1024     # resume PTY reads when unacked output drops to <= 64 KiB
@@ -42,8 +41,6 @@ TERM_WS_KEEPALIVE_INTERVAL = 30.0 # send server WS Ping keepalive every 30 s
 TERM_WS_DEAD_INITIAL_DELAY = 0.5  # short post-attach #{pane_dead} probe delay under remain-on-exit on
 TERM_WS_HANDSHAKE_TIMEOUT = 10.0  # blocking send timeout for HTTP 101 response
 TERM_WS_CLOSE_TIMEOUT = 2.0       # best-effort flush window when sending a WS close frame
-TERM_WS_EVICT_CLOSE_GRACE = 0.25  # brief close-frame flush grace on stalled/EOF eviction
-TERM_WS_EVICT_WAIT = TERM_WS_CLOSE_TIMEOUT + 3.0  # wait budget for an evicted attachment to release its slot
 TERM_WS_MAX_WS_OUT = 512 * 1024   # cap queued outgoing WS bytes even before client stops ACKing
 TERM_WS_MAX_PTY_IN = 256 * 1024   # cap queued incoming PTY bytes
 TERM_WS_MAX_CONTROL_MSG = 8192    # cap incoming non-userInput text JSON control message bytes
@@ -215,8 +212,6 @@ class _TermWsPump:
             self.stall_since = None
         elif progress:
             self.stall_since = time.monotonic()
-        if self.slot is not None:
-            self.slot.stall_since = self.stall_since
 
     def _begin_close(self, code, text, reason, *, send_close=True):
         if self.closing:
@@ -224,30 +219,18 @@ class _TermWsPump:
         self.closing = True
         self.close_reason = reason
         self.close_deadline = time.monotonic() + TERM_WS_CLOSE_TIMEOUT
-        if self.slot is not None:
-            self.slot.disconnected = True
         self._close_pty()
         if send_close:
             self._queue_event(self.ws_events.CloseConnection(code=code, reason=text))
 
-    def _begin_evict_close(self):
-        if self.slot is None:
-            return
-        if self.slot.shutdown.is_set():
-            if not self.closing:
-                self._begin_close(1012, 'service restart', 'server-restart')
-            dl = self.slot.shutdown_deadline
-            if dl is not None and (self.close_deadline is None or dl < self.close_deadline):
-                self.close_deadline = dl
-            return
-        if not self.slot.evicted.is_set():
+    def _begin_shutdown_close(self):
+        if self.slot is None or not self.slot.shutdown.is_set():
             return
         if not self.closing:
-            self._begin_close(1000, 'attachment evicted', 'evicted')
-        if self.stall_since is not None or self.sock_eof:
-            grace_end = time.monotonic() + TERM_WS_EVICT_CLOSE_GRACE
-            if self.close_deadline is None or grace_end < self.close_deadline:
-                self.close_deadline = grace_end
+            self._begin_close(1012, 'service restart', 'server-restart')
+        dl = self.slot.shutdown_deadline
+        if dl is not None and (self.close_deadline is None or dl < self.close_deadline):
+            self.close_deadline = dl
 
     def _close_pty(self):
         if not self.pty_open:
@@ -267,10 +250,6 @@ class _TermWsPump:
             self._begin_close(1013, 'input buffer full', 'input-overflow')
             return
         self.pty_in.extend(raw)
-
-    def _touch_slot(self):
-        if self.slot is not None:
-            self.slot.touch()
 
     def _handle_resize(self, val):
         if not self.pty_open:
@@ -294,15 +273,12 @@ class _TermWsPump:
             self._begin_close(1007, val, val)
             return
         if kind == 'resize':
-            self._touch_slot()
             self._handle_resize(val)
         elif kind == 'ack':
-            self._touch_slot()
             prev = self.unacked_bytes
             self.unacked_bytes = max(0, prev - val)
             self._update_backpressure(progress=self.unacked_bytes < prev)
         elif self._require_grant():
-            self._touch_slot()
             if kind == 'ping':
                 self._queue_event(self.ws_events.TextMessage(data='{"type":"pong"}'), capped=True)
             else:
@@ -336,7 +312,6 @@ class _TermWsPump:
         for ev in self.ws.events():
             if isinstance(ev, ev_mod.Ping):
                 if not self.closing:
-                    self._touch_slot()
                     self._queue_event(ev.response(), capped=True)
             elif isinstance(ev, ev_mod.CloseConnection):
                 self._handle_close_event(ev)
@@ -344,7 +319,6 @@ class _TermWsPump:
                 if not self.closing:
                     if not self._require_grant():
                         return
-                    self._touch_slot()
                     self._queue_pty_input(ev.data)
             elif isinstance(ev, ev_mod.TextMessage):
                 self._handle_text_event(ev)
@@ -366,8 +340,6 @@ class _TermWsPump:
     def _mark_sock_eof(self, reason):
         self.sock_read_want_write = False
         self.sock_eof = True
-        if self.slot is not None:
-            self.slot.disconnected = True
         if not self.closing:
             self.close_reason = reason
 
@@ -559,7 +531,7 @@ class _TermWsPump:
                 self.slot.wake()
 
     def _check_pane_dead(self, now):
-        # Run pane_dead probes off the pump thread so subprocess/SSH timeouts never stall PTY I/O or eviction.
+        # Run pane_dead probes off the pump thread so subprocess/SSH timeouts never stall PTY I/O or a shutdown.
         with self._dead_probe_lock:
             if self._dead_probe_done:
                 status = self._dead_probe_status
@@ -592,7 +564,7 @@ class _TermWsPump:
         self.next_dead_check = now + self.recheck_interval
 
     def _check_timers(self, now):
-        self._begin_evict_close()
+        self._begin_shutdown_close()
         if not self.closing and now >= self.next_recheck:
             if not self._require_grant():
                 return
@@ -650,7 +622,7 @@ class _TermWsPump:
                     os.read(self.wake_fd, 64)
                 except (BlockingIOError, OSError):
                     pass
-            self._begin_evict_close()
+            self._begin_shutdown_close()
         elif label == 'sock':
             self._dispatch_sock(mask)
         elif label == 'pty' and self.pty_open:
@@ -710,44 +682,16 @@ def _term_ws_pump(sock, master_fd, ws, ws_events, ws_utils, initial_bytes, **ctx
 
 
 def _term_ws_acquire_slot(handler, user, target, session_id):
-    """Reserve a global attachment slot under TERM_ATTACH_LOCK, evicting the stalest/disconnected slot if full."""
-    while True:
-        victim = None
-        wait_on = None
-        shutting_down = False
-        with _term_ws_attach.TERM_ATTACH_LOCK:
-            if _term_ws_attach.TERM_WS_SHUTTING_DOWN:
-                shutting_down = True
-            elif len(_term_ws_attach.TERM_ATTACHMENTS) < MAX_TERM_ATTACHMENTS:
-                _term_ws_attach._TERM_ATTACH_SEQ += 1
-                cand = _term_ws_attach._TermAttachment(session_id, target, _term_ws_attach._TERM_ATTACH_SEQ)
-                _term_ws_attach.TERM_ATTACHMENTS.add(cand)
-                return cand
-            else:
-                evicting_slots = [att for att in _term_ws_attach.TERM_ATTACHMENTS if att.evicting]
-                if evicting_slots:
-                    wait_on = evicting_slots[0]
-                else:
-                    candidates = list(_term_ws_attach.TERM_ATTACHMENTS)
-                    if candidates:
-                        victim = min(candidates, key=_term_ws_attach._term_evict_rank)
-                        victim.evicting = True
-        if shutting_down:
-            handler._term_audit('term-ws', user, target, result='refused', status=503,
-                                reason='server-restart', sessionId=session_id)
-            handler.reply(503, 'server is restarting', {'Cache-Control': 'no-store'})
-            return None
-        if victim is not None:
-            handler._term_audit('term-ws-evict', user, target, result='ok',
-                                sessionId=session_id, evictedSessionId=victim.session_id)
-            victim.trigger_evict()
-            wait_on = victim
-        if wait_on is None or not wait_on.released.wait(timeout=TERM_WS_EVICT_WAIT):
-            handler._term_audit('term-ws', user, target, result='refused', status=503,
-                                reason='attachment-limit', sessionId=session_id)
-            handler.reply(503, f'maximum of {MAX_TERM_ATTACHMENTS} terminal attachments reached',
-                          {'Cache-Control': 'no-store'})
-            return None
+    """Track a new attachment. There is no limit on how many are open; None only while the server shuts down."""
+    with _term_ws_attach.TERM_ATTACH_LOCK:
+        if not _term_ws_attach.TERM_WS_SHUTTING_DOWN:
+            slot = _term_ws_attach._TermAttachment(session_id, target)
+            _term_ws_attach.TERM_ATTACHMENTS.add(slot)
+            return slot
+    handler._term_audit('term-ws', user, target, result='refused', status=503,
+                        reason='server-restart', sessionId=session_id)
+    handler.reply(503, 'server is restarting', {'Cache-Control': 'no-store'})
+    return None
 
 
 def _term_ws_cleanup(handler, user, ticket_rec, session_id, master_fd, proc, slot, reason):
@@ -830,10 +774,6 @@ def term_ws_serve(handler, path, user, store, wsproto_mod):
         if slot.shutdown.is_set():
             reason = _term_ws_pump(conn, -1, ws, ws_events, ws_utils, b'', slot=slot, **ctx)
             return None
-        if slot.evicted.is_set():
-            reason = 'evicted'
-            return None
-
         master_fd, proc = _term_spawn_attach(session_id, attach_argv=attach_argv, cols=cols, rows=rows)
         handler._term_audit('term-ws', user, ticket_rec['user'], result='ok',
                             mode=ticket_rec['mode'], sessionId=session_id)

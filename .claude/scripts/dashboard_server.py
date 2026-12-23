@@ -164,7 +164,7 @@ _PARTS = (
 # Re-export every part's symbols onto this facade module and record every module holding the same object
 # (including `from ... import` bindings and shared stdlib modules) so attribute patches reach all parts.
 _OWNERS = {}
-_LIVE = {'TERM_WS_SHUTTING_DOWN': _term_ws_attach, '_TERM_ATTACH_SEQ': _term_ws_attach}
+_LIVE = {'TERM_WS_SHUTTING_DOWN': _term_ws_attach}
 _ns = globals()
 for _mod in _PARTS:
     for _name, _val in vars(_mod).items():
