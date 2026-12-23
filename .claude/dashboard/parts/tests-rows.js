@@ -8,7 +8,7 @@
   let NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
     clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, ta, actions, mmss, hollowOf, proxyOf,
     proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
-    failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
+    failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, recent,
     removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
@@ -364,23 +364,51 @@
     });
     return el;
   }
-  // Mutation (more): its check's state, and each mutant its tests did not catch, with its line and change.
+  // Mutation (more): its check's state with generated and no-result counts, any sources that could not be mutated
+  // folded, and each mutant its tests did not catch with its commit-pinned link (or plain code) and change.
   function mutationPane(f, readOnly = false) {
-    const h = S.ctx.h, file = f.file, mut = h('div', 'tests-mutation');
-    mut.append(h('p', 'tests-fact tests-mut-state', readOnly && !obj(f.mutation) ? 'No mutation check on record.' : mutState(f)));
+    const h = S.ctx.h, file = f.file, mut = h('div', 'tests-mutation'), m = obj(f.mutation);
+    const state = h('p', 'tests-fact tests-mut-state', readOnly && !m ? 'No mutation check on record.' : mutState(f));
+    const of = m ? num(m.of) : null, nores = m ? num(m.noresult) : null;
+    // Hide counts until mutants are made (of > 0) and while a check is queued (unless running, which mutState prefers).
+    if (of > 0 && (m.state === 'running' || mutQueued(f) === null)) {
+      const counts = nores !== null ? `${of} generated · ${nores} gave no result` : `${of} generated`;
+      state.append(h('span', 'board-from tests-mut-counts', ` ${counts}`));
+    }
+    mut.append(state);
     const surv = survivors(f);
     if (surv.length) {
+      const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
+      const sha = m && typeof m.sha === 'string' ? m.sha : '';
       const ul = h('ul', 'tests-runs tests-survivors');
       ul.setAttribute('aria-label', `Surviving mutants of ${file}`);
       surv.forEach((x) => {
         const li = h('li', 'tests-survivor');
         li.dataset.item = `${x.source}|${x.line}|${x.before}`;  // its key (PLACE)
-        li.append(h('span', 'board-label', `${x.source}:${x.line}`), h('span', 'board-from', typeof x.kind === 'string' ? ` (${x.kind}) ` : ' '),
+        li.append(S.ctx.text.codeEl(repo, `${x.source}:${x.line}`, new Set([x.source]), 'tests-survivor-at', sha).el,
+          h('span', 'board-from', typeof x.kind === 'string' ? ` (${x.kind}) ` : ' '),
           h('code', 'tests-mut-before', trimmed(x.before)), h('span', null, ' → '), h('code', 'tests-mut-after', trimmed(x.after)),
           h('span', 'board-from', ' · tests still passed'));
         ul.append(li);
       });
       mut.append(ul);
+    }
+    const notMut = m ? list(m.notMutated).filter((s) => typeof s === 'string' && s) : [];
+    if (notMut.length) {
+      const d = h('details', 'tests-mut-not');
+      d.dataset.item = 'not-mutated';
+      const prevRow = S.el && Array.from(S.el.querySelectorAll('.tests-open')).find((r) => r.dataset.file === file);
+      d.open = !!(prevRow && prevRow.querySelector('.tests-mut-not[open]'));
+      d.append(h('summary', null, `Sources that could not be mutated (${notMut.length})`));
+      const ul = h('ul', 'tests-list tests-mut-not-list');
+      notMut.forEach((s) => {
+        const li = h('li', null);
+        li.dataset.item = s;
+        li.append(S.ctx.text.named('file', s));
+        ul.append(li);
+      });
+      d.append(ul);
+      mut.append(d);
     }
     return mut;
   }
@@ -884,7 +912,7 @@
     ({ NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
       clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, ta, actions, mmss, hollowOf, proxyOf,
       proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, kindSaid, casesSaid, plural,
-      failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
+      failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,

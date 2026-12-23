@@ -3884,9 +3884,13 @@ The Mutants caught column shows the newest mutation check of a file, as "14 / 20
 the file finishes with at least one mutant. It also shows a dash after a failed check or a check that ends with no
 mutants. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
 queue or is paused also shows "running", "queued" or "paused". The Mutation tab of an open row shows the state of its check: queued, with
-its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. It
-lists each mutant that survived: the source file and line, the line before and after the change, and "tests still
-passed". A surviving mutant shows a change that the tests do not see.
+its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. Once a check
+has generated mutants and is not queued, the tab shows the generated and no-result counts beside the state (such as
+"20 generated · 3 gave no result"). Older snapshots without `noresult` show only the generated count. When the check could not mutate one or more source files, the tab shows them
+in a folded **Sources that could not be mutated (N)** list. It lists each mutant that survived: the source file and
+line, the line before and after the change, and "tests still passed". When the project has a valid repository URL and
+the check records a full 40-character commit SHA, the source file and line link to that exact line at that commit.
+Otherwise they show as plain code. A surviving mutant shows a change that the tests do not see.
 
 Point at a column heading, or move the keyboard focus to it, to see what the column shows. Click a column heading to
 sort the table by that column. Click it again to reverse the order. An arrow shows the column and the direction. Until
@@ -4033,8 +4037,9 @@ split, merged into a file, or deleted, with each file that took its cases as cod
 change as a percentage), and "Helped" or "Did not help". When the file ran since the fix landed, the measure Since it
 landed shows the median CPU seconds of those runs. The first run after the fix has a mark in the table's Last runs and
 in the Timeline, while the row still shows that run. When a mutation check of the file ended before the fix landed and
-another ended after it, the Timeline also shows the measures Mutants caught before and Mutants caught after, such as
-9 of 20, each with a bar.
+another ended after it, the Timeline also shows the measures **Mutants caught (of generated) before** and **Mutants
+caught (of generated) after**, such as 9 of 20, each with a bar. Those historical records store only caught and
+generated counts.
 
 Test edits by cards shows what each landed card did to a test file that the project already had, newest first. A
 new test file is not in it. Each entry shows the issue of the card, the file, when the card landed and the counts as

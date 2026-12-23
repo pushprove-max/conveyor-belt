@@ -894,3 +894,132 @@ test('History view: deleted historical file shows read-only failure output witho
   const forbidden = ['judge', 'optimize', 'fix-failures', 'run', 'more', 'debug-case', 'flaky-back', 'optimize-verdict', 'stop'];
   forbidden.forEach((act) => assert.equal(detail.querySelector(`[data-act="${act}"]`), null, `read-only detail must not render ${act}`));
 });
+
+// Bug it catches (#3996): Mutation tab omitted generated/noresult counts and notMutated unsupported sources, rendered
+// survivors without commit-pinned links (or risked linking to HEAD on missing/invalid sha or repoUrl), and defaulted
+// missing noresult on older snapshots.
+test('Mutation tab: shows generated/noresult counts, folds notMutated, pins survivor links to sha and falls back to plain code', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const REPO = P.replace(/\/issues$/, '');
+  const SHA = '0123456789abcdef0123456789abcdef01234567';
+  const makeSnap = ({ repoUrl = REPO, mutation, mutationPlace = null } = {}) => {
+    const d = snap();
+    const t = d.panels.tests.data;
+    t.repoUrl = repoUrl;
+    const mf = t.tests.files.find((f) => f.file === MERGE);
+    mf.mutation = mutation;
+    mf.mutationPlace = mutationPlace;
+    return d;
+  };
+  const mutPane = (w) => tp(w).querySelector('.tests-open [data-pane="mutation"]');
+  const survivor = (source = 'conveyor/lib/merge.sh', line = 42) => ({ source, line, kind: 'branch', before: 'if a', after: 'if b' });
+
+  // Full snapshot: counts, notMutated fold (stays open across refresh), commit-pinned links (including root-level file).
+  const full = makeSnap({ mutation: {
+    state: 'done', at: at(5), sha: SHA, killed: 12, of: 20, noresult: 5,
+    survived: [survivor('conveyor/lib/merge.sh', 42), survivor('root.sh', 7)],
+    notMutated: ['docs/note.md', 'scripts/tool.py', '', null],
+  } });
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, full);
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="tab-mutation"]').click();
+  const pane = mutPane(w);
+  assert.equal(pane.querySelector('.tests-mut-counts').textContent.trim(), '20 generated · 5 gave no result');
+  const fold = pane.querySelector('.tests-mut-not');
+  assert.ok(fold, 'non-empty notMutated renders fold');
+  assert.equal(fold.open, false, 'notMutated fold starts collapsed');
+  assert.equal(fold.querySelector('summary').textContent, 'Sources that could not be mutated (2)');
+  assert.deepEqual(Array.from(fold.querySelectorAll('.tests-mut-not-list code'), (c) => c.textContent), ['docs/note.md', 'scripts/tool.py']);
+  fold.open = true;
+  next(w, full);
+  assert.equal(mutPane(w).querySelector('.tests-mut-not').open, true, 'notMutated fold stays open across refresh');
+  const links = Array.from(mutPane(w).querySelectorAll('.tests-survivor a.tests-survivor-at'));
+  assert.equal(links.length, 2, 'valid repoUrl and 40-hex sha link both nested and root survivors');
+  assert.equal(links[0].getAttribute('href'), `${REPO}/blob/${SHA}/conveyor/lib/merge.sh#L42`);
+  assert.equal(links[1].getAttribute('href'), `${REPO}/blob/${SHA}/root.sh#L7`);
+
+  // Missing/short/invalid sha and missing/invalid repoUrl all fall back to plain <code> (never HEAD).
+  for (const [label, opts] of [
+    ['missing sha', { mutation: { state: 'done', at: at(5), killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['short sha', { mutation: { state: 'done', at: at(5), sha: 'abc1234', killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['invalid sha', { mutation: { state: 'done', at: at(5), sha: 'main', killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['missing repoUrl', { repoUrl: null, mutation: { state: 'done', at: at(5), sha: SHA, killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+    ['invalid repoUrl', { repoUrl: 'javascript:alert(1)', mutation: { state: 'done', at: at(5), sha: SHA, killed: 1, of: 2, noresult: 0, survived: [survivor()] } }],
+  ]) {
+    next(w, makeSnap(opts));
+    const li = mutPane(w).querySelector('.tests-survivor');
+    assert.equal(li.querySelector('a'), null, `${label} must not render an anchor link`);
+    const code = li.querySelector('code.why-code');
+    assert.ok(code, `${label} falls back to plain code element`);
+    assert.equal(code.textContent, 'conveyor/lib/merge.sh:42');
+  }
+
+  // Older snapshot without noresult or notMutated omits "gave no result" and the fold.
+  next(w, makeSnap({ mutation: { state: 'done', at: at(5), sha: SHA, killed: 3, of: 4, survived: [survivor()] } }));
+  assert.equal(mutPane(w).querySelector('.tests-mut-counts').textContent.trim(), '4 generated');
+  assert.equal(mutPane(w).querySelector('.tests-mut-not'), null, 'missing notMutated omits fold');
+  // Empty notMutated also omits the fold.
+  next(w, makeSnap({ mutation: { state: 'done', at: at(5), sha: SHA, killed: 3, of: 4, noresult: 0, notMutated: [], survived: [] } }));
+  assert.equal(mutPane(w).querySelector('.tests-mut-not'), null, 'empty notMutated omits fold');
+
+  // Bug it catches (#3996 E1): counts showed 0/0 before mutants were made (running or failed with of: 0) and placed
+  // the last check's counts beside Queued with nothing saying they came from the last check.
+  for (const [label, opts, wantState] of [
+    ['running before mutants', { mutation: { state: 'running', at: at(1), sha: SHA, tried: 0, killed: 0, of: 0, noresult: 0, survived: [] } }, /Running: it makes its mutants\./],
+    ['failed before mutants', { mutation: { state: 'failed', at: at(1), sha: SHA, reason: 'no worktree', tried: 0, killed: 0, of: 0, noresult: 0, survived: [] } }, /Failed: no worktree\./],
+    ['done file queued again', { mutationPlace: 2, mutation: { state: 'done', at: at(5), sha: SHA, killed: 12, of: 20, noresult: 5, survived: [] } }, /Queued: place 2 in the idle queue, 1 ahead\./],
+  ]) {
+    next(w, makeSnap(opts));
+    assert.match(mutPane(w).querySelector('.tests-mut-state').textContent, wantState, `${label} keeps expected state text`);
+    assert.equal(mutPane(w).querySelector('.tests-mut-counts'), null, `${label} omits generated/noresult counts`);
+  }
+  // Running after mutants were generated keeps showing counts (and wins over a stale mutationPlace).
+  next(w, makeSnap({ mutationPlace: 1, mutation: { state: 'running', at: at(1), sha: SHA, tried: 3, killed: 2, of: 20, noresult: 2, survived: [] } }));
+  assert.equal(mutPane(w).querySelector('.tests-mut-counts').textContent.trim(), '20 generated · 2 gave no result');
+});
+
+// Bug it catches (#3996): landed Optimize Timeline entries labeled legacy {at, killed, of} mutation records without
+// saying they are of generated mutants, confusing them with scorable ratios; historical deleted files must stay read-only.
+test('Timeline & historical row: label legacy Optimize mutants as (of generated) and keep deleted Mutation tab read-only', () => {
+  const at = (h) => new Date(T0 - h * 3600000).toISOString();
+  const { d, DELETED } = splitSnap();
+  const REPO = P.replace(/\/issues$/, '');
+  const SHA = 'fedcba9876543210fedcba9876543210fedcba98';
+  d.panels.tests.data.repoUrl = REPO;
+  const mf = d.panels.tests.data.tests.files.find((f) => f.file === MERGE);
+  mf.optimize = [{
+    issue: 490, url: `${P}/490`, state: 'landed', fix: 'sped up', time: at(6), landed: at(4),
+    before: 20, after: 10, since: null, sinceRuns: 0,
+    mutantsBefore: { at: at(7), killed: 9, of: 20 },
+    mutantsAfter: { at: at(3), killed: 14, of: 20 },
+  }];
+  const df = d.panels.tests.data.tests.files.find((f) => f.file === DELETED);
+  df.mutation = {
+    state: 'done', at: at(8), sha: SHA, killed: 3, of: 5, noresult: 1,
+    survived: [{ source: 'lib/old.sh', line: 12, kind: 'branch', before: 'if a', after: 'if b' }],
+    notMutated: ['lib/old.txt'],
+  };
+
+  // Active Timeline shows explicit legacy "(of generated)" labels with their bars.
+  const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d);
+  const detail = TA.open(w, MERGE);
+  detail.querySelector('[data-act="tab-timeline"]').click();
+  const opt = tp(w).querySelector('[data-pane="timeline"] .tests-opt');
+  assert.ok(opt, 'landed Optimize entry renders on Timeline');
+  const labels = Array.from(opt.querySelectorAll('.fact-measure .fact-label'), (el) => el.textContent);
+  assert.equal(labels.includes('Mutants caught (of generated) before'), true, `missing before label in ${labels.join(', ')}`);
+  assert.equal(labels.includes('Mutants caught (of generated) after'), true, `missing after label in ${labels.join(', ')}`);
+  assert.match(opt.textContent, /9 of 20/);
+  assert.match(opt.textContent, /14 of 20/);
+
+  // Historical deleted file keeps its Mutation tab read-only with counts, fold, and commit-pinned survivor link.
+  const w2 = v2({ query: '?tab=tests&view=history' }); deliver(w2, d);
+  const hist = tp(w2).querySelector('.tests-historical');
+  hist.querySelector('[data-act="open"]').click();
+  hist.querySelector('[data-act="tab-mutation"]').click();
+  const hMut = hist.querySelector('.tests-historical-open [data-pane="mutation"]');
+  assert.equal(hMut.querySelector('.tests-mut-counts').textContent.trim(), '5 generated · 1 gave no result');
+  assert.equal(hMut.querySelector('.tests-mut-not summary').textContent, 'Sources that could not be mutated (1)');
+  assert.equal(hMut.querySelector('.tests-survivor a.tests-survivor-at').getAttribute('href'), `${REPO}/blob/${SHA}/lib/old.sh#L12`);
+  ['judge', 'optimize', 'run', 'more', 'mutate'].forEach((act) => assert.equal(hMut.querySelector(`[data-act="${act}"]`), null));
+});
