@@ -1935,6 +1935,77 @@ The Board records each successful action in the ruling log.
 - A blocked landing in the Fast lane shows its reason on one line, in a reason block. Its log is under **Show output**, one row for each
   line, with **Copy the raw text**.
 
+## Add a project
+
+Set up the first project on a machine with `conveyor setup` ([Setup](setup.md#setup)). Once the Board is running, a
+Board admin can add existing projects or create new projects on the Board. Non-admins see a note that an admin is
+needed to add a project.
+
+To open the wizard, click **Add project** in the **Show** scope menu in the top bar or in
+**Telemetry › Projects & Foremen** (`?tab=rules&view=add-project`).
+
+The wizard walks through six steps. Nothing changes on the build machine, in Git, or on the tracker until you confirm
+**Review** and click **Set up project**.
+
+1. **Start**: pick **Add an existing project** (connects an existing Git repository, and existing open issues start
+   held so Conveyor builds nothing until you release them) or **Create a new project** (starts from a built-in starter
+   or a template repository). Changes nothing.
+2. **Repository**:
+   - For **Add an existing project**, choose **Folder on build machine** or **Address to clone** (with a target folder
+     on the build machine). **Next** inspects the repository in a private temporary copy, reads setup questions and the
+     detected tracker, checks for uncommitted changes, and removes the temporary copy. Changes nothing.
+   - For **Create a new project**, enter the project name and folder on the build machine, pick a starter
+     (**Node starter**, **Python starter**, or **My template** with a template address), and pick the repository home:
+     **Create on GitHub** (checks `gh` sign-in, lets you pick Private or Public, and shows `conveyor login gh` when
+     signed out plus **Open Terminal** when standalone terminals are on), **Use an empty repository**, or
+     **Keep on this machine only**. Changes nothing.
+3. **Issue tracker**: pick a provider, enter connection details and authentication, and run **Test connection** to
+   check access without saving credentials to disk. Tokens are never saved in browser session storage.
+   **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
+   **Local Markdown**. Changes nothing.
+4. **Project**: confirm the project name. For an existing project, answer each setup question that needs an answer
+   (detected values are prefilled) and open **Advanced** for questions with safe defaults. Changes nothing.
+5. **Review**: check the summary of what the job will do. A banner states that nothing has changed yet (and for
+   existing projects, that open issues start held). If you reloaded the page with token authentication, enter the token
+   again here. Click **Set up project** to start the background job.
+6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
+   its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
+   - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
+     Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (writes tracker `authRef`
+     to `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
+     `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
+   - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (copies starter files or validated
+     template files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
+     (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
+     **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
+     `credential` (only for an empty repository address with `authRef`), `setup`, `commit`, and `doctor`.
+
+The Board wizard has no control for a starting preset or skipping the pack commit. When you run
+`conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
+adds a `preset` step) and `commitPack: false` (which skips the commit in `commit`).
+
+Only one project job runs at a time on a machine. If a step fails, the project folder and any repository created so far
+stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. If the
+`credential` step is not done, you can enter a token again before retrying.
+
+When the job finishes (or when `doctor` fails), the finish page shows:
+
+- The project name, folder, repository, and tracker.
+- Each fault that `doctor` found with its fix, plus a banner saying the project is not ready to build (non-failing
+  `CLAUDE.md` and `AGENTS.md` notes are excluded). When there are no faults, no warning banner shows.
+- The number of open issues that were held, with a link to **Queue** when held issues exist.
+- **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
+  project) once the job is done or the Board lists the project.
+- **Add another project** to start the wizard again.
+
+A machine-only project (**Keep on this machine only**) needs no remote account, and it lacks:
+
+- Any backup off this machine.
+- Pull requests. Cards land straight on `main` without calling `gh`.
+- Remote issue trackers. Only **Local Markdown** is allowed.
+
+The wizard warns you about the missing backup and missing pull requests before you leave **Repository**.
+
 ## Set up a new repository
 
 Until you set up a repository, the **Rules** tab opens on its **Onboarding & Setup** view, which shows the setup, and
@@ -2057,7 +2128,8 @@ On a phone, each rule's controls are below its name and help, and the steps wrap
 
 The setup does not ask for the machine's setting, Reserved cores: it belongs to the build machine. It does not ask for Outside issues, which has one
 choice only. The test
-command, the product paths and the owner stay with `/conveyor-belt:setup`.
+command, the product paths and the owner are set during `conveyor setup` (or `/conveyor-belt:setup`) or when you
+choose **Add an existing project** in the **Add a project** wizard ([Add a project](#add-a-project)).
 
 ## Rules
 
