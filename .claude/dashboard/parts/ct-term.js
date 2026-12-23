@@ -671,7 +671,6 @@
       loadAddon(term, addons.searchAddon);
     }
     addons.imageAddon = loadImageAddon(runtime, term);
-    loadWebglAddon(state, term, runtime.WebglAddon);
   }
   async function mountAdapter(state, el, opts) {
     if (state.disposed) throw new Error('Terminal adapter has been disposed');
@@ -691,6 +690,7 @@
       installLinkDragGuard(state, term, el);
       state.touchSelect = mountTouchSelection(state, term, el);
       loadAddons(state, term, runtime, addons, useLigatures);
+      if (opts?.webgl !== false) loadWebglAddon(state, term, runtime.WebglAddon);
       state.term = term;
       trackDomListener(state, term.textarea, 'blur', () => { if (!state.disposed) notifySet(state.blurListeners); });
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);

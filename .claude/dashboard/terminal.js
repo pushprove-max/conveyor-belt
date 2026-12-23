@@ -348,6 +348,7 @@
       let dims;
       try {
         dims = await adapter.mount(entry.canvas, {
+          webgl: !window.DASH_TERM_UI.isCoarsePointer(window),
           terminalOptions: termChrome.mountOptions(entry),
           inputMode: termUi.desiredInputMode(entry.id),
         });

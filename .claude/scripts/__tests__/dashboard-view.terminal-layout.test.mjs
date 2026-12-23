@@ -7,10 +7,11 @@ import { bootTerminalPage, jsonResp, makeFakeTermAdapter, setViewportWidth } fro
 
 const test = cases(import.meta.url);
 
-function bootLayoutPage({ width = 1280, sessions = [], clipboard = null } = {}) {
+function bootLayoutPage({ width = 1280, sessions = [], clipboard = null, setup } = {}) {
   return bootTerminalPage({
     width,
     clipboard,
+    setup,
     fetchHandler: (target, opts) => {
       const method = (opts && opts.method) || 'GET';
       if (target === '/api/terms' && method === 'GET') {
@@ -31,6 +32,45 @@ function bootLayoutPage({ width = 1280, sessions = [], clipboard = null } = {}) 
     },
   });
 }
+
+test('WebGL skips a coarse primary pointer but still loads with a mouse on a touch laptop', async () => {
+  let coarse = true;
+  let activations = 0;
+  const page = await bootLayoutPage({
+    sessions: ['first', 'second'].map(id => ({ id, kind: 'shell-local', label: id })),
+    setup(w) {
+      w.matchMedia = query => ({
+        matches: query === '(any-pointer: coarse)' || (query === '(pointer: coarse)' && coarse),
+        addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+      });
+      w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+      w.requestAnimationFrame = () => 1;
+      w.cancelAnimationFrame = () => {};
+      w.eval(read('vendor/xterm/xterm.js'));
+      w.WebglAddon = { WebglAddon: class {
+        activate() { activations++; }
+        dispose() {}
+      } };
+      w.eval(read('parts/ct-term-osc52.js'));
+      w.eval(read('parts/ct-term-search.js'));
+      w.eval(read('parts/ct-term.js'));
+    },
+  });
+  try {
+    page.doc.querySelector('#srail-list [data-session-id="first"]').click();
+    await settle();
+    await settle();
+    assert.equal(page.sockets.length, 1, 'coarse pointer must still connect');
+    assert.equal(activations, 0);
+    coarse = false;
+    page.doc.querySelector('#srail-list [data-session-id="second"]').click();
+    await settle();
+    await settle();
+    assert.equal(activations, 1);
+  } finally {
+    page.close();
+  }
+});
 
 function resizeWindow(w, width) {
   setViewportWidth(w, width);
