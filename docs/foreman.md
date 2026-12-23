@@ -775,7 +775,7 @@ text says "for example" or "A or B". A fix issue with neither `## Cause` nor `##
 first.
 
 A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
-`docs/`, `README`, `.md`, `brief`, `guide`, `help text` or `says`, and has a word such as `no`, `never`, `only`, `every`,
+`docs/`, `README`, `.md`, `brief`, `guide` or `help text`, and has a word such as `no`, `never`, `only`, `every`,
 `all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
 the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, the filing command does
 not run, and the Foreman is told which `## Done when` line needs it. A line with such a word and no doc, such as "no
