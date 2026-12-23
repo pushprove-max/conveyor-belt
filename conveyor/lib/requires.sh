@@ -204,17 +204,18 @@ req_report() {
 # A card's guard hooks (card-settings.json) carry "onFailure": "block", so a guard that fails to run blocks the call;
 # Claude Code before 2.1.329 ignores the field and lets the call through. One missing: line when the claude found is
 # unreadable or older (with --require, also when claude is absent); 1 then.
+REQ_GUARDS_MIN=2.1.329
 req_guards() { # [--require]
   local req=0
   [ "${1:-}" != --require ] || req=1
   req_state claude
   if [ -z "$REQ_AT" ]; then
     [ "$req" = 1 ] || return 0
-    echo "missing: Claude Code 2.1.329 or later for the card guards (none on PATH): card guards need 2.1.329 or later, as an older one lets a tool call through when a guard fails to run; fix: install it (npm install -g @anthropic-ai/claude-code)"
+    echo "missing: Claude Code $REQ_GUARDS_MIN or later for the card guards (none on PATH): card guards need $REQ_GUARDS_MIN or later, as an older one lets a tool call through when a guard fails to run; fix: install it (npm install -g @anthropic-ai/claude-code)"
     return 1
   fi
-  [ -n "$REQ_VER" ] && req_vge "$REQ_VER" 2.1.329 && return 0
-  echo "missing: Claude Code 2.1.329 or later for the card guards (found ${REQ_VER:-no version} at $REQ_AT): card guards need 2.1.329 or later, as an older one lets a tool call through when a guard fails to run; fix: run $REQ_AT update"
+  [ -n "$REQ_VER" ] && req_vge "$REQ_VER" "$REQ_GUARDS_MIN" && return 0
+  echo "missing: Claude Code $REQ_GUARDS_MIN or later for the card guards (found ${REQ_VER:-no version} at $REQ_AT): card guards need $REQ_GUARDS_MIN or later, as an older one lets a tool call through when a guard fails to run; fix: run $REQ_AT update"
   return 1
 }
 # The optional /pulse plugin pane needs Claude Code 2.1.337 or newer. Warns only when claude is present, readable, and older.

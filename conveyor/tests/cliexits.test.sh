@@ -360,3 +360,62 @@ t_cliexitlimityear() {
     limitreset "You'"'"'ve hit your weekly limit · resets Jan 2, 6am (America/New_York)"'
   [ "$(tail -n 1 "$T/$CASE/run.out")" = "$want" ] || fail "on Dec 31, a reset of Jan 2 was not read as next year's ($want): $(cat "$T/$CASE/run.out")"
 }
+
+# Runner for `conveyor.sh clis _worker` (lib/cliupdateapply.sh): runs the table's stub as updateCmd for each CLI and
+# exit code, recording cli-update-history.jsonl and cli-update.json into <record file>.
+ce_cu_run() { # <cli> <stub> <record file> <exit>
+  local c=$1 stub=$2 recf=$3 xrc=$4 cli_id=$1 bin=$1 oldv='1.0.0' newv='1.1.0'
+  case $c in
+    claude) oldv='2.1.334'; newv='2.1.340' ;;
+    codex) oldv='0.1.0'; newv='0.2.0' ;;
+    opencode-v2) cli_id=opencode; bin=opencode; oldv='2.4.0'; newv='2.5.0' ;;
+    agy) cli_id=antigravity; bin=agy; oldv='1.6.1'; newv='1.6.2' ;;
+  esac
+  local d=$T/$CASE/cu mach=$T/$CASE/cfg/conveyor/machine jf
+  rm -rf "$mach"; mkdir -p "$d/bin" "$mach" "$T/$CASE/cache/conveyor"
+  printf '%s\n' "$oldv" > "$d/ver"
+  # stub: stand-in CLI on effective PATH for post-update version check, smoke check, and hostclis refresh
+  cat > "$d/bin/$bin" <<EOF
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in
+  "--version ") cat "$d/ver"; exit 0 ;;
+  "--help ") printf '%s\n' '-p --output-format --resume --input-format --json-schema --conversation exec run'; exit 0 ;;
+  "exec --help") printf 'resume --sandbox\n'; exit 0 ;;
+  "run --help") printf '%s\n' '--format --session --standalone --archived'; exit 0 ;;
+  "debug models") printf '{"models":[{"slug":"gpt-stub","visibility":"list"}]}\n'; exit 0 ;;
+  "models ") printf 'prov/stub-1\n'; exit 0 ;;
+esac
+exit 0
+EOF
+  chmod +x "$d/bin/$bin"
+  # stub: bumps version file before cr_check's stub emits its error payload and exits with <exit>
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q > %q\n' "$newv" "$d/ver" > "$d/bump" && chmod +x "$d/bump"
+  jf=$(mktemp "$mach/job.XXXXXX")
+  jq -cn --arg jid "cu-test-$c-$xrc" --arg cli "$cli_id" --arg bin "$bin" --arg p "$d/bin/$bin" \
+    --arg fv "$oldv" --arg ep "$d/bin:$PATH" --arg s "$stub" \
+    '{jobId: $jid, cli: $cli, bin: $bin, path: $p, realPath: $p, fromVersion: $fv, method: "native",
+      prefix: "", package: "", brewName: "", brewKind: "", effPath: $ep, pathSource: "caller",
+      expectedLatest: "", forced: true, startedAt: "2026-12-23T00:00:00Z", updateCmd: [$s, "update"], updateEnv: []}' > "$jf"
+  ( export XDG_CONFIG_HOME=$T/$CASE/cfg XDG_CACHE_HOME=$T/$CASE/cache CONVEYOR_MAIN=$R CR_BEFORE=$d/bump
+    bash "$SRC/conveyor.sh" clis _worker "$jf" ) || :
+  [ -s "$mach/cli-update-history.jsonl" ] && [ -s "$mach/cli-update.json" ] \
+    || { echo "ce_cu_run: missing history or state for $c exit $xrc" >&2; : > "$recf"; return 1; }
+  if [ "$xrc" = 0 ]; then
+    jq -e '.state == "done" and .smokeOk == true' "$mach/cli-update.json" >/dev/null 2>&1 \
+      || { echo "ce_cu_run: $c exit 0 did not finish done with smokeOk: $(cat "$mach/cli-update.json")" >&2; : > "$recf"; return 1; }
+  else
+    jq -e '.state == "failed" and (.error | type == "string" and length > 0)' "$mach/cli-update.json" >/dev/null 2>&1 \
+      || { echo "ce_cu_run: $c exit $xrc did not record failed state: $(cat "$mach/cli-update.json")" >&2; : > "$recf"; return 1; }
+  fi
+  cat "$mach/cli-update-history.jsonl" "$mach/cli-update.json" > "$recf"
+}
+ce_cu() { # <cli>
+  local e
+  setup '[]'
+  e=$(cr_check ce_cu_run "$T/$CASE/table" "$1" 2>&1) || fail "cliupdate worker on $1: $(tr '\n' ' ' <<<"$e")"
+}
+# Bug (E12): cu_worker() records CLI output in cli-update-history.jsonl, so every CLI and exit path must redact tokens.
+t_cliexitcuclaude() { ce_cu claude; }
+t_cliexitcucodex() { ce_cu codex; }
+t_cliexitcuopencodev2() { ce_cu opencode-v2; }
+t_cliexitcuagy() { ce_cu agy; }

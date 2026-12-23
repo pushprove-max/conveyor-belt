@@ -1035,8 +1035,8 @@ date.
 | `-p` with no `--output-format`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID` | 2.1.334 | 2026-12-02 |
 | `--exclude-dynamic-system-prompt-sections` | `builder()`, `claudereview()`, `judgecall()`, `tarun()`, when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | 2.1.334 | 2026-12-02 |
 | `claude --help` | `lib/control.sh`: `claudedyn()` | 2.1.334 | 2026-12-02 |
-| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` (also `claudeready()` in `lib/session.sh` and `cliwire()` in `lanes/research.sh`) and `req_pulse()` | 2.1.334 | 2026-12-02 |
-| `claude update` | `lib/requires.sh`: `req_guards()`, `req_pulse()` (fix hint only) | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
+| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` (also `claudeready()` in `lib/session.sh` and `cliwire()` in `lanes/research.sh`) and `req_pulse()`; `lib/cliupdate.sh` (via `req_state()`) | 2.1.334 | 2026-12-02 |
+| `claude update` | `lib/requires.sh`: `req_guards()`, `req_pulse()` (fix hint only); `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
 | `claude plugin install <plugin>` | `lib/setup.sh`: `setup()` | none | not run, as it changes the installed plugins; `claude plugin --help` of 2.1.334 lists `install` |
 | `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
 | `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |
@@ -1083,7 +1083,7 @@ date.
 | `--skip-git-repo-check` | `startcheck()`, `routecall()`, `askmodel()` | 0.171.0 | 2026-12-02 |
 | `-o <file>` (the last message) | `askmodel()`, `codexreview()`, `judgecall()` | 0.171.0 | 2026-12-02 |
 | `--output-schema <file>`, when `codexcaps()` finds it in `codex exec --help`: `schema/judge.schema.json` for a review's judge and its replay, the caller's schema for `askmodel()`, each with every property required (`CXSTRICT`); the last message is then that JSON | `judgecall()` (its answer read by `jq/judgelines.jq`), `askmodel()` | none | not seen: no run has shown a structured answer |
-| `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version` | 0.171.0 | 2026-12-02 |
+| `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version`; `lib/cliupdate.sh` (via `req_state()` on `codex --version`) | 0.171.0 | 2026-12-02 |
 | `codex features list` in an empty Codex folder, a line `<feature> <stage> ...` for each feature | `lib/control.sh`: `codexcaps()` | 0.171.0 | 2026-12-02 |
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `lib/control.sh`: `climodels()`; `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
@@ -1118,7 +1118,8 @@ date.
 | `sessionID` on each event | `lib/claudelast.sh`: `OCSESSID`, for `claudelast()`, `resumeid()` and `ocidkeep()` | none | not run on a real OpenCode |
 | `--auto` | `lib/session.sh`: `builder()` | 2.4.1 | 2026-12-02: the call ran a shell command with no prompt |
 | `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |
-| `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()` | 2.4.1 | 2026-12-02 |
+| `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()`; `lib/cliupdate.sh` (via `req_state()` and `ocmajor()`) | 2.4.1 | 2026-12-02 |
+| `opencode upgrade` | `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `opencode --help` of 2.4.1 lists it |
 | `opencode models`, one `<provider>/<model>` a line | `lib/control.sh`: `climodels()` | 2.4.1 | 2026-12-02 |
 | `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the `text` type, and shows "writing" | 2.4.1 | 2026-12-02 |
 | `step_finish` with `part.tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `part.cost` | `jq/opencoderead.jq`; `lib/session.sh`: `OCREVIEWREAD`, `watch()` | 2.4.1 | 2026-12-02 |

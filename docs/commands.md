@@ -1439,6 +1439,21 @@ Setup and the engine:
   Each CLI has 60 seconds in its own temporary folder to return `{"ok":true}`. OpenCode gets the JSON schema
   in the prompt. The other CLIs get it through a command flag. For example, `conveyor.sh clis --smoke --paid codex`
   runs the free checks and the paid check for Codex alone.
+- `clis status [--json]` reports the installed version, cached latest version, resolved service binary path, install
+  method, compatibility state, active card and process usage, worker state, and recent update history for claude, codex,
+  opencode, and antigravity (`agy`). It makes no network calls. It resolves binaries from the machine service `PATH`
+  first, then the Board service `PATH`, then the caller `PATH`. A CLI with no known upstream source reports
+  `latest-unknown`.
+- `clis check [--force] [--json]` runs the same report after it refreshes the upstream version cache when the 6-hour
+  cache expires. Pass `--force` to refresh before expiry (limited to once every 60 seconds). Unmanaged `agy` stays
+  `latest-unknown` with no copyable command.
+- `clis update <cli> [--force] [--json]` starts a detached update for one CLI without pausing unrelated projects. It
+  updates native installs (`claude`, `opencode`, and writable `agy` installs that advertise an update subcommand),
+  prefix-pinned global npm, pnpm, or bun packages, and writable Homebrew installs. Installs that need `sudo`, use a
+  system package manager, or have no known installer stay `manual` and exit 2. It exits 3 when active cards or local
+  CLI processes use that CLI, or when process inspection fails, unless you pass `--force`. It exits 4 if another CLI
+  update holds the host lock. After the update, it checks that the same resolved path reports the new version, runs
+  `clis --smoke <cli>`, refreshes the CLI model list, and keeps up to 50 sanitized history entries (newest first).
 
 Reading the belt:
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh clis`: the host's report, read afresh: each CLI installed here and the models it has registered
-# (hostclis(), lib/control.sh). Sourced by conveyor.sh.
+# `conveyor.sh clis`: host model report, smoke checks, CLI version monitor, and detached locked updater.
+# Sourced by conveyor.sh.
 if [[ ${2:-} == --smoke ]]; then
   shift 2
   paid=0
@@ -26,4 +26,20 @@ fi
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
-[ $# = 1 ] || { echo "usage: conveyor.sh clis" >&2; exit 2; }; hostclis fresh
+case ${2:-} in
+  status|check|update|_worker)
+    . "$HERE/lib/installsystemd.sh" || exit 1
+    . "$HERE/lib/busy.sh" || exit 1
+    . "$HERE/lib/hostlocal.sh" || exit 1
+    . "$HERE/lib/requires.sh" || exit 1
+    . "$HERE/lib/cliupdate.sh" || exit 1
+    . "$HERE/lib/cliupdateapply.sh" || exit 1
+    case $2 in
+      status) cu_status "${@:3}" ;;
+      check) cu_check "${@:3}" ;;
+      update) cu_update "${@:3}" ;;
+      _worker) cu_worker "${@:3}" ;;
+    esac ;;
+  '') [ $# = 1 ] || { echo "usage: conveyor.sh clis" >&2; exit 2; }; hostclis fresh ;;
+  *) echo "usage: conveyor.sh clis [--smoke [--paid] [<cli>...]] | clis status [--json] | clis check [--force] [--json] | clis update <cli> [--force] [--json]" >&2; exit 2 ;;
+esac
