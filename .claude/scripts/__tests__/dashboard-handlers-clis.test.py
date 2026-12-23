@@ -385,8 +385,10 @@ class ClisGetRoute(_ClisTestCase):
         self.assertFalse(os.path.exists(os.path.join(OUT, 'cli-versions.json')))
 
     def test_restart_files_includes_dashboard_server_clis(self):
-        # Bug caught: omitting dashboard_server_clis.py from RESTART_FILES leaves running servers stale after update.
-        self.assertIn('.claude/scripts/dashboard_server_clis.py', _read_restart_files())
+        # Bug caught: omitting dashboard_server_clis.py or dashboard_clis.py from RESTART_FILES leaves running servers stale after update.
+        tracked = _read_restart_files()
+        self.assertIn('.claude/scripts/dashboard_server_clis.py', tracked)
+        self.assertIn('.claude/scripts/dashboard_clis.py', tracked)
 
 
 class ClisPostRoutes(_ClisTestCase):

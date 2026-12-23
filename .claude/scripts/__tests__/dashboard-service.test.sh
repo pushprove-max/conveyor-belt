@@ -720,12 +720,14 @@ sc_rec ".error == null and .moved.from == \"${SC_C:0:12}\" and .moved.to == \"${
 # Board installed for a project (its code outside the project, CONVEYOR_MAIN the project) fast-forwarded the project's
 # main and said its unpushed commits were the Board's "Not updated". Keep installed-mode --update hermetic.
 UM=$T/update-mode
-mkdir -p "$UM/main" "$UM/out" "$UM/userhome/.config/conveyor" "$UM/userhome/.cache/conveyor" "$UM/bin"
+mkdir -p "$UM/main" "$UM/out/cache" "$UM/userhome/.config/conveyor" "$UM/userhome/.cache/conveyor" "$UM/bin"
 git init -q -b main "$UM/main"
 umg() { git -C "$UM/main" -c user.email=t@t -c user.name=t "$@"; }
 umg commit -q --allow-empty -m "feat: base commit"
 printf '%s\n' '{"updates":{"mode":"off"}}' > "$UM/userhome/.config/conveyor/host.json"
 jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{checkedAt: $at, channel: "releases", latest: null, error: null}' > "$UM/userhome/.cache/conveyor/update-check.json"
+# Keep umrun hermetic: skip cli_versions_collect() probing host CLIs or upstream registries.
+date +%s > "$UM/out/cache/cli-versions-failed-at"
 # stub: prevent self-update check from querying GitHub if cache misses
 printf '#!/usr/bin/env bash\nexit 1\n' > "$UM/bin/gh" && chmod +x "$UM/bin/gh"
 umrun() {
