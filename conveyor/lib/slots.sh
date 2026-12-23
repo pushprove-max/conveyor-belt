@@ -12,7 +12,7 @@ declare -F p_ncpu > /dev/null || . "${BASH_SOURCE[0]%/*}/portable.sh"
 # and comes back then (a process that closed the descriptor: slot_left, slot_watch). A worker with no slot waits; it does not
 # start. Slot k is the k-th core the machine lets a test use (slot_cpus), so no two slots are one core: a worker and
 # what it starts are pinned to their slot's core (slot_mine; Linux, where taskset is), and a worker that cannot be
-# pinned there does not start. A test command that starts more processes than it holds slots runs them on its own core, never on another run's. Slotted test runs then never share a core (the Board pool of a parallel suite in .conveyor/test-full.sh holds no slot and runs on every usable core), and a
+# pinned there does not start. A test command that starts more processes than it holds slots runs them on its own core, never on another run's. Except for the Board pool of a parallel suite in .conveyor/test-full.sh (which holds no slot and runs on every usable core) and a parallel single-command test.full run (slot_suite, which holds one slot and may run on other slots' cores), slotted test runs never share a core, and a
 # case's own waits are not stretched by another card's suite (the owner, 2026-11-12: with ten cards each running
 # cores/2 cases the load reached 87).
 # The loop's test run of a card holds one slot for the whole run: the run's home slot. CONVEYOR_TEST_SLOT tells what
@@ -406,6 +406,33 @@ slot_mine() {
   export GOMAXPROCS=${GOMAXPROCS:-1} RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-1} OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} \
     OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-1} UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-2} \
     CONVEYOR_WORKER_THREADS=${CONVEYOR_WORKER_THREADS:-1}
+}
+
+# Run by a single-command test.full worker in parallel mode (tests(), lib/testrun.sh): keeps the slot's descriptor
+# (CONVEYOR_TEST_SLOT when SLOT_ENV is set) and clears SLOT_CAP, pins the process to <count> usable cores of SLOT_CPUS
+# (all of them for 'all' or empty), starting with the run's own slot's core (SLOT_HOME_K when SLOT_HOME is set, else
+# SLOT_K) and wrapping through the other usable cores, and sets no thread cap of 1. When [cores-file] is given, writes
+# "<used> <total>" there for fullcut() (lib/fulllimit.sh). Fails and exits 1 if <count> is invalid or pinning fails.
+slot_suite() { # <count|all> [cores-file]
+  local c=() n total list k home
+  [ -z "${SLOT_ENV:-}" ] || export CONVEYOR_TEST_SLOT=$SLOT_ENV
+  SLOT_CAP=''
+  [ -n "$SLOT_CPUS" ] || return 0
+  read -ra c <<<"$SLOT_CPUS"
+  total=${#c[@]}; [ "$total" -gt 0 ] || return 0
+  if [ -z "$1" ] || [ "$1" = all ]; then n=$total
+  elif [[ $1 =~ ^[1-9][0-9]*$ ]]; then n=$((10#$1)); [ "$n" -le "$total" ] || n=$total
+  else echo "conveyor: suite core count '$1' is not a whole number of 1 or more or 'all': the suite does not start" >&2; exit 1; fi
+  [ -n "${SLOT_HOME:-}" ] && k=${SLOT_HOME_K:-} || k=${SLOT_K:-}
+  if [[ $k =~ ^[1-9][0-9]*$ ]] && [ "$((10#$k))" -le "$total" ]; then
+    home=$((10#$k - 1))
+    c=("${c[@]:home}" "${c[@]:0:home}")
+  fi
+  c=("${c[@]:0:n}")
+  list=$(IFS=,; printf '%s' "${c[*]}")
+  taskset -cp "$list" "$BASHPID" >/dev/null 2>&1 \
+    || { echo "conveyor: the test suite could not be pinned to cores $list: the suite does not start" >&2; exit 1; }
+  [ -z "${2:-}" ] || printf '%s %s\n' "$n" "$total" > "$2"
 }
 
 # Closes every descriptor from 3 up this shell holds, whatever its number, but those named. A shell that inherited

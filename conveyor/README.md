@@ -1197,13 +1197,15 @@ only when it holds none of the owner's work ([Lanes](../docs/lanes.md)).
 
 ## Test slots
 
-Except for the Board pool of a parallel suite (below), every test run on the machine takes its workers from one pool
-of test slots, so those runs never share a core with each other, whatever number of cards and projects test at once:
+Except for the Board pool of a parallel suite and a parallel single-command `test.full` run (both below), every test
+run on the machine takes its workers from one pool of test slots, so those runs never share a core with each other,
+whatever number of cards and projects test at once:
 a card's test run holds a slot until its command and
 all the command started have ended, and a test runner holds one more for each worker it runs beside the first.
 The host file's `testSlots` is the size of the pool (the default, and the most, is the machine's cores); the pool is the folder
 `/tmp/conveyor-test-slots`, the same for every Conveyor on the machine (`testSlotsDir` names another, for a test of
-the slots themselves). A slot is a core: on Linux a test command is pinned to its slot's core, so the workers it
+the slots themselves). A slot is a core: on Linux a test command (unless it runs as a parallel single-command
+`test.full`, below) is pinned to its slot's core, so the workers it
 starts without a slot of their own share that one core, and one that cannot be pinned does not start. A pinned test
 command gets `GOMAXPROCS=1`, `RAYON_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`,
 `UV_THREADPOOL_SIZE=2` and `CONVEYOR_WORKER_THREADS=1`, so its thread pools fit the one core; a value already set in
@@ -1213,7 +1215,12 @@ value, such as `1` from `slot_mine()`. Where `taskset` is present, the suite run
 `taskset`. If `taskset` is present and the suite cannot read those cores, the suite prints one line and the pool keeps
 its inherited values. A project's runner that wants more cores sources the file
 `CONVEYOR_TEST_SLOTS` names and, for each worker, calls `slot_pool` once, then `slot_take` before the worker,
-`slot_mine` in it and `slot_free` after starting it. When Conveyor runs a card's failing tests on main next to the
+`slot_mine` in it and `slot_free` after starting it. A full-suite `test.full` run with `test.fullPerFile` not `true`
+(and no per-file cache run or rerun alone) is one command: in parallel mode on Linux, `slot_suite()` pins it to
+`CONVEYOR_SUITE_AT_ONCE` usable cores (or all usable cores when unset, never a core kept for the user), starting with
+its own slot's core and then other usable cores (which can be other slots' cores), and sets no
+thread cap of `1`; in serial mode it stays on one core with the thread caps above. When such a run is stopped at its
+time limit on one core of a machine with more than one usable core, the cut reason adds `; ran on 1 of <N> cores`. When Conveyor runs a card's failing tests on main next to the
 controls, it sets `CONVEYOR_TEST_ONESLOT`: `slot_take` then gives each worker the run's own slot, one at a time, so
 the controls and the failing tests use the same core. A test run that a card's build, fix or rebase session starts
 holds at most the pack's `tunables.sessionTestSlots` slots at once (default 2), so one session cannot fill the

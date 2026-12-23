@@ -48,14 +48,16 @@ fullunits() {
 # suite does not run again. Bug (#2719): a pass cut at its limit was judged as a red run, and its judge ran the whole
 # suite again for one case, while nothing said that about 2,250 cases had not run.
 fullcut() {
-  local s p f
+  local s p f cu='' ct=''
   s=$(cat "$1.limit" 2>/dev/null); [[ $s =~ ^[0-9]{1,9}$ ]] || s=$4
+  [ ! -r "$1.cores" ] || read -r cu ct < "$1.cores" || { cu=''; ct=''; }
+  [[ $cu == 1 && $ct =~ ^[1-9][0-9]{0,8}$ && $ct -gt 1 ]] || ct=''
   p=$(suiteprog "$1" 2>/dev/null); jq -e objects <<<"$p" > /dev/null 2>&1 || p='{}' # its exit is not read: a mark folder the run made none of fails its find
   # The failed cases the run's case records name under files its output does not (fullrecs()): bug, a case file the
   # limit stopped after a case failed saved that case's record, not its output, and the cut listed no such case.
   f=$(fullrecs "$1" "$2" "$3") && [ -n "$f" ] || f=$3
-  fullunits "$2" "$f" | jq -cs --argjson p "$p" --arg s "$s" '(($p.done | numbers) // 0) as $d | (($p.of | numbers | select(. >= $d)) // null) as $o
-    | {reason: "stopped at its time limit, \($s) s, after \($d)\(if $o != null then " of \($o) cases; \($o - $d) not run" else " cases; the cases not run are not known" end)",
+  fullunits "$2" "$f" | jq -cs --argjson p "$p" --arg s "$s" --arg ct "$ct" '(($p.done | numbers) // 0) as $d | (($p.of | numbers | select(. >= $d)) // null) as $o
+    | {reason: "stopped at its time limit, \($s) s, after \($d)\(if $o != null then " of \($o) cases; \($o - $d) not run" else " cases; the cases not run are not known" end)\(if $ct != "" then "; ran on 1 of \($ct) cores" else "" end)",
        notRun: (if $o != null then $o - $d else null end),
        cases: map({case: .name, line, runs: [], verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
 }

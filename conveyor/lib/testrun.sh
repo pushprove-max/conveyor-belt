@@ -234,7 +234,8 @@ testrec() { # <worktree> <exit> <seconds>
 # started have ended (but for a while that a runner of the command, waiting for a whole-suite turn, gives it up to a
 # run that asked first and then takes the same slot back on the same descriptor: slot_whole): the command inherits the descriptor that holds the slot (CONVEYOR_TEST_SLOT names it, the run's
 # home slot, for its runners' workers; CONVEYOR_TEST_SLOTS is the library a runner sources to take them) and is pinned
-# to the slot's core, so whatever it starts without a slot of its own runs on that core alone. With no slot free the
+# to the slot's core (except a parallel single-command test.full run, which slot_suite() pins to more usable cores),
+# so whatever it starts without a slot of its own runs on that core alone. With no slot free the
 # card waits, its live record saying so and brought up to date as it waits (so `health` does not call it stuck); the
 # timeout's clock starts only once it has the slot, and does not run while a runner of the command waits for a
 # whole-suite turn (testclock). A loop that itself runs inside a test run (a test of the engine)
@@ -296,7 +297,7 @@ testrec() { # <worktree> <exit> <seconds>
 # ends it, <worktree>.wide) does not run again and fails with <worktree>.stop saying why. card() blocks a card whose
 # run left <worktree>.stop.
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
-  local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST=''
+  local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST='' TEST_SUITE_CORES='' TEST_SUITE_ONE_CMD=''
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; TEST_NONE=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult" "$1.zerocase"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
@@ -311,7 +312,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # A card's run and the full test suite (fulltest(), release-prep's relsuite()) ask for the runner's report: setup
   # gives test.full the card's command. A card's run gives each file's run the report's args (listcmd()), each file its own report (reportask() files).
   # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
-  REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; fi
+  REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; testsuitecores "${3:-}" || return 1; fi
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
     OWNONLY=$([ "${3:-}" != pretest ] || echo 1) FAILSLEFT=$([ "${3:-}" = pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
@@ -742,7 +743,7 @@ nopass() { # <worktree> <the run's record>
 # One run of the command <cmd> in the worktree, on the slot tests() holds. The report file an earlier run wrote
 # (<worktree>.report, reportask()) goes first: a runner that adds to it (tools/mochatimes.cjs) would otherwise give the
 # run again the first run's times too. It runs on its slot's core (slot_mine, or the home slot's that the runner
-# has), which is never a core kept for the user (slot_cpus): slot_keepwords's taskset of the cores left would undo
+# has; slot_suite() for a parallel single-command test.full run), which is never a core kept for the user (slot_cpus): slot_keepwords's taskset of the cores left would undo
 # that pin, so it is put before the run only when no slot has a core to pin to.
 # CONVEYOR_TEST_TIME is the path of tools/testtime.sh, for a test command the Board's Record CPU time wrapped in it
 # (cpuplan(), lib/testfiles.sh). CONVEYOR_LOAD_FACTOR is the machine's load factor as the run starts (loadfactor()),
@@ -760,9 +761,21 @@ nopass() { # <worktree> <the run's record>
 scoped() { # <name> <value> <command>...
   local +x "$1=$2"; shift 2; "$@"
 }
+# Sets TEST_SUITE_ONE_CMD and TEST_SUITE_CORES for a single-command test.full run (not alone, not FULLCMD, and
+# test.fullPerFile not true): parallel mode uses CONVEYOR_SUITE_AT_ONCE (or all usable cores when unset) through
+# slot_suite(); serial mode keeps slot_mine()'s one core and records it for fullcut().
+testsuitecores() { # [alone]
+  local per=''
+  TEST_SUITE_ONE_CMD=''; TEST_SUITE_CORES=''
+  [ "${1:-}" != alone ] || return 0
+  packget test.fullPerFile per || return 1
+  [ "$per" != true ] || return 0
+  TEST_SUITE_ONE_CMD=1
+  [ "${CONVEYOR_SUITE_MODE:-}" != parallel ] || TEST_SUITE_CORES=${CONVEYOR_SUITE_AT_ONCE:-all}
+}
 testonce() { # <worktree> <cmd>
   local pid clock rc r='' t0 lf lim hard=${TEST_HARD:-0} given='' KEEP=()
-  [ ! -s "$1.rerun" ] || r=$1.rerun; rm -f "$1.report" "$1".report.[0-9]* "$1.testfiles"
+  [ ! -s "$1.rerun" ] || r=$1.rerun; rm -f "$1.report" "$1".report.[0-9]* "$1.testfiles" "$1.cores"
   [ -z "${TEST_FILES:-}" ] || { printf '%s\n' "$TEST_FILES" > "$1.testfiles" && given=$1.testfiles; } || return 1
   t0=$(date +%s); lf=$(loadfactor); [ -n "$SLOT_CPUS" ] || slot_keepwords
   # The run's limits, scaled by its load factor as each file's own is (filecmd()): the clock's, kept in <worktree>.limit
@@ -772,7 +785,7 @@ testonce() { # <worktree> <cmd>
   printf '%s\n' "$lim" > "$1.limit" || return 1
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
-  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN CONVEYOR_GUARD_BIN && { [ -n "$SLOT_HOME" ] || slot_mine; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
+  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN CONVEYOR_GUARD_BIN && { if [ -n "${TEST_SUITE_CORES:-}" ]; then slot_suite "$TEST_SUITE_CORES" "$1.cores"; else { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ -z "${TEST_SUITE_ONE_CMD:-}" ] || [ -z "$SLOT_CPUS" ] || { read -ra _sc <<<"$SLOT_CPUS" && printf '1 %s\n' "${#_sc[@]}" > "$1.cores"; }; }; fi; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
     CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE=$(loadlive) CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?

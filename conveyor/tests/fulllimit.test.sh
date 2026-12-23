@@ -33,3 +33,22 @@ t_fulllimitcut() {
       "{\"time\":\"2026-12-03T10:00:01Z\",\"id\":\"2\",\"kind\":\"run\",\"sha\":\"bbb\",\"state\":\"failed\",\"exit\":124}" > "$FULLTEST" && fulllimit'
   [ "$(cat "$T/$CASE/run.out")" = 10000 ] || fail "the limit is not twice the last whole run's 5000 s (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Issue 3984. Bug it catches: a suite cut at its time limit after running on 1 core of a multi-core machine gave no
+# hint of that in its reason line. When <worktree>.cores records "1 16", fullcut() appends "; ran on 1 of 16 cores";
+# when it records "4 16" (multi-core) or is absent (per-file suite), it appends nothing.
+t_fullcutonecore() {
+  setup '[]'; fx_wt ':' a.test.sh 'exit 0'
+  echo '1 16' > "$FXWT.cores"
+  fx_in "fullcut '$FXWT' 'bash test-full.sh' '{\"files\":[]}' 600"
+  jq -e '.reason | endswith("; ran on 1 of 16 cores")' "$T/$CASE/run.out" > /dev/null \
+    || fail "cut on 1 of 16 cores did not name the core count (exit $RC): $(cat "$T/$CASE/run.out")"
+  echo '4 16' > "$FXWT.cores"
+  fx_in "fullcut '$FXWT' 'bash test-full.sh' '{\"files\":[]}' 600"
+  jq -e '.reason | contains("ran on 1 of") | not' "$T/$CASE/run.out" > /dev/null \
+    || fail "cut on 4 of 16 cores wrongly claimed 1 core (exit $RC): $(cat "$T/$CASE/run.out")"
+  rm -f "$FXWT.cores"
+  fx_in "fullcut '$FXWT' 'bash test-full.sh' '{\"files\":[]}' 600"
+  jq -e '.reason | contains("ran on 1 of") | not' "$T/$CASE/run.out" > /dev/null \
+    || fail "cut with no cores file wrongly claimed 1 core (exit $RC): $(cat "$T/$CASE/run.out")"
+}
