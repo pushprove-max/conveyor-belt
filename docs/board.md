@@ -3056,10 +3056,16 @@ bar says "50 is the most in one selection".
 
 **Start now**, **Release hold**, **Hold** and **Depends on…** run the same action as the **Issue Inspector** for each
 checked row. **Close issue** is on the bulk bar only. Each action runs on the checked rows one after the other, in
-the project shown when you pressed it. **Start now** acts on the first press. **Depends on…** opens a field: type the
+the project shown when you pressed it.
+
+Press **Start now** twice. The first press shows "Click again to start <n> issues". The count includes only checked
+rows that can start. If you change the selection or switch projects, press **Start now** twice again.
+
+**Depends on…** opens a field: type the
 issue numbers, then press **Add**. **Close issue** closes each checked GitHub issue with the comment "Closed from the
 Board by the owner.", and first stops the card of the issue if one waits or runs. It needs a second press: the first
-press changes it to "Click again to close <n> issues". That armed state ends after 6 seconds, or when you press
+press changes it to "Click again to close <n> issues". For both **Start now** and **Close issue**, the first press
+expires after 6 seconds or when you press
 anything else. **Clear** unchecks all rows and hides the bar. An action that does not apply to a row skips it:
 
 - **Start now** skips the umbrella of a split and an issue that waits on another issue.

@@ -842,6 +842,54 @@ test('Queue Studio bulk select: always-on checkboxes without Select toggle and g
   assert.equal(board.querySelector('.board-selbar .sel-count').textContent, '2 selected');
 });
 
+test('Queue Studio bulk select: Start now cannot start on one click or reuse confirmation after selection changes', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d = studioData();
+  next(w, d);
+  const start = () => shown(w, 'board').querySelector('.board-selbar [data-act="sel-now"]');
+  const check = (id) => bcard(w, id).querySelector('.sel-box').click();
+  // An all-skipped selection must still explain why nothing started.
+  check(76);
+  start().click();
+  start().click();
+  await settle();
+  assert.match(shown(w, 'board').querySelector('.board-note').textContent, /Skipped 1: not built itself \(#76\)/);
+  assert.equal(w.posts.length, 0);
+  check(76);
+
+  check(20);
+  check(21);
+  assert.ok(start().classList.contains('btn-primary'), 'the guard must keep Start now as the primary action');
+  start().click();
+  await settle();
+  assert.equal(w.posts.length, 0);
+  assert.equal(start().textContent, 'Click again to start 2 issues');
+
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('ok') };
+  start().click();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [
+    { action: 'now', args: ['20'], repo: 'sample' },
+    { action: 'now', args: ['21'], repo: 'sample' },
+  ]);
+
+  check(22);
+  start().click();
+  check(76); // A split umbrella changes the selection but cannot start.
+  assert.equal(start().textContent, 'Start now');
+  start().click();
+  await settle();
+  assert.equal(w.posts.length, 2);
+  assert.equal(start().textContent, 'Click again to start 1 issue');
+
+  const refresh = clone(d);
+  const b = refresh.panels.board.data;
+  b.held = b.open.held = b.held.filter((x) => x.issue !== 76);
+  b.open.issues = b.open.issues.filter((x) => x.issue !== 76);
+  next(w, refresh);
+  assert.equal(start().textContent, 'Start now', 'a refresh removed a checked row');
+});
+
 // Bug it catches (D18): Close issue in the bulk bar skipped the two-click arming guard or failed to POST
 // control close-issue for each checked GitHub issue (or tried to close a non-issue card).
 test('Queue Studio bulk select: two-click Close issue sends POST control close-issue for each checked issue', async () => {
