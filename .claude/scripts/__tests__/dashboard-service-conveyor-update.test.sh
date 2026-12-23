@@ -301,7 +301,7 @@ mkdir -p "$CU_UNF/.claude/scripts" "$CU_UNF/conveyor/lib"
 git init -q -b main "$CU_UNF" && git -C "$CU_UNF" remote add origin "$CU/plugin-src"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$CU_UNF/.claude/scripts/"
 cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" \
-  "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" \
+  "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/installboard.sh" \
   "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$CU_UNF/conveyor/lib/"
 cp "$CU_INST/conveyor/conveyor.sh" "$CU_UNF/conveyor/conveyor.sh" && chmod +x "$CU_UNF/conveyor/conveyor.sh"
 cu_fixtures auto idle 03:00-05:00 null null v1.3.0 "$CU_SHA_UNF" null "$CU_SHA_OLD"

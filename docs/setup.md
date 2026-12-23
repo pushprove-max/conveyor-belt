@@ -907,8 +907,8 @@ user unit on Linux, a launchd agent on macOS. On Linux or WSL2 without `systemd 
 no unit file, and prints foreground commands instead ([WSL2](#wsl2)). Install it while no card is in flight.
 
 When the service already runs, `install-service` writes its file on the project's commit. If the running service is
-on an older commit, `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
-bootout` and `launchctl bootstrap` on macOS. The restart stops every project's loop and the cards the service runs. Conveyor
+on an older commit, or runs with no commit (for example from a checkout), `install-service` starts it again on the new one: `systemctl --user restart` on Linux, `launchctl
+bootout` and `launchctl bootstrap` on macOS. For an older commit, the restart stops every project's loop and the cards the service runs. Conveyor
 picks those cards again, and their work is kept. If the old service left a loop or a card process behind, for example
 stopped (state T in `ps`) because the service manager killed it during its stop, the new service stops those processes
 when it starts. The log then shows the line `the machine's Conveyor before this one (pid <pid>) left processes of its
@@ -920,9 +920,9 @@ Conveyor does not know a new field, and it does not run a project whose pack has
 command such as `take` itself, the command does not stop the service. It prints the `install-service` command to run.
 While a release run of any project of the service is in progress, `install-service`, setup and `take` do not start
 the service again, because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
-error. Setup then writes no new field in the pack. When the host file's project records cannot be read,
-`install-service` also leaves the service file unchanged and does not restart an older service, because a project might
-have a release run in progress. It tells you to correct the records and run `install-service` again, and it exits with
+error. Setup then writes no new field in the pack. When the running service has no commit, `install-service` also does not restart it while any card runs, because the restart would stop the card. It prints the `install-service` command to run when the cards end, and it exits with an error. When the host file's project records cannot be read,
+`install-service` also leaves the service file unchanged and does not restart an older service or one with no commit, because a project might
+have a card or release run in progress. It tells you to correct the records and run `install-service` again, and it exits with
 an error.
 
 To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project running an engine
@@ -965,9 +965,9 @@ commit, use `install-service`, as above. To move it and stop no card:
    commit <commit> now` for the new commit, it already moved the service: go to step 6. Else run
    `conveyor.sh install-service` in its checkout. A paused
    machine still starts the release run of a failed release whose fixes have landed, but not while `install-service`
-   or `machine-restart` restarts the service: that run starts after the restart. If `install-service` says that a
-   release run is in progress or that the host file's project records cannot be read, it did not change or restart the
-   service: go to step 6, and try again when the run ends or after you correct the records.
+   or `machine-restart` restarts the service: that run starts after the restart. If `install-service` says that cards or a
+   release run are in progress, or that the host file's project records cannot be read, it did not change or restart the
+   service: go to step 6, and try again when they end or after you correct the records.
 6. Run `conveyor.sh machine resume`.
 
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the

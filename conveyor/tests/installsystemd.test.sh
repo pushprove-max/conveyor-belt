@@ -156,3 +156,133 @@ t_boardnosystemd() {
     && grep -qF "CONVEYOR_DASHBOARD_PORT=9000" <<<"$out" && [ ! -e "$d/mutated" ] && [ ! -e "$d/data/conveyor/uses" ] \
     || fail "board --password-file failed to set admin before systemd probe (rc=$rc): $out"
 }
+
+# Bug it catches (slice 1 of #3999): machinecommit() returned empty for both stopped and live no-commit (checkout)
+# processes, servicecheck() reported "no loop of it runs" for a live checkout process, and a remote host's loop.json
+# could be misread as a local process.
+t_checkoutstate() {
+  local d=$T/$CASE started host mach lf
+  setup '[]'
+  host=$XDG_CONFIG_HOME/conveyor/host.json; mach=${host%/*}/machine; lf=$mach/loop.json
+  mkdir -p "$mach"
+  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
+  jq -cn --arg m "$R" '{records: [{repo: "belt", main: $m}]}' > "$host" || fail "host.json write failed"
+
+  # 1. Live loop with missing commit, null, empty, whitespace-only, or non-string commit => checkout; commit => commit.
+  # 2. Stopped/odd loop.json (missing, multi-object, dead pid, non-integer pid) => stopped.
+  # 3. Remote host.json => stopped even when loop.json names this live process; malformed host.json => rc 2.
+  # 4. servicecheck() reports "its loop (pid $$) runs with no commit" instead of "no loop of it runs".
+  # shellcheck disable=SC2016 # expanded inside fx_in
+  STARTED=$started HOST_F=$host LF=$lf OUTD=$d CONVEYOR_SERVICE_WAIT=0 fx_in '
+    . "$HERE/lib/install.sh" || exit 9
+    rm -f "$LF"
+    [ "$(machinestate)" = stopped ] || exit 11
+    ! machinecommit >/dev/null || exit 12
+    ! servicecheck 0123456789abcdef0123456789abcdef01234567 > "$OUTD/sc-stop.out" 2>&1 || exit 13
+
+    # Multi-object and non-object loop.json must report stopped.
+    printf "{\"pid\":$$,\"started\":\"%s\"}{\"pid\":$$,\"started\":\"%s\"}" "$STARTED" "$STARTED" > "$LF"
+    [ "$(machinestate)" = stopped ] || exit 14
+    printf "[]\n" > "$LF"
+    [ "$(machinestate)" = stopped ] || exit 15
+    jq -cn --arg s "$STARTED" "{pid: 999999999, started: \$s}" > "$LF"
+    [ "$(machinestate)" = stopped ] || exit 16
+    jq -cn --arg s "$STARTED" "{pid: \"bad\", started: \$s}" > "$LF"
+    [ "$(machinestate)" = stopped ] || exit 17
+
+    # Missing, null, empty, whitespace, and non-string commit all classify as checkout.
+    for expr in "{pid: \$p, started: \$s}" "{pid: \$p, started: \$s, commit: null}" \
+                "{pid: \$p, started: \$s, commit: \"\"}" "{pid: \$p, started: \$s, commit: \"   \"}" \
+                "{pid: \$p, started: \$s, commit: 123}"; do
+      jq -cn --argjson p "$$" --arg s "$STARTED" "$expr" > "$LF" || exit 18
+      [ "$(machinestate)" = "checkout	$$" ] || exit 19
+      out=$(machinecommit) && exit 20; [ -z "$out" ] || exit 21
+    done
+    jq -cn --argjson p "$$" --arg s "$STARTED" "{pid: \$p, started: \$s}" > "$LF"
+    ! servicecheck 0123456789abcdef0123456789abcdef01234567 > "$OUTD/sc-co.out" 2>&1 || exit 22
+
+    # Valid commit classifies as commit, machinecommit() prints it, and servicecheck() succeeds on match.
+    c=0123456789abcdef0123456789abcdef01234567
+    jq -cn --argjson p "$$" --arg s "$STARTED" --arg c "$c" "{pid: \$p, started: \$s, commit: \$c}" > "$LF"
+    [ "$(machinestate)" = "commit	$$	$c" ] || exit 23
+    [ "$(machinecommit)" = "$c" ] || exit 24
+    servicecheck "$c" > "$OUTD/sc-ok.out" 2>&1 || exit 25
+
+    # Remote host.json must not treat this live local process as running locally.
+    jq -n "{local: false, records: [{repo: \"belt\", main: \"/remote/belt\"}]}" > "$HOST_F"
+    [ "$(machinestate)" = stopped ] || exit 26
+    ! machinecommit >/dev/null || exit 27
+    ! servicecheck "$c" > "$OUTD/sc-rem.out" 2>&1 || exit 28
+
+    # Malformed host.json must fail with rc 2 instead of silently reporting stopped.
+    printf "{bad json\n" > "$HOST_F"
+    rc=0; machinestate 2>"$OUTD/bad.err" >/dev/null || rc=$?
+    [ "$rc" = 2 ] || exit 29
+    rc=0; machinecommit 2>/dev/null >/dev/null || rc=$?
+    [ "$rc" = 2 ] || exit 30
+    rc=0; servicecheck "$c" 2>/dev/null >/dev/null || rc=$?
+    [ "$rc" = 2 ] || exit 31
+  '
+  [ "$RC" = 0 ] || fail "t_checkoutstate failed (rc=$RC): $(cat "$d/run.out" "$d/sc-co.out" "$d/sc-stop.out" "$d/bad.err" 2>/dev/null)"
+  grep -qF "its loop (pid $$) runs with no commit" "$d/sc-co.out" \
+    || fail "servicecheck did not report no-commit loop: $(cat "$d/sc-co.out")"
+  grep -qF "no loop of it runs" "$d/sc-stop.out" \
+    || fail "servicecheck did not report stopped loop: $(cat "$d/sc-stop.out")"
+  grep -qF "no loop of it runs" "$d/sc-rem.out" \
+    || fail "servicecheck treated remote host loop as local: $(cat "$d/sc-rem.out")"
+  grep -qF "runs Conveyor commit 0123456789abcdef0123456789abcdef01234567 now (pid $$)" "$d/sc-ok.out" \
+    || fail "servicecheck did not confirm matching commit: $(cat "$d/sc-ok.out")"
+}
+
+# Bug it catches (slice 1 of #3999): install-service skipped restarting a live machine process whose loop.json had no
+# commit (leaving the stale checkout process running), or must refuse restarting while a card or release run is active.
+t_checkoutrestart() {
+  local d=$T/$CASE b=$T/$CASE/bin mach unit started out rc lfd='' rel_dir
+  ns_setup "$d"
+  rm -f "$NS_UNIT"
+  : > "$d/sd-ok"
+  printf '{"mode":"off"}\n' > "$d/rulings/dashboard-term.json"
+  mach=$d/config/conveyor/machine
+  unit=$d/config/systemd/user/conveyor-machine.service
+  rel_dir=$(dirname "$NS_REPO")/conveyor-cards/release
+  mkdir -p "$mach" "$NS_REPO/conveyor/state" "$rel_dir"
+  printf 'conveyor-cards\n' > "$NS_REPO/conveyor/state/cards-folder"
+  started=$(. "$SRC/lib/portable.sh" && p_started "$$") || fail "p_started failed"
+  jq -cn --arg r "$(basename "$NS_REPO")" --arg m "$NS_REPO" '{records: [{repo: $r, main: $m}]}' > "$NS_HOST" || fail "host.json write failed"
+  jq -cn --argjson p "$$" --arg s "$started" '{pid: $p, started: $s}' > "$mach/loop.json" || fail "loop.json write failed"
+  printf '# sentinel unit\n' > "$unit"
+  cat > "$b/systemctl" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" show-environment "*) exit 0 ;; esac
+echo "\$*" >> "$d/mutated"
+if [ "\${1:-} \${2:-} \${3:-}" = "--user restart conveyor-machine.service" ]; then
+  jq -cn --argjson p "$$" --arg s "$started" --arg c "$B" '{pid: \$p, started: \$s, commit: \$c}' > "$mach/loop.json"
+fi
+exit 0
+EOF
+  chmod +x "$b/systemctl"
+
+  # 1. Active card: install-service refuses restart, leaves unit untouched, and does not invoke systemctl restart.
+  jq -cn --argjson p "$$" --arg s "$started" '{pid: $p, started: $s, running: 1}' > "$NS_REPO/conveyor/state/loop.json"
+  out=$(cd "$NS_REPO" && "${NS_ENV[@]}" CONVEYOR_SERVICE_WAIT=0 bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(cat "$unit")" = '# sentinel unit' ] && [ ! -e "$d/mutated" ] \
+    && grep -qF 'cards are running' <<<"$out" && grep -qF "with no commit (pid $$)" <<<"$out" \
+    || fail "install-service did not refuse no-commit restart with active card (rc=$rc): $out; mutated=$(cat "$d/mutated" 2>/dev/null)"
+
+  # 2. Active release run: install-service refuses restart, leaves unit untouched, and does not invoke systemctl restart.
+  rm -f "$NS_REPO/conveyor/state/loop.json"
+  exec {lfd}>>"$rel_dir/lock" && flock -n "$lfd" || fail "could not hold release lock"
+  out=$(cd "$NS_REPO" && "${NS_ENV[@]}" CONVEYOR_SERVICE_WAIT=0 bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
+  exec {lfd}>&-
+  [ "$rc" = 1 ] && [ "$(cat "$unit")" = '# sentinel unit' ] && [ ! -e "$d/mutated" ] \
+    && grep -qF 'a release run is under way' <<<"$out" && grep -qF "with no commit (pid $$)" <<<"$out" \
+    || fail "install-service did not refuse no-commit restart with active release run (rc=$rc): $out; mutated=$(cat "$d/mutated" 2>/dev/null)"
+
+  # 3. Idle: install-service writes the pinned unit, restarts conveyor-machine.service, and confirms commit $B.
+  out=$(cd "$NS_REPO" && "${NS_ENV[@]}" CONVEYOR_SERVICE_WAIT=0 bash "$D/conveyor/conveyor.sh" install-service 2>&1); rc=$?
+  [ "$rc" = 0 ] && grep -qF "$B" "$unit" \
+    && grep -qF -- '--user restart conveyor-machine.service' "$d/mutated" \
+    && grep -qF "ran with no commit (pid $$): started it again on $B" <<<"$out" \
+    && grep -qF "runs Conveyor commit $B now (pid $$)" <<<"$out" \
+    || fail "install-service did not restart idle no-commit machine process on $B (rc=$rc): $out; mutated=$(cat "$d/mutated" 2>/dev/null)"
+}

@@ -27,7 +27,7 @@ mkdir -p "$SW/versions/$INST_V/.claude/scripts" "$SW/versions/$INST_V/.claude/da
   "$SW/versions/$INST_V/conveyor/lib" "$SW/proj" "$SW/out" "$SW/home" "$SW/bin" \
   "$SW/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$SW/versions/$INST_V/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$SW/versions/$INST_V/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/installboard.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$SW/versions/$INST_V/conveyor/lib/"
 printf '<html></html>\n' > "$SW/versions/$INST_V/.claude/dashboard/index.html"
 printf 'body{}\n' > "$SW/versions/$INST_V/.claude/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$SW/versions/$INST_V/.claude/dashboard/parts/ct-shell.js"
@@ -232,7 +232,7 @@ IH_INST=$IH/inst/.claude
 mkdir -p "$IH_INST/scripts" "$IH_INST/dashboard/parts" "$IH/inst/conveyor/lib" \
   "$IH/proj" "$IH/out" "$IH/home" "$IH/bin" "$IH/data/conveyor/board-venv/bin"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$IH_INST/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$IH/inst/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/installboard.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$IH/inst/conveyor/lib/"
 printf '<html></html>\n' > "$IH_INST/dashboard/index.html"
 printf 'body{}\n' > "$IH_INST/dashboard/ct-shell.css"
 printf '/* shell */\n' > "$IH_INST/dashboard/parts/ct-shell.js"
@@ -763,7 +763,7 @@ mkdir -p "$LM/main/.claude/scripts" "$LM/main/.claude/dashboard/parts" "$LM/main
   "$LM/home" "$LM/cfg" "$LM/data/conveyor/board-venv/bin" "$LM/bin" "$LM/custom"
 cp "$HERE/dashboard.sh" "$HERE/dashboard_panels.sh" "$HERE/dashboard_panels_history.sh" "$HERE/dashboard_service.sh" "$HERE/dashboard_ssh.sh" "$LM/main/.claude/scripts/"
 cp "$HERE/dashboard_term_service.sh" "$HERE/dashboard_term_probe.sh" "$LM/main/.claude/scripts/"
-cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$LM/main/conveyor/lib/"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$HERE/../../conveyor/lib/pluginpin.sh" "$HERE/../../conveyor/lib/selfupdate.sh" "$HERE/../../conveyor/lib/install.sh" "$HERE/../../conveyor/lib/installsystemd.sh" "$HERE/../../conveyor/lib/installboard.sh" "$HERE/../../conveyor/lib/doctor.sh" "$HERE/../../conveyor/lib/efforts.json" "$HERE/../../conveyor/lib/mockup-max.json" "$LM/main/conveyor/lib/"
 printf '#!/usr/bin/env bash\n[ "${1-}" = state-dir ] && { [ "${2-}" = --dashboard ] && printf "%%s\\n" "%s/ext-dashboard" || printf "%%s\\n" "%s/state"; exit 0; }\nexit 1\n' "$LM" "$LM" > "$LM/main/conveyor/conveyor.sh"
 chmod +x "$LM/main/conveyor/conveyor.sh"
 printf '<html></html>\n' > "$LM/main/.claude/dashboard/index.html"

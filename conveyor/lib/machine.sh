@@ -670,17 +670,34 @@ relfreeze() {
   done
 }
 relthaw() { local fd; for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do exec {fd}>&-; done; RELFROZEN=(); }
-# <command...>: install-service's write and restart of the machine's service on a newer commit (installservice(),
+# [--idle] <command...>: install-service's write and restart of the machine's service on a newer commit (installservice(),
 # lib/install.sh), run under the machine's lock (mlocked()) and the release lock of each project it serves (relfreeze()),
 # or fails with 2 when a release run of any project it serves is under way, or when the host file's records do not
-# read, so such a run cannot be ruled out: the restart would end the run's suite. What must stay true: no restart ends a
+# read, so such a run cannot be ruled out: the restart would end the run's suite. With --idle, also refuses with 2 when
+# restartbusy() reports any active card or release run (checked before relfreeze() because restartbusy() calls
+# relunder(), which flocks the same release lock files). What must stay true: no restart ends a
 # release run. The other writer is a loop's relfixes() (lib/fulltest.sh), which marks and starts a run in one hold of
 # the machine's lock, also while the machine is paused, as for an upgrade (docs/setup.md, Run): so a run is seen here,
 # or starts only after the restart. A loop on an older pin marks a run with no hold of that lock, and its release-run is
 # refused by the release locks held here: a mark the restart left with no run is taken off after it (relrelost()), so
 # the new loop starts that run.
 servicego() {
-  local r
+  local r idle=0 b
+  [ "${1:-}" != --idle ] || { idle=1; shift; }
+  if [ "$idle" = 1 ]; then
+    # Check restartbusy() before relfreeze(): restartbusy() calls relunder(), which flocks the same release lock files.
+    if ! b=$(restartbusy); then
+      echo "conveyor: the records of $HOST do not read, so a card or release run of one of their projects may be under way, and a restart of the machine's Conveyor would end it: correct them, then run conveyor.sh install-service in $MAIN again" >&2
+      return 2
+    elif [ -n "$b" ]; then
+      if [[ $b == *'(a release run is under way)'* ]]; then
+        echo "conveyor: a release run is under way ($b) and a restart of the machine's Conveyor would end it: once it ends, run conveyor.sh install-service in $MAIN again" >&2
+      else
+        echo "conveyor: cards are running ($b) and a restart of the machine's Conveyor would end them: once they end, run conveyor.sh install-service in $MAIN again" >&2
+      fi
+      return 2
+    fi
+  fi
   if relfreeze; then :
   elif [ $? = 1 ]; then
     echo "conveyor: a release run of $RELBUSY is under way and a restart of the machine's Conveyor would end it: once it ends, run conveyor.sh install-service in $MAIN again" >&2
