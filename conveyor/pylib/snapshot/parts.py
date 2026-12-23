@@ -16,6 +16,7 @@ import tempfile
 import time
 
 from ..control import presets as presetmod
+from ..foreman.context import filed_note
 from ..views import enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
@@ -357,7 +358,6 @@ def testrulesburst(f):
 
 NOPRICE = re.compile(r" · No built-in price for (?P<m>[^ :]+): ")
 REPEATNOTE = re.compile(r" · Repeated block: (?P<s>.+?) \([0-9]+ cards in [0-9]+ days\): ")  # repeatnote(), lib/repeats.sh
-FILED = re.compile(r"filed as #[1-9][0-9]*[ \t\r\n\f\v]*\.? · evidence: ", re.IGNORECASE)
 
 
 def noprice(f):
@@ -404,20 +404,21 @@ def notes(d, pnm):
     if not bugs and not noted:
         return pn, os.path.join(d, "plugin-bugs.md")
     ls = [x for x in (bugs or "").split("\n") if x.startswith("- ")]
+    filed = filed_note()
 
     def mod(x):
         m = NOPRICE.search(x)
         return m["m"] if m else None
-    fl = [mod(x) for x in ls if FILED.search(x) and mod(x)]
-    op = [mod(x) for x in ls if not FILED.search(x) and mod(x)]
-    ns = [x for x in ls if not FILED.search(x) and mod(x) is not None and mod(x) in pnm and mod(x) not in fl]
+    fl = [mod(x) for x in ls if filed.search(x) and mod(x)]
+    op = [mod(x) for x in ls if not filed.search(x) and mod(x)]
+    ns = [x for x in ls if not filed.search(x) and mod(x) is not None and mod(x) in pnm and mod(x) not in fl]
     kk = [x for x in (noted or "").rstrip("\n").split("\n") if re.fullmatch(r"(claude|gpt)-[A-Za-z0-9._\[\]-]+", x) and x not in op]
 
     def sig(x):
         m = REPEATNOTE.search(x)
         return m["s"] if m else None
-    rf = [sig(x) for x in ls if FILED.search(x) and sig(x)]
-    rs = [x for x in ls if not FILED.search(x) and sig(x) is not None and sig(x) not in rf]
+    rf = [sig(x) for x in ls if filed.search(x) and sig(x)]
+    rs = [x for x in ls if not filed.search(x) and sig(x) is not None and sig(x) not in rf]
     return {"notes": ns, "filed": sorted(set(fl + kk)), "repeats": rs}, os.path.join(d, "plugin-bugs.md")
 
 
