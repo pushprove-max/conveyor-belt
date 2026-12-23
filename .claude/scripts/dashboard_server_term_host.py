@@ -294,9 +294,11 @@ def _term_require_remote_host():
     return host, target, engine, records
 
 
-def _term_run_isolated_ssh(argv, timeout, label):
+def _term_run_isolated_ssh(argv, timeout, label, *, stdin=None):
     refuse = _term_grants._term_refuse
     try:
+        if stdin is not None:
+            return _control.run_script(argv, timeout, stdin=stdin)
         return _control.run_script(argv, timeout)
     except subprocess.TimeoutExpired:
         raise refuse(f'{label} did not finish in time', 504, 'service-unavailable') from None
@@ -317,10 +319,14 @@ def _term_host_tmux_absent(stderr):
     )
 
 
-def _term_host_check_rc(run, session_id, target, fallback_msg):
+def _term_host_check_rc(run, session_id, target, fallback_msg, *, cached_sock=None):
     """Map non-zero remote ssh/tmux command exits to Refused errors without hiding SSH errors."""
     if run.returncode == 0:
         return
+    if cached_sock is not None and _term_host_sock_absent(run.stderr):
+        with _TERM_HOST_PROBE_LOCK:
+            if _TERM_HOST_SOCK_CACHE.get(target) == cached_sock:
+                del _TERM_HOST_SOCK_CACHE[target]
     refuse = _term_grants._term_refuse
     if _term_host_tmux_absent(run.stderr):
         raise refuse(f'remote conveyor-term service is not running on {target}: run /conveyor-belt:setup there',
@@ -613,12 +619,7 @@ def term_host_capture_history(session_id, line_count):
     else:
         argv = term_ssh_argv(target, _term_host_sock_tmux_script(tmux_args), tty=False)
         run = _term_run_isolated_ssh(argv, TERM_SSH_TIMEOUT, 'remote conveyor-term history')
-    if run.returncode != 0:
-        if cached_sock is not None and _term_host_sock_absent(run.stderr):
-            with _TERM_HOST_PROBE_LOCK:
-                if _TERM_HOST_SOCK_CACHE.get(target) == cached_sock:
-                    _TERM_HOST_SOCK_CACHE.pop(target, None)
-        _term_host_check_rc(run, session_id, target, 'could not read terminal history')
+    _term_host_check_rc(run, session_id, target, 'could not read terminal history', cached_sock=cached_sock)
     if cached_sock is not None:
         return _term_parse_history_output(run.stdout)
     new_sock, out = _term_host_split_probe_stdout(run.stdout)

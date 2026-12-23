@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Local terminal file upload tests (POST /api/terms/<id>/upload, #4034 slice 1)."""
+"""Terminal file upload tests (POST /api/terms/<id>/upload)."""
+import base64
 import http.client
 import io
 import json
 import os
 import re
+import socket
 import stat
+import subprocess
 import tempfile
 import threading
 import time
 import types
 import unittest
 import urllib.parse
+from pathlib import Path
 from unittest import mock
 
 import dashboard_handlers as dh
@@ -240,7 +244,7 @@ class TerminalUploadRoute(unittest.TestCase):
             self.assertEqual((r_na.status, closed), (400, True))
 
     def test_auth_origin_grant_owner_foreman_remote_dead_and_missing(self):
-        # Bug (#4034, D2): upload bypassed auth/CSRF/grant/ownership checks or allowed non-Claude Foreman/remote/dead.
+        # Bug (#4034, D2): upload bypassed auth/CSRF/grant/ownership checks or allowed non-Claude Foreman/dead.
         self.assertIsNone(dh.cli_add('ana', PW2, admin=False))
         _, jar = dh.login()
         _, ana = dh.login(user='ana', password=PW2)
@@ -277,8 +281,8 @@ class TerminalUploadRoute(unittest.TestCase):
             self.assertEqual(self._upload('ct-fc-claude', 'a.txt', b'x', jar)[0].status, 200)
             r_codex, _ = self._upload('ct-fc-codex', 'a.txt', b'x', jar)
             self.assertEqual((r_codex.status, r_codex.headers.get('Cache-Control')), (409, 'no-store'))
-            # Remote host-* id and shell-host kind refused (409); dead (409); missing (404).
-            self.assertEqual(self._upload('host-ct-rem1', 'a.txt', b'x', jar)[0].status, 409)
+            # Invalid remote ID, shell-host without a host- prefix, dead or missing session.
+            self.assertEqual(self._upload('host-', 'a.txt', b'x', jar)[0].status, 400)
             self.assertEqual(self._upload('ct-rem-kind', 'a.txt', b'x', jar)[0].status, 409)
             self.assertEqual(self._upload('ct-dead', 'a.txt', b'x', jar)[0].status, 409)
             self.assertEqual(self._upload('ct-missing', 'a.txt', b'x', jar)[0].status, 404)
@@ -520,6 +524,85 @@ class TerminalUploadRoute(unittest.TestCase):
             self.assertEqual(self._upload(sid, 'a.txt', b'ok', jar)[0].status, 200)
         for _ in range(ds.TERM_UPLOAD_MAX_CONCURRENT - 1):
             sem.release()
+
+    def test_remote_cold_warm_integrity_owner_dead_quota_and_no_replay(self):
+        # Execute the SSH payload so a tmux read stealing stdin or a partial publication fails here.
+        _, jar = dh.login()
+        target = 'build.example.com'
+        payload = b'\x00\xfftest'
+        cache = ds._TERM_HOST_SOCK_CACHE
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp, socket.socket(socket.AF_UNIX) as listener, \
+                mock.patch.object(ds, 'conveyor_host', return_value=('build', target, '/remote', {})), \
+                mock.patch.object(ds, '_TERM_UPLOAD_REMOTE_TEMP', tmp), mock.patch.dict(cache, {}, clear=True), \
+                mock.patch.object(ds, 'run_script') as ssh:
+            sock = os.path.join(tmp, 'tmux.sock')
+            listener.bind(sock)
+            tmux = os.path.join(tmp, 'tmux')
+            dh.write(tmux, """#!/bin/sh
+if read -r line || [ -n "$line" ]; then exit 9; fi
+case "$*" in
+  *'list-panes -a'*) printf 'ct-one\\t0\\n' ;;
+  *'list-panes -s -t =ct-one'*'@conveyor_owner'*'@conveyor_kind'*'@conveyor_cli'*) printf '%s\\n' "$PANES" ;;
+  *) echo "can't find session" >&2; exit 1 ;;
+esac
+""", mode=0o700)
+            env = dict(os.environ, CONVEYOR_TERM_SOCKET=sock, CONVEYOR_TERM_TMUX_BIN=tmux,
+                       PANES='ct-one\t1\t\tshell-host\t\nct-one\t0\t\tshell-host\t')
+            root = Path(tmp, ds.TERM_UPLOAD_DIRNAME)
+            session = root / 'ct-one'
+            wire = None
+
+            def transfer(argv, timeout, *, stdin):
+                self.assertEqual((argv[:2], argv[-2], timeout), (['ssh', '-T'], target, 30))
+                self.assertIn('ControlPath=none', argv)
+                # zsh expands bare =targets before tmux sees them, unlike sh below.
+                self.assertNotIn('list-panes -s -t =', argv[-1])
+                self.assertEqual(base64.b64decode(stdin, validate=True), payload)
+                return subprocess.run(['sh', '-c', argv[-1]], input=wire or stdin, capture_output=True,
+                                      text=True, env=env, timeout=timeout, check=False)
+
+            def post(status, sid='host-ct-one'):
+                ssh.reset_mock()
+                result, _ = self._upload(sid, 'data.bin', payload, jar)
+                ssh.assert_called_once()
+                self.assertEqual((result.status, result.headers.get('Cache-Control')), (status, 'no-store'), result)
+                return result.json() if status == 200 else result.text
+
+            ssh.side_effect = transfer
+            path = Path(post(200)['path'])
+            self.assertEqual((cache[target], path.parent, path.read_bytes()), (sock, session, payload))
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            env['CONVEYOR_TERM_SOCKET'] = '/stale'
+            env['PANES'] = 'ct-one\t0\t\t\t'  # External shells have no managed session options.
+            self.assertNotEqual(post(200)['path'], str(path))
+            before = list(session.iterdir())
+            for wire in ('AA==', 'AAAAAAAA', '!!!'):
+                post(502)
+            wire = None
+            with mock.patch.object(ds, 'TERM_UPLOAD_SESSION_QUOTA', 5):
+                post(507)
+            for pane, status in (
+                ('1\t\tshell-host\t', 409),
+                ('0\tother\tshell-host\t', 403),
+                # A host- prefix must not turn a managed session into a shell.
+                ('0\t\tforeman\tcodex', 409),
+                ('0\t\tlane-fast\t', 409),
+                ('0\t\t\tcodex', 409),
+            ):
+                env['PANES'] = 'ct-one\t' + pane
+                post(status)
+            self.assertEqual(post(404, 'host-missing'), 'terminal session not found: host-missing')
+            self.assertCountEqual(session.iterdir(), before)
+            bad = 'OK ' + json.dumps(str(root / 'another' / path.name))
+            ssh.side_effect = [subprocess.CompletedProcess([], 0, bad, '')]
+            post(502)
+            ssh.side_effect = subprocess.TimeoutExpired('ssh', 30)
+            post(504)
+            self.assertEqual(cache[target], sock)
+            ssh.side_effect = transfer
+            os.unlink(sock)
+            post(503)
+            self.assertNotIn(target, cache)
 
 if __name__ == '__main__':
     unittest.main()

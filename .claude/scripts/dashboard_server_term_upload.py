@@ -1,11 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: raw file upload route (POST /api/terms/<id>/upload) storing uploaded files
-# privately under <tempdir>/conveyor-term-uploads/<session id>/ for live local terminal sessions.
+# privately under <tempdir>/conveyor-term-uploads/<session id>/ on the session's machine.
+import base64
 import contextlib
 import errno
+import fcntl
+import hashlib
+import inspect
+import json
 import os
 import re
+import shlex
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -33,8 +40,7 @@ TERM_UPLOAD_EXT_RE = re.compile(r'^\.[a-z0-9]{1,16}$')
 TERM_UPLOAD_BASENAME_RE = re.compile(r'^[0-9]{8}T[0-9]{6}Z-[0-9]+-[A-Za-z0-9._-]+$')
 _TERM_UPLOAD_BAD_PCT_RE = re.compile(r'%(?![0-9A-Fa-f]{2})')
 _TERM_UPLOAD_UNSAFE_RE = re.compile(r'[^A-Za-z0-9._]+')
-_TERM_UPLOAD_DIR_FLAGS = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
-TERM_UPLOAD_REMOTE_MSG = 'File upload works in sessions on this machine only.'
+_TERM_UPLOAD_REMOTE_TEMP = '/tmp'
 TERM_UPLOAD_FOREMAN_MSG = 'File upload is supported for Claude Foreman sessions only.'
 
 _TERM_UPLOAD_SEM = threading.BoundedSemaphore(TERM_UPLOAD_MAX_CONCURRENT)
@@ -42,8 +48,8 @@ _TERM_UPLOAD_LOCK = threading.Lock()
 _TERM_UPLOAD_SEQ = 0
 
 
-def _term_upload_root():
-    return os.path.join(tempfile.gettempdir(), TERM_UPLOAD_DIRNAME)
+def _term_upload_root(temp):
+    return os.path.join(temp, TERM_UPLOAD_DIRNAME)
 
 
 def _term_upload_close_if_unread(handler):
@@ -191,7 +197,7 @@ def _term_upload_check_session(handler, user, grant, session_id):
                            session_id=session_id, close_unread=True)
         return None
     if session.get('kind') == 'shell-host':
-        term_upload_refuse(handler, user, 409, 'remote-session', TERM_UPLOAD_REMOTE_MSG,
+        term_upload_refuse(handler, user, 409, 'remote-session', 'Remote sessions require a host- session ID.',
                            session_id=session_id, close_unread=True)
         return None
     if session.get('kind') == 'foreman' and session.get('cli') != 'claude':
@@ -203,11 +209,15 @@ def _term_upload_check_session(handler, user, grant, session_id):
                            session_id=session_id, close_unread=True)
         return None
     owner = session.get('owner')
-    if owner is not None and owner != grant['user'] and _base.LOCAL not in (owner, grant['user']):
+    if not _term_upload_allowed(owner, grant['user'], _base.LOCAL):
         term_upload_refuse(handler, user, 403, 'not-owner', 'terminal session belongs to another user',
                            session_id=session_id, close_unread=True)
         return None
     return {s['id'] for s in sessions if not s.get('dead')}
+
+
+def _term_upload_allowed(owner, user, local):
+    return owner is None or owner == user or local in (owner, user)
 
 
 def _term_upload_read_body(handler, user, session_id, length, deadline_sec=None):
@@ -260,13 +270,17 @@ def _term_upload_mkdir_if_missing(target, kw):
         raise _term_grants._term_refuse('Could not access terminal upload folder.', 500, 'upload-dir-error') from None
 
 
+def _term_upload_open_dir(target, **kw):
+    return os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, **kw)
+
+
 def _term_upload_open_private_dir(target, parent_fd=None):
     """Create if missing and open target with O_DIRECTORY | O_NOFOLLOW, checking uid and enforcing mode 0700."""
     refuse = _term_grants._term_refuse
     kw = {} if parent_fd is None else {'dir_fd': parent_fd}
     _term_upload_mkdir_if_missing(target, kw)
     try:
-        fd = os.open(target, _TERM_UPLOAD_DIR_FLAGS, **kw)
+        fd = _term_upload_open_dir(target, **kw)
     except OSError as e:
         if e.errno in (errno.ELOOP, errno.ENOTDIR):
             raise refuse('Unsafe terminal upload folder.', 500, 'upload-dir-unsafe') from None
@@ -288,7 +302,7 @@ def _term_upload_open_private_dir(target, parent_fd=None):
 def _term_upload_open_owned_subdir(root_fd, sid):
     """Open an existing session dir under root_fd without following links; return fd or None."""
     try:
-        dfd = os.open(sid, _TERM_UPLOAD_DIR_FLAGS, dir_fd=root_fd)
+        dfd = _term_upload_open_dir(sid, dir_fd=root_fd)
     except OSError:
         return None
     try:
@@ -399,7 +413,7 @@ def _term_upload_enforce_quotas(root_fd, files, active_ids, target_sid, needed_b
 
 
 def _term_upload_next_basename(sess_fd, stamp, safe_name):
-    """Pick a unique final basename absent from sess_fd (called under _TERM_UPLOAD_LOCK)."""
+    """Pick a unique final basename under the upload directory lock."""
     global _TERM_UPLOAD_SEQ
     refuse = _term_grants._term_refuse
     while True:
@@ -413,28 +427,154 @@ def _term_upload_next_basename(sess_fd, stamp, safe_name):
             return basename
 
 
-def _term_upload_write_file(session_id, safe_name, data, active_ids, now=None):
-    """Under lock, prune inactive stale uploads, enforce quotas, and atomically publish data via dir_fd."""
+def _term_upload_writer():
     _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
     from pylib import nofollow
     from pylib.tables import flushed
-    t = time.time() if now is None else now
+    return nofollow.replace_atomic, flushed
+
+
+def _term_upload_write_file(session_id, safe_name, data, active_ids, root, replace_atomic, flushed):
+    """Serialize pruning and publication across threads and separate SSH processes."""
+    t = time.time()
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(t))
-    root = _term_upload_root()
     with _TERM_UPLOAD_LOCK:
         root_fd = _term_upload_open_private_dir(root)
         try:
+            fcntl.flock(root_fd, fcntl.LOCK_EX)
             remaining = _term_upload_scan_and_prune(root_fd, active_ids, session_id, t - TERM_UPLOAD_MAX_AGE)
             _term_upload_enforce_quotas(root_fd, remaining, active_ids, session_id, len(data))
             sess_fd = _term_upload_open_private_dir(session_id, parent_fd=root_fd)
             try:
                 basename = _term_upload_next_basename(sess_fd, stamp, safe_name)
-                nofollow.replace_atomic(sess_fd, basename, data, sync=flushed)
+                replace_atomic(sess_fd, basename, data, sync=flushed)
                 return os.path.join(root, session_id, basename)
             finally:
                 os.close(sess_fd)
         finally:
             os.close(root_fd)
+
+
+def _term_upload_receive(sid, name, user, local, root, length, digest, panes, sessions, replace_atomic, flushed):
+    """Runs on the build host with tmux output in argv and only the file on stdin."""
+    refuse = _term_grants._term_refuse
+    rows = [line.split('\t') for line in panes.splitlines()]
+    if not sessions or not rows or any(len(row) != 5 or row[0] != sid or row[1] not in ('0', '1') for row in rows):
+        raise refuse('Invalid terminal pane data.', 502, 'tmux-failed')
+    if any(not _term_upload_allowed(row[2] or None, user, local) for row in rows):
+        raise refuse('Terminal session belongs to another user.', 403, 'not-owner')
+    # External tmux shells have neither a Conveyor kind nor a CLI.
+    if any(kind not in ('', 'shell-host') or cli for _, _, _, kind, cli in rows):
+        raise refuse('Remote uploads require a build-host shell.', 409, 'unsupported-session')
+    if all(row[1] == '1' for row in rows):
+        raise refuse('Terminal session has exited.', 409, 'session-exited')
+    active = set()
+    for line in sessions.splitlines():
+        session, dead = line.rsplit('\t', 1)
+        if dead not in ('0', '1'):
+            raise refuse('Invalid terminal session data.', 502, 'tmux-failed')
+        if dead == '0':
+            active.add(session)
+    length = int(length)
+    if length > TERM_UPLOAD_BODY:
+        raise refuse('File is too large.', 413, 'payload-too-large')
+    data = base64.b64decode(sys.stdin.buffer.read(), validate=True)
+    if len(data) != length or hashlib.sha256(data).hexdigest() != digest:
+        raise refuse('Upload failed the size or checksum check.', 502, 'transfer-failed')
+    return _term_upload_write_file(sid, name, data, active, root, replace_atomic, flushed)
+
+
+def _term_upload_receiver():
+    """Send the same storage functions to hosts without a Board install. Resolve OS flags there."""
+    functions = (
+        _auth.Refused, _term_grants._term_refuse, _term_upload_allowed,
+        _term_upload_mkdir_if_missing, _term_upload_open_dir, _term_upload_open_private_dir,
+        _term_upload_open_owned_subdir,
+        _term_upload_scan_and_prune, _term_upload_unlink_entry, _term_upload_evict_candidates,
+        _term_upload_enforce_quotas, _term_upload_next_basename, _term_upload_write_file,
+        *_term_upload_writer(), _term_upload_receive,
+    )
+    return '\n'.join([
+        'import base64, contextlib, errno, fcntl, hashlib, json, os, re, secrets, stat, sys, threading, time',
+        '_auth = _term_grants = sys.modules[__name__]',
+        '_TERM_UPLOAD_LOCK = threading.Lock()',
+        '_TERM_UPLOAD_SEQ = 0',
+        f'{TERM_UPLOAD_BASENAME_RE=}', f'{TERM_UPLOAD_BODY=}', f'{TERM_UPLOAD_MAX_AGE=}',
+        f'{TERM_UPLOAD_SESSION_QUOTA=}', f'{TERM_UPLOAD_TOTAL_QUOTA=}',
+        *(inspect.getsource(fn) for fn in functions),
+        """try:
+    path = _term_upload_receive(*sys.argv[1:], replace_atomic, flushed)
+    print('OK', json.dumps(path))
+except Refused as exc:
+    print('ERR', exc.code, exc)
+except ValueError:
+    print('ERR 502 Invalid upload data.')
+except OSError as exc:
+    if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        print('ERR 507 Upload storage is full.')
+    else:
+        print('ERR 500 Could not save uploaded file.')""",
+    ])
+
+
+def _term_upload_script(cached, raw_sid, name, user, root, data):
+    probe = _term_host._TERM_REMOTE_SOCK_PROBE_SCRIPT
+    if cached is not None:
+        probe = f'CONVEYOR_TERM_SOCKET={shlex.quote(cached)}; {{ {probe}; }} >/dev/null'
+    args = ['python3', '-c', _term_upload_receiver(), raw_sid, name, user, _base.LOCAL, root,
+            str(len(data)), hashlib.sha256(data).hexdigest()]
+    fmt = _term.TERM_TMUX_PANES_FMT
+    pane_fmt = fmt + '\t#{@conveyor_owner}\t#{@conveyor_kind}\t#{@conveyor_cli}'
+    return (
+        f'{probe} && {_term_host._TERM_REMOTE_TMUX_RESOLVE} && '
+        f'sessions=$("$t" -N -S "$s" list-panes -a -F {shlex.quote(fmt)} </dev/null) && '
+        f'panes=$("$t" -N -S "$s" list-panes -s -t {_term._term_shell_quote("=" + raw_sid)} '
+        f'-F {shlex.quote(pane_fmt)} </dev/null) && '
+        f'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" exec {shlex.join(args)} "$panes" "$sessions"'
+    )
+
+
+def _term_upload_reply(out, root, raw_sid, name):
+    refuse = _term_grants._term_refuse
+    error = re.fullmatch(r'ERR (403|404|409|413|500|502|507) ([^\r\n]+)\n?', out)
+    if error:
+        raise refuse(error[2], int(error[1]), 'remote-upload-failed')
+    invalid = refuse('Invalid upload reply from the build host.', 502, 'transfer-failed')
+    if not re.fullmatch(r'OK "[^\r\n]+"\n?', out):
+        raise invalid
+    try:
+        path = json.loads(out[3:])
+    except ValueError:
+        raise invalid from None
+    basename = os.path.basename(path)
+    if (path != os.path.join(root, raw_sid, basename) or not TERM_UPLOAD_BASENAME_RE.fullmatch(basename)
+            or basename.split('-', 2)[2] != name):
+        raise invalid
+    return path
+
+
+def _term_upload_remote(session_id, raw_sid, name, data, user):
+    _, target, _, _ = _term_host._term_require_remote_host()
+    root = _term_upload_root(_TERM_UPLOAD_REMOTE_TEMP)
+    cache = _term_host._TERM_HOST_SOCK_CACHE
+    with _term_host._TERM_HOST_PROBE_LOCK:
+        cached = cache.get(target)
+    script = _term_upload_script(cached, raw_sid, name, user, root, data)
+    argv = _term_host.term_ssh_argv(target, script, tty=False)
+    argv.insert(1, '-T')
+    timeout = max(30, min(120, 20 + len(data) // (256 * 1024)))
+    run = _term_host._term_run_isolated_ssh(argv, timeout, 'remote terminal upload',
+                                            stdin=base64.b64encode(data).decode('ascii'))
+    _term_host._term_host_check_rc(run, session_id, target, 'Could not upload file to the build host.',
+                                   cached_sock=cached)
+    out = run.stdout
+    if cached is None:
+        sock, out = _term_host._term_host_split_probe_stdout(out)
+        if sock is None:
+            raise _term_grants._term_refuse('Invalid build host socket path.', 502, 'tmux-failed')
+        with _term_host._TERM_HOST_PROBE_LOCK:
+            cache.setdefault(target, sock)
+    return _term_upload_reply(out, root, raw_sid, name)
 
 
 def _term_upload_require_grant(handler, store):
@@ -471,9 +611,6 @@ def term_upload_handle(handler, user, store, session_id):
     if not _term.TERM_SESSION_ID.fullmatch(session_id):
         return term_upload_refuse(handler, user, 400, 'bad-body', 'invalid terminal session id',
                                   close_unread=True)
-    if _term_host.term_is_remote_session_id(session_id):
-        return term_upload_refuse(handler, user, 409, 'remote-session', TERM_UPLOAD_REMOTE_MSG,
-                                  session_id=session_id, close_unread=True)
     meta = _term_upload_read_meta(handler, user, session_id)
     if meta is None:
         return None
@@ -489,9 +626,16 @@ def term_upload_handle(handler, user, store, session_id):
 
 def _term_upload_execute(handler, user, grant, session_id, meta):
     safe_name, length = meta
-    active_ids = _term_upload_check_session(handler, user, grant, session_id)
-    if active_ids is None:
-        return None
+    remote = _term_host.term_is_remote_session_id(session_id)
+    if remote:
+        raw_sid = _term_host.term_strip_remote_session_id(session_id)
+        if raw_sid is None:
+            return term_upload_refuse(handler, user, 400, 'bad-body', 'invalid remote session id',
+                                      session_id=session_id, close_unread=True)
+    else:
+        active_ids = _term_upload_check_session(handler, user, grant, session_id)
+        if active_ids is None:
+            return None
     data = _term_upload_read_body(handler, user, session_id, length)
     if data is None:
         return None
@@ -501,7 +645,11 @@ def _term_upload_execute(handler, user, grant, session_id, meta):
         return term_upload_refuse(handler, user, e.code, _term._term_refusal_reason(e), str(e),
                                   session_id=session_id)
     try:
-        saved_path = _term_upload_write_file(session_id, safe_name, data, active_ids)
+        if remote:
+            saved_path = _term_upload_remote(session_id, raw_sid, safe_name, data, grant['user'])
+        else:
+            saved_path = _term_upload_write_file(session_id, safe_name, data, active_ids,
+                                                 _term_upload_root(tempfile.gettempdir()), *_term_upload_writer())
     except _auth.Refused as e:
         return term_upload_refuse(handler, user, e.code, _term._term_refusal_reason(e), str(e),
                                   session_id=session_id)

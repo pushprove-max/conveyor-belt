@@ -190,6 +190,10 @@ local and remote sessions, the rail header shows each label separated by a comma
 - Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
   under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
   local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
+- To send a file to a build-host shell, use `POST /api/terms/<id>/upload` with the full `host-` session ID.
+  Send up to 25 MiB as `application/octet-stream` and put the file name in `X-File-Name`. The reply gives the
+  private path on the build host under `/tmp/conveyor-term-uploads/`. If the request times out, check that
+  folder before you send the file again.
 - Programs inside the terminal can display inline images with SIXEL or iTerm2's inline image protocol (IIP: PNG, JPEG
   and GIF). Kitty graphics protocol is not supported. Each pane loads `@xterm/addon-image` with bounded memory and size
   limits (`storageLimit` 64 MiB, `pixelLimit` 4096 × 4096, `sixelSizeLimit` and `iipSizeLimit` 16 MiB, and
