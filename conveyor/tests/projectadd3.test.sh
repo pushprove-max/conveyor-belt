@@ -7,6 +7,14 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
 
+# The worker holds the lock from before its start acknowledgement through its final state write.
+pa3_wait_worker() {
+  flock -w "$(loadlimit 60)" "$PA_MACH/project-add.lock" true || fail "project worker $1 did not release its lock"
+  PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$1" --json) || fail "could not read project status for $1"
+  jq -e '.state == "done" or .state == "failed"' <<<"$PA_ST" >/dev/null \
+    || fail "project job $1 did not reach terminal state: $PA_ST"
+}
+
 # Start a project add targeting an existing empty dir, pause inside git clone after partial files exist, and SIGKILL the worker.
 pa3_kill_at_clone() { # <target_dir> <name> <answers_file> <enter> <release> <pid_file> <my_pgid> -> sets PA3_ID
   local target=$1 name=$2 ans=$3 enter=$4 release=$5 pid_file=$6 my_pgid=$7 rc=0
@@ -48,7 +56,7 @@ t_projectaddclonekill() {
   [ -d "$dst/.git" ] && [ -f "$dst/partial.txt" ] || fail "E5: expected partial clone files to remain after kill"
   [ -f "$PA_MACH/project-jobs/$PA3_ID.clone-dir" ] || fail "E5: clone ownership marker missing after kill"
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$PA3_ID" >/dev/null || fail "E5: project retry failed"
-  pa_wait_terminal "$PA3_ID"
+  pa3_wait_worker "$PA3_ID"
   jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
     || fail "E5: retry after killed clone into existing empty targetDir did not finish: $PA_ST"
   [ -d "$dst/.git" ] && [ ! -e "$dst/partial.txt" ] || fail "E5: retry left partial.txt or missed .git"
@@ -61,7 +69,7 @@ t_projectaddclonekill() {
   pa3_kill_at_clone "$link" "link-kill-app" "$ans" "$enter" "$release" "$pid_file" "$my_pgid"
   ln -sfn "$other" "$link" || fail "E5 link: could not repoint symlink"
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$PA3_ID" >/dev/null || fail "E5 link: retry did not start"
-  pa_wait_terminal "$PA3_ID"
+  pa3_wait_worker "$PA3_ID"
   jq -e '.state == "failed" and (.steps[] | select(.name == "clone") | .state == "failed" and (.reason | test("is not empty")))' <<<"$PA_ST" >/dev/null \
     || fail "E5 link: repointed symlink was not refused: $PA_ST"
   [ -f "$other/keep.txt" ] || fail "E5 link: repointed symlink contents were deleted"
@@ -123,7 +131,7 @@ EOF
   pa_answers_github "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "fault project add did not start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '
     .state == "failed"
     and .tracker.type == "github"
@@ -140,7 +148,7 @@ EOF
   # stub: restore the helper gh wrapper so project retry runs doctor() signed in.
   mv -f "$PA_BIN/gh-real" "$PA_BIN/gh" || fail "could not restore gh stub"
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "clean project retry failed"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '
     .state == "done"
     and .tracker.type == "github"
@@ -190,7 +198,7 @@ t_projectaddcmdapproval() {
   pa_answers_github "$ans" "$dst"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "unapproved project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [] and .commandsNotRun == true)' <<<"$PA_ST" >/dev/null \
     || fail "unapproved project add did not finish cleanly with commandsNotRun: $PA_ST"
   [ ! -e "$marker" ] || fail "D1: unapproved lint command executed during project add"
@@ -206,7 +214,7 @@ t_projectaddcmdapproval() {
   jq --arg s "$sha" '.name = "review-false" | .reviewed = {commit: $s, commands: false}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "commands:false project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .commandsNotRun == true)' <<<"$PA_ST" >/dev/null || fail "commands:false project add did not finish with commandsNotRun: $PA_ST"
   [ ! -e "$marker" ] || fail "D1: lint command executed with reviewed.commands=false"
 
@@ -219,7 +227,7 @@ t_projectaddcmdapproval() {
   jq --arg s "$sha" '.name = "review-true" | .reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "approved project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null || fail "approved project add did not finish without commandsNotRun: $PA_ST"
   [ -e "$marker" ] || fail "D2: approved lint command did not execute during project add: $(cat "$PA_JOBS/$id.log")"
 }
@@ -250,7 +258,7 @@ t_projectaddnopackcmd() {
   jq 'del(.preset) | .name = "nopack-none" | .tracker = {type: "local", storage: "state", forge: "none"} | .setupArgs += ["--test-map", "no"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$nopack_src" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "nopack project add (no reviewed) failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null \
     || fail "E1: nopack project add without reviewed wrongly set commandsNotRun: $PA_ST"
 
@@ -265,7 +273,7 @@ t_projectaddnopackcmd() {
   ' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$nopack_src2" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "nopack project add (commands:false) failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done" and (.steps[] | select(.name == "doctor") | .state == "done" and (.commandsNotRun // false) == false)' <<<"$PA_ST" >/dev/null \
     || fail "E1: nopack project add with commands:false wrongly set commandsNotRun: $PA_ST"
   ! grep -qF "skipped building the test map" "$PA_JOBS/$id.log" \
@@ -293,7 +301,7 @@ t_projectaddchanged() {
   jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "changed url project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e --arg w "$want" '
     .state == "failed"
     and (.steps[] | select(.name == "clone") | .state == "failed" and .reason == $w)
@@ -311,7 +319,7 @@ t_projectaddchanged() {
   jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "changed folder project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e --arg w "$want" '
     .state == "failed"
     and (.steps[] | select(.name == "check") | .state == "failed" and .reason == $w)
@@ -412,7 +420,7 @@ t_projectaddreviewedretry() {
   jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "E1: project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "setup") | .state == "failed" and (.reason | contains("changed after you read it") | not))' <<<"$PA_ST" >/dev/null \
     || fail "E1: expected setup failure on labels, not changed-project error: $PA_ST"
   [ -f "$S/.conveyor/project.json" ] || fail "E1: expected setup to have written .conveyor/project.json before failing"
@@ -422,7 +430,7 @@ t_projectaddreviewedretry() {
   jq --arg cmd "touch $marker" '.lint.commands = [{files: ["*.md"], run: $cmd}]' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
     && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "E1: could not tamper pack"
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E1: tampered retry did not start"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "setup") | .state == "failed" and .reason == "The project changed after you read it: inspect it again")' <<<"$PA_ST" >/dev/null \
     || fail "E1: tampered pack was not refused on setup retry: $PA_ST"
   [ ! -e "$marker" ] || fail "E1: tampered lint command ran on setup retry"
@@ -430,7 +438,7 @@ t_projectaddreviewedretry() {
   # Restoring the pack that setup itself wrote lets project retry finish cleanly.
   printf '%s\n' "$orig_pack" > "$S/.conveyor/project.json"
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E1: retry did not start"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
     || fail "E1: retry after setup wrote pack did not finish: $PA_ST"
 
@@ -465,7 +473,7 @@ t_projectaddnocommands() {
   jq --arg cmd "touch $marker" '.setupArgs += ["--lint", $cmd, "--lint-files", "*.txt"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "E2: project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E2: project add did not finish: $PA_ST"
   [ -e "$marker" ] || fail "E2: user --lint command was not probed on a repo with no pack commands"
   jq -e --arg cmd "touch $marker" 'any(.lint.commands[]?; .run == $cmd)' "$S/.conveyor/project.json" >/dev/null \
@@ -493,7 +501,7 @@ EOF
   pa_answers_github "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "E3: unreviewed project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E3: unreviewed project add did not finish: $PA_ST"
   [ ! -e "$hook_marker" ] || fail "E3: unapproved commit step executed .husky/pre-commit"
   [ ! -e "$push_marker" ] || fail "E3: unapproved commit step executed .husky/pre-push"
@@ -514,7 +522,7 @@ EOF
   jq --arg s "$sha" '.name = "hooks-false" | .reviewed = {commit: $s, commands: false}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "E3 false: project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E3 false: project add did not finish: $PA_ST"
   [ ! -e "$hook_marker" ] || fail "E3 false: commit step executed .husky/pre-commit with commands:false"
 
@@ -555,7 +563,7 @@ EOF
   jq --arg s "$sha" '.reviewed = {commit: $s, commands: true}' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "E4: project add failed to start: rc=$rc id=$id"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "commit") | .state == "done") and (.steps[] | select(.name == "doctor") | .state == "failed")' <<<"$PA_ST" >/dev/null \
     || fail "E4: expected failure in doctor after commit: $PA_ST"
   # stub: restore the helper gh wrapper so project retry verifies checkout before running doctor().
@@ -566,7 +574,7 @@ EOF
     && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" \
     && git -C "$S" add .conveyor/project.json && git -C "$S" commit -q -m "add unapproved lint command" || fail "E4: commit failed"
   PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E4: doctor retry did not start"
-  pa_wait_terminal "$id"
+  pa3_wait_worker "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "doctor") | .state == "failed" and .reason == "The project changed after you read it: inspect it again")' <<<"$PA_ST" >/dev/null \
     || fail "E4: doctor retry did not refuse changed checkout: $PA_ST"
   [ ! -e "$m2" ] || fail "E4: doctor retry executed unapproved command added after approval"
