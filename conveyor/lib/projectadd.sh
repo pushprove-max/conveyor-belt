@@ -57,8 +57,8 @@ _pa_state_write() { # <job_id> <json>
   _pa_write_private "$(_pa_state_path "$1")" "$2"
 }
 
-_pa_state_step() { # <job_id> <step_name> <state> <last_line> <reason> [job_state] [completed:0|1]
-  local id=$1 sname=$2 sst=$3 last=$4 reason=$5 jst=${6:-} comp=${7:-0} dst cur now next
+_pa_state_step() { # <job_id> <step_name> <state> <last_line> <reason> [job_state] [completed:0|1] [extra_json]
+  local id=$1 sname=$2 sst=$3 last=$4 reason=$5 jst=${6:-} comp=${7:-0} extra=${8:-'{}'} dst cur now next
   dst=$(_pa_state_path "$id")
   cur=$(<"$dst") || return 1
   now=$(_pa_now_utc)
@@ -66,15 +66,49 @@ _pa_state_step() { # <job_id> <step_name> <state> <last_line> <reason> [job_stat
   reason=$(_pa_redact "$reason")
   next=$(jq -c \
     --arg sn "$sname" --arg ss "$sst" --arg ll "$last" --arg rs "$reason" \
-    --arg js "$jst" --arg ua "$now" --argjson comp "$comp" '
+    --arg js "$jst" --arg ua "$now" --argjson comp "$comp" --argjson ex "$extra" '
     .updatedAt = $ua
     | (if $js != "" then .state = $js else . end)
     | (if $comp == 1 then .completedAt = $ua else . end)
     | .steps |= map(if .name == $sn then
-        {name: .name, state: $ss, lastLine: $ll, reason: (if $rs != "" then $rs else null end)}
+        ({name: .name, state: $ss, lastLine: $ll, reason: (if $rs != "" then $rs else null end)} + $ex)
       else . end)
   ' <<<"$cur") || return 1
   _pa_state_write "$id" "$next"
+}
+
+_pa_step_meta() { # <step_name> <out_file> -> JSON patch for step
+  local step=$1 f=$2 text=''
+  [ -s "$f" ] || { printf '{}\n'; return 0; }
+  case $step in
+    doctor)
+      text=$(_pa_redact "$(<"$f")")
+      # Exclude agentfiles() lines (CLAUDE.md, AGENTS.md): doctor() prints "missing:" for them without failing.
+      jq -Rsc 'split("\n") | map(sub("\r$"; "")) | {
+        faults: [.[] | select(startswith("missing: ")) | ltrimstr("missing: ")
+          | select(test("^(CLAUDE|AGENTS)\\.md at the root of .*, the project\u0027s instructions for ") | not)
+          | (index("; fix: ") as $i | if $i != null then {issue: .[:$i], fix: .[($i + 7):]} else {issue: ., fix: ""} end)],
+        buildReadiness: ([.[] | select(startswith("build readiness: ")) | ltrimstr("build readiness: ")] | last // null),
+        heldCount: ([.[] | capture("^ok: (?<n>[0-9]+) open issues? held;") | (.n | tonumber)] | last // null)
+      }' <<<"$text" ;;
+    setup)
+      text=$(_pa_redact "$(<"$f")")
+      jq -Rsc 'split("\n") | map(sub("\r$"; ""))
+        | ([.[] | capture("; (?<n>[0-9]+) open issues? held;") | (.n | tonumber)] | last // null) as $h
+        | if $h != null then {heldCount: $h} else {} end' <<<"$text" ;;
+    *) printf '{}\n' ;;
+  esac
+}
+
+_pa_backfill_tracker() { # <job_id> <spec_json>
+  local id=$1 spec=$2 dir tr dst cur next
+  dir=$(jq -r '.targetDir' <<<"$spec")
+  tr=$(jq -c '.tracker // empty' "$dir/.conveyor/project.json" 2>/dev/null) || return 0
+  [ -n "$tr" ] || return 0
+  dst=$(_pa_state_path "$id")
+  cur=$(<"$dst") || return 0
+  next=$(jq -c --argjson tr "$tr" 'if .tracker == null then .tracker = $tr else . end' <<<"$cur") || return 0
+  [ "$next" = "$cur" ] || _pa_state_write "$id" "$next" || :
 }
 
 _pa_redact() { # <text>
@@ -142,6 +176,7 @@ _pa_initial_state() { # <job_id> <spec_json>
       kind: $sp.kind,
       name: $sp.name,
       targetDir: $sp.targetDir,
+      tracker: ($sp.tracker // (if $sp.kind == "create" and $sp.home == "local" then {type: "local", storage: "state", forge: "none"} else null end)),
       state: "running",
       workerPid: null,
       workerStarted: null,
@@ -689,7 +724,7 @@ _pa_close_lock() {
 }
 
 _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
-  local id=$1 step=$2 spec=$3 log=$4 out='' last='' rc=0
+  local id=$1 step=$2 spec=$3 log=$4 out='' last='' extra='{}' rc=0
   out=$(mktemp "$PA_DIR/step.XXXXXX") || return 1
   chmod 600 "$out" || { rm -f "$out"; return 1; }
   _pa_state_step "$id" "$step" running "" "" running 0 || { rm -f "$out"; return 1; }
@@ -713,15 +748,17 @@ _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
     _pa_log_append "$log" "$(<"$out")"
   fi
   last=$(_pa_last_line "$out")
+  extra=$(_pa_step_meta "$step" "$out") || extra='{}'
   rm -f "$out"
   if [ "$rc" != 0 ]; then
-    _pa_state_step "$id" "$step" failed "$last" "${last:-$step failed (exit $rc)}" failed 1 || :
+    _pa_state_step "$id" "$step" failed "$last" "${last:-$step failed (exit $rc)}" failed 1 "$extra" || :
     return "$rc"
   fi
   if [ "$step" = credential ]; then
     PA_TOKEN=''
   fi
-  _pa_state_step "$id" "$step" "done" "$last" "" running 0 || return $?
+  _pa_state_step "$id" "$step" "done" "$last" "" running 0 "$extra" || return $?
+  [ "$step" != setup ] || _pa_backfill_tracker "$id" "$spec"
   if [ "$step" = clone ]; then
     rm -f "$(_pa_clone_marker_path "$id")"
   fi

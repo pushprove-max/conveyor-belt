@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+// Pure unit tests for the project wizard finish page rules in parts/project-wizard-state.js.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const window = { DASH_BENCH_PAGES: [], DASH_APP: { part: (n, f) => { if (n === 'project-wizard-state') state = f(); } } };
+let state = null;
+const load = (name) => vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${name}.js`, import.meta.url), 'utf8'), { window, URL });
+load('project-wizard-state');
+load('ct-shell-rules');
+
+const tf = {
+  provOf: (id) => ({
+    github: { id: 'github', name: 'GitHub' },
+    gitlab: { id: 'gitlab', name: 'GitLab' },
+    local: { id: 'local', name: 'Local Markdown' },
+  }[id] || { id: 'github', name: 'GitHub' }),
+};
+
+// Bug caught: unknown tracker type fell back to GitHub name because provOf() defaults to PROVIDERS[0].
+test('trackerSummary formats known providers and preserves unknown type names', () => {
+  assert.equal(state.trackerSummary({ type: 'github', host: 'github.com', repo: 'acme/demo' }, tf), 'GitHub (github.com / acme/demo)');
+  assert.equal(state.trackerSummary({ type: 'local' }, tf), 'Local Markdown');
+  assert.equal(state.trackerSummary({ type: 'custom-tracker', host: 'tracker.example.com' }, tf), 'custom-tracker (tracker.example.com)');
+  assert.equal(state.trackerSummary(null, tf), '');
+  assert.equal(state.trackerSummary({}, tf), '');
+});
+
+// Bug caught: finish page dropped held count when doctor stopped before heldline or treated non-integer as 0.
+test('heldCountOf prefers doctor heldCount and falls back to setup heldCount', () => {
+  assert.equal(state.heldCountOf({ steps: [{ name: 'setup', heldCount: 2 }, { name: 'doctor', heldCount: 3 }] }), 3);
+  assert.equal(state.heldCountOf({ steps: [{ name: 'setup', heldCount: 3 }, { name: 'doctor', heldCount: null }] }), 3);
+  assert.equal(state.heldCountOf({ steps: [{ name: 'setup' }, { name: 'doctor', heldCount: 0 }] }), 0);
+  assert.equal(state.heldCountOf({ steps: [{ name: 'setup', heldCount: -1 }, { name: 'doctor', heldCount: '3' }] }), null);
+});
+
+// Bug caught: doctor failure hid the finish summary, or an earlier setup failure showed the finish summary prematurely.
+test('showFinishPage only shows for done jobs or jobs failing at doctor', () => {
+  assert.equal(state.showFinishPage({ state: 'done', steps: [] }), true);
+  assert.equal(state.showFinishPage({ state: 'failed', steps: [{ name: 'setup', state: 'done' }, { name: 'doctor', state: 'failed' }] }), true);
+  assert.equal(state.showFinishPage({ state: 'failed', steps: [{ name: 'setup', state: 'failed' }, { name: 'doctor', state: 'waiting' }] }), false);
+  assert.equal(state.showFinishPage({ state: 'running', steps: [{ name: 'doctor', state: 'running' }] }), false);
+  assert.equal(state.showFinishPage(null), false);
+});
+
+// Bug caught (E3): hiding Rules, Plan, and Queue links on every doctor failure even when machine.repos already lists the project (local Board),
+// or showing them when the job failed and machine.repos does not list the project (remote Board).
+test('canOpenFinishLinks allows done jobs and failed jobs already listed in machine.repos', () => {
+  const failed = { state: 'failed', steps: [{ name: 'doctor', state: 'failed' }] };
+  assert.equal(state.canOpenFinishLinks({ state: 'done' }, 'demo', null), true);
+  assert.equal(state.canOpenFinishLinks(failed, 'demo', { repos: ['sample', 'demo'] }), true);
+  assert.equal(state.canOpenFinishLinks(failed, 'demo', { repos: ['sample'] }), false);
+  assert.equal(state.canOpenFinishLinks(failed, 'demo', null), false);
+  assert.equal(state.canOpenFinishLinks(failed, '', { repos: [''] }), false);
+  assert.equal(state.canOpenFinishLinks(null, 'demo', { repos: ['demo'] }), false);
+});
+
+// Bug caught: doctor faults without fix or non-ready buildReadiness failed to mark notReady, clean job marked notReady,
+// or stale/non-fault entries in faults overrode a ready answer from a passing doctor step (E1).
+test('finishSummary captures faults, readiness, repository fallback, and clean ready state', () => {
+  const clean = state.finishSummary({
+    state: 'done',
+    name: 'demo',
+    targetDir: '/srv/demo',
+    source: 'https://github.com/acme/demo.git',
+    tracker: { type: 'github', repo: 'acme/demo' },
+    steps: [{
+      name: 'doctor',
+      state: 'done',
+      faults: [{ issue: 'CLAUDE.md at the root of /srv/demo', fix: 'run setup' }],
+      buildReadiness: 'ready',
+      heldCount: 3,
+    }],
+  }, tf);
+  assert.equal(clean.notReady, false);
+  assert.equal(clean.repo, 'https://github.com/acme/demo.git');
+  assert.equal(clean.tracker, 'GitHub (acme/demo)');
+  assert.equal(clean.heldCount, 3);
+
+  const boardBad = state.finishSummary({
+    state: 'failed',
+    name: 'demo',
+    steps: [{ name: 'doctor', state: 'failed', buildReadiness: 'ready', faults: [{ issue: 'the Board reads the project', fix: 'fix host.json' }] }],
+  }, tf);
+  assert.equal(boardBad.notReady, true);
+
+  const noReadiness = state.finishSummary({
+    state: 'done',
+    name: 'demo',
+    steps: [{ name: 'doctor', state: 'done', buildReadiness: '', faults: [{ issue: 'node missing', fix: 'install node' }] }],
+  }, tf);
+  assert.equal(noReadiness.notReady, true);
+
+  const faulty = state.finishSummary({
+    state: 'failed',
+    name: 'demo',
+    targetDir: '/srv/demo',
+    repository: 'acme/demo',
+    source: 'https://github.com/acme/demo.git',
+    tracker: { type: 'gitlab', host: 'gitlab.example.com', repo: 'acme/demo' },
+    steps: [{
+      name: 'doctor',
+      state: 'failed',
+      reason: 'build readiness: not ready',
+      buildReadiness: 'not ready',
+      heldCount: 1,
+      faults: [{ issue: 'gh signed in', fix: 'run conveyor login gh' }, { issue: 'no fix fault' }, { issue: '' }],
+    }],
+  }, tf);
+  assert.equal(faulty.notReady, true);
+  assert.equal(faulty.repo, 'acme/demo');
+  assert.deepEqual(JSON.parse(JSON.stringify(faulty.faults)), [
+    { issue: 'gh signed in', fix: 'run conveyor login gh' },
+    { issue: 'no fix fault', fix: '' },
+  ]);
+  assert.equal(faulty.heldCount, 1);
+
+  const boardOnly = state.finishSummary({
+    state: 'done',
+    name: 'demo',
+    steps: [{ name: 'doctor', state: 'done', faults: [], buildReadiness: 'not ready (Board-only hold; seats are not configured yet)' }],
+  }, tf);
+  assert.equal(boardOnly.notReady, true);
+});
+
+// Bug caught: finish links left ?job= in the URL or omitted the new project from Rules Setup, Plan, and Queue links.
+test('finishLinkHref builds URLs via CT_SHELL.addressOf, removes job, and sets project and repo', () => {
+  const base = 'https://board.example.com/?tab=rules&view=add-project&job=pa-123&rule=cap';
+  const rules = new URL(state.finishLinkHref(base, 'rules', 'setup', 'demo', window.CT_SHELL.addressOf));
+  assert.equal(rules.searchParams.get('tab'), 'rules');
+  assert.equal(rules.searchParams.get('view'), 'setup');
+  assert.equal(rules.searchParams.get('job'), null);
+  assert.equal(rules.searchParams.get('project'), 'demo');
+  assert.equal(rules.searchParams.get('repo'), 'demo');
+
+  const plan = new URL(state.finishLinkHref(base, 'plan', null, 'demo', window.CT_SHELL.addressOf));
+  assert.equal(plan.searchParams.get('tab'), 'plan');
+  assert.equal(plan.searchParams.get('view'), null);
+  assert.equal(plan.searchParams.get('rule'), null);
+  assert.equal(plan.searchParams.get('job'), null);
+  assert.equal(plan.searchParams.get('project'), 'demo');
+  assert.equal(plan.searchParams.get('repo'), 'demo');
+
+  const queue = new URL(state.finishLinkHref(base, 'queue', 'board', 'demo', window.CT_SHELL.addressOf));
+  assert.equal(queue.searchParams.get('tab'), 'overview');
+  assert.equal(queue.searchParams.get('view'), 'board');
+  assert.equal(queue.searchParams.get('job'), null);
+  assert.equal(queue.searchParams.get('project'), 'demo');
+  assert.equal(queue.searchParams.get('repo'), 'demo');
+
+  assert.equal(state.finishLinkHref(base, 'plan', null, 'demo', null), null);
+});

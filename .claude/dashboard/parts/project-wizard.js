@@ -4,7 +4,8 @@
 // Loaded through DASH_PARTS in panels/index.js and wired by panels/rules.js (DASH_APP.use).
 // Reuses onbStudio() / onboard-* layout classes from parts/rules-setup.js, tracker form helpers
 // from parts/rules-tracker.js, pure state/validation helpers from parts/project-wizard-state.js,
-// and new-project UI/options helpers from parts/project-wizard-create.js.
+// new-project UI/options helpers from parts/project-wizard-create.js, and finish summary UI from
+// parts/project-wizard-finish.js.
 (() => {
   'use strict';
 
@@ -35,11 +36,13 @@
   let sh = null;
   let ps = null;
   let pc = null;
+  let pf = null;
   let rootEl = null;
   let lastCtx = null;
   let lastView = false;
   let lastAdmin = false;
   let lastStep = null;
+  let lastFinishCanOpen = null;
   let pollTimer = null;
   let pollInFlight = false;
   let pollGen = 0;
@@ -78,10 +81,19 @@
     return b;
   }
 
+  function machineData() {
+    return window.DASH_APP && typeof window.DASH_APP.partData === 'function' ? window.DASH_APP.partData('machine') : null;
+  }
+
   function hostName() {
-    const mp = window.DASH_APP && typeof window.DASH_APP.partData === 'function' ? window.DASH_APP.partData('machine') : null;
+    const mp = machineData();
     if (mp && typeof mp.host === 'string' && mp.host) return mp.host;
     return lastCtx && typeof lastCtx.machine === 'string' && lastCtx.machine ? lastCtx.machine : 'this build machine';
+  }
+
+  function finishCanOpenNow() {
+    if (W.step !== 5 || !ps || !ps.showFinishPage(W.job)) return null;
+    return ps.canOpenFinishLinks(W.job, W.job && W.job.name, machineData());
   }
 
   function paramOf(name) {
@@ -748,8 +760,6 @@
   function bodyReview() {
     const tf = trackerForm(), st = ensureTracker();
     const pack = tf ? tf.toPackTracker(st.draft) : { type: st.draft.type };
-    const coord = [pack.host, pack.org, pack.project, pack.repo, pack.team].filter(Boolean).join(' / ');
-    const provName = tf ? tf.provOf(st.draft.type).name : st.draft.type;
     const isCreate = W.flow === 'create';
     const banner = isCreate
       ? 'Nothing has changed yet.'
@@ -770,7 +780,7 @@
       row('Project name', W.projectName.trim()); row('Repository', W.target.trim());
       if (ps.usesTargetDir(W) && W.targetDir.trim()) row('Target folder', W.targetDir.trim());
     }
-    row('Issue tracker', coord ? `${provName} (${coord})` : provName); row('Authentication', reviewAuthSummary(st));
+    row('Issue tracker', ps.trackerSummary(pack, tf)); row('Authentication', reviewAuthSummary(st));
     if (!isCreate) {
       const args = ps.buildSetupArgs(W.qAnswers, W.inspectResult);
       row('Setup flags', args.length ? args.join(' ') : 'Defaults');
@@ -795,18 +805,14 @@
     out.push(hEl('p', 'board-from', `Job ${job.id}: ${job.state}`));
     const steps = Array.isArray(job.steps) ? job.steps : [];
     if (steps.length) { const ol = hEl('ol', 'pw-job-steps'); steps.forEach((s) => ol.append(jobStepItem(s))); out.push(ol); }
-    if (job.state === 'failed') {
+    if (ps.showFinishPage(job)) {
+      out.push(pf.renderFinish(job));
+    } else if (job.state === 'failed') {
       const credStep = steps.find((s) => s.name === 'credential');
       if (credStep && credStep.state !== 'done') {
         out.push(textField('Token (optional, only if needed to retry credential step)', W.retryToken, 'Paste token', 'pw-retry-token', null, (v) => { W.retryToken = v; }, 'password'));
       }
       out.push(mkBtn(W.retrying ? 'Retrying…' : 'Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', runRetry, W.retrying));
-    } else if (job.state === 'done') {
-      const done = hEl('section', 'onboard-complete');
-      done.append(hEl('h4', 'board-head', `${job.name || 'Project'} is ready`),
-        hEl('p', 'board-from', `Added at ${job.targetDir || ''}. Open issues start held until you release them.`),
-        mkBtn('Add another project', 'btn-quiet', 'pw-another', 'Start the wizard again', () => resetWizard()));
-      out.push(done);
     }
     return out;
   }
@@ -920,7 +926,7 @@
     if (!el) return;
     if (!isWizardView()) {
       if (lastView) stopPolling();
-      lastView = false; lastAdmin = false; lastStep = null; el.hidden = true;
+      lastView = false; lastAdmin = false; lastStep = null; lastFinishCanOpen = null; el.hidden = true;
       return;
     }
     const admin = isAdmin(), entering = !lastView || !lastAdmin;
@@ -928,6 +934,7 @@
     if (!admin) {
       stopPolling();
       lastStep = null;
+      lastFinishCanOpen = null;
       el.replaceChildren(hEl('h2', 'onboard-title', 'Add a project'), hEl('p', 'board-from', 'An admin is needed to add a project.'));
       return;
     }
@@ -937,6 +944,7 @@
     needsRender = false;
     const savedFocus = lastStep === W.step ? captureFocus(el) : null;
     lastStep = W.step;
+    lastFinishCanOpen = finishCanOpenNow();
     const body = hEl('div', 'onboard-body');
     const builders = [bodyStart, bodyRepo, bodyTracker, bodyProject, bodyReview, bodySetup];
     body.append(...builders[W.step]());
@@ -949,14 +957,15 @@
     if (!el) return;
     if (!isWizardView()) {
       if (lastView) stopPolling();
-      lastView = false; lastAdmin = false; el.hidden = true;
+      lastView = false; lastAdmin = false; lastFinishCanOpen = null; el.hidden = true;
       return;
     }
     const admin = isAdmin(), entering = !lastView;
     const adminChanged = lastView && admin !== lastAdmin;
     const urlJob = paramOf('job');
     const jobChanged = (urlJob && urlJob !== W.jobId) || (!urlJob && W.step >= 5);
-    if (entering || adminChanged || jobChanged || needsRender || !el.firstChild) {
+    const finishChanged = finishCanOpenNow() !== lastFinishCanOpen;
+    if (entering || adminChanged || jobChanged || finishChanged || needsRender || !el.firstChild) {
       render();
       return;
     }
@@ -970,6 +979,9 @@
       W, ps, hEl, mkBtn, textField, errLine, fillText, trackerForm,
       apiCall, isAdmin, isWizardView, ensureTracker, invalidateTest, hostName,
       syncStepNav, render, lastCtxOf: () => lastCtx,
+    });
+    pf = window.DASH_APP.use('project-wizard-finish').create({
+      W, ps, hEl, mkBtn, fillText, trackerForm, resetWizard, runRetry, machineData,
     });
     const api = { redraw: refresh, reset: resetWizard, resetIfJob };
     window.DASH_APP.projectWizard = api;

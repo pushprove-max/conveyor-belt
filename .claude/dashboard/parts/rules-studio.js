@@ -193,6 +193,7 @@
     if (sh.OB && sh.OB.line) ctx.setHidden(sh.OB.line, true);
     ctx.setAttr(grid, 'data-rules-view', 'add-project');
     grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', 'true'));
+    N.setupFor = null;
     N.shown = 'add-project';
   }
   function paintNow(grid, ctx) {

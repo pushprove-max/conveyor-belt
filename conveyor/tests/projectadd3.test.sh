@@ -102,3 +102,49 @@ EOF
   # fixed limit: checks the exact 30s argument passed to the timeout stub
   [ "$rc" = 124 ] && grep -q "^30 git " "$tlog" || fail "E1: _pa_git_remote did not pass limit 30 to timeout (rc=$rc): $(cat "$tlog" 2>/dev/null || :)"
 }
+
+# Bug caught: job state omitted tracker, doctor faults/fixes, build readiness, or held open issue count for the finish page;
+# or missing CLAUDE.md/AGENTS.md (not faults in doctor()) were counted in faults and made a clean project look not ready (E1).
+t_projectadddoctorsummary() {
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ans id rc
+  pa_fresh_sample "$CASE"
+  git -C "$S" rm -qf --ignore-unmatch -- CLAUDE.md AGENTS.md || fail "could not remove agent instruction files"
+  git -C "$S" diff --cached --quiet || git -C "$S" commit -q -m "remove agent instruction files" || fail "could not commit removal"
+  printf '[{"number":1,"state":"open"},{"number":2,"state":"open"},{"number":3,"state":"open"},{"number":8,"state":"closed"}]\n' > "$G/issues"
+  mv -f "$PA_BIN/gh" "$PA_BIN/gh-real" || fail "could not move gh stub"
+  # stub: fail gh auth status only so check/setup/commit succeed and real doctor() emits its fault line.
+  cat > "$PA_BIN/gh" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "auth status" ]; then echo "not logged in" >&2; exit 1; fi
+exec ${PA_BIN@Q}/gh-real "\$@"
+EOF
+  chmod +x "$PA_BIN/gh" || fail "could not chmod gh wrapper"
+  ans=$T/$CASE/answers.json
+  pa_answers_github "$ans"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  [ "$rc" = 0 ] || fail "fault project add did not start: rc=$rc id=$id"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "failed"
+    and .tracker.type == "github"
+    and (.steps[] | select(.name == "setup") | .heldCount == 3)
+    and (.steps[] | select(.name == "doctor")
+      | .state == "failed"
+      and .buildReadiness == "not ready"
+      and .heldCount == 3
+      and any(.faults[]; .issue == "gh signed in" and (.fix | contains("gh auth login")))
+      and all(.faults[]; (.issue | test("^(CLAUDE|AGENTS)\\.md at the root of ") | not)))
+  ' <<<"$PA_ST" >/dev/null || fail "doctor fault metadata missing or wrong: $PA_ST"
+
+  # Restore gh and retry the same job so only doctor() re-runs against the already set-up project.
+  # stub: restore the helper gh wrapper so project retry runs doctor() signed in.
+  mv -f "$PA_BIN/gh-real" "$PA_BIN/gh" || fail "could not restore gh stub"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "clean project retry failed"
+  pa_wait_terminal "$id"
+  jq -e '
+    .state == "done"
+    and .tracker.type == "github"
+    and (.steps[] | select(.name == "setup") | .heldCount == 3)
+    and (.steps[] | select(.name == "doctor") | .state == "done" and .faults == [] and .buildReadiness == "ready" and .heldCount == 3)
+  ' <<<"$PA_ST" >/dev/null || fail "clean finish metadata missing or wrong: $PA_ST"
+}

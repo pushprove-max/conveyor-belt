@@ -367,6 +367,79 @@
     return { kind: 'add', target: W.target.trim(), answers, ...(token ? { token } : {}) };
   }
 
+  function trackerSummary(tracker, tf) {
+    const tr = objOrNull(tracker);
+    if (!tr || typeof tr.type !== 'string' || !tr.type.trim()) return '';
+    const type = tr.type.trim();
+    const coord = [tr.host, tr.org, tr.project, tr.repo, tr.team].filter((v) => typeof v === 'string' && v.trim()).join(' / ');
+    const prov = tf && typeof tf.provOf === 'function' ? tf.provOf(type) : null;
+    const provName = prov && prov.id === type && prov.name ? prov.name : type;
+    return coord ? `${provName} (${coord})` : provName;
+  }
+
+  function stepByName(job, name) {
+    return job && Array.isArray(job.steps) ? job.steps.find((s) => s && s.name === name) || null : null;
+  }
+
+  function heldCountOf(job) {
+    const doc = stepByName(job, 'doctor');
+    if (doc && Number.isInteger(doc.heldCount) && doc.heldCount >= 0) return doc.heldCount;
+    const setup = stepByName(job, 'setup');
+    if (setup && Number.isInteger(setup.heldCount) && setup.heldCount >= 0) return setup.heldCount;
+    return null;
+  }
+
+  function showFinishPage(job) {
+    if (!job || typeof job !== 'object') return false;
+    if (job.state === 'done') return true;
+    const doc = stepByName(job, 'doctor');
+    return job.state === 'failed' && Boolean(doc && doc.state === 'failed');
+  }
+
+  function canOpenFinishLinks(job, projectName, machine) {
+    if (!job || typeof job !== 'object') return false;
+    if (job.state === 'done') return true;
+    const name = strOr(projectName).trim();
+    const repos = machine && Array.isArray(machine.repos) ? machine.repos : [];
+    return Boolean(name && repos.includes(name));
+  }
+
+  function finishSummary(job, tf) {
+    const doc = stepByName(job, 'doctor');
+    const faults = doc && Array.isArray(doc.faults)
+      ? doc.faults
+        .filter((f) => f && typeof f === 'object' && typeof f.issue === 'string' && f.issue.trim())
+        .map((f) => ({ issue: f.issue.trim(), fix: typeof f.fix === 'string' ? f.fix.trim() : '' }))
+      : [];
+    const readiness = doc && typeof doc.buildReadiness === 'string' ? doc.buildReadiness.trim() : '';
+    const doctorFailed = Boolean(doc && doc.state === 'failed');
+    const notReady = doctorFailed || (readiness ? readiness !== 'ready' : faults.length > 0);
+    const repo = strOr(job && job.repository).trim() || strOr(job && job.source).trim();
+    return {
+      name: strOr(job && job.name).trim(),
+      folder: strOr(job && job.targetDir).trim(),
+      repo,
+      tracker: trackerSummary(job && job.tracker, tf),
+      faults,
+      readiness,
+      doctorFailed,
+      doctorReason: doc && typeof doc.reason === 'string' ? doc.reason.trim() : '',
+      notReady,
+      heldCount: heldCountOf(job),
+    };
+  }
+
+  function finishLinkHref(href, dest, sub, project, addressOf) {
+    if (typeof addressOf !== 'function') return null;
+    const u = new URL(addressOf(href, dest, sub));
+    const p = strOr(project).trim();
+    if (p) {
+      u.searchParams.set('project', p);
+      u.searchParams.set('repo', p);
+    }
+    return u.toString();
+  }
+
   window.DASH_APP.part('project-wizard-state', () => ({
     normalizeDetected,
     looksLikeUrl,
@@ -374,6 +447,12 @@
     starterLabel,
     proposeCreateFolder,
     usesAuthPayload,
+    trackerSummary,
+    heldCountOf,
+    showFinishPage,
+    canOpenFinishLinks,
+    finishSummary,
+    finishLinkHref,
     saveDraft,
     clearDraft,
     loadDraft,

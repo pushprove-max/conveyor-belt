@@ -20,19 +20,20 @@ function jsonRes(status, data) {
 function mockFetch(w, { role = 'admin', handlers = {} } = {}) {
   const calls = [];
   const orig = w.fetch;
-  w.fetch = (url, opts = {}) => {
+  w.fetch = (url, opts) => {
+    const o = opts || {};
     const u = String(url);
-    const method = (opts.method || 'GET').toUpperCase();
+    const method = (o.method || 'GET').toUpperCase();
     const path = u.split('?')[0];
     if (path === 'me' || path === '/me') {
       calls.push({ method, url: u, body: null });
       return jsonRes(200, { user: role === 'admin' ? 'alice' : 'bob', role });
     }
     if (path.startsWith('/api/projects/')) {
-      const body = opts.body ? JSON.parse(opts.body) : null;
+      const body = o.body ? JSON.parse(o.body) : null;
       calls.push({ method, url: u, body });
       const key = `${method} ${path}`;
-      if (handlers[key]) return handlers[key](u, body, opts);
+      if (handlers[key]) return handlers[key](u, body, o);
       return jsonRes(404, { error: `unmocked ${key}` });
     }
     return orig ? orig(url, opts) : jsonRes(404, {});
@@ -649,4 +650,220 @@ test('F1: Back to a done job and Forward keeps the new project typed folder and 
   const saved = JSON.parse(w.sessionStorage.getItem(draftKey) || 'null');
   assert.ok(saved, 'Forward must not delete the saved draft');
   assert.equal(saved.target, '/repos/new-draft', 'saved draft must keep the typed folder');
+});
+
+function fullWithProject(name) {
+  const snap = full();
+  snap.panels.machine.data.repos.push(name);
+  snap.panels.machine.data.projects.push({
+    ...snap.panels.machine.data.projects[0],
+    repo: name,
+    needs: [],
+    belt: [],
+    queue: [],
+    held: [
+      { repo: name, card: null, issue: 1, title: 'First held', url: `https://github.com/acme/${name}/issues/1` },
+      { repo: name, card: null, issue: 2, title: 'Second held', url: `https://github.com/acme/${name}/issues/2` },
+      { repo: name, card: null, issue: 3, title: 'Third held', url: `https://github.com/acme/${name}/issues/3` },
+    ],
+    order: [],
+  });
+  const baseBoard = snap.panels.board.data;
+  baseBoard.repos = ['sample', name];
+  baseBoard.others = {
+    [name]: {
+      ...baseBoard,
+      repo: name,
+      held: [
+        { repo: name, card: null, issue: 1, title: 'First held', url: `https://github.com/acme/${name}/issues/1` },
+        { repo: name, card: null, issue: 2, title: 'Second held', url: `https://github.com/acme/${name}/issues/2` },
+        { repo: name, card: null, issue: 3, title: 'Third held', url: `https://github.com/acme/${name}/issues/3` },
+      ],
+      queue: [],
+      cards: [],
+      skipped: [],
+      waits: [],
+    },
+  };
+  const baseRules = snap.panels.rules.data;
+  baseRules.repos = ['sample', name];
+  baseRules.others = {
+    [name]: {
+      ...baseRules,
+      repo: name,
+      repoUrl: `https://github.com/acme/${name}`,
+      control: { ...baseRules.control, onboarded: null, held: [1, 2, 3], start: 'held' },
+      held: [
+        { repo: name, card: null, issue: 1, title: 'First held', url: `https://github.com/acme/${name}/issues/1` },
+        { repo: name, card: null, issue: 2, title: 'Second held', url: `https://github.com/acme/${name}/issues/2` },
+        { repo: name, card: null, issue: 3, title: 'Third held', url: `https://github.com/acme/${name}/issues/3` },
+      ],
+      queue: [],
+      skipped: [],
+      waits: [],
+    },
+  };
+  return snap;
+}
+
+// Bug caught: finish page dropped summary fields, hid doctor faults/fixes or "not ready to build" line, or showed them when no fault was present.
+test('finish page shows summary, lists doctor faults with fixes when present, and hides them when clean', async () => {
+  const faultyJob = {
+    id: 'job-doc-bad',
+    state: 'failed',
+    name: 'demo',
+    targetDir: '/srv/demo',
+    source: 'https://github.com/acme/demo.git',
+    tracker: { type: 'github', host: 'github.com', repo: 'acme/demo' },
+    steps: [
+      { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+      { name: 'setup', state: 'done', lastLine: 'wrote control', reason: null, heldCount: 3 },
+      {
+        name: 'doctor',
+        state: 'failed',
+        lastLine: 'build readiness: not ready',
+        reason: 'build readiness: not ready',
+        buildReadiness: 'not ready',
+        heldCount: 3,
+        faults: [
+          { issue: 'gh signed in', fix: 'run `conveyor login gh`' },
+          { issue: 'node 20 or newer', fix: 'install Node.js 20' },
+        ],
+      },
+    ],
+  };
+  const bad = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-doc-bad',
+    handlers: { 'GET /api/projects/job': () => jsonRes(200, faultyJob) },
+  });
+  const textBad = wiz(bad.w).textContent;
+  assert.match(textBad, /demo/);
+  assert.match(textBad, /\/srv\/demo/);
+  assert.match(textBad, /https:\/\/github\.com\/acme\/demo\.git/);
+  assert.match(textBad, /GitHub \(github\.com \/ acme\/demo\)/);
+  assert.match(textBad, /not ready to build/i);
+  assert.match(textBad, /gh signed in/);
+  assert.match(textBad, /conveyor login gh/);
+  assert.ok(wiz(bad.w).querySelector('[data-act="pw-doctor-faults"] code'), 'backticked fix command must render as a code span');
+  assert.match(textBad, /node 20 or newer/);
+  assert.match(textBad, /install Node\.js 20/);
+  assert.match(textBad, /3 open issues are held/);
+  assert.ok(act(wiz(bad.w), 'pw-retry'), 'doctor failure must still allow Try again');
+  // E2: doctor failure hides Rules, Plan, and Queue links when the Board does not yet list the project in machine.repos.
+  assert.equal(wiz(bad.w).querySelector('[data-act="pw-finish-rules"]'), null, 'doctor failure must hide Set up rules link');
+  assert.equal(wiz(bad.w).querySelector('[data-act="pw-finish-plan"]'), null, 'doctor failure must hide Open Plan link');
+  assert.equal(wiz(bad.w).querySelector('[data-act="pw-finish-queue"]'), null, 'doctor failure must hide Queue link');
+
+  // E3: doctor failure still shows Rules, Plan, and Queue links when machine.repos already lists the project (local Board).
+  const badLocal = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-doc-bad',
+    handlers: { 'GET /api/projects/job': () => jsonRes(200, faultyJob) },
+  });
+  next(badLocal.w, fullWithProject('demo'));
+  await settle(); await settle();
+  assert.match(wiz(badLocal.w).textContent, /not ready to build/i);
+  assert.match(wiz(badLocal.w).textContent, /3 open issues are held/);
+  assert.ok(act(wiz(badLocal.w), 'pw-retry'), 'doctor failure on local Board must still allow Try again');
+  assert.ok(act(wiz(badLocal.w), 'pw-finish-rules'), 'doctor failure with project in machine.repos must show Set up rules link');
+  assert.ok(act(wiz(badLocal.w), 'pw-finish-plan'), 'doctor failure with project in machine.repos must show Open Plan link');
+  assert.ok(act(wiz(badLocal.w), 'pw-finish-queue'), 'doctor failure with project in machine.repos must show Queue link');
+
+  const cleanJob = {
+    ...faultyJob,
+    id: 'job-doc-ok',
+    state: 'done',
+    steps: [
+      { name: 'check', state: 'done', lastLine: 'ok', reason: null },
+      { name: 'setup', state: 'done', lastLine: 'wrote control', reason: null, heldCount: 3 },
+      {
+        name: 'doctor',
+        state: 'done',
+        lastLine: 'build readiness: ready',
+        reason: null,
+        buildReadiness: 'ready',
+        heldCount: 3,
+        faults: [{ issue: 'CLAUDE.md at the root of /srv/demo', fix: 'run setup' }],
+      },
+    ],
+  };
+  const ok = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-doc-ok',
+    handlers: { 'GET /api/projects/job': () => jsonRes(200, cleanJob) },
+  });
+  const textOk = wiz(ok.w).textContent;
+  assert.match(textOk, /demo is ready/);
+  assert.doesNotMatch(textOk, /not ready to build/i);
+  assert.equal(wiz(ok.w).querySelector('[data-act="pw-doctor-faults"]'), null, 'clean finish page must render no fault list');
+  assert.match(textOk, /3 open issues are held/);
+  assert.ok(act(wiz(ok.w), 'pw-finish-rules'), 'done job must show Set up rules link');
+  assert.ok(act(wiz(ok.w), 'pw-finish-plan'), 'done job must show Open Plan link');
+  assert.ok(act(wiz(ok.w), 'pw-finish-queue'), 'done job must show Queue link');
+});
+
+// Bug caught: finish page links left ?job= in the address, failed to open Rules Setup Wizard (drawOnboard), Plan, or Queue with the new project in view.
+test('finish page links open Rules Setup Wizard, Plan, and Queue with the new project in view', async () => {
+  const job = {
+    id: 'job-links',
+    state: 'done',
+    name: 'demo',
+    targetDir: '/srv/demo',
+    source: 'https://github.com/acme/demo.git',
+    tracker: { type: 'github', host: 'github.com', repo: 'acme/demo' },
+    steps: [
+      { name: 'setup', state: 'done', lastLine: 'ok', reason: null, heldCount: 3 },
+      { name: 'doctor', state: 'done', lastLine: 'build readiness: ready', reason: null, buildReadiness: 'ready', heldCount: 3, faults: [] },
+    ],
+  };
+  const boot = async (query = '?tab=rules&view=add-project&job=job-links') => {
+    const res = await bootWizard({
+      query,
+      handlers: { 'GET /api/projects/job': () => jsonRes(200, job) },
+    });
+    next(res.w, fullWithProject('demo'));
+    await settle(); await settle();
+    return res.w;
+  };
+
+  // Rules Setup Wizard link (including after previously visiting setup for demo before entering add-project).
+  const wRules = await boot('?tab=rules&view=setup&project=demo&repo=demo');
+  wRules.history.pushState(null, '', '?tab=rules&view=add-project&job=job-links');
+  wRules.dispatchEvent(new wRules.PopStateEvent('popstate'));
+  await settle(); await settle();
+  act(wiz(wRules), 'pw-finish-rules').click();
+  await settle(); await settle();
+  const ru = new URL(wRules.location.href);
+  assert.equal(ru.searchParams.get('tab'), 'rules');
+  assert.equal(ru.searchParams.get('view'), 'setup');
+  assert.equal(ru.searchParams.get('project'), 'demo');
+  assert.equal(ru.searchParams.get('repo'), 'demo');
+  assert.equal(ru.searchParams.get('job'), null);
+  assert.equal(wiz(wRules).hidden, true, 'wizard must hide after opening Rules Setup Wizard');
+  assert.equal($(wRules, '#onboard').hidden, false, 'Setup Wizard (#onboard) drawn by drawOnboard() must open');
+
+  // Plan link.
+  const wPlan = await boot();
+  act(wiz(wPlan), 'pw-finish-plan').click();
+  await settle(); await settle();
+  const pu = new URL(wPlan.location.href);
+  assert.equal(pu.searchParams.get('tab'), 'plan');
+  assert.equal(pu.searchParams.get('project'), 'demo');
+  assert.equal(pu.searchParams.get('repo'), 'demo');
+  assert.equal(pu.searchParams.get('job'), null);
+  assert.equal(wiz(wPlan).hidden, true, 'wizard must hide after opening Plan');
+  assert.equal(wPlan.document.documentElement.dataset.ctDest, 'plan');
+
+  // Queue link for 3 held open issues.
+  const wQueue = await boot();
+  assert.match(wiz(wQueue).textContent, /3 open issues are held/);
+  act(wiz(wQueue), 'pw-finish-queue').click();
+  await settle(); await settle();
+  const qu = new URL(wQueue.location.href);
+  assert.equal(qu.searchParams.get('tab'), 'overview');
+  assert.equal(qu.searchParams.get('view'), 'board');
+  assert.equal(qu.searchParams.get('project'), 'demo');
+  assert.equal(qu.searchParams.get('repo'), 'demo');
+  assert.equal(qu.searchParams.get('job'), null);
+  assert.equal(wiz(wQueue).hidden, true, 'wizard must hide after opening Queue');
+  assert.equal(wQueue.document.documentElement.dataset.ctDest, 'queue');
+  assert.equal(wQueue.document.documentElement.dataset.ctSub, 'board');
 });

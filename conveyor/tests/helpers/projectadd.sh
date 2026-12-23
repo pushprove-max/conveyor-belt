@@ -203,7 +203,7 @@ pa_answers_github() { # <out_file> [target_dir]
 
 pa_wait_terminal() { # <job_id> -> sets PA_ST
   local id=$1
-  WAIT_CEILING=60 wait_until \
+  WAIT_CEILING=$(loadlimit 60) wait_until \
     's=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json 2>/dev/null) && jq -e ".state == \"done\" or .state == \"failed\"" <<<"$s" >/dev/null' \
     'PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json 2>&1 || true' \
     || fail "project job $id did not reach terminal state"
