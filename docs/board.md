@@ -1427,6 +1427,8 @@ If the Board cannot read a decision, it tells you how many it left out. It also 
 
 To start the first draft, click **Draft Plan →** on the last decision. You can also open **3. Draft & Review** and click **Draft Plan & Issues**.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
+The planner gets all accepted findings that still need a draft, even from earlier reviews.
+You can chat or update a mockup first. If the draft fails, the next draft gets those findings again.
 Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat.
 After a failed draft, **Draft Plan & Issues** resumes the unanswered draft and uses the selected Planner seat.
 If a draft already exists, **Re-draft Plan & Issues** and **Re-draft** do the same.

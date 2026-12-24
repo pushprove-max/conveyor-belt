@@ -240,7 +240,7 @@ planlistrow() {
     planhashes[${entry:64}]=${entry:0:64}
   done <<<"$entries"
   decisions=$(plandecisions "$1") || return 1
-  cat "$PLANS/$1/plan.json" && plantitle "$1" && plansaved "$1" "$decisions" "$manifest" &&
+  planfindings "$1" list && plantitle "$1" && plansaved "$1" "$decisions" "$manifest" &&
     planmockups "$1" && printf '%s\n' "$decisions" && planround "$1" && planbatch "$1" list &&
     planfiling "$1" list && planshared "$1" && planbatchfresh "$1" "$manifest"
 }

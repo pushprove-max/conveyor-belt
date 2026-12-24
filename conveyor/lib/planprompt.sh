@@ -16,17 +16,15 @@ PLANMOCKASK="Make the mockup from the plan's current decisions.
 6. Return one HTML page with nothing before or after it.
 7. Put all styles in one <style> block first. Write the visible page from top to bottom, then hidden parts such as dialogs and menus last. Do not use a script to build the page."
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
-# <id> [kind] [retry reason] <worktree>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
+# <id> [kind] [retry reason] <worktree> [draft findings]: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
 # as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then the
-# findings of each review round that the owner accepted into the plan after the planner's last answer, so no turn of it
-# has had them (prvset(), lib/planreview.sh: each with its round, severity, title and detail; bug: an accept reached no
-# later turn, so the owner had to say the finding again, and then a new round hid an accept of the round before), then
+# accepted findings since the last answer (for drafts, all accepted versions still missing from the saved draft), then
 # the saved plan and batch for a draft turn when both exist, then one mockup,
 # whole up to PLANMOCKUPBYTES, else a line that it is too large: the one that the owner's last message
 # names with `Update mockup <name> ` if the plan has it, else the newest numbered version (planmockvs()).
 # With neither, use the saved mockup from the chosen options if it exists.
 planprompt() {
-  local x hd='' f s n w r h t k wt=$4
+  local x hd='' f s n w findings=${5:-} h t='' wt=$4
   printf '%s\n\n' "$PLANASK"
   jq -r 'if .issueNum then "## GitHub issue #\(.issueNum) (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end' "$PLANS/$1/plan.json" || return 1
   planshoteach "$PLANS/$1/plan.json" planshotline "$wt" || return 1
@@ -39,12 +37,14 @@ planprompt() {
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
     printf '### decision/%s\n\n%s\n\n' "$x" "$(<"$PLANS/$1/artifacts/decision/$x")"
   done < <(plandecnames "$PLANS/$1")
-  r=$(prvlast "$1") || return 1
-  # The time of the planner's last answer: an accept at or after it has reached no turn ("" with none: each accept).
-  t=$(jq -rs 'map(select(.role == "assistant")) | last | .time // ""' "$PLANS/$1/messages.jsonl" 2> /dev/null) || t=''
-  for ((k = 1; k <= r; k++)); do [ ! -f "$PLANS/$1/reviews/$k/round.json" ] || cat "$PLANS/$1/reviews/$k/round.json"; done \
-    | jq -rs --arg t "$t" '[.[] | .round as $n | .findings[]? | select(.disposition.state? == "accept" and (.disposition.time // "") >= $t) | {n: $n} + .]
-      | if length > 0 then "## The review findings the owner accepted into the plan\n", (.[] | "### Round \(.n), \(.id) (\(.severity)): \(.title)\n\n\(.detail // "")\n") else empty end' 2> /dev/null
+  [ -n "$findings" ] || findings=$(planfindings "$1") || return 1
+  if [ "$2" != draft ]; then
+    t=$(jq -rs 'map(select(.role == "assistant")) | last | .time // ""' "$PLANS/$1/messages.jsonl") || return 1
+  fi
+  jq -r --arg kind "$2" --arg t "$t" 'map(select(if $kind == "draft" then .pending else (.finding.disposition.time // "") >= $t end))
+    | if length > 0 then "## The review findings the owner accepted into the plan\n",
+        (.[] | .key.round as $n | .finding | "### Round \($n), \(.id) (\(.severity)): \(.title)\n\n\(.detail // "")\n")
+      else empty end' <<<"$findings" || return 1
   f=$PLANS/$1/artifacts/decision
   if [[ ${2:-} = draft && -f $f/plan && -f $f/batch ]]; then
     printf '## The current saved draft\n\n'

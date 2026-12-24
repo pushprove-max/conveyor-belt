@@ -14,8 +14,9 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       done, stopped, failed, refused or timed out), run (last run number), runId (launch token), pid and pstart (its live
 #                       runner), kind and startedAt of that run, created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
-#                       mockup: the newest version, decisions or null}, at the start of that turn, before its prompt is
-#                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
+#                       mockup: the newest version, decisions or null, acceptedFindings: the accepted versions at launch}),
+#                       incorporatedFindings (the last successful draft's acceptedFindings, planfinish()),
+#                       draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
 #                       draftPoints (filing faults at the last save of the draft, one per check or item),
 #                       draftRepair (the repair note when the saved draft's issues block was repaired, plandraftsave();
 #                       removed when another batch replaces it, prvput(), planeditfinish(), plandraftsave()),
@@ -336,7 +337,10 @@ planfinish() {
   gr=${5:-}
   [ -n "$gr" ] || { gr=failed; [ -z "$(plandecnames "$d")" ] || gr=complete; }
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" --argjson u "$usd" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end), usd: $u}')" || return 1
-  plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end), ground: $g}' --arg s "$st" --arg w "$why" --arg g "$gr" || return 1
+  # Publish the launch snapshot only after the draft, answer and end event are saved.
+  plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end), ground: $g}
+    | if $s == "done" and .draftRun == .run then .incorporatedFindings = .draftFrom.acceptedFindings else . end' \
+    --arg s "$st" --arg w "$why" --arg g "$gr" || return 1
   if [ "$st" = refused ] && [ -z "${7:-}" ]; then
     plango "$id" "" "" retry
   fi

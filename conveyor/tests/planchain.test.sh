@@ -44,7 +44,7 @@ case $p in
     case $m in
       'Give me the choices.'*) IFS= read -r -d '' t < "$STUB/pl-ans-decision" || :; t=${t%$'\n'} ;;
       Draw*) : > "$STUB/pl-read"; printf -v t '<!-- From: a.txt -->\n<html>\n<body>\n<button>Start</button>\n<p>%s</p>\n</body></html>' "${m%%$'\n'*}" ;;
-      'Write the plan and its issues'*|'Revise the drafted plan'*) IFS= read -r -d '' t < "$STUB/pl-ans-draft" || :; t=${t%$'\n'} ;;
+      'Write the plan and its issues'*|'Revise the drafted plan'*|'Your last draft failed this check:'*) IFS= read -r -d '' t < "$STUB/pl-ans-draft" || :; t=${t%$'\n'} ;;
       *) t='Noted.' ;;
     esac ;;
 esac
@@ -416,7 +416,7 @@ t_planchainmockpick() {
 # Issue 3241, W7. Bug it catches: Accept into plan saved the disposition in the round alone, so the next planner turn
 # was never told of the finding and the owner had to say it again; then a second review round, with no planner turn
 # between, hid the accept of round 1, as the prompt read the latest round alone. A finding deferred is not accepted:
-# it stays out; once a planner turn has had the finding, the next turn is not given it again.
+# it stays out. Chat and mockup turns get an acceptance once. Drafts include it until a draft saves it.
 t_planchainaccepted() {
   local had_now=${CONVEYOR_NOW+1} old_now=${CONVEYOR_NOW:-} last_ts
   pc_setup
@@ -447,4 +447,41 @@ t_planchainaccepted() {
   loop plan step "$PCID" "$T/$CASE/msg" || fail "the second plan step failed"
   pl_wait "$PCID" 'done'
   ! grep -qF 'No undo of a pick' "$STUB/pl-prompt" || fail "a turn after the one that had F-1 was given it again: $(cat "$STUB/pl-prompt")"
+  # Chat and a rejected answer must both leave the finding for the next draft. Only the runner saves the answer.
+  echo 'Missing blocks.' > "$STUB/pl-ans-draft"
+  loop plan draft "$PCID" || fail "draft after chat did not start"
+  pl_wait "$PCID" failed
+  grep -qF '### Round 1, F-1 (P1)' "$STUB/pl-prompt" && ! grep -qF 'Labels too long' "$STUB/pl-prompt" \
+    || fail "the draft lost the earlier accept after chat or included a deferred finding"
+  pc_list "$PCID" | jq -e '.unappliedCount == 1 and .incorporatedFindings == null' > /dev/null \
+    || fail "the failed draft consumed F-1"
+  pc_answer "$PFB3"
+  loop plan resume "$PCID" || fail "draft retry did not start"
+  pl_wait "$PCID" 'done'
+  grep -qF '### Round 1, F-1 (P1)' "$STUB/pl-prompt" && pc_list "$PCID" | jq -e '
+    .incorporatedFindings == [{round:1, findingId:"F-1", decidedVersion:1}] and .unappliedCount == 0' > /dev/null \
+    || fail "resume did not receive and incorporate F-1"
+}
+
+# A decision while the planner runs must not be credited to an answer that never saw it.
+t_planchainversions() {
+  pc_setup
+  pc_restore picked
+  PFID=$PCID pf_round '[{"id":"F1","severity":"P1","title":"One"},{"id":"F2","severity":"P2","title":"Two"}]'
+  loop plan decide "$PCID" F1,F2 accept --round 1 > /dev/null || fail "accept both"
+  mkfifo "$STUB/pl-gate" && loop plan draft "$PCID" || fail "start the gated draft"
+  # The CLI waits after receiving its prompt, so both writes precede the runner's save.
+  loop plan decide "$PCID" F1 open --round 1 > /dev/null &&
+    loop plan decide "$PCID" F1 accept --round 1 > /dev/null || fail "re-accept F1 during the draft"
+  echo next > "$STUB/pl-gate"
+  pl_wait "$PCID" 'done'
+  pc_list "$PCID" | jq -e '.incorporatedFindings == [{round:1,findingId:"F1",decidedVersion:1},{round:1,findingId:"F2",decidedVersion:1}]
+    and .unappliedCount == 1 and .unappliedFindings == [{round:1,findingId:"F1",decidedVersion:3}]' > /dev/null \
+    || fail "the save consumed a later accept or left the unchanged F2 pending"
+  rm "$STUB/pl-gate"
+  loop plan draft "$PCID" || fail "start the next draft"
+  pl_wait "$PCID" 'done'
+  grep -qF '### Round 1, F1' "$STUB/pl-prompt" && ! grep -qF '### Round 1, F2' "$STUB/pl-prompt" &&
+    pc_list "$PCID" | jq -e '.unappliedFindings == [] and [.incorporatedFindings[].decidedVersion] == [3,1]' > /dev/null \
+    || fail "the next draft did not apply F1 alone and carry F2 forward"
 }

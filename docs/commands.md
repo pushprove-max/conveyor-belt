@@ -1079,7 +1079,7 @@ Plans:
   before the plan wrote it. The Board takes such a line for a mockup turn when it ends with that text and its version
   is higher than the version of each mockup turn before it. An answer with no
   HTML page ends the turn failed with the reason "the answer has no HTML document", and the plan keeps nothing of
-  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets, after the
+  it. A `plan resume` of that turn keeps its page as the next version too. Each chat or mockup turn gets, after the
   decisions, the findings of each review that you accepted into the plan (`plan decide <id> <finding> accept`) after
   the planner's last answer, with their review round,
   under "The review findings the owner accepted into the plan", then one mockup: the newest version, under "The
@@ -1103,6 +1103,9 @@ Plans:
   Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
 - `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
   asks the planner to write the plan and its issues from your choices and the newest mockup.
+  The planner gets every finding you accepted in any review round that no saved draft has included yet.
+  A chat, a mockup or a failed draft leaves those findings for the next draft.
+  If you reopen a finding and accept it again, the next draft gets it again.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
   message file or use `-` to read them from standard input. To change seats, give all three seat options.
   For `POST /api/plans/<id>/draft`, send `repo` and `rev`. You can include a `message` with your changes
@@ -1199,6 +1202,9 @@ Plans:
   The revision checks the local plan only.
 - `plan list` prints active plans as a JSON array, newest first, with `issueNum`, `description`, `shots`, `archivedAt`
   and what each one spent. Use `plan list --all` to include Trash and read the revision for a restore or purge.
+  `unappliedCount` counts accepted findings still waiting for a draft. Each entry in `unappliedFindings` gives
+  the review `round`, the `findingId` and the decision count (`decidedVersion`).
+  `incorporatedFindings` lists the versions the last successful draft used.
   While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
   `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
   output from the planner, including partial mockup text. `usd` gives the cost so far. Each is `null` until Conveyor can read it.

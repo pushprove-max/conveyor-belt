@@ -1,4 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
+# <id> [list]: read accepted findings from all rounds. A reopened finding keeps its id but gets a new decided count.
+planfindings() {
+  local r k f
+  local -a files=()
+  r=$(prvlast "$1") || return 1
+  for ((k = 1; k <= r; k++)); do
+    f=$PLANS/$1/reviews/$k/round.json
+    [ ! -f "$f" ] || files+=("$f")
+  done
+  jq -nc --arg mode "${2:-}" 'def version: [.round, .findingId, .decidedVersion] | tojson;
+    input as $plan
+    | INDEX($plan.incorporatedFindings[]?; version) as $saved
+    | [inputs | .round as $round | .findings[]? | select(.disposition.state == "accept")
+       | {round: $round, findingId: .id, decidedVersion: (.decided // 0)} as $key
+       | {key: $key, finding: ., pending: ($saved[$key | version] == null)}] as $accepted
+    | if $mode == "list" then ($accepted | map(select(.pending) | .key)) as $pending
+        | $plan + {unappliedFindings: $pending, unappliedCount: ($pending | length)}
+      else $accepted end' "$PLANS/$1/plan.json" "${files[@]}"
+}
+
 # <id> <run> <answer> <usd of the run, JSON>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
 # jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
 # name the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
