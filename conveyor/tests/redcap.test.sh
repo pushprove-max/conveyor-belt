@@ -102,6 +102,9 @@ answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 m
   [ "$(loop snapshot --fresh | jq -c '[.belt[] | [.issue, .beyond]]')" = '[[1,null],[0,"main is red"]]' ] \
     || fail "the snapshot's belt does not carry the slot beyond the cap: $(loop snapshot --fresh | jq -c '[.belt[] | [.issue, .beyond]]')"
   : > "$STUB/go0"
+  # The first repair can spend the shared wait on review, tests and landing before the loop picks the second.
+  wait_until "jq -e 'select(.step == \"landed\")' \"\$ST/cards.jsonl\" >/dev/null" 'cat "$STUB/run.out"' \
+    || fail "the first fix card did not land: $(st '"\(.card) \(.step) \(.reason)"' | tr '\n' ,)"
   wait_until "[ \"\$(st 'select(.step == \"landed\" or .step == \"blocked\") | \"\\(.card[-1:]) \\(.step)\"' | tr '\n' ,)\" = '0 landed,0 blocked,' ]" 'cat "$STUB/run.out"' \
     || fail "the first fix card did not land, then the second take the slot beyond the cap and block: $(st '"\(.card) \(.step) \(.reason)"' | tr '\n' ,)"
   [ -e "$STUB/building.0b" ] || fail "the second fix card did not build: $(st '"\(.card) \(.step) \(.reason)"' | tr '\n' ,)"
