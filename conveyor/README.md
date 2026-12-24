@@ -527,8 +527,11 @@ check, with a line naming these commands. `conveyor.sh control judge on` switche
 that holds findings before the card acts on it, and marks each finding accepted, declined or outside with a one-line
 reason. It declines a finding only when its proof cannot happen with what the project really
 runs, its claim is wrong, its defect is already fixed on main, or, at a level that `control judge rare` names (below), it is a rare case. A real defect in code that the card neither changed nor broke is never
-declined for that: the judge marks it outside. It becomes an `OUTSIDE:` line of the review, with no fix round for
-this card, and a review with no accepted finding is a GO. When the card lands, each outside finding is filed as a
+declined for that. If it proves that an active Done-when item fails, the judge accepts it and names the item.
+Otherwise the judge marks it outside. A missing confirmation gives accepted findings a fix round even
+when they would go to a list or end the review at P2 or P3. If a GO still lacks a confirmation after the retry,
+the fix session gets the `OUTSIDE:` findings and the missing items, within the usual round limit.
+When the card lands, each remaining outside finding is filed as a
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is. A card
 at the follow-up depth cap files no follow-up: a P0 or P1 gets a card of its own, which the card's filed
 line does not name. That card goes in the queue, or is filed held with its `Cost to every card:` line when the finding
@@ -557,7 +560,8 @@ the review ends the loop with `new-p2`, and its findings are filed. A review aft
 review with only P3 findings, or a review after the session went cold ends the loop with `new-p2`. This does not occur if another reason ends the loop at that review: `max-reviews` at
 its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
-causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
+causes it, such as a caller the change breaks, or when it proves that an active Done-when item fails.
+For a finding outside the diff, the judge names the changed line or the item. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
 on main, and the reason says which, and why. "Rare case" is no reason to decline, except at a level that `control judge rare` names (below). A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real defect at its level: "only a test gap" and "hypothetical" are no reason to decline it. A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm` finding for the judge, as for the reviewer. A style-only copy is a P2 `harm` finding. Each names the canonical file and line and proves it serves the same contract. A thin wrapper that delegates to the canonical implementation is valid. The judge starts the reason of each decline with its kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case` (where the setting allows it), `not this change` or `other`. When a fix makes an accepted finding untrue, the judge declines it with `claim wrong` and states what the fix changed. A finding that repeats an earlier declined one is declined as a repeat, with the earlier kind, when the earlier decline's kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main. A repeat is the same claim about the same code with only a value in its proof different (a width, a count, a name, a time). The judge is also given the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of those, or of a decline of the kind `not this change`, gets its earlier ruling again, and its reason starts with the earlier kind and names the earlier finding by `file:line`. A repeat of a finding declined with another kind, or with no kind, is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. A P3 finding (a real but minor defect, such as a
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no

@@ -513,8 +513,11 @@ On both `GO` and `NO-GO`, the reviewer writes `DONE-WHEN: D<n> holds` for each a
 They report any item they cannot confirm as a finding. Items keep their original numbers when Conveyor withdraws one
 or owns it outside the sandbox.
 A `GO` requires all confirmations, even if the judge declines every finding or Conveyor sets aside all P3 findings.
-If the reviewer gives a `GO` without all confirmations, Conveyor tries once more. If the second `GO` also lacks
-a confirmation, Conveyor blocks the card. The same confirmations must be present for a saved `GO` to stand.
+With a confirmation missing, accepted findings get a fix round even at P2 or P3. If a `GO` lacks a
+confirmation, Conveyor tries once more. If the review still gives a `GO` with a missing confirmation and an
+`OUTSIDE` finding, Conveyor sends the finding and the missing item to the fix session, even with P3 off.
+The usual round limit applies. Without such a finding, the missing confirmation blocks the card.
+The same confirmations must be present for a saved `GO` to stand.
 
 Conveyor owns any Done-when item that asks only that a full-suite command passes, such as `test.full`, `test.main`,
 a `test.wholeCommands` runner with no case named, `test.command` (when it is not `test.changed` or `test.checkCommand`),
@@ -1332,7 +1335,9 @@ kind and names the earlier finding by `file:line`. A repeat of a finding decline
 is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. The
 reviewer's list of findings not to raise holds only lines of those three kinds.
 
-A real defect that the card's change did not cause is never declined for that. The judge marks it `OUTSIDE`. The card
+When a finding proves that an active Done-when item fails, the judge accepts it and names the item in the reason.
+This applies even to unchanged code and takes precedence over an earlier `OUTSIDE` ruling.
+The judge marks other real defects that the change did not cause `OUTSIDE`. The card
 gets no fix round for it and lands as its other findings let it. When the card lands, the finding is filed as a
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last `NO-GO` is. The
 Board shows such a finding with the mark "Outside the change". Its **Judge's reason** says "Filed as a follow-up" with

@@ -60,8 +60,8 @@ reviewactive() { # <issue json>
 reviewholds() { # <review file>
   jq -Rnc --arg re "$DWHOLD" '[inputs | select(test($re)) | capture("DONE-WHEN: D(?<n>[1-9][0-9]*) holds").n | tonumber] | unique' "$1"
 }
-reviewmissing() { # <review file> <active Done-when numbers>
-  [ "$2" != '[]' ] && [ "$(verdict "$1")" = GO ] || return 0
+reviewmissing() { # <review file> <active Done-when numbers> [before the judge turns NO-GO into GO]
+  [ "$2" != '[]' ] && { [ -n "${3:-}" ] || [ "$(verdict "$1")" = GO ]; } || return 0
   reviewholds "$1" | jq -r --argjson active "$2" '$active - . | map("DONE-WHEN: D\(.) holds") | join(", ")'
 }
 reviewverdict() { # <review file> <active Done-when numbers>
@@ -389,13 +389,13 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # tokens, usage, accepted: [{n, finding, place, reason, cost, effect, round1 (below)}], declined: [{n, finding, place, reason, kind (when its reason starts with one)}], outside: [{n, finding, place, reason, effect}],
 # selfheals: [{n, finding, place, reason, effect, cost (an accepted one's), outside (true for an OUTSIDE one)}] (below), back: the lines of the fix round's findings it was given, when it was given any, read: when the declined list it was given was read}; n is the
 # finding's number as the judge was given it (its F<n>), and cost is what the judge wrote after "Cost to every card:",
-# which every accepted finding the judge decided has: cost is null on a finding the judge gave no line for that could
-# be read, which is kept in accepted for the fix round but is not accepted.
+# which every ACCEPT line needs. A finding kept for the fixer without a readable decision or after an OUTSIDE
+# ruling with a missing hold has no cost from the judge.
 # Each finding reaches the judge marked with its place: inside the card's diff (any file:line it names, a path under the worktree read as one in it, is a
 # line the staged change adds or changes, or one of the two lines a removal sits between, or its file is one the
 # change deletes or changes as binary), outside it (an unchanged line beside a changed one too), or none (it
-# names no file:line). One outside it is accepted when the card's change causes it, and answered OUTSIDE when it is real
-# but the change did not cause it.
+# names no file:line). A real defect outside it is accepted when the change causes it or it breaks an active
+# Done-when item. A missing hold keeps accepted findings for the fixer, or OUTSIDE findings if the retry leaves none.
 # The control record's judgeAlways (`control judge always <kind>...`) lists the finding kinds that are always accepted: the reviewer tags a finding of one with
 # its kind right after its level (KINDS; the same word anywhere else in the finding is no tag), and a tagged finding is accepted whatever the judge says, wherever it is.
 # The judge runs on the seat judgeseat() names (the reviewer's CLI too, when the control record sets it; left at
@@ -448,13 +448,15 @@ you cannot tell yet whether a claim is right or a proof can happen, read the cod
 reason to decline.
 Each finding is marked with its place: `inside the diff` (its file and line are in the staged change), `outside the
 diff` (they are not) or `no place` (it names no file and line). A finding also carries `proof line: match` (the code line its proof quotes is the line of the staged change), `differs` (the line is other text or does not exist) or `none` (it quotes no line): for `differs` or `none`, read the code before you accept it, and decline it as `claim wrong` when the code does not do what the finding says.
-Answer OUTSIDE for a real defect that this card'"'"'s change did not cause: code the card neither changed nor broke.
+If a real finding proves that an active Done-when item does not hold, answer ACCEPT and name D<n> in the reason.
+This takes precedence over repeat rulings and applies even to code the card neither changed nor broke.
+Answer OUTSIDE for any other real defect that this card'"'"'s change did not cause.
 The card lands without a fix for it, and the finding is filed as a follow-up of the card. A finding is real when
 its proof can happen with what the project really runs and its claim is right. "Not about this card'"'"'s change" is
-never a reason to decline a real finding: answer OUTSIDE for it.
+never a reason to decline a real finding.
 Accept a finding only when all of these hold. One rule holds at every level, P0 to P3:
-- It is inside the diff, or the card'"'"'s change causes it: a caller or dependant the change breaks. For one outside the
-  diff, the reason names the changed line that causes it.
+- It breaks an active Done-when item, is inside the diff, or the card'"'"'s change causes it. For one outside the
+  diff, the reason names the item or the changed line that causes it.
 - Its proof can happen with what the project really runs: its real config, commands and inputs. Decline a proof that
   needs a stub built to misbehave, or a setup the project does not have.
 <rare>
@@ -472,7 +474,7 @@ A finding already declined or ruled OUTSIDE on a card of this issue (listed befo
 the same claim about the same code, with only a value in its proof different (a width, a count, a name, a time). A repeat is declined, with the earlier kind, when that kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main.
 A repeat of an OUTSIDE ruling, or of a decline of the kind `not this change`, gets its earlier ruling again: answer OUTSIDE (or DECLINE) as before, and the reason starts with the earlier kind and names the earlier finding by its file:line.
 When the earlier kind is `rare case`, `other` or none, or a fix round of this card changed the lines the finding names since that ruling (the lines marked `the code before the last fix round` or `the code at the first ruling` show the earlier code), judge the finding from the code, as a new finding.
-Answer OUTSIDE for a real finding of any level that the change did not cause, also when its proof needs an uncommon input or timing.
+The same Done-when and OUTSIDE rules apply at every level, even for an uncommon input or timing.
 A finding marked `always accepted` is of a kind the project always accepts: answer ACCEPT for it. It is accepted
 whatever you answer, so its line always ends with its `Cost to every card:`.
 '"$HARMRULE"'
@@ -787,11 +789,24 @@ def refused($d; $e):
          or ($kind == "other" and ($p | IN("P2", "P3")))
          or ($kind == "rare case" and ($p | IN($rare[]))) | not)
     else $d.d == "OUTSIDE" and ($e | IN($k[])) and (listable | not) end;'
+# Give an incomplete GO its retry before taking findings back from the lists or OUTSIDE.
+JUDGEHOLDS='def accepted: .accept and (.undecided | not);
+  def kept: accepted and ($p3 != "false" or level != "P3");
+  if $missing == "" or ($hold != "" and all(.d[]; (kept | not) or .heals)) then .
+  elif any(.d[]; accepted or .outside) then
+    (any(.d[]; kept) | not) as $outside
+    | .missing = $missing | del(.every)
+    | .d |= map(if accepted or ($outside and .outside) then
+        (if .outside then .reason = "Missing \($missing). Judge ruled OUTSIDE: \(.reason)" | .cost = null else . end)
+        | .accept = true | .round1 = true | .effect = "harm" | del(.outside, .heals, .heal)
+      else . end)
+  else . end'
 # Rewrites <worktree>.review from <source> with each ruled line marked DECLINED, OUTSIDE or SELFHEALS, and VERDICT GO if none remain.
 judgerewrite() { # <worktree> <source review> <decisions file>
   jq -rRn --slurpfile d "$3" '($d[0].d | map(select((.accept | not) or .heals))) as $no | ($d[0].d | all((.accept | not) or .heals)) as $go
     | inputs | . as $l | gsub("^[[:space:]]+|[[:space:]]+$"; "") as $s | ([$no[] | select(.finding == $s)] | first) as $x
     | if $x then "\(if $x.heals then "SELFHEALS" elif $x.outside then "OUTSIDE" else "DECLINED" end): \($s) (judge: \(if $x.heals then "\($x.effect): " else "" end)\($x.reason))"
+      elif $d[0].missing and startswith("VERDICT:") then "Status: Check the missing \($d[0].missing)", "VERDICT: NO-GO"
       elif $go and startswith("VERDICT:") then "VERDICT: GO" else $l end' "$2" > "$1.review.new" \
     && mv -f "$1.review.new" "$1.review"
 }
@@ -855,7 +870,7 @@ judgecommit() { # <card> <issue> <worktree> <fields json>
 # The review beside the worktree, judged: prints the review's fields, with judge (above) when the judge was asked.
 # The judge is the light one (judgelight()) when the record sets one and lightok() holds, else the
 # judge seat (judgeseat()). With JUDGEHOLD=1, side effects wait in <worktree>.judge.hold for judgecommit().
-judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees>]]]
+judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the ruling trees> [<active Done-when numbers>]]]]
   local wt=$3 ja before outside readat j why f back fu area r1 light stood='' je='' jr rare
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
     || { if [ -n "${JUDGEHOLD:-}" ]; then jq -cn --arg w "${REVIEWWHOLE:-}" '{stood: true, whole: $w}' > "$wt.judge.hold"; else healsstood "$1" "$2" "$wt"; fi; printf '%s\n' "$5"; return 0; }
@@ -863,20 +878,26 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   # which its self-heals list entries keep; r1: this is a later review of the card, not its first (an earlier review line of the card with a verdict). With unreadable records, keep the first review protections.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
   area=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"${6:-null}" 2>/dev/null) || area=''; r1=$(stdb ask card "$1" 2>/dev/null | jq -rn --arg c "$1" '[inputs | objects | select(.card == $c and .step == "review" and (.result | IN("GO", "NO-GO")))] | if length > 0 then "1" else "" end' 2>/dev/null) || r1=''
+  local missing='' brief=$4
+  if [ "${9:-[]}" != '[]' ]; then
+    brief+=$'\n\n'"Active Done-when items: $9"
+    missing=$(reviewmissing "$wt.review" "$9" before)
+  fi
   rare=$(judgerare)
   readat=$(clock); before=$(judgeprevious "$1" "$2")
   back=$(fixedbefore "$wt"); [ -z "$back" ] || back+=$'\n\n'; outside=$(outsideruled "$1" "$2"); [ -z "$outside" ] || outside+=$'\n\n'
   if ! { judgemarks "$wt" "$ja" > "$wt.judge.marks" && jq -e 'length > 0' "$wt.judge.marks" > /dev/null; } 2>/dev/null; then
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
-    ! { if ! light=$(judgelightfor "$wt"); then j=$light; false; else j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt "$rare")" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; fi; }; then stood=1
+    ! { if ! light=$(judgelightfor "$wt"); then j=$light; false; else j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt "$rare")" "$brief"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; fi; }; then stood=1
   # What it said of each finding: its last decision line, an accepted one with its reason and cost,
   # else the finding is accepted. Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its last decision line. A line for no finding of the
   # review is dropped. A line's bullet or list number (`- `, `1. `, `1) `) is not read. None read at all fails the answer. An always-accepted kind beats a decline and an OUTSIDE.
   # An ACCEPT or OUTSIDE reason's leading kind (`harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`)
   # is its effect, taken off the reason (HARMRULE); heals marks the ones that go to a list (above, and HEALSEVERY). After `self-heals:`, a word of healways() and a colon is its heal, taken off too (any other word stays in the reason).
-  elif ! jq -cn --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --argjson rare "$rare" --arg seen "$SEENRX" --arg fu "$fu" --arg r1 "$r1" --argjson k "$LISTKINDS" --argjson hw "$(healways || echo '[]')" "$JUDGELIMITS"'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
+  elif ! jq -cn --arg missing "$missing" --arg hold "${JUDGEHOLD:-}" --arg p3 "${reviewp3:-}" \
+    --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --argjson rare "$rare" --arg seen "$SEENRX" --arg fu "$fu" --arg r1 "$r1" --argjson k "$LISTKINDS" --argjson hw "$(healways || echo '[]')" "$JUDGELIMITS"'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
       ($a | split("\n") | map(gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*]+$"; "") | select(test("^F[0-9]+")))) as $said
       | ($said | map(capture(rx))) as $all
       | ($m[0] | map(. as $x | [$all[] | select((.n | tonumber) == $x.n)] as $d
@@ -904,7 +925,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
           // {n: $x.n, finding: $x.finding, place: $x.place, accept: true, undecided: true, reason: "the judge gave no line for this finding that could be read", cost: null}))) as $s
       | ($fu == "" and any($s[]; .accept) and all($s[] | select(.accept); listable and (.effect | IN($k[]))) and (any($s[]; .round1) | not)) as $every
       | if all($s[]; .undecided) then error("none") else {whole: (all($s[]; .undecided | not) and ($all | length) == ($said | length) and ($all | unique_by(.n | tonumber) | length) == ($s | length)),
-        d: (if $every then $s | map(if .accept then .heals = true else . end) else $s end)} + (if $every then {every: true} else {} end) end' > "$wt.judge.said" 2>/dev/null; then
+        d: (if $every then $s | map(if .accept then .heals = true else . end) else $s end)} + (if $every then {every: true} else {} end) end
+      | '"$JUDGEHOLDS" > "$wt.judge.said" 2>/dev/null; then
     j=$(jq -c --rawfile r "$wt.judge" '. + {failed: "the answer of the judge holds no decision line that could be read", decided: 0, raw: ($r | .[-2000:])}' <<<"$j"); stood=1
   elif [ -n "${JUDGEHOLD:-}" ]; then
     if ! guardsaid "$wt" || ! cp "$wt.review" "$wt.review.pre" 2>/dev/null; then
@@ -942,13 +964,16 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
 # Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, is under its reviewsmin reviews, has minorstop off or has a harm P2 while its build session is warm and has not had that warm round yet (afterreview()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
-# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each becomes a line
+# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each except a finding kept for a missing hold becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the
 # first [P<n>] it names, as donewhen.sh counts() reads it. A review with no verdict is left as it is.
-minor() { # <worktree>
-  [ "$(ctl 2>/dev/null | jq -r '.rules.P3' 2>/dev/null)" = false ] && [ "$(verdict "$1.review")" != none ] || return 0
-  jq -rRn --arg nf "$NOTFINDING" 'def p3: (test($nf) | not) and (capture("\\[(?<p>P[0-3])\\]").p // "P1") == "P3";
+minor() { # <worktree> [review fields [P3 rule]]
+  [ "${3-$(ctl 2>/dev/null | jq -r '.rules.P3' 2>/dev/null)}" = false ] && [ "$(verdict "$1.review")" != none ] || return 0
+  # Keep P3 findings sent to the fixer for a missing hold.
+  jq -rRn --arg nf "$NOTFINDING" --argjson fields "${2:-null}" '
+    [$fields.judge.accepted[]? | select(.round1 and .effect == "harm") | .finding] as $keep
+    | def p3: (test($nf) | not) and (capture("\\[(?<p>P[0-3])\\]").p // "P1") == "P3" and (gsub("^[[:space:]]+|[[:space:]]+$"; "") | IN($keep[]) | not);
     [inputs] as $l | ($l | any(p3) and all(p3 or test($nf))) as $go
     | $l[] | if p3 then "MINOR: " + sub("^[[:space:]]+"; "") elif $go and startswith("VERDICT:") then "VERDICT: GO" else . end' "$1.review" > "$1.review.new" \
     && mv -f "$1.review.new" "$1.review" || { rm -f "$1.review.new"; echo "conveyor: the P3 findings of $1 could not be listed as minor; they count as findings" >&2; }
