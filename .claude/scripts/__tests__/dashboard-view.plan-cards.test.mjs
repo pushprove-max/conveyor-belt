@@ -119,7 +119,7 @@ test('Empty Trash hides when empty, disables read-only, confirms count, purges s
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ...reply(list)(), headers: new Map([['X-Plan-Access', access]]) });
   w.fetch = (url, opt) => {
-    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !url.startsWith('api/plans/')) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     posts.push([url, body]);
     const id = /^api\/plans\/([0-9a-f]{12})\/purge$/.exec(url)?.[1];

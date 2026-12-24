@@ -3,14 +3,64 @@
 (() => {
   'use strict';
   const drafts = new Map();
-  const reads = new Map();  // repo -> {list, failed, busy, again, at}: its plan list as last read
+  const reads = new Map();  // repo -> last plan list and refresh state
   const fresh = { source: 'prompt', record: '', brief: '', idea: '', issueQuery: '', issues: null, planner: null, briefTouched: false, startError: '', startRepo: '' };
   const blank = Object.fromEntries(Object.entries(fresh).filter(([k]) => k !== 'issues' && k !== 'planner'));
   const draftOf = (repo) => {
     if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, waitBrief: '', ...fresh, armed: null, note: null, busy: false, live: null, dec: {}, talk: {}, reseat: {} });
     return drafts.get(repo);
   };
-  const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
+  const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0, seq: 0, failures: 0 }); return reads.get(repo); };
+  const retryMs = (failures) => [2000, 4000, 8000, 30000][Math.min(failures, 4) - 1];
+  const json = (res) => {
+    if (!res.ok) throw new Error(`the server answered ${res.status}`);
+    return res.json();
+  };
+  // Keep the deadline through the body read. A follower can also cancel its own request.
+  async function get(url, consume = json, owner) {
+    const ac = new window.AbortController();
+    const signal = owner ? window.AbortSignal.any([owner, ac.signal]) : ac.signal;
+    const timer = window.setTimeout(() => ac.abort(new Error('Plan read timed out after 25 seconds')), 25000);
+    try {
+      const res = window.DASH_APP.goLogin(await window.fetch(url, { signal }));
+      return await consume(res);
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  async function readNow(repo, poll, notifyCompleted) {
+    const r = readOf(repo), seq = ++r.seq;
+    let transient = true;
+    try {
+      await get(`api/plans?repo=${encodeURIComponent(repo)}&includeTrash=1`, async (res) => {
+        if (!res.ok) {
+          transient = res.status >= 500 || res.status === 408 || res.status === 429;
+          throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
+        }
+        const list = await res.json();
+        if (seq !== r.seq) return;
+        transient = false;
+        if (!Array.isArray(list) || list.some((p) => !p || typeof p.id !== 'string' || !p.id)) throw new Error('Invalid plan list');
+        const prevList = r.list;
+        r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
+        r.noRelease = res.headers?.get('X-Plan-Release') !== 'write';
+        r.list = list;
+        r.failures = 0;
+        r.stale = r.failed = null;
+        const dr = draftOf(repo);
+        if (dr.wait && list.some((x) => x.id === dr.wait)) { dr.wait = null; dr.waitBrief = ''; }
+        notifyCompleted(repo, prevList, list);
+      });
+    } catch (e) {
+      if (seq !== r.seq) return;
+      const reason = e.message || String(e);
+      r.failures++;
+      r.stale = poll && transient && r.list && r.failures === 1 ? reason : null;
+      r.failed = r.stale ? null : reason;
+    } finally {
+      if (seq === r.seq) r.at = Date.now();
+    }
+  }
   const discardDraft = (dr) => Object.assign(dr, blank, { shots: [], shotError: '', discardConfirm: false });
   const targetRepoOf = (dr, view) => view.steering
     ? (view.repos.includes(dr.startRepo) ? dr.startRepo : '') : view.repo;
@@ -99,5 +149,5 @@
     el.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' ', label);
     return el;
   }
-  window.PLAN_STATE = { selected, subbar, draftOf, readOf, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint };
+  window.PLAN_STATE = { selected, subbar, draftOf, readOf, readNow, get, retryMs, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint };
 })();

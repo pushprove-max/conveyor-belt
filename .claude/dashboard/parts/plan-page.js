@@ -19,40 +19,21 @@
   const shows = (el, repo) => Boolean(el.firstChild && el.firstChild.dataset && el.firstChild.dataset.repo === repo);
   // The page drawn again, if it still shows project repo's workspace.
   const redraw = (repo) => { if (view && view.repo === repo && shows(view.el, repo)) paint(); };
-  // Project repo's plan list read now into its read: a promise that ends once it is kept, or its failure is.
-  function readNow(repo) {
-    const r = readOf(repo);
-    return window.fetch(`api/plans?repo=${encodeURIComponent(repo)}&includeTrash=1`)  // the server answers with Cache-Control: no-store
-      .then(async (res) => {
-        if (!res.ok) throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
-        const list = await res.json();
-        if (!Array.isArray(list) || list.some((p) => !p || typeof p.id !== 'string' || !p.id)) throw new Error('Invalid plan list');
-        const prevList = r.list;
-        r.readOnly = res.headers?.get('X-Plan-Access') !== 'write';
-        r.noRelease = res.headers?.get('X-Plan-Release') !== 'write';
-        r.list = list;
-        r.failed = null;
-        const dr = draftOf(repo);
-        if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) { dr.wait = null; dr.waitBrief = ''; }  // the started plan is read: no more wait
-        notifyCompleted(repo, prevList, list);
-      }).catch((e) => { r.failed = (e && e.message) || String(e); })
-      .finally(() => { r.at = Date.now(); });
-  }
   // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
   // still shows that project's workspace, a run live in it is followed (followLive()), and the page's timer is set again
   // from the list read (tick()). A read asked for again while one runs (after a start) runs once it ends.
-  function load(repo) {
+  function load(repo, poll = true) {
     const r = readOf(repo);
     if (r.busy || (view?.repo === repo && view.missingHost)) return;
     if ((r.at && Date.now() - r.at < READ_MS) || typeof window.fetch !== 'function') return;
     r.busy = true;
-    readNow(repo).finally(() => {
+    window.PLAN_STATE.readNow(repo, poll, notifyCompleted).finally(() => {
       r.busy = false;
       const missing = view?.repo === repo && view.missingHost;
       if (r.again && !missing) {
         r.again = false;
         r.at = 0;
-        load(repo);
+        load(repo, false);
       } else {
         if (missing) r.again = false;
         (r.waits || []).splice(0).forEach((fn) => fn());
@@ -95,7 +76,7 @@
     halt();
     if ((!inView() && !watchAway()) || view?.missingHost || typeof window.fetch !== 'function') return;
     const g = gen, { repo } = view, r = readOf(repo);
-    const every = draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
+    const every = r.failures ? window.PLAN_STATE.retryMs(r.failures) : draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
     ticking = true;
     timer = window.setTimeout(() => {
       if (g !== gen) return;
@@ -159,8 +140,8 @@
     return new Promise((done) => {
       if (!r.busy && (typeof window.fetch !== 'function' || (view?.repo === repo && view.missingHost))) return done();
       (r.waits = r.waits || []).push(done);
-      if (r.busy) { r.again = true; return; }
-      r.at = 0; load(repo);
+      if (r.busy) { r.seq++; r.again = true; return; }
+      r.at = 0; load(repo, false);
     });
   }
   function button(h, text, cls, id, off, fn) {
@@ -528,7 +509,7 @@
         const text = String(t || '').trim() || `The server answered ${res.status}.`;
         st.pre = null;
         if (!res.ok && res.status !== 409) { dr.note = { word: 'not checked', tone: 'bad', text }; return null; }
-        return readNow(repo).then(() => {
+        return reread(repo).then(() => {
           const r = readOf(repo), latest = plansIn(r).find((x) => x.id === p.id) || {}, now = latest.planRev;
           const key = window.PLAN_FILE.preKey(latest);
           const kept = !r.failed && now === rev && key === before;
@@ -565,9 +546,10 @@
     const request = { repo, loading: true };
     dr.issues = request;
     try {
-      const res = await window.fetch(`api/plans/issues?repo=${encodeURIComponent(repo)}`);
-      if (!res.ok) throw new Error((await res.text()).trim() || `The server answered ${res.status}.`);
-      const data = await res.json();
+      const data = await window.PLAN_STATE.get(`api/plans/issues?repo=${encodeURIComponent(repo)}`, async (res) => {
+        if (!res.ok) throw new Error((await res.text()).trim() || `The server answered ${res.status}.`);
+        return res.json();
+      });
       if (!Array.isArray(data?.issues)) throw new Error('Invalid issue list.');
       request.rows = CT().planRecords(data.issues);
     } catch (e) {
@@ -740,7 +722,7 @@
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
     const locked = Boolean(dr.busy || r.failed || r.readOnly || view?.missingHost);
-    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
+    const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo, false); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -763,7 +745,7 @@
     } else {
       canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
       if (dr.budgetDialog && plan && dr.budgetDialog.id === plan.id) canvas.append(window.PLAN_ACTIONS.budgetDialog(h, ctx, repo, plan, dr, api));
-      if (r.failed || r.readOnly || view?.missingHost) window.PLAN_LIST.lock(canvas, h, r, api);
+      if (r.stale || r.failed || r.readOnly || view?.missingHost) window.PLAN_LIST.lock(canvas, h, r, api);
     }
     return studio;
   }
@@ -828,7 +810,7 @@
   }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
     window.PLAN_FILE?.visibleRuleOf ? window.PLAN_FILE.visibleRuleOf(d) : null] : null);
-  const readSnap = (r) => [Array.isArray(r.list), r.failed || null, Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy)];
+  const readSnap = (r) => [Array.isArray(r.list), r.failed || r.stale || null, Boolean(r.stale), Boolean(r.readOnly), Boolean(r.noRelease), Boolean(r.failed && r.busy)];
   const draftSnap = (dr, current, active) => ({
     open: dr.open || null, wait: dr.wait || null, busy: Boolean(dr.busy), armed: armedSnap(dr.armed), note: noteSnap(dr.note),
     seat: current ? (dr.reseat?.[current.id] || null) : (dr.planner || null),

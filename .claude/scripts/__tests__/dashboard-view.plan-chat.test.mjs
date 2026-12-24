@@ -331,6 +331,20 @@ test('a click on the option shown as chosen is sent when the list read again hol
   assert.match(w.planPosts.filter((p) => /\/step$/.test(p.url)).map((p) => p.body.message).join('\n'), /D-02 \(Layout\): Option B/);
 });
 
+test('Stop remains usable after one stale poll and after the next poll locks writes', async () => {
+  const w = await page([{ ...PLAN, state: 'running' }]);
+  w.plansReply = () => ({ ok: false, status: 503, text: async () => 'Host busy' });
+  const stop = () => $(w, `#plan-stop-${PLAN.id}`);
+  for (const heading of [/Plan list is stale/, /Could not read plans/]) {
+    advance(w, 2000); await settle();
+    assert.match($(w, '.plan-studio').textContent, heading);
+    assert.equal(stop().disabled, false);
+  }
+  stop().click();
+  assert.equal(w.planPosts[0].url, `api/plans/${PLAN.id}/stop`);
+  await settle();
+});
+
 // A failed refresh must block stale choices until Retry list reads the stored pick.
 test('a failed list read disables picks and Send choices until Retry list succeeds', async () => {
   const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'A' }], decisionNames: ['d1'] }, w = await page([one]);

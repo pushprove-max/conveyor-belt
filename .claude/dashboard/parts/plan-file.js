@@ -300,8 +300,8 @@
   async function fetchSource({ plan: p, repo }, n) {
     const hint = 'Could not read this revision. Reload the page to try again.';
     try {
-      const res = await window.fetch(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`);
-      const source = res.ok && sourceOf(p, await res.json(), n);
+      const data = await window.PLAN_STATE.get(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`);
+      const source = sourceOf(p, data, n);
       if (source) return source;
     } catch (cause) {
       throw new Error(hint, { cause });
@@ -637,7 +637,7 @@
     if (was && !(was.failed && was.plan !== plan)) return was;
     const doc = { plan };
     docs.set(url, doc);
-    window.fetch(url).then((res) => {
+    window.PLAN_STATE.get(url, (res) => {
       if (!res.ok) throw new Error(`the server answered ${res.status}`);
       const type = res.headers?.get('Content-Type') || '';
       if (type.split(';')[0].trim() !== 'text/plain') throw new Error(`the server gave ${type || 'no type'}, not the source as text/plain: restart the Board's server`);

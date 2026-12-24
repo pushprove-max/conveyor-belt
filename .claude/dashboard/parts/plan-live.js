@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
-  const { draftOf, readOf } = window.PLAN_STATE;
+  const { draftOf, readOf, get, retryMs } = window.PLAN_STATE;
 
   function obsolete(p, live) {
     const r = readOf(live.repo);
@@ -33,7 +33,7 @@
     window.PLAN_ACTIONS.dropLive(dr);
     dr.cursor ||= {};
     if (dr.liveEvents?.[id]?.run !== run) (dr.liveEvents ||= {})[id] = { run, items: [] };
-    dr.live = { repo, id, run, ac: new window.AbortController(), cursor: dr.cursor[id] || 0 };
+    dr.live = { repo, id, run, ac: new window.AbortController(), cursor: dr.cursor[id] || 0, failures: 0 };
     readLog(api, repo, dr.live);
   }
 
@@ -66,12 +66,12 @@
     };
     if (missing()) return clear();
     if (!reading() || typeof window.fetch !== 'function') return;
-    window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`, { signal: live.ac.signal })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
+    get(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`, undefined, live.ac.signal)
       .then((j) => {
         if (missing()) return clear();
         if (!reading()) return;
         const { mine, newer, cleared } = logPage(dr, live, j);
+        live.failures = 0;
         const was = window.PLAN_ACTIONS.started(dr, live, mine);
         const evChanged = window.PLAN_ACTIONS.keepEvents(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
@@ -94,7 +94,7 @@
           if (dr.note && dr.note.text === text) dr.note.forLog = live;
           api.redraw(repo);
         }
-        live.timer = window.setTimeout(() => readLog(api, repo, live), LOG_MS);
+        live.timer = window.setTimeout(() => readLog(api, repo, live), retryMs(++live.failures));
       });
   }
 
@@ -104,8 +104,7 @@
     if (!plan || api.missingHost(repo) || (dr.talk[plan.id] && dr.talk[plan.id].at === at) || typeof window.fetch !== 'function') return;
     const { id } = plan, was = dr.talk[id] || { messages: null, failed: false }, token = { at, messages: was.messages, failed: was.failed };
     dr.talk[id] = token;
-    window.fetch(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
+    get(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
       .then((j) => {
         if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');

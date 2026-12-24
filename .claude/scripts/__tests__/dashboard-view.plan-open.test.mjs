@@ -112,6 +112,42 @@ async function onPlan(list, talk = null) {
   return w;
 }
 const reads = (w) => w.plansAsks.length;
+test('a stalled list body times out, then failed polls lock writes and back off until recovery', async () => {
+  const w = await onPlan([PLAN]), good = w.plansReply;
+  const rename = () => $(w, `#plan-rename-${PLAN.id}`);
+  let signal;
+  w.plansReply = (_, s) => {
+    signal = s;
+    return { ok: true, json: () => new Promise((resolve, reject) => s.addEventListener('abort', () => reject(s.reason))) };
+  };
+  advance(w, 30000); await settle();
+  advance(w, 24999);
+  assert.equal(signal.aborted, false);
+  advance(w, 1); await settle();
+  assert.equal(signal.aborted, true);
+  assert.match($(w, '.plan-studio').textContent, /Plan list is stale/);
+  assert.equal(rename().disabled, false);
+  w.plansReply = () => ({ ok: false, status: 503, text: async () => 'Host busy' });
+  for (const delay of [2000, 4000, 8000, 30000, 30000]) {
+    const before = reads(w);
+    advance(w, delay - 1);
+    assert.equal(reads(w), before);
+    advance(w, 1); await settle();
+    assert.equal(reads(w), before + 1);
+    assert.equal(rename().disabled, true);
+  }
+  w.plansReply = good;
+  advance(w, 30000); await settle();
+  assert.equal(rename().disabled, false);
+  w.plansReply = () => ({ ok: false, status: 401, text: async () => 'Login required' });
+  const before = w.navigations;
+  advance(w, 30000); await settle();
+  assert.equal(w.navigations, before + 1, 'an expired Plan GET must open login');
+  const count = reads(w);
+  advance(w, 2000); await settle();
+  assert.equal(reads(w), count + 1, 'recovery reset the failure count');
+});
+
 const RUNNING = { ...PLAN, state: 'running', run: 2, decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }] };
 
 // A stale list used to lose the selected plan and leave a stopped run on screen.
@@ -187,7 +223,7 @@ test('a failed read after a pick blocks another pick and sending stale choices',
   const dec = { decisions: [{ ...RUNNING.decisions[0], chosen: 'A' }], decisionNames: ['d1'] };
   const w = await onPlan([{ ...PLAN, ...dec }, { ...OLDER, ...dec }]), fetch = w.fetch, posts = [];
   w.fetch = (url, opt) => {  // a pick the host stores, or a turn it starts; the list read stays the shared fake's
-    if (!opt) return fetch(url, opt);
+    if (opt?.method !== 'POST') return fetch(url, opt);
     posts.push(url);
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('conveyor: plan: the decision stored') });
   };
@@ -565,7 +601,7 @@ test('Duplicate dismissals send nothing and duplicating a filed plan opens Decis
     filing: { state: 'done', issues: [{ number: 42 }] }, decisions: [{ ...RUNNING.decisions[0], chosen: 'A' }, d2], decisionNames: ['d1', 'd2'] };
   const w = await onPlan([p]), fetch = w.fetch, posts = [];
   w.fetch = (url, opt) => {
-    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !url.startsWith('api/plans/')) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     posts.push([url, body]);
     if (url.endsWith('/copy')) {
@@ -610,7 +646,7 @@ test('Rename dismissals send nothing, refusal keeps input and saved names reopen
   const p = { ...PLAN, title: 'Remember queue filters' }, w = await onPlan([p, OLDER]);
   const fetch = w.fetch, posts = [], rename = () => $(w, `#plan-rename-${p.id}`).click();
   w.fetch = (url, opt) => {
-    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !url.startsWith('api/plans/')) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     posts.push([url, body]);
     if (posts.length === 1) return Promise.resolve({ ok: false, status: 409, text: async () => 'Refused' });
@@ -653,7 +689,7 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
   const p = { ...PLAN, title: 'Queue filters for the old layout', spent: 0.32 }, w = await onPlan([p]);
   const fetch = w.fetch, posts = [], click = (id) => $(w, '#' + id).click();
   w.fetch = (url, opt) => {
-    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !url.startsWith('api/plans/')) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     posts.push([url, body.rev]);
     w.listNow = [{ ...p, planRev: body.rev + 1, deletedAt: url.endsWith('/delete') ? p.updated : null }];
@@ -695,7 +731,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   $(w, '#plan-back').click();
   const fetch = w.fetch, posts = [];
   w.fetch = (url, opt) => {
-    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !url.startsWith('api/plans/')) return fetch(url, opt);
     posts.push([opt.method, url, JSON.parse(opt.body)]);
     return Promise.resolve({ ok: true, status: 200, text: async () => 'dddddddddddd' });
   };
@@ -2315,7 +2351,7 @@ test('Edit limit opens budget modal, supports quick-add buttons, and posts /budg
   const w = await onPlan([plan]);
   const posts = [], fetch = w.fetch;
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans\//.test(url)) return fetch(url, opt);
     posts.push({ url, body: JSON.parse(opt.body) });
     w.listNow = [{ ...plan, planRev: 3, planusd: 20 }];
     return Promise.resolve({ ok: true, status: 200, text: async () => 'conveyor: plan: budget updated' });
@@ -2403,7 +2439,7 @@ test('Raise limit & continue keeps dialog open on /budget error and skips /resum
   const posts = [], fetch = w.fetch;
   let failBudget = true;
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans\//.test(url)) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     posts.push({ url, body });
     if (failBudget) return Promise.resolve({ ok: false, status: 409, text: async () => 'stale planRev' });

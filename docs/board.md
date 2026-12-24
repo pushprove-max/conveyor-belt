@@ -1277,7 +1277,9 @@ When **Trash** holds plans, a note reminds you that **Trash** does not auto-expi
 Use **+ Start New Plan** above the saved plans. A note under its heading explains that starting a plan reads the repository, proposes visual decisions and drafts issues, and that nothing writes to GitHub until you click **File**. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
 When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
 If the read fails, click **Retry list**.
-You can read the last list but cannot change plans until the next good read. Only admins can change plans.
+If one automatic check times out or the host is busy, the Board marks the last list as stale.
+You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
+If the Board cannot refresh the list after a change, it blocks further changes at once. Only admins can change plans.
 
 The top bar shows four plan steps: **1. Brief**, **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. **1. Brief** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **4. Preflight & File** once a draft exists to jump to preflight and filing. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Modify plan**.
@@ -1368,6 +1370,10 @@ While you can see the Plan page, it reads the plan list again by itself. It read
 plan, a review or a filing runs, and every 30 seconds when nothing runs. While a run is active, it also keeps checking
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
+
+The Board waits up to 25 seconds for each Plan read. After a failed check, it tries again in 2 seconds,
+then 4 seconds, then 8 seconds, then every 30 seconds. It returns to the usual interval as soon as a check succeeds.
+If your session expires, the Board opens the login page.
 
 The Board follows the log of the open plan. You can open another plan and send it a turn while the first
 planner runs. When you return, the Board reads the log from where it stopped.

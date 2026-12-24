@@ -472,6 +472,24 @@ test('Plan continues a stopped filing without a new preflight or duplicate reque
   assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 3 } }]);
 });
 
+test('Preflight queues behind the poll and ignores its obsolete plan list', async () => {
+  const plan = { ...PLAN, batchFresh: true };
+  const w = await page(plan), good = w.plansReply;
+  let finish;
+  w.plansReply = () => new Promise((resolve) => { finish = resolve; });
+  advance(w, 30000); await settle();
+  const count = w.plansAsks.length;
+  w.plansReply = good;
+  $(w, '#plan-preflight').click();
+  await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${ID}/preflight`);
+  assert.equal(w.plansAsks.length, count, 'no parallel list read');
+  finish({ ok: true, json: async () => [] });
+  await settle();
+  assert.equal(w.plansAsks.length, count + 1);
+  assert.ok($(w, '#plan-file-yes-2'), 'the older empty list must not close the open plan');
+});
+
 test('Confirm refuses filing if another reviewer changes the result at the same revision', async () => {
   const plan = { ...PLAN, batchFresh: true };
   const w = await page(plan);
@@ -719,7 +737,7 @@ test('Plan clarifies badges with tooltips, removes MOCKUPCTL, and unifies green 
     if (url.startsWith('plan/mockup?')) {
       return Promise.resolve({ ok: true, status: 200, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' });
     }
-    if (opt && /^api\/plans\//.test(url)) {
+    if (opt?.method === 'POST' && /^api\/plans\//.test(url)) {
       return Promise.resolve({ ok: true, status: 200, text: async () => 'OK' });
     }
     return origFetch(url, opt);
@@ -1386,7 +1404,7 @@ test('Plan shows File and queue button with counts, sends queue: true, disables 
   noRel.plansReply = () => ({ ok: true, status: 200,
     headers: new noRel.Headers({ 'X-Plan-Access': 'write', 'X-Plan-Release': 'read' }),
     json: () => Promise.resolve([{ ...PLAN, batchFresh: true }]) });
-  noRel.fetch = (url, opt) => (!opt || !/^api\/plans\//.test(url) ? origFetch(url, opt)
+  noRel.fetch = (url, opt) => (opt?.method !== 'POST' || !/^api\/plans\//.test(url) ? origFetch(url, opt)
     : Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('OK') }));
   deliver(noRel, full());
   await settle(); await settle();
@@ -1479,7 +1497,7 @@ test('Plan recovery buttons keep queue: true on a stopped queued filing and disa
   noRel.plansReply = () => ({ ok: true, status: 200,
     headers: new noRel.Headers({ 'X-Plan-Access': 'write', 'X-Plan-Release': 'read' }),
     json: () => Promise.resolve([stopped]) });
-  noRel.fetch = (url, opt) => (!opt || !/^api\/plans\//.test(url) ? origFetch(url, opt)
+  noRel.fetch = (url, opt) => (opt?.method !== 'POST' || !/^api\/plans\//.test(url) ? origFetch(url, opt)
     : Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('OK') }));
   deliver(noRel, full());
   await settle(); await settle();
