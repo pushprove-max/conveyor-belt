@@ -82,8 +82,8 @@ if len(matches) == 1:
 ' "${HERE%/lanes}" "$HOSTF" "$main"
 }
 
-resolve_lane_cfg() { # <create|exec> <models> <want_cli> <want_model> <want_effort>
-  local mode=$1 models=$2 want_cli=$3 want_model=$4 want_effort=$5 pack_lane
+resolve_lane_cfg() { # <create|exec> <want_cli> <want_model> <want_effort>
+  local mode=$1 want_cli=$2 want_model=$3 want_effort=$4 pack_lane
   pack_lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
   host_repo=$(resolve_host_repo) || return 1
   lane=$(python3 -IS -c '
@@ -134,7 +134,7 @@ print("" if err == "missing" or cfg is None else json.dumps(cfg))
     return 1
   fi
   [ -z "$want_effort" ] || research_check_effort "$cli" "$want_effort" || return 2
-  research_check_model "$mode" "$models" "$cli" "$model" "$want_model" || return 1
+  research_check_model "$cli" "$model" || return 1
   if [ "$mode" = create ] && [ -n "$want_cli$want_model$want_effort" ]; then
     research_check_listed_model "$cli" "$model" "${agy_effort:-}" || return 1
   fi
@@ -178,11 +178,11 @@ research_new_folder() { # <main checkout>
   return 1
 }
 
-prepare() { # <create|exec> <models in force> [want_cli] [want_model] [want_effort] [new_folder]
-  local mode=$1 models=$2 want_cli=${3:-} want_model=${4:-} want_effort=${5:-} new_folder=${6:-} pack lane_cli pin shim jail pd err b cfg branch count host_repo=''
+prepare() { # <create|exec> <want_cli> <want_model> <want_effort> [new_folder]
+  local mode=$1 want_cli=$2 want_model=$3 want_effort=$4 new_folder=${5:-} pack lane_cli pin shim jail pd err b cfg branch count host_repo=''
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
-  resolve_lane_cfg "$mode" "$models" "$want_cli" "$want_model" "$want_effort" || return $?
+  resolve_lane_cfg "$mode" "$want_cli" "$want_model" "$want_effort" || return $?
   [ -z "${skipped:-}" ] || return 0
   # The project's engine: the pin, or the current engine on this machine of a pack that follows the plugin's main.
   pin=$("$HERE/../lib/pack.sh" get plugin.commit "$pack") || return 1
@@ -300,13 +300,12 @@ parse_lane_flags() { # <create|exec> <usage> <flag args...>
   fi
 }
 
-create() { # <models in force> [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
-  local usage="usage: research.sh create <models in force> [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]"
-  local models=${1:-} want_cli='' want_model='' want_effort='' new_folder='' perm_mode=auto choice='' created_w='' rc=0
+create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
+  local usage="usage: research.sh create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]"
+  local want_cli='' want_model='' want_effort='' new_folder='' perm_mode=auto choice='' created_w='' rc=0
   local main lane w ld f empty cli model effort agy_effort='' settings='' launch=() skipped=''
-  [ "$#" -eq 0 ] || shift
   parse_lane_flags create "$usage" "$@" || return 2
-  prepare create "$models" "$want_cli" "$want_model" "$want_effort" "$new_folder" || rc=$?
+  prepare create "$want_cli" "$want_model" "$want_effort" "$new_folder" || rc=$?
   if [ "$rc" != 0 ]; then
     [ -z "$created_w" ] || tadrop "$created_w"
     return "$rc"
@@ -328,14 +327,12 @@ create() { # <models in force> [--cli <cli>] [--model <model>] [--effort <effort
   printf '\n'
 }
 
-execlane() { # <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]
-  local usage="usage: research.sh exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]"
-  if [ "$#" -lt 1 ]; then echo "$usage" >&2; return 2; fi
-  local models=$1 want_cli='' want_model='' want_effort='' perm_mode=auto
+execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]
+  local usage="usage: research.sh exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>]"
+  local want_cli='' want_model='' want_effort='' perm_mode=auto
   local main lane w ld f empty cli model effort agy_effort='' settings='' launch=()
-  shift
   parse_lane_flags exec "$usage" "$@" || return 2
-  prepare exec "$models" "$want_cli" "$want_model" "$want_effort" || return $?
+  prepare exec "$want_cli" "$want_model" "$want_effort" || return $?
   cd "$w" || return 1
   exec "${launch[@]}"
 }
@@ -744,5 +741,5 @@ case ${1:-} in
     if [ "$1" = exec ]; then execlane "${@:2}"; else create "${@:2}"; fi ;;
   guard) . "$HERE/../lib/portable.sh" && guard ;;
   start) start ;;
-  *) echo "usage: research.sh create <models in force> [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder] | exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
+  *) echo "usage: research.sh create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder] | exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
 esac

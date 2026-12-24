@@ -517,7 +517,7 @@ t_researchhostflags() {
   out=$(loop lane research create 2>&1) && fail "invalid pack was hidden by host choice: $out"
   [[ $out == *"conveyor pack:"* ]] || fail "invalid pack did not emit pack fault: $out"
 
-  # 8. Pack-only lanes.research (model outside MODELS0) with nothing in host choice works as before.
+  # 8. With no host choice, Research uses the pack's custom model.
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
   tune '.lanes.research = {cli:"codex", model:"custom-pack-model", effort:"low"}'
   out=$(loop lane research create 2>&1) || fail "pack-only create failed: $out"

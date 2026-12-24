@@ -37,9 +37,9 @@ research_agy_effort() { # <cli> <model> <want_effort> <effort>
   printf '%s\n' "$effort"
 }
 
-# Validate <model> shape for <cli> under <mode> (create, exec, ask). No list restricts which models a lane may run.
-research_check_model() { # <create|exec|ask> <catalogue> <cli> <model> <want_model>
-  local cli=$3 model=$4
+# Validate the model name's shape without checking list membership.
+research_check_model() { # <cli> <model>
+  local cli=$1 model=$2
   case $cli in
     opencode) [[ $model =~ ^opencode:[^/[:space:]]+/[^[:space:]]+$ ]] || { echo "conveyor: an OpenCode model is named opencode:<provider>/<model>, not $model" >&2; return 1; } ;;
     antigravity) [[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { echo "conveyor: \"$model\" is not a valid antigravity model" >&2; return 1; } ;;

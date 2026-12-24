@@ -91,9 +91,7 @@ parse_args() { # sets ASK_CLI ASK_MODEL ASK_EFFORT
 }
 
 pick_defaults_and_validate() { # <cli> <want_model> <want_effort> <pack> -> sets RUN_MODEL RUN_EFFORT
-  local cli=$1 want_model=$2 want_effort=$3 pack=$4 models lane lane_cli='' lane_model='' lane_effort='' host_models
-  models=''
-  modelcatalog models || { echo "research-ask: could not read the model catalogue" >&2; return 1; }
+  local cli=$1 want_model=$2 want_effort=$3 pack=$4 lane lane_cli='' lane_model='' lane_effort='' host_models
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack" 2>/dev/null || :)
   if [ -n "$lane" ]; then
     lane_cli=$(jq -r '.cli // "claude" | strings' <<<"$lane" 2>/dev/null || :)
@@ -126,7 +124,7 @@ pick_defaults_and_validate() { # <cli> <want_model> <want_effort> <pack> -> sets
     fi
   fi
   RUN_EFFORT=$(research_agy_effort "$cli" "$RUN_MODEL" "$want_effort" "$RUN_EFFORT") || return $?
-  research_check_model ask "$models" "$cli" "$RUN_MODEL" "$want_model" || return 1
+  research_check_model "$cli" "$RUN_MODEL" || return 1
 }
 
 run_claude() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>

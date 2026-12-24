@@ -29,9 +29,7 @@ case ${2:-}:${3:-}:$#:${4:-}:${6:-} in
     if [ "$3" = create ] && [ "$#" -gt 3 ]; then
       hostclis due >/dev/null || exit 1
     fi
-    cat=''
-    modelcatalog cat || { echo "conveyor: could not read the model catalogue for the research lane" >&2; exit 1; }
-    CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research.sh" "$3" "$cat" "${@:4}" ;;
+    CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research.sh" "${@:3}" ;;
   ask:*)
     cd "${CALLED:-$PWD}" || exit 1
     CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research-ask" "${@:3}" ;;

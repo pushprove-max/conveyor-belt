@@ -761,7 +761,7 @@ export const counts = (P0, P1, P2, P3) => ({ P0, P1, P2, P3 });
 const EFF = { claude: ['low', 'medium', 'high', 'xhigh', 'max'], codex: ['minimal', 'low', 'medium', 'high', 'xhigh'], opencode: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] };
 export const CLIS = { claude: { models: null, efforts: EFF.claude }, codex: { models: ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra'], efforts: EFF.codex },
   opencode: { models: ['openrouter/vendor/m-1', 'prov/m-2'], efforts: EFF.opencode } };
-// models: the per-CLI model catalogue, the same for every seat (reported + built-in MODELS0).
+// Sample CLI reports for the model menus shared by all seats.
 export const CLAUDE4 = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 const CODEX_LIST = ['gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra'];
 const CAT_MODELS = { claude: CLAUDE4, codex: CODEX_LIST, opencode: ['openrouter/vendor/m-1', 'prov/m-2'] };

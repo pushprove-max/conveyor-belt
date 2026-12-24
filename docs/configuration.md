@@ -2810,8 +2810,9 @@ The host asks each CLI for its models:
 - Claude Code answers an `initialize` request for the Conveyor account. This sends no prompt.
   For an alias such as `opus`, the menu lists the full model ID that Claude Code returns.
 
-Each seat offers the models its CLI reports, in the order it reports them, then `Other…`. If a CLI drops a
-model, the seat keeps that model. You can still start the seat.
+Each seat lists only the models its CLI reports. Each model appears once, in the order the CLI first
+reports it. Choose `Other…` to type a name. If a CLI drops a model, the seat keeps that model. You can
+still start the seat.
 
 `conveyor.sh clis` reads the lists again and prints them. The Board does not offer a CLI that is not installed. A seat
 set to a CLI that the host no longer has is marked on the Board, and the loop starts no card on it. Dispatch checks
