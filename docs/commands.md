@@ -718,13 +718,15 @@ Tests:
   one. A scan that you stop while it reads the model's text keeps no patterns.
   `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
   queue lock, drops candidate groups whose pairs are already dismissed, filed or landed before batching, and
-  judges remaining open candidate groups across sequential bounded waves under one read-only run. At 0 open candidates
+  judges the rest in waves. Set `SSOT_MAX_BATCHES` to change the default of three waves per run.
+  The judge can mark a pair as intentional with `SKIP`. Conveyor skips that pair until its evidence changes.
+  At 0 open candidates
   it finishes with no model call. A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
   Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
-  `testactions/ssot/findings.json`. Truncated, stopped or failed runs hold the watermark and do not store partial
-  waves. Unreviewed findings never go into card build prompts.
+  `testactions/ssot/findings.json`. Conveyor saves each completed wave, including its skips.
+  Truncated, stopped or failed runs hold the watermark. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with

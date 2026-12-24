@@ -30,11 +30,21 @@ _trim_body = auditcommon._trim_body
 KINDS = frozenset({'Helper', 'Fact', 'State contract', 'Wrapper', 'UI primitive'})
 CONDITIONS = frozenset({'Diverged', 'Bypass', 'Exact copy'})
 FIX_RE = re.compile(r'^(CONSOLIDATE|EXTRACT)(?:\s*,\s*(LINT-GUARD))?$')
-PAIR_ID_RE = re.compile(r'^(?:duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}$')
+PAIR_ID_RE = sa.PAIR_ID_RE
+
+
+def _parse_skip(text):
+    pid, _, reason = text.partition('|')
+    pid, reason = _unquote_val(pid), reason.strip()
+    if not PAIR_ID_RE.fullmatch(pid) or not reason or any(c in reason for c in '\r\x00'):
+        raise ValueError('expected <pairId> | <one-line reason>')
+    return {'pairId': pid, 'why': reason}
+
+
 SPEC = auditcommon.AuditSpec(
     name='SSOT', pair_id_re=PAIR_ID_RE, kinds=KINDS, conditions=CONDITIONS, fix_re=FIX_RE,
     fix_description='CONSOLIDATE or EXTRACT (with optional ", LINT-GUARD")',
-    primary='CANONICAL', secondary='COPY',
+    primary='CANONICAL', secondary='COPY', parse_skip=_parse_skip,
 )
 STRAY_TAG_RE = SPEC.stray_tag_re
 
@@ -78,7 +88,7 @@ def _load_dossier_pairs(dossier_path, sha):
         if not isinstance(cand, dict) or not isinstance(cand.get('pairIds'), list):
             raise TypeError(f'invalid dossier candidate: {cand!r}')
         meta = {'groupId': cand.get('id'), 'detectorKind': cand.get('kind'), 'key': cand.get('key'),
-                'locations': list(_candidate_locations(cand))}
+                'locations': list(_candidate_locations(cand)), 'evidenceFingerprint': cand.get('evidenceFingerprint')}
         for pid in cand['pairIds']:
             if not isinstance(pid, str) or not PAIR_ID_RE.fullmatch(pid):
                 raise ValueError(f'invalid dossier pairId: {pid!r}')
@@ -160,6 +170,21 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='')
         raw_text = fh.read().decode('utf-8', 'replace')
     lines = raw_text[:-1].split('\n') if raw_text.endswith('\n') else (raw_text.split('\n') if raw_text else [])
     raw_findings, raw_cards, skipped = _parse_blocks(lines)
+    seen = dismissed | {f['pairId'] for f in raw_findings}
+    for item in skipped:
+        if 'pairId' not in item:
+            continue
+        pid = item.pop('pairId')
+        fp = pair_meta.get(pid, {}).get('evidenceFingerprint')
+        if pid not in pair_meta:
+            item['why'] = 'SKIP is not a candidate pairId of the dossier'
+        elif pid in seen:
+            item['why'] = 'SKIP duplicates a decision for this pairId'
+        elif not isinstance(fp, str) or not sa.FINGERPRINT_RE.fullmatch(fp):
+            item['why'] = 'SKIP needs a valid dossier evidenceFingerprint'
+        else:
+            item.update(pairId=pid, fingerprint=fp)
+            seen.add(pid)
 
     paths = {loc['path'] for f in raw_findings for loc in (f['canonical'], f['copy'])}
     entries, blobs = _load_pinned_blobs(root, sha, paths)
@@ -171,6 +196,7 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='')
             continue
         enriched = {**f, **pair_meta[f['pairId']]}
         del enriched['locations']
+        del enriched['evidenceFingerprint']
         kept_by_pair[f['pairId']] = enriched
         kept_findings.append(enriched)
     final_findings, kept_cards = _link_cards(kept_findings, kept_by_pair, raw_cards, skipped)

@@ -2,6 +2,29 @@
 # Shared fixture builders for conveyor/tests/ssotaudit.test.sh: seed duplicate helpers/contracts and build valid or
 # intentionally malformed FINDING + CARD judge blocks.
 
+ssot_wave_judge() {
+  local p1=$1 p2=$2 p3=$3
+  # stub: multi-wave judge replies with findings for each pairId present in its wave dossier and supports a wave-2 barrier.
+  cat > "$STUB/claude" <<EOF
+#!/usr/bin/env bash
+. "$STUB/wait-poll"
+n=\$(wc -l < "$STUB/ta-args" 2>/dev/null || echo 0); n=\$((n + 1))
+printf 'wave-%d %s\n' "\$n" "\$*" >> "$STUB/ta-args"
+prompt=\$(cat); printf '%s' "\$prompt" > "$STUB/ta-prompt.\$n"
+if [ -e "$T/$CASE/hold-wave-2" ] && [ "\$n" = 2 ]; then
+  : > "$T/$CASE/in-wave-2"
+  wait_poll [ -e "$T/$CASE/wave-2-go" ]
+fi
+out=''
+[[ \$prompt != *"$p1"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b1.txt")"; }
+[[ \$prompt != *"$p2"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b2.txt")"; }
+[[ \$prompt != *"$p3"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b3.txt")"; }
+jq -cn --arg t "\$out" '{type: "assistant", message: {content: [{type: "text", text: \$t}]}}'
+echo '{"type":"result","is_error":false,"result":"end"}'
+EOF
+  chmod +x "$STUB/claude" || fail "multi-wave claude stub"
+}
+
 # Commit two diverged production helper files (src/a.py, src/b.py) and print the helper pairId.
 ssot_seed_dup() {
   mkdir -p "$R/src"

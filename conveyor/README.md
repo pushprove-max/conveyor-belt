@@ -3547,7 +3547,10 @@ line, or when the scan has no such pattern. When the store cannot be written, it
 `conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
 audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
 `tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. It passes already handled pair ids (`Dismissed`,
-`Filed` and `Landed`) via `--exclude-file` and partitions remaining open candidate groups into bounded
+`Filed` and `Landed`) via `--exclude-file`. The judge can return `SKIP: <pairId> | <reason>` for an intentional
+pair. Conveyor checks the reason for private data and saves it with the evidence fingerprint in `skippedLedger`.
+The scanner uses `--exclude-fingerprints` to omit that pair until its evidence changes. Set `SSOT_MAX_BATCHES`
+to change the default of three waves per run. The scanner divides the remaining groups into bounded
 batches under `--batches-dir`. When 0 open candidate groups remain, the run ends `done` with `modelSkipped: true` and 0
 model calls. Otherwise it opens one read-only worktree at the pinned commit and runs sequential judge waves (updating
 `batch` and `batches` on `<id>.json` when more than one wave runs) that classify `kind` (`Helper`, `Fact`,
@@ -3556,7 +3559,7 @@ or `EXTRACT`, with optional `LINT-GUARD`). Before any finding enters `testaction
 check each wave against its own batch dossier, verify canonical and copy quotes byte-for-byte against pinned-commit git
 blobs, reject overlapping spans, require at least one production file, run `issueform()` and `psprivate()`, deduplicate
 by pair id across waves, and number accepted cards `1..M`. Truncated, stopped, failed, timed-out and `--area` runs hold
-`watermarkSha` and do not persist partial waves. Omitted findings stay `Open`, and unreviewed findings never enter card
+`watermarkSha`. Each completed wave saves its findings, cards and skips. Omitted findings stay `Open`, and unreviewed findings never enter card
 build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit and refuses any other action.
 
 `conveyor.sh ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of a done SSOT

@@ -96,6 +96,65 @@ def slugify_other(text_in):
 
 
 class SsotAuditTests(unittest.TestCase):
+    def test_skip_expires_when_enum_edit_is_beyond_preview(self):
+        with tempfile.TemporaryDirectory() as repo:
+            init_repo(repo)
+            enum = 'from enum import Enum\nclass OrderState(Enum):\n' + ''.join(
+                f'    STATE_{i} = {i}\n' for i in range(10))
+            write_files(repo, {'a.py': enum, 'b.py': enum + '    Z_LAST = 10\n'})
+            old, = json.loads(sa.scan_repo(repo, commit_all(repo)))['candidates']
+            saved = {old['pairIds'][0]: old['evidenceFingerprint']}
+            write_files(repo, {'b.py': enum + '    Z_LAST = 11\n'})
+            new, = json.loads(sa.scan_repo(repo, commit_all(repo), fingerprints=saved))['candidates']
+            self.assertEqual(new['pairIds'], old['pairIds'])
+            self.assertEqual(new['values'], old['values'])
+            self.assertNotEqual(new['evidenceFingerprint'], old['evidenceFingerprint'])
+
+    def test_wrapper_skip_expires_on_later_call_argument_or_wrapper_body_edit(self):
+        with tempfile.TemporaryDirectory() as repo:
+            init_repo(repo)
+            wrapper = 'import subprocess\ndef run_checked(cmd):\n    result = subprocess.run(cmd)\n    return result.stdout\n'
+            bypass = 'import subprocess\ndef legacy(cmd):\n    subprocess.run(\n        cmd, timeout=10)\n'
+            write_files(repo, {'runner.py': wrapper, 'legacy.py': bypass,
+                               'a.py': 'run_checked(args)\n', 'b.py': 'run_checked(args)\n'})
+            old, = json.loads(sa.scan_repo(repo, commit_all(repo)))['candidates']
+            self.assertEqual(old['kind'], 'wrapper-bypass')
+            pid, = old['pairIds']
+            for path, source in [('legacy.py', bypass.replace('timeout=10', 'timeout=20')),
+                                 ('runner.py', wrapper.replace('stdout', 'stderr'))]:
+                write_files(repo, {path: source})
+                saved = {pid: old['evidenceFingerprint']}
+                old, = json.loads(sa.scan_repo(repo, commit_all(repo), fingerprints=saved))['candidates']
+                self.assertEqual(old['pairIds'], [pid])
+                self.assertNotEqual(old['evidenceFingerprint'], saved[pid])
+
+    def test_skip_requires_dossier_pair_and_expires_on_evidence_edit(self):
+        with tempfile.TemporaryDirectory() as repo:
+            init_repo(repo)
+            write_files(repo, {'a.py': 'RETRY_WINDOW = 30\n', 'b.py': 'RETRY_WINDOW = 60\n'})
+            sha = commit_all(repo)
+            text = sa.scan_repo(repo, sha)
+            candidate, = json.loads(text)['candidates']
+            pid, = candidate['pairIds']
+            write_files(repo, {'facts.json': text, 'judge.txt': (
+                f'SKIP: {pid} |\nSKIP: duplicate-helper:1111111111111111 | unknown\n'
+                f'SKIP: `{pid}` | Independent limits\n')})
+            result = json.loads(gate.check_judge_output(
+                repo, sha, os.path.join(repo, 'facts.json'), os.path.join(repo, 'judge.txt')))
+            bad, unknown, good = result['skipped']
+            self.assertEqual([bad['line'], unknown['line']], [1, 2])
+            self.assertNotIn('pairId', bad)
+            self.assertNotIn('pairId', unknown)
+            self.assertEqual(good, {'pairId': pid, 'why': 'Independent limits', 'line': 3,
+                                    'fingerprint': candidate['evidenceFingerprint']})
+            saved = {pid: good['fingerprint']}
+            self.assertEqual(json.loads(sa.scan_repo(repo, sha, fingerprints=saved))['includedGroups'], 0)
+            write_files(repo, {'b.py': 'RETRY_WINDOW = 90\n'})
+            edited = commit_all(repo, 'change limit')
+            current, = json.loads(sa.scan_repo(repo, edited, fingerprints=saved))['candidates']
+            self.assertEqual(current['pairIds'], [pid])
+            self.assertNotEqual(current['evidenceFingerprint'], saved[pid])
+
     def test_pinned_quotes_cannot_borrow_an_unrelated_candidate_pair(self):
         with tempfile.TemporaryDirectory() as repo:
             init_repo(repo)
@@ -649,6 +708,9 @@ def render_amount(total, code):
             sha = commit_all(repo, '45-groups')
 
             bdir_cap = os.path.join(tmp, 'batches-cap')
+            # Without an override, stop after three waves even with more work queued.
+            default = json.loads(sa.scan_repo(repo, sha, max_groups=10, batches_dir=os.path.join(tmp, 'default')))
+            self.assertEqual((default['includedGroups'], default['truncationReason']), (30, 'max_batches'))
             mc = json.loads(sa.scan_repo(repo, sha, project='batch-cap-app', max_groups=20,
                                          batches_dir=bdir_cap, max_batches=2))
             self.assertEqual((mc['batchCount'], mc['includedGroups']), (2, 40))

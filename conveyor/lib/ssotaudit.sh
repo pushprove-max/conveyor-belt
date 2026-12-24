@@ -22,6 +22,9 @@ SSOTSTOREOK='if length == 1 then .[0] else null end | objects | select(.findings
 SSOTEMPTY='{"version": 1, "watermarkSha": null, "lastScanId": null, "lastScanAt": null, "lastCoverage": null, "findings": []}'
 SSOTASK="You judge deterministic SSOT drift candidates for this project at the pinned commit below. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Skip intentional parallels, false positives, and any pairId already dismissed, filed or landed. For each genuine SSOT finding that touches at least one production file, output one FINDING block and one CARD block.
 
+For each intentional parallel or false positive, give one line instead of a finding and card:
+SKIP: <pairId from dossier> | <one-line reason>
+
 FINDING: <pairId from dossier>
 KIND: <Helper | Fact | State contract | Wrapper | UI primitive>
 CONDITION: <Diverged | Bypass | Exact copy>
@@ -112,7 +115,7 @@ ssotmerge() { # <merged json> <wave json> <wave number>
 
 # Run multi-wave SSOT judge sessions sequentially in one read-only worktree under one run ID, updating batch/batches
 # progress on $f.json before each wave, checking stop/timeout between waves, gating each wave against its own batch
-# dossier, merging and sequentially numbering cards 1..M, and persisting once via ssotstore() only when all waves finish.
+# dossier and saving each wave before starting the next. Only the final wave may advance the watermark.
 ssotwaves() { # <the record> <worktree> <coverage json> <batches dir> <batch file>...
   local r=$1 wt=$2 cov=$3 bdir=$4; shift 4
   local id sha area cli model effort f lim=$TESTACTION_TIMEOUT acct t0=$EPOCHSECONDS state='done' why=null rc=0 rem i=0 bcount=$#
@@ -148,18 +151,16 @@ ssotwaves() { # <the record> <worktree> <coverage json> <batches dir> <batch fil
     if [ -n "$stopped" ]; then state=stopped; break; fi
     merged=$(ssotmerge "$merged" "$wres" "$i") \
       || { state=failed; why="the results of SSOT audit wave $i/$bcount could not be merged"; break; }
+    ssotstore "$r" "$wres" "$cov" "$((i == bcount))"; rc=$?
+    if [ "$rc" = 3 ] || [ -n "$stopped" ]; then state=stopped; break
+    elif [ "$rc" != 0 ]; then
+      state=failed; why="the findings of SSOT audit wave $i/$bcount could not be kept in $TESTACTS/$SSOTSTORE"; break
+    fi
   done
   hv=$(jq -cn --argjson cov "$cov" '{findings: [], cards: [], skipped: [], coverage: $cov, modelSkipped: false, watermarkHeld: true}')
   if [ "$state" = 'done' ] && [ -z "$stopped" ]; then
     merged=$(jq -c '.cards |= (to_entries | map(.value + {n: (.key + 1)}))' <<<"$merged")
-    ssotstore "$r" "$merged" "$cov"; rc=$?
-    if [ "$rc" = 3 ] || [ -n "$stopped" ]; then
-      state=stopped
-    elif [ "$rc" != 0 ]; then
-      state=failed; why="the findings of the SSOT audit could not be kept in $TESTACTS/$SSOTSTORE"
-    else
-      hv=$(jq -cn --slurpfile m <(printf '%s' "$merged") --argjson cov "$cov" --argjson wh "$ssotwh" '$m[0] + {coverage: $cov, modelSkipped: false, watermarkHeld: $wh}')
-    fi
+    hv=$(jq -cn --slurpfile m <(printf '%s' "$merged") --argjson cov "$cov" --argjson wh "$ssotwh" '$m[0] + {coverage: $cov, modelSkipped: false, watermarkHeld: $wh}')
   else
     [ -z "$stopped" ] || state=stopped
   fi
@@ -182,9 +183,14 @@ ssotrun() { # <the record> <worktree>
   ssotland
   ex=$(ssothandled) \
     || { ssotfinish "$r" "$f" failed "the SSOT findings store $TESTACTS/$SSOTSTORE does not read. Fix or remove that file, then run conveyor.sh testaction ssot-audit again" '{}'; taqueue; return 0; }
-  taput "$exfile" "$ex" \
-    || { rm -f "$exfile"; ssotfinish "$r" "$f" failed "the SSOT exclude list $exfile could not be written" '{}'; taqueue; return 0; }
+  local ids fps
+  if ! ids=$(jq -c .ids <<<"$ex") || ! fps=$(jq -c .fingerprints <<<"$ex") ||
+     ! taput "$exfile" "$ids" || ! taput "$exfile.fp" "$fps"; then
+    rm -f "$exfile" "$exfile.fp"
+    ssotfinish "$r" "$f" failed "the SSOT exclude lists $exfile and $exfile.fp could not be written" '{}'; taqueue; return 0
+  fi
   local args=(--repo "$MAIN" --sha "$sha" --project "$REPO" --out "$sdir/$id.facts" --exclude-file "$exfile" --batches-dir "$bdir")
+  args+=(--exclude-fingerprints "$exfile.fp")
   [ "$area" = null ] || args+=(--area "$area")
   [ -z "${SSOT_MAX_GROUPS:-}" ] || args+=(--max-groups "$SSOT_MAX_GROUPS")
   [ -z "${SSOT_MAX_BYTES:-}" ] || args+=(--max-bytes "$SSOT_MAX_BYTES")
@@ -192,10 +198,10 @@ ssotrun() { # <the record> <worktree>
   python3 "$CODE/tools/ssotaudit.py" "${args[@]}" > "$f.scan.err" 2>&1 < /dev/null & sp=$!
   [ -n "$stopped" ] || { wait "$sp"; rc=$?; }
   if [ -n "$stopped" ]; then
-    trap '' TERM; taend "$sp"; wait "$sp" 2>/dev/null; rm -f "$f.scan.err" "$exfile"; rm -rf "$bdir"
+    trap '' TERM; taend "$sp"; wait "$sp" 2>/dev/null; rm -f "$f.scan.err" "$exfile" "$exfile.fp"; rm -rf "$bdir"
     ssotfinish "$r" "$f" stopped null '{}'; taqueue; return 0
   fi
-  out=$(cat "$f.scan.err" 2>/dev/null); rm -f "$f.scan.err" "$exfile"
+  out=$(cat "$f.scan.err" 2>/dev/null); rm -f "$f.scan.err" "$exfile" "$exfile.fp"
   if [ "$rc" != 0 ] || ! cov=$(ssotcov "$sdir/$id.facts"); then
     rm -rf "$bdir"
     ssotfinish "$r" "$f" failed "the SSOT pre-scanner failed: ${out:0:300}" '{}'; taqueue; return 0
@@ -235,11 +241,11 @@ ssotrun() { # <the record> <worktree>
   ssotwaves "$r" "$wt" "$cov" "$bdir" "${bfiles[@]}"
 }
 
-# JSON array of pairIds excluded from scans (Dismissed, Filed or Landed) in $TESTACTS/ssot/findings.json
-# (`[]` when no store exists). Fails on unreadable store.
+# Read held IDs and content-dependent exclusions from the same store snapshot.
 ssothandled() {
-  [ -e "$TESTACTS/$SSOTSTORE" ] || { echo '[]'; return 0; }
-  jq -cse "$SSOTSTOREOK"' | [.findings[] | select(.status | '"$SSOTHELD"') | .pairId] | unique' "$TESTACTS/$SSOTSTORE" 2>/dev/null
+  [ -e "$TESTACTS/$SSOTSTORE" ] || { echo '{"ids":[],"fingerprints":{}}'; return 0; }
+  jq -cse "$SSOTSTOREOK"' | {ids: [.findings[] | select(.status | '"$SSOTHELD"') | .pairId] | unique,
+    fingerprints: (if has("skippedLedger") then .skippedLedger | map_values(.fingerprint) else {} end)}' "$TESTACTS/$SSOTSTORE"
 }
 
 # Held statuses ({<pairId>: <status>}) for the given pairIds JSON array (Verified blocks only filing) from
@@ -277,17 +283,21 @@ ssotparse() { # <text file> <the record> [<dossier file>]
     pid=$(jq -r . <<<"$pid") title=$(jq -r . <<<"$title") body=$(jq -r . <<<"$body") sum=$(jq -r . <<<"$sum")
     st=$(jq -r --arg p "$pid" '.[$p] // empty' <<<"$gone")
     if [ -n "$st" ]; then
-      why="FINDING $pid is already $st"
+      why="$pid is already $st"
+    elif [ "$n" = SKIP ]; then
+      why=$(psprivate "" "$sum"); [ -n "$why" ] || continue; why="SKIP $why"
     elif ! why=$(issueform "$body"); then
       [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
     else
       why=$(psprivate "$title" "$body"$'\n'"$sum"); [ -n "$why" ] || continue; why="CARD $n $why"
     fi
     bad=$(jq -c --arg p "$pid" --argjson l "$ln" --arg w "$why" '.[$p] = {line: $l, why: $w}' <<<"$bad")
-  done < <(jq -r '.findings as $fs | .cards[] | .pairId as $p | (first($fs[] | select(.pairId == $p) | .summary) // "") as $s
-    | "\(.n)\t\(.line)\t\(.pairId | tojson)\t\(.title | tojson)\t\(.body | tojson)\t\($s | tojson)"' <<<"$raw")
+  done < <(jq -r '(.skipped[] | select(.pairId) | "SKIP\t\(.line)\t\(.pairId | tojson)\t\"\"\t\"\"\t\(.why | tojson)"),
+    (.findings as $fs | .cards[] | .pairId as $p | (first($fs[] | select(.pairId == $p) | .summary) // "") as $s
+    | "\(.n)\t\(.line)\t\(.pairId | tojson)\t\(.title | tojson)\t\(.body | tojson)\t\($s | tojson)")' <<<"$raw")
   jq -c --argjson bad "$bad" '
-    .skipped += [.cards[] | $bad[.pairId] // empty]
+    .skipped |= map(if .pairId then $bad[.pairId] // . else . end)
+    | .skipped += [.cards[] | $bad[.pairId] // empty]
     | .cards |= (map(select($bad[.pairId] == null)) | map(del(.line)))
     | .findings |= (map(select($bad[.pairId] == null)) | map(del(.line)))
     | .skipped |= sort_by(.line)' <<<"$raw"
@@ -318,7 +328,7 @@ ssotend() { # <text file> <the record> <state>
 # Persist verified findings into $TESTACTS/ssot/findings.json under $TESTACTS/ssot/findings.lock. Holds watermarkSha on
 # truncated runs and --area runs. Refresh Open findings and reopen Verified ones without the old landing references.
 # Sets caller's ssotwh to true when watermarkSha was held, false when advanced. Returns 3 if stopped before write.
-ssotstore() { # <the record> <proposals json> <coverage json>
+ssotstore() { # <the record> <proposals json> <coverage json> [advance watermark: 1 or 0]
   local id sha area trunc old adv='' now lock f=$TESTACTS/$SSOTSTORE cur new rc=1 verified prior reopen=''
   ssotwh=true
   id=$(jq -r '.id | strings' <<<"$1") && sha=$(jq -r '.commit | strings' <<<"$1") || return 1
@@ -331,7 +341,7 @@ ssotstore() { # <the record> <proposals json> <coverage json>
   else cur=$(jq -cse "$SSOTSTOREOK" "$f" 2>/dev/null) || cur=''; fi
   if [ -n "$cur" ]; then
     old=$(jq -r '.watermarkSha | strings' <<<"$cur")
-    if [ -z "$area" ] && [ "$trunc" != true ] && [[ $sha =~ ^[0-9a-f]{40,64}$ ]] && git -C "$MAIN" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    if [ "${4:-1}" = 1 ] && [ -z "$area" ] && [ "$trunc" != true ] && [[ $sha =~ ^[0-9a-f]{40,64}$ ]] && git -C "$MAIN" cat-file -e "$sha^{commit}" 2>/dev/null; then
       if [ -z "$old" ] || ! git -C "$MAIN" cat-file -e "$old^{commit}" 2>/dev/null || git -C "$MAIN" merge-base --is-ancestor "$old" "$sha" 2>/dev/null; then
         adv=$sha ssotwh=false
       fi
@@ -354,6 +364,8 @@ ssotstore() { # <the record> <proposals json> <coverage json>
       $p[0] as $prop
       | .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov
       | (if $w != "" then .watermarkSha = $w else . end)
+      | reduce ($prop.skipped[] | select(.pairId)) as $s (.;
+          .skippedLedger[$s.pairId] = {fingerprint: $s.fingerprint, reason: $s.why, skippedAt: $t, scanSha: $sha})
       | ($prop.cards | map({key: .pairId, value: {title, body}}) | from_entries) as $cs
       | reduce ($prop.findings | arrays // [])[] as $n (.;
           ($n + {area: (if $a == "" then null else $a end), scanId: $id, scanSha: $sha, card: ($cs[$n.pairId] // null), writtenAt: $t}) as $base
@@ -362,7 +374,7 @@ ssotstore() { # <the record> <proposals json> <coverage json>
               .findings[$i // (.findings | length)] = ($base + {status: "Open", dismissReason: null, dismissedAt: null, restoredAt: null,
                 filedIssue: null, filedIssues: [], landedSha: null, landedAt: null,
                 verifiedSha: null, verifiedAt: null, verifyReason: null})
-            elif .findings[$i].status == "Open" then
+            elif .findings[$i].status == "Open" and .findings[$i].scanId != $id then
               .findings[$i] |= (. + $base)
             else . end)' <<<"$cur"); then
       if [ -n "${stopped:-}" ]; then rc=3

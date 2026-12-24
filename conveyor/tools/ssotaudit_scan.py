@@ -172,9 +172,13 @@ def norm_key(name):
     return s or name.strip().lower()
 
 
-def stable_digest(parts):
+def evidence_digest(parts):
     raw = json.dumps(parts, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
-    return hashlib.sha256(raw).hexdigest()[:16]
+    return hashlib.sha256(raw).hexdigest()
+
+
+def stable_digest(parts):
+    return evidence_digest(parts)[:16]
 
 
 def pair_id(project, kind, key, loc_a, loc_b):
@@ -720,6 +724,8 @@ def _build_fact_candidates(grouped, project):
         state = 'diverged' if diverged else 'duplicated'
         candidates.append({
             'id': group_id(project, 'diverged-contract', key, ident_members),
+            # An enum's declaration line and abbreviated preview can both hide a changed member.
+            'evidenceFingerprint': evidence_digest([(it.path, it.raw_name, it.value_json) for it in ordered]),
             'pairIds': pids,
             'kind': 'diverged-contract',
             'key': key,
@@ -819,9 +825,8 @@ def _scan_py_primitives(pf):
     return hits
 
 
-def _enclosing_span(spans, line_no):
-    found = [sp for sp in spans if sp.line <= line_no <= sp.end_line]
-    return (found[-1].name, found[-1].code_lines) if found else ('<module>', 0)
+def enclosing_span(spans, line_no):
+    return next((sp for sp in reversed(spans) if sp.line <= line_no <= sp.end_line), None)
 
 
 def _prim_regex(fam, prim):
@@ -845,7 +850,8 @@ def _scan_nonpy_primitives(pf, spans):
         rx = _prim_regex(fam, prim)
         for no, line in code_lines:
             if rx.search(line):
-                fn_name, fn_lines = _enclosing_span(spans, no)
+                span = enclosing_span(spans, no)
+                fn_name, fn_lines = (span.name, span.code_lines) if span else ('<module>', 0)
                 hits.append((prim, fn_name, no, fn_lines))
     return hits
 
