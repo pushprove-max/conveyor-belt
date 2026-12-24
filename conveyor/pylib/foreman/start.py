@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from ..snapshot.facts import research_worktree
+from ..snapshot.facts import research_reports, research_worktree
 from ..snapshot.jqv import opt, timegm, tostring
 from ..snapshot.timesplan import bashq
 from . import common, common_claim, common_wake, run, step
@@ -359,13 +359,17 @@ def _research_worktree(d, main):
         return top
     default_match = (os.path.realpath(main.rstrip("/") + "-research") == real_top
                      or real_main + "-research" == real_top)
-    return top if default_match and os.path.isfile(os.path.join(top, "reports", ".gitignore")) else ""
+    if default_match:
+        folder = research_reports()
+        if any(os.path.isfile(os.path.join(top, path, ".gitignore")) for path in (folder, os.path.dirname(folder))):
+            return top
+    return ""
 
 
 def researchlane():
     """Whether the session's folder (the hook input's cwd) is in the project's research lane: a detached linked
     worktree of this project matching the host record's lanes.research.worktree or <main>-research with
-    reports/.gitignore. Delegates to conveyor/lanes/research.sh start for main-follow and rules, skipping duplicate
+    a current or old report marker. Delegates to conveyor/lanes/research.sh start for main-follow and rules, skipping duplicate
     injection when Claude already invokes research.sh start via CONVEYOR_LANE=research or .claude/settings.local.json."""
     d = run.field("cwd") or "."
     main = run.MAIN or common.CONVEYOR_MAIN

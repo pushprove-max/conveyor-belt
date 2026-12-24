@@ -163,7 +163,7 @@ t_researchexec() {
     '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' "$rec" >/dev/null \
     || fail "claude exec wrong cwd or argv: $(cat "$rec")"
   researchexec_oldclaude "$w"
-  jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports" --arg ld "$ld" \
+  jq -e --arg j "$engine/lanes/research-bash" --arg r "$w/reports/research" --arg ld "$ld" \
     '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}
      and .env.CLAUDE_CODE_SHELL == $j and .env.CONVEYOR_RESEARCH_REPORTS == $r and .env.CONVEYOR_RESEARCH_DIR == $ld
      and (.hooks.SessionStart | length == 1) and (.hooks.PreToolUse | length == 2)
@@ -211,7 +211,7 @@ t_researchexec() {
      and .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings")
      and .env.CONVEYOR_PROJECT_DIR == $w
      and .env.CONVEYOR_RESEARCH_CLI == "opencode"
-     and .env.CONVEYOR_RESEARCH_REPORTS == ($w + "/reports")
+     and .env.CONVEYOR_RESEARCH_REPORTS == ($w + "/reports/research")
      and .env.CONVEYOR_RESEARCH_DIR == $ld' "$rec" >/dev/null \
     || fail "opencode exec missing isolation/guard env: $(cat "$rec")"
   jq -e --arg p "file://$engine/opencode/v2" '.mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' \

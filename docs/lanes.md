@@ -56,15 +56,24 @@ well-formed `model` for it, and an `effort` that the CLI takes. `lanes.research.
 selection.
 
 All four CLIs keep tracked files in the worktree read-only on disk. Shell commands can reach the network.
+The lane saves reports in `reports/research/` and adds each one to `reports/research/INDEX.md`.
+If Git tracks a file in that folder, the lane names the file and stops before it opens.
+Move all tracked files out of that folder on the default branch and commit the move.
+Run `conveyor.sh lane research create --new-folder`. If this was your first setup, include the same
+`--cli`, `--model` and `--effort` values. Use the new launch command.
+The old worktree stays at its earlier commit. If the host file has no record for this project,
+keep the new launch command. `exec` still looks in the original folder.
+You can still read earlier reports and their index in `reports/`. The lane leaves them in place.
+
 The shell blocks connections to Unix sockets except for the macOS name service.
 You can search the web and read pages with the CLI's tools or run `curl` and `gh api` in the shell.
-Run `git clone` in the lane's folder, `reports/` or the temp folder. The shell can write only there.
+Run `git clone` in the lane's folder, `reports/research/` or the temp folder. The shell can write only there.
 For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone and options that run
 programs, such as `--template`, `--config` and `--upload-pack`. It also checks scripts you pipe or
 redirect into a shell, even when an `if` statement, a `case` statement or a loop feeds the shell
 in the same command as the clone. This includes a group that sends its output to `>(sh)`.
 Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
-`reports/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
+`reports/research/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
 `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or
@@ -129,7 +138,8 @@ origin first. In the research lane, that session start also gives the session th
 reports, how to file held issues and how to send a message to the Foreman. A session that goes on after a compaction
 does not start again, so its lane does not move.
 
-- The research lane moves to origin's main. Its tracked files stay read-only, and `reports/` stays as it is.
+- The research lane updates tracked files, including those in `reports/`, and keeps them read-only.
+  Your untracked reports stay in place.
 - The fast lane moves to origin's main only when it has none of your work: no changed file, no new file that git does not
   ignore and no commit that main does not have. Otherwise it stays, and the start tells you how many commits behind main it is. Bring main
   in yourself with `git merge origin/<branch>` or `git rebase origin/<branch>`. The lane never merges, rebases or

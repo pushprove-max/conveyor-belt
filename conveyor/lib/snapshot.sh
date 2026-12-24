@@ -192,7 +192,7 @@
 #   installed on this host, their lists, any fault and last read time, a selected model no longer reported
 #   (notReported), and why a seat cannot start (modelsettings()).
 # researchReports: the research lane's reports, for the Board's Start plan: each .md file under reports/ of the lane's
-#   worktree but its index, reports/INDEX.md, newest first, every one, as {path, title, found: what it found,
+#   worktree except the old and current indexes, newest first, every one, as {path, title, found: what it found,
 #   from its index line, only with one} (parts.reports(), pylib/snapshot/parts.py); null with no
 #   research lane or no reports/ folder.
 # accounts: the names of the host file's accounts, the choices of the control record's account and reviewAccount.

@@ -227,28 +227,28 @@ t_researchaskclis() {
   chmod u+w "$w" "$w/a.txt"
 }
 
-# Verify research.sh guard() allowlists $HERE/research-ask, denies reports/research-ask and mutating git, and start() documents it.
+# Verify research.sh guard() allowlists $HERE/research-ask, denies reports/research/research-ask and mutating git, and start() documents it.
 researchask_check_guard() { # <worktree> <lane dir>
   local w=$1 ld=$2 ver raq out wrapped
   ver=$T/$CASE/ver; mkdir -p "$ver/conveyor/lanes" "$ver/conveyor/lib"
   cp -a "$SRC/lanes/." "$ver/conveyor/lanes/"
   cp "$SRC/lib/portable.sh" "$ver/conveyor/lib/"
   raq=$(printf %q "$ver/conveyor/lanes/research-ask")
-  printf '#!/bin/sh\necho fake\n' > "$w/reports/research-ask" && chmod +x "$w/reports/research-ask"
-  out=$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
+  printf '#!/bin/sh\necho fake\n' > "$w/reports/research/research-ask" && chmod +x "$w/reports/research/research-ask"
+  out=$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
   [ -z "$out" ] || fail "claude guard denied engine research-ask: $out"
-  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
+  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
   wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command // empty' <<<"$out") || fail "codex guard did not allow/wrap research-ask: $out"
   [[ $wrapped == *"research-bash"* ]] || fail "codex guard did not wrap research-ask in research-bash: $wrapped"
   for out in \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"reports/research-ask --cli codex"}}')")" \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex <<<'ok'; git commit -m x" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")" \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")"; do
+    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"reports/research/research-ask --cli codex"}}')")" \
+    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex <<<'ok'; git commit -m x" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")" \
+    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")"; do
     jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed forbidden action: $out"
   done
-  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
+  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     bash "$ver/conveyor/lanes/research.sh" start <<<'{"source":"compact"}')
   [[ $out == *"research-ask"* && $out == *"conveyor.sh lane ask"* && $out != *"Bash runs in a sandbox"* && $out != *"Bash has no network"* ]] \
     || fail "start() missing research-ask docs or leaked sandbox wording: $out"
@@ -267,8 +267,8 @@ t_researchaskbroker() {
   w=$R-research
   ld=$ST/lanes/research
   git -C "$R" worktree add -q --detach "$w" HEAD || fail "worktree add failed"
-  mkdir -p "$w/reports" "$ld" "$ST/lanes/research-filer" "$XDG_CONFIG_HOME/conveyor"
-  echo '*' > "$w/reports/.gitignore"
+  mkdir -p "$w/reports/research" "$ld" "$ST/lanes/research-filer" "$XDG_CONFIG_HOME/conveyor"
+  echo '*' > "$w/reports/research/.gitignore"
   chmod a-w "$w/a.txt" "$w"
 
   # 1. Multiplexed fd 7/6 broker: ask + tell + held-issue filing share research-file --serve cleanly.
@@ -321,11 +321,11 @@ EOF
   [ "$out" = 'codex review ok' ] && [ ! -e "$fresh_st" ] || fail "conveyor.sh lane ask created state dir or wrong output: $out"
 
   # 4. Real research-bash sandbox check when bwrap/sandbox-exec works on this host.
-  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir -p "$pd/w/reports" "$pd/ld" "$pd/tmp" || fail "mktemp failed"
-  if CONVEYOR_RESEARCH_REPORTS=$pd/w/reports CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp \
+  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir -p "$pd/w/reports/research" "$pd/ld" "$pd/tmp" || fail "mktemp failed"
+  if CONVEYOR_RESEARCH_REPORTS=$pd/w/reports/research CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp \
     timeout "$(loadlimit 10)" "$SRC/lanes/research-bash" -c true >/dev/null 2>&1; then
     tmp=$T/$CASE/rbtmp; mkdir -p "$tmp"
-    out=$(cd "$w" && CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld TMPDIR=$tmp PATH=$bin:$PATH \
+    out=$(cd "$w" && CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld TMPDIR=$tmp PATH=$bin:$PATH \
       "$SRC/lanes/research-bash" -c "$(printf %q "$SRC/lanes/research-ask") --cli codex --model cx-rev <<<'sandbox ask'" 2>&1) \
       || { rm -rf "$pd"; fail "research-ask inside research-bash failed: $out"; }
     [ "$out" = 'codex review ok' ] || { rm -rf "$pd"; fail "unexpected sandbox ask output: $out"; }

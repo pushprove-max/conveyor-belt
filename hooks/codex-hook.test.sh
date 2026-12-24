@@ -192,8 +192,8 @@ rwt=$tmp-research
 trap 'rm -rf "$tmp" "$rwt"' EXIT
 git -C "$tmp" -c user.email=t@example.com -c user.name=t commit -q -m init
 git -C "$tmp" worktree add -q --detach "$rwt" HEAD
-mkdir -p "$rwt/reports"
-: > "$rwt/reports/.gitignore"
+mkdir -p "$rwt/reports/research"
+: > "$rwt/reports/research/.gitignore"
 out=$(XDG_DATA_HOME=$tmp/data XDG_STATE_HOME=$tmp/state CONVEYOR_TEST_SHM=$tmp/shm CONVEYOR_CODEX_RESEARCH_GUARD=1 \
   bash "$bridge" PreToolUse <<<"$(jq -cn --arg d "$rwt" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"git status"}}')")
 jq -e '. == {}' <<<"$out" >/dev/null || { echo "research early pass changed: $out" >&2; exit 1; }

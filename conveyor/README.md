@@ -1180,9 +1180,9 @@ cannot be written fails the command.
 
 All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
 OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
-runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/`, the lane's
+runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/research/`, the lane's
 folder and the temp folder are writable. It runs nothing while one of those folders holds the worktree (a TMPDIR above
-it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says why. `create` also
+it) or git tracks a file in `reports/research/`. Where the sandbox cannot run, `create` makes nothing and says why. `create` also
 makes each tracked file and each folder holding one read-only on disk so edit tools cannot write them (as root, it makes
 nothing).
 
@@ -1197,7 +1197,7 @@ tools.
 Across all four CLIs, the guard allows web searches, page reads, `curl`, `gh api` and `git clone`.
 It refuses commits, pushes, git commands that change tracked files, untracked scripts and
 inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
-Reports go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`.
+Reports go to the untracked `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
 The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
 The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside

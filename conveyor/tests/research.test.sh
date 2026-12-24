@@ -134,8 +134,8 @@ EOF
   [ "$(git -C "$w" rev-parse HEAD)" = "$c2" ] || fail "worktree stayed at $(git -C "$w" rev-parse HEAD), expected $c2 ($c1 was old): $res"
   [ ! -w "$w/a.txt" ] || fail "tracked file a.txt became writable after main-follow"
   jq -e --arg at "# Your code is main at $short2." '(.system | join("\n")) as $s
-    | ($s | contains("Research lane:")) and ($s | contains("Tracked files in this worktree are read-only; write only under reports/."))
-      and ($s | contains("reports/<today, YYYY-MM-DD>/<name>.md")) and ($s | contains("research-file --tell"))
+    | ($s | contains("Research lane:")) and ($s | contains("Tracked files in this worktree are read-only; write only under reports/research/."))
+      and ($s | contains("reports/research/<today, YYYY-MM-DD>/<name>.md")) and ($s | contains("research-file --tell"))
       and ($s | contains($at)) and ($s | contains("Bash runs in a sandbox") | not)
       and ($s | contains("This session is now the Foreman") | not)' <<<"$res" >/dev/null \
     || fail "missing research lane start rules: $res"
@@ -155,46 +155,6 @@ EOF
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/research.sh"
 
-checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted research-file>
-  local ver=$1 w=$2 ld=$3 cfg=$4 rfq=$5 jail=$1/conveyor/lanes/research-bash out hook bad cmd
-  tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
-  out=$(loop lane research create 2>&1) || fail "antigravity create failed: $out"
-  [ -s "$cfg/research.settings" ] || fail "antigravity create wrote no research.settings in $cfg"
-  jq -e '.["conveyor-card-guard"].Stop == null' "$w/.agents/hooks.json" >/dev/null || fail "antigravity research lane wrote a card Stop hook"
-  [ ! -w "$w/a.txt" ] || fail "tracked file a.txt is writable in research lane"
-  printf '#!/bin/sh\necho hi\n' > "$w/reports/evil.sh" && chmod +x "$w/reports/evil.sh"
-  hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") || fail "missing agy hook"
-  out=$(bash -c "$hook" <<<"$(jq -cn --arg f "$w/a.txt" '{toolCall:{name:"read_file",args:{Path:$f}}}')")
-  jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy denied read_file on tracked file: $out"
-  out=$(bash -c "$hook" <<<"$(jq -cn --arg f "$w/reports/2026-12-17/r.md" '{toolCall:{name:"write_file",args:{Path:$f,Content:"hi"}}}')")
-  [ -z "$out" ] || fail "agy denied write_file under reports/: $out"
-  # Bug caught (E1): Antigravity Bash calls ran unsandboxed, letting shell writes clobber research.settings or tracked files.
-  for cmd in "git status" "${web[@]}" "$rfq --tell hello" "printf '{}' > '$cfg/research.settings'" "chmod u+w a.txt && printf x > a.txt"; do
-    out=$(bash -c "$hook" <<<"$(jq -cn --arg c "$cmd" '{toolCall:{name:"run_command",args:{CommandLine:$c}}}')")
-    jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy did not approve wrapped run_command ($cmd): $out"
-    checkwrapped "agy($cmd)" "$(jq -r '.overwrite.CommandLine // empty' <<<"$out")" "$jail" "$w/reports" "$ld" "$cmd"
-  done
-  for cmd in '{"name":"search_web","args":{"query":"example"}}' '{"name":"read_url_content","args":{"Url":"https://example.com"}}'; do
-    out=$(bash -c "$hook" <<<"{\"toolCall\":$cmd}")
-    jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy refused $cmd: $out"
-  done
-  for bad in \
-    "$(jq -cn --arg f "$w/a.txt" '{toolCall:{name:"write_file",args:{Path:$f,Content:"x"}}}')" \
-    "$(jq -cn --arg f "$cfg/research.settings" '{toolCall:{name:"write_file",args:{Path:$f,Content:"{}"}}}')" \
-    "$(jq -cn --arg f "$w/.agents/hooks.json" '{toolCall:{name:"write_file",args:{Path:$f,Content:"{}"}}}')" \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"git commit -m x"}}}' \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"git push origin main"}}}' \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"python3 -c \"print(1)\""}}}' \
-    '{"toolCall":{"name":"run_command","args":{"CommandLine":"reports/evil.sh"}}}'; do
-    out=$(bash -c "$hook" <<<"$bad" 2>/dev/null)
-    jq -e '.decision == "deny"' <<<"$out" >/dev/null || fail "agy allowed $bad: $out"
-  done
-  fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" --settings "'"$cfg/missing.settings"'"'
-  [ "$RC" != 0 ] || fail "agyready --settings accepted a missing file"
-  fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" bogus'
-  [ "$RC" != 0 ] || fail "agyready accepted an unknown mode"
-}
-
 checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted research-file>
   local ver=$1 w=$2 ld=$3 cfg=$4 rfq=$5 jail=$1/conveyor/lanes/research-bash out
   tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
@@ -211,12 +171,13 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
   [[ $out == *"lists no --standalone"* ]] || fail "opencode create without --standalone did not refuse via ocmajor(): $out"
   out=$(loop lane research create 2>&1) || fail "opencode create failed: $out"
   [[ $out == *"CONVEYOR_GUARD_SETTINGS=$cfg/research.settings"* ]] && [[ $out == *"CONVEYOR_PROJECT_DIR=$w"* ]] \
-    && [[ $out == *"CONVEYOR_RESEARCH_CLI=opencode"* ]] && [[ $out == *"CONVEYOR_RESEARCH_REPORTS=$w/reports"* ]] \
+    && [[ $out == *"CONVEYOR_RESEARCH_CLI=opencode"* ]] && [[ $out == *"CONVEYOR_RESEARCH_REPORTS=$w/reports/research"* ]] \
     && [[ $out == *"CONVEYOR_RESEARCH_DIR=$ld"* ]] || fail "opencode launch missing guard env: $out"
-  out=$(CONVEYOR_GUARD_SETTINGS=$cfg/research.settings CONVEYOR_PROJECT_DIR=$w \
-    CONVEYOR_RESEARCH_CLI=opencode CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
+  out=$(REPORT_CMD=$REPORT_COMMAND CONVEYOR_GUARD_SETTINGS=$cfg/research.settings CONVEYOR_PROJECT_DIR=$w \
+    CONVEYOR_RESEARCH_CLI=opencode CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     node --input-type=module -e '
       import { pathToFileURL } from "node:url"
+      import { execFileSync } from "node:child_process"
       const [srv, w, cfg, jail, rfq] = process.argv.slice(1)
       const mod = (await import(pathToFileURL(srv).href)).default
       let before
@@ -225,14 +186,15 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
       const okWrap = async (label, cmd) => {
         const call = { tool: "shell", sessionID: "s1", input: { command: cmd } }
         await ok(label, call)
+        if (cmd === process.env.REPORT_CMD) execFileSync("bash", ["-c", call.input.command], { cwd: w })
         if (!call.input.command.includes(jail) || !call.input.command.includes(" -c -- ") || !call.input.command.includes("CONVEYOR_RESEARCH_REPORTS=")) {
           console.error(`WRAP_FAIL ${label}: ${call.input.command}`); process.exit(1)
         }
       }
       const no = async (label, call) => { try { await before(call); console.error(`DENY_FAIL ${label}: allowed`); process.exit(1) } catch {} }
       await ok("read-tracked", { tool: "read", sessionID: "s1", input: { path: `${w}/a.txt` } })
-      await ok("write-report", { tool: "write", sessionID: "s1", input: { path: `${w}/reports/2026-12-17/r.md`, content: "ok" } })
-      await ok("patch-report", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Add File: reports/2026-12-17/p.md\n+ok\n*** End Patch\n" } })
+      await ok("write-report", { tool: "write", sessionID: "s1", input: { path: `${w}/reports/research/2026-12-17/r.md`, content: "ok" } })
+      await ok("patch-report", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Add File: reports/research/2026-12-17/p.md\n+ok\n*** End Patch\n" } })
       await okWrap("git-status", "git status")
       for (const cmd of process.argv.slice(6)) await okWrap(cmd, cmd)
       await ok("websearch", { tool: "websearch", sessionID: "s1", input: { query: "example" } })
@@ -240,16 +202,17 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
       await okWrap("research-file", `${rfq} --tell hi`)
       await okWrap("settings-shell-write", `printf "{}" > "${cfg}/research.settings"`)
       await no("write-tracked", { tool: "write", sessionID: "s1", input: { path: `${w}/a.txt`, content: "x" } })
+      await no("write-project-report", { tool: "write", sessionID: "s1", input: { path: `${w}/reports/project.txt`, content: "x" } })
       await no("write-settings", { tool: "write", sessionID: "s1", input: { path: `${cfg}/research.settings`, content: "{}" } })
       await no("write-opencode-cfg", { tool: "write", sessionID: "s1", input: { path: `${cfg}/research.opencode.json`, content: "{}" } })
       await no("patch-tracked", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** End Patch\n" } })
       await no("git-commit", { tool: "shell", sessionID: "s1", input: { command: "git commit -m x" } })
       await no("git-push", { tool: "shell", sessionID: "s1", input: { command: "git push origin main" } })
       await no("python-c", { tool: "shell", sessionID: "s1", input: { command: "python3 -c \"print(1)\"" } })
-      await no("untracked-script", { tool: "shell", sessionID: "s1", input: { command: "reports/evil.sh" } })
+      await no("untracked-script", { tool: "shell", sessionID: "s1", input: { command: "reports/research/evil.sh" } })
       await no("mcp-tool", { tool: "mcp_mail_send", sessionID: "s1", input: {} })
       console.log("OPENCODE_OK")
-    ' "$ver/conveyor/opencode/v2/server.mjs" "$w" "$cfg" "$jail" "$rfq" "${web[@]}" 2>&1) || fail "opencode v2 guard failed: $out"
+    ' "$ver/conveyor/opencode/v2/server.mjs" "$w" "$cfg" "$jail" "$rfq" "${RESEARCH_COMMANDS[@]}" 2>&1) || fail "opencode v2 guard failed: $out"
   [[ $out == *OPENCODE_OK* ]] || fail "opencode v2 guard unexpected output: $out"
 }
 
@@ -271,22 +234,23 @@ print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"
   for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}'; do
     out=$(CONVEYOR_CODEX_RESEARCH_GUARD=1 bash -c "$hook" <<<"$cmd" 2>&1) || fail "codex refused $cmd: $out"
   done
-  for cmd in "git status" "${web[@]}" "$rfq --tell hi" "chmod u+w a.txt && printf x > a.txt"; do
+  for cmd in "git status" "${RESEARCH_COMMANDS[@]}" "$rfq --tell hi" "chmod u+w a.txt && printf x > a.txt"; do
     out=$(jq -cn --arg d "$w" --arg c "$cmd" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' | bash -c "$hook" 2>&1) \
       || fail "codex guard hook denied allowed Bash ($cmd): $out"
     jq -e '.hookSpecificOutput.permissionDecision == "allow"' <<<"$out" >/dev/null || fail "codex guard hook missing allow ($cmd): $out"
-    checkwrapped "codex-guard($cmd)" "$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$out")" "$jail" "$w/reports" "$ld" "$cmd"
+    checkwrapped "codex-guard($cmd)" "$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$out")" "$jail" "$w/reports/research" "$ld" "$cmd"
   done
-  out=$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Add File: reports/2026-12-17/p.md\n+hi\n*** End Patch\n' \
+  out=$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Add File: reports/research/2026-12-17/p.md\n+hi\n*** End Patch\n' \
     '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}' | bash -c "$hook" 2>&1) \
-    || fail "codex guard hook denied reports/ apply_patch: $out"
+    || fail "codex guard hook denied reports/research/ apply_patch: $out"
   for bad in \
+    "$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Update File: reports/project.txt\n@@\n-project\n+x\n*** End Patch\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
     "$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** End Patch\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
     "$(jq -cn --arg d "$w" --arg p "*** Begin Patch"$'\n'"*** Add File: $cfg/research.settings"$'\n'"+{}"$'\n'"*** End Patch"$'\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
     "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git commit -m x"}}')" \
     "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git push origin main"}}')" \
     "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"python3 -c \"print(1)\""}}')" \
-    "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"reports/evil.sh"}}')" \
+    "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"reports/research/evil.sh"}}')" \
     "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"mcp_mail_send",tool_input:{}}')"; do
     rc=0; out=$(bash -c "$hook" <<<"$bad" 2>&1) || rc=$?
     [ "$rc" = 2 ] || fail "codex guard hook allowed denied call (rc=$rc, $bad): $out"
@@ -305,9 +269,9 @@ print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"
   jq -e '. == {}' <<<"$out" >/dev/null || fail "codex-hook.sh did not pass when CONVEYOR_CODEX_RESEARCH_GUARD=1: $out"
   out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$w" '{cwd:$d,session_id:"c1",tool_name:"Bash",tool_input:{command:"git status"}}')")
   jq -e '.hookSpecificOutput.permissionDecision == "allow"' <<<"$out" >/dev/null || fail "codex-hook.sh did not allow wrapped Bash: $out"
-  checkwrapped "codex-hook(git status)" "$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$out")" "$jail" "$w/reports" "$ld" "git status"
-  out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$w" --arg f "$w/reports/2026-12-17/r.md" '{cwd:$d,session_id:"c1",tool_name:"Write",tool_input:{file_path:$f,content:"hi"}}')")
-  jq -e '. == {}' <<<"$out" >/dev/null || fail "codex-hook.sh denied Write under reports/: $out"
+  checkwrapped "codex-hook(git status)" "$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$out")" "$jail" "$w/reports/research" "$ld" "git status"
+  out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$w" --arg f "$w/reports/research/2026-12-17/r.md" '{cwd:$d,session_id:"c1",tool_name:"Write",tool_input:{file_path:$f,content:"hi"}}')")
+  jq -e '. == {}' <<<"$out" >/dev/null || fail "codex-hook.sh denied Write under reports/research/: $out"
   out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$w" '{cwd:$d,session_id:"c1",tool_name:"Bash",tool_input:{command:"git commit -m x"}}')")
   jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "codex-hook.sh allowed git commit in research lane: $out"
   out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$R" '{cwd:$d,session_id:"c1",tool_name:"Bash",tool_input:{command:"python3 -c \"print(1)\""}}')")
@@ -318,34 +282,34 @@ print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"
 t_researchcloneguard() {
   local cmd out
   setup '[]'
-  local -x CLAUDE_CODE_SHELL=$SRC/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$R/reports
-  mkdir -p "$R/reports"
-  git clone -q "$R" "$R/reports/repo" || fail "cannot clone guard fixture"
-  echo 'git push origin HEAD' > "$R/reports/repo/a.txt" || fail "cannot change cloned file"
-  for cmd in 'bash reports/repo/a.txt' 'cd reports/repo && bash a.txt' \
-    'git clone https://example.com/repo.git reports/x && bash reports/x/run.sh' \
-    'git clone https://example.com/repo.git reports/x && reports/x/run.sh' \
-    'git clone https://example.com/repo.git reports/x && cd reports/x && sh run.sh' \
-    'git clone https://example.com/repo.git reports/x && cat reports/x/run.sh | sh' \
-    'git clone https://example.com/repo.git reports/x && cat reports/x/run.sh |& sh' \
-    'git clone https://example.com/repo.git reports/x && { cat reports/x/run.sh; } | sh' \
-    $'git clone https://example.com/repo.git reports/x && cat reports/x/run.sh |\nsh' \
-    'cat reports/repo/a.txt |& sh' \
-    'git clone https://example.com/repo.git reports/x && bash <(cat reports/x/run.sh)' \
-    'GIT_TEMPLATE_DIR=reports/t git clone . reports/x' 'git clone "repo;other" --template=reports/t reports/x' \
-    'git clone --template=reports/t . reports/x' 'git clone -c core.hooksPath=reports/t . reports/x' \
-    'git clone --config=core.hooksPath=reports/t . reports/x' 'git clone -u reports/u . reports/x' \
-    'git -C reports clone . x --upload-pack=./u'; do
+  local -x CLAUDE_CODE_SHELL=$SRC/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$R/reports/research
+  mkdir -p "$R/reports/research"
+  git clone -q "$R" "$R/reports/research/repo" || fail "cannot clone guard fixture"
+  echo 'git push origin HEAD' > "$R/reports/research/repo/a.txt" || fail "cannot change cloned file"
+  for cmd in 'bash reports/research/repo/a.txt' 'cd reports/research/repo && bash a.txt' \
+    'git clone https://example.com/repo.git reports/research/x && bash reports/research/x/run.sh' \
+    'git clone https://example.com/repo.git reports/research/x && reports/research/x/run.sh' \
+    'git clone https://example.com/repo.git reports/research/x && cd reports/research/x && sh run.sh' \
+    'git clone https://example.com/repo.git reports/research/x && cat reports/research/x/run.sh | sh' \
+    'git clone https://example.com/repo.git reports/research/x && cat reports/research/x/run.sh |& sh' \
+    'git clone https://example.com/repo.git reports/research/x && { cat reports/research/x/run.sh; } | sh' \
+    $'git clone https://example.com/repo.git reports/research/x && cat reports/research/x/run.sh |\nsh' \
+    'cat reports/research/repo/a.txt |& sh' \
+    'git clone https://example.com/repo.git reports/research/x && bash <(cat reports/research/x/run.sh)' \
+    'GIT_TEMPLATE_DIR=reports/research/t git clone . reports/research/x' 'git clone "repo;other" --template=reports/research/t reports/research/x' \
+    'git clone --template=reports/research/t . reports/research/x' 'git clone -c core.hooksPath=reports/research/t . reports/research/x' \
+    'git clone --config=core.hooksPath=reports/research/t . reports/research/x' 'git clone -u reports/research/u . reports/research/x' \
+    'git -C reports/research clone . x --upload-pack=./u'; do
     out=$(jq -cn --arg d "$R" --arg c "$cmd" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}' |
       bash "$SRC/lanes/research.sh" guard) || fail "guard failed for $cmd"
     jq -se '.[0].hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed $cmd: $out"
   done
   # Redirections, temp paths and quoted patterns in later commands used to invalidate an ordinary clone.
-  for cmd in 'git clone --depth 1 https://example.com/repo.git reports/x && bash a.txt' \
-    'git clone --depth 1 https://example.com/repo.git reports/repo 2>&1 | tail -3' \
+  for cmd in 'git clone --depth 1 https://example.com/repo.git reports/research/x && bash a.txt' \
+    'git clone --depth 1 https://example.com/repo.git reports/research/repo 2>&1 | tail -3' \
     'git clone https://example.com/repo.git "$TMPDIR/repo"' \
-    'git clone --branch=v1 https://example.com/repo.git reports/repo' \
-    'git clone https://example.com/repo.git reports/repo && rg "a|b" reports/repo'; do
+    'git clone --branch=v1 https://example.com/repo.git reports/research/repo' \
+    'git clone https://example.com/repo.git reports/research/repo && rg "a|b" reports/research/repo'; do
     out=$(jq -cn --arg d "$R" --arg c "$cmd" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}' |
       bash "$SRC/lanes/research.sh" guard) || fail "guard failed for $cmd"
     [ -z "$out" ] || fail "guard refused $cmd: $out"
@@ -363,24 +327,42 @@ t_researchparity() {
   ld=$ST/lanes/research
   cfg=$ST/lanes/research-config
   mkdir -p "$CODEX_HOME"
+  # Tracked project reports used to stop even a read-only command in every CLI.
+  local -x TMPDIR=$T/$CASE/tmp
+  mkdir -p "$TMPDIR" "$R/reports"
+  printf '.agents/\n.claude/\n' >> "$R/.gitignore"
+  echo project > "$R/reports/project.txt"
+  echo unrelated > "$R/reports/.gitignore"
+  git -C "$R" add reports .gitignore && git -C "$R" commit -qm reports || fail "track project reports"
+  # SessionStart follows origin/main. Use the local fixture branch that contains the project reports.
+  git -C "$R" remote set-url origin "$R" || fail "set the fixture's main as the research lane origin"
+  local realpath_env=$PATH
+  local -x PATH=$STUB/sandbox:$PATH
   researchver "$ver"
   rfq=$(printf %q "$ver/conveyor/lanes/research-file")
   tune --arg pin "$pin" '.plugin = {commit:$pin}
     | .models = (.models // {})'
 
   # Research rejected clones and Codex web tools even when the sandbox allowed network reads.
-  local web=("curl https://example.com" "git clone --depth 1 https://example.com/repo.git reports/repo" "gh api repos/example/repo")
-  checkagyparity "$ver" "$w" "$ld" "$cfg" "$rfq"
-  checkocparity "$ver" "$w" "$ld" "$cfg" "$rfq"
-  checkcodexparity "$ver" "$w" "$ld" "$cfg" "$rfq"
-  checkrealsandbox "$w" "$ld" "$cfg"
+  local RESEARCH_COMMANDS=("curl https://example.com" "git clone --depth 1 https://example.com/repo.git reports/research/repo" "gh api repos/example/repo")
+  local name REPORT_COMMAND
+  for name in agy oc codex; do
+    REPORT_COMMAND="cat reports/project.txt > reports/research/$name.md"
+    RESEARCH_COMMANDS[3]=$REPORT_COMMAND
+    "check${name}parity" "$ver" "$w" "$ld" "$cfg" "$rfq"
+    checkreport "$name"
+  done
+  PATH=$realpath_env checkrealsandbox "$w" "$ld" "$cfg"
 
   # Claude Code behavior stays unchanged: CLAUDE_CODE_SHELL is still required when CONVEYOR_RESEARCH_CLI is unset or claude.
   tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}'
   out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
   jq -e --arg j "$ver/conveyor/lanes/research-bash" '.env.CLAUDE_CODE_SHELL == $j' "$w/.claude/settings.local.json" >/dev/null \
     || fail "claude settings lost CLAUDE_CODE_SHELL"
-  checkclaudeweb "$ver" "$w" "${web[@]}"
+  REPORT_COMMAND="cat reports/project.txt > reports/research/claude.md"
+  RESEARCH_COMMANDS[3]=$REPORT_COMMAND
+  checkclaudeweb "$ver" "$w" "${RESEARCH_COMMANDS[@]}"
+  checkreport claude
   out=$(CLAUDE_CODE_SHELL=/bin/bash CONVEYOR_RESEARCH_CLI='' bash "$ver/conveyor/lanes/research.sh" guard \
     <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"git status"}}')")
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("sandboxed shell"))' <<<"$out" >/dev/null \
@@ -395,8 +377,8 @@ t_researchfiledirect() {
   ld=$ST/lanes/research
   git -C "$R" remote set-url origin https://github.com/example/alpha.git || git -C "$R" remote add origin https://github.com/example/alpha.git
   git -C "$R" worktree add -q --detach "$w" HEAD || fail "worktree add failed"
-  mkdir -p "$w/reports" "$ld" "$XDG_CONFIG_HOME/conveyor"
-  echo '*' > "$w/reports/.gitignore"
+  mkdir -p "$w/reports/research" "$ld" "$XDG_CONFIG_HOME/conveyor"
+  echo '*' > "$w/reports/research/.gitignore"
   bin=$STUB/rf-bin
   mkdir -p "$bin"
   # stub: gh records arguments and returns a fake issue link so filing tests never reach GitHub.
@@ -588,7 +570,7 @@ t_researchclienv() {
     s_mode=bad
     [[ $s_out == *"Shell commands can reach the network"* && $s_out != *"Bash has no network"* ]] ||
       fail "CLI env ($r, $i): start misstates shell network access: $s_out"
-    [[ $s_out == *"git clone"*"under reports/"* ]] ||
+    [[ $s_out == *"git clone"*"under reports/research/"* ]] ||
       fail "CLI env ($r, $i): start omits a writable clone destination: $s_out"
     [[ $s_out == *"Tracked files in this worktree are read-only"* && $s_out != *"Bash runs in a sandbox"* ]] && s_mode=nonclaude
     [[ $s_out == *"Bash runs in a sandbox"* ]] && s_mode=claude

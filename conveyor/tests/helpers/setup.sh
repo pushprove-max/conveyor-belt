@@ -139,8 +139,13 @@ EOF
 # The cases below go on from a project setup made (setupdone): one after another, they and the case above made one case of 5 s.
 setupdone() { sample; X=$D/conveyor/conveyor.sh; (cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no >/dev/null) || fail "setup from nothing exited non-zero"; }
 
-lanestubs() {
+sandboxstubs() {
   printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' > "$G/bwrap"
   printf '#!/usr/bin/env bash\nwhile [ "$1" != -p ]; do shift; done; shift 2; exec "$@"\n' > "$G/sandbox-exec"
-  chmod +x "$G/bwrap" "$G/sandbox-exec" && git -C "$S" branch trunk feature || fail "the stubs or the default branch"
+  chmod +x "$G/bwrap" "$G/sandbox-exec" || fail "the sandbox stubs"
+}
+
+lanestubs() {
+  sandboxstubs
+  git -C "$S" branch trunk feature || fail "the default branch"
 }

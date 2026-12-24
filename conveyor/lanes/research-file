@@ -279,13 +279,14 @@ reply() { jq -cn --argjson ok "$1" --arg o "$2" --argjson d "${3:-false}" --argj
 # beside CONVEYOR_RESEARCH_DIR (matching research-bash and pylib/foreman/filing.py:_locks()).
 direct() { # <request json>
   local top common main rd st fd
+  . "$HERE/reports.sh" || return 1
   [ "${CONVEYOR_RESEARCH_CLI:-}" != claude ] || return 2
   top=$(git rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) \
     && common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
     && main=${common%/.git} && [ -d "$main" ] && main=$(cd "$main" && pwd -P) \
     && [ "$top" != "$main" ] && ! git -C "$top" symbolic-ref -q HEAD >/dev/null \
     && [ -f "$main/.conveyor/project.json" ] \
-    && { [ -f "$top/reports/.gitignore" ] || [[ ${CONVEYOR_RESEARCH_CLI:-} =~ ^(antigravity|codex|opencode)$ ]]; } \
+    && { [ -f "$top/$REPORT_DIR/.gitignore" ] || [[ ${CONVEYOR_RESEARCH_CLI:-} =~ ^(antigravity|codex|opencode)$ ]]; } \
     || return 2
   if [ -n "${CONVEYOR_RESEARCH_DIR:-}" ] && { [ -d "$CONVEYOR_RESEARCH_DIR" ] || [[ $CONVEYOR_RESEARCH_DIR == /* ]]; }; then
     rd=${CONVEYOR_RESEARCH_DIR%/}

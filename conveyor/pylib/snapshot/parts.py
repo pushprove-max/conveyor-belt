@@ -25,6 +25,7 @@ from .facts import (
     jsonlines,
     readjson,
     readtext,
+    research_reports,
     research_worktree,
     writeatomic,
 )
@@ -58,40 +59,47 @@ def researchwt(f):
 
 REPORT_HEAD = 4096  # the bytes of a report read for its title
 REPORT_FOUND = 600  # the most characters of what a report found
-INDEX_MAX = 1 << 20  # the bytes of reports/INDEX.md read
+INDEX_MAX = 1 << 20  # the bytes read from each report index
 
 
-def reportindex(root):
-    """{report path from the worktree: what it found} of reports/INDEX.md, whose lines the research lane writes as
-    "<date> <path> <what it found, in one line>" (lanes/research.sh), the path from the worktree or from reports/; a
+def reportindex(root, folder):
+    """{report path from the worktree: what it found} of INDEX.md, whose lines the research lane writes as
+    "<date> <path> <what it found, in one line>" (lanes/research.sh), the path from the worktree or the index folder; a
     line of another shape says nothing. {} with no index."""
     out = {}
     with contextlib.suppress(OSError), open(os.path.join(root, "INDEX.md"), encoding="utf-8", errors="replace") as fh:
         for ln in fh.read(INDEX_MAX).splitlines():
             w = ln.strip().lstrip("-* ").split(None, 2)
             if len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[0]) and w[1].endswith(".md"):
-                out[w[1] if w[1].startswith("reports/") else f"reports/{w[1]}"] = w[2].strip()[:REPORT_FOUND]
+                out[w[1] if w[1].startswith(folder + "/") else f"{folder}/{w[1]}"] = w[2].strip()[:REPORT_FOUND]
     return out
 
 
 def reports(f):
     """researchReports: the research lane's reports, each .md file under reports/ of its worktree (researchwt()) but
-    the lane's index of them, reports/INDEX.md; newest first (by time, then path), every one, as Start plan offers no other way to pick one: {path, from the
+    its old and current indexes; newest first (by time, then path), every one, as Start plan offers no other way to pick one: {path, from the
     worktree; title, its first "# " line, "" with none; found, its line of the index (reportindex()), only when the
     index has one}. The planner runs in a worktree of main, which has no report, so found is what a brief can carry of
     it. A link is left out, as a lane writes only files. None with no research lane or no reports/ folder."""
     rw = researchwt(f)
-    root = os.path.join(rw, "reports") if rw else ""
+    folder = research_reports()
+    old = os.path.dirname(folder)
+    root = os.path.join(rw, old) if rw else ""
     if not root or not os.path.isdir(root) or os.path.islink(root):
         return None
-    found = []
+    current = os.path.join(rw, folder)
+    found, index = [], {}
     for d, _, names in os.walk(root):
+        if d in (root, current) and "INDEX.md" in names:
+            names.remove("INDEX.md")
+            if not os.path.islink(os.path.join(d, "INDEX.md")):
+                index.update(reportindex(d, os.path.relpath(d, rw)))
         for n in names:
             p = os.path.join(d, n)
-            if n.endswith(".md") and not (d == root and n == "INDEX.md") and not os.path.islink(p):
+            if n.endswith(".md") and not os.path.islink(p):
                 with contextlib.suppress(OSError):
                     found.append((os.path.getmtime(p), os.path.relpath(p, rw)))
-    index, out = reportindex(root), []
+    out = []
     for _, rel in sorted(found, key=lambda x: (-x[0], x[1])):
         title = ""
         with contextlib.suppress(OSError), open(os.path.join(rw, rel), encoding="utf-8", errors="replace") as fh:

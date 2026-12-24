@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Real OS sandbox check when bwrap/sandbox-exec can run on this host: proves wrapped Bash commands cannot overwrite
-# research.settings, tracked files, or main checkout while reports/ writes and research-file --tell succeed via fd 7/6.
+# research.settings, tracked files, or main checkout while reports/research/ writes and research-file --tell succeed via fd 7/6.
 checkrealsandbox() { # <worktree> <lane dir> <config dir>
   local w=$1 ld=$2 cfg=$3 pd orig wrapped out wake cmd
-  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir -p "$pd/w/reports" "$pd/ld" "$pd/tmp" || return 0
-  if ! CONVEYOR_RESEARCH_REPORTS=$pd/w/reports CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp \
+  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir -p "$pd/w/reports/research" "$pd/ld" "$pd/tmp" || return 0
+  if ! CONVEYOR_RESEARCH_REPORTS=$pd/w/reports/research CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp \
     timeout "$(loadlimit 10)" "$SRC/lanes/research-bash" -c true >/dev/null 2>&1; then
     rm -rf "$pd"; return 0
   fi
@@ -17,19 +17,19 @@ checkrealsandbox() { # <worktree> <lane dir> <config dir>
     "printf '{}' > '$cfg/research.settings'" \
     "chmod u+w a.txt && printf x > a.txt" \
     "printf x > '$R/a.txt'"; do
-    out=$(CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
+    out=$(CONVEYOR_RESEARCH_CLI=antigravity CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
       bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$cmd" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
     wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' <<<"$out") || fail "guard did not wrap ($cmd): $out"
     (cd "$w" && TMPDIR=$tmp bash -c "$wrapped") >/dev/null 2>&1 && fail "research-bash allowed forbidden write ($cmd)"
   done
   [ "$(cat "$cfg/research.settings")" = "$orig" ] || fail "research.settings was modified inside research-bash"
   grep -qxF one "$w/a.txt" && grep -qxF one "$R/a.txt" || fail "tracked file was modified inside research-bash"
-  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
-    bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"echo ok > reports/sb.md"}}')")
-  wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' <<<"$out") || fail "guard did not wrap reports write: $out"
-  (cd "$w" && TMPDIR=$tmp bash -c "$wrapped") || fail "research-bash blocked reports/ write"
-  [ "$(cat "$w/reports/sb.md")" = ok ] || fail "reports/sb.md content wrong"
-  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
+  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
+    bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"echo ok > reports/research/sb.md"}}')")
+  wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' <<<"$out") || fail "guard did not wrap reports/research write: $out"
+  (cd "$w" && TMPDIR=$tmp bash -c "$wrapped") || fail "research-bash blocked reports/research/ write"
+  [ "$(cat "$w/reports/research/sb.md")" = ok ] || fail "reports/research/sb.md content wrong"
+  out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$(printf %q "$SRC/lanes/research-file") --tell 'sandbox wake'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
   wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' <<<"$out") || fail "guard did not wrap research-file --tell: $out"
   (cd "$w" && TMPDIR=$tmp CONVEYOR_MAIN=$R bash -c "$wrapped") >/dev/null || fail "research-file --tell failed inside research-bash"
@@ -44,9 +44,11 @@ researchver() { # <version dir>
   cp -a "$SRC/../shim.sh" "$ver/"
   cp -a "$SRC/../hooks/." "$ver/hooks/"
   cp -a "$SRC/conveyor.sh" "$SRC/commands" "$SRC/lib" "$SRC/lanes" "$SRC/foreman" "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$SRC/pylib" "$SRC/jq" "$SRC/guards" "$SRC/schema" "$ver/conveyor/"
-  # The probe needs a working shell even on hosts without a sandbox.
-  rm -f "$ver/conveyor/lanes/research-bash"
-  ln -s "$(type -P true)" "$ver/conveyor/lanes/research-bash"
+  # Exercise research-bash even where the OS sandbox cannot start.
+  . "$SRC/tests/helpers/setup.sh"
+  local G=$STUB/sandbox
+  mkdir -p "$G"
+  sandboxstubs
 }
 
 checkwrapped() { # <label> <wrapped command> <jail path> <reports dir> <lane dir> <orig command>
@@ -54,6 +56,17 @@ checkwrapped() { # <label> <wrapped command> <jail path> <reports dir> <lane dir
   q=$(jq -rn --arg c "$orig" '$c | @sh')
   [[ $cmd == *"CONVEYOR_RESEARCH_REPORTS="* && $cmd == *"$r"* && $cmd == *"CONVEYOR_RESEARCH_DIR="* && $cmd == *"$ld"* && $cmd == *"exec "*"$jail"*" -c -- $q" ]] \
     || fail "$label did not wrap command in research-bash ($jail): $cmd"
+  if [ "$orig" = "$REPORT_COMMAND" ]; then
+    (cd "$w" && bash -c "$cmd") || fail "$label failed to write a report"
+  fi
+}
+
+checkreport() {
+  grep -qx project "$w/reports/research/$1.md" || fail "$1 did not read the project file and write a report"
+  grep -qx project "$w/reports/project.txt" && grep -qx unrelated "$w/reports/.gitignore" ||
+    fail "$1 changed the project's reports"
+  local status
+  status=$(git -C "$w" status --porcelain) && [ -z "$status" ] || fail "$1 left changes: $status"
 }
 
 # Catch a refusal by Claude's configured hooks, including a matcher that starts covering web tools.
@@ -61,9 +74,10 @@ checkclaudeweb() {
   local ver=$1 w=$2 payload out settings=$STUB/claude-web.json
   shift 2
   local -x CLAUDE_CODE_SHELL CONVEYOR_PROJECT_DIR=$w
-  local -x CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ST/lanes/research
+  local -x CONVEYOR_RESEARCH_REPORTS CONVEYOR_RESEARCH_DIR=$ST/lanes/research
   # Older saved commands skip refresh. SessionStart must repair the shell for the next launch.
   local file=$w/.claude/settings.local.json start
+  CONVEYOR_RESEARCH_REPORTS=$(jq -er '.env.CONVEYOR_RESEARCH_REPORTS' "$file") || fail "Claude reports missing"
   jq '.env.CLAUDE_CODE_SHELL = "/bin/false"' "$file" > "$settings" && cat "$settings" > "$file" ||
     fail "set stale shell for direct Claude start"
   start=$(jq -er '.hooks.SessionStart[0].hooks[0] | [.command, .args[]] | @sh' "$file") || fail "read Claude start hook"
@@ -84,4 +98,49 @@ checkclaudeweb() {
     out=$(jq -c --arg d "$w" '. + {cwd:$d,hook_event_name:"PreToolUse",session_id:"s1"}' <<<"$payload" |
       bash "$ver/conveyor/opencode/guard.sh" "$settings" 2>&1) || fail "Claude refused $payload: $out"
   done
+  (cd "$w" && "$CLAUDE_CODE_SHELL" -c "$REPORT_COMMAND") || fail "Claude report command failed"
+  payload=$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Write",tool_input:{file_path:($d+"/reports/project.txt"),content:"x"}}')
+  out=$(bash "$ver/conveyor/opencode/guard.sh" "$settings" <<<"$payload" 2>&1) && fail "Claude allowed $payload"
+  [[ $out == *"reports/project.txt"*"reports/research/"* ]] || fail "Claude refused $payload for the wrong reason: $out"
+}
+
+checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted research-file>
+  local ver=$1 w=$2 ld=$3 cfg=$4 rfq=$5 jail=$1/conveyor/lanes/research-bash out hook bad cmd
+  tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
+  out=$(loop lane research create 2>&1) || fail "antigravity create failed: $out"
+  [ -s "$cfg/research.settings" ] || fail "antigravity create wrote no research.settings in $cfg"
+  jq -e '.["conveyor-card-guard"].Stop == null' "$w/.agents/hooks.json" >/dev/null || fail "antigravity research lane wrote a card Stop hook"
+  [ ! -w "$w/a.txt" ] || fail "tracked file a.txt is writable in research lane"
+  printf '#!/bin/sh\necho hi\n' > "$w/reports/research/evil.sh" && chmod +x "$w/reports/research/evil.sh"
+  hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") || fail "missing agy hook"
+  out=$(bash -c "$hook" <<<"$(jq -cn --arg f "$w/a.txt" '{toolCall:{name:"read_file",args:{Path:$f}}}')")
+  jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy denied read_file on tracked file: $out"
+  out=$(bash -c "$hook" <<<"$(jq -cn --arg f "$w/reports/research/2026-12-17/r.md" '{toolCall:{name:"write_file",args:{Path:$f,Content:"hi"}}}')")
+  [ -z "$out" ] || fail "agy denied write_file under reports/research/: $out"
+  # Bug caught (E1): Antigravity Bash calls ran unsandboxed, letting shell writes clobber research.settings or tracked files.
+  for cmd in "git status" "${RESEARCH_COMMANDS[@]}" "$rfq --tell hello" "printf '{}' > '$cfg/research.settings'" "chmod u+w a.txt && printf x > a.txt"; do
+    out=$(bash -c "$hook" <<<"$(jq -cn --arg c "$cmd" '{toolCall:{name:"run_command",args:{CommandLine:$c}}}')")
+    jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy did not approve wrapped run_command ($cmd): $out"
+    checkwrapped "agy($cmd)" "$(jq -r '.overwrite.CommandLine // empty' <<<"$out")" "$jail" "$w/reports/research" "$ld" "$cmd"
+  done
+  for cmd in '{"name":"search_web","args":{"query":"example"}}' '{"name":"read_url_content","args":{"Url":"https://example.com"}}'; do
+    out=$(bash -c "$hook" <<<"{\"toolCall\":$cmd}")
+    jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy refused $cmd: $out"
+  done
+  for bad in \
+    "$(jq -cn --arg f "$w/reports/project.txt" '{toolCall:{name:"write_file",args:{Path:$f,Content:"x"}}}')" \
+    "$(jq -cn --arg f "$w/a.txt" '{toolCall:{name:"write_file",args:{Path:$f,Content:"x"}}}')" \
+    "$(jq -cn --arg f "$cfg/research.settings" '{toolCall:{name:"write_file",args:{Path:$f,Content:"{}"}}}')" \
+    "$(jq -cn --arg f "$w/.agents/hooks.json" '{toolCall:{name:"write_file",args:{Path:$f,Content:"{}"}}}')" \
+    '{"toolCall":{"name":"run_command","args":{"CommandLine":"git commit -m x"}}}' \
+    '{"toolCall":{"name":"run_command","args":{"CommandLine":"git push origin main"}}}' \
+    '{"toolCall":{"name":"run_command","args":{"CommandLine":"python3 -c \"print(1)\""}}}' \
+    '{"toolCall":{"name":"run_command","args":{"CommandLine":"reports/research/evil.sh"}}}'; do
+    out=$(bash -c "$hook" <<<"$bad" 2>/dev/null)
+    jq -e '.decision == "deny"' <<<"$out" >/dev/null || fail "agy allowed $bad: $out"
+  done
+  fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" --settings "'"$cfg/missing.settings"'"'
+  [ "$RC" != 0 ] || fail "agyready --settings accepted a missing file"
+  fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" bogus'
+  [ "$RC" != 0 ] || fail "agyready accepted an unknown mode"
 }

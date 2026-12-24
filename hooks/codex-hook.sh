@@ -52,6 +52,7 @@ deny_codex() {
 hook=$(cat)
 export CONVEYOR_INTERACTIVE_CLI=codex
 . "${BASH_SOURCE[0]%/*}/interactive.sh"
+. "${here:?}/../lanes/reports.sh" || exit 1
 
 research_lane_dir() {
   local top real_top real_main rec w
@@ -71,7 +72,8 @@ research_lane_dir() {
     case $w in \~/*) w=$HOME/${w#??} ;; esac
     [ -n "$w" ] && [ -d "$w" ] && [ "$w" -ef "$real_top" ] && { printf '%s\n' "$real_top"; return 0; }
   fi
-  if [ -f "$real_top/reports/.gitignore" ] && { [ "$real_top" = "$real_main-research" ] || [ "${main%/}-research" -ef "$real_top" ]; }; then
+  if { [ -f "$real_top/$REPORT_DIR/.gitignore" ] || [ -f "$real_top/$OLD_REPORTS/.gitignore" ]; } &&
+    { [ "$real_top" = "$real_main-research" ] || [ "${main%/}-research" -ef "$real_top" ]; }; then
     printf '%s\n' "$real_top"
     return 0
   fi
@@ -88,7 +90,7 @@ research_state_dir() {
 research_guard_check() {
   local tool=$1 payload=$2 out rc=0 reason updated
   out=$(CONVEYOR_LANE=research CONVEYOR_MAIN=${main:?} CONVEYOR_RESEARCH_CLI=codex \
-    CONVEYOR_RESEARCH_REPORTS=$research_wt/reports CONVEYOR_RESEARCH_DIR=$research_ld \
+    CONVEYOR_RESEARCH_REPORTS=$research_wt/$REPORT_DIR CONVEYOR_RESEARCH_DIR=$research_ld \
     bash "${here:?}/../lanes/research.sh" guard <<<"$payload" 2>&1) || rc=$?
   if [ "$rc" != 0 ]; then
     printf '%s\n' "${out:-Refused in the research lane: guard failed.}"

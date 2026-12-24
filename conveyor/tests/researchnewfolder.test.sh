@@ -26,6 +26,130 @@ t_researchtrackedsettings() {
   [ "$(git -C "$w" rev-parse HEAD)" = "$(git -C "$R" rev-parse HEAD)" ] || fail "research stayed behind main"
 }
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/research.sh"
+
+# Old worktrees must start without a second create or losing their reports.
+t_researcholdreports() {
+  local pin=a234567890123456789012345678901234567890
+  setup '[]'
+  export XDG_DATA_HOME=$STUB/data
+  local engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
+  mkdir -p "$engine/lanes"
+  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude",model:"m",effort:"high"}'
+  local w=$R-research out
+  savedreports
+  echo history > "$w/reports/INDEX.md"
+  chmod a-w "$w" "$w/reports"
+  echo 'cat reports/old.md > "$STUB/read"' > "$STUB/build"
+  out=$(loop lane research exec --cli claude </dev/null 2>&1) || fail "restart old lane: $out"
+  grep -qx finding "$STUB/read" && grep -qx history "$w/reports/INDEX.md" && grep -qxF '*' "$w/reports/.gitignore" ||
+    fail "old reports lost at startup"
+  grep -qxF '*' "$w/reports/research/.gitignore" && [ ! -e "$w/reports/research/INDEX.md" ] ||
+    fail "old index copied or new ignore file missing"
+  out=$(jq -cn --arg d "$w/reports" '{cwd:$d,source:"compact"}' | bash "$SRC/lanes/research.sh" start)
+  [[ $out == *"reports/research/INDEX.md"*"reports/INDEX.md"* && $out == *"Tools: Bash"* ]] ||
+    fail "old lane start omits an index or tools: $out"
+}
+
+savedreports() {
+  local w=$R-research
+  git -C "$R" worktree add -q --detach "$w" HEAD || fail "make old worktree"
+  mkdir -p "$w/reports"
+  echo '*' > "$w/reports/.gitignore"
+  echo finding > "$w/reports/old.md"
+}
+
+reportfollow() {
+  setup '[]'
+  savedreports
+  local w=$R-research
+  mkdir -p "$R/reports/research"
+  echo project > "$R/reports/$1"
+  git -C "$R" add reports && git -C "$R" commit -qm report && git -C "$R" push -q origin main || fail "publish project report"
+  out=$(jq -cn --arg d "$w" '{cwd:$d,source:"startup"}' |
+    CONVEYOR_MAIN=$R CONVEYOR_LANE=research CONVEYOR_RESEARCH_CLI=$2 CONVEYOR_RESEARCH_REPORTS=$w/reports \
+      bash "$SRC/lanes/research.sh" start) ||
+    fail "saved command could not start: $out"
+}
+
+# Saved launches skip exec and can miss the new reports folder on CLIs without Claude's shell refresh.
+checksavedlaunch() {
+  local out
+  reportfollow old.md "$1"
+  local w=$R-research
+  grep -qx finding "$w/reports/old.md" && grep -qxF '*' "$w/reports/research/.gitignore" &&
+    [[ $out == *"update from main failed"* ]] || fail "saved launch lost a report or hid the collision: $out"
+  cat "$w/reports/old.md" > "$w/reports/research/new.md" || fail "$1 cannot write a report after a saved launch"
+}
+
+t_researchsavedlaunch() { checksavedlaunch claude; }
+t_researchsavedopencode() { checksavedlaunch opencode; }
+
+# Without Foreman the first tool call must upgrade the old settings without SessionStart.
+savedguard() {
+  setup '[]'
+  savedreports
+  local w=$R-research ld=$ST/lanes/research out cmd G=$STUB/sandbox
+  local -x TMPDIR=$T/$CASE/tmp PATH=$G:$PATH
+  mkdir -p "$G" "$ld" "$TMPDIR"
+  . "$SRC/tests/helpers/setup.sh"
+  sandboxstubs
+  out=$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"cat reports/old.md > reports/research/new.md"}}' |
+    CONVEYOR_MAIN=$R CONVEYOR_LANE=research CONVEYOR_RESEARCH_CLI=$1 CONVEYOR_RESEARCH_REPORTS=$w/reports \
+      CONVEYOR_RESEARCH_DIR=$ld bash "$SRC/lanes/research.sh" guard) || fail "$1 guard failed: $out"
+  cmd=$(jq -er '.hookSpecificOutput.updatedInput.command' <<<"$out") &&
+    (cd "$w" && bash -c "$cmd") && grep -qx finding "$w/reports/research/new.md" &&
+    grep -qx finding "$w/reports/old.md" && grep -qxF '*' "$w/reports/research/.gitignore" ||
+    fail "$1 failed to read and write reports on first use: $out"
+}
+
+t_researchsavedcodex() { savedguard codex; }
+t_researchsavedantigravity() { savedguard antigravity; }
+
+# Following main after the launch check must not introduce a tracked file that breaks every shell command.
+t_researchfollowcollision() {
+  local out
+  reportfollow research/project.md claude
+  [[ $out == *"update from main failed"*"reports/research/project.md"* && ! -e $R-research/reports/research/project.md ]] ||
+    fail "follow broke the writable folder or hid the tracked file: $out"
+}
+
+# A tracked file in the new folder must stop launch before the lane touches its ignore file.
+t_researchreportcollision() {
+  setup '[]'
+  local pin=a234567890123456789012345678901234567890
+  local -x XDG_DATA_HOME=$STUB/data PATH=$STUB/sandbox:$PATH TMPDIR=$T/$CASE/tmp
+  mkdir -p "$TMPDIR"
+  researchver "$XDG_DATA_HOME/conveyor/versions/$pin"
+  # A refused first setup saves no choice, so the retry needs all three flags.
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes.research)'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  jq -n '{at:now,clis:{claude:["opus"]}}' > "$ST/clis.json"
+  local choice=(--cli claude --model opus --effort high)
+  local out
+  mkdir -p "$R/reports/research"
+  echo project > "$R/reports/research/project file"
+  git -C "$R" add reports && git -C "$R" commit -qm collision || fail "track project report"
+  out=$(loop lane research create "${choice[@]}" 2>&1) && fail "create accepted tracked report"
+  [[ $out == *"reports/research/project file"* && ! -e $R-research/reports/research/.gitignore ]] ||
+    fail "create changed the folder or omitted the tracked path: $out"
+  # A plain retry reuses the detached worktree that still tracks the file.
+  [[ $out == *"default branch"*"commit"*"conveyor.sh lane research create --new-folder"*"--cli"*"--model"*"--effort"* ]] ||
+    fail "refusal did not explain how to leave the stale worktree: $out"
+  git -C "$R" mv "reports/research/project file" reports/ && git -C "$R" commit -qm relocate || fail "move project report"
+  out=$(loop lane research create --new-folder "${choice[@]}" 2>&1) || fail "refusal advice failed: $out"
+  local cmd
+  cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
+  echo 'pwd -P > "$STUB/started"' > "$STUB/build"
+  PATH=$STUB:$PATH bash -c "$cmd" </dev/null && [ "$(cat "$STUB/started")" = "$(cd "$R-research-2" && pwd -P)" ] ||
+    fail "new launch command did not start in the recovered worktree: $out"
+  grep -qx project "$R-research/reports/research/project file" &&
+    grep -qx project "$R-research-2/reports/project file" &&
+    grep -qxF '*' "$R-research-2/reports/research/.gitignore" || fail "retry lost the old worktree or missed the move"
+}
+
 # Bug caught (#4011 slice 3): lane research create reported no branch/file count for dirty registered folders,
 # offered no --new-folder path to leave the dirty folder untouched, and left orphaned worktrees on failed --new-folder.
 t_researchnewfolder() {
