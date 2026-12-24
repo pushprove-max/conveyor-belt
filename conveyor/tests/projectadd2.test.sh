@@ -152,7 +152,10 @@ IFS= read -r _ < ${p_rel@Q} || :
 exit 0
 HOOK
   chmod +x "$S/.git/hooks/pre-push"
-  jq -n '{setupArgs:["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"], tracker:{type:"local",storage:"state",forge:"none"}, preset:"factory-default"}' > "$ans"
+  local sha
+  sha=$(git -C "$S" rev-parse HEAD) || fail "E5: could not read the commit to approve"
+  jq -n --arg sha "$sha" '{setupArgs:["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
+    tracker:{type:"local",storage:"state",forge:"none"}, preset:"factory-default", reviewed:{commit:$sha, commands:true}}' > "$ans" || fail "E5: could not write answers"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || { rm -f "$p_enter" "$p_rel"; p_rel=''; fail "E5: job did not start: rc=$rc id=$id"; }
   [ "$(timeout "$(loadlimit 30)" cat "$p_enter" 2>/dev/null || :)" = entered ] || { rm -f "$p_enter" "$p_rel"; p_rel=''; fail "E5: pre-push hook did not run"; }
