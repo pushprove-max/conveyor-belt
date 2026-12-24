@@ -846,7 +846,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>In a Fast lane worktree (and in a marked Foreman session), stage only the files you changed with <code>git add -- &lt;file1&gt; &lt;file2&gt;</code>, then run <code>git commit</code>. Conveyor's Git guard blocks blanket-staging commands such as <code>git add .</code>, <code>git stage -A</code> and <code>git commit -am</code> so someone else's edits cannot slip into your commit.</p>
 
-    <p>For read-only investigation with no network access, create a Research lane:</p>
+    <p>For read-only investigation with network access, create a Research lane:</p>
     <pre><code>conveyor.sh lane research create</code></pre>
 
     <p>On the Board's <strong>Lanes</strong> view (under Live Floor), each lane card shows commits ahead of <code>main</code>, uncommitted files, copyable lane commands and its latest session activity detected across all four CLIs: <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>OpenCode</strong> and <strong>Antigravity</strong>.</p>

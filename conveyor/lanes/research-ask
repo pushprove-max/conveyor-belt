@@ -3,7 +3,7 @@
 # research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt>
 # Ask another installed CLI/model for a read-only review from the research lane (or via `conveyor.sh lane ask`).
 # Inside research-bash (fd 7/6 open), sends a JSON request {ask: {cli, model, effort, prompt}} to the broker outside
-# the no-network sandbox and relays stdout, stderr, and exit code. Outside research-bash, refuses when
+# the sandbox and relays stdout, stderr, and exit code. Outside research-bash, refuses when
 # CONVEYOR_RESEARCH_CLI=claude; otherwise runs the same validated read-only call directly in the current git worktree.
 # research-ask --serve-one: broker entry point invoked by research-file --serve (reads one JSON line on stdin, prints
 # one JSON line {ok, rc, stdout, stderr}).

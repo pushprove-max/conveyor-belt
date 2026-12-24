@@ -51,9 +51,9 @@ and register the lane at the new folder in the host file. Choose any `cli` insta
 well-formed `model` for it, and an `effort` that the CLI takes. `lanes.research.cli` is the default CLI and the initial
 selection.
 
-All four CLIs keep tracked files in the worktree read-only on disk. Shell commands run inside the same read-only,
-no-network sandbox. Only `reports/`, the lane's folder and the temp folder are writable, so sessions can write reports
-under `reports/`. Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
+All four CLIs keep tracked files in the worktree read-only on disk. Shell commands can reach the network.
+The shell can write only in the lane's folder, `reports/` or the temp folder.
+Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
 `reports/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
@@ -149,8 +149,7 @@ and `ORCA_CLI_COMMAND` when they are set. That lets lane sessions find and authe
 - In the fast lane, call another installed CLI or agent directly on `PATH`, or run
   `conveyor.sh lane ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>`
   for a validated read-only review.
-- In the research lane, shell commands run inside the no-network sandbox, so direct calls to other model CLIs cannot
-  reach the network. Run
+- In the research lane, run
   `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>`
   (or `conveyor.sh lane ask` with the same flags) to run the query outside the sandbox in read-only mode.
   Tracked files stay read-only, and issues filed with `research-file` still start held.

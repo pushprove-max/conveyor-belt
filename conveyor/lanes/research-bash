@@ -8,11 +8,9 @@
 # into), in a process namespace of its own (/proc shows no process outside, whose root it could write through), with a
 # /dev of its own (the host's /dev/shm is out of reach) and with /run/user hidden (its session bus could start a
 # command outside: systemd-run --user) and with no Unix socket of its own making (seccomp: a host server's socket, a
-# tmux one say, could run a command outside, wherever it is), and in a network namespace of its own, which reaches no
-# host but itself. macOS: sandbox-exec, which lets it write no device but the terminal and null and make no outbound
-# connection at all. So nothing in it reaches GitHub (curl, gh api) or another model CLI but through the lane's filing
-# command (research-file) and read-only ask broker (research-ask), served outside the sandbox on file descriptors 7 and
-# 6 of the command: an issue filed that way starts held, and cross-CLI asks run strictly read-only.
+# tmux one say, could run a command outside, wherever it is). macOS: sandbox-exec allows the name service socket
+# and denies other Unix socket connections. Both shells have network access. The broker serves research-file and
+# research-ask outside the sandbox on file descriptors 7 and 6 so filed issues start held and asks run read-only.
 # Exit 126, running nothing, when a folder is not there, one holds or is in the worktree or its git folders (but
 # reports/), git tracks a file in reports/, or no sandbox can run here.
 set -uo pipefail
@@ -57,12 +55,13 @@ if [ "$(uname -s)" = Darwin ]; then
   command -v sandbox-exec >/dev/null || no "this Mac has no sandbox-exec"
   p='(version 1) (allow default) (deny file-write*) (allow file-write* (literal "/dev/null") (literal "/dev/tty") (subpath "/dev/fd")'
   for d in "${!w[@]}"; do p+=" (subpath (param \"W$d\"))"; done
-  p+=') (deny network-outbound)'
+  p+=') (deny network-outbound (remote unix-socket (subpath "/")))
+    (allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))'
   a=(); for d in "${!w[@]}"; do a+=(-D "W$d=${w[$d]}"); done
   exec sandbox-exec "${a[@]}" -p "$p" "$BASH" "$@"
 fi
 command -v bwrap >/dev/null || no "this host has no bubblewrap (bwrap); install it (apt install bubblewrap, dnf install bubblewrap)"
-a=(--ro-bind / / --dev /dev --unshare-pid --unshare-net --proc /proc)
+a=(--ro-bind / / --dev /dev --unshare-pid --proc /proc)
 [ ! -d /run/user ] || a+=(--tmpfs /run/user)
 for d in "${w[@]}"; do a+=(--bind "$d" "$d"); done
 # The seccomp filter: a call of another architecture (32-bit, x32) and io_uring (which opens sockets by itself) fail,

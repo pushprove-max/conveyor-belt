@@ -588,8 +588,10 @@ t_researchclienv() {
     s_out=$("${ev[@]}" bash "$SRC/lanes/research.sh" start <<<"$(jq -cn --arg d "$d" '{source:"compact",cwd:$d}')")
     g_out=$("${ev[@]}" bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$d" '{cwd:$d,tool_name:"Bash",tool_input:{command:"git status"}}')")
     s_mode=bad
-    [[ $s_out == *"Tracked files in this worktree are read-only"* && $s_out != *"Bash runs in a sandbox"* && $s_out != *"Bash has no network"* ]] && s_mode=nonclaude
-    [[ $s_out == *"Bash runs in a sandbox"* && $s_out == *"Bash has no network"* ]] && s_mode=claude
+    [[ $s_out == *"Shell commands can reach the network"* && $s_out != *"Bash has no network"* ]] ||
+      fail "CLI env ($r, $i): start misstates shell network access: $s_out"
+    [[ $s_out == *"Tracked files in this worktree are read-only"* && $s_out != *"Bash runs in a sandbox"* ]] && s_mode=nonclaude
+    [[ $s_out == *"Bash runs in a sandbox"* ]] && s_mode=claude
     g_mode=bad
     jq -e '.hookSpecificOutput.updatedInput.command | strings | contains("research-bash")' <<<"$g_out" >/dev/null 2>&1 && g_mode=nonclaude
     jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("is not the one Claude Code runs here"))' <<<"$g_out" >/dev/null 2>&1 && g_mode=claude

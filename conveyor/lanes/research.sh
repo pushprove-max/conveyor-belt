@@ -24,13 +24,12 @@
 #   Antigravity runs it via agy/guard.mjs in .agents/hooks.json, OpenCode runs it via its opencode/v2 guard plugin in
 #   $cfg/research.opencode.json, and Codex runs it via codex/guard.mjs on -c hooks.PreToolUse (with --sandbox danger-full-access
 #   so research-bash runs its own sandbox and filer without requiring foreman setup). For all three, research.sh guard
-#   rewrites every allowed Bash command to run inside research-bash (same read-only, no-network OS sandbox and fd 7/6
+#   rewrites every allowed Bash command to run inside research-bash (same file and socket limits and fd 7/6
 #   filer as Claude). The lane's own folder (`lanes/research` in the state folder) holds
 #   what filing keeps between the two. Last, it makes each file git tracks in the worktree, each folder holding one and
 #   the worktree read-only on disk, so the Edit tools, which run outside the lane's shell, cannot write them either.
-# start (SessionStart): first moves the lane to the project's current main (follow, below; the hook runs outside the
-#   sandbox, so the fetch has network), then the lane's rules: where reports go, and that work is filed by the lane's
-#   filing command (research-file, the one way out of the shell's sandbox to GitHub), where it starts held, that a
+# start (SessionStart): first moves the lane to the project's current main (follow, below), then the lane's rules:
+#   where reports go, that work filed by research-file starts held, that a
 #   message for the project's Foreman goes by research-file --tell (foreman/tell.sh), and last where its code is.
 # guard (PreToolUse): refuses a git command that can change what git tracks (a commit, a push; git by any path; a
 #   subcommand made by an expansion cannot be read, so it is refused too), and, so that refusal is not run round, a
@@ -498,12 +497,8 @@ start() {
   echo '# Reports: write each to reports/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to reports/INDEX.md: "<date> <path> <what it found, in one line>".'
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).
   f=$(printf %q "$HERE/research-file")
-  case $cli in
-    antigravity | codex | opencode)
-      echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes." ;;
-    *)
-      echo "# Work you want built: file it as an issue with $f <title> < <body file>; Bash has no network, so gh and curl cannot reach GitHub. It starts held, and is built only once the owner says yes." ;;
-  esac
+  echo "# Shell commands can reach the network."
+  echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes."
   echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
   echo "# Edit an issue in this project: $f --edit <issue> [--title <title>] < <body file> (bodies up to 65,536 characters)."
   echo "# Release held issues in this project: $f --release <issue>... (at most 20 issues at a time)."
@@ -600,7 +595,7 @@ writes() {
   return 1
 }
 
-# Wrap an allowed non-Claude Bash call in research-bash so shell commands run inside the same read-only, no-network
+# Wrap an allowed non-Claude Bash call in research-bash so shell commands run inside the same
 # OS sandbox and fd 7/6 filer as Claude Code.
 wrapbash() { # <hook input json>
   local orig wrapped

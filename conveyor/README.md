@@ -1184,8 +1184,8 @@ Across all four CLIs, the guard refuses commits, pushes, git commands that chang
 inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
 Reports go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`.
 
-The sandboxed shell has no network (a network namespace on Linux, no outbound connection on macOS), so curl and gh
-cannot reach GitHub. The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
+The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
 the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
 filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the
 owner releases it.
