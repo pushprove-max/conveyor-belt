@@ -26,17 +26,31 @@ planseat() {
   [[ $x != *$'\n'shared ]] || PLANSHARED=1
 }
 
+# Resume from the last line. An edit supersedes both an unreadable reply and a pending resend.
+planresumemode() {
+  jq -ers --arg request "$3" '.[0] as $plan | .[1] |
+    (if $request == "resend" then "resend"
+     elif .role == "user" then
+       if has("mode") then .mode
+       elif $plan.mockupRun == $plan.run then "mockup" elif $plan.draftRun == $plan.run then "draft" else "" end
+     elif .role == "assistant" and $plan.state == "failed" and .run == $plan.run and .formatError != null then "resend"
+     else "" end)
+    | if . == "resend" and all($plan.draftPoints[]?; .kind != "unreadable") then "draft" else . end' <<<"$1 $2"
+}
+
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
 # holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
 # price, when the host no longer offers the plan's seat (planseat(): a Claude plan on the cards' account while the
 # guard holds them back, an Antigravity effort agy no longer lists its model with), when a new message follows a turn
-# with no answer, or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
+# with no answer, or when resume has no unanswered turn or unreadable draft to retry.
+# The run is given what is left of the cap (planwatch()).
 # Its start event has sharedAccount: true when the run spends the cards' account (PLANSHARED, set by planseat()).
 # [mockup]: the run is a mockup turn (`plan mockup`): the record's mockupRun names it, and the HTML document of its
 # answer is saved as the plan's next mockup version (planmocksave()). A resume of a mockup turn that has no answer is a mockup turn too.
 # [draft]: the run is a draft turn (`plan draft`): the record's draftRun names it, and its answer is saved as the
 # plan and its batch (plandraftsave()); refused (exit 2) while the Decisions tick is false (plandecticked()), also
 # at the resume of a draft turn, which is a draft turn too.
+# [resend]: reformat the saved answer using the inputs of its original draft turn.
 # [<mockup, draft or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
 # (planstart()). Bug: agy's list, asked a second time, could fail after the record was saved, and the plan stayed.
 # [<cli> <model> <effort>] (args 5 to 7, step, draft or resume): the run is on that seat, checked as above, and the record
@@ -56,19 +70,26 @@ plango() {
     planfinish "$id" "$n" failed "its runner ended before the run did" || return 1
   fi
   # Publication can fail after the user line is saved. Only older lines need the published run's mode.
-  local line=''
+  local line='' msg=$2
   [ ! -f "$d/messages.jsonl" ] || line=$(tail -n 1 "$d/messages.jsonl") || return 1
   last=$(jq -r '.role // empty' <<<"$line") || return 1
-  if [ -z "$2" ] && [ "$last" = user ]; then
-    mk=$(jq -ers '.[0] as $plan | .[1] |
-      if has("mode") then .mode
-      elif $plan.mockupRun == $plan.run then "mockup" elif $plan.draftRun == $plan.run then "draft" else "" end' <<<"$r $line") || return 1
+  if [[ -z $msg && ( -z $mk || $mk = resend ) ]]; then
+    mk=$(planresumemode "$r" "$line" "$mk") || return 1
+    [[ ${3:-} != resend || $mk = resend ]] ||
+      { plandie "Plan $id has no unreadable answer to resend. Run plan draft $id."; return; }
   fi
-  if [ "$mk" = draft ]; then
+  local answer=''
+  if [ "$mk" = resend ]; then
+    if [[ ${3:-} = resend || $last = assistant ]]; then msg="Send the draft again with its format corrected."; fi
+    answer=$(jq -enc 'last(inputs | select(.role == "assistant" and .formatError != null))
+      | select(.draftFrom.of and (.text | type == "string"))' "$d/messages.jsonl") ||
+      { plandie "Cannot read the saved draft answer in messages.jsonl for plan $id." 1; return; }
+  elif [ "$mk" = draft ]; then
     s=$(plandecticked "$id") || return 1
     [ "$s" = true ] || { plandie "each decision needs a choice first: plan $id has no decision, or one with no choice (plan pick); nothing started"; return; }
     # Each draft turn, a resume too, needs the rules of form (plandraftmsg()); a resume after a failed check sends them.
     dm=$(plandraftmsg) || return
+    [[ -n $msg || $last != assistant ]] || msg=$dm
     # What the draft is given, taken under the lock before its prompt is read: an artifact saved while it runs makes
     # its batch stale (draftOf), and its batch names this mockup. Bug: the save hashed and named the artifacts as they
     # were at its end, so a mockup stored during the turn gave a fresh batch of a version the planner never read.
@@ -93,10 +114,8 @@ plango() {
   jq -en --argjson l "$left" '$l > 0' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
   [ -z "${5:-}" ] || { cli=$5 model=$6 effort=$7; }
   [ "${4:-}" = seated ] || planseat "$cli" "$model" "$effort" || return
-  # A draft turn after a draft run that failed a check in plandraftsave() is told that run's reason, before the draft's
-  # message, in a user line of its own run: a resume gets that line too. Bug: the resumed turn got the same message
-  # with no reason (or dropped structural failures other than filing checks), and the planner made the same fault again.
-  [ "$mk" != draft ] || why=$(jq -r --argjson n "$n" '(.reason // "") as $w
+  # Give a failed check's reason in the next draft's user line or the short resend prompt.
+  [[ $mk != draft && $mk != resend ]] || why=$(jq -r --argjson n "$n" '(.reason // "") as $w
     | if .draftRun == $n and .state == "failed" and (
         ($w | startswith("the draft fails a check of its filing:"))
         or ($w | startswith("the answer has "))
@@ -104,10 +123,10 @@ plango() {
         or ($w | startswith("its issues block "))
         or ($w | startswith("the batch of the draft is not "))
       ) then $w[:600] | rtrimstr(".") else "" end' <<<"$r") || return 1
-  [ -z "$why" ] || why="Your last draft failed this check: $why. Write the plan and its issues again so that this check passes."$'\n\n'
-  if [ -n "$2" ]; then
+  [[ $mk != draft || -z $why ]] || why="Your last draft failed this check: $why. Write the plan and its issues again so that this check passes."$'\n\n'
+  if [ -n "$msg" ]; then
     [ "$last" != user ] || { plandie "the last turn of plan $id has no answer: resume it (plan resume $id); nothing started"; return; }
-    planline "$((n + 1))" user "$why$2" "{\"mode\":\"$mk\"}" >> "$d/messages.jsonl" || return 1
+    planline "$((n + 1))" user "$why$msg" "{\"mode\":\"$mk\"}" >> "$d/messages.jsonl" || return 1
   else
     [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
     # A resumed draft turn whose last message does not end with the rules of form as they are now (one stored before
@@ -138,14 +157,21 @@ plango() {
 planlaunch() {
   local findings=''
   if [ "$mk" = draft ]; then findings=$(planfindings "$id") || return 1; fi
-  planprompt "$id" "$mk" "$retry" "$CARDS/plans/$id.$n" "$findings" > "$prompt" || return 1
+  if [ "$mk" = resend ]; then
+    jq -r --arg why "$why" '"Correct only the format of this answer. Do not start a new plan or change the content.",
+      "Return one fenced plan block (Markdown) and one fenced issues block (JSON array of 1 to 40 objects with title and body strings). Preserve any planItems.",
+      (if $why != "" then "Last attempt: \($why). Return only the issues array inside the issues block." else empty end),
+      "Problem: \(.formatError)\n\n\(.text)"' <<<"$answer" > "$prompt" || return 1
+  else
+    planprompt "$id" "$mk" "$retry" "$CARDS/plans/$id.$n" "$findings" > "$prompt" || return 1
+  fi
   # Save a seat override before the runner starts: the runner reads its seat there (planrun()).
   [ -z "${5:-}" ] || plansave "$id" '. + {cli: $c, model: $m, effort: $e}' --arg c "$cli" --arg m "$model" --arg e "$effort" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
   local started kind=chat
   started=$(clock) || return 1
   if [ "$mk" = mockup ]; then kind=mockup
-  elif [ "$n" = 1 ] || { [ -z "$2" ] && [ "$(jq -r .kind <<<"$r")" = start ]; }; then kind=start
+  elif [ "$n" = 1 ] || { [ -z "$msg" ] && [ "$(jq -r .kind <<<"$r")" = start ]; }; then kind=start
   fi
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$started" --arg c "$cli" --arg m "$model" --arg e "$effort" \
     --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')" || return 1
@@ -156,9 +182,11 @@ planlaunch() {
   exec {err}>&-
   p=$!; ps=$(p_started "$p")
   plansave "$id" '. + {state: "running", run: $n, runId: $token, pid: $p, pstart: $ps, kind: $kind, startedAt: $started, reason: null}
-    + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n,
+    + (if $k == "mockup" then {mockupRun: $n}
+       elif $k == "resend" then {draftRun: $n, draftFrom: $answer[0].draftFrom}
+       elif $k == "draft" then {draftRun: $n,
         draftFrom: {of: $of, acceptedFindings: ($findings[0] | map(.key)), mockup: (if $v == "" then null else $v end)}} else {} end)' \
-    --slurpfile findings <(printf '%s' "$findings") \
+    --slurpfile findings <(printf '%s' "$findings") --slurpfile answer <(printf '%s' "$answer") \
     --arg token "$token" --arg kind "$kind" --arg started "$started" --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
 }
 

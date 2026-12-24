@@ -1127,11 +1127,11 @@ Plans:
   block fails to parse only because of unescaped quote marks, line breaks or tabs inside strings, Conveyor escapes
   them (up to 500 quote marks), checks that no text changed and that each issue has the right fields,
   writes the repair count (for example `10 quote marks repaired`) to the talk and events, and shows it on the Plan
-  page. A block with no closing line fails and says the closing line is missing. A closed block that is cut off or
-  fails repair (including a repeated key) fails with the issue number (when inside an issue), line and nearby text.
+  page. If a closing line is missing, Conveyor names the block. If repair fails, Conveyor gives the line,
+  nearby text and the issue number when the error is inside an issue.
   For a small change that fits in one issue, the planner prefers one standalone issue.
   It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
-  decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
+  decision: "each decision needs a choice first". When the turn ends with a readable draft, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
@@ -1150,12 +1150,22 @@ Plans:
   The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
   example of each. These rules come with the plugin. When the message of a draft does not end with the rules as they
   are now, for example a draft that started before an update, `plan resume` sends the message again with them. When they are missing, `plan draft` and a `plan resume` of a
-  draft start no turn, exit 2 and say so. If Conveyor cannot read either block, the turn fails and gives the reason.
+  draft start no turn, exit 2 and say so.
+  If a block is missing, repeated or open, or the JSON still fails after repair, the turn ends with `failed`.
+  Conveyor keeps the answer and its `formatError` in `messages.jsonl`. It leaves the previous draft in place.
+  An `unreadable` entry in `draftPoints` blocks filing until you save a readable draft.
   A stop, the cost limit or a CLI failure that ends the run keeps its reason and saves no new draft. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too. When the
-  last draft failed a format check, the next `plan draft` or `plan resume` gives the planner that reason
+  batch has valid JSON but the wrong fields or issue count, the turn fails. The next `plan resume` gives the planner that reason
   before the draft's message: "Your last draft failed this check: <reason>. Write the plan and its issues again so
   that this check passes." The chat shows this message as the owner's message of the new turn.
+- `plan resend <id> [--rev <planRev>]` asks the planner to correct the format of the unreadable answer.
+  This paid turn sends only the answer and the format problem. The draft keeps its original decisions and
+  mockup. If you changed either, run `plan draft <id>` to use the changes.
+  On a failed turn with an unreadable answer, `plan resume` does the same as `plan resend`.
+  If the planner sends back the wrong fields or issue count, `plan resume` includes that error too.
+  Once you save an edit to the previous draft, `plan resend` refuses. For either failed turn,
+  `plan resume` then asks for a new draft.
 - `plan resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
   failed or it timed out. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
   are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
@@ -1178,7 +1188,7 @@ Plans:
   plan's `planRev`. `<dollars>` must be a positive number up to `999999.999999`, with up to 6 decimal places. The
   command changes nothing and exits 2 for an invalid amount, a stale `--rev`, a live run or review, or an unfinished
   filing.
-- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
+- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan resend`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner

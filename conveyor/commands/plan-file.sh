@@ -140,8 +140,9 @@ pfready() {
   prvgate "$1" || return
   pffreeze "$1" "$2" || return
   if [ ! -f "$PLANS/$1/filing/journal.json" ]; then
-    # The saved bodies no longer carry the planner’s item numbers.
-    fault=$(jq -r 'first(.draftPoints[]? | select(.kind == "planItems") | "Issue \(.issue): \(.text)") // empty' "$PLANS/$1/plan.json") || return 1
+    # These points cannot be recovered from the saved bodies.
+    fault=$(jq -r 'first(.draftPoints[]? | if .kind == "unreadable" then .text
+      elif .kind == "planItems" then "Issue \(.issue): \(.text)" else empty end) // empty' "$PLANS/$1/plan.json") || return 1
     [ -z "$fault" ] || { plandie "$fault"; return; }
     fresh=$(planbatchfresh "$1") || return 1
     [ "$fresh" = true ] || { plandie "A decision or mockup changed since the draft. Run plan draft $1 before you check or file the issues."; return; }

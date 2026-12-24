@@ -8,6 +8,79 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+
+# A missing plan block lost the answer. Resending must not re-plan or bless a later pick.
+t_planresend() {
+  local d before raw prompt reason
+  pf_generated
+  pl_stubs
+  d=$ST/plans/$PFID
+  before=$(loop plan read-draft "$PFID" | jq -c 'del(.rev)') || fail "cannot read original draft"
+  raw=$'Keep this wording.\n```issues\n[{"title":"Next","body":"Keep me"}]\n```'
+  printf '%s' "$raw" > "$STUB/pl-answer"
+  loop plan draft "$PFID" || fail "cannot start draft"
+  # Only the detached runner saves the answer and publishes the end state.
+  # A done state made the Board announce a draft that could not be read.
+  pl_wait "$PFID" failed
+  jq -es --arg raw "$raw" 'last | .role == "assistant" and .text == $raw and .formatError == "the answer has no plan block"' "$d/messages.jsonl" >/dev/null &&
+    jq -e '.draftRun == .run and .draftPoints[0].kind == "unreadable" and .reason == .draftPoints[0].text
+      and .reason == "The planner\u0027s answer could not be read as a plan"' "$d/plan.json" >/dev/null &&
+    [ "$(loop plan read-draft "$PFID" | jq -c 'del(.rev)')" = "$before" ] ||
+    fail "missing answer, point or previous draft"
+  loop plan preflight "$PFID" > "$T/$CASE/check" 2>&1 && fail "preflight allowed the old draft"
+  grep -qF "could not be read as a plan" "$T/$CASE/check" || fail "wrong preflight refusal: $(cat "$T/$CASE/check")"
+  loop plan pick "$PFID" D1 B || fail "cannot change pick"
+  # The Board's Retry uses resume even though the failed turn saved an assistant line.
+  loop plan resume "$PFID" || fail "cannot retry the unreadable answer"
+  pl_wait "$PFID" failed
+  [[ $(<"$STUB/pl-prompt") == *"the answer has no plan block"$'\n\n'"$raw" ]] ||
+    fail "retry did not ask for a format correction"
+  # A resend with wrong issue fields used to repeat the same prompt on resume.
+  pl_draft '[{"title":"Next","description":"Keep me"}]'
+  loop plan resend "$PFID" --rev "$(pl_rec "$PFID" .planRev)" || fail "cannot resend"
+  pl_wait "$PFID" failed
+  reason=$(pl_rec "$PFID" .reason)
+  [[ $reason == "the batch of the draft is not "* && $(<"$STUB/pl-prompt") == *"title and body"* ]] ||
+    fail "resend omitted issue fields or accepted description: $reason"
+  pl_draft '[{"title":"Next","body":"Keep me"}]'
+  loop plan resume "$PFID" || fail "cannot resume resend"
+  pl_wait "$PFID" 'done'
+  prompt=$(<"$STUB/pl-prompt")
+  [[ $prompt == *"$reason"*"the answer has no plan block"$'\n\n'"$raw" && $prompt != *"Store"* && $prompt != *"Write the plan"* && $prompt != *"Plan stepper"* ]] ||
+    fail "resend lost the reason or sent planning context: $prompt"
+  loop plan list | jq -e '.[0] | .batchFresh == false and all(.draftPoints[]; .kind != "unreadable")' >/dev/null &&
+    loop plan read-draft "$PFID" | jq -e '.issues[0].title == "Next"' >/dev/null ||
+    fail "resend did not replace the draft with its original input snapshot"
+  loop plan resend "$PFID" && fail "resend reused a superseded answer"
+  return 0
+}
+
+pd_editresume() {
+  local input
+  input=$(loop plan read-draft "$PFID" | jq -c '{markdown,issues} | .issues[0].title += " edited"') &&
+    loop plan edit "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - <<<"$input" || fail "edit after failed $1"
+  loop plan resume "$PFID" || fail "edit after failed $1 blocked retry"
+  pl_wait "$PFID" "$2"
+  jq -es 'map(select(.role == "user")) | last.mode == "draft"' "$ST/plans/$PFID/messages.jsonl" >/dev/null ||
+    fail "retry after editing a failed $1 reused the superseded answer"
+}
+
+# Saving an edit cleared the unreadable point but left resume locked in resend mode.
+t_planresendedit() {
+  pf_generated
+  pl_stubs
+  printf 'Missing both blocks' > "$STUB/pl-answer"
+  loop plan draft "$PFID" || fail "cannot start draft"
+  # Only the detached runner writes the assistant line or leaves the resend unanswered.
+  pl_wait "$PFID" failed
+  pd_editresume draft failed
+  pl_draft '[{"title":"Next","description":"Wrong field"}]'
+  loop plan resume "$PFID" || fail "cannot request correction"
+  pl_wait "$PFID" failed
+  pl_draft '[{"title":"Next","body":"Correct field"}]'
+  pd_editresume resend 'done'
+}
 
 # Shared setup for one draft plan p1 with D-01 chosen, mockup ui stored, and issues JSON in $T/$CASE/issues.json.
 pd_setup() {

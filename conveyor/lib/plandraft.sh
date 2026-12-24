@@ -36,14 +36,13 @@ PLANPLACE='def place($items):
 # name the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
 # decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
 # of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
-# not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
-# again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON,
-# or pfbatch() refuses the batch. Filing faults stay with the readable draft. The caller holds the plan's lock.
+# not saved. Exit 3 gives planfinish the format error to keep with the answer. Exit 4 leaves the turn
+# unanswered for resume (missing draftFrom or a batch the reader refuses). The caller holds the plan's lock.
 plandraftsave() {
   local d=$PLANS/$1 m x v o b p why rc rep='' qn=0 cn=0 rn=''
   m=$(planmarked "$3") || return 1
   o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
-  [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 3; }
+  [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 4; }
   x=$(jq -Rsc --arg v "$v" "$PLANDECJQ"'def one($w): fenceblocks($w) | if length == 0 then {why: "the answer has no \($w) block"}
       elif length > 1 then {why: "the answer has \(length) \($w) blocks, not one"}
       elif .[0] == null then {why: "its \($w) block has no closing line of three backticks"} else {t: .[0]} end;
@@ -94,7 +93,7 @@ plandraftsave() {
     fi
   fi
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
-  [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
+  [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 4; }
   why=$(pfdraftcheck "$1" "$p" "$b") || return 1
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
     && plansave "$1" '(. + {draftOf: $h, draftPoints: ($faults + $points[0])}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
