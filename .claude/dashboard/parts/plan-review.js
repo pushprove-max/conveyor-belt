@@ -332,13 +332,15 @@
       const state = { accept: 'Accepted', decline: 'Dismissed', defer: 'Deferred' }[f.disposition.state];
       card.classList.add(state.toLowerCase());
       card.append(ctx.chip(state, f.disposition.state === 'accept' ? 'ok' : 'quiet'));
-    } else if (decidable) {
+    }
+    if (decidable) {
       const actions = h('div', 'plan-bar-row');
       const action = (label, how, cls) => {
         const { body } = decideOf(round, f, how, 'Dismissed in Plan');
         return api.button(h, label, 'btn btn-sm' + cls, how + '-' + f.id, api.busy || !body, () => api.decide(body));
       };
-      actions.append(action('Accept finding', 'accept', ' btn-primary'), action('Dismiss', 'decline', ''));
+      if (f.disposition) actions.append(action('Reopen', 'open', ''));
+      else actions.append(action('Accept finding', 'accept', ' btn-primary'), action('Dismiss', 'decline', ''));
       card.append(actions);
     }
     return card;
@@ -368,13 +370,17 @@
     bar.append(label, count, selBtn, allBtn);
     return bar;
   }
-  function redraftRowEl(h, ctx, api, fill, accepted, open, issues) {
+  function redraftRowEl(h, ctx, api, fill, draft, open) {
     const { plan } = api;
-    const row = h('div', 'plan-bar-row plan-review-redraft');
-    const draft = draftAction(plan, api.busy, issues.length, plan.filing);
-    const label = `Re-draft with ${accepted} accepted finding${accepted === 1 ? '' : 's'}`;
-    const btn = api.button(h, label, 'btn btn-sm btn-ok', 'plan-review-redraft', Boolean(draft.why), () => {
-      api.dismiss();
+    const drawer = open !== undefined;
+    const id = drawer ? 'plan-review-redraft' : 'plan-unapplied';
+    const row = h('div', 'plan-bar-row ' + id);
+    const n = plan.unappliedCount;
+    const findings = `${n} accepted finding${n === 1 ? '' : 's'}`;
+    if (!drawer) row.append(fill(h('strong'), `${findings} ${n === 1 ? 'is' : 'are'} not in the draft yet.`));
+    const label = drawer ? 'Re-draft with ' + findings : 'Re-draft plan';
+    const btn = api.button(h, label, 'btn btn-sm btn-ok', id, Boolean(draft.why), () => {
+      if (drawer) api.dismiss();
       api.draft(plan);
     });
     btn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, api.seat));
@@ -384,10 +390,10 @@
     return row;
   }
   function stickyControlsEl(h, ctx, api, fill, round, rows) {
-    const { showRedraft, showBulk, accepted, open, issues } = rows;
+    const { showRedraft, showBulk, open, issues } = rows;
     if (!showRedraft && !showBulk) return null;
     const sticky = h('div', 'plan-review-sticky');
-    if (showRedraft) sticky.append(redraftRowEl(h, ctx, api, fill, accepted, open.length, issues));
+    if (showRedraft) sticky.append(redraftRowEl(h, ctx, api, fill, draftAction(api.plan, api.busy, issues.length, api.plan.filing), open.length));
     if (showBulk) sticky.append(bulkBarEl(h, api, round, open, selectionOf(api.dr.reviewSel, api.plan.id, round)));
     return sticky;
   }
@@ -437,13 +443,13 @@
     const open = round.findings.filter((f) => !dispOf(f));
     const accepted = round.findings.filter((f) => dispOf(f)?.state === 'accept');
     const issues = window.PLAN_FILE.batchOf(plan).list;
-    const showRedraft = round.state === 'done' && staleByAccept(round) && accepted.length > 0;
+    const showRedraft = round.state === 'done' && staleByAccept(round) && plan.unappliedCount > 0;
     if (decidable && open.length && !accepted.length) {
       results.append(fill(h('div', 'board-from plan-review-hint'), 'Accept finding records your decision. Then click Re-draft here to put it in the plan.'));
     }
     const selSet = pruneSel(dr, plan.id, round);
     const sticky = stickyControlsEl(h, ctx, api, fill, round, {
-      showRedraft, showBulk: Boolean(decidable && open.length), accepted: accepted.length, open, issues,
+      showRedraft, showBulk: Boolean(decidable && open.length), open, issues,
     });
     if (sticky) results.append(sticky);
     const cards = h('div');
@@ -453,5 +459,5 @@
     return results;
   }
   window.PLAN_REVIEW = { capOf, roundOf, staleByAccept, canDecide, selKey, selectionOf, dispOf, decideOf, decideBatchOf, staleOf, linksOf, liveNames, evidence,
-    reviewerOf, tasksOf, draftWhy, reviewWhy, reviewDrawerWhy, draftAction, summaryOf, statusEl, el };
+    reviewerOf, tasksOf, draftWhy, reviewWhy, reviewDrawerWhy, draftAction, summaryOf, statusEl, redraftRowEl, el };
 })();

@@ -1432,7 +1432,8 @@ If the Board cannot read a decision, it tells you how many it left out. It also 
 
 To start the first draft, click **Draft Plan →** on the last decision. You can also open **3. Draft & Review** and click **Draft Plan & Issues**.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
-The planner gets all accepted findings that still need a draft, even from earlier reviews.
+The banner above the draft counts accepted findings that no saved draft includes yet.
+Click **Re-draft plan** to include all of them, even those from earlier reviews.
 You can chat or update a mockup first. If the draft fails, the next draft gets those findings again.
 Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat.
 After a failed draft, **Draft Plan & Issues** resumes the unanswered draft and uses the selected Planner seat.
@@ -1471,7 +1472,9 @@ P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as
 **Dismiss** records a decline with the reason "Dismissed in Plan". **Accept finding** records your acceptance and
 marks the finding **Accepted**. Accepting a finding marks the round stale, but the other open findings keep their
 checkboxes, **Accept finding** and **Dismiss** buttons until you change the plan, a decision, a mockup or a note.
-The drawer keeps its scroll position after an accept.
+The drawer keeps its scroll position after an accept. Click **Reopen** on an accepted, dismissed or deferred
+finding to take back your decision while the round still takes changes. If you clear an unsent decision note,
+the finding controls return unless another change still blocks them.
 
 Each open finding has a checkbox before its title. A bar stays at the top of the drawer while the findings scroll,
 with **Select all** (half-checked when only some are selected), the `<n> of <open> selected` count,

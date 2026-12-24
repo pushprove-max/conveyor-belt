@@ -874,6 +874,7 @@
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     head.append(title, actions);
     section.append(head);
+    if (p.unappliedCount > 0) section.append(window.PLAN_REVIEW.redraftRowEl(h, ctx, api, (el, s) => fill(ctx, el, s), draft));
     if (!draft.primary && !filing && ps.passed) {
       const bar = h('div', 'plan-preflight-summary');
       bar.append(ctx.chip(ps.pill, ps.tone), fill(ctx, h('span'), preflightLine(g, ps)));

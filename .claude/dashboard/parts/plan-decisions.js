@@ -101,7 +101,8 @@
   function custom(st, d, s, p) {
     if (customOf(st, d) === s) return false;
     st.custom[d.id] = s;
-    if (staleKind(p)) st.stale = true;
+    // Clearing the field cannot undo a saved pick or a note already sent to the planner.
+    if (st.stale !== true && staleKind(p)) st.stale = unsentCustom(st, p.decisions).length ? 'note' : false;
     return true;
   }
   // The planner's message of the choices the plan saved, a line a decided decision, with the change typed to it; ''

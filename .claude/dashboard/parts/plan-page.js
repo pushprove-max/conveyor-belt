@@ -348,6 +348,7 @@
       if (a.body.message) delete dr.reviseText[a.id];
       if (dec && !a.hadReview) dec.stale = false;
     } else if (a.act === 'step') {
+      if (dec?.stale === 'note' && a.sentCustom && Object.keys(a.sentCustom).length) dec.stale = true;
       clearSentCustom(dec?.custom, a.sentCustom);
     }
   }
@@ -426,12 +427,11 @@
   const pickApi = () => ({ decOf, planOf, plansIn, inFlight, say, redraw, reread });
   const decide = (id, o, fresh, target = view) => (target?.missingHost ? undefined : window.PLAN_PICKS.decide(pickApi(), id, o, fresh, target));
   const pickRecommended = (target = view) => (target?.missingHost ? undefined : window.PLAN_PICKS.pickRecommended(pickApi(), target));
-  // The change typed to decision id's option: marks an existing draft or review stale (the stage is drawn again to say
-  // so the first time; else only the bar, so the field keeps its caret).
+  // Redraw the stage when the stale notice appears or clears. Otherwise keep the field's caret.
   function customize(id, s) {
     const x = decOf(id), was = x && x.D.staleNotice(x.p, x.st);
     if (!x || !x.d || !x.D.custom(x.st, x.d, s, x.p)) return;
-    if (!was && x.D.staleNotice(x.p, x.st)) { x.dr.note = null; window.PLAN_ACTIONS.dropArm(x.dr); paint(); } else edited();
+    if (was !== x.D.staleNotice(x.p, x.st)) { x.dr.note = null; window.PLAN_ACTIONS.dropArm(x.dr); paint(); } else edited();
   }
   // Action act with body, armed with label on the planRev of the plan in view; more: other keys of the action.
   function armNewest(act, body, label, more = {}) {

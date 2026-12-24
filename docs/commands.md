@@ -1108,7 +1108,8 @@ Plans:
   line numbers before the next choice.
 - `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
   asks the planner to write the plan and its issues from your choices and the newest mockup.
-  The planner gets every finding you accepted in any review round that no saved draft has included yet.
+  Like **Re-draft plan** on the Board, this command includes all accepted findings from any review round
+  that no saved draft includes yet.
   A chat, a mockup or a failed draft leaves those findings for the next draft.
   If you reopen a finding and accept it again, the next draft gets it again.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
@@ -1286,7 +1287,8 @@ Plans:
   with no spaces, for example `F1,F2`. All findings in the call are saved together under the plan's lock; if any finding
   is missing, duplicated or stale, nothing changes and the error names it. `decline` needs a reason with some text, and
   the decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
-  `reviews/exceptions.jsonl`. `accept` marks the review stale with `staleBy: "accept"`: change the plan, then review it
+  `reviews/exceptions.jsonl`. On the Board, click **Reopen** on a decided finding to do the same.
+  `accept` marks the review stale with `staleBy: "accept"`: change the plan, then review it
   again. The round still takes decisions on its findings until a decision, mockup or draft changes, which sets
   `staleBy: "change"` and locks decisions. Changing the last accepted finding to `open`, `defer` or `decline` clears
   `stale`, and changing the finding named in the stale reason updates it to a remaining accepted finding. With
