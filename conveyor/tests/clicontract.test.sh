@@ -12,15 +12,6 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$SRC/tests/helpers/opencode.sh"
 
-# A fresh report of the CLIs (occlis()) that gives the models of the case's builder and reviewer seats: names() then asks no CLI
-# for its models, whose stub would print to the session's output and record a call of its own, and a judge can still be
-# picked (with no model in the report there is none). Bug: main was red once names() asked each CLI (#4037).
-seedclis() {
-  occlis null
-  jq -e --slurpfile c "$ST/control.json" 'reduce ($c[0] | .model, .reviewer) as $seat (.; .clis[$seat.cli] += [$seat.model])' \
-    "$ST/clis.json" > "$ST/clis.new" && mv "$ST/clis.new" "$ST/clis.json" || fail "could not add the seats' models to the CLIs' report"
-}
-
 # askmodel() called alone in the engine shell, as `conveyor.sh run` makes it; prints its answer, else why not.
 ctask() { # <the model's seat setup, a command>
   setup "[$(issue 7 2026-01-01)]"; export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME"; mkdir -p "$T/$CASE/cards"
