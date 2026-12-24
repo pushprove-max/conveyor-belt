@@ -144,16 +144,8 @@ rswrite() {
   # its commit and its tag (a "del" pattern's line is read at the tag, so a newer tag of the same commit changes it).
   { [ -z "$6" ] || [[ $sha == "$6"* ]]; } && { [ -z "$7" ] || [ "=$base" = "$7" ]; } \
     || { echo "conveyor: release-scan: the last diff scan is ${base:-no tag}..${sha:0:12}, not ${7:+${7#=}..}${6:0:12}: reload the Diff Scan and try again; nothing changed" >&2; return 2; }
-  # A record saved before it kept more (its warnings past the first RELSCANMAX in its count alone): a dismiss or keep
-  # cannot see those warnings, so it cannot show the write, and the record would keep its old counts. Nothing is written.
-  # Bug: the store was written and the record left, so the Board showed the old counts until the next diff scan.
-  local old='def oldrec: (.more | type) != "array" and ((.count | numbers) // 0) > ([.items[]?] | length);'
-  ! jq -e "$old"' .patternWarnings | oldrec' "$run" > /dev/null 2>&1 \
-    || { echo "conveyor: release-scan: the last diff scan was saved before an update and keeps the warnings past its first $RELSCANMAX in its count alone: run the diff scan again, then try again; nothing changed" >&2; return 2; }
-  # side: the warning's, as the scan read its pattern (relscanwline()); in a scan kept from before side was recorded,
-  # its pattern's in the patterns file as it is now (relscansides()).
-  if ! side=$(jq -er --arg i "$2" --arg f "$3" --argjson l "$4" --argjson sides "$(relscansides || echo '{}')" '.patternWarnings | first(.items[]?, .more[]?, .dismissedItems[]?
-      | select(.id == $i and .file == $f and .line == $l)) | (.side | strings) // $sides[.id | tostring] // "add"' "$run" 2>/dev/null); then
+  if ! side=$(jq -er --arg i "$2" --arg f "$3" --argjson l "$4" '.patternWarnings | first(.items[]?, .more[]?, .dismissedItems[]?
+      | select(.id == $i and .file == $f and .line == $l)) | .side' "$run" 2>/dev/null); then
     echo "conveyor: release-scan: the last diff scan (${sha:0:12}) holds no warning $2 at $3:$4; nothing changed" >&2; return 2
   fi
   t=$(relscanwline "$sha" "$base" "$side" "$3" "$4") || { echo "conveyor: release-scan: line $4 of $3 where the diff of ${base:-no tag}..${sha:0:12} has it cannot be read; nothing changed" >&2; return 1; }
@@ -179,15 +171,12 @@ rswrite() {
   ls=$(jq -c "$([ "$1" = keep ] && echo '[.patternWarnings.dismissedItems[]?]' || echo '[.patternWarnings | .items[]?, .more[]?]')" "$run" 2>/dev/null) \
     && ls=$(relscankeys "$sha" "$base" "$ls" "$(jq -cn --arg i "$2" --arg f "$3" '[{id: $i, file: $f}]')") \
     && ls=$(jq -c --arg t "$t" --argjson l "$4" '[.[] | select(.text == $t) | .line] + [$l] | unique' <<<"$ls") || ls="[$4]"
-  # A record saved before it kept more (oldrec, above) that replaced the last one since that check is left as it is:
-  # the write would move some of its warnings and count them wrong (jq fails: the record is not written).
   local rv='' rec
   # rv: the record's rev once it shows the write, which the answer names (the Board's Diff Scan keeps what it sent
   # until it draws a record of that rev or a later one, split() in parts/release-scan.js); a later write's is higher.
   # It is read from the record as written under the lock (--print): a release-prep may replace the file once it is free.
   rec=$(relrunjq --print --arg s "$sha" --arg b "$base" --arg k "$1" --arg i "$2" --arg f "$3" --slurpfile ls <(printf '%s\n' "$ls") --arg w "$5" --argjson max "$RELSCANMAX" \
-    "$RELREV$old"' if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b and (.patternWarnings | oldrec) then error("saved before more")
-    elif .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
+    "$RELREV"' if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
       | def hit: .id == $i and .file == $f and (.line | IN($ls[0][]));
       [.items[]?, .more[]?] as $kept | (if $back then [.dismissedItems[]?] else $kept end) as $src | [$src[] | select(hit)] as $m
       | (if $back then {k: ($kept + [$m[] | del(.why)]), d: [$src[] | select(hit | not)]}
@@ -196,9 +185,7 @@ rswrite() {
       | .items = $o.k[:$max] | .more = $o.k[$max:] | .dismissedItems = $o.d | .count += $n | .dismissed -= $n
       | .rev = rev(.rev)) else . end') \
     && { rv=$(jq -r --arg s "$sha" --arg b "$base" '.patternWarnings | select(.sha == $s and (.baseTag // "") == $b) | .rev | numbers' <<<"$rec" 2>/dev/null) || rv=''; } \
-    || if jq -e "$old"' .patternWarnings | oldrec' "$run" > /dev/null 2>&1; then
-      echo "conveyor: release-scan: the run's record, a diff scan saved before an update, keeps the warnings past its first $RELSCANMAX in its count alone, so it could not show it: the next diff scan does" >&2
-    else echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2; fi
+    || echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2
   [ -z "$rv" ] || rv=" (the run's record: rev $rv)"
   if [ "$1" = keep ]; then echo "conveyor: release-scan: $2 at $3:$4 is no longer dismissed: the next diff scan gives it again$rv"
   else echo "conveyor: release-scan: dismissed $2 at $3:$4: the diff scan leaves it out while that line stays as it is$rv"; fi

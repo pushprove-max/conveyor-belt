@@ -3515,7 +3515,7 @@ that closed last, in the same format. It tells the model to reuse their ids if a
 `GONE` for them. A
 pattern of an id that the store has is written again while it is `proposed` or `closed`, with the new summary and counts. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
 of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
-`landedSha` up to the head. The before side is the same number of commits before `landedSha`, or fewer when the
+`landedSha` up to the head. The scan counts the same number of commits before `landedSha`, or fewer when the
 history is shorter. `landedSha` is on neither side. When the card's `filedEvidence` keeps an area, both sides count
 only the commits and lines of that area. The log is read with rename detection, so the lines of a moved file are not
 new lines. On each side, `exposed` is the commits that add or remove a line of a file that the signature reads, and

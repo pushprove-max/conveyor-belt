@@ -69,11 +69,11 @@ relscan() { # <commit> <newest vX.Y.Z tag, or empty>
   fi
   printf '%s\n' "$w"
 }
-# {<pattern id>: its side ("del" for a "del" pattern, else "add")} of <file> (else the patterns file as it is now);
+# {<pattern id>: its side ("del" for a "del" pattern, else "add")} of <file>.
 # fails when the file is not there or not in the shape commitaudit.py reads (a JSON list of objects).
-relscansides() { # [<file>]
+relscansides() { # <file>
   jq -ce 'select(type == "array" and all(.[]; type == "object")) | map({key: (.id | tostring), value: (if .side == "del" then "del" else "add" end)}) | from_entries' \
-    "${1:-$TESTACTS/$PSSTORE}" 2>/dev/null
+    "$1" 2>/dev/null
 }
 # The text of line <line> of <file> at <commit> (tadebugline(), lib/testdebug.sh), white space at each end removed: a
 # dismissal's key with the pattern id and the file. Fails when git cannot read the file there or the file has no such
@@ -115,22 +115,20 @@ relscanblob() { # <commit> <file>
 }
 # The keys of the store of filed warnings, a JSON list of {i (the index in <warnings>), id, file, line, at, blob, text}:
 # one for each warning of <warnings> with a pattern id and a line, whose pattern id and file an object of <list> has,
-# and whose line reads (relscanwline(), at the warning's side; a warning of a scan kept from before side was recorded
-# has none, and takes its pattern's side in the patterns file as it is now, relscansides()). at is the commit whose file
+# and whose line reads (relscanwline(), at the warning's side). at is the commit whose file
 # the line is numbered in (<base> for a "del" side, else <commit>; null when git cannot name it), and blob is that
 # file's git blob SHA at at (null when git cannot name it).
 relscankeys() { # <commit> <base> <warnings list> <list of {id, file}>
-  local i d f l sd t at b ks='' sides ca cb=''
-  sides=$(relscansides) || sides='{}'
+  local i d f l sd t at b ks='' ca cb=''
   ca=$(git -C "$MAIN" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || ca=''
   [ -z "$2" ] || cb=$(git -C "$MAIN" rev-parse -q --verify "$2^{commit}" 2>/dev/null) || cb=''
   while IFS=$'\t' read -r i d f l sd; do
     if [ "$sd" = del ]; then at=$cb; else at=$ca; fi
     t=$(relscanwline "$1" "$2" "$sd" "$f" "$l") && b=$(relscanblob "$at" "$f") && ks+=$(jq -cn --argjson i "$i" --arg d "$d" --arg f "$f" --argjson l "$l" --arg a "$at" --arg b "$b" --arg t "$t" \
       '{i: $i, id: $d, file: $f, line: $l, at: (if $a == "" then null else $a end), blob: (if $b == "" then null else $b end), text: $t}')$'\n'
-  done < <(printf '%s\n%s\n' "$4" "$3" | jq -rs --argjson sides "$sides" '.[0] as $s | .[1] | to_entries[] | select(.value.id != null and (.value.line | type) == "number")
+  done < <(printf '%s\n%s\n' "$4" "$3" | jq -rs '.[0] as $s | .[1] | to_entries[] | select(.value.id != null and (.value.line | type) == "number")
     | select(.value as $v | any($s[]; .id == $v.id and .file == $v.file))
-    | [.key, .value.id, .value.file, .value.line, ((.value.side | strings) // $sides[.value.id | tostring] // "add")] | @tsv')
+    | [.key, .value.id, .value.file, .value.line, .value.side] | @tsv')
   printf '%s' "$ks" | jq -cs 'sort_by(.i)'
 }
 # For each key of <keys> (relscankeys()), the indexes of the entries of <store> (filed warnings) that hold it: a JSON
