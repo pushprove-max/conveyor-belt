@@ -1666,13 +1666,14 @@ cardpick() { # <issue>
 }
 # The usage of one askmodel() call (lib/askmodel.sh) on <agent>, read from its <folder> before the caller removes it, as the
 # fields of the call's own card line: {model, effort, sec} and {tokens, usage} as a session's line on its program has
-# them, or unread when its output holds no token usage. A Claude call's from its JSON output (askmodel() keeps it in
+# them. Missing token usage sets unread. If modelUsage lacks a single Claude model ID for haiku, askuse() sets
+# model to null and unread even when it can read the tokens. A Claude call's from its JSON output (askmodel() keeps it in
 # raw), split as sessionread.jq splits a session's; a Codex call's from its events (err), as codexread.jq reads a
 # session's; an OpenCode call's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy call's
 # from its events, as agyread.jq reads them. A Codex call cut off before its turn completed (the timeout) has its
 # running total read from the session file Codex kept (rollout()), as judgecall() (lib/review.sh) reads a review
 # judge's. The file is kept: the Board reads Codex's session files for its usage reading and API spend. Its callers:
-# pickcall() (below) and splitcall() (lib/slices.sh).
+# pickcall() (below), splitcall() (lib/slices.sh) and overlapcall() (lib/ovlcards.sh).
 askuse() { # <agent> <folder> <model> <effort> <seconds>
   local s run u=''
   case $1 in
@@ -1680,13 +1681,19 @@ askuse() { # <agent> <folder> <model> <effort> <seconds>
       u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/err" 2>/dev/null) ;;
     opencode) u=$(jq -Rcn --arg m "$3" --argjson s "$5" "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
     antigravity) u=$(jq -Rcn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
-    *) u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" '{model: $m, effort: $e, sec: $s}
-    + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
+    *) u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" '
+    [inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last
+    | ((.modelUsage | objects | keys) // []) as $ids
+    | {effort: $e, sec: $s}
+    + ((.usage | objects
        | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
           h: ((.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0)}
        | select(.i != null and .w != null and .r != null and .o != null)
        | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
-       // {unread: "the judge'"'"'s answer holds no token usage"})' "$2/raw" 2>/dev/null) ;;
+       // {unread: "the judge'"'"'s answer holds no token usage"})
+    + (if $m != "haiku" then {model: $m}
+       elif ($ids | length) == 1 and ($ids[0] | test("^claude-\\S+$")) then {model: $ids[0]}
+       else {model: null, unread: "Claude did not report a single model ID in modelUsage"} end)' "$2/raw" 2>/dev/null) ;;
   esac
   [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg e "$4" --argjson s "$5" '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
   [ -z "$1" ] || u=$(jq -c --arg a "$1" '. + {cli: $a}' <<<"$u" 2>/dev/null || printf '%s\n' "$u") # cli: the CLI the seat ran it on (the Card Inspector's model pill)
@@ -1695,9 +1702,9 @@ askuse() { # <agent> <folder> <model> <effort> <seconds>
 # The judge's call of Pick for me (cardpick()) and of the rule Pick settings (pickjudge(), lib/modelpick.sh), on the
 # issue <issue json> ({number, title, body, labels}). Sets the caller's PICKANS, the answer: {builder, reviewer,
 # judge}, each {model (null for a blank one), effort (null for none), why} as the judge gave them (nothing else
-# checked) or null; PICKMODEL, the judge's model; PICKUSE once the judge was called, the fields of the call's own card line: {model, effort, sec} and
-# {tokens, usage} as a session's line on its program has them (sessionread.jq, codexread.jq, opencoderead.jq), or
-# unread when its output holds no token usage; PICKPRICES, the price table the prompt names ({<model>: {input,
+# checked) or null; PICKMODEL, the judge's model; PICKUSE once the judge was called, the fields of the call's own
+# card line from askuse() above, including unread for missing usage or an unresolved haiku ID;
+# PICKPRICES, the price table the prompt names ({<model>: {input,
 # output}}); and PICKWHY, why it failed: exit 1. With [<seats' models>] ({builder, reviewer, judge}, each [{model, g:
 # its program, efforts}], chosen() of lib/modelpick.sh: the pick lists), the prompt lists those models and efforts
 # for each seat; else each model in the catalogue for the seat's CLI order, at every effort it takes (modeleffs(): an Antigravity

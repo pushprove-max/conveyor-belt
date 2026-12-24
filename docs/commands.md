@@ -90,8 +90,10 @@
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
-- Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
-  the same part of the same file. The first check of a turn covers every free slot: it asks about the queued issues
+- Before it picks issues, the loop asks the builder's CLI whether an issue and a card on the belt change
+  the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID
+  from the answer for pricing. Other CLIs use the builder's model. For Antigravity, the check uses the low
+  effort variant if Antigravity lists it. The first check of a turn covers every free slot: it asks about the queued issues
   that the free slots can take, in queue order, against the cards on the belt and against the issues before them in
   that list. A card with no GitHub issue can take a lane and make another issue eligible. After the turn starts such a
   card or the last issue that the check looked at, the turn continues if a slot is still free (for example, when

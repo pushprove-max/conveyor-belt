@@ -781,9 +781,8 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # waits far longer. So the issues the free slots would take now (upnext's first <free slots>, in queue order) are read
 # beside the cards on the belt (a card of an issue with a picked line and no landed, closed or blocked one) and beside
 # each other by one short judgement before the turn starts them (turnpick(), lib/run.sh; again if a card with no GitHub issue or the last judged issue starts and another check is needed): the builder's CLI on the
-# last model of MODELS0 for Claude (else the seat's own model; none
-# listed, the builder's own; for Antigravity, when that name carries a different effort suffix and the same model with
-# low is listed by the host or MODELS0, that one) at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that an issue
+# haiku alias for Claude, else the builder's model (with the low suffix if Antigravity lists that variant),
+# at low effort, with no tools, OVERLAP_TIMEOUT at most. Only when it answers that an issue
 # and card #N, or an issue #N before it in that list, clearly change the same part of the same file does the issue get
 # `Depends on: #N` (depends(), the Board's "Depends on…", which refuses a cycle) and a one-line comment naming the file
 # and #N; the open issues the pick reads then hold that line, so it takes the next issue, and this one waits on #N as

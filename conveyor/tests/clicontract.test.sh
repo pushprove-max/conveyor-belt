@@ -476,7 +476,7 @@ STUBEOF
   # shellcheck disable=SC2016 # expanded in cread's shell
   # stub: agy is not installed where tests run; rejects conflicting --model suffix and --effort as real agy does
   cread 'printf "%s\n" "$s" > "$STUB/agy" && chmod +x "$STUB/agy"
-    : # antigravity models come from catalogue
+    jq -cn "{clis: {antigravity: [\"gemini-4-neon-medium\"]}}" > "$ST/clis.json"
     jq -c ".model = {cli: \"antigravity\", model: \"gemini-4-neon-low\"}" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
     d=$T/$CASE/ask && mkdir -p "$d" && out=$(askmodel "$d" 60 medium "" question); echo "ask=$? out=$out ans=$(cat "$d/answer" 2>/dev/null)"
     for pair in "gemini-4-neon-xhigh:medium" "gemini-4-neon-minimal:low" "gemini-4-neon-high:high" "gemini-4-neon:medium" "gemini-4-neon-xhigh:" "gemini-4-high-preview:medium"; do

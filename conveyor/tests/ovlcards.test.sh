@@ -332,8 +332,7 @@ t_ovloutcomequeued() {
   ' "$ST/overlap.jsonl" >/dev/null || fail "queued-card outcome refs wrong: $(cat "$ST/overlap.jsonl")"
 }
 
-# Bug it catches: overlapcall() copied askmodel()'s light-model rule instead of reading $d/model written by
-# askmodel(), so the two could drift and log a model the call did not run on.
+# A pinned Haiku goes stale, and logging the alias instead of the answer's ID loses the price.
 t_ovlmodel() {
   ovlcsetup 'echo NONE'
   unset CONVEYOR_OVERLAP_CMD
@@ -342,9 +341,9 @@ t_ovlmodel() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
   [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with claude stub failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  grep -q -- '--model claude-haiku-5-5' "$STUB/ask-args" || fail "askmodel() did not run claude-haiku-5-5: $(cat "$STUB/ask-args" 2>&1)"
-  jq -e '.model == "claude-haiku-5-5" and .cli == "claude"' "$ST/overlap.jsonl" >/dev/null \
-    || fail "overlap.jsonl did not record askmodel()'s model claude-haiku-5-5: $(cat "$ST/overlap.jsonl")"
+  grep -q -- '--model haiku ' "$STUB/ask-args" || fail "askmodel() did not request haiku: $(cat "$STUB/ask-args" 2>&1)"
+  jq -e '.model == "claude-haiku-fixture" and .cli == "claude"' "$ST/overlap.jsonl" >/dev/null \
+    || fail "overlap.jsonl did not record Claude's resolved ID: $(cat "$ST/overlap.jsonl")"
 }
 
 # Bug it catches (#3916): with an Antigravity builder listed low..xhigh, askmodel() took the last entry (-xhigh) and
@@ -364,7 +363,8 @@ t_ovlmodelagy() {
   jq -e '.model == "gemini-4-neon-low" and .cli == "antigravity" and .rc == 0' "$ST/overlap.jsonl" >/dev/null \
     || fail "overlap.jsonl did not record gemini-4-neon-low: $(cat "$ST/overlap.jsonl")"
   rm -f "$ST/overlap.jsonl" "$STUB/agy-args"
-  jq -cn '{at: (now | floor), clis: {antigravity: ["gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]}, px: false}' > "$ST/clis.json" || fail "clis report not written"
+  # An empty report used to substitute a built-in list that offered -low.
+  jq -cn '{at: (now | floor), clis: {antigravity: []}, px: false}' > "$ST/clis.json" || fail "clis report not written"
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlapcall "[]" "[]" "$is" "$c" '\''["cQ"]'\'' '\''[{"card":"'"$OVB"'","title":"Split part B","entry":"eB"}]'\'''
   [ "$RC" = 0 ] && [ -s "$ST/overlap.jsonl" ] || fail "overlapcall with agy stub (no -low) failed (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(awk '$0 == "--model" { getline; print }' "$STUB/agy-args")" = gemini-4-neon-xhigh ] \
