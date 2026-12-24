@@ -97,6 +97,16 @@ class PrivacyTests(unittest.TestCase):
             self.assertNotIn("Zed", out.decode("utf-8"))
             self.assertNotIn(tok, out.decode("utf-8"))
 
+    def test_scaled_pictures_are_skipped_without_hiding_nearby_email(self):
+        import json
+
+        address = f"contact{AT}gmail.com"
+        longer = f"contact{AT}2x.png.org"
+        line = f"icon{AT}2x.png, {address} logo{AT}12x.JPEG: {longer} badge{AT}3x.svg"
+        rc, out, err = self._run_main(["--json"], line.encode())
+        self.assertEqual((rc, err), (1, b""))
+        self.assertEqual([hit["text"] for hit in json.loads(out)], [address, longer])
+
     def test_url_userinfo_email_exception(self):
         # Bug (#3989): URL logins after <scheme>:// read as emails, blocking releases on made-up user:pass URLs.
         with tempfile.TemporaryDirectory() as d:
