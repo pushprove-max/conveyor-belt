@@ -7,6 +7,7 @@ import calendar
 import contextlib
 import importlib
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 assemble = importlib.import_module("pylib.snapshot.assemble")
 daemon = importlib.import_module("pylib.daemon")
+planrepair = importlib.import_module("pylib.planrepair")
 tables = importlib.import_module("pylib.tables")
 state = importlib.import_module("pylib.state")
 snapfix = importlib.import_module("pylib.tests.snapfix")
@@ -89,3 +91,56 @@ def run_in(st, args):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = assemble.run(st, args)
     return rc, out.getvalue(), err.getvalue()
+
+
+def _raw_fields(text):
+    """Keep each key prefix and value exactly as the helper wrote them."""
+    decoder = json.JSONDecoder()
+    spans, duplicate = planrepair._object_key_spans(text, 0, len(text))
+    if duplicate:
+        raise json.JSONDecodeError("Duplicate key", text, duplicate[1])
+    return {key: (text[start:value], text[value:decoder.raw_decode(text, value)[1]])
+            for key, (start, value) in spans.items()}
+
+
+def _raw_elements(text):
+    return (text[start:end] for start, end in planrepair._array_spans(text))
+
+
+def snapshot_diff(old, new):
+    """Explain unequal snapshots, including changes to the encoding alone."""
+    missing = "<missing>"
+
+    def differences(a, b, path):
+        if a == b:
+            return
+        if a.startswith("{") and b.startswith("{"):
+            left, right = _raw_fields(a), _raw_fields(b)
+            if left.keys() == right.keys() and list(left) != list(right):
+                yield f"{path}: key order {list(left)} / {list(right)}"
+            for key in left | right:
+                ka, x = left.get(key, (None, missing))
+                kb, y = right.get(key, (None, missing))
+                if ka and kb and ka != kb:
+                    yield f"{path}.{key}: {ka}{x} / {kb}{y}"
+                else:
+                    yield from differences(x, y, f"{path}.{key}")
+        elif a.startswith("[") and b.startswith("["):
+            for i, (x, y) in enumerate(itertools.zip_longest(_raw_elements(a), _raw_elements(b), fillvalue=missing)):
+                yield from differences(x, y, f"{path}[{i}]")
+        else:
+            yield f"{path}: {a} / {b}"
+
+    try:
+        json.loads(old)
+        json.loads(new)
+        changes = list(itertools.islice(differences(old.strip(), new.strip(), "$"), 5))
+    except json.JSONDecodeError as error:
+        return f"Invalid snapshot: {error}\n{byte_diff(old, new)}"
+    return "\n".join(changes) or byte_diff(old, new)
+
+
+def byte_diff(old, new):
+    for i, (a, b) in enumerate(itertools.zip_longest(old.encode(), new.encode())):
+        if a != b:
+            return f"$ byte[{i}]: {a} / {b}"
