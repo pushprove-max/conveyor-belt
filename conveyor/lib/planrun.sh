@@ -115,18 +115,11 @@ planat() {
   [ -z "$want" ] || [ "$rev" = "$want" ] || { planrevdie "$id" "$rev" "$want"; return; }
   "$@"
 }
+PLANSPENT='if any(.usd == null) then null else (map(.usd) | add // 0) end'
 # <id>: what the plan has spent, the sum of its ledger lines; null when one of them has no price.
 planspent() {
   [ -s "$PLANS/spend.jsonl" ] || { echo 0; return 0; }
-  jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p)] | if any(.usd == null) then null else (map(.usd) | add // 0) end' "$PLANS/spend.jsonl"
-}
-# <id>: the mean cost of one of the plan's runs so far, as the Board's + More options shows it: the mean usd of its
-# ledger's run lines (planfinish(): a run that saved no answer in the talk too; a review seat's line has no run) that
-# have a price; null with none.
-planrunusd() {
-  [ -s "$PLANS/spend.jsonl" ] || { echo null; return 0; }
-  jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p and .run != null and (.usd | type) == "number" and .usd >= 0) | .usd]
-    | if length == 0 then null else add / length end' "$PLANS/spend.jsonl"
+  jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p)] | '"$PLANSPENT" "$PLANS/spend.jsonl"
 }
 . "$HERE/lib/planrename.sh" || exit 1
 . "$HERE/lib/planlaunch.sh" || exit 1
@@ -539,7 +532,7 @@ planstart() {
   planlocked "$id" planfirst "$id" "$m" "${shots[@]}" || return
   echo "$id"
 }
-# <id>: what the plan has saved after its record, as the Board reads it
+# <id> <decisions> <manifest>: what the plan has saved after its record, as the Board reads it
 # (parts/ct-shell-rules.js planSaved): {decision, mockup, review, filed}, each true when the Decisions tick is
 # (plandecticked()), a mockup artifact
 # (or a decision batch that needs none: one the filing takes, pfbatch(), commands/plan-file.sh, that names no mockup
@@ -547,23 +540,27 @@ planstart() {
 # (its key's artifactManifestSha, prvmanifest(), lib/planreview.sh: a turn of talk alone, which raises planRev, leaves
 # it valid), and a filing journal done (commands/plan-file.sh).
 plansaved() {
-  local d=$PLANS/$1 f n b m dec mk=false rv=false fl=false
-  dec=$(plandecticked "$1") || return 1
+  local d=$PLANS/$1 f n b dec sha mk=false rv=false fl=false
+  dec=$(plandecticked "$1" "$2") || return 1
   for f in "$d"/artifacts/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
   if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && b=$(pfbatch "$d/artifacts/decision/batch") && [ -n "$b" ] \
     && jq -e '.mockup == null' <<<"$b" > /dev/null && [ "$(pfuiats "$b" 2> /dev/null)" = '[]' ]; then mk=true; fi
   n=$(prvlast "$1")
-  if [ "$n" -gt 0 ] && m=$(prvmanifest "$d/artifacts") && jq -e --arg a "$(p_sha256 <<<"$m")" "$PRVDONE"' and .stale != true and .key.artifactManifestSha == $a' \
-    "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
+  if [ "$n" -gt 0 ]; then
+    sha=$(p_sha256 <<<"$3") || return 1
+    if jq -e --arg a "$sha" "$PRVDONE"' and .stale != true and .key.artifactManifestSha == $a' \
+      "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
+  fi
   if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
   jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
 }
-# <id>: the Decisions tick, true when the plan has 1 decision or more of the form (plandecisions(): JSON that decwhy,
+# <id> [decisions]: the Decisions tick, true when the plan has 1 decision or more of the form (plandecisions(): JSON that decwhy,
 # jq/plandecision.jq, takes; the files batch and plan, in any case, not counted) and each of them has a chosen, else
 # false. plansaved() gives it, and a draft turn needs it (plango()).
 plandecticked() {
-  local dec
-  dec=$(plandecisions "$1") && jq '[.decisions, .names] | transpose | map(select(.[0] != null and (.[1] | ascii_downcase | IN("batch", "plan") | not)) | .[0])
+  local dec=${2-}
+  if [ $# -eq 1 ]; then dec=$(plandecisions "$1") || return 1; fi
+  jq '[.decisions, .names] | transpose | map(select(.[0] != null and (.[1] | ascii_downcase | IN("batch", "plan") | not)) | .[0])
     | length > 0 and all(.chosen | type == "string" and . != "")' <<<"$dec"
 }
 # <id>: the plan's mockup artifacts as a JSON
@@ -572,7 +569,7 @@ planmockups() {
   local f s t m talk=$PLANS/$1/messages.jsonl
   m=$(for f in "$PLANS/$1"/artifacts/mockup/*; do
     [ -f "$f" ] || continue
-    t=$(p_mtimens "$f") && s=$(p_sha256 < "$f") && jq -cn --arg n "${f##*/}" --arg s "$s" --arg t "$t" '{name: $n, sha256: $s, t: $t}' || exit 1
+    t=$(p_mtimens "$f") && s=$(planartifactsha "$PLANS/$1/artifacts" "mockup/${f##*/}") && jq -cn --arg n "${f##*/}" --arg s "$s" --arg t "$t" '{name: $n, sha256: $s, t: $t}' || exit 1
   done) || return 1
   [ -n "$m" ] && [ -f "$talk" ] || talk=/dev/null
   jq -cs --slurpfile talk "$talk" 'sort_by(.t, .name) | map(del(.t) | . as $v
@@ -591,7 +588,7 @@ plandecisions() {
   local x s out=() names=() shas=()
   while IFS= read -r x; do
     out+=("$(plandecread "$PLANS/$1/artifacts/decision/$x")") || return 1
-    s=$(p_sha256 < "$PLANS/$1/artifacts/decision/$x") || return 1
+    s=$(planartifactsha "$PLANS/$1/artifacts" "decision/$x") || return 1
     names+=("$x") shas+=("$s")
   done < <(plandecnames "$PLANS/$1")
   [ ${#out[@]} -gt 0 ] || { echo '{"decisions":[],"names":[],"shas":[]}'; return 0; }
@@ -621,14 +618,6 @@ planround() {
   # The round and its manifest go to jq on stdin, not as an argument: a manifest of many artifacts is over Linux's
   # limit for one argument (128 KiB), and jq could not start.
   printf '%s\n%s\n' "$r" "$mf" | jq -cs --argjson m "$ids" '.[0] + {decisionIds: $m, manifest: .[1]}'
-}
-# The mean cost of one review seat on this host by its CLI, model and effort: a JSON array of
-# {cli, model, effort, usd, n (the seats it is the mean of)}, from the ledger's
-# review seat lines (prvspend()) with a price above 0 (a seat whose output reached no model costs 0); [] with none.
-planseatusd() {
-  [ -s "$PLANS/spend.jsonl" ] || { echo '[]'; return 0; }
-  jq -sc '[.[] | objects | select(.review != null and (.usd | type) == "number" and .usd > 0) | {cli, model, effort, usd}]
-    | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
 }
 # <id> [list]: the plan's batch as the Board reads it (parts/plan-file.js batchOf), a JSON array of {at, title,
 # body, ui, mockupLines, mockupRanges, batchMockup, batchMockupSha, seen, section, approved, benefit} in order: the batch its filing
@@ -667,8 +656,9 @@ planbatch() {
       fi
       return 0
     fi
-    line="Plan: $p $(p_sha256 < "$d/artifacts/decision/$p" | cut -c1-12)"
-    [ -z "$mn" ] || ms=$(p_sha256 < "$mf") || return 1
+    line=$(planartifactsha "$d/artifacts" "decision/$p") || return 1
+    line="Plan: $p ${line:0:12}"
+    [ -z "$mn" ] || ms=$(planartifactsha "$d/artifacts" "mockup/$mn") || return 1
   fi
   # Each title and body to a NUL (jq -j), as $(...) would drop a body's last line ends.
   mk=$(jq '.mockup != null' <<<"$b") && x=$(jq '.issues | length' <<<"$b") && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' <<<"$b") \

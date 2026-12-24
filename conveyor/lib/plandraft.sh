@@ -47,13 +47,14 @@ plandraftsave() {
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
     && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }
 }
-# <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
+# <id> [manifest]: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
 # decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
 plandraftof() {
-  local m
-  m=$(prvmanifest "$PLANS/$1/artifacts") && m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
+  local m=${2-}
+  if [ $# -eq 1 ]; then m=$(prvmanifest "$PLANS/$1/artifacts") || return 1; fi
+  m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
 }
-# <id>: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
+# <id> [manifest]: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
 # they are now (its draftOf is plandraftof() now), or one stored by hand (plan artifact) with no draftOf; false with no
 # batch, or one drafted from others (a pick, a decision or a mockup saved since its draft turn started, while it ran
 # too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
@@ -62,6 +63,6 @@ planbatchfresh() {
   [ -f "$PLANS/$1/artifacts/decision/batch" ] || { echo false; return 0; }
   o=$(jq -r '.draftOf // empty' "$PLANS/$1/plan.json") || return 1
   [ -n "$o" ] || { echo true; return 0; }
-  x=$(plandraftof "$1") || return 1
+  x=$(plandraftof "$@") || return 1
   if [ "$x" = "$o" ]; then echo true; else echo false; fi
 }

@@ -9,6 +9,77 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/revivecase.sh"
+# A waiting list mixed old seat prices with new totals and reread spend for running reviews.
+t_planlistledger() {
+  local p other=abcdef012345
+  pl_bare
+  p=$ST/plans
+  mkdir "$p/$other" && jq --arg id "$other" '.id=$id' "$p/$PFID/plan.json" > "$p/$other/plan.json" || fail "second plan"
+  printf '{"plan":"%s","run":1,"usd":null}\n{"plan":"%s","run":2,"usd":0}\n' "$other" "$other" > "$p/spend.jsonl"
+  mkdir -p "$p/$PFID/reviews/2"
+  jq -cn --argjson pid "$$" --arg ps "$(p_started "$$")" \
+    '{round:2,state:"running",pid:$pid,pstart:$ps,seats:[{seat:1,role:"reviewer"}]}' > "$p/$PFID/reviews/2/round.json"
+  printf '{"plan":"%s","review":1,"seat":1,"usd":2}\n' "$PFID" >> "$p/spend.jsonl"
+  printf '{"plan":"%s","run":1,"usd":2}\n{"plan":"%s","review":2,"seat":1,"usd":4}\n' "$PFID" "$PFID" > "$T/$CASE/write"
+  # Wait for the real list to contend before finishing the write. A helper alone cannot show when the list reads.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'd=$T/$CASE
+    mkfifo "$d/event" && exec {event}<> "$d/event" && exec {writer}>>"$ST/plans/index.lock" && flock "$writer" || exit 1
+    (
+      exec {writer}>&-
+      flock() {
+        if [[ $1 == -s ]] && ! command flock -n "$@"; then echo waiting >&"$event"; fi
+        command flock "$@"
+      }
+      jq() { [[ ${*: -1} != "$ST/plans/spend.jsonl" ]] || echo read >> "$T/$CASE/reads"; command jq "$@"; }
+      set -- plan list --all
+      . "$HERE/commands/plan.sh"
+    ) > "$d/list" & reader=$!
+    read -r -t 10 -u "$event" signal && cat "$d/write" >> "$ST/plans/spend.jsonl"
+    flock -u "$writer"
+    wait "$reader" && [[ $signal == waiting && $(cat "$d/reads") == read ]]'
+  [ "$RC" = 0 ] && jq -e --arg id "$PFID" 'length == 2 and all(.seatUsd | map(.usd) == [3]) and
+    all(if .id == $id then .spent == 8 and .runUsd == 2 and .live.usd == 4
+        else .spent == null and .runUsd == 0 end)' "$T/$CASE/list" >/dev/null ||
+    fail "plan list reread spend or mixed snapshots: $(cat "$T/$CASE/run.out" "$T/$CASE/list")"
+}
+# A reviewed draft used to parse and hash decisions again for its ticks and freshness.
+t_planlistartifacts() {
+  local a
+  pf_setup
+  a=$ST/plans/$PFID/artifacts/decision
+  jq -cn '{id:"D1",title:"Store",chosen:"A",options:[{id:"A",name:"Files",visualHtml:("x"*150000)},{id:"B",name:"SQLite"}]}' > "$a/D1"
+  pf_recorddraft
+  pf_round '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'eval "$(declare -f p_sha256 | sed "1s/p_sha256/original_sha/")"
+    p_sha256() {
+      for file in "$ST"/plans/*/artifacts/*/*; do
+        if [[ /dev/stdin -ef $file ]]; then echo "${file##*/}" >> "$T/$CASE/hashes"; fi
+      done
+      original_sha
+    }
+    jq() { [[ ${*: -1} != */decision/D1 ]] || echo parse >> "$T/$CASE/parses"; command jq "$@"; }
+    set -- plan list
+    . "$HERE/commands/plan.sh"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/parses")" = parse ] && [ "$(sort "$T/$CASE/hashes" | uniq -d)" = "" ] &&
+    grep -qx D1 "$T/$CASE/hashes" && jq -e --arg sha "$(p_sha256 < "$a/D1")" '.[0] |
+      .saved.decision and .saved.review and .batchFresh and .decisionShas == [$sha] and
+      (.decisions[0].options[0].visualHtml | length) == 150000' "$T/$CASE/run.out" >/dev/null ||
+    fail "large decision lost, reread or rehashed: $(head -c 500 "$T/$CASE/run.out")"
+}
+# A list must finish an interrupted edit before it hashes the plan or returns the batch.
+t_planlistpending() {
+  local d edit
+  pf_setup
+  d=$ST/plans/$PFID
+  edit=$(jq -c --slurpfile b "$d/artifacts/decision/batch" '{id,target:(.planRev+1),markdown:"# Updated",
+    batch:($b[0] | .issues[0].title="Updated")}' "$d/plan.json") || fail "edit input"
+  printf '%s\n%s\n' "$(p_sha256 <<<"$edit")" "$edit" > "$d/.edit.pending"
+  loop plan list --all | jq -e --argjson rev "$(jq .target <<<"$edit")" '.[0] |
+    .planRev == $rev and .batch[0].title == "Updated" and .round.stale and (.saved.review | not)' >/dev/null &&
+    [ ! -e "$d/.edit.pending" ] || fail "list exposed a partial edit"
+}
 # A description-only edit was lost, or a later name-only save cleared it. Archive must keep the plan listed.
 t_planmetadata() {
   local f

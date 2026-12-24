@@ -22,11 +22,13 @@ pf_copy() {
 pf_setup() { pf_copy planfile pf_make; }
 # A generated batch with the same input hash that a draft records before a later pick.
 pf_generated() {
-  local of record
   pf_setup
-  record=$ST/plans/$PFID/plan.json
   echo '{"id":"D1","title":"Store","options":[{"id":"A","name":"Files"},{"id":"B","name":"SQLite"}],"chosen":"A"}' > "$T/$CASE/D1" || fail "write decision"
   pf_put decision D1 "$T/$CASE/D1"
+  pf_recorddraft
+}
+pf_recorddraft() {
+  local of record=$ST/plans/$PFID/plan.json
   of=$( . "$SRC/lib/planreview.sh" && . "$SRC/lib/plandraft.sh" && PLANS=$ST/plans plandraftof "$PFID" ) &&
     jq --arg of "$of" '.draftOf = $of' "$record" > "$record.new" && mv "$record.new" "$record" || fail "record draft inputs"
 }
