@@ -693,7 +693,7 @@ plansaved() {
   if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && b=$(pfbatch "$d/artifacts/decision/batch") && [ -n "$b" ] \
     && jq -e '.mockup == null' <<<"$b" > /dev/null && [ "$(pfuiats "$b" 2> /dev/null)" = '[]' ]; then mk=true; fi
   n=$(prvlast "$1")
-  if [ "$n" -gt 0 ] && m=$(prvmanifest "$d/artifacts") && jq -e --arg a "$(p_sha256 <<<"$m")" '.state == "done" and .stale != true and .key.artifactManifestSha == $a' \
+  if [ "$n" -gt 0 ] && m=$(prvmanifest "$d/artifacts") && jq -e --arg a "$(p_sha256 <<<"$m")" "$PRVDONE"' and .stale != true and .key.artifactManifestSha == $a' \
     "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
   if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
   jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
@@ -738,7 +738,7 @@ plandecisions() {
   printf '%s\n' "${out[@]}" | jq -cs --argjson n "${#names[@]}" --args '{decisions: ., names: $ARGS.positional[:$n], shas: $ARGS.positional[$n:]}' "${names[@]}" "${shas[@]}"
 }
 # <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
-# round.json whole (lib/planreview.sh) with previousP0 (on a round whose state is not done: the count of open P0s in
+# round.json whole (lib/planreview.sh) with previousP0 (on a round that did not complete: the count of open P0s in
 # the last completed round, prvcompleted() | prvblockers), decisionIds: each name its packet saved a decision as (plandecnames()), to
 # the id that decision had then (a decision of no text id, or not JSON, left out), so a quote of decision/<name> links
 # the decision the round reviewed, not one saved under that name since; and manifest: its packet's manifest.json (the
@@ -749,7 +749,7 @@ planround() {
   local n d x r mf open ids='{}'
   n=$(prvlast "$1") d=$PLANS/$1/reviews/$n
   [ "$n" -gt 0 ] && r=$(jq -ce 'objects' "$d/round.json" 2> /dev/null) || { echo null; return 0; }
-  if ! jq -e '.state == "done"' <<<"$r" > /dev/null; then
+  if ! jq -e "$PRVDONE" <<<"$r" > /dev/null; then
     open=$(prvcompleted "$1" | prvblockers) || return 1
     r=$(jq -c --argjson count "$(jq length <<<"$open")" '.previousP0 = $count' <<<"$r") || return 1
   fi

@@ -1236,6 +1236,9 @@ Plans:
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
   failed ones too. Findings that the Judge names as the same flaw, also through other findings, count as one flaw.
+  If no reviewer answers in the required form, the round is `failed`. Each failed seat has a reason in `round.json`.
+  Open P0 findings from the last completed round still block filing. If at least one reviewer answers in the
+  required form, the round is `done` and keeps the findings even if the Judge fails.
   If the review command fails after its worktree is made, `round.json` says `failed`, and the worktree goes. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
   start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
   decisions as they are: run plan draft <id>". Its seats are not

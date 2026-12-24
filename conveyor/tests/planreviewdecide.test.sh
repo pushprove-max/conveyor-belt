@@ -10,6 +10,47 @@
 
 # shellcheck source=helpers/planfile.sh
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+# shellcheck source=helpers/planreview.sh
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/planreview.sh"
+
+# A failed Judge must not lose the P0, nor may an all-failed retry clear it or expose CLI credentials.
+t_planreviewallfailed() {
+  local s=codex,gpt-6.1-sol,low cmd out=$T/$CASE/out PFID
+  pr_setup
+  PFID=$PRID
+  echo '{"findings":[{"severity":"P0","title":"no CSP"}]}' > "$STUB/pr-ans-arch"
+  touch "$STUB/pr-fail-judge"
+  loop plan review "$PRID" --seat "$s,arch" --judge "$s" > "$out" 2>&1 || fail "first review: $(cat "$out")"
+  [ "$(pr_round 1 '[.state,.consensus.ok,.seats[1].status,.findings[0].severity]')" = '["done",1,"failed","P0"]' ] \
+    || fail "failed Judge lost the review: $(pr_round 1 .)"
+  touch "$STUB/pr-fail-ops"
+  echo 'bad answer' > "$STUB/pr-ans-scope"
+  loop plan review "$PRID" --seat "$s,ops" --seat "$s,scope" > "$out" 2>&1 || fail "second review: $(cat "$out")"
+  [ "$(pr_round 2 '[.state,.consensus.ok,.seats[].reason]')" = '["failed",0,"exit 1: the ops seat is down token=[left out]","its answer does not end with a findings object of the form asked"]' ] \
+    || fail "wrong round or unsafe reasons: $(pr_round 2 .)"
+  for cmd in gate preflight file; do
+    ! loop plan "$cmd" "$PRID" > "$out" 2>&1 && grep -q 'the P0 finding F1 of review round 1 is open' "$out" \
+      || fail "$cmd lost the P0: $(cat "$out")"
+  done
+  pf_nowrite "filing after an all-failed review"
+  ! loop plan decide "$PRID" F1 defer --round 1 > "$out" 2>&1 && grep -q 'not its latest' "$out" \
+    || fail "could decide an earlier review: $(cat "$out")"
+  pr_review '{"findings":[]}'
+  pr_gate && grep -q 'may be filed: review round 3' "$T/$CASE/gate" || fail "clean retry did not clear the P0"
+}
+
+# An old zero-answer done round must neither earn a review tick nor hide a P0 from before consensus existed.
+t_planreviewlegacyfailed() {
+  pf_setup
+  local d=$ST/plans/$PFID/reviews
+  pf_round '[{"id":"F1","severity":"P0","title":"no CSP","disposition":null}]'
+  mkdir "$d/2" && prd_round '.round = 2 | .findings = [] | .seats[0].status = "failed" | .consensus = {of:1,ok:0,failed:1}' > "$d/2/round.json" \
+    && prd_round 'del(.consensus)' > "$d/1/tmp" && mv "$d/1/tmp" "$d/1/round.json" || fail "legacy rounds"
+  ! loop plan gate "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'the P0 finding F1 of review round 1 is open' "$T/$CASE/out" \
+    || fail "legacy round hid the P0: $(cat "$T/$CASE/out")"
+  loop plan list | jq -e '.[0] | .saved.review == false and .round.previousP0 == 1' > /dev/null \
+    || fail "plan list counted a zero-answer review"
+}
 
 prd_round() { jq -c "$1" "$ST/plans/$PFID/reviews/1/round.json"; }
 prd_three() {
