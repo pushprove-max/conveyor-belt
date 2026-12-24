@@ -348,7 +348,7 @@
       if (a.body.message) delete dr.reviseText[a.id];
       if (dec && !a.hadReview) dec.stale = false;
     } else if (a.act === 'step') {
-      if (dec?.stale === 'note' && a.sentCustom && Object.keys(a.sentCustom).length) dec.stale = true;
+      if (dec && a.staleKind && a.sentCustom && Object.keys(a.sentCustom).length) dec.stale = true;
       clearSentCustom(dec?.custom, a.sentCustom);
       if (a.reply && dec?.reply === a.body.message) delete dec.reply;
     }
@@ -390,7 +390,9 @@
       if (got.error) { say(repo, 'error', got.error); return paint(); }
       body.seat = got.seat;
     }
-    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, title, reseat: s, sentCustom, reply });
+    armNewest('step', body, `Send on ${seatWords(s || p)}?`, {
+      choices: true, title, reseat: s, sentCustom, reply, staleKind: window.PLAN_DEC.staleKind(p),
+    });
   }
   function revise(text) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo);

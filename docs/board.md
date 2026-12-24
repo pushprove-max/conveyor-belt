@@ -1479,7 +1479,8 @@ marks the finding **Accepted**. Accepting a finding marks the round stale, but t
 checkboxes, **Accept finding** and **Dismiss** buttons until you change the plan, a decision, a mockup or a note.
 The drawer keeps its scroll position after an accept. Click **Reopen** on an accepted, dismissed or deferred
 finding to take back your decision while the round still takes changes. If you clear an unsent decision note,
-the finding controls return unless another change still blocks them.
+the finding controls return unless another change still blocks them. If you clear a note while **Apply** waits
+for a reply, the review still becomes stale when the planner takes the note.
 
 Each open finding has a checkbox before its title. A bar stays at the top of the drawer while the findings scroll,
 with **Select all** (half-checked when only some are selected), the `<n> of <open> selected` count,

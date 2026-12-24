@@ -563,7 +563,7 @@ test('review drawer supports selecting open findings, Accept selected, Accept al
   }
 });
 
-test('clearing a decision note restores finding controls only if no earlier note was sent', async () => {
+async function notePage() {
   const w = await page(PLAN);
   $(w, '#plan-stage-2').click();
   const type = (value) => {
@@ -572,6 +572,32 @@ test('clearing a decision note restores finding controls only if no earlier note
     field.dispatchEvent(new w.Event('input', { bubbles: true }));
   };
   type('Keep the label');
+  return { w, type };
+}
+
+test('clearing a note while Apply awaits its reply keeps the accepted turn from reopening stale findings', async () => {
+  const { w, type } = await notePage();
+  const fetch = w.fetch, reply = Promise.withResolvers();
+  w.fetch = (url, opt) => {
+    const response = fetch(url, opt);
+    return url === `api/plans/${PLAN.id}/step` ? reply.promise.then(() => response) : response;
+  };
+  $(w, '#plan-apply').click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.match(w.planPosts[0].body.message, /D-01.*Keep the label/);
+  type('');
+  reply.resolve();
+  await settle(); await settle();
+  assert.match($(w, '.plan-decisions').textContent, /Review stale/);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  assert.equal($(w, '#accept-F1'), null);
+});
+
+test('clearing a decision note restores finding controls only if no earlier note was sent', async () => {
+  const { w, type } = await notePage();
   assert.match($(w, '.plan-decisions').textContent, /Review stale/);
   type('');
   assert.doesNotMatch($(w, '.plan-decisions').textContent, /Review stale/);
