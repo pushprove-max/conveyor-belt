@@ -148,6 +148,8 @@ check "cd into folder with symlinked node_modules and npm ci is refused" rc=2 \
   "$(run 'cd linked && npm ci')"
 check "npm --omit dev ci still protects linked/node_modules" rc=2 \
   "$(run 'npm --omit dev --prefix linked ci')"
+check "fetch retry count cannot hide ci in a linked folder" rc=2 \
+  "$(run 'cd linked && npm --fetch-retries 5 ci')"
 
 # A variable command must not recursively read its own script for each occurrence.
 check 'bash t.sh with "$BIN" one and "$BIN" two terminates' rc=0 "$(run 'cat > t.sh <<\EOF
@@ -163,13 +165,28 @@ for cmd in \
   'echo "npm install left-pad" > s.sh && bash < s.sh' \
   'echo "npm install left-pad" > s.sh && cat s.sh | bash' \
   '{ echo "npm install left-pad"; } | bash' \
+  '(echo "npm install left-pad") | bash' \
+  'for i in 1; do echo "npm install left-pad"; done | bash' \
+  'bash <(echo "npm install left-pad")' \
+  '{ echo "npm install left-pad"; } > s.sh; bash s.sh' \
+  '{ { npm install left-pad; } }' \
+  'time { npm install left-pad; }' \
   'python3.14 -m pip install flask' \
   'uv run pip install flask' \
   'corepack pnpm add left-pad' \
   'docker exec app npm install left-pad' \
+  'docker run --rm -v "$PWD:/app" -w /app node:22 npm install left-pad' \
+  'podman run -p 8080:80 --name web --network net --mount type=tmpfs,dst=/tmp --entrypoint npm node:22 install left-pad' \
+  'docker compose exec app npm install left-pad' \
+  'poetry run pip install flask' \
+  'flock /tmp/l npm install left-pad' \
   'time -p npm install left-pad' \
   'uv --directory web add flask' \
   'npm --omit dev install left-pad' \
+  'npm --fetch-timeout 60000 install left-pad' \
+  'npm --fetch-retry-factor 5 install left-pad' \
+  'npm --cafile ci install left-pad' \
+  'uv --allow-insecure-host example.com pip install flask' \
   'case "$1" in y) echo ok ;; a | b ) npm install left-pad ;; esac' \
   'function f { npm install left-pad; }; f'; do
   check "refuse $cmd" rc=2 "$(run "$cmd")"

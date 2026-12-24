@@ -318,6 +318,24 @@ sub parse_shell {
   };
   $cur_cmd = $new_cmd->();
 
+  my $open_group = sub {
+    my ($end) = @_;
+    push @groups, [$end, scalar @pipelines, [@cur_pipe]];
+    @cur_pipe = ();
+  };
+  my $close_group = sub {
+    my ($end) = @_;
+    return unless @groups && $groups[-1][0] eq $end;
+    my (undef, $start, $outer) = @{pop @groups};
+    my @body = splice @pipelines, $start;
+    # Adjacent closing braces have no separator to flush the inner group.
+    push @body, { cmds => [@cur_pipe, $cur_cmd] } if $cur_cmd->{group};
+    $cur_cmd = $new_cmd->();
+    $cur_cmd->{group} = \@body;
+    @cur_pipe = @$outer;
+  };
+
+  my $line_no = $line_off;
   my $word = "";
   my $have_word = 0;
   my $word_quoted = 0;
@@ -349,17 +367,22 @@ sub parse_shell {
       $function_name = 0;
       return;
     }
+    my $args = $cur_cmd->{argv};
+    if (!$quoted && $w eq "{" && @$args && $args->[0] eq "time" &&
+        (@$args == 1 || (@$args == 2 && $args->[1] eq "-p"))) {
+      $cur_cmd = $new_cmd->();
+    }
     if ($cur_cmd->{kw_lead} && !$quoted) {
       if ($w eq "function") {
         $function_name = 1;
         return;
       }
-      if ($w eq "{") {
-        push @groups, scalar @pipelines;
+      if ($w eq "{" || $w eq "do") {
+        $open_group->($w eq "{" ? "}" : "done");
         return;
       }
-      if ($w eq "}" && @groups) {
-        $cur_cmd->{group} = [splice @pipelines, pop @groups];
+      if ($w eq "}" || $w eq "done") {
+        $close_group->($w);
         return;
       }
       if ($w eq "for" || $w eq "select") {
@@ -394,6 +417,7 @@ sub parse_shell {
       return;
     }
 
+    $cur_cmd->{line} //= $line_no;
     push @{$cur_cmd->{argv}}, $w;
     push @{$cur_cmd->{arg_subs}}, $as;
   };
@@ -414,7 +438,6 @@ sub parse_shell {
   };
 
   my @hd_queue;
-  my $line_no = $line_off;
   my $aend = 0;
   my $prev = "";
   my $mode = "code";
@@ -588,7 +611,7 @@ sub parse_shell {
       my $raw_sub = substr($text, $i, $e - $i + 1);
       my $sub_obj = { text => $inner, raw => $raw_sub, outputs => [], line => $line_no };
       push @{$cur_cmd->{subs}}, $sub_obj;
-      if ($c eq "\$") {
+      if ($c ne ">") {
         $have_word = 1;
         push @$word_arg_subs, $sub_obj;
         $word .= $raw_sub;
@@ -684,7 +707,9 @@ sub parse_shell {
 
     if ($c eq "(") {
       if (!$in_case_pat) {
-        $end_cmd->(0);
+        $flush_word->();
+        $end_cmd->(0) if @{$cur_cmd->{argv}};
+        $open_group->(")");
       }
       $prev = "(";
       next;
@@ -697,6 +722,7 @@ sub parse_shell {
         $cur_cmd->{kw_lead} = 1;
       } else {
         $end_cmd->(0);
+        $close_group->(")");
       }
       $prev = ")";
       next;
