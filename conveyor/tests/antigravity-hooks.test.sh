@@ -34,11 +34,24 @@ t_agyhookslink() {
   # Literal path checks missed shell expansions, loop values and commands inside interpreter strings.
   # Tilde, brace and default expansions and computed Python paths bypassed the hook check.
   # Apostrophes in interpreter messages were mistaken for unclosed shell quotes.
+  # Regexes and commit prose were blocked, but formatting, concat and escaped shell quotes hid hook writes or removals.
+  # Special parameters and JS identity escapes hid paths. Decoding data as shell syntax invented a backtick.
   local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
     rows+=("$mode	{\"toolCall\": $c}"); wants+=("$want")
   done <<EOF
+builder	{"name":"run_command","args":{"CommandLine":"git commit -m 'Guard ./.agents'"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"touch \\"\$@.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"node -e \\"require('fs').writeFileSync('\\\\.agents/hooks.json','')\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nprint(\\"a message \\\\x60 in text\\")\\nPY"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg -n \\"\\\\.agents/.*json\\" conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"rg -n \\"\\\\.agents(/|\$)\\" conveyor"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"git commit -m 'Guard .agents + links'"}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"python3 -c \\"import os; open('%s/.agents/hooks.json' % os.getcwd(),'w')\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"node -e \\"require('fs').writeFileSync(process.cwd().concat('/.agents/hooks.json'),'')\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"rm \\\\\\".agents/hooks.json\\\\\\"\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"python3 - <<'PY'\\nimport os; os.system(\\"rm \\\\\\"ag/hooks.json\\\\\\"\\")\\nPY"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"echo '{}' > ~+/.agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"rm -rf {.agents,x}"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"echo '{}' > \\"\${x:-.agents}/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/

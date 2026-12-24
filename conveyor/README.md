@@ -2665,7 +2665,8 @@ and the session ends. An `agy` review, judge call, test action or ask has no `St
 In an Antigravity card session, the guard blocks paths into the worktree's `.agents/` folder, including links.
 If a shell expansion or an interpreter expression names `.agents`, the guard can refuse the command
 even if the path would lead to another folder.
-You can search for `config.agents` or use `list.agents` in a commit message.
+You can search for `config.agents` or run `rg -n "\.agents/.*json" conveyor`.
+You can use `list.agents` or `Guard .agents + links` in a commit message.
 
 ## Flaky tests
 

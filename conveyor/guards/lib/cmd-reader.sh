@@ -18,7 +18,7 @@
 # substitutions $(...), backticks, process substitutions <(...) / >(...), and
 # unquoted here-document substitutions are extracted and parsed as commands.
 # Arithmetic << inside $((...)), ((...)) or $[...] is a shift, not a heredoc.
-# cmd_read <command> paths prints NUL-separated path candidates, including redirects.
+# cmd_read <command> paths prints NUL-separated path: and code: records, including redirects.
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
@@ -51,17 +51,25 @@ sub emit {
   my ($kind, @args) = @_;
   if ($paths && $kind eq "code") {
     # Keep the expression intact too. A quoted path can be only a suffix of a computed filename.
-    emit_paths($args[1]);
+    print "code:$args[1]\0";
     while ($args[1] =~ /(["\x27])((?:\\[^\n]|(?!\1)[^\\\n])*)\1/g) {
-      my $s = $2;
-      emit_paths($s);
-      next unless $s =~ /[\s<>;&|]/;
-      # Any launcher can pass a command. An unmatched quote in an interpreter
-      # string can also be prose, so check its words as data in that case.
-      local $shell_depth = $shell_depth + 1;
-      my ($pipes) = parse_shell($s, $shell_depth, 1, 1);
-      if ($pipes) { analyze_pipelines($pipes, $shell_depth) }
-      else { emit_paths(split /[\s<>;&|]+/, $s) }
+      # Keep raw strings too. Only undo quoting here: data escapes are not shell syntax.
+      my ($quote, $raw) = ($1, $2);
+      my $decoded = $raw;
+      $decoded =~ s/\\(["\x27])/$1/g;
+      # JavaScript and double-quoted Perl and Ruby strings consume these path escapes.
+      $decoded =~ s{\\([./])}{$1}g
+        if $args[0] =~ /^node(?:js)?$/ || ($quote eq "\"" && $args[0] =~ /^(?:perl|ruby)$/);
+      for my $s ($raw, $decoded ne $raw ? ($decoded) : ()) {
+        emit_paths($s);
+        next unless $s =~ /[\s<>;&|]/;
+        # Any launcher can pass a command. An unmatched quote in an interpreter
+        # string can also be prose, so check its words as data in that case.
+        local $shell_depth = $shell_depth + 1;
+        my ($pipes) = parse_shell($s, $shell_depth, 1, 1);
+        if ($pipes) { analyze_pipelines($pipes, $shell_depth) }
+        else { emit_paths(split /[\s<>;&|]+/, $s) }
+      }
     }
     return;
   }
@@ -71,12 +79,12 @@ sub emit {
 sub emit_paths {
   for my $word (@_) {
     next if $word eq "";
-    print $word, "\0";
+    print "path:$word\0";
     my $p = $word;
     $p =~ s/^(?:--?[\w-]+|\w+)=//;
     $p =~ s{^\$(?:PWD|\{PWD\})/}{};
-    print "$p\0" if $p ne $word;
-    print "$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
+    print "path:$p\0" if $p ne $word;
+    print "path:$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
   }
 }
 
