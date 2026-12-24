@@ -75,9 +75,9 @@ def scan_candidates(root, sha, project=None, area=None, exclude_ids=None):
     prepared, parse_errors = scan.prepare_files(files)
     skipped['parseErrors'] += parse_errors
     funcs, spans_by_path = scan.extract_all_funcs(prepared)
-    candidates = (scan.detect_duplicate_helpers(funcs, proj)
-                  + scan.detect_diverged_contracts(prepared, proj)
-                  + scan.detect_wrapper_bypasses(prepared, spans_by_path, proj))
+    candidates = (scan.detect_duplicate_helpers(funcs, proj)[0]
+                  + scan.detect_diverged_contracts(prepared, proj)[0]
+                  + scan.detect_wrapper_bypasses(prepared, spans_by_path, proj)[0])
     candidates.sort(key=lambda c: (-c['score'], c['kind'], c['key'], c['id']))
     total = len(candidates)
     actionable, handled_groups = filter_handled(candidates, exclude_ids or frozenset())
@@ -151,6 +151,8 @@ def main(argv=None):
     p.add_argument('--verify-finding')
     p.add_argument('--canonical-path', default='')
     p.add_argument('--copy-path', default='')
+    p.add_argument('--canonical-symbol')
+    p.add_argument('--copy-symbol')
     a = p.parse_args(sys.argv[1:] if argv is None else argv)
     _validate_args(p, a)
     try:
@@ -162,7 +164,7 @@ def main(argv=None):
         elif a.verify_finding:
             import ssotaudit_gate as gate
             text = gate.verify_finding(a.repo, a.sha, a.project, a.verify_finding,
-                                       a.canonical_path, a.copy_path, a.area)
+                                       a.canonical_path, a.copy_path, a.area, a.canonical_symbol, a.copy_symbol)
         else:
             exclude_ids = _load_exclude_file(a.exclude_file) if a.exclude_file else None
             text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes,

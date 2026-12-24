@@ -581,13 +581,15 @@ ssotland() { psland "$SSOTSTORE" "$SSOTLOCK" "$SSOTSTOREOK" findings Filed Lande
 
 # Verify one landed finding at <head> and update $TESTACTS/ssot/findings.json under lock.
 ssotverifyone() { # <finding json> <head sha>
-  local f=$TESTACTS/$SSOTSTORE pid lsha area cpath kpath res st why lock cur new args=()
+  local f=$TESTACTS/$SSOTSTORE pid lsha area cpath kpath csym ksym res st why lock cur new args=()
   jqget "$1" pairId pid landedSha lsha area area || return 1
   cpath=$(jq -r '.canonical.path // ""' <<<"$1") kpath=$(jq -r '.copy.path // ""' <<<"$1")
+  csym=$(jq -r '.canonical.symbol // ""' <<<"$1") ksym=$(jq -r '.copy.symbol // ""' <<<"$1")
   if [ -z "$2" ] || [[ ! $lsha =~ ^[0-9a-f]{40,64}$ ]] || ! git -C "$MAIN" merge-base --is-ancestor "$lsha" "$2" 2>/dev/null; then
     st='Could not verify' why="landed commit is not on $BRANCH"
   else
     args=(--verify-finding "$pid" --repo "$MAIN" --sha "$2" --project "$REPO" --canonical-path "$cpath" --copy-path "$kpath")
+    args+=("--canonical-symbol=$csym" "--copy-symbol=$ksym")
     [ "$area" = null ] || args+=(--area "$area")
     [ -z "${SSOT_MAX_GROUPS:-}" ] || args+=(--max-groups "$SSOT_MAX_GROUPS")
     [ -z "${SSOT_MAX_BYTES:-}" ] || args+=(--max-bytes "$SSOT_MAX_BYTES")

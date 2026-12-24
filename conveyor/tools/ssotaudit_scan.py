@@ -426,21 +426,24 @@ def _shingle_overlaps(funcs):
     for idx, fn in enumerate(funcs):
         for sh in fn.shingles:
             index.setdefault(sh, []).append(idx)
-    overlap = {}
-    for posting in index.values():
-        if len(posting) < 2 or len(posting) > MAX_SHINGLE_DF:
+    overlap, dropped = {}, set()
+    for sh, posting in index.items():
+        if len(posting) < 2:
+            continue
+        if len(posting) > MAX_SHINGLE_DF:
+            dropped.add(sh)
             continue
         for pos, i in enumerate(posting):
             for j in posting[pos + 1:]:
                 if funcs[i].path != funcs[j].path and funcs[i].family == funcs[j].family:
                     pair = (i, j) if i < j else (j, i)
                     overlap[pair] = overlap.get(pair, 0) + 1
-    return overlap
+    return overlap, dropped
 
 
 def detect_duplicate_helpers(funcs, project):
     """Detector 1: structural/normalized token-shingle duplicate helpers across files."""
-    overlap = _shingle_overlaps(funcs)
+    overlap, dropped = _shingle_overlaps(funcs)
     uf = UnionFind(len(funcs))
     sims = {}
     for (i, j), shared in overlap.items():
@@ -452,7 +455,7 @@ def detect_duplicate_helpers(funcs, project):
     groups = {}
     for idx in range(len(funcs)):
         groups.setdefault(uf.find(idx), []).append(idx)
-    return _build_dup_candidates(funcs, groups, sims, project)
+    return _build_dup_candidates(funcs, groups, sims, project), uf, dropped
 
 
 def _dedupe_func_members(members):
@@ -691,7 +694,7 @@ def detect_diverged_contracts(prepared, project):
             facts = _extract_other_facts(pf)
         for item in facts:
             grouped.setdefault((item.subtype, item.key), []).append(item)
-    return _build_fact_candidates(grouped, project)
+    return _build_fact_candidates(grouped, project), grouped
 
 
 def _build_fact_candidates(grouped, project):
@@ -922,7 +925,7 @@ def detect_wrapper_bypasses(prepared, spans_by_path, project):
 
 
 def _build_wrapper_candidates(by_prim, call_idx, shell_idx, pf_by_path, ag_bin, project):
-    candidates = []
+    candidates, checked = [], []
     for (fam, prim), hits in sorted(by_prim.items()):
         wrappers = _find_wrappers(fam, hits, call_idx, shell_idx)
         wrapper_paths = {w[0] for w in wrappers}
@@ -930,7 +933,10 @@ def _build_wrapper_candidates(by_prim, call_idx, shell_idx, pf_by_path, ag_bin, 
             continue
         bypasses = _refine_bypasses(_dedupe_bypasses(hits, wrapper_paths), prim, pf_by_path, ag_bin)
         total_callers = sum(w[3] for w in wrappers)
-        if not bypasses or len({b[0] for b in bypasses}) > max(8, 3 * total_callers):
+        if len({b[0] for b in bypasses}) > max(8, 3 * total_callers):
+            continue
+        checked.append((fam, prim, wrappers[:2], hits))
+        if not bypasses:
             continue
         w_locs = [{'path': w[0], 'symbol': w[1], 'line': w[2], 'role': 'wrapper', 'production': True}
                   for w in wrappers[:2]]
@@ -956,4 +962,4 @@ def _build_wrapper_candidates(by_prim, call_idx, shell_idx, pf_by_path, ag_bin, 
             'summary': f'{len(bypasses)} direct `{prim}` call site(s) bypass wrapper `{w_locs[0]["path"]}:{w_locs[0]["symbol"]}`',
             'locations': locs,
         })
-    return candidates
+    return candidates, checked

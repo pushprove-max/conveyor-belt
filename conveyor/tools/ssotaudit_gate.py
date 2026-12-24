@@ -178,30 +178,124 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='')
     return json.dumps({'findings': final_findings, 'cards': kept_cards, 'skipped': skipped}, separators=(',', ':')) + '\n'
 
 
-def _paths_have_parse_error(root, sha, paths):
-    """Return True if any tracked file in paths fails prepare_files() at sha."""
-    for p in dict.fromkeys(p for p in paths if p and _valid_repo_path(p)):
-        files, skipped = sa.load_files(root, sha, p)
-        if skipped.get('parseErrors', 0) > 0:
-            return True
-        _, perrs = scan.prepare_files(files)
-        if perrs > 0:
-            return True
-    return False
+def _contract_miss(paths, matches, candidates, groups):
+    for (subtype, key), facts in groups.items():
+        a, b = (next((f for f in facts if f.path == p), None) for p in paths)
+        if a and b and matches(a.raw_name, b.raw_name, key):
+            if any(c['key'] == key and c['subtype'] == subtype for c in candidates):
+                return 'contract pair dropped by MAX_LOCS cutoff'
+            return None
+    return 'contract symbol missing, renamed or moved'
 
 
-def verify_finding(repo, sha_ref, project, pair_id, canonical_path='', copy_path='', area=None):
-    """Verify whether a landed SSOT finding is Verified, Still present, or Could not verify."""
+def _helper_miss(paths, matches, names, funcs, clusters, dropped):
+    pair = next(((a, b) for a in names[0] for b in names[1] if matches(a, b)), None)
+    if not pair:
+        return 'helper symbol missing, renamed or moved'
+    left, right = ([i for i, f in enumerate(funcs) if f.path == p and f.name == n]
+                   for p, n in zip(paths, pair))
+    if not left or not right:
+        return 'helper dropped by function size or token cutoff'
+    if len(left) != 1 or len(right) != 1:
+        return 'helper symbols ambiguous'
+    i, j = left[0], right[0]
+    if funcs[i].family != funcs[j].family:
+        return 'helpers in different language families'
+    if clusters.find(i) == clusters.find(j):
+        return 'helper pair dropped by MAX_LOCS cutoff'
+    shared = funcs[i].shingles & funcs[j].shingles
+    if shared & dropped:
+        return 'shared shingles dropped by MAX_SHINGLE_DF cutoff'
+    if shared:
+        return 'helper overlap below SIMILARITY_MIN cutoff'
+    return None
+
+
+def _wrapper_miss(paths, matches, names, prepared, checked):
+    families = {pf.sf.path: scan.FAMILY.get(pf.sf.lang, pf.sf.lang) for pf in prepared if pf.sf.production}
+    for family, prim, wrappers, hits in checked:
+        for path, name, _, _ in wrappers:
+            if path not in paths:
+                continue
+            i = paths.index(path)
+            other = paths[1 - i]
+            if families.get(other) != family:
+                continue
+            for symbol in [*names[1 - i], '<module>']:
+                pair = (name, symbol) if i == 0 else (symbol, name)
+                if matches(*pair, prim):
+                    if any(p == other and n == symbol for p, n, _, _ in hits):
+                        return 'wrapper bypass dropped by detector cutoff'
+                    return None
+    return 'wrapper or bypass symbol moved or wrapper failed detector cutoffs'
+
+
+def _check_pair(prepared, project, pid, paths, symbols):
+    """Run only the requested detector and explain misses from its own inputs."""
+    kind = pid.partition(':')[0]
+
+    def matches(a, b, key=None):
+        if any(s is not None and s != n for s, n in zip(symbols, (a, b))):
+            return False
+        left, right = scan.norm_key(a), scan.norm_key(b)
+        return scan.pair_id(project, kind, key or min(left, right),
+                            (paths[0], left), (paths[1], right)) == pid
+
+    hit = 'Still present', f'pair {pid} is still detected'
+    clean = 'Verified', f'pair {pid} is no longer detected'
+
+    def present(candidates):
+        return any(pid in c['pairIds'] for c in candidates)
+
+    if kind == 'diverged-contract':
+        candidates, groups = scan.detect_diverged_contracts(prepared, project)
+        if present(candidates):
+            return hit
+        reason = _contract_miss(paths, matches, candidates, groups)
+    else:
+        funcs, spans = scan.extract_all_funcs(prepared)
+        names = [[s.name for s in spans.get(p, ())] for p in paths]
+        if kind == 'duplicate-helper':
+            candidates, clusters, dropped = scan.detect_duplicate_helpers(funcs, project)
+            if present(candidates):
+                return hit
+            reason = _helper_miss(paths, matches, names, funcs, clusters, dropped)
+        else:
+            candidates, checked = scan.detect_wrapper_bypasses(prepared, spans, project)
+            if present(candidates):
+                return hit
+            reason = _wrapper_miss(paths, matches, names, prepared, checked)
+    return ('Could not verify', reason) if reason else clean
+
+
+def verify_finding(repo, sha_ref, project, pair_id, canonical_path='', copy_path='', area=None,
+                   canonical_symbol=None, copy_symbol=None):
+    """Verify the original pair against the pinned tree, independent of dossier caps."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
-    short = sha[:12]
-    meta, actionable = sa.scan_candidates(root, sha, project, area)
-    for cand in actionable:
-        if pair_id in (cand.get('pairIds') or ()):
-            return json.dumps({'status': 'Still present', 'sha': sha,
-                               'reason': f'pair {pair_id} is still detected at {short}'}, separators=(',', ':')) + '\n'
-    if (meta.get('skipped') or {}).get('parseErrors', 0) > 0 and _paths_have_parse_error(root, sha, [canonical_path, copy_path]):
-        return json.dumps({'status': 'Could not verify', 'sha': sha,
-                           'reason': f'a finding file had a parse error at {short}'}, separators=(',', ':')) + '\n'
-    return json.dumps({'status': 'Verified', 'sha': sha,
-                       'reason': f'pair {pair_id} is no longer detected at {short}'}, separators=(',', ':')) + '\n'
+
+    def result(status, reason):
+        return json.dumps({'status': status, 'sha': sha,
+                           'reason': f'{reason} at {sha[:12]}'}, separators=(',', ':')) + '\n'
+
+    if not PAIR_ID_RE.fullmatch(pair_id):
+        return result('Could not verify', f'invalid pair ID {pair_id}')
+    files, skipped = sa.load_files(root, sha, area)
+    if area and not files and not any(skipped.values()):
+        return result('Could not verify', f'area {area} is absent')
+    prepared, _ = scan.prepare_files(files)
+    paths = (canonical_path, copy_path)
+    status, reason = _check_pair(prepared, project or os.path.basename(root) or 'repo',
+                                 pair_id, paths, (canonical_symbol, copy_symbol))
+    if status == 'Still present':
+        return result(status, reason)
+    for path in paths:
+        if not path or not _valid_repo_path(path):
+            return result('Could not verify', 'missing or invalid target path')
+        if not any(pf.sf.path == path for pf in prepared):
+            if any(f.path == path for f in files):
+                return result('Could not verify', f'{path} skipped due to a parse error or unsupported language')
+            tracked, skipped = sa.load_files(root, sha, path)
+            why = next((k for k, count in skipped.items() if count), 'outside area' if tracked else 'missing or moved')
+            return result('Could not verify', f'{path} skipped ({why})')
+    return result(status, reason)

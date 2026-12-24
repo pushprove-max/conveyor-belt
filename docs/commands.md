@@ -754,7 +754,9 @@ Tests:
   one-line reason. Dismissals survive line shifts.
 - `ssot-audit restore <pair id>` returns a `Dismissed` SSOT finding to `Open`.
 - `ssot-audit verify [<pair id>]` checks landed SSOT findings on the default branch and marks each one `Verified`,
-  `Still present` or `Could not verify`. Omitted findings are never closed automatically.
+  `Still present` or `Could not verify`. For `Verified`, the detector must check both original symbols in their files
+  and find no match. If a symbol moves, the area disappears or a scan limit prevents the check, the finding shows
+  `Could not verify` and the reason. Omitted findings are never closed automatically.
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
   `suiteAtOnce` (`conveyor/README.md`, Test actions).

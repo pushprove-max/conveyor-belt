@@ -10,6 +10,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ssot.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
 
 # Bug it catches: running ssotaudit.py while holding queue.lock (TALOCK) blocks `testaction ssot-audit` and other
 # actions until the scan ends, invoking a model call at 0 candidates, or polluting top-level $TESTACTS/*.json.
@@ -150,10 +151,17 @@ t_ssotdismissrestore() {
     || fail "restore did not return finding to Open: $(cat "$ta/ssot/findings.json")"
 }
 
+ssot_consolidate_helper() {
+  # Keep make_slug above the detector's size cutoff after consolidation.
+  printf 'from src.a import normalize_slug\n\ndef make_slug(value, limit):\n    if limit < 1:\n        raise ValueError(limit)\n    if not value:\n        return ""\n    return normalize_slug(value, limit)\n' > "$R/src/b.py"
+  git -C "$R" add src/b.py && git -C "$R" commit -qm 'consolidate helper' || fail "commit fix"
+}
+
 # Bug it catches: ssot-audit file not reusing card filing/recording Filed, or ssot-audit verify misclassifying
 # Still present, Could not verify (parse error), or Verified after a card lands.
 t_ssotfileverify() {
   tasetup; : > "$STUB/ta-go"
+  seedclis # Keep model discovery diagnostics out of the scan ID.
   local pid id ta=$ST/testactions out card sha1 sha2
   pid=$(ssot_seed_dup) && [ -n "$pid" ] || fail "missing pairId"
   ssot_valid_block "$pid" > "$STUB/ta-last"
@@ -180,9 +188,7 @@ t_ssotfileverify() {
   out=$(loop ssot-audit verify "$pid" 2>&1) || fail "verify Could not verify failed: $out"
   jq -e --arg p "$pid" 'any(.findings[]; .pairId == $p and .status == "Could not verify")' "$ta/ssot/findings.json" > /dev/null \
     || fail "verify did not mark Could not verify on parse error: $out / $(cat "$ta/ssot/findings.json")"
-  # Cleanly consolidate src/b.py to import normalize_slug -> Verified.
-  printf 'from src.a import normalize_slug\n\ndef make_slug(value, limit):\n    return normalize_slug(value, limit)\n' > "$R/src/b.py"
-  git -C "$R" add src/b.py && git -C "$R" commit -qm 'consolidate helper' || fail "commit fix"
+  ssot_consolidate_helper
   sha2=$(git -C "$R" rev-parse HEAD)
   out=$(loop ssot-audit verify "$pid" 2>&1) || fail "verify Verified failed: $out"
   jq -e --arg p "$pid" --arg s "$sha2" 'any(.findings[]; .pairId == $p and .status == "Verified" and .verifiedSha == $s)' "$ta/ssot/findings.json" > /dev/null \
@@ -242,8 +248,7 @@ t_ssotfiledheld() {
   jq -e --arg p "$pid" 'first(.findings[] | select(.pairId == $p) | .filedIssues | length) == 1' "$ta/ssot/findings.json" > /dev/null \
     || fail "refused file modified filedIssues: $(cat "$ta/ssot/findings.json")"
   # Land a clean fix and advance to Landed via ssotland() (shared psland()): file id2 must still refuse.
-  printf 'from src.a import normalize_slug\n\ndef make_slug(value, limit):\n    return normalize_slug(value, limit)\n' > "$R/src/b.py"
-  git -C "$R" add src/b.py && git -C "$R" commit -qm 'consolidate helper' || fail "commit fix"
+  ssot_consolidate_helper
   sha=$(git -C "$R" rev-parse HEAD)
   jq -cn --arg c "$card" --arg s "$sha" '{card: $c, issue: 0, step: "landed", time: "2026-12-17T12:00:00Z", result: "ok", sha: $s, reason: "", repo: "r"}' >> "$ST/cards.jsonl"
   fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1; ssotland'
