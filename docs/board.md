@@ -215,6 +215,12 @@ local and remote sessions, the rail header shows each label separated by a comma
   pointer, the terminal uses WebGL when available, even on a laptop with a touch screen.
 - When you turn your phone, the terminal stays above the keyboard. It fits the screen 150 ms after the
   last size change.
+- If the terminal is visible and unlocked when you turn your phone, the Board checks the next 15 seconds.
+  If two frames are at least a second apart, the Board records the longest gap, time spent on long tasks
+  (if available), counts of fits and resize messages, bytes received, renderer, old and new window sizes,
+  browser name and version, and whether the terminal is inside the Board. It saves no terminal text or session
+  name. The Board keeps the last 200 records with their times in `term-perf.jsonl` beside `dashboard-auth.json`
+  in the Board state folder. Only the file owner can read or write it.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
   reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on a word
   to select it (wrapped rows count as one word) and show two drag handles and a **Copy** button above or below the

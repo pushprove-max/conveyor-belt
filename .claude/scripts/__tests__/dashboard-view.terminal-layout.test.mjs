@@ -72,6 +72,64 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
   }
 });
 
+test('orientation reports only slow visible turns and never sends terminal text or session names', async () => {
+  let now = 0;
+  let frame;
+  let hidden = false;
+  const page = await bootLayoutPage({
+    width: 390,
+    sessions: [{ id: 'private-id', kind: 'shell-local', repo: 'ops', label: 'private-name' }],
+    setup(w) {
+      Object.defineProperty(w.document, 'hidden', { get: () => hidden });
+      Object.defineProperty(w.navigator, 'userAgent', { value: 'private-device Version/18.2 Mobile Safari/605.1' });
+      w.performance.now = () => now;
+      w.requestAnimationFrame = (fn) => { frame = fn; return 1; };
+      w.cancelAnimationFrame = () => { frame = null; };
+    },
+  });
+  try {
+    const { doc, w, sockets, calls } = page;
+    doc.querySelector('#srail-list [data-session-id="private-id"]').click();
+    await settle();
+    await settle();
+    sockets[0].open();
+    const timers = installFakeTimers(w);
+    const posts = () => calls.filter((c) => c.url === '/api/terms/perf');
+    const turn = () => w.dispatchEvent(new w.Event('orientationchange'));
+    hidden = true;
+    turn();
+    assert.ok(!frame);
+    hidden = false;
+    const height = w.innerHeight;
+    turn();
+    resizeWindow(w, 844, timers);
+    const text = 'private terminal text';
+    sockets[0].receive(new w.Uint8Array(new TextEncoder().encode(text)).buffer);
+    now = 2000;
+    frame();
+    function advance(end) {
+      while (now < end) {
+        now += 200;
+        frame();
+      }
+    }
+    advance(14800);
+    assert.equal(posts().length, 0);
+    advance(15000);
+    assert.equal(posts().length, 1);
+    assert.equal(posts()[0].opts.method, 'POST');
+    assert.deepEqual(JSON.parse(posts()[0].opts.body), {
+      oldWidth: 390, oldHeight: height, width: 844, height, renderer: 'dom', embedded: 0,
+      browser: 'Safari/18.2', gapMs: 2000, fits: 1, resizes: 0, bytes: text.length,
+    });
+    turn();
+    advance(30000);
+    assert.equal(posts().length, 1);
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (#3714, D1): toggling Split failed to mount two independent adapters side by side, left the
 // rail visible, failed to refit both panes on resize, or leaked unfocused pane keyboard input to the wrong WS.
 test('Split mounts two independent adapters side by side, refits both on resize, and routes focus/input to active pane only', async () => {

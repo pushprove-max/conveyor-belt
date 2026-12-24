@@ -918,6 +918,7 @@
     const state = createInitialState(deps);
     return {
       mount: (el, opts) => mountAdapter(state, el, opts),
+      get renderer() { return state.webglAddon ? 'webgl' : 'dom'; },
       write: (bytes, onDone) => {
         if (state.disposed) return false;
         if (!state.mounted || !state.term) throw new Error('Terminal adapter is not mounted');

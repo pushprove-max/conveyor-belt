@@ -75,6 +75,7 @@ export function makeFakeTermAdapter(adapters) {
         get blurListeners() { return blurCbs.size; },
       };
       const adapter = {
+        renderer: 'dom',
         async mount(el, opts) {
           rec.el = el;
           rec.mountOpts = opts || null;

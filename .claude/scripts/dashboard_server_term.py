@@ -3,14 +3,17 @@
 # dashboard_term_service.sh ensure / term_tmux()), and the Terms HTTP mixin (/api/terms*, /ws/term*). Policy storage,
 # origin checks, and CLI enrollment live in dashboard_server_term_policy.py.
 import importlib
+import json
 import os
 import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
+from collections import deque
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
@@ -508,7 +511,51 @@ def _term_refusal_reason(err):
     return getattr(err, 'reason', None) or 'refused'
 
 
+_PERF_LOCK = threading.Lock()
+_PERF_TIMES = deque(maxlen=6)
+_PERF_NUMBERS = {'gapMs', 'fits', 'resizes', 'bytes', 'oldWidth', 'oldHeight', 'width', 'height', 'embedded'}
+_PERF_BROWSER = re.compile(r'Unknown|(?:Chrome|Firefox|Safari|Edge|Opera)/[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}')
+
+
+def _valid_perf(body):
+    numbers = _PERF_NUMBERS | (body.keys() & {'longTaskMs'})
+    return (body.keys() == numbers | {'renderer', 'browser'}
+            and all(type(body[k]) is int and 0 <= body[k] <= 2**53 - 1 for k in numbers)
+            and body['gapMs'] >= 1000 and body['embedded'] <= 1
+            and all(body[k] > 0 for k in ('oldWidth', 'oldHeight', 'width', 'height'))
+            and body['renderer'] in ('dom', 'webgl')
+            and isinstance(body['browser'], str) and _PERF_BROWSER.fullmatch(body['browser']))
+
+
+def _save_perf(body):
+    folder = os.path.dirname(_base.AUTH)
+    path = os.path.join(folder, 'term-perf.jsonl')
+    with _PERF_LOCK:
+        now = time.monotonic()
+        if len(_PERF_TIMES) == _PERF_TIMES.maxlen and now - _PERF_TIMES[0] < 60:
+            return False
+        _PERF_TIMES.append(now)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            lines = []
+        else:
+            with os.fdopen(fd, 'rb') as log:
+                lines = deque(log, maxlen=199)
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+            try:
+                tmp.writelines(lines)
+                tmp.write((json.dumps({'time': time.time(), **body}) + '\n').encode())
+                tmp.close()
+                os.replace(tmp.name, path)
+            except OSError:
+                os.unlink(tmp.name)
+                raise
+    return True
+
+
 _TERM_POST_ROUTES = {
+    '/api/terms/perf': ('term-perf', lambda s, u, st: s.terms_perf(u, st)),
     '/api/terms': ('term-create', lambda s, u, st: s.terms_create(u, st)),
     '/api/terms/kill': ('term-kill', lambda s, u, st: s.terms_kill(u, st)),
     '/api/terms/unlock': ('term-unlock', lambda s, u, _st: s.terms_unlock(u)),
@@ -679,7 +726,7 @@ class Terms:
         return (action, self.own_page(), 'own-page', run_fn)
 
     def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy,research/setup}] and /api/terms/<id>/{image,upload}:
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,perf,research/setup}] and /api/terms/<id>/{image,upload}:
         requires own_page() (own_origin() for raw image/file uploads) and authed(); audits every action and
         refusal."""
         upload_sid = _term_subpath_session_id(path, '/upload')
@@ -707,6 +754,39 @@ class Terms:
         """POST /api/terms/research/setup {repo, cli, model, effort?, newFolder?}: run lane research create and stream progress."""
         return _term_lane.handle_research_setup(self, user, store, TERM_CREATE_BODY)
 
+    def _term_post_grant(self, store):
+        return _term_grants.term_require_grant(
+            self.headers.get('Cookie', ''),
+            peer_ip=self.client_address[0],
+            host=self.headers.get('Host', ''),
+            server_port=self.server.server_address[1],
+            origin=self.headers.get('Origin'),
+            store=store,
+        )
+
+    def terms_perf(self, user, store):
+        body = self._term_read_json(2048, 'term-perf', user)
+        if body is None:
+            return None
+        try:
+            _, grant = self._term_post_grant(store)
+        except _auth.Refused as e:
+            self._term_audit('term-perf', user, result='refused', status=e.code, reason=_term_refusal_reason(e))
+            return self.reply(e.code, str(e))
+        if not _valid_perf(body):
+            self._term_audit('term-perf', user, result='refused', status=400, reason='bad-body')
+            return self.send_error(400)
+        try:
+            saved = _save_perf(body)
+        except OSError as e:
+            self._term_audit('term-perf', user, result='error', status=500, reason=e.strerror)
+            return self.reply(500, f'cannot save term-perf.jsonl: {e.strerror}')
+        if not saved:
+            self._term_audit('term-perf', user, result='refused', status=429, reason='rate-limited')
+            return self.reply(429, 'too many terminal performance reports')
+        self._term_audit('term-perf', user, grant['user'], result='ok')
+        return self.json_reply(200, {'ok': True}, {'Cache-Control': 'no-store'})
+
     def terms_kill(self, user, store):
         """POST /api/terms/kill {sessionId}: end a tmux session on conveyor-term via term_tmux()."""
         body = self._term_read_json(TERM_KILL_BODY, 'term-kill', user)
@@ -717,14 +797,7 @@ class Terms:
             self._term_audit('term-kill', user, result='refused', status=400, reason='bad-body')
             return self.send_error(400)
         try:
-            _, grant = _term_grants.term_require_grant(
-                self.headers.get('Cookie', ''),
-                peer_ip=self.client_address[0],
-                host=self.headers.get('Host', ''),
-                server_port=self.server.server_address[1],
-                origin=self.headers.get('Origin'),
-                store=store,
-            )
+            _, grant = self._term_post_grant(store)
             res = term_kill_session(session_id)
         except _auth.Refused as e:
             self._term_audit('term-kill', user, '-', result='refused', status=e.code,

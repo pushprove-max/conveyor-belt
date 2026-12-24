@@ -79,6 +79,7 @@
   const els = collectEls();
   const state = createState();
   let termUi = null;
+  const counts = { fits: 0, resizes: 0, bytes: 0 };
   let termChrome = null;
   let termModals = null;
   let termPulse = null;
@@ -254,13 +255,17 @@
   function fitAndResize(entry) {
     if (!entry || !entry.adapter || !isEntryVisible(entry) || (entry.pane && entry.pane.hidden)) return;
     if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
+    counts.fits += 1;
     const dims = entry.adapter.fit();
     if (!dims || !dims.cols || !dims.rows) return;
     entry.cols = dims.cols;
     entry.rows = dims.rows;
     if (!entry.lastResize || entry.lastResize.cols !== entry.cols || entry.lastResize.rows !== entry.rows) {
       const resize = { type: 'resize', cols: entry.cols, rows: entry.rows };
-      if (window.DASH_TERM_WS.sendWsJson(entry, resize)) entry.lastResize = resize;
+      if (window.DASH_TERM_WS.sendWsJson(entry, resize)) {
+        entry.lastResize = resize;
+        counts.resizes += 1;
+      }
     }
     updatePaneHead(entry);
     if (entry.id === state.activeId) termChrome.renderStatusBar();
@@ -431,6 +436,7 @@
     });
     ws.addEventListener('message', (ev) => {
       if (entry.ws !== ws) return;
+      if (typeof ev.data !== 'string') counts.bytes += ev.data.byteLength;
       termUi.handleWsMessage(entry, ev);
     });
     ws.addEventListener('close', (ev) => {
@@ -875,6 +881,9 @@
       shellEl: els.shell,
       paneHostEl: els.paneHost,
       embedded: window.DASH_TERM_CHROME.isEmbedded(),
+      counts,
+      renderer: () => state.unlocked && state.tabs.get(state.activeId)?.adapter?.renderer,
+      report: (body) => postJson('/api/terms/perf', body).catch(() => {}), // Never interrupt terminal use.
       onLayout: () => {
         syncViewportLayout();
         renderChrome();
