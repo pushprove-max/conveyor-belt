@@ -96,8 +96,8 @@ owing() { # <worktree>
     m=$(set -o pipefail; git -C "$1" diff --cached --name-only --no-renames --diff-filter=A -z | grep -zE -- "$(jq -r .when <<<"$k")" | jq -Rsc 'split("\u0000") | map(select(. != ""))'); rc=$?
     [ $rc = 1 ] && continue
     [ $rc = 0 ] || return 1
-    jq -c --argjson m "$m" --arg t "$t" 'select(.token | ascii_downcase | IN($t | split("\n")[] | split(":")[0] | ascii_downcase) | not)
-      | {token, ask, paths: $m}' <<<"$k"
+    jq -c --slurpfile m <(printf '%s\n' "$m") --arg t "$t" 'select(.token | ascii_downcase | IN($t | split("\n")[] | split(":")[0] | ascii_downcase) | not)
+      | {token, ask, paths: $m[0]}' <<<"$k" || return 1
   done < <(jq -c '.[]' <<<"$r")
 }
 # What the review is shown beside the diff: the kept lines, nothing when there are none.
@@ -123,7 +123,7 @@ trailerview() { # <worktree>
 # each piece of it cut at "; " one item: dwinline, lib/issueform.sh). Every TODO or [VERIFY]
 # marker the staged change adds (more lines holding it added than removed, so a moved line is not added) must be
 # named in the reply, on a line that names its file exactly. DONEWHEN reads the
-# issue (its input), $r (the reply), $m (the added markers, [<file>, <marker>] pairs) and $wt; it prints nothing for
+# issue (its input), $r (the reply), $m[0] (the list of added [<file>, <marker>] pairs) and $wt. It prints nothing for
 # an issue with no item in either form, else {items, met (the items met so far), failed, paths ({n, p}:
 # the files each met line names), withdrawn (the numbers of the withdrawn items, lib/dwgone.sh), lines (the reply's D<n> lines,
 # a withdrawn item's in place of its own), detail (each item {n, text: the issue's bullet,
@@ -184,7 +184,7 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
         else {n: $n, met: true, paths: [refs($x.e)[] | select((.p | test("/") and test("\\.[A-Za-z][A-Za-z0-9]*$"))
             or (.p | test("^[A-Za-z0-9_][A-Za-z0-9_.-]*\\.[A-Za-z][A-Za-z0-9]*$") and (ascii_downcase | IN("e.g", "i.e") | not)) or (.l != null and (.p | test("/|\\.[A-Za-z]|^[A-Z]"))))
             | .p | select(test("://|^[$]") | not)] | unique} end] as $c
-  | [$m[] | . as [$f, $k]
+  | [$m[0][] | . as [$f, $k]
       | select(any($r | splits("\r?\n"); index($k) != null and IN(toks(.)[]; $f)) | not) | "\($k) added in \($f) is not named in the reply"] as $hid
   | {items: $items, met: [$c[] | select(.met) | .n], failed: ([$c[] | .why // empty] + $hid),
      paths: [$c[] | select(.met) | {n, p: .paths[]}], withdrawn: $gone,
@@ -204,7 +204,7 @@ dwform() { # <worktree> <issue json> <reply file>
   git -C "$1" diff --cached --quiet 2>/dev/null && return 0
   m=$(addedmarks "$1") || return 1
   dwgoneargs "$2" || return 1
-  jq -r --rawfile r "$3" --argjson m "$m" --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN | .failed[]" <<<"$2"
+  jq -r --rawfile r "$3" --slurpfile m <(printf '%s\n' "$m") --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN | .failed[]" <<<"$2"
 }
 # The open-work markers the staged change (the index in use) adds, as [<file>, <marker>] pairs in a JSON list.
 addedmarks() { # <worktree>
@@ -347,7 +347,7 @@ replyout() { # <worktree>
 # in <worktree>.donewhen for the review, with a note for each met item that cites no test file (below). On a failure its
 # last line on stderr is `<step>: exit <code>`, after what that step printed, which dwwhy() (lib/dwwhy.sh) reads.
 donewhen() { # <worktree> <issue json> [<the reply, in place of the last session's: dwagain(), lib/dwwhy.sh> [any]]
-  local m k n p miss='[]' cf=() tl=() hl=() tc=() code='' tp untested='[]'
+  local m k n p miss='[]' cf=() tl=() hl=() tc=() code='' untested='[]'
   local -A tt=() rn=()
   local -a DWGONE
   rm -f "$1.donewhen"
@@ -357,7 +357,7 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
   k=$(jq -c --rawfile r <(if [ $# -gt 2 ]; then printf '%s\n' "$3"; else lastreply "$1.out" whole; fi) \
-    --argjson m "$m" --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
+    --slurpfile m <(printf '%s\n' "$m") --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
   [ -n "$k" ] || return 0
   local dp q
   while IFS=$'\t' read -r n p; do
@@ -392,12 +392,13 @@ donewhen() { # <worktree> <issue json> [<the reply, in place of the last session
   mapfile -d '' -t cf < <(git -C "$1" diff --cached --name-only --no-renames -z); wait $! || { echo "the staged file list: exit $?" >&2; return 1; }
   for p in "${cf[@]}"; do [[ -n ${tt[$p]:-} || $p == docs/* || $p == *.md ]] || { code=1; break; }; done
   if [ -n "$code" ]; then
-    tp=$(printf '%s\n' "${tc[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))') || { echo "the untested-items jq: exit $?" >&2; return 1; }
-    untested=$(jq -c --argjson t "$tp" '.withdrawn as $w | [.met[] as $n | select(IN($w[]; $n) | not) | select(any(.paths[]; .n == $n and ((.p | sub("^(\\./)+"; "")) as $p | any($t[]; . == $p or (($p | contains("/") | not) and endswith("/" + $p))))) | not)
+    # The test paths can exceed one argument. Keep testtracked's NUL separators.
+    untested=$(jq -c --rawfile tests <(printf '%s\0' "${tc[@]}") '($tests | split("\u0000") | map(select(. != ""))) as $t
+      | .withdrawn as $w | [.met[] as $n | select(IN($w[]; $n) | not) | select(any(.paths[]; .n == $n and ((.p | sub("^(\\./)+"; "")) as $p | any($t[]; . == $p or (($p | contains("/") | not) and endswith("/" + $p))))) | not)
       | "D\($n) cites no test file."]' <<<"$k") || { echo "the untested-items jq: exit $?" >&2; return 1; }
   fi
   { jq -r '.lines[]' <<<"$k"; jq -r '.[] | "Note: " + .' <<<"$miss"; jq -r '.[] | "Note: " + .' <<<"$untested"; } > "$1.donewhen"
-  jq -c --argjson x "$miss" '{items, met: (.met | length), failed} + (if $x == [] then {} else {notes: $x} end) + {detail}' <<<"$k"
+  jq -c --slurpfile x <(printf '%s\n' "$miss") '{items, met: (.met | length), failed} + (if $x[0] == [] then {} else {notes: $x[0]} end) + {detail}' <<<"$k"
 }
 # `conveyor.sh history donewhen <card>`: the card's last Done-when check, item by item, which the snapshot leaves out
 # (the Board asks for it when a card's Done-when line is opened): {card, items: [{n, text, builder, reviewer}]}, from
@@ -482,8 +483,9 @@ donelines() { local d; d=$(jq -Rsc '[splits("\n") | select(. != "" and (startswi
 # and the line, and the line is written without them.
 dwfields() { # <card> <worktree> <step> <the Done-when check, or ""> <jq filter> [jq options]... (the session's fields on stdin)
   local c=$1 wt=$2 s=$3 k=$4 f=$5 x; shift 5
-  x=$(jq -c --argjson k "$(jq -c 'if . == null then . else del(.detail) end' <<<"${k:-null}")" --argjson i "$(jq -c '.detail?' <<<"${k:-null}")" \
-    --argjson d "$(donelines "$wt")" "$@" "$f") \
+  # The check can include every file with an unreported marker.
+  x=$(jq -c --slurpfile check <(printf '%s\n' "${k:-null}") --argjson d "$(donelines "$wt")" "$@" \
+    '$check[0].detail as $i | ($check[0] | del(.detail)) as $k | '"$f") \
     || { echo "conveyor: card $c: the $s session's fields (its tokens, stats and Done-when check) could not be put on its $s line; the line is written without them" >&2; return 0; }
   printf '%s\n' "$x"
 }

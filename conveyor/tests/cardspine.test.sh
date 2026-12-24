@@ -35,6 +35,22 @@ t_cardspinelist() {
   [ "$(cat "$T/$CASE/files")" = $'o.test.sh\ns1.test.sh\ns2.test.sh' ] || fail "the list is not the own file and the Spine, each once: $(cat "$T/$CASE/files")"
   [ "$(cat "$T/$CASE/reasons")" = '{"o.test.sh":"own","s1.test.sh":"spine","s2.test.sh":"spine"}' ] || fail "the reasons do not name the Spine: $(cat "$T/$CASE/reasons")"
 }
+# An unrelated card used to run four release replays on every Test step.
+t_cardspinereplays() {
+  local spine
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.test.cardSpine = $pack[0].test.cardSpine'
+  mapfile -t spine < <(jq -r '.test.cardSpine[]' "$R/.conveyor/project.json")
+  ownfiles "${spine[@]}"
+  git -C "$R" add -f -- "${spine[@]}" || fail "could not stage the project's Spine"
+  fx_wt 'echo o > o.test.sh'
+  spinelistrun 'FAILSLEFT=1'
+  [ "$RC" = 0 ] && jq -e '."o.test.sh" == "own" and any(.[]; . == "spine")' "$T/$CASE/reasons" >/dev/null \
+    || fail "card did not list its own test and the Spine: $(cat "$T/$CASE/run.out")"
+  if grep -Ex 'conveyor/tests/(lint|releaseprivate|slicesrelbody|splitrevive)\.test\.sh' "$T/$CASE/files"; then
+    fail "the Spine added release replays to an unrelated card: $(cat "$T/$CASE/files")"
+  fi
+}
 # Bug it catches: with no Spine the list changed. The link of a.txt adds a.test.sh, as before; this also shows the
 # fixture's link would add it, so the case above proves the Spine kept it off.
 t_cardspineunset() {

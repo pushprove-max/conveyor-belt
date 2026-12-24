@@ -16,26 +16,30 @@ ghhostre() { # <host>
   local h=${1,,}; ghhostok "$h" || return 1; h=${h//./\\.}
   printf '^(https://([^/@]+@)?%s/|ssh://git@%s/|git@%s:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$\n' "$h" "$h" "$h"
 }
+# Set a caller's variable so packget keeps PACK_OK in that shell. Standalone callers read stdout.
+ghresult() { # <variable or empty> <value>
+  if [ -n "$1" ]; then printf -v "$1" '%s' "$2"; else printf '%s\n' "$2"; fi
+}
 # The pack's configured GitHub host (tracker.host when tracker.type is unset or github), else github.com. Never reads
 # GH_HOST, so an env override cannot change the pack's own host (privrepo(), privhere()). Fails when the pack cannot be
 # read, tracker.type is non-empty and not github, or tracker.host is not a valid DNS hostname.
-ghpackhost() {
+ghpackhost() { # [variable]
   local tt='' th=''
   if declare -F packget >/dev/null 2>&1; then
     packget tracker.type tt tracker.host th || return 1
     [ -z "$tt" ] || [ "$tt" = github ] || return 1
   fi
   th=${th,,}
-  [ -n "$th" ] || { printf 'github.com\n'; return 0; }
-  ghhostok "$th" || return 1
-  printf '%s\n' "$th"
+  [ -z "$th" ] || ghhostok "$th" || return 1
+  ghresult "${1:-}" "${th:-github.com}"
 }
-# The allowed GitHub hosts, one per line: always github.com, plus at most one configured host. An explicit [host]
+# The allowed GitHub hosts: always github.com, plus at most one configured host. An explicit [host]
 # argument selects that host; otherwise tracker.host (when packget is loaded and tracker.type is unset or github) wins
 # and blocks GH_HOST; GH_HOST is read only when tracker.host is unset (and the pack is readable and GitHub-typed).
-ghhosts() { # [host]
-  local extra=${1:-} tt='' th='' h=''
-  printf 'github.com\n'
+ghhosts() { # <array> [host]
+  local -n allowed=$1
+  local extra=${2:-} tt='' th='' h=''
+  allowed=(github.com)
   if [ -n "$extra" ]; then
     h=${extra,,}
   elif declare -F packget >/dev/null 2>&1; then
@@ -45,45 +49,43 @@ ghhosts() { # [host]
   else
     h=${GH_HOST:-}; h=${h,,}
   fi
-  [ -n "$h" ] && [ "$h" != github.com ] && ghhostok "$h" && printf '%s\n' "$h" || :
+  [ -n "$h" ] && [ "$h" != github.com ] && ghhostok "$h" && allowed+=("$h") || :
 }
 # Newline-separated ghhostre patterns for ghhosts [host] (single line when only github.com is allowed).
-ghurlre() { # [host]
-  local h out=''
-  while IFS= read -r h; do
-    [ -n "$h" ] || continue
+ghurlre() { # [host] [variable]
+  local h out='' hosts=()
+  ghhosts hosts "${1:-}"
+  for h in "${hosts[@]}"; do
     out+=${out:+$'\n'}$(ghhostre "$h")
-  done < <(ghhosts "${1:-}")
-  printf '%s\n' "$out"
+  done
+  ghresult "${2:-}" "$out"
 }
 # Matches <url> (after trailing / and .git are cut) against ghhosts [host], case-insensitively on the host while
 # preserving <owner>/<name>'s case, and prints "<host>\t<owner>/<name>"; fails for any other URL or unconfigured host.
-ghparse() { # <url> [host]
-  local u=${1%/} extra=${2:-} hosts h re nm=0 rc=1; u=${u%.git}
-  hosts=$(ghhosts "$extra")
+ghparse() { # <url> [host] [variable]
+  local u=${1%/} hosts=() h re nm=0 rc=1; u=${u%.git}
+  ghhosts hosts "${2:-}"
   shopt -q nocasematch && nm=1 || :
   shopt -s nocasematch
-  while IFS= read -r h; do
-    [ -n "$h" ] || continue
+  for h in "${hosts[@]}"; do
     re=$(ghhostre "$h") || continue
     if [[ $u =~ $re ]]; then
-      printf '%s\t%s\n' "$h" "${BASH_REMATCH[3]}"
+      ghresult "${3:-}" "$h"$'\t'"${BASH_REMATCH[3]}"
       rc=0; break
     fi
-  done <<<"$hosts"
+  done
   [ "$nm" = 1 ] || shopt -u nocasematch
   return "$rc"
 }
 ghurlhost() { # <url> [host]
-  local p; p=$(ghparse "$1" "${2:-}") || return 1
+  local p; ghparse "$1" "${2:-}" p || return 1
   printf '%s\n' "${p%%$'\t'*}"
 }
 ghslug() { # <url> [host]
-  local p; p=$(ghparse "$1" "${2:-}") || return 1
+  local p; ghparse "$1" "${2:-}" p || return 1
   printf '%s\n' "${p#*$'\t'}"
 }
-# shellcheck disable=SC2034 # read by .claude/scripts/dashboard.sh
-GHURLRE=$(ghurlre)
+ghurlre '' GHURLRE
 # The jq defs ghparse, ghslug and ghurl, ghparse()/ghslug() above for jq: of a URL string, ghparse gives {host, slug},
 # ghslug gives <owner>/<name>, and ghurl gives https://<host>/<owner>/<name>, else null. The caller passes GHURLRE
 # as --arg ghre (one regex per line; single-line values work identically).
