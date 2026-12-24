@@ -349,7 +349,11 @@ case_ heredoc
 local c ex=$'\nHere\'s an example:\ngh api repos/o/n/issues -f title=a --jq .number\nEOF'
 strict() { jq -cn --arg c "$1" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null; }
 # Printed examples and non-shell input triggered the hook. A shell or substitution can run the same words.
+# An unpiped group or a missed fi) used to make ordinary examples look executable.
 for c in "echo 'gh issue create'" 'printf "%s\n" "gh issue create" | cat' \
+  $'if [ -f b.md ]; then\necho \'next: gh issue create\'\nfi' \
+  $'for x in a; do\ncat > b.md <<\'EOF\'\ngh issue create\nEOF\ndone' \
+  $'N=$(if [ -f a ]; then echo 1; else echo 2; fi)\ncat > b.md <<\'EOF\'\ngh issue create\nEOF' \
   $'cat > "$TMPDIR/b.md" <<\'EOF\'\ngh issue create\nEOF' \
   $'cd x && cat > b.md <<\'EOF\'\ngh issue create\nEOF' \
   $'mkdir -p d\ncat > d/b.md <<\'EOF\'\ngh issue create\nEOF' \
@@ -377,7 +381,10 @@ for c in "ssh host" "source /dev/stdin" ". /dev/stdin"; do
 done
 # A separator hid the enclosing runner. A quoted redirect also hid the filing after the closing quote.
 local file='gh issue create --title x --body-file b.md'
+# Function and time prefixes hid the group whose output goes to bash.
 for c in "eval 'gh issue create'" 'echo "$(gh issue create)"' "printf '%s' 'gh issue create' | cat | bash" \
+  "f() { cd x; echo '$file'; }; f | bash" "time { cd x; echo '$file'; } | bash" \
+  $'f() {\ncat <<\'EOF\'\n'"$file"$'\nEOF\n}; f | bash' \
   $'while read -r l; do eval "$l"; done <<\'EOF\'\n'"$file"$'\nEOF' \
   $'{\ncat <<\'EOF\'\n'"$file"$'\nEOF\n} | bash' \
   $'eval "$(\ncat <<\'EOF\'\n'"$file"$'\nEOF\n)"' \
