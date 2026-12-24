@@ -1113,10 +1113,12 @@ Plans:
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
-  that mockup, or uses `null` if none of your choices has a preview. The batch is kept only when `plan file`
-  can read it (1 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
-  each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
-  bullet, and each body has the required sections and lines. The split settings apply when Conveyor starts a card.
+  that mockup, or uses `null` if none of your choices has a preview. Before it saves the batch, `plan draft`
+  checks that `plan file` can read it (1 to 40 issues). It also checks that each item of the plan is in a body,
+  each control of the mockup is in a `Mockup lines:` range and on a `## Controls` bullet, and each body has the
+  required sections and lines. `plan draft` can save the batch even if a decision or mockup changed during the turn.
+  `plan preflight` and the first `plan file` check for these changes and check the review.
+  The split settings apply when Conveyor starts a card.
   The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
   example of each. These rules come with the plugin. When the message of a draft does not end with the rules as they
   are now, for example a draft that started before an update, `plan resume` sends the message again with them. When they are missing, `plan draft` and a `plan resume` of a
@@ -1277,6 +1279,9 @@ Plans:
   needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
+  If you change a decision or mockup after `plan draft <id>`, both `plan preflight` and the first `plan file`
+  refuse the draft. Run `plan draft <id>` again. If a filing stopped after Conveyor saved its journal,
+  `plan file` resumes with the frozen batch even if a decision or mockup changed.
 - `plan file <id> [--rev <planRev>] [--queue]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
   artifact <id> decision batch <file>`), so the review reads it too. With `--rev`, the command files nothing when the
   plan is at another revision: for example, when another session drafted the batch again after you checked it. The

@@ -125,10 +125,16 @@ pfplanargs() {
 # (pffreeze()), each check planissues makes before it files (planissues --check: the plan's items, the mockup's
 # `Mockup lines:` ranges and each control it draws, each issue's `## Cause`, `## Design`, Done when, `Benefit:` or
 # `Guards:`, `Labels:` and `Depends on: @<k>` lines, and the privacy check gh_write makes).
+# Check the draft inputs before the first filing. A retry uses the journal's frozen copy.
 # Nothing is written to GitHub. The caller holds the plan's lock.
 pfready() {
+  local fresh
   prvgate "$1" || return
   pffreeze "$1" "$2" || return
+  if [ ! -f "$PLANS/$1/filing/journal.json" ]; then
+    fresh=$(planbatchfresh "$1") || return 1
+    [ "$fresh" = true ] || { plandie "A decision or mockup changed since the draft. Run plan draft $1 before you check or file the issues."; return; }
+  fi
   pfplanissues "$2" --check
 }
 # <id> <plan markdown> <batch json>: the checks of pfready() that a draft turn's plan and batch take before they are

@@ -11,6 +11,19 @@
 # The case helpers: pf_setup and pf_bodies.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
+# A changed pick must stop both commands before a journal or a GitHub write.
+t_planstalefiling() {
+  local cmd out=$T/$CASE/out
+  pf_generated
+  loop plan preflight "$PFID" || fail "fresh draft refused"
+  loop plan pick "$PFID" D1 B || fail "change the pick"
+  for cmd in preflight file; do
+    ! loop plan "$cmd" "$PFID" > "$out" 2>&1 && grep -q "plan draft $PFID" "$out" ||
+      fail "plan $cmd did not ask for a new draft after a pick: $(cat "$out")"
+    pf_nowrite "plan $cmd after a pick"
+  done
+}
+
 # A rejected edit must not publish either artifact. A crash must not leave a mixed draft or a usable old revision.
 t_planedit() {
   local d a old rev input changed bad got
