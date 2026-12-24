@@ -688,7 +688,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
       if (act !== 'purge') w.listNow.push(current);
     }
     click(label, label === 'Undo' ? '.toast-stack' : label === 'Save Changes' ? '.edit-form'
-      : ['restore', 'purge'].includes(act) ? `.saved-card:has(#plan-restore-${p.id})` : card);
+      : act === 'purge' ? 'dialog' : card);
     await settle(); await settle();
     assert.deepEqual(posts.splice(0), [['POST', `api/plans/${p.id}/${act}`, { repo: 'sample', rev, ...body }]], label);
     assert.equal(reads(w), before + 1, label);
@@ -716,6 +716,22 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   click('Active (4)');
   await write('Delete', 'delete', { deletedAt: p.updated });
   click('Trash (2)');
+  // Opening or dismissing Delete Forever must never send a request.
+  const before = reads(w);
+  for (const dismiss of ['Cancel', 'Escape']) {
+    click('Delete Forever', card);
+    const dialog = $(w, 'dialog');
+    assert.equal(dialog.querySelector('strong').textContent, fields.name);
+    assert.match(dialog.textContent, /saved drafts and its screenshots will be permanently deleted/);
+    assert.equal(w.document.activeElement, dialog.querySelector('#plan-cancel'));
+    if (dismiss === 'Cancel') click('Cancel', 'dialog');
+    else dialog.dispatchEvent(new w.Event('cancel', { cancelable: true }));
+    await settle();
+    assert.equal($(w, 'dialog'), null, dismiss);
+    assert.deepEqual(posts, [], dismiss);
+    assert.equal(reads(w), before, dismiss);
+  }
+  click('Delete Forever', card);
   await write('Delete Forever', 'purge', {});
   assert.equal($(w, `#plan-restore-${p.id}`), null);
   click('Active (3)');
