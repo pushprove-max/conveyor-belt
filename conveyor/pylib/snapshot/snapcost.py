@@ -3,9 +3,11 @@
 today, the 7 days and a landed card, the steps with no price, each card's dollars, the rule Pick settings' picks;
 the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
 splitOutcome, resume and warm, the rates and the projection."""
+import bisect
 import math
 import time
 
+from ..rowsview import jkey
 from ..views import daysteps
 from .cards import cardsof, splitgrown
 from .jqv import (
@@ -16,8 +18,6 @@ from .jqv import (
     g,
     group_by,
     isnum,
-    jcmp,
-    jin,
     jmax,
     jround,
     r4,
@@ -195,10 +195,23 @@ def splitlines(s, run):
     return sort_by(sl, lambda x: x["at"])
 
 
+def splitindexes(sl):
+    bycard, byrun, byid, filed = {}, {}, {}, {}
+    # Positions break ties between lines at the same time, including matches through different child keys.
+    for i, line in enumerate(sl):
+        bycard[line["card"]] = line
+        byrun.setdefault(line["run"], []).append((jkey(line["at"]), i))
+        for d in line["ids"]:
+            byid[jkey(d)] = i
+        for n in line["filed"]:
+            filed[jkey(n)] = i
+    return bycard, byrun, byid, filed
+
+
 def splitgroups(s):
     """splitOutcome's $gs: each card under the one split verdict in force for it, if that split line is of the 7 days
     (the comment above splitOutcome, lib/snapshot.sh): as a parent, its own split line, else the last of its run (its
-    issue, or its entry for a card of no issue) before it started; as a child, the last split line that made it (its
+    issue, or its entry for a card of no issue) at or before it started; as a child, the last split line that made it (its
     card or entry among the line's ids, or its issue among those the line filed)."""
     sn, ent = s.i["since"], {}
     for e, v in s.tid.items():
@@ -212,18 +225,21 @@ def splitgroups(s):
         return f"#{tostring(c.get('issue'))}" if c.get("issue") != 0 else entof(c)
 
     sl = splitlines(s, run)
+    bycard, byrun, byid, filed = splitindexes(sl)
     gs = []
     for c in s.all0:
-        r, e = run(c), entof(c)
+        card = c.get("card")
         if isinstance(g(c, "x", "split"), dict):
-            mine = [x for x in sl if x["card"] == c.get("card")]
+            mine = bycard.get(card)
         else:
-            mine = [x for x in sl if x["run"] == r and jcmp(x["at"], c.get("startedAt")) <= 0]
-        if mine and day(mine[-1]["at"]) >= sn:
-            gs.append({"result": mine[-1]["result"], "parents": [c], "kids": []})
-        made = [x for x in sl if any(jin(d, [c.get("card"), e]) for d in x["ids"]) or jin(c.get("issue"), x["filed"])]
-        if made and day(made[-1]["at"]) >= sn:
-            gs.append({"result": made[-1]["result"], "parents": [], "kids": [c]})
+            history = byrun.get(run(c), [])
+            end = bisect.bisect_right(history, (jkey(c.get("startedAt")), len(sl)))
+            mine = sl[history[end - 1][1]] if end else None
+        if mine and day(mine["at"]) >= sn:
+            gs.append({"result": mine["result"], "parents": [c], "kids": []})
+        made = max(byid.get(jkey(card), -1), byid.get(jkey(entof(c)), -1), filed.get(jkey(c.get("issue")), -1))
+        if made >= 0 and day(sl[made]["at"]) >= sn:
+            gs.append({"result": sl[made]["result"], "parents": [], "kids": [c]})
     return gs
 
 
