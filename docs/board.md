@@ -1543,10 +1543,15 @@ When preflight passes, the button turns green as **✓ Preflight passed** and sh
 If you can edit the draft, click **Edit issue** on an issue card to open the draft at that issue.
 If preflight names an issue you can edit, click **Edit Issue N** in the bar. Save your changes and click **Run preflight**.
 Neither step costs money. **Draft again** runs the planner and costs money.
-If a visible change needs your approval,
-click **Approve wording** for each change you agree with. Then click the filing button again.
+Click **Approve wording** for each visible change you agree with. Focus moves to the next issue that needs approval.
+The Board announces how many approvals remain. After the last approval, focus moves to **File N held issues**.
+If you cannot file yet, focus moves to the filing bar.
 Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
-**File N held issues** keeps the issues on hold until you release them in Queue; **File and queue N issues** releases each eligible issue after filing. If filing stops, check the receipts and click **Continue filing**.
+**File N held issues** keeps the issues on hold until you release them in Queue. **File and queue N issues** releases each eligible issue after filing.
+The bar shows the current issue and elapsed time, for example **Filing 2 of 3 · 0m 12s**.
+If you open the plan during filing, the timer starts when the Board first sees the run.
+When filing ends, links to the GitHub issues and **Open Queue** replace the buttons.
+If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show

@@ -120,7 +120,7 @@
       }
       view.liveSig = nextLive;
     }
-    if (el.querySelector('#plan-elapsed, #plan-output-age, #plan-review-elapsed')) window.PLAN_ACTIONS.tick(el, ctx);
+    if (el.querySelector('#plan-elapsed, #plan-output-age, #plan-review-elapsed, #plan-file-elapsed')) window.PLAN_ACTIONS.tick(el, ctx);
   }
   function syncAttrs(cur, next) {
     for (const { name } of Array.from(cur.attributes)) {

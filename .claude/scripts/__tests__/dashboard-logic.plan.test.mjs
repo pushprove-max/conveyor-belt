@@ -1711,6 +1711,9 @@ test('plan file queue fields: filingOf defaults/validates queue and queued, gate
     { at: 3, pos: '@3', role: 'Child', title: 'C2', body: 'B', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'hold' },
   ];
   const issues = [issue(1), issue(2), issue(3)];
+  // A synchronous File request can be pending before the first journal arrives.
+  const pending = PF.preflightSummary({}, { list: batch }, null, {}, false, undefined, true);
+  assert.equal(pending.pill, 'Filing 1 of 3');
   // Progress must advance past filed issues and stop when the command ends.
   const progress = { state: 'filing', reason: null, running: true, issues: [issues[0],
     ...[2, 3].map((at) => issue(at, { state: 'pending', number: null, url: null, ready: false, attached: null }))] };

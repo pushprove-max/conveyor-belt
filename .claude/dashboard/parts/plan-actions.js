@@ -208,9 +208,36 @@
     dialog.append(head, fill('small', null, plan ? `${repo} · ${titleOf(plan)}` : repo), detail, actions);
     return dialog;
   }
+  const issueNumber = (url) => /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/issues\/([1-9]\d*)$/.exec(url)?.[1];
+  function appendIssueLink(h, row, j) {
+    if (j?.state === 'filed' && j.ready && issueNumber(j.url) === String(j.number)) {
+      const link = h('a', 'btn btn-quiet', `View #${j.number}`);
+      link.href = j.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      row.append(link);
+    }
+  }
+  function filingStatus(h, ctx, row, st, ps, filing) {
+    row.append(ctx.chip(ps.pill, ps.tone));
+    if (ps.state === 'filing') {
+      // The journal has no start time. Count from dispatch or the first live read.
+      st.filingStarted ??= ctx.now();
+      const time = h('time', null, CT().planRunTime(ctx.now(), st.filingStarted));
+      time.id = 'plan-file-elapsed';
+      time.dateTime = new Date(st.filingStarted).toISOString();
+      row.append(' · ', time);
+    } else delete st.filingStarted;
+    if (ps.state !== 'filed') return false;
+    for (const j of filing.issues) appendIssueLink(h, row, j);
+    const queue = h('a', 'btn', 'Open Queue');
+    queue.href = CT().addressOf(window.location.href, 'queue', 'board');
+    row.append(queue);
+    return true;
+  }
   function tick(el, ctx) {
     const output = el.querySelector('#plan-output-age');
-    for (const time of el.querySelectorAll('#plan-elapsed, #plan-review-elapsed')) {
+    for (const time of el.querySelectorAll('#plan-elapsed, #plan-review-elapsed, #plan-file-elapsed')) {
       time.textContent = CT().planRunTime(ctx.now(), Date.parse(time.dateTime));
     }
     if (output) output.textContent = CT().planRunTime(ctx.now(), Date.parse(output.dateTime), true);
@@ -667,5 +694,5 @@
       budgetAddsRow(h, ctx, api, dialog, input, state, plan, spent, hasCap, off), actions, error);
     return dialog;
   }
-  window.PLAN_ACTIONS = { banners, stopButton, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, dropArm, discardDialog, resumeArm, draftArm };
+  window.PLAN_ACTIONS = { banners, stopButton, bar, barTone, barDismissible, barOffScreen, issueNumber, appendIssueLink, filingStatus, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, dropArm, discardDialog, resumeArm, draftArm };
 })();
