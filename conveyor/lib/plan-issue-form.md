@@ -14,7 +14,7 @@ The filing checks read the plan and each issue body by these rules. Conveyor sav
 ## The items of the plan
 
 - An item of the plan is a line outside a fenced block that starts with `- `, `* ` or a number and a dot.
-- The text of each item is in the body of an issue, word for word. Runs of white space count as one space. Case and punctuation count, so a changed word makes a missing item.
+- Number nonempty items from 1 in reading order. Skip bullets under `## Not filed`. Give each issue a `planItems` array of the numbers it builds, such as `[1, 3]`. Conveyor adds the text to the body under `## From the plan`.
 - An item that no issue builds goes again, with the same text, as a bullet of a `## Not filed` section of the plan. Put no other bullet there. A bullet that "names no item of the plan by its exact text" fails.
 
 Example: the plan has the item `- Export the plans as CSV.` and no issue builds it. The plan then has:

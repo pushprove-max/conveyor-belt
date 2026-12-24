@@ -1101,6 +1101,11 @@ Plans:
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
   Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
   Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
+- `plan edit <id> --rev <planRev> <line> <choice>` fixes one entry in `draftPoints` without a model run.
+  Use the plan line number from the entry. For `planItem`, give the issue’s position in the batch, counting
+  from 1, or use `leave` to put the item under `## Not filed`. For a `notFiled` bullet that matches no item,
+  use `remove` to delete it or `note` to keep its text as a note above the plan. Check the new revision and
+  line numbers before the next choice.
 - `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
   asks the planner to write the plan and its issues from your choices and the newest mockup.
   The planner gets every finding you accepted in any review round that no saved draft has included yet.
@@ -1112,9 +1117,14 @@ Plans:
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block for `plan` and one for `issues` (three or more backticks or tildes,
   with optional horizontal space and the word in any case). The `issues` block holds a JSON array of issues with
-  `title` and `body`, with every quote mark, backslash and line break inside a string escaped. If a closed `issues`
+  `title`, `body` and an optional `planItems` array. The numbers in that array count plan items from 1 in
+  reading order, skipping fenced blocks and bullets under `## Not filed`. Conveyor adds each missing item
+  under `## From the plan` in that issue. The saved issues contain only `title` and `body`.
+  If the planner gives invalid item numbers, Conveyor keeps the valid assignments and flags the affected
+  issues. Check those issues against the plan and save the draft before you run preflight.
+  Escape every quote mark, backslash and line break inside a string. If a closed `issues`
   block fails to parse only because of unescaped quote marks, line breaks or tabs inside strings, Conveyor escapes
-  them (up to 500 quote marks), checks that no text changed and that each item has only text `title` and `body`,
+  them (up to 500 quote marks), checks that no text changed and that each issue has the right fields,
   writes the repair count (for example `10 quote marks repaired`) to the talk and events, and shows it on the Plan
   page. A block with no closing line fails and says the closing line is missing. A closed block that is cut off or
   fails repair (including a repeated key) fails with the issue number (when inside an issue), line and nearby text.

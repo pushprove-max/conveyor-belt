@@ -19,6 +19,18 @@ planfindings() {
       else $accepted end' "$PLANS/$1/plan.json" "${files[@]}"
 }
 
+PLANPLACE='def place($items):
+  (.body | gsub("[\u0009-\u000d ]+"; " ")) as $body
+  | (reduce $items[] as $t ([];
+      if ($body | contains($t)) or index($t) then . else . + [$t] end)) as $add
+  | if $add == [] then . else
+      ($add | map("- " + .) | join("\n")) as $bullets
+      | "(?:^|\n) {0,3}##[ \t]+From the plan[ \t]*\r?(?=\n|$)" as $heading
+      | .body |= (if test($heading) then
+          sub("(?<section>" + $heading + "(?:\n- [^\n]*)*)"; "\(.section)\n\($bullets)")
+        else . + "\n\n## From the plan\n" + $bullets end)
+    end;'
+
 # <id> <run> <answer> <usd of the run, JSON>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
 # jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
 # name the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
@@ -57,12 +69,36 @@ plandraftsave() {
   else
     b=$(jq -c .batch <<<"$x") || return 1
   fi
+  p=$(jq -r .plan <<<"$x") || return 1
+  local rows placed faults='[]'
+  if jq -e '.issues | type == "array" and any(.[] | objects; has("planItems"))' <<<"$b" >/dev/null; then
+    # On a fence refusal, leave placement to the editor. The filing check reports the fence.
+    rc=0
+    rows=$(plandraftitems "$p") || rc=$?
+    if [ "$rc" = 2 ]; then
+      b=$(jq -c 'del(.issues[] | objects | .planItems)' <<<"$b") || return 1
+    else
+      [ "$rc" = 0 ] || return 1
+      placed=$(jq -c --rawfile rows <(printf '%s' "$rows") "$PLANPLACE"'
+      [$rows | split("\n")[] | split("\t") | select(.[0] == "I") | .[2]] as $items
+      | reduce (.issues | to_entries[] | select(.value | objects | has("planItems") and (.body | type == "string"))) as $entry
+          ({batch: ., faults: []};
+           $entry.value.planItems as $numbers
+           | [$numbers | arrays | .[] | numbers | select(floor == . and . >= 1 and . <= ($items | length))] as $valid
+           | if ($numbers | type) != "array" or ($numbers | length) != ($valid | length) then
+               .faults += [{kind:"planItems", issue:($entry.key + 1), line:null,
+                 text:"The planner gave invalid item numbers. Check this issue against the plan and save the draft."}]
+             else . end
+           | .batch.issues[$entry.key] |= (del(.planItems) | place([$valid | unique[] | $items[. - 1]])))' <<<"$b") || return 1
+      b=$(jq -c .batch <<<"$placed") && faults=$(jq -c .faults <<<"$placed") || return 1
+    fi
+  fi
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
-  p=$(jq -r .plan <<<"$x") || return 1
   why=$(pfdraftcheck "$1" "$p" "$b") || return 1
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
-    && plansave "$1" '(. + {draftOf: $h, draftPoints: $points[0]}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
+    && plansave "$1" '(. + {draftOf: $h, draftPoints: ($faults + $points[0])}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
+      --argjson faults "$faults" \
       --slurpfile points <(printf '%s' "$why") --arg h "$o" --arg rn "$rn" \
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
     && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }

@@ -1,4 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
+# The items of a plan, from the plan's text with each line kept (unfenced with <mark> 1): `I<TAB><line><TAB><text>` for
+# each item and `N<TAB><line><TAB><text>` for each bullet of its `## Not filed` section. An item is a line outside a
+# fenced block that starts, after any indent, with `- `, `* ` or `<n>. `; its text is the rest of the line with each run
+# of white space made one space and the ends trimmed (a line with no text is none). The `## Not filed` section runs to
+# the next `# ` or `## ` heading. A heading, that one too, can have up to three spaces before it, as Markdown reads one.
+PLANITEMS='/^[\001\002]/ { next }
+/^ ? ? ?##?[ \t]/ { nf = ($0 ~ /^ ? ? ?##[ \t]+Not filed[ \t]*$/); next }
+match($0, /^[ \t]*([-*]|[0-9]+\.) /) {
+  t = substr($0, RLENGTH + 1); gsub(/[[:space:]]+/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
+  if (t != "") printf "%s\t%d\t%s\n", (nf ? "N" : "I"), NR, t
+}'
+# Keep the same line numbers and whitespace as the filing check.
+plandraftitems() {
+  local marked
+  marked=$(unfenced 0 "" "$1" 1) || return
+  LC_ALL=C awk "$PLANITEMS" <<<"$marked"
+}
+
 # Only a draft check continues after a refusal. Positions start at one, null means no single issue or line.
 draftpoint() { # <kind> <issue|null> <line|null> <reason>
   if [ "${collect:-}" != 1 ]; then printf '%s\n' "$4" >&2; return 2; fi

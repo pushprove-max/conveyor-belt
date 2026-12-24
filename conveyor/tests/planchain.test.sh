@@ -257,7 +257,8 @@ t_planchaindraftnomock() {
 # <body 2> <body 3>: restore the picked checkpoint and start the draft with the two children of PFB1.
 pc_draft() {
   pc_restore picked
-  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$1" --arg c "$2" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  pf_batch_write "$@"
+  pl_draft "$(jq -c .issues "$T/$CASE/batch.json")"
   loop plan draft "$PCID" || fail "plan draft failed"
 }
 # An unreadable terms file used to discard the paid draft and blame the plan folder.
@@ -304,9 +305,115 @@ t_planchaindraftcheck() {
   jq --arg b "$PFB3" '.issues[2].body = $b' <<<"$input" | loop plan edit "$PCID" --rev "$((rev + 1))" - &&
     [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] && loop plan preflight "$PCID" && loop plan file "$PCID" ||
     fail "corrected draft did not clear its points and file"
-  grep -qF 'The text of each item is in the body of an issue, word for word.' "$STUB/pl-prompt" \
+  grep -qF 'Give each issue a `planItems` array' "$STUB/pl-prompt" \
     && grep -qF 'A body with a `Mockup lines:` line has one `## Controls` section.' "$STUB/pl-prompt" || fail "the draft's message did not name the item and Controls rules: $(cat "$STUB/pl-prompt")"
 }
+# Fences and exclusions must not shift numbers. Repeated numbers must not sort steps by text.
+t_planitemnumbers() {
+  pl_setup_nohost; pf_bodies
+  printf '%s\n' '~~~' '- Example' '~~~' '- Umbrella of the plan stepper.' '## Not filed' '- Umbrella of the plan stepper.' \
+    '## Work' '* Keep `A+B` intact!' '9. Draw "Start".' > "$T/$CASE/plan.md"
+  pc_draft "$PFB2" "$PFB3" '.issues[0].planItems=[1] | .issues[1].planItems=[3,2,3] | .issues[2].planItems=[3]'
+  # Only the detached runner can show what was saved when the turn ended.
+  pl_wait "$PCID" 'done'
+  [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] && loop plan read-draft "$PCID" |
+    jq -e --arg a "$PFB1" '.issues | .[0].body == $a and
+      (.[1].body | endswith("## From the plan\n- Keep `A+B` intact!\n- Draw \"Start\".")) and
+      (.[2].body | endswith("## From the plan\n- Draw \"Start\"."))' >/dev/null ||
+    fail "item numbers did not place the exact text: $(pl_rec "$PCID" .draftPoints)"
+}
+
+# A refused fence used to discard a readable answer whenever the planner supplied numbers.
+t_planitemfence() {
+  pl_setup_nohost; pf_bodies
+  printf '%s\n' '<!-- note -->' >> "$T/$CASE/plan.md"
+  pc_draft "$PFB2" "$PFB3" '.issues[0].planItems=[1]'
+  # Only the detached runner records the turn outcome.
+  pl_wait "$PCID" 'done'
+  jq -e 'any(.draftPoints[]; .kind == "fence")' "$ST/plans/$PCID/plan.json" >/dev/null &&
+    loop plan read-draft "$PCID" | jq -e '.markdown | contains("<!-- note -->")' >/dev/null ||
+    fail "the fence refusal lost the draft or its point"
+}
+
+# Placement on a missing body used to blame the plan folder instead of the answer.
+t_planitemmissingbody() {
+  pl_setup_nohost; pf_bodies
+  pc_draft "$PFB2" "$PFB3" '.issues = [{"title":"T","planItems":[1]}]'
+  # Only the detached runner shows which reason planfinish saved.
+  pl_wait "$PCID" failed
+  [[ $(pl_rec "$PCID" .reason) == 'the batch of the draft is not one JSON object '*'"body"'* ]] ||
+    fail "missing body with planItems did not name the batch form: $(pl_rec "$PCID" .reason)"
+}
+
+# A bad reference must not discard valid placements or let the draft file before an edit.
+t_planiteminvalid() {
+  local rev
+  pl_setup_nohost; pf_bodies
+  printf '%s\n' '- Write the schema.' '- Add the reader.' > "$T/$CASE/plan.md"
+  pc_draft "$PFB2" "$PFB3" '.issues[0].planItems=1 | .issues[1].planItems=[1,3] | .issues[2].planItems=[2]'
+  # Only the detached runner records the turn outcome.
+  pl_wait "$PCID" 'done'
+  jq -e '[.draftPoints[] | select(.kind == "planItems") | .issue] == [1,2]' "$ST/plans/$PCID/plan.json" >/dev/null &&
+    ! loop plan preflight "$PCID" || fail "invalid assignments did not block preflight"
+  rev=$(pl_rec "$PCID" .planRev)
+  loop plan read-draft "$PCID" | jq -e 'select(.issues[1].body | endswith("- Write the schema.")) | {markdown,issues}' |
+    loop plan edit "$PCID" --rev "$rev" - &&
+    loop plan preflight "$PCID" || fail "could not confirm the saved placements"
+}
+
+# A second placement must extend the section made by the first.
+t_planitemsection() {
+  local rev
+  pl_setup_nohost; pf_bodies
+  printf '%s\n' '- Write the schema.' '- Add the reader.' > "$T/$CASE/plan.md"
+  pc_draft "$PFB2" "$PFB3" '.issues[1].planItems=[1]'
+  # Only the detached runner records the turn outcome.
+  pl_wait "$PCID" 'done'
+  rev=$(pl_rec "$PCID" .planRev)
+  loop plan edit "$PCID" --rev "$rev" 2 2 &&
+    loop plan read-draft "$PCID" | jq -e --arg b "$PFB2" \
+      '.issues[1].body == $b + "\n\n## From the plan\n- Write the schema.\n- Add the reader."' >/dev/null ||
+    fail "second placement split the plan section"
+}
+
+# Missing items used to cost another draft. Both choices must work on the saved turn.
+t_planitemchoices() {
+  local rev calls
+  pl_setup_nohost; pf_bodies
+  printf '%s\n' '- Keep the original.' '* Leave this out.' > "$T/$CASE/plan.md"
+  pc_draft "$PFB2" "$PFB3"
+  # The detached runner records the final state and the points together.
+  pl_wait "$PCID" 'done'
+  calls=$(<"$STUB/pl-args")
+  rev=$(pl_rec "$PCID" .planRev)
+  jq -e '.draftPoints | map(.line) == [1,2] and all(.[]; .kind == "planItem" and
+    (.text | startswith("This part of the plan is in no issue yet")))' "$ST/plans/$PCID/plan.json" >/dev/null &&
+    loop plan edit "$PCID" --rev "$rev" 1 2 &&
+    [ "$(pl_rec "$PCID" '.draftPoints | map(.line) | join(",")')" = 2 ] &&
+    loop plan edit "$PCID" --rev "$((rev+1))" 2 leave &&
+    loop plan read-draft "$PCID" | jq -e '(.issues[1].body | endswith("## From the plan\n- Keep the original.")) and
+      (.markdown | contains("## Not filed\n- Leave this out."))' >/dev/null &&
+    [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] && loop plan preflight "$PCID" &&
+    [ "$calls" = "$(<"$STUB/pl-args")" ] || fail "could not place both items without a new run"
+}
+
+# A stray exclusion kept as a note must not become another plan item.
+t_plannotfiled() {
+  local rev
+  pl_setup_nohost; pf_bodies
+  printf '%s\n' '## Not filed' '- Drop me.' '* Keep me.' >> "$T/$CASE/plan.md"
+  pc_draft "$PFB2" "$PFB3"
+  # The draft is saved by the detached runner after the command returns.
+  pl_wait "$PCID" 'done'
+  rev=$(pl_rec "$PCID" .planRev)
+  [ "$(pl_rec "$PCID" '.draftPoints | map(.kind) | join(",")')" = notFiled,notFiled ] &&
+    loop plan edit "$PCID" --rev "$rev" 10 remove &&
+    loop plan edit "$PCID" --rev "$((rev+1))" 10 note &&
+    [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] &&
+    loop plan read-draft "$PCID" | jq -e '(.markdown | contains("Drop me.") | not) and
+      (.markdown | startswith("Note: Keep me."))' >/dev/null || fail "stray bullets were not removed or kept as a note"
+}
+
 # A standalone issue was refused as a batch or treated as an umbrella that never gets its mockup.
 t_planstandalone() {
   local body out

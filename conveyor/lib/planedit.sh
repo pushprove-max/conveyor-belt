@@ -21,7 +21,14 @@ planupdateissue() {
 # Bound and decode before locking. jq alone replaces invalid UTF-8 with U+FFFD.
 planedit() {
   local input
-  [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ && $4 = - ]] || { plandie "Use plan edit $1 --rev <planRev> -."; return; }
+  [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ ]] || { plandie "Give --rev and the current planRev."; return; }
+  if [ "$#" = 5 ]; then
+    [[ $4 =~ ^[1-9][0-9]*$ && $5 =~ ^([1-9][0-9]?|leave|remove|note)$ ]] ||
+      { plandie "Give a plan line and an issue number, leave, remove or note."; return; }
+    planlocked "$1" planat "$1" "$3" planeditsave "$1" "$3" "$4" "$5"
+    return
+  fi
+  [[ $4 = - ]] || { plandie "Use plan edit $1 --rev <planRev> -."; return; }
   input=$(python3 -c '
 import json, sys
 limit = 16 << 20
@@ -47,6 +54,23 @@ planeditsave() (
   [[ ! -e $d/filing && ! -L $d/filing && -f $a/plan && ! -L $a/plan && -f $a/batch && ! -L $a/batch ]] &&
     [ "$(planbatchfresh "$1")" = true ] || { plandie "Edit a current draft before filing. Run plan list to check the plan."; return; }
   b=$(pfbatch "$a/batch") && [ -n "$b" ] || { plandie "Run plan draft $1 to make a readable batch."; return; }
+  if [ "$#" = 4 ]; then
+    local rows input
+    rows=$(plandraftitems "$(<"$a/plan")") || { plandie "Could not read the plan items."; return; }
+    input=$(jq -ce --rawfile md "$a/plan" --slurpfile record "$d/plan.json" --rawfile rows <(printf '%s' "$rows") \
+      --argjson line "$3" --arg action "$4" "$PLANPLACE"'
+      ($record[0].draftPoints[] | select(.line == $line and (.kind | IN("planItem","notFiled")))) as $point
+      | ($rows | split("\n")[] | split("\t") | select(.[1] == ($line | tostring))) as $row
+      | $row[2] as $text | {markdown: $md, issues}
+      | if $point.kind == "planItem" and $row[0] == "I" then
+          if $action == "leave" then .markdown += ("\n## Not filed\n- " + $text + "\n")
+          else ($action | tonumber) as $n | select($n <= (.issues | length)) | .issues[$n-1] |= place([$text]) end
+        elif $row[0] == "N" and ($action | IN("remove","note")) then
+          .markdown |= (split("\n") | del(.[$line-1]) | join("\n"))
+          | if $action == "note" then .markdown = ("Note: " + $text + "\n\n" + .markdown) else . end
+        else empty end' <<<"$b") || { plandie "Check the choice and the open point at plan line $3."; return; }
+    set -- "$1" "$2" "$input"
+  fi
   edit=$(jq -ce --argjson max "$PFARGMAX" --arg id "$1" --argjson rev "$2" --slurpfile old <(printf '%s' "$b") '
     def field: type == "string" and test("\\S") and (test("\u0000") | not) and utf8bytelength <= $max;
     select(keys == ["issues","markdown"] and (.markdown | field) and $old[0].plan == "plan"
