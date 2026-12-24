@@ -83,8 +83,6 @@ RECORDS_MAIN_BASELINE = Counter({
      'if not (isinstance(cwd, str) and os.path.isabs(cwd) and not _base.CONTROL_CHAR.search(cwd) and os.path.isdir(cwd)):'): 1,
     ('.claude/scripts/dashboard_server_term.py', 'term_local_targets',
      'if isinstance(main, str) and os.path.isabs(main) and not _base.CONTROL_CHAR.search(main) and os.path.isdir(main):'): 1,
-    ('conveyor/lib/lanenote.sh', 'lanenote_write_locked',
-     '[ "$m" = "$main" ] || { [[ $m == /* ]] && [ "$m" -ef "$main" ]; } || continue'): 1,
     ('conveyor/lib/paths.sh', '<top>',
      'declare -A whose=(); [ -z "$hm" ] || whose[$(p_realpath "${hp[0]:-$hm/conveyor/state}")]=$hm'): 1,
     ('conveyor/lib/paths.sh', '<top>',

@@ -4,10 +4,9 @@
 # setup (hostfile.sh's local-vs-remote rule), when no record matches this checkout locally, the matching record
 # is found outside the lock by exact canonical git remote identity over one batched SSH call, then re-checked
 # under the lock before writing. Nothing else names a checkout's record: a record's repo is a name to show, and a
-# checkout's folder may bear another project's. Paths are compared as the folders they name (test -ef), so a
-# record that spells its checkout another way (a trailing /., a link) is still this checkout's; each main is
-# read whole, NUL-ended, so one with a tab or a newline in it is neither cut short into another path nor passed
-# over. The file is read and replaced under one lock (<host>.lock), so two lanes made at once both stay written.
+# checkout's folder may bear another project's. Local paths can name the same folder through a link or a trailing
+# /., but an SSH record's main is compared literally without probing the other host's path on this machine.
+# The file is read and replaced under one lock (<host>.lock), so two lanes made at once both stay written.
 # Without a choice JSON, no host file writes nothing, and a host file with no such record writes nothing and names
 # what the Board needs. With a choice JSON, a missing host file or missing record fails without writing.
 # A file that cannot be written fails.
@@ -42,17 +41,22 @@ lanenote_remote_match() { # <host file> <main checkout>
   match_m=${by_idx[$match_i]}
   printf '%s\t%s\n' "$match_i" "$match_m"
 }
+lanenote_local_index() { # <host file> <main checkout>
+  python3 -IS -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.local_checkout import find_record
+with open(sys.argv[2], encoding="utf-8") as f:
+    host = json.load(f)
+record = find_record(host, main=sys.argv[3])
+if record is not None:
+    print(host["records"].index(record))
+' "$_HOSTLOCAL_ENGINE" "$1" "$2"
+}
 lanenote_write_locked() { # <host file> <lane key> <main checkout> <lane folder> [match index] [match main] [choice json]
-  local host=$1 key=$2 main=$3 lane=$4 match_i=${5:-} match_m=${6:-} choice=${7:-} i='' n m
-  local -a a=()
+  local host=$1 key=$2 main=$3 lane=$4 match_i=${5:-} match_m=${6:-} choice=${7:-} i
   ( flock 9 || exit 1
-    mapfile -d '' a < <(jq -j '.records | arrays | to_entries[] | select(.value | objects | .main | strings | test("\u0000") | not) | "\(.key)\u0000\(.value.main)\u0000"' "$host")
-    wait $! || exit 1
-    for ((n = 0; n < ${#a[@]}; n += 2)); do
-      m=${a[n+1]}
-      [ "$m" = "$main" ] || { [[ $m == /* ]] && [ "$m" -ef "$main" ]; } || continue
-      i=${a[n]}; break
-    done
+    i=$(lanenote_local_index "$host" "$main") || exit 1
     if [ -z "$i" ] && [ -n "$match_i" ]; then
       [ "$(jq -r --argjson i "$match_i" '.records[$i].main // empty | strings' "$host" 2>/dev/null)" = "$match_m" ] || exit 3
       i=$match_i

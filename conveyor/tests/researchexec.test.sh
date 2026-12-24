@@ -578,7 +578,22 @@ t_researchhostremote() {
 
   # Without a local worktree, SSH remote matching still reads the host choice over pack.
   chmod -R u+w "$w" && git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
+  # A custom folder must survive create and be the CLI's working directory.
+  local before
+  w=$R-custom
+  before=$(jq -c --arg w "$w" '.records[0].lanes.research.worktree = $w' "$host")
+  printf '%s\n' "$before" > "$host"
   out=$(PATH=$sb:$PATH SSH_TEST_MODE=ok loop lane research create 2>&1) || fail "remote SSH fallback create failed: $out"
   [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "remote SSH fallback lost host choice: $out"
+  [ -d "$w" ] && [ ! -e "$R-research" ] && [ "$(jq -c . "$host")" = "$before" ] || fail "remote create replaced $w: $out"
+  out=$(PATH=$sb:$PATH loop lane research exec --cli codex 2>&1) || fail "remote custom exec failed: $out"
+  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w' "$STUB/exec-codex.json" >/dev/null || fail "exec ignored $w"
+
+  # An existing remote lane must not displace the local main record that lanenote writes.
+  before=$(jq -c --arg m "$R" '.records += [{repo:"local",main:$m,lanes:.records[0].lanes}]
+    | .records[1].lanes.research.worktree = ($m + "-local")' "$host")
+  printf '%s\n' "$before" > "$host"
+  out=$(PATH=$sb:$PATH loop lane research create 2>&1) || fail "local main create failed: $out"
+  [ -d "$R-local" ] && [ "$(jq -c . "$host")" = "$before" ] || fail "remote lane displaced local main: $out"
   return 0
 }

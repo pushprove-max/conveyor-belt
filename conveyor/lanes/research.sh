@@ -48,10 +48,19 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 . "$HERE/research-model.sh" || exit 1
 
-resolve_host_repo() { # prints the matching record's repo name on remote SSH hosts ("" on local/missing/unmatched)
-  local repo='' rc=0 match='' match_i=''
+resolve_host_repo() { # prints the matching record's repo name
+  local match match_i
   [ -e "$HOSTF" ] || return 0
-  repo=$(python3 -IS -c '
+  match_i=$(lanenote_local_index "$HOSTF" "$main") || return 1
+  if [ -z "$match_i" ] && match=$(lanenote_remote_match "$HOSTF" "$main"); then
+    IFS=$'\t' read -r match_i _ <<<"$match"
+  fi
+  if [ -n "$match_i" ]; then
+    jq -r --argjson i "$match_i" '.records[$i].repo // empty | strings' "$HOSTF"
+    return $?
+  fi
+  # An existing lane can still identify its checkout while the build machine is offline.
+  python3 -IS -c '
 import os, sys
 sys.path.insert(0, sys.argv[1])
 from pylib import local_checkout
@@ -71,24 +80,13 @@ for rec in recs if isinstance(recs, list) else ():
             matches.append(r)
 if len(matches) == 1:
     print(matches[0])
-elif not matches:
-    sys.exit(3)
-' "${HERE%/lanes}" "$HOSTF" "$main") || rc=$?
-  if [ "$rc" = 0 ]; then
-    printf '%s\n' "$repo"
-    return 0
-  fi
-  if [ "$rc" = 3 ] && match=$(lanenote_remote_match "$HOSTF" "$main"); then
-    IFS=$'\t' read -r match_i _ <<<"$match"
-    jq -r --argjson i "$match_i" '.records[$i].repo // empty | strings' "$HOSTF" 2>/dev/null
-  fi
-  return 0
+' "${HERE%/lanes}" "$HOSTF" "$main"
 }
 
 resolve_lane_cfg() { # <create|exec> <models> <want_cli> <want_model> <want_effort>
   local mode=$1 models=$2 want_cli=$3 want_model=$4 want_effort=$5 pack_lane
   pack_lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
-  host_repo=$(resolve_host_repo)
+  host_repo=$(resolve_host_repo) || return 1
   lane=$(python3 -IS -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])

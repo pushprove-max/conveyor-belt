@@ -30,6 +30,11 @@ for `cli`, `model`, and `effort`; otherwise Conveyor falls back to `.conveyor/pr
 with `lanes.research` only in `.conveyor/project.json` works as before, and an invalid `lanes.research` in
 `.conveyor/project.json` still reports its fault.
 
+Research `create` and `exec` use the folder in `lanes.research.worktree` in the host record for this checkout.
+If the build machine is another host and no local checkout matches, Conveyor matches the project's Git remote.
+If the record has no folder or no record matches, Conveyor uses the folder at the top level of the host file,
+then `<main checkout>-research`.
+
 To save the choice for this machine without changing the project checkout, pass flags to `create`:
 
 ```sh
