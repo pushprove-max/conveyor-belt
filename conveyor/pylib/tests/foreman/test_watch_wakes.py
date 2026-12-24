@@ -133,6 +133,47 @@ class PollLog(Watcher):
             W.waitpoll(50)
             self.assertEqual(common._read(self.t + "/delays").splitlines(), ["pause 35", "waitpoll 0"])
 
+    def test_refused_saved_token_does_not_blame_gh_auth_status(self):
+        from pylib.snapshot import healthin
+        from pylib.tracker import auth
+
+        R.RECS = [("alpha", self.t)]
+        facts = mock.Mock(main=self.t, github="")
+        facts.get.side_effect = {"tracker.type": "github", "tracker.authRef": "saved"}.get
+
+        def ask(repo, main, command, *args, **kwargs):
+            if command != "snapshot":
+                return 1, ""
+            ok, why, read = healthin.ghok(facts)
+            self.assertTrue(ok, why)
+            with mock.patch("pylib.forge.github.subprocess.run") as gh:
+                gh.return_value = mock.Mock(returncode=1, stderr="HTTP 401: Bad credentials")
+                reached = healthin.ghreach(facts)
+                self.assertEqual(gh.call_args.args[0][:3], ["gh", "api", "user"])
+                self.assertEqual(gh.call_args.kwargs["env"]["GH_TOKEN"], "revoked")
+            at = W.utc(NOW + poll * 60)
+            return 0, json.dumps({"snapshotAt": at, "belt": [], "health": {
+                "time": at, "loop": True, "gh": ok, "ghReached": reached, "ghRead": read,
+                "blocked": [], "waiting": [], "stuck": [], "before": []}})
+
+        with (
+            mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.t, "PATH": os.environ["PATH"]}, clear=True),
+            mock.patch.object(R, "KINDS", f"{CODE}/../.claude/scripts/dashboard_needs.json"),
+            mock.patch.object(R, "PROBLEMS", watch_jq.problems()),
+            mock.patch.object(R, "ask", ask),
+            mock.patch.object(W, "ended", return_value=False),
+            mock.patch.object(R.Record, "asked", return_value=set()),
+            mock.patch.object(common, "pending_put", return_value=True) as put,
+        ):
+            auth.set_ref("saved", tracker_type="github", method="token", token="revoked")
+            for poll in range(3):
+                put.assert_not_called()
+                W.Poll(NOW + poll * 60).run()
+            put.assert_called_once()
+            wake = put.call_args.args[0]
+            self.assertNotIn("gh auth status", wake)
+            self.assertIn("GitHub check failed", wake)
+
     def test_new_block_wakes_and_log_identifies_the_snapshot_and_count_per_project(self):
         # A late wake could not be traced to a stale snapshot or a block the watcher had already seen.
         R.RECS = [("alpha", self.t), ("beta", self.t)]

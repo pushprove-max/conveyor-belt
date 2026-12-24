@@ -580,8 +580,10 @@ seconds again:
   "Review follow-up of #7 (card <id>)". While the card stays blocked, the next wake comes one hour later, and then each hour. If one of
   your open questions names the card's issue (`#N`), there is no wake. A card that is retried, unblocked, shut or
   landed gives no more of these wakes.
-- gh is signed out, GitHub does not answer, or the project gives no snapshot: the wake comes only when three polls in
-  a row find it. One or two such polls give no wake. A gap of more than three polls since the last such poll (for
+- If gh is signed out, the GitHub check fails or the project gives no snapshot, the wake comes only when three polls in
+  a row find the same problem. `GitHub check failed` means Conveyor found credentials but could not verify them.
+  GitHub may have refused the saved token or the request may have timed out.
+  A gap of more than three polls since the last such poll (for
   example, a machine that was asleep) starts the count again at one.
 - No loop runs: the wake is `no loop is running`. It comes only when two polls in a row find no loop and a new
   `conveyor.sh health` read does not report `"loop": true`. If `health` fails to read or leaves out a boolean `loop`,
