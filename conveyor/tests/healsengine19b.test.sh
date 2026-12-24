@@ -30,11 +30,11 @@ t_h19bpinfiling() {
 # Self-heals entry h89d25ea57606. Bug it catches: on a no-pick turn when the minute sample is due, turnask() passed
 # share to nowclosed(), which called asked() and ran farstates() (serial gh issue view lookups) in the foreground,
 # though adopted() reads no far state and sample() runs in the background. Here the cap and all 3 extra now slots are
-# full, #7 is closed in now, #6 depends on two other repositories' issues and sample() is due: #7 leaves now and no
+# full, #5 is closed in now, #6 depends on two other repositories' issues and sample() is due: #5 leaves now and no
 # far issue lookup runs in the foreground.
 t_h19bnowshare() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3, other/repo#4" | .' <(issue 6 2026-01-01 P2))"
-  ctlset '.now = [7]'
+  ctlset '.now = [5]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
@@ -44,18 +44,18 @@ t_h19bnowshare() {
     asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     turnask; wait; echo "asking=$asking"'
   [ "$RC" = 0 ] && grep -qx 'asking=' "$T/$CASE/run.out" && [ "$(jq -c .now "$ST/control.json")" = '[]' ] \
-    || fail "turnask with the sample due did not skip pick and drop closed #7 from now (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
+    || fail "turnask with the sample due did not skip pick and drop closed #5 from now (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
   [ ! -e "$STUB/far-viewed" ] || fail "nowclosed ran farstates() in the foreground when the sample was due: $(cat "$STUB/far-viewed")"
 }
 
 # Self-heals entry h78fa4ede9267. Bug it catches: on a no-pick turn with a stale ISSUES file where SAMPLE elapses during
 # nowclosed() (or is already due), nowclosed() discarded its NOFAR=1 open-issue read, so sample() saw the stale ISSUES
-# file and called openissues (gh issue list) a second time. Here SECONDS crosses SAMPLE during nowclosed(): #7 leaves
+# file and called openissues (gh issue list) a second time. Here SECONDS crosses SAMPLE during nowclosed(): #5 leaves
 # now, no far lookup runs in the foreground, sample() runs in the background with farstates() on the reused list, and
 # gh issue list is called once.
 t_h19bnowdeadline() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
-  ctlset '.now = [7]'
+  ctlset '.now = [5]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
@@ -78,14 +78,14 @@ t_h19bnowdeadline() {
 
 # Self-heals entry hb9f0e5e4f43f. Bug it catches: on a full-cap no-pick turn with a non-empty now list, no free now
 # slot, a ready umbrella (#4) and sample() due with stale ISSUES, nowclosed() read the open issues, then turnask()'s
-# umbrella path called asked() for a second open-issue read (and sample() could read a third time). Here #99 leaves
+# umbrella path called asked() for a second open-issue read (and sample() could read a third time). Here #2 leaves
 # now, #4 closes, #3 stays open (new part #6), sample() runs without counting closed #4, and gh issue list runs once.
 t_umbrellanowshare() {
   setup "[$(issue 3 2026-01-01),$(issue 4 2026-01-02),$(issue 6 2026-01-03)]"
   printf '3 6\n4 8\n' > "$STUB/subs"
   jq -cs '.[1].parts = [{ref: "#8", number: 8, open: false}]' <(issue 3 2026-01-01) <(issue 4 2026-01-02) > "$STUB/kept.json"
   { landed 5; jq -cn '{card: "c1-3", issue: 3, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {verdict: "split", why: "two parts", filed: [5]}}'; } >> "$ST/cards.jsonl"
-  ctlset '.now = [99]'
+  ctlset '.now = [2]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
@@ -210,7 +210,7 @@ t_fileeachcargo() {
 # sample() ran farstates() and made extra gh issue view calls instead of reading fresh ISSUES.
 t_h19bnowfresh() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
-  ctlset '.now = [7]'
+  ctlset '.now = [5]'
   for i in 1 2 3; do
     jq -cn --arg c "c-now-$i" --argjson n $((20 + i)) '{card: $c, issue: $n, step: "picked", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", beyond: "control now"}' >> "$ST/cards.jsonl"
   done
@@ -222,6 +222,6 @@ t_h19bnowfresh() {
     turnask; ev_wait sampled 15; echo "asking=$asking"; stdb ask samples | jq -sc "last | {queued}"'
   [ "$RC" = 0 ] && grep -qx 'asking=' "$T/$CASE/run.out" && [ "$(jq -c .now "$ST/control.json")" = '[]' ] \
     && grep -qx '{"queued":1}' "$T/$CASE/run.out" \
-    || fail "full-cap turn with fresh ISSUES and now list did not drop #7 or write sample (rc $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
+    || fail "full-cap turn with fresh ISSUES and now list did not drop #5 or write sample (rc $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
   [ ! -e "$STUB/far-viewed" ] || fail "sample() ran farstates() (gh issue view) though ISSUES was fresh: $(cat "$STUB/far-viewed")"
 }

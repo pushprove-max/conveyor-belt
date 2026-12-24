@@ -18,9 +18,6 @@ import dashboard_server_term as _term
 import dashboard_server_term_grants as _term_grants
 
 TERM_FOREMAN_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity'})
-_TERM_CLI_ORDER = ('claude', 'codex', 'opencode', 'antigravity')
-_TERM_AGY_SLUG = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]*$')
-_TERM_OC_SLUG = re.compile(r'^opencode:[^/]+/.')
 TERM_FOREMAN_TIMEOUT = 10
 _TERM_FOREMAN_RUNNING_CODE = (
     'import sys; '
@@ -57,45 +54,6 @@ def _term_seats_mod():
     return seats
 
 
-def _term_models0():
-    """Read the MODELS0 JSON literal from conveyor/lib/paths.sh (single source of truth)."""
-    paths_sh = os.path.join(_control.PLUGIN_ROOT, 'conveyor', 'lib', 'paths.sh')
-    try:
-        with open(paths_sh, encoding='utf-8') as f:
-            for line in f:
-                stripped = line.rstrip('\n')
-                if stripped.startswith("MODELS0='") and stripped.endswith("'"):
-                    return stripped[len("MODELS0='"):-1]
-    except OSError:
-        return ''
-    return ''
-
-
-def _term_cli_raw_list(cli, report, models0_map, seats_mod):
-    """Return validated raw model list for cli from clis.json report, else MODELS0."""
-    raw = report.get(cli) if isinstance(report, dict) else None
-    src = raw if (isinstance(raw, list) and raw) else models0_map.get(cli)
-    if not isinstance(src, list):
-        return []
-    out = []
-    for item in src:
-        if not isinstance(item, str) or not item:
-            continue
-        if cli == 'opencode':
-            norm = item if item.startswith('opencode:') else f'opencode:{item}'
-            if not _TERM_OC_SLUG.search(norm):
-                continue
-            item = norm
-        elif cli == 'antigravity':
-            if not _TERM_AGY_SLUG.fullmatch(item):
-                continue
-        elif not seats_mod.MODEL.fullmatch(item):
-            continue
-        if item not in out:
-            out.append(item)
-    return out
-
-
 def term_fold_agy_model(slug, agy_efforts=None):
     """Strip trailing -<effort> suffix for Antigravity effort slugs (matching seats.modeleffs)."""
     efforts = _patterns.PS_EFFORTS_LIST.get('antigravity', []) if agy_efforts is None else agy_efforts
@@ -105,36 +63,30 @@ def term_fold_agy_model(slug, agy_efforts=None):
 
 
 def term_cli_catalog(main_real, meta):
-    """Return (models, efforts, raw_agy) for main_real from clis.json (falling back per CLI to MODELS0)
-    and efforts.json via seats.modeleffs()."""
+    """Return models, efforts and raw Antigravity slugs from the checkout's host report."""
     seats_mod = _term_seats_mod()
     efforts_map = _patterns.PS_EFFORTS_LIST
     state_dir = os.path.dirname(_term_foreman_dir_for(main_real, meta))
     clis_doc = _term_read_json_nofollow(os.path.join(state_dir, 'clis.json'))
     report = clis_doc.get('clis') if isinstance(clis_doc, dict) and isinstance(clis_doc.get('clis'), dict) else {}
-    models0_raw = _term_models0()
-    try:
-        models0_map = json.loads(models0_raw) if models0_raw else {}
-    except ValueError:
-        models0_map = {}
-    if not isinstance(models0_map, dict):
-        models0_map = {}
-    raw_agy = _term_cli_raw_list('antigravity', report, models0_map, seats_mod)
+    raw_agy = seats_mod._norm_models('antigravity', report.get('antigravity'))
     agy_efforts = efforts_map.get('antigravity', [])
     agy_report = {'antigravity': raw_agy}
     models = {}
     efforts = {}
-    for cli in _TERM_CLI_ORDER:
-        raw_list = _term_cli_raw_list(cli, report, models0_map, seats_mod)
+    for cli in seats_mod.CLIS:
         if cli == 'antigravity':
             folded = []
-            for slug in raw_list:
+            for slug in raw_agy:
                 base = term_fold_agy_model(slug, agy_efforts)
                 if base and base not in folded:
                     folded.append(base)
             models[cli] = folded
             efforts[cli] = {m: list(seats_mod.modeleffs(m, cli, efforts_map, agy_report) or []) for m in folded}
         else:
+            raw_list = seats_mod._norm_models(cli, report.get(cli))
+            if cli in ('claude', 'codex'):
+                raw_list = [m for m in raw_list if seats_mod.MODEL.fullmatch(m)]
             models[cli] = raw_list
             efforts[cli] = {m: list(seats_mod.modeleffs(m, cli, efforts_map, {}) or []) for m in raw_list}
     return models, efforts, frozenset(raw_agy)
@@ -152,7 +104,7 @@ def term_resolve_model_effort(cli, model, effort=None, raw_agy=()):
 
 
 def term_validate_model(repo, cli, model, main_real, meta, effort=None):
-    """Verify optional model is offered by cli on this host (clis.json else MODELS0) and optional effort is valid
+    """Verify optional model is offered by cli on this host (clis.json) and optional effort is valid
     for that model via modeleffs(); returns raw_agy frozenset or raises Refused(400, 'bad-body')."""
     if not model and not effort:
         return frozenset()

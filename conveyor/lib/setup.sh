@@ -1644,12 +1644,17 @@ routeask_nomodel() {
   done
 }
 routeask() { # [nomodel]
-  local c a r o t u k s cs=() asked='' record='' nomodel=${1:-}
+  local c a r o t u k s cs=() asked='' installed='' nomodel=${1:-}
   local -A off=() pxok=() desc=()
-  [ -e "$PACK" ] || record=null
+  # First setup needs the installed CLIs in seat order before any model probe.
+  if [ ! -e "$PACK" ]; then installed=$(hostclis) || return 1; fi
   for r in builder reviewer; do
-    s=$(seat "$r" "$record" 2>/dev/null) || s=''
-    rcli[$r]=$(jq -r '.agent // empty' <<<"$s" 2>/dev/null)
+    if [ -n "$installed" ]; then
+      rcli[$r]=$(jq -r --arg r "$r" "$MODELCAT"'first(catorder($r)[] as $c | select(has($c)) | $c)' <<<"$installed") || return 1
+    else
+      s=$(seat "$r" 2>/dev/null) || s=''
+      rcli[$r]=$(jq -r '.agent // empty' <<<"$s" 2>/dev/null)
+    fi
   done
   for c in claude codex; do
     [ "${rcli[builder]}" = $c ] || [ "${rcli[reviewer]}" = $c ] || continue
@@ -2193,6 +2198,7 @@ doctor() {
     echo "not checked: AI CLIs, seats, routes, and judge/reviewer calls (Board-only hold; seats are not configured yet)"
   else
     local used=''
+    hostclis due >/dev/null || echo "note: could not read the CLI model report"
     used=" $(usedclis "" cards 2>/dev/null | tr '\n' ' ') "
     for p in $(progs); do
       # OpenCode's runs start only on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh); a 1.x is refused.

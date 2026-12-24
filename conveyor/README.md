@@ -30,8 +30,7 @@ landed or already-fixed card keeps its card record as it is.
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
 changes nothing and names that lane. The cap counts every card of the project on the belt, a card of `conveyor.sh land-branch` too, in any step: its brief, build, fix, review (with the
 judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
-card that waits at its landing claim on another card still counts, and so does a card that runs its checks in its
-landing turn: it waits for room under the cap before they start. A card whose landing fails (main moved, a conflict)
+card that waits at its landing claim on another card still counts. A card whose landing fails
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and
 prints that it waits for room. The fix card of a red main does not wait: it goes on at once. `conveyor.sh shut`
 ends a card that waits for room. `conveyor.sh control stop` ends it too, but not a card that has filed the slices of its issue: that card goes on after the stop and finishes. A card that waits on such a card at its claim can lend its room to it: when its own
@@ -40,11 +39,9 @@ time the belt can hold more cards than the cap. The machine's test slots (the ho
 `testSlots`) limit tests apart from the cap. These waits count:
 
 - a wait at the landing claim on a card that changes the same files,
-- a wait at the land step for the card that has the landing turn,
 - a wait in the Test step for main to change, when main is red.
 
-Each card lands alone, with its own commit on main. A card that comes to its landing while another card has the
-landing turn waits for that card to land, then lands ([One card at a time](../docs/cards.md#one-card-at-a-time)).
+Each card lands alone, with its own commit on main ([One card at a time](../docs/cards.md#one-card-at-a-time)).
 
 A card that waits for its seat's CLI counts against the cap too. The loop picks a new card only while the count is
 under the cap, so waiting cards use up its space. Two picks go past a full cap: a card that others wait on, once
@@ -120,7 +117,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   each paragraph that starts with the line `Your own test runs, in a build or fix session:`. In their place, the rules
   say that the Test step runs the tests and that a session reads the last Test step's result. The card's command
   guard also refuses each test command of a session, a named case or test file too. You can still check a script
-  with `bash -n`, run `pytest --version` or run `bash .conveyor/test-changed.sh --checks`. Off, the card rules are the text
+  with `bash -n` or run `bash .conveyor/test-changed.sh --checks`. You can also check a runner's version with
+  `pytest --version`, `python3 -m pytest --version` or `npx vitest --version`. Off, the card rules are the text
   of their files.
 - `testskip`: the rule Skip the Test step, off by default. On, a card runs no test in its Test step: not the run
   before its first review (it writes no test line), not the step's run, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
@@ -273,7 +271,10 @@ a card on the belt waits on and a main-red fix card that a free lane starts, the
 list and the queue, with no lane and no same-file check. When no slot under the cap is free, the card takes a slot
 beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
 of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
-It also leaves when a list of open issues that the loop reads after the issue's latest `control now` does not show it (including when all three extra `now` slots beyond the cap are full; a fresh `control now` made while the list is being read keeps it in `now`).
+The loop also removes it if a list of open issues read after the latest `control now` for that issue
+omits it but includes a higher issue number.
+The loop checks this even when all three extra slots are full. If you run `control now` for the issue while the
+loop reads the list, the issue stays in `now` until the next check or pick.
 When `control now` adds an issue while the loop's pick is under way, that pick starts no other issue, and the next turn takes the issue of `now` first.
 A paused loop, a paused project and the daily dollar limit still stop the pick. `control now` refuses (exit 2), and
 changes nothing, when the issue is the umbrella of a split or when the queue would not pick it once released. The
@@ -1022,14 +1023,16 @@ date.
 | `--tools` (`Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
 | `--allowedTools` (`Bash(cb-ast:*)`, and `mcp__serena__<tool>` for each Serena search tool, for a review and a judge) | `lib/review.sh`: `reviewtools()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
 | `--disallowedTools` (`BUILDNOTOOLS`, and `mcp__serena__<tool>` for each Serena write tool when the rule Serena names the build; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/serena.sh`: `serenaargs()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
-| `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()` | 2.1.334 | 2026-12-02 |
-| `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `pylib/snapshot/hostcli.py` `_claude()` | 2.1.334 | 2026-12-02 |
+| `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `_claude()` | 2.1.334 | 2026-12-02 |
 | `--mcp-config` (Serena's `start-mcp-server`) | `lib/serena.sh`: `serenaargs()`, for `builder()`, `claudereview()` and `judgecall()` | 2.1.334 | 2026-12-02: each of the three calls ran `mcp__serena__get_symbols_overview` |
 | `--settings` (the card's settings file; `{}` in the call's folder for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
 | `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
 | `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()`, `lib/planexec.sh`: `planexec()` | 2.1.334 | 2026-12-02 |
-| `--output-format stream-json` with `--verbose` | `builder()`, `claudereview()`, `judgecall()`, `routecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--output-format stream-json` with `--verbose` | `builder()`, `claudereview()`, `judgecall()`, `routecall()`, `tarun()`, `_claude()` | 2.1.334 | 2026-12-02 |
+| `-p --input-format stream-json`, an `initialize` control request on stdin, `response.response.models[].resolvedModel` in the matching `control_response` | `pylib/snapshot/hostcli.py` `_claude()` reads the model IDs without starting a turn | 2.1.357 | 2026-12-23 |
+| `--settings '{"disableAllHooks":true}'` | `_claude()` | none | The model list does not show whether a hook ran. |
 | `--output-format json` | `lib/askmodel.sh`: `askmodel()` | 2.1.334 | 2026-12-02 |
 | `--json-schema` (`schema/judge.schema.json` for a review's judge and its replay; the caller's schema for `askmodel()`), when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | `lib/review.sh`: `judgecall()`; `lib/askmodel.sh`: `askmodel()` | 2.1.334 | 2026-12-02: each call's result had `structured_output` |
 | `--resume <session id>` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the resumed call gave a word from the first call, with the same `session_id` |
@@ -1053,7 +1056,7 @@ date.
 | `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version) | none | not seen: no check run has read them |
 | `type: "user"` with `message.content` items of `type: "tool_result"` (`tool_use_id`, `content`: a string or `text` items) | `jq/sessionread.jq` (`diag`: the size of each result, never its text) | none | not seen: no check run has read them |
 | `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
-| `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`), on a resumed session the session's totals so far | `jq/sessionread.jq` (less the totals before a resumed call); `watch()`; `lib/claudelast.sh`: `claudelast()`, `warmping()` and `clbase()` (the session's totals, `mu`) | 2.1.334 | 2026-12-02 |
+| `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`), on a resumed session the session's totals so far | `jq/sessionread.jq` (less the totals before a resumed call); `watch()`; `lib/claudelast.sh`: `claudelast()`, `warmping()` and `clbase()` (the session's totals, `mu`); `lib/control.sh`: `askuse()` reads the model ID from the key for a `haiku` call | 2.1.334 | 2026-12-02 |
 | `type: "assistant"` with `message.id`, `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq` (`stats.requests` and `stats.readBands`, each request once by `message.id`); `watch()`; `routecall()` | 2.1.334 | 2026-12-02 |
 | `message.content` items of `type: "text"` with `text` | `lib/testaction.sh`: `TATEXT` (for `tarun()`) reads `text`; `watch()` reads only the type, and shows "writing" | 2.1.334 | 2026-12-02 |
 | `message.content` items of `type: "tool_use"` with `id`, `name` and `input` (`command`, `description`, `file_path`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
@@ -1087,7 +1090,7 @@ date.
 | `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version`; `lib/cliupdate.sh` (via `req_state()` on `codex --version`) | 0.171.0 | 2026-12-02 |
 | `codex features list` in an empty Codex folder, a line `<feature> <stage> ...` for each feature | `lib/control.sh`: `codexcaps()` | 0.171.0 | 2026-12-02 |
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
-| `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `lib/control.sh`: `climodels()`; `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
+| `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `pylib/snapshot/hostcli.py` `climodels()`, `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
 | `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
@@ -1121,7 +1124,7 @@ date.
 | `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |
 | `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()`; `lib/cliupdate.sh` (via `req_state()` and `ocmajor()`) | 2.4.1 | 2026-12-02 |
 | `opencode upgrade` | `lib/cliupdateapply.sh`: `cu_worker()` (native self-update when outside Homebrew and npm roots) | none | not run, as it changes the installed program; `opencode --help` of 2.4.1 lists it |
-| `opencode models`, one `<provider>/<model>` a line | `lib/control.sh`: `climodels()` | 2.4.1 | 2026-12-02 |
+| `opencode models`, one `<provider>/<model>` a line | `pylib/snapshot/hostcli.py` `climodels()` | 2.4.1 | 2026-12-02 |
 | `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the `text` type, and shows "writing" | 2.4.1 | 2026-12-02 |
 | `step_finish` with `part.tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `part.cost` | `jq/opencoderead.jq`; `lib/session.sh`: `OCREVIEWREAD`, `watch()` | 2.4.1 | 2026-12-02 |
 | `tool_use` with `part.tool` | `jq/opencoderead.jq`; `OCREVIEWREAD`; `watch()` | 2.4.1 | 2026-12-02 |
@@ -1180,12 +1183,13 @@ printed launch command, `hooks/codex-hook.sh` still enforces the guard. Keeping 
 `lanes/research-config/` (outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit
 tools.
 
-Across all four CLIs, the guard refuses commits, pushes, git commands that change tracked files, untracked scripts and
+Across all four CLIs, the guard allows web searches, page reads, `curl`, `gh api` and `git clone`.
+It refuses commits, pushes, git commands that change tracked files, untracked scripts and
 inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
 Reports go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`.
 
-The sandboxed shell has no network (a network namespace on Linux, no outbound connection on macOS), so curl and gh
-cannot reach GitHub. The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
+The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
 the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
 filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the
 owner releases it.
@@ -1202,6 +1206,7 @@ checks out that commit with no branch, and makes them read-only again by the rul
 says where the lane's code is. When the fetch fails or takes over 20 seconds, the lane stays where it was, and the
 start text gives its commit, its date and the reason. The fast lane gets the same at its session start, but it moves
 only when it holds none of the owner's work ([Lanes](../docs/lanes.md)).
+In the Fast lane, Git can read from remotes over HTTPS, SSH and `git://`. The lane blocks pushes even with `--no-verify`.
 
 ## Test slots
 
@@ -1472,7 +1477,7 @@ run has its `start` lines marked `before: "review"` too.
 A step line of a card that waited holds `waits`: one `{name, sec}` for each name, with the seconds of all its waits of
 that name added together. The names are `slot`, the `wait` of a `test` line, `judge`, the `judge.sec` of a `review`
 line, and the name of each wait the engine noted for the card since its line before: `cards` (on a card that changes
-the same files), `turn` (for the landing turn), `main` (for main to change), `machine` (for the machine hold or the
+the same files), `main` (for main to change), `machine` (for the machine hold or the
 repair lane), `cap` (for room under the card cap) and `proof` (the bug-card proof check). The `start` line of the
 Test or Land step holds the `waits` noted before it. Other `start` lines never hold `waits`, a `start` line with
 `waitFor` too, so the waits noted before them go on the next line. A card that did not wait has no `waits` on its
@@ -2606,10 +2611,12 @@ outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a c
 The guard checks the program and its arguments. A search for `"pip install x"` passes. A here-document that
 writes a note also passes. The guard checks commands in substitutions and input that a shell or an interpreter
 runs. This includes commands sent through `eval` or `ssh`, piped to a shell or written to a script and run in
-the same call.
+the same call. A loop, an `if` or `case` branch or a group of commands can send that input through `cat`
+or straight to the shell. The guard also checks installs run through Docker, Podman, Poetry or `flock`.
 
 `machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
-in a here-document. It refuses the restart if you send that command to a shell or through `ssh`.
+in a here-document or print it with Python. It refuses the restart if you send that command to a shell
+or through `ssh`, even when you pass the `ssh` command to a script.
 
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
@@ -2661,7 +2668,10 @@ An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, 
 and the session ends. An `agy` review, judge call, test action or ask has no `Stop` hook.
 
 In an Antigravity card session, the guard blocks paths into the worktree's `.agents/` folder, including links.
-You can search for `config.agents` or use `list.agents` in a commit message.
+If a shell expansion, a `find` pattern or an interpreter expression names `.agents`, the guard can refuse the command
+even if the path would lead to another folder.
+You can search for `config.agents` or run `rg -n "\.agents/.*json" conveyor` or `grep -rn "\.agents/.*json" conveyor`.
+You can use `list.agents` or `Guard .agents + links` in a commit message.
 
 ## Flaky tests
 
@@ -3537,7 +3547,7 @@ line, or when the scan has no such pattern. When the store cannot be written, it
 `conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
 audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
 `tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. It passes already handled pair ids (`Dismissed`,
-`Filed`, `Landed` and `Verified`) via `--exclude-file` and partitions remaining open candidate groups into bounded
+`Filed` and `Landed`) via `--exclude-file` and partitions remaining open candidate groups into bounded
 batches under `--batches-dir`. When 0 open candidate groups remain, the run ends `done` with `modelSkipped: true` and 0
 model calls. Otherwise it opens one read-only worktree at the pinned commit and runs sequential judge waves (updating
 `batch` and `batches` on `<id>.json` when more than one wave runs) that classify `kind` (`Helper`, `Fact`,
@@ -3561,7 +3571,9 @@ findings: `Diverged` -> `P1`, `Bypass` -> `P2`, `Exact copy` -> `P3`), records t
 `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
 `Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
 `Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
-finding on the default branch as `Verified`, `Still present` or `Could not verify`.
+finding on the default branch as `Verified`, `Still present` or `Could not verify`. Without a pair id, it also retries
+`Still present` and `Could not verify` findings. A `Verified` pair returns to `Open` if an audit finds it again
+on a descendant of the commit that passed verification.
 
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
@@ -3804,17 +3816,14 @@ blocks.
 
 Every card lands alone: one card at a time lands, with its own commit on main and its own landed line.
 A card is ready once its review gave a GO and its own product checks and changed tests passed. A card that waits on
-another card (for its files or for the landing turn) runs no lint, checks or tests while it waits: it runs its Test
+another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
 step once, at its turn, on main after that card landed. When a card starts its
 Test step (`orderfix()`, `lib/claim.sh`), the order of the cards that wait on its files is fixed: the claim of each one
 names the card it lands after (`after`), and it waits on that card while that card has a live claim and has not given
 way, whatever card goes first by the rules below. A ready card is the one exception (a ready card lands first): a
 waiting card whose tests passed on the change it holds, before the tests of that card passed, gets no place in the
 order, and goes past that card at its next claim. A card whose tests pass after it got its place goes past that card
-too. One card at a time has the landing turn: the card that main moved under after its tests passed takes it to fit
-its change onto main and land (below), and holds it until it lands, gives way, waits at its claim, blocks or fails a
-run. A card that comes to its landing while another card has the turn waits for that card to land, holding nothing,
-and then lands. Two ready cards with no shared file land one after the other, each in its own landing turn. The pack
+too. Two ready cards with no shared file land one after the other. The pack
 setting `landBatch` is no longer used: a pack that still has it loads with no error and lands each card alone, and
 `conveyor.sh doctor` prints `note: landBatch is no longer used` until you take it out of the pack.
 
@@ -3826,15 +3835,12 @@ being the card that took its turn, or that card's name when it has no issue; hov
 change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
 but not while it waits for main to change when main is red.
 
-A pass stands when main moves. A card's tests are not run again only because main moved. When main moved since its
-checks and tests ran (while it was away, during its tests or before its landing), its change is put on main as it is
-then. When it applies there unchanged, or merges there three-way with no conflict (the same added and removed lines;
-only the lines around them moved), its product checks run again and it lands on the tests it already passed. This is
-also true when the cards that landed since use a test file that its change also uses. A split part whose parent issue
-has `hidden.json`, and any card whose pre-push hook names `CONVEYOR_PUSH_GATE`, do not take the landing turn: each gets
-a `land` line refused as `stale`, moves onto main, and runs its Test step again there so hidden tests and push checks
-run on the moved commit. A change a session had to rework
-to fit is reviewed and tested again. A change confined to the Markdown files that conflicted can keep its test pass. A card
+When main moves, Conveyor fits and lands a passed change under one claim lock. The same added and removed
+lines keep their passes for lint, product checks, `test.checkCommand` and tests. A clean three-way merge must
+also pass the parse check. The `landed` line names the base of the pass in `passedOn` when it differs from the
+parent of the commit. A split part must first pass the hidden tests it owes. A card under `CONVEYOR_PUSH_GATE`
+keeps its pass and the hook still runs at push. A change a session had to rework to fit is reviewed and tested
+again. A change confined to the Markdown files that conflicted can keep its test pass. A card
 whose test files were merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
 Two changes that each passed alone can fail together. The card's tests do not run again to find this. The failure shows
 on main, as main red, and the main-red fix card fixes it.

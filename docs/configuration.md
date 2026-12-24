@@ -2804,20 +2804,15 @@ The host asks each CLI for its models:
 
 - Codex: the models that your Codex account can use, from Codex's models cache (`models_cache.json` in `~/.codex`, or
   in `CODEX_HOME` when you set it). Codex gets the list again when it runs, so a new model shows up with no edit.
-  When there is no cache, the host asks `codex debug models`. When `codexProxy` in the host file sends the Codex
-  sessions of both roles through a proxy (no role in `codexProxy.roles` set to `subscription` or `fallback`), the
-  host also asks the proxy for its `/v1/models` list, with the route's key. It adds the proxy's models to the Codex models, so a model that the proxy serves shows up before Codex reports it. A proxy that
-  does not answer adds no models, and nothing fails. The host does not ask the OpenAI API (`kind` `api`) for its list.
+  When there is no cache, the host asks `codex debug models`.
 - OpenCode: `opencode models`, one `<provider>/<model>` a line.
 - Antigravity: `agy models`, one model a line.
-- Claude Code has no command and no file that lists the models your account can use (its `--model` takes an alias
-  such as `opus`, or a full name). For Claude, the Board offers the built-in list that comes with Conveyor, and
-  `Other…` for any other name.
+- Claude Code answers an `initialize` request for the Conveyor account. This sends no prompt.
+  For an alias such as `opus`, the menu lists the full model ID that Claude Code returns.
 
-Every project uses one model catalogue per installed CLI, the same for every seat: the models that the CLI reports,
-then the built-in models for that CLI, each once, then `Other…`. Models stay with their CLI. A Claude menu shows only
-Claude models, a Codex menu only Codex models, an OpenCode menu only OpenCode models, and an Antigravity menu only
-Antigravity models.
+Each seat lists only the models its CLI reports. Each model appears once, in the order the CLI first
+reports it. Choose `Other…` to type a name. If a CLI drops a model, the seat keeps that model. You can
+still start the seat.
 
 `conveyor.sh clis` reads the lists again and prints them. The Board does not offer a CLI that is not installed. A seat
 set to a CLI that the host no longer has is marked on the Board, and the loop starts no card on it. Dispatch checks
@@ -2825,8 +2820,11 @@ all seven effective seats (`builder`, `reviewer`, `fix`, `testFix`, `judge`, `ju
 own dispatch checks its per-card overrides, including local validation of API proxy and subscription-fallback routes
 (with no paid probes). `conveyor.sh doctor` checks per-card overrides too.
 
-When a CLI's report is stale or missing, Conveyor offers the built-in models for that CLI. An older pack that still
-keeps the legacy `allowed` key under `models` stays valid, and Conveyor ignores that key.
+Conveyor checks the lists every ten minutes. If a CLI fails, `conveyor.sh clis` and `conveyor.sh doctor`
+say which CLI failed and why. Conveyor keeps that CLI's last list and the time it read it. If the CLI has
+never answered, it offers no models. Conveyor tries again at the next check.
+
+Conveyor ignores the legacy `allowed` key under `models` in older packs.
 
 On the first run, Conveyor reads the default models from `control-defaults.json` in the engine's `lib` folder.
 When you clear a seat, Conveyor picks the first model of the catalogue in that seat's CLI order, with the judge
@@ -2836,8 +2834,7 @@ skipping the reviewer's CLI:
 - for the reviewer and the judge: `codex`, `claude`, `opencode` and `antigravity`.
 
 An issue's own seats ([Settings for one card](#settings-for-one-card)) can use any installed CLI and model too.
-Conveyor ships four Antigravity models as built-in defaults:
-`gemini-4-neon-low`, `gemini-4-neon-medium`, `gemini-4-neon-high` and `gemini-4-neon-xhigh`.
+If `agy models` lists `gemini-4-neon-high`, you can set the seat to `gemini-4-neon` with effort `high`.
 
 A model that a seat runs, or that the catalogue offers, can have no price. The Rules tab shows such a
 model under Model prices with the chip "No price": a seat's model in its seat's tile, another in the fold of the
@@ -2904,6 +2901,7 @@ Before the engine or the Board writes to GitHub, the privacy check (`conveyor/pr
 looks for email addresses, home paths, access tokens and keys, and every word of your terms
 file, when you have one. An address at `example.com`, `example.org` or `example.net` (or a subdomain of one), an address containing `noreply`
 (in any case), a git SSH address such as `git@github.com`, and a home path of the user `dev` are not hits.
+Conveyor skips picture names such as `icon@2x.png` and still checks the same line for email addresses.
 A login inside a web address after `<scheme>://` (with no `/`, `?`, `#`, space, quote or separator between the scheme
 and `@`) is not an email hit either. A login that holds `@` or `%40` is still a hit. An email in the path,
 query or fragment of a web address, a `mailto:` address, and `user:pass@host:path` with no scheme are still hits. The

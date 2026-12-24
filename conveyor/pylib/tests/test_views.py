@@ -478,7 +478,7 @@ class Rows(unittest.TestCase):
                       ("fit", "20:42", {"sec": 2, "fitKind": "clean", "waits": [{"name": "cards", "sec": 38}, {"name": "", "sec": 2}]}),
                       ("start", "20:42", {"of": "test", "waits": [{"name": "turn", "sec": -1}]}),
                       # A wait for a test slot after the Test start, on the test line (tests(), lib/testrun.sh; line(),
-                      # lib/records.sh); a wait for the landing turn on the Land step's start line (landwait(), cardland()).
+                      # lib/records.sh); a wait for the landing turn on an old Land step's start line.
                       ("test", "21:00", {"result": "pass", "waits": [{"name": "slot", "sec": 12}]}),
                       ("start", "21:05", {"of": "land", "waits": [{"name": "turn", "sec": 4}]}))
         # A review that holds its judge's wait (line(), lib/records.sh), whose call has its own row.

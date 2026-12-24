@@ -1,4 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
+# Only a draft check continues after a refusal. Positions start at one, null means no single issue or line.
+draftpoint() { # <kind> <issue|null> <line|null> <reason>
+  if [ "${collect:-}" != 1 ]; then printf '%s\n' "$4" >&2; return 2; fi
+  printf '%s' "${4#conveyor: }" | jq -Rsc --arg kind "$1" --argjson issue "$2" --argjson line "$3" '{ $kind, $issue, $line, text: . }'
+}
 # The form of an issue's Done-when items. Sourced by lib/slices.sh (SPLITSIZE) and lib/donewhen.sh (DONEWHEN).
 # DWINLINE is the jq def dwinline, which both readers use when an issue's Done-when section gives no item: the old
 # inline form. Its input is the issue's body; it gives the items as a list of strings ([] with no such line). The

@@ -533,6 +533,7 @@ class CardRecord(Shape):
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
     contractWaived: AStr = ABSENT  # landed: the owner's reason to let it past the persisted-contract check (landone())
+    passedOn: Annotated[str, commit] = ABSENT  # landed on a different parent from the one tested
     zeroTests: Literal[True] = ABSENT  # landed: with no linked test after it went back once for one (lib/zerotests.sh)
     landedDiffers: Literal[True] = ABSENT  # landed: its change is not the one its hidden tests ran on (hiddenlanded(), lib/hidden.sh)
     open: AStrs = ABSENT  # older cards that kept their issues open for unmet items
@@ -703,6 +704,7 @@ def card_rules(r):
         g("port") is None or step == "rebase",
         g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
         # A split part shut as done on main lands with done "main", no commit and no product.
+        "passedOn" not in r or (step == "landed" and g("done") is None),
         step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)
         or (g("done") == "main" and g("sha") == "" and g("product") is None),
         all(g(k) is None or step == "landed" for k in ("done", "zeroTests")),

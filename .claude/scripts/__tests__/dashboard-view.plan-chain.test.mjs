@@ -112,6 +112,7 @@ test('Load GitHub Issue loses open issue fields or All Plans keeps stale rows af
     const write = async act => {
       const before = lists.length;
       $(w, `#plan-${act}-${id}`).click();
+      if (act === 'purge') $(w, '#plan-confirm-purge').click();
       await settle(); await settle();
       assert.equal(lists.length, before + 1, act);
       return lists.at(-1)[0];

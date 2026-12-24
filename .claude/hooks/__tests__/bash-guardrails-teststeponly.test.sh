@@ -34,6 +34,10 @@ check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --che
 check 1 c1 0 'bash -n tests/a.test.sh' 'a syntax check does not run the test script'
 check 1 c1 2 'bash -in tests/a.test.sh' 'interactive bash ignores the syntax-only flag'
 check 1 c1 0 'pytest --version' 'a runner version query runs no tests'
+for runner in 'python3 -m pytest' 'python -m pytest' 'npx vitest' 'pnpx jest' 'bunx pytest'; do
+  check 1 c1 0 "$runner --version" 'the guard mistook a wrapped version query for a test run'
+  check 1 c1 2 "$runner" 'the version exception must leave wrapped test runs blocked'
+done
 check 1 c1 2 'pytest --version && pytest' 'a version query must not excuse the next test run'
 check 1 c1 0 'git status && ls conveyor' 'a command that runs no test is not this rule'
 # Test commands the rule let run: a package test script, a Python test file, the unittest runner (as a pylib test

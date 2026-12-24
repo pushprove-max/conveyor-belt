@@ -330,6 +330,18 @@ def aliveshut(cards_raw, want):
     return {c for c, ls in by.items() if (s := acts.stuckstep(c, ls)) is not None and acts.shutends(c, s, ls)}
 
 
+def posterror(st):
+    """The worker cannot report its own SIGKILL. Check its process until the next landing."""
+    path = os.path.join(st, "postcheck")
+    error = readtext(path + ".error")
+    running = readtext(path + ".running")
+    if running and not error:
+        pid, _, started = running.strip().partition(" ")
+        if not pid.isdecimal() or not procs.alive(int(pid), started):
+            return "The previous run stopped before it finished."
+    return error
+
+
 def health_(f, k, c, issues, host, files, pool):
     """health: the record. files: the cards folder's {live, proof, testout}; k the copy; host the hostcli.Host."""
     r, old = recs(f, k)
@@ -415,6 +427,7 @@ def body(f, k, c, r, old, v):
                 "homes": hostcli.homes(v["host"]), "refused": lp_["refused"], "untimed": lp_["untimed"], "split": lp_["split"],
                 "unchecked": lp_["unchecked"], "report": tr, "routes": hostcli.routesnow(f), "quarantined": quarantined(f),
                 "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineCommit": mc, "machineVersion": mv,
+                "postCheckError": posterror(f.st),
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
                 "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})

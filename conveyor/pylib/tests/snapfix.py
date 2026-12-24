@@ -73,7 +73,7 @@ def snapargs(main, d, sh):
             "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3", f"efforts={efforts()}", "snapkeep=20",
             "pushkeep=100", f"flakydays={sh['fd']}", "locklimit=5", f"tamax={sh['tam']}", f"tadebugmax={sh['tdx']}",
             f"tadebuglimit={sh['tdl']}", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]', "nowmax=3",
-            "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}', "clinames=", "clibin={}",
+            "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", "clinames=", "clibin={}",
             "clittl=600", "limitcmd=false", f"bwhy={json.dumps(sh.get('bwhy', BWHY))}"]
 
 

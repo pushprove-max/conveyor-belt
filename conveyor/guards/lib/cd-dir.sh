@@ -87,6 +87,7 @@ cd_resolve() {
         moved=1
       else
         [ "$?" = 2 ] || return 1
+        CD_PARTIAL=1
         dirs+=("$dir")
       fi
     done
@@ -107,7 +108,7 @@ cd_seg_reset() {
 # CD_CUR follows the successful branch. CD_BASE retains both outcomes of
 # a conditional cd for src_form, including across scopes and deferred scripts.
 cd_seg_apply() {
-  local pipe=$1 next=$2 bg=$3 target=$4 bare_ok=$5 home=$6 index=$7 rc=0 CD_RESOLVED depth=${#CD_SK[@]}
+  local pipe=$1 next=$2 bg=$3 target=$4 bare_ok=$5 home=$6 index=$7 rc=0 CD_RESOLVED CD_PARTIAL=0 depth=${#CD_SK[@]}
   [ "$pipe" != 1 ] && [ "$next" != 1 ] && [ "$next" != 2 ] && [ "$bg" = 0 ] && [ "$CD_COND_KW" = 0 ] || return 0
   cd_resolve "$CD_CUR" "$target" "$bare_ok" "$home" || rc=$?
   case "$rc" in
@@ -118,7 +119,8 @@ cd_seg_apply() {
   [[ -v CD_LIST[depth] ]] || CD_LIST[depth]=$CD_BASE
   if [ "$pipe" = 0 ] || { [ "$pipe" = 3 ] && [ "$index" = "$CD_PREFIX_END" ]; }; then
     CD_BASE=$CD_CUR
-    if [ "$rc" = 0 ]; then CD_PREFIX_END=$((index + 1)); fi
+    # A failure in any branch, even in a nested pair, skips the next && cd there.
+    if [ "$rc" = 0 ] && [ "$CD_PARTIAL" = 0 ]; then CD_PREFIX_END=$((index + 1)); fi
   elif [ "$CD_BASE" != "$CD_CUR" ]; then
     _cd_pair "${CD_BASE:-$PWD}" "${CD_CUR:-$PWD}"
     CD_BASE=$CD_RESOLVED

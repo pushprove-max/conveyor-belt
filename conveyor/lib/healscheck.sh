@@ -51,7 +51,7 @@ healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.secon
           else {why: "cannot tell which CLI runs heals.\($s) (\($p)): name its CLI (claude, codex, opencode, antigravity)"} end
       else run("claude"; null; null) end' <<<"$a") || return 1
   if jq -e 'has("model") and .model == null' <<<"$r" > /dev/null; then
-    d=$(healsdefault "$1" "$a") || return 1
+    d=$(healsdefault "$1") || return 1
     r=$(jq -c --arg d "$d" '.model = $d' <<<"$r") || return 1
   fi
   if w=$(jq -er '.why | strings' <<<"$r" 2>/dev/null); then echo "conveyor: $w" >&2; return 2; fi

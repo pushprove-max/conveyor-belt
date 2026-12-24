@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 240
-# Engine cases: a plan run whose runner was killed alone (lib/planrun.sh, plango() and planstop()): its CLI, its spend
+# Engine cases: a plan run whose runner was killed alone (plango in lib/planlaunch.sh, planstop in lib/planrun.sh): its CLI, its spend
 # and its worktree after that kill; and the grounding state, ground, that a run writes in plan.json (planrun()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -383,6 +383,26 @@ t_planground() {
   jq 'del(.ground)' "$ST/plans/$id/plan.json" > "$T/$CASE/rec" && mv "$T/$CASE/rec" "$ST/plans/$id/plan.json" || fail "the record could not be written"
   pl_ground "$id" pending
 }
+# Even a matching PID and run number must not authorize a worker after its launch token was replaced.
+t_planwrongtoken() {
+  local id
+  pl_setup
+  # Wait for the independent runner to exit before checking for calls or spend.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkfifo "$STUB/end" && exec {end}<>"$STUB/end" || exit 2
+    eval "pl_$(declare -f planrun)"
+    planrun() { pl_planrun "$@"; echo "$?" >&"$end"; }
+    eval "pl_$(declare -f plansave)"
+    plansave() { pl_plansave "$@" && planwrite "$1" ".runId = \"replacement\""; }
+    plancmd start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" > "$STUB/id" || exit 3
+    read -r -t 60 -u "$end" rc && [ "$rc" = 1 ]'
+  id=$(cat "$STUB/id")
+  [ "$RC" = 0 ] && [ ! -s "$STUB/pl-args" ] && [ ! -s "$ST/plans/spend.jsonl" ] &&
+    [ ! -e "$ST/plans/$id/runs/1.out" ] && ! compgen -G "$ST/plans/$id/runs/*.prompt" >/dev/null ||
+    fail "worker with a replaced token ran or left a prompt ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 3271. Bugs it catches: a decision saved by `plan artifact` while a run with its worktree lived left ground
 # running until the run ended; and each grounding write raised planRev, so `plan stop --rev` with the revision read
 # as the run started was refused. The held CLI is the barrier that the run lives with its worktree made.

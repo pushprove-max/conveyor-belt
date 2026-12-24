@@ -345,15 +345,15 @@ t_plandraftwhy() {
     plancmd resume "$p4" || exit 10
     x="Your last draft failed this check: ${w:0:600}. Write the plan and its issues again so that this check passes."
     jq -e --arg x "$x"$'\''\n\n'\''"$(plandraftmsg)" "select(.run == 2) | .role == \"user\" and .text == \$x" "$PLANS/$p1/messages.jsonl" > /dev/null && echo p1line
-    a=$(grep -nF -m 1 "$x" "$PLANS/$p1/runs/2.prompt" | cut -d : -f 1) b=$(grep -nF -m 1 "Write the plan and its issues from" "$PLANS/$p1/runs/2.prompt" | cut -d : -f 1)
+    a=$(grep -nF -m 1 "$x" "$PLANS/$p1/runs/2.$(jq -r .runId "$PLANS/$p1/plan.json").prompt" | cut -d : -f 1) b=$(grep -nF -m 1 "Write the plan and its issues from" "$PLANS/$p1/runs/2.$(jq -r .runId "$PLANS/$p1/plan.json").prompt" | cut -d : -f 1)
     [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && echo p1prompt
-    [ "$(wc -l < "$PLANS/$p2/messages.jsonl")" = 1 ] && [ -f "$PLANS/$p2/runs/2.prompt" ] && ! grep -q "Your last draft failed" "$PLANS/$p2/runs/2.prompt" && echo p2none
+    [ "$(wc -l < "$PLANS/$p2/messages.jsonl")" = 1 ] && [ -f "$PLANS/$p2/runs/2.$(jq -r .runId "$PLANS/$p2/plan.json").prompt" ] && ! grep -q "Your last draft failed" "$PLANS/$p2/runs/2.$(jq -r .runId "$PLANS/$p2/plan.json").prompt" && echo p2none
     [ "$(wc -l < "$PLANS/$p3/messages.jsonl")" = 2 ] && jq -e --arg x "$(plandraftmsg)" "select(.run == 2) | .role == \"user\" and .text == \$x" "$PLANS/$p3/messages.jsonl" > /dev/null \
-      && grep -qF "$(head -n 1 "$PLANFORM")" "$PLANS/$p3/runs/2.prompt" && echo p3form
+      && grep -qF "$(head -n 1 "$PLANFORM")" "$PLANS/$p3/runs/2.$(jq -r .runId "$PLANS/$p3/plan.json").prompt" && echo p3form
     # Bug it catches (#3901): structural plandraftsave() reasons like "the answer has no plan block" were dropped on retry.
     x4="Your last draft failed this check: the answer has no plan block. Write the plan and its issues again so that this check passes."
     jq -e --arg x "$x4"$'\''\n\n'\''"$(plandraftmsg)" "select(.run == 2) | .role == \"user\" and .text == \$x" "$PLANS/$p4/messages.jsonl" > /dev/null \
-      && grep -qF "$x4" "$PLANS/$p4/runs/2.prompt" && echo p4fmt'
+      && grep -qF "$x4" "$PLANS/$p4/runs/2.$(jq -r .runId "$PLANS/$p4/plan.json").prompt" && echo p4fmt'
   [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'p1line p1prompt p2none p3form p4fmt' ] \
     || fail "plan draft after a failed filing check did not put its reason, cut at 600, before the draft's message in the turn's line and prompt, a resume after another failure got such text or a new line, or a resume of a draft stored without the rules of form was not sent them (exit $RC): $(cut -c 1-300 "$T/$CASE/run.out")"
 }

@@ -23,6 +23,15 @@ occlis() { # [opencode models json, default ["prov/mod-1"]]
   printf '{"at":%d,"clis":{%s},"px":false,"seen":[%s]}\n' "$EPOCHSECONDS" "${clis[*]}" "${seen[*]}" > "$ST/clis.json"
 }
 
+# A fresh report of the CLIs (occlis()) that gives the models of the case's builder and reviewer seats: names() then asks no CLI
+# for its models, whose stub would print to the session's output and record a call of its own, and a judge can still be
+# picked (with no model in the report there is none). Bug: main was red once names() asked each CLI (#4037).
+seedclis() {
+  occlis null
+  jq -e --slurpfile c "$ST/control.json" 'reduce ($c[0] | .model, .reviewer) as $seat (.; .clis[$seat.cli] += [$seat.model])' \
+    "$ST/clis.json" > "$ST/clis.new" && mv "$ST/clis.new" "$ST/clis.json" || fail "could not add the seats' models to the CLIs' report"
+}
+
 # Base OpenCode fixture ($FIXTURE.oc, built once per run via template()): main, origin, stub with the OpenCode stub and
 # GO review, issue #7, control.json set to opencode:prov/mod-1 at no effort, and pack template with
 # Shared OpenCode fixture helper.

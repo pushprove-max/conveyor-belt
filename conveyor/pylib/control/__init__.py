@@ -60,7 +60,7 @@ and lib/paths.sh have to work it out, its texts as they have them:
   python3 -S -m pylib.control <state folder> ask <question> <key>=<value>...
   seats a= c= n= e= pick= picks=          seat(): the builder's, reviewer's, judge's, fix's and testFix's seats, each
                                           as JSON ("": none) and ended by a NUL; exit 1 where its input fails
-  catalog report= models0=                modelcatalog()'s per-CLI catalogue, as JSON; exit 1 where it fails
+  catalog report=                        modelcatalog()'s per-CLI catalogue, as JSON; exit 1 where it fails
   settings a= c= e= h=                    modelsettings()'s answer, as JSON; null where it fails
   route host= pack= cli= role= now=       proxyroute(): proxy, subscription, or nothing
   routekey route= settings= service= cwd= routekey(): the key, where it was found, and the variable for the shell to
@@ -176,7 +176,7 @@ def account(q, mine, why):
 QUESTIONS = {
     "seats": (("a", "c", "n", "e", "pick", "picks"),
               lambda q, mine: (nul("" if x is None else core.dump(x) for x in seats.seats(q["a"], q["c"], q["n"], q["e"], q["pick"], q["picks"])), 0)),
-    "catalog": (("report", "models0"), lambda q, mine: (line(seats.catalog(q["report"], q["models0"])), 0)),
+    "catalog": (("report",), lambda q, mine: (line(seats.catalog(q["report"])), 0)),
     "settings": (("a", "c", "e", "h"), lambda q, mine: (settings(q), 0)),
     "route": (("host", "pack", "cli", "role", "now"),
               lambda q, mine: (line(routes.route(mine(q["host"]), q["pack"], q["cli"], q["role"], q["now"])), 0)),

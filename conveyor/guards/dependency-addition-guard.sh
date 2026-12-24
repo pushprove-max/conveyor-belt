@@ -126,6 +126,18 @@ check_npm_ci_dirs() { # <ci_dirs>
   done <<<"$1"
 }
 
+# Never skip a guarded subcommand as the possible value of an unknown flag.
+has_option_value() {
+  case "$1" in
+    --fetch-timeout|--fetch-retries|--maxsockets|--proxy|--https-proxy|--cafile|--otp|--depth|--allow-insecure-host) return 0 ;;
+    *=*|--no-*|--silent|--verbose|--global|-g|-s|-q|-v) return 1 ;;
+  esac
+  case "$2" in
+    ''|-*|install|i|add|ci|pkg|pip|run) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
 check_npm_cmd() { # <ci_only> <argv...>
   local ci_only=$1 prog=${2##*/} i d to ci_dirs prefix='' sub=''
   shift 2
@@ -156,7 +168,9 @@ check_npm_cmd() { # <ci_only> <argv...>
       --workspace|-w|--registry|--loglevel|--cache|--userconfig|--omit|--include|--tag|--location|--install-strategy|--access|--globalconfig|--script-shell|--before|--os|--cpu|--libc)
         i=$((i + 1)); continue ;;
       --) i=$((i + 1)); [ $i -le $# ] && sub=${!i}; break ;;
-      -*) continue ;;
+      -*) local next=$((i + 1))
+          if has_option_value "$a" "${!next-}"; then i=$next; fi
+          continue ;;
       *) sub=$a; break ;;
     esac
   done
@@ -234,7 +248,8 @@ check_install_cmd() { # <argv...>
           --) return 0 ;;
           --directory|--project|--config-file|--cache-dir|--python|-p|--color|--index|--default-index|--index-url|--extra-index-url)
             i=$((i + 2)) ;;
-          -*) i=$((i + 1)) ;;
+          -*) i=$((i + 1))
+              if has_option_value "$a" "${!i-}"; then i=$((i + 1)); fi ;;
           add) collect_pkg_args plain "${@:$((i + 1))}"; return 0 ;;
           pip)
             for ((i = i + 1; i <= $#; i++)); do

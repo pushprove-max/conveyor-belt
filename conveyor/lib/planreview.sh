@@ -85,9 +85,10 @@ prvartifact() {
   [[ $2 == decision || $2 == mockup ]] || { plandie "an artifact is a decision or a mockup, not $2; nothing changed"; return; }
   [[ $3 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { plandie "\"$3\" is no artifact name: letters, digits, dots, dashes and underscores, 64 at most; nothing changed"; return; }
   m=$(prvread "$4" "the artifact file") || return
-  planlocked "$1" prvput "$1" "$2" "$3" "$m"
+  planlocked "$1" prvput "$1" "$2" "$3" "$m" --check
 }
-# <id> <kind> <name> <text>: the artifact written, then one more planRev (and draftRepair cleared for decision/batch)
+# <id> <kind> <name> <text> [--check]: plan artifact checks the changed draft under the same lock.
+# Write the artifact, then one more planRev (and draftRepair cleared for decision/batch)
 # and the latest round stale, and for a decision
 # the record's ground complete when its live run has its worktree (plangrounded(), lib/planrun.sh); nothing when its
 # text is as it was. The caller holds the plan's lock. The text is written first to .<name>.<pid>, a name the readers
@@ -98,7 +99,16 @@ prvput() {
   if [ -f "$f" ] && [ "$(<"$f")" = "$4" ]; then echo "conveyor: plan $id: the $2 $3 is as it was; nothing changed"; return 0; fi
   mkdir -p "${f%/*}" && printf '%s\n' "$4" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
   [ "$2/$3" != decision/batch ] || filt='del(.draftRepair)'
-  plansave "$id" "$filt" && rev=$(jq -r .planRev "$PLANS/$id/plan.json") || return 1
+  local batch=$PLANS/$id/artifacts/decision/batch b points=''
+  if [ "${5:-}" = --check ] && [ -f "$batch" ]; then
+    if [ "$2/$3" = decision/batch ] || ! b=$(pfbatch "$batch") || [ -z "$b" ] ||
+      jq -e --arg path "$2/$3" '
+      $path == ("decision/" + .plan) or $path == ("mockup/" + .mockup)' <<<"$b" >/dev/null; then
+      points=$(pfdraftcheck "$id") || return 1
+      filt+=' | .draftPoints = $points[0]'
+    fi
+  fi
+  plansave "$id" "$filt" --slurpfile points <(printf '%s' "$points") && rev=$(jq -r .planRev "$PLANS/$id/plan.json") || return 1
   [ "$2" != decision ] || plangrounded "$id" || return 1
   prvstale "$id" "the $2 $3 changed: planRev $rev" || return 1
   echo "conveyor: plan $id: the $2 $3 stored; planRev $rev"
@@ -379,7 +389,7 @@ prvblind() {
 # <exit> <errors>: why a seat whose CLI ended with that exit failed, "" when it did not.
 prvwhy() {
   if [ "$1" = 124 ]; then echo "the seat took more than $PLANLIMIT seconds"
-  elif [ "$1" != 0 ]; then echo "exit $1: $(tail -n 5 <<<"$2" | cut -c1-300)"; fi
+  elif [ "$1" != 0 ]; then echo "exit $1: $(cliwords "$2" | tail -n 5)"; fi
 }
 # <id> <round> <seat json> [<output file>]: the seat's spend, from its output (seats/<seat>.out when no file is
 # given), added to the ledger; then a Codex seat's session file (rollout()) removed, so no seat after it can read it.
@@ -508,8 +518,9 @@ PRVEND='$jf[0] as $j | $ff[0] as $f | ($j.seats | map(select(.role == "reviewer"
   | ($j.verdicts | map({key: .finding, value: .}) | from_entries) as $v | ($f | map({key: .id, value: (.seat | tostring)}) | from_entries) as $by
   | (reduce ($j.verdicts[] | .finding as $a | (.same // [])[] | [$a, .], [., $a]) as $e ({}; .[$e[0]] += [$e[1]])) as $nb
   | def grown: [.[], ($nb[.[]] // [])[]] | unique;
-  . + {state: "done", pid: null, pstart: null, seats: $j.seats,
-    consensus: {of: $of, ok: ($r | map(select(.status == "ok")) | length), failed: ($r | map(select(.status == "failed")) | length)},
+  ($r | map(select(.status == "ok")) | length) as $ok
+  | . + {state: (if $ok == 0 then "failed" else "done" end), pid: null, pstart: null, seats: $j.seats,
+    consensus: {of: $of, ok: $ok, failed: ($r | map(select(.status == "failed")) | length)},
     findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] | until(. as $g | grown == $g; grown)) as $g
       | . + {verdict: ($x.verdict // null), judgeWhy: ($x.why // null), consensus: {raised: ([$g[] | $by[.]] | unique | length), of: $of}, disposition: null, decided: 0}))}'
 # A round's end by plan stop (prvreview(), prvhalt()): stopped, and each seat that had not ended skipped.
@@ -559,7 +570,7 @@ prvreview() {
   return "$rc"
 }
 # The round of prvreview() once its worktree is made, in prvreview()'s locals: each reviewer's prompt, the reviewers
-# and the Judge run and priced, and the round saved done (PRVEND) or stopped (PRVSTOP, exit 143).
+# and the Judge run and priced, and the round saved done or failed (PRVEND) or stopped (PRVSTOP, exit 143).
 prvseated() {
   mapfile -t ss < <(jq -c '.[] | select(.role == "reviewer")' <<<"$seats")
   for x in "${ss[@]}"; do
@@ -682,7 +693,7 @@ prvset() {
   [ "$n" -gt 0 ] || { plandie "plan $id has no review; nothing changed"; return; }
   [ -z "${5:-}" ] || [ "$5" = "$n" ] || { plandie "review round $5 of plan $id is not its latest (round $n): read the review again; nothing changed"; return; }
   d=$PLANS/$id/reviews/$n; r=$(<"$d/round.json") || return 1
-  jq -e '.state == "done"' <<<"$r" > /dev/null || { plandie "review round $n of plan $id has not ended well; nothing changed"; return; }
+  jq -e "$PRVDONE" <<<"$r" > /dev/null || { plandie "review round $n of plan $id has not ended well; nothing changed"; return; }
   jq -e "$PRVSTALEACCEPT"'(.stale | not) or stalebyaccept' <<<"$r" > /dev/null \
     || { plandie "review round $n of plan $id is stale ($(jq -r .staleWhy <<<"$r")): review the plan again; nothing changed"; return; }
   IFS=, read -r -a fs <<<"$2"
@@ -721,9 +732,11 @@ prvset() {
       | {round: $n, finding: .id, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$x" || return 1
   echo "conveyor: plan $id: finding $2 of review round $n: $3"
 }
+# Older rounds may lack consensus or say done when no reviewer answered.
+PRVDONE='.state == "done" and (.consensus == null or (.consensus.ok | type == "number" and . >= 1))'
 # <id>: only a completed review replaces the previous verdict, even after a stop or failure.
 prvcompleted() {
-  jq -nc 'reduce (inputs | select(.state == "done")) as $r ({round:0, findings:[]};
+  jq -nc 'reduce (inputs | select('"$PRVDONE"')) as $r ({round:0, findings:[]};
       if $r.round > .round then $r else . end)' "$PLANS/$1"/reviews/*/round.json
 }
 prvblockers() {

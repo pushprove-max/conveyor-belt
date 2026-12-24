@@ -70,7 +70,8 @@ t_guardleaders() {
   ctl guard 70 >/dev/null
   loop health | jq -e --arg t "$reset" '.guard | [.window,.account,.reading,.at,.fiveHourAt,.fiveHourReading,.fiveHourResetsAt]
     == ["seven_day","first",70,70,80,85,$t]' >/dev/null || fail "weekly hold lost priority or burst details"
-  ctl guard off >/dev/null && ctl reviewer default >/dev/null && ctl card 10 reviewer claude-sonnet-5-5 >/dev/null || fail "card seat refused"
+  # The session stubs offer no models. Only issue 10 should use the second Claude account.
+  ctl guard off >/dev/null && ctl reviewer codex gpt-a >/dev/null && ctl card 10 reviewer claude-sonnet-5-5 >/dev/null || fail "card seat refused"
   fx_in 'c=$(ctl) && [ "$(state "$c" "$(guardread "$c")")" = running ] && cardheld "$c" 10'
   [ "$RC" = 0 ] || fail "card reviewer burst did not hold just its issue"
   # The minute sample dropped the wait cause when the queue called it the usage guard.

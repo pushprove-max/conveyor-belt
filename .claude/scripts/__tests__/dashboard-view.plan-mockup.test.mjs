@@ -13,7 +13,7 @@ async function page(plan) {
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
   w.fetch = (url, opt) => {
-    if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
+    if (opt?.method === 'POST' && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
       if (url.endsWith('/resume')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Its CLI still runs') });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
@@ -143,7 +143,7 @@ test('switching source tabs or picking another issue while a start error note sh
 
   // Picking issue #2 calls api.edited() -> rebar() then api.paint(): composer must switch to #2 and clear the note field.
   $(w, '#gh-2').click();
-  assert.equal($(w, '#gh-sel-num').textContent, '#2', 'issue selection repainted to #2');
+  assert.equal($(w, '#gh-sel-num').textContent, 'sample#2', 'issue selection repainted to sample#2');
   assert.equal($(w, '#gh-refine-note').value, '', 'refine note reset for newly picked issue');
   assert.equal($(w, '#plan-bar').hidden, true, 'bar note cleared');
 

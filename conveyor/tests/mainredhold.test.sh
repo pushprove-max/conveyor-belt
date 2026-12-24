@@ -21,7 +21,7 @@ redholdsetup() { setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo seven >> a.txt' b.
 redholdcard() { # <commands> <times>; after redholdsetup
   fx_in 'cd "$R"; LOOPFIX=1 c=c7 n=7 wt=$FXWT issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" me=$$ cmsg=x mainsec=0 waitsec=0 behind="[]" LIVE=0.2
     lintgate() { return 0; }; checks() { :; }; treecheck() { :; }; testedhere() { return 1; }
-    turntake() { :; }; tests() { echo own >> "$T/$CASE/own"; return 0; }
+    tests() { echo own >> "$T/$CASE/own"; return 0; }
     [ -n "${REALSETTLE:-}" ] || settle() { return 0; }; s=$(git rev-parse "refs/heads/$BRANCH"); '"$1"'
     for i in $(seq '"$2"'); do go=end; cardtest; echo "pass $i: go=$go tests run $(cat "$T/$CASE/own" 2>/dev/null | wc -l)"; done'
 }
@@ -189,7 +189,7 @@ redclose() { jq -c '.reds[0].card = "cfix"' "$MAINRED" > "$MAINRED.new" && mv "$
 # The stubs around settle() for a card at its claim, run in fx_in's shell: it waits on card c8 until the case frees it
 # with $T/$CASE/free; a run of its own tests writes a line to $T/$CASE/own.
 redsettlestubs() {
-  claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; turnfree() { :; }; began() { :; }; capowed() { :; }
+  claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; began() { :; }; capowed() { :; }
   checks() { return 0; }; tests() { echo own >> "$T/$CASE/own"; return 0; }; record() { :; }; testrulespass() { :; }
   testrec() { echo "{}"; }; firstrun() { echo "{}"; }; slowrec() { echo "{}"; }; slowtests() { :; }
 }
@@ -236,7 +236,7 @@ t_mainredholdstale() {
   local -x REALSETTLE=1 # read by redholdcard(): the real settle(), not its stub
   redholdsetup
   redholdwaits 'mainred c1 "a.test: one" a.test "$s"; echo "{\"issue\":7}" > "$wt.ready"
-      claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; turnfree() { :; }; began() { :; }; capowed() { :; }
+      claim() { [ -e "$T/$CASE/free" ] || echo "{\"on\":\"c8\",\"paths\":[\"a.txt\"]}"; }; began() { :; }; capowed() { :; }
       record() { :; }; testrulespass() { :; }; testrec() { echo "{}"; }; firstrun() { echo "{}"; }; slowrec() { echo "{}"; }; slowtests() { :; }
       tests() { git -C "$wt" rev-parse HEAD >> "$T/$CASE/own"; return 0; }' redstalewait
   [ "$(grep '^pass' "$T/$CASE/run.out")" = "$(printf '%s\n' 'pass 1: go=again tests run 0' 'pass 2: go= tests run 1')" ] \

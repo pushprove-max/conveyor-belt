@@ -148,7 +148,7 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                # that run and its fix apart from the Test step's. So too the start line of the review gate's lint before the first review
                # (lintgate(), lib/lint.sh): the track keeps that card on the step it reached, not on Land.
                before: (if .step == "test" or (.step == "start" and (.of == "test" or .of == "lint")) then .before else null end),
-               # A start line of a wait (caphold(), releasewait(), landwait()): what it waits for, so the running hours
+               # A start line of a wait (caphold(), releasewait()): what it waits for, so the running hours
                # (rates(), jq/metrics.jq) leave the wait out.
                waitFor: (if .step == "start" then .waitFor else null end),
                # The waits a line holds, each {name, sec}, on every line that may hold them (HOLDSWAITS, lib/waits.sh):

@@ -116,7 +116,7 @@ ncf_run() {
     tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" '"${1:-}"'
     settle() { return 0; }; redbrief() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 1; }; mutstep() { return 0; }
-    orderfix() { :; }; giveway() { :; }; turnfree() { :; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
+    orderfix() { :; }; giveway() { :; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
     verdicts() { echo "{\"verdicts\":[]}"; }; hiddentest() { return 0; }; keepbody() { :; }
     cardland() { echo landed > "$T/$CASE/landed"; go=end; return 0; }
     session() { printf "%s" "$2" > "$T/$CASE/prompt"; echo "{}"; }

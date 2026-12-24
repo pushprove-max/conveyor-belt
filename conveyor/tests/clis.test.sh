@@ -14,11 +14,12 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The setup of a CLI case: one folder a CLI, so a case puts each on PATH or leaves it off (on <cli>...: that PATH).
 # Each stub lists the models it has registered as the real CLI does: Codex its catalog as JSON (`codex debug models`,
 # $STUB/codex-models; a model it hides from users among them), OpenCode one <provider>/<model> a line (`opencode
-# models`, with a line that is no model), Claude Code none. Asked anything else, Codex and Claude are lib.sh's stubs,
+# models`, with a line that is no model), Claude Code its initialize reply. Other calls use lib.sh's stubs,
 # Codex keeping its arguments ($STUB/codex-args). No other folder of PATH holds any of the three.
 clisetup() { # <issues json>
   local d np=''
   setup "$1"; CLIDIR=$T/$CASE/cli
+  rm -f "$ST/clis.json" || fail "the setup report of the CLIs could not be removed" # these cases are about the report itself: the engine makes it
   mkdir -p "$CLIDIR/claude" "$CLIDIR/codex" "$CLIDIR/opencode"; mv "$STUB/claude" "$CLIDIR/claude/claude"; mv "$STUB/codex" "$STUB/codex-review"; rm "$STUB/opencode"
   echo '{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"},{"slug":"gpt-b","visibility":"list"}]}' > "$STUB/codex-models"
   # Each stub names the case's STUB itself: with test.shellAccel the snapshot daemon runs it, and the daemon has not
@@ -110,17 +111,29 @@ EOF
   [[ $out == *"FAIL antigravity guard"* ]] || fail "missed the finish denial: $out"
 }
 
-# Bug: the Board's seat lists came from a pack list instead of the installed CLIs and built-in MODELS0.
-# Here the report names the CLIs on PATH and the models each one lists (Claude Code, which lists none, with null);
-# each seat's `models` object holds the full catalogue by CLI (no `allowed` key), with reported models first then
-# built-in MODELS0; a CLI taken off PATH is gone from the snapshot at once; and a report CLI_TTL old is read again.
+# Research used expired models and repeated the probe fault when a CLI had never answered.
+t_clisresearch() {
+  local out
+  clisetup '[]'
+  export PATH; PATH=$(on codex)
+  echo '{"at":0,"clis":{"codex":["old"]}}' > "$ST/clis.json"
+  out=$(loop lane research create --cli codex --model old --effort high 2>&1) && fail "accepted expired model"
+  [[ $out == *"Model old is not offered by codex"* ]] || fail "did not refresh Codex: $out"
+  rm "$ST/clis.json"
+  echo '{}' > "$STUB/codex-models"
+  out=$(loop lane research create --cli codex --model old --effort high 2>&1) && fail "accepted missing report"
+  [[ $out == *"codex did not give its models:"*"conveyor.sh clis"* && $out != *"codex did not give"*'codex did not give'* ]] \
+    || fail "missing or repeated Codex fault: $out"
+}
+
+# Bug: the Board added built-in models and kept CLIs off PATH. Check the menu and a refresh after CLI_TTL.
 t_clislist() {
   clisetup "[$(issue 7 2026-01-01)]"
   export PATH; PATH=$(on claude codex opencode)
   [ ! -e "$ST/clis.json" ] || fail "the case did not start with no host's report"
   out=$(loop snapshot --fresh | jq -c '.modelSettings | [.builder.clis, .reviewer.clis.opencode, .judge.clis],
     [(.builder | has("allowed") | not), (.builder.models.claude | length > 0), (.builder.models.codex | index("gpt-a") == 0), (.judge.models | has("codex"))]') || fail "snapshot exited non-zero"
-  [ "$(sed -n 1p <<<"$out")" = '[{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}},{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]},{"claude":{"models":null,"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}}]' ] \
+  [ "$(sed -n 1p <<<"$out")" = '[{"claude":{"models":["claude-new","claude-a"],"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}},{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]},{"claude":{"models":["claude-new","claude-a"],"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}}]' ] \
     || fail "a snapshot on a host with no report does not offer each seat the installed CLIs and the models they list (the judge the reviewer's Codex too): $out"
   [ "$(sed -n 2p <<<"$out")" = '[true,true,true,true]' ] || fail "the seats did not expose models by CLI without allowed: $out"
   [ "$(jq -c .clis.codex "$ST/clis.json" 2>/dev/null)" = '["gpt-a","gpt-b"]' ] || fail "the snapshot did not keep the host's report: $(cat "$ST/clis.json" 2>&1)"
@@ -132,8 +145,26 @@ t_clislist() {
   jq -c '.at = 0' "$ST/clis.json" > "$ST/clis.old" && mv "$ST/clis.old" "$ST/clis.json" || fail "the host's report was not aged"
   out=$(loop snapshot --fresh | jq -c .modelSettings.reviewer.clis.codex.models) || fail "snapshot exited non-zero"
   [ "$out" = '["gpt-c"]' ] || fail "a snapshot with a report CLI_TTL old did not read Codex's models again: $out"
+  # New sessions missed new Claude IDs and offered models absent from the refreshed Board report.
+  (
+    HERE=$SRC/lanes
+    export CONVEYOR_STATE_DIR=$ST
+    . "$HERE/research-model.sh"
+    research_host_models claude | jq -e '. == ["claude-new","claude-a"]' >/dev/null || fail "Research missed Claude models"
+    research_host_models codex | jq -e '. == ["gpt-c"]' >/dev/null || fail "Research kept dropped Codex models"
+    research_host_models antigravity 2>/dev/null && fail "Research offered unreported Antigravity models"
+    "$BOARDPY" -I - "$SRC" "$R" "$CONVEYOR_STATE_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/../.claude/scripts")
+from dashboard_server import _term_foreman
+models, _, _ = _term_foreman.term_cli_catalog(sys.argv[2], {"stateDir": sys.argv[3], "stateOwner": None})
+assert models["claude"] == ["claude-new", "claude-a"], models
+assert models["codex"] == ["gpt-c"], models
+assert models["antigravity"] == [], models
+PY
+  ) || fail "new session lists differ from the Board report"
   echo '{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"}]}' > "$STUB/codex-models"
-  [ "$(loop clis)" = '{"claude":null,"codex":["gpt-a"],"opencode":["prov/m-1","other/vendor/m-2"]}' ] \
+  [ "$(loop clis)" = '{"claude":["claude-new","claude-a"],"codex":["gpt-a"],"opencode":["prov/m-1","other/vendor/m-2"]}' ] \
     || fail "the host's report is not each installed CLI with the models it lists, read afresh: $(loop clis)"
   [ ! -e "$STUB/opencode-ran" ] || fail "a snapshot ran OpenCode for something other than its models"
 }
@@ -290,7 +321,9 @@ firstseat() {
   local -A rcli=()
   . "$HERE/lib/setup.sh"
   echo '{"claudeProxy":{},"codexProxy":{}}' > "$HOST"
+  # First setup skipped route questions when Claude had not yet listed its models.
   routeask || return 1
+  jq '{clis:{claude:[.model.model],codex:["gpt-a","gpt-b"]}}' <<<"$CTL0" > "$ST/clis.json" || return 1
   # Bug caught (#3917 E1): default control record (gpt-6.1-sol, no cli) stayed on codex when codex was absent.
   printf '%s %s ' "${rcli[reviewer]}" "$(seat reviewer "$CTL0" | jq -r .agent)"
   PATH=$(on claude codex)
@@ -298,20 +331,21 @@ firstseat() {
   echo "${rcli[reviewer]} $(seat reviewer null | jq -r .model)"
 }
 
-# Bug (#3917): a pack with a narrow legacy allowed list hid built-in Claude models or reported CLI models,
+# Bug (#3917): a pack with a narrow legacy allowed list hid reported CLI models,
 # or refused unlisted models on control actions.
 t_clisdefaults() {
   clisetup "[$(issue 7 2026-01-01)]"
   export PATH; PATH=$(on claude codex opencode)
   local agy=$CLIDIR/agy; mkdir -p "$agy"
   # stub: Antigravity model lister for #3917 catalogue test.
-  printf '#!/usr/bin/env bash\n[ "$1" = models ] || exit 1\necho "gem-stub-1 Stub"\n' > "$agy/agy"; chmod +x "$agy/agy"
+  printf '#!/usr/bin/env bash\n[ "$1" = models ] || exit 1\necho "gem-stub-1 Stub"\necho "gem-stub-2-high Stub"\n' > "$agy/agy"; chmod +x "$agy/agy"
   export PATH="$agy:$PATH"
   tune '.models = {allowed: {claude: ["claude-old-only"]}}'
-  # Done-when #1: snapshot offers every built-in Claude model plus reported Codex, OpenCode and Antigravity models.
-  local m0; m0=$(sed -n "s/^MODELS0='\(.*\)'/\1/p" "$SRC/lib/paths.sh")
-  out=$(loop snapshot --fresh | jq -c --argjson m0 "$m0" '.modelSettings | [.builder, .reviewer, .judge] | map(
-    [(.models.claude == $m0.claude), (.models.codex | index("gpt-a") != null), (.models.opencode | index("prov/m-1") != null), (.models.antigravity | index("gem-stub-1") != null)])') || fail "snapshot failed"
+  # A reported effort slug used to leave its base model marked as unreported.
+  loop control model antigravity gem-stub-2 high >/dev/null || fail "could not select the base model"
+  out=$(loop snapshot --fresh | jq -ce '.modelSettings | select(.builder | .model == "gem-stub-2" and .effort == "high" and .notReported == null)
+    | [.builder, .reviewer, .judge] | map(
+    [(.models.claude == ["claude-new","claude-a"]), (.models.codex == ["gpt-a","gpt-b"]), (.models.opencode | index("prov/m-1") != null), (.models.antigravity | index("gem-stub-1") != null)])') || fail "snapshot lost or flagged the base model of gem-stub-2-high"
   [ "$out" = '[[true,true,true,true],[true,true,true,true],[true,true,true,true]]' ] || fail "legacy allowed list hid models: $out"
   # Done-when #2: control actions accept models in no list and save cli.
   loop control model claude claude-new-99 high >/dev/null || fail "control model refused unlisted"
@@ -339,14 +373,20 @@ t_clisdefaults() {
   out=$(loop control model claude claude-new-99 bogus 2>&1); [ $? = 2 ] || fail "unsupported effort not refused: $out"
 }
 
-# Neon must be selectable from MODELS0 when agy is installed and with no model list.
-t_clisneon() {
+# A CLI that never answered used to get built-in choices and no diagnostic.
+t_clisfault() {
   clisetup '[]'
-  local agy=$CLIDIR/agy; mkdir -p "$agy"
-  # stub: agy with no model list falls back to MODELS0.
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$agy/agy"; chmod +x "$agy/agy"
-  PATH="$agy:$(on claude)" fx_in 'modelcatalog choices && jq -e ".antigravity == [\"gemini-4-neon-low\",\"gemini-4-neon-medium\",\"gemini-4-neon-high\",\"gemini-4-neon-xhigh\"]" <<<"$choices"'
-  [ "$RC" = 0 ] || fail "missing Neon choices: $(cat "$T/$CASE/run.out")"
+  export PATH; PATH=$(on claude)
+  local dir=$CLIDIR/claude out
+  echo broken > "$dir/models.out"
+  out=$(loop clis 2>&1)
+  [[ $out == *"claude did not give its models:"* && $out == *'"claude":null'* ]] || fail "clis hid unreadable output: $out"
+  touch "$dir/models.fail"
+  out=$(loop snapshot --fresh | jq -c .modelSettings.builder)
+  jq -e '.models.claude == [] and .clis.claude.models == null and .clis.claude.read == null
+    and (.clis.claude.fault | contains("claude did not give its models: claude exited with status 7"))' <<<"$out" || fail "failed retry: $out"
+  out=$(cd "$R" && loop doctor --no-project-commands 2>&1)
+  [[ $out == *"claude did not give its models: claude exited with status 7"* ]] || fail "doctor hid the fault: $out"
 }
 
 # A Claude-only host dropped the login for the Codex reviewer the container installs.
@@ -380,8 +420,8 @@ t_clinull() {
     || fail "seatwait for a codex seat, on a report with clis.codex null and no codex installed, did not fail at once: $(cat "$STUB/eng.out"); pauses: $(cat "$STUB/slept" 2>&1)"
 }
 
-# Bug (#1516): Claude Code lists no models, so a report of an engine before seen wrote has clis.claude: null whenever it
-# is installed, and seatwait() dropped that key as a CLI never listed. A Claude Code that left PATH for a moment during
+# Bug (#1516): engines before seen wrote clis.claude: null for an installed Claude Code.
+# seatwait() dropped that key as a CLI never listed. A Claude Code that left PATH for a moment during
 # an update then failed the step at once, where a Codex seat would have waited. Here, on such a report with no Claude
 # Code on PATH, a claude seat is checked SEAT_TRIES times, a pause each, before it fails.
 t_cliclaudenull() {
@@ -449,28 +489,28 @@ t_clibuildwake() {
     || fail "two cards that waited for claude in their build, with the cap at 1, were not both woken and counted against the cap: $(cat "$STUB/eng.out")"
 }
 
-# Bug it catches (R245): hostclis() wrote the new host's report to "$CLIS.$$", and $$ is the same in every card's
-# subshell, so two cards reading the CLIs at once shared that file: the second card's write emptied it, and the first
-# card's mv then made CLIS that empty file. Here card A (a subshell) writes its report and stops at its mv; card B (a
-# second subshell of the same shell, so the same $$) opens its own report for writing and stops before it writes; A's
-# mv then runs. The CLIS that mv makes must hold A's report. The two stop through mv and jq stubs in their own subshells:
-# no other way holds each call at its point in the real hostclis().
+# Concurrent writers used to empty the report. Pause a failing read while a second caller publishes
+# a good list. Its models and timestamp must survive the failure and reach the menu together.
 t_clisparallel() {
-  clisetup "[$(issue 7 2026-01-01)]"
+  clisetup '[]'
   export PATH; PATH=$(on claude)
-  mkfifo "$T/$CASE/atmv" "$T/$CASE/opened" "$T/$CASE/moved" || fail "the case's fifos were not made"
-  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
-  fx_in 'f=$T/$CASE
-    ( mv() { if [ "$1" = -f ] && [ "${3:-}" = "$CLIS" ]; then echo > "$f/atmv"; read -r < "$f/opened"; command mv "$@"; local r=$?
-          if [ -s "$CLIS" ]; then echo full; else echo empty; fi > "$f/published"; echo > "$f/moved"; return $r; fi; command mv "$@"; }
-      hostclis fresh > /dev/null ) &
-    read -r < "$f/atmv"
-    ( jq() { case "$*" in *"at: (now | floor)"*) echo > "$f/opened"; read -r < "$f/moved" ;; esac; command jq "$@"; }
-      hostclis fresh > /dev/null ) &
-    wait'
-  [ "$(cat "$T/$CASE/published" 2>&1)" = full ] \
-    || fail "with two hostclis fresh calls of one \$\$ (card A at its mv, card B with its report opened for writing), A's mv made CLIS an empty file: $(cat "$T/$CASE/published" 2>&1) $(cat "$T/$CASE/run.out")"
-  jq -e '.clis == {claude: null}' "$ST/clis.json" > /dev/null || fail "after the two hostclis fresh calls, CLIS is not the host's report: $(cat "$ST/clis.json" 2>&1)"
+  local dir=$CLIDIR/claude out stamp pid
+  mkfifo "$dir/start" "$dir/resume"
+  loop clis > "$dir/first" 2>&1 & pid=$!
+  read -r < "$dir/start"
+  rm "$dir/start"
+  loop clis >/dev/null || fail "second read failed"
+  stamp=$(jq -er .read.claude "$ST/clis.json") || fail "missing read time"
+  echo go > "$dir/resume"
+  wait "$pid" || fail "failed probe lost the report"
+  jq -e '.clis.claude == ["claude-new","claude-a"] and .faults.claude' "$ST/clis.json" || fail "lost concurrent success"
+  touch "$dir/models.fail"
+  out=$(loop snapshot --fresh | jq -c .modelSettings.builder)
+  jq -e --arg stamp "$stamp" '.models.claude == ["claude-new","claude-a"] and .clis.claude.read == ("read " + $stamp)
+    and (.clis.claude.fault | startswith("claude did not give its models:")) and .model == "m"
+    and .notReported == "not reported by claude"' <<<"$out" || fail "wrong menu after failed read: $out"
+  rm "$dir/models.fail"
+  loop snapshot --fresh | jq -e '.modelSettings.builder.clis.claude.fault == null and .modelSettings.builder.model == "m"' || fail "retry changed seat or kept fault"
 }
 
 # Bug it catches: `control judge light <model>` checked the model against the host's report as it stood, so a model

@@ -308,7 +308,7 @@ allowed 'foreman check-issue /tmp/iss/$f.md --kind fix'
 for c in \
   'foreman.sh ask alpha foreman check-issue "$(gh issue create --title x --body-file b.md)"' \
   'foreman.sh ask alpha foreman check-issue <(gh issue create --title x --body-file b.md)' \
-  $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF' \
+  $'foreman.sh ask alpha foreman check-issue <<EOF\n$(gh issue create --title x --body-file b.md)\nEOF' \
   'foreman.sh ask alpha foreman check-issue /tmp/a.md && gh issue create --title x --body-file b.md' \
   $'foreman check-issue b.md # it\'s a draft\ngh issue create --title \'x\' --body-file b.md' \
   $'foreman check-issue b.md # %0aforeman check-issue \'\ngh issue create --title it\\\'s --body-file b.md' \
@@ -345,9 +345,65 @@ done
 # an example of a filing shown to the owner, which files nothing, made filed tell the Foreman to hold the issues it
 # filed. A here-document that bash runs (bash <<'EOF', cat piped to bash) or a line after its end still files.
 t_heredoc() {
-CASE=heredoc
+case_ heredoc
 local c ex=$'\nHere\'s an example:\ngh api repos/o/n/issues -f title=a --jq .number\nEOF'
 strict() { jq -cn --arg c "$1" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null; }
+# Printed examples and non-shell input triggered the hook. A shell or substitution can run the same words.
+# An unpiped group or a missed fi) used to make ordinary examples look executable.
+for c in "echo 'gh issue create'" 'printf "%s\n" "gh issue create" | cat' \
+  $'if [ -f b.md ]; then\necho \'next: gh issue create\'\nfi' \
+  $'for x in a; do\ncat > b.md <<\'EOF\'\ngh issue create\nEOF\ndone' \
+  $'N=$(if [ -f a ]; then echo 1; else echo 2; fi)\ncat > b.md <<\'EOF\'\ngh issue create\nEOF' \
+  $'cat > "$TMPDIR/b.md" <<\'EOF\'\ngh issue create\nEOF' \
+  $'cd x && cat > b.md <<\'EOF\'\ngh issue create\nEOF' \
+  $'mkdir -p d\ncat > d/b.md <<\'EOF\'\ngh issue create\nEOF' \
+  $'cat > a.md <<\'EOF\'\ntext\nEOF\ncat > b.md <<\'EOF\'\ngh issue create\nEOF' \
+  $'git commit -m "$(cat <<\'EOF\'\nfix: stop gh issue create refusals\nEOF\n)"' \
+  $'git commit -m "$(cat <<\'EOF\'\ngh issue create\nEOF\n)" && git status' \
+  $'tee out <<\'EOF\'\n$(gh issue create)\nEOF' \
+  $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF'; do
+  allowed "$c"
+  strict "$c"
+  [ "$?" = 1 ] || fail "strict did not return false for text; command: $c"
+done
+c="bash -c 'gh issue create'"
+strict "$c" || fail "strict missed a shell script; command: $c"
+# A comment inside eval must end with the script, before the next filing.
+c='eval "echo #"; gh issue create'
+strict "$c" || fail "a script comment hid a later filing; command: $c"
+c='echo $(bash -c "gh issue create")'
+strict "$c" || fail "strict missed a script in a substitution; command: $c"
+# Remote shells, stdin scripts and compound pipelines can run the example even after a separator.
+for c in "ssh host" "source /dev/stdin" ". /dev/stdin"; do
+  c+=$' <<\'EOF\'\ngh issue create\nEOF'
+  filing "$c"
+  strict "$c" || fail "strict missed a shell reading stdin; command: $c"
+done
+# A separator hid the enclosing runner. A quoted redirect also hid the filing after the closing quote.
+local file='gh issue create --title x --body-file b.md'
+# Function and time prefixes hid the group whose output goes to bash.
+for c in "eval 'gh issue create'" 'echo "$(gh issue create)"' "printf '%s' 'gh issue create' | cat | bash" \
+  "f() { cd x; echo '$file'; }; f | bash" "time { cd x; echo '$file'; } | bash" \
+  $'f() {\ncat <<\'EOF\'\n'"$file"$'\nEOF\n}; f | bash' \
+  $'while read -r l; do eval "$l"; done <<\'EOF\'\n'"$file"$'\nEOF' \
+  $'{\ncat <<\'EOF\'\n'"$file"$'\nEOF\n} | bash' \
+  $'eval "$(\ncat <<\'EOF\'\n'"$file"$'\nEOF\n)"' \
+  $'echo \'\ncat <<"EOF"\n\'; '"$file" \
+  $'git commit -m \'\ncat <<"EOF"\n\'; '"$file" \
+  $'git commit -m "$(cat <<\'EOF\'\ntext\nEOF\n)" && echo \'\ncat <<"true"\n\'; '"$file"$'\ntrue' \
+  "while true; do :; echo 'gh issue create'; done | bash" \
+  "if true; then :; echo 'gh issue create'; fi | bash" \
+  "{ cd x; echo '$file'; } | bash" "{ cd x; printf '%s' '$file'; } | bash" \
+  "bash <(true; echo 'gh issue create')" \
+  "eval \$(true; echo 'gh issue create')" \
+  "echo 'gh issue create' | ssh host" "echo 'issue create' | xargs gh" \
+  'echo "gh issue create" | while read -r l; do eval "$l"; done' \
+  "printf 'gh issue create' | { cat; } | bash" $'echo "gh issue create" | \nbash' \
+  $'sh <<EOF\ngh issue create\nEOF' $'tee out <<EOF\n$(gh issue create)\nEOF' \
+  $'cat <<EOF | bash\ngh issue create\nEOF' $'tee out <<EOF\ntext\nEOF\ngh issue create'; do
+  filing "$c"
+  strict "$c" || fail "strict missed an executable filing; command: $c"
+done
 strict "cat <<'EOF' >/dev/null$ex" && fail "the strict read read a filing in a cat here-document; command: cat <<'EOF' >/dev/null$ex"
 # Bug caught (self-heals list): textdoc took only a single-quoted word, so a "EOF" one was read as a filing.
 strict "cat <<\"EOF\"$ex" && fail "the strict read read a filing in a cat here-document with a double-quoted word; command: cat <<\"EOF\"$ex"

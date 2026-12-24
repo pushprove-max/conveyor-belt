@@ -125,7 +125,7 @@ terminal** to open the **New terminal** dialog. Use **Session** to pick **Forema
 non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`). **Fast lane** and **Research lane** start the selected
 lane session. **Research lane** enables **Claude Code**, **Codex**, **OpenCode** and **Antigravity** in **CLI**, and
 selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
-from every model the selected CLI offers on this host (`clis.json`, or the built-in defaults). OpenCode models keep
+from the models the selected CLI reported on this host (`clis.json`). OpenCode models keep
 their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
 **Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
 **Model** is **CLI default**. **Foreman** and **Fast lane** start on **CLI default** (no model flag). **Research lane**
@@ -215,6 +215,12 @@ local and remote sessions, the rail header shows each label separated by a comma
   pointer, the terminal uses WebGL when available, even on a laptop with a touch screen.
 - When you turn your phone, the terminal stays above the keyboard. It fits the screen 150 ms after the
   last size change.
+- If the terminal is visible and unlocked when you turn your phone, the Board checks the next 15 seconds.
+  If two frames are at least a second apart, the Board records the longest gap, time spent on long tasks
+  (if available), counts of fits and resize messages, bytes received, renderer, old and new window sizes,
+  browser name and version, and whether the terminal is inside the Board. It saves no terminal text or session
+  name. The Board keeps the last 200 records with their times in `term-perf.jsonl` beside `dashboard-auth.json`
+  in the Board state folder. Only the file owner can read or write it.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
   reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on a word
   to select it (wrapped rows count as one word) and show two drag handles and a **Copy** button above or below the
@@ -443,7 +449,7 @@ where they are). The machine head in Machine Pulse shows the machine's name unde
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
 that all projects use, of the machine's limit. With no limit for the machine, **Slots** shows only the count with no
 bar, and its hover text says there is no limit for the machine. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
-figures can differ. A card that runs its checks again in its landing turn counts while they run. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
+figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
 follows when steps have no price. Point at a measure to read its full words.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
 $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
@@ -1265,7 +1271,7 @@ If it loses the reply from the open-plan **Duplicate** dialog, it reads the plan
 **Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
 After you archive a plan, or delete a plan from its card, you have 5 seconds to click **Undo**.
 In **Trash**, click **Restore** to return the plan to its previous list.
-**Delete Forever** removes one plan and its screenshots permanently.
+**Delete Forever** opens a dialog that shows the plan name. If you confirm, the Board permanently deletes the plan, its saved drafts and its screenshots.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
 
 Use **+ Start New Plan** above the saved plans. A note under its heading explains that starting a plan reads the repository, proposes visual decisions and drafts issues, and that nothing writes to GitHub until you click **File**. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
@@ -1278,6 +1284,8 @@ Click **3. Draft & Review** to read the saved draft, revise it or run an optiona
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
+Conveyor saves a readable draft even when it fails a filing check. You can fix it in **Edit draft** over
+several saves. Run **Preflight** to check the changes. You can file only when all the checks pass.
 When a plan is open or targeted, its short title appears beside the plan steps.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
@@ -1286,6 +1294,7 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions, **Plan spend** and **Edit limit**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs and how to raise it. Click **Edit limit** on an idle plan to change its cost limit. Use the dollar field or the **+$5**, **+$10** and **+$25** buttons, then click **Save limit**. Both **Edit limit** and **Raise limit & continue** stay disabled while a run, review or filing is active or when the Board is read-only.
 
 In **New Idea**, write a plan brief. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start Planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
+Under **All projects**, choose a **Project** to load its GitHub issues. Changing the project clears the selected issue and its notes.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
 Pick an issue to read its formatted Markdown body in a scrollable box. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
@@ -1340,6 +1349,8 @@ Below the plan's spending cap, **Retry last turn** replaces **Stop**.
 If the CLI still runs, Conveyor refuses the retry. Choose **Stop** to stop the CLI.
 **Retry last turn** runs an unanswered turn again on the same plan. If you changed the **Planner** menus in the open plan, the retry uses that seat. You pay for the new run.
 Click **Stop** beside the planner run or review round to end it. Both can run at the same time.
+The Board sends **Stop** right away, even if it could not refresh the list. The host checks
+the plan revision and the run or round number. A newer run or round keeps running.
 You still pay for work already done. Only an admin can start, retry or stop a run.
 
 The confirmation dialog opens in the center of the screen and keeps your place on the page.
@@ -1355,6 +1366,9 @@ While you can see the Plan page, it reads the plan list again by itself. It read
 plan, a review or a filing runs, and every 30 seconds when nothing runs. While a run is active, it also keeps checking
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
+
+The Board follows the log of the open plan. You can open another plan and send it a turn while the first
+planner runs. When you return, the Board reads the log from where it stopped.
 
 In **2. Decisions**, click a question to open it. A check mark means you picked an option.
 If the planner gives a category, its label appears below the question. Technical, visual,
@@ -1418,7 +1432,7 @@ The summary uses `Benefit:`, then the first prose line under `## Cause` or `## W
 In Plan Markdown, headings, blockquotes, strikethrough, task-list checkboxes and scrollable tables render as formatted text. `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code and fenced blocks render in upright monospace. Task summaries format bold, italic, strikethrough and inline code too.
 The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
-If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
+If the plan has a linked issue, click **Update GitHub Issue**. Check the project and issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
 
 **Review with Another Model** stays disabled with a tooltip until a current draft exists and no run is active, unless
@@ -1430,8 +1444,12 @@ tokens, or "No price (not listed)". Click **Run Optional Review**.
 The drawer stays open to show progress and findings. The start message clears when the Board sees that round
 or a later one for the same plan.
 Below the document title, you can see who is reviewing the plan, check the elapsed time or click **Stop review**.
-When the review ends, the document and the review button show how many findings are still open out of the total.
-**Stale** means you need a new review. A decision, note, mockup or accepted finding makes the last review stale. An edit or a new draft that changes the saved plan or issue batch also makes it stale. If the review failed or stopped, the document shows the reason.
+When the round ends as **done**, the document and the review button show the total number of findings and how many are still open.
+The drawer shows how many reviewers answered and why each failed or skipped seat gave no answer.
+If no reviewer answers, the round is marked **failed**. The drawer shows how many open P0 findings from the
+last completed round still block filing.
+The document shows a reason for a failed or stopped round only if Conveyor recorded one for the round itself.
+**Stale** means you need a new review. A decision, note, mockup or accepted finding makes the last review stale. An edit or a new draft that changes the saved plan or issue batch also makes it stale.
 Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as formatted Markdown. Hover over a finding to highlight the tasks it quotes.
 
@@ -3520,7 +3538,7 @@ issue number, as a link, and the issue title.
 - After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
   wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
   shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
-  "Checking that the change still fits main", "Lint", "Waiting for" and what it waits for (the landing turn, room
+  "Checking that the change still fits main", "Lint", "Waiting for" and what it waits for (room
   under the card cap or the release), or "Waiting on a card that changes the same files". The Test step stays to come
   until its tests run.
 - When lint finds problems and the lint fix has not started yet, the row says "Lint: fix starts" on the step that
@@ -4753,7 +4771,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **SSOT Drift** (`view=ssot`): runs a bounded, read-only SSOT drift audit at a pinned commit SHA ([Harm or self-heals](cards.md#harm-or-self-heals)). Type an optional repository path in the area field beside **Run SSOT audit** to limit the scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start the scan. While an audit runs, **Stop audit** stops it, step cards show its progress, and previous results stay visible below. When the scan hits its limit, a banner reports how many candidate groups were judged, notes that groups beyond the limit were not reviewed yet, and lists skipped file counts. Above open findings for one project, **Select all (N)** checks or unchecks every finding that matches the active condition filter. It keeps selections from other filters. **Clear** unchecks all selected findings. Check two or more findings to file them with **File N selected as batch**. Each held batch card groups findings of the same audit and priority by area, up to `rules.batchsize` findings per card. Check one finding, or use **File held** or **File & queue** in the detail panel, to file a single card.
+- **SSOT Drift** (`view=ssot`): runs a bounded, read-only SSOT drift audit at a pinned commit SHA ([Harm or self-heals](cards.md#harm-or-self-heals)). Type an optional repository path such as `app/[slug]` in the area field beside **Run SSOT audit** to limit the scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start the scan. While an audit runs, **Stop audit** or **Stop** on the Tests tab stops it, step cards show its progress, and previous results stay visible below. When the scan hits its limit, a banner reports how many candidate groups were judged, notes that groups beyond the limit were not reviewed yet, and lists skipped file counts. Above open findings for one project, **Select all (N)** checks or unchecks every finding that matches the active condition filter. It keeps selections from other filters. **Clear** unchecks all selected findings. Check two or more findings to file them with **File N selected as batch**. Each held batch card groups findings of the same audit and priority by area, up to `rules.batchsize` findings per card. Check one finding, or use **File held** or **File & queue** in the detail panel, to file a single card.
 
 ### Batch sheet
 

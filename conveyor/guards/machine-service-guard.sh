@@ -31,7 +31,8 @@ runs() {
   local kind argc w sys verb
   local -a argv
   local action='(restart|try-restart|reload-or-restart|try-reload-or-restart|stop)'
-  local invoke='(^|[^[:alnum:]_])(system|exec(File)?(Sync)?|spawn(Sync)?|Popen|run|call|check_call|check_output|popen|shell_exec)([[:blank:]]*[(]|[[:blank:]]+)'
+  local invoke='(^|[^[:alnum:]_])(system|exec(File)?(Sync)?|spawn(Sync)?|Popen|run|call|check_call|check_output|popen|shell_exec)[[:blank:]]*[(]'
+  local call
   local args='[^;)]*'
   while IFS= read -r -d '' kind && IFS= read -r -d '' argc; do
     mapfile -d '' -n "$argc" -t argv
@@ -41,8 +42,13 @@ runs() {
         return 2 ;;
       code)
         # Check process calls, not searches, print statements or unrelated lines.
+        call=$invoke
+        case ${argv[0]} in
+          perl|ruby) call+='|(^|[^[:alnum:]_])(system|exec|spawn|popen)[[:blank:]]+|`' ;;
+          php) call+='|`' ;;
+        esac
         while IFS= read -r w; do
-          [[ $w =~ ($invoke|\`)${args}systemctl[^[:alnum:]_]${args}${action}[^[:alnum:]_]${args}conveyor-machine(\.service)?([^[:alnum:]_.-]|$) ]] && refuse
+          [[ $w =~ ($call)${args}systemctl[^[:alnum:]_]${args}${action}[^[:alnum:]_]${args}conveyor-machine(\.service)?([^[:alnum:]_.-]|$) ]] && refuse
         done <<<"${argv[1]}"
         continue ;;
     esac

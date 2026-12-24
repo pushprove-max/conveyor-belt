@@ -10,6 +10,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart(), cxwarm(), cxhooks()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # occlis() keeps model discovery diagnostics out of the refusal's first line.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
 
 # Bugs: a Codex builder model is run on Claude Code, or Codex is not given the card's prompt or the guard hook of the
@@ -158,6 +159,11 @@ t_codexfastpath() {
       | (cd "$w" && PATH=$d/bin:$PATH node "$e/codex/guard.mjs" "$d/$1.json" "$w") > /dev/null 2> "$d/err"; rc=$?
     echo "$1 $2 $3 spawns $(($(wc -l < "$d/spawns") - n)) rc=$rc $(head -n 1 "$d/err")"
   }
+  # Research web access must not extend the card tool list.
+  for t in web_search web_fetch; do
+    out=$(call s "$t" '{}')
+    [[ $out == *"rc=2 conveyor: the tool $t is not one a card session may use"* ]] || fail "card accepted $t: $out"
+  done
   out=$(call s update_plan '{"plan":[{"step":"x","status":"pending"}]}'; call s view_image '{"path":"a.png"}'
     call s view_image '{"path":"sub/secret.txt"}'; call todo update_plan '{"plan":[]}'; call regex view_image '{"path":"a.png"}'
     for t in "${SERENAREAD[@]}"; do call s "mcp__serena__$t" '{"name_path":"f"}'; done; call todo mcp__serena__find_symbol '{"name_path":"f"}'
@@ -238,6 +244,7 @@ t_codexapi() {
 # went into the reason's first line.
 t_codexapiwords() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  occlis null
   # shellcheck disable=SC2016 # expanded in the codex stub
   printf '%s\n' 'echo x >> "$STUB/cx-tries"; echo "{\"type\":\"thread.started\",\"thread_id\":\"th-7\"}"' \
     'echo "{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests at https://demo:pw123@example.com/\"}"' \
@@ -271,6 +278,7 @@ t_codexapiproxy() {
 # of the fifth refusal names the status alone.
 t_codexapiswitch() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; seatset model m claude
+  occlis null
   # shellcheck disable=SC2016 # expanded in the claude stub
   echo 'echo x >> "$STUB/cl-tries"; echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 Overloaded\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}"; exit 1' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded in the codex stub

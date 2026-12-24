@@ -1,6 +1,6 @@
 # The form of a plan and its issues
 
-The filing checks read the plan and each issue body by these rules. A draft that breaks one rule fails, and its plan is not filed. The words in quotes are the words of the refusal.
+The filing checks read the plan and each issue body by these rules. Conveyor saves a readable draft and lists each problem. Fix the problems before filing the plan. The words in quotes are the words of the refusal.
 
 ## Each issue body
 

@@ -10,7 +10,7 @@ per-CLI model catalogue in force (modelcatalog()).
 
 The seats in force, as lib/control.sh works them out, each from the texts its caller gives (the questions seats,
 catalog and settings of pylib/control/__init__.py): seats() works out builder, reviewer, judge, fix and testFix,
-catalog() builds the model catalogue from the host's report and MODELS0, and settings() produces modelSettings.
+catalog() builds the model catalogue from the host's report, and settings() produces modelSettings.
 Each gives what the engine prints, and Fails where its input is invalid.
 """
 import json
@@ -58,7 +58,7 @@ def _norm_one(cli, raw):
 
 
 def _norm_models(cli, items):
-    """Normalized, deduplicated model strings for one CLI from raw report/MODELS0 entries."""
+    """Normalized, deduplicated model strings for one CLI from its report."""
     out = []
     for raw in items if isinstance(items, list) else ():
         m = _norm_one(cli, raw)
@@ -79,26 +79,12 @@ def _as_catalog(cat):
     return out
 
 
-def catalog(report, models0):
-    """The per-CLI model catalogue as JSON text: for each installed CLI in report (hostclis()), its reported models
-    followed by MODELS0's entries for that CLI, each once. When report is empty (no host report yet, e.g. container
-    login selection), MODELS0 is returned. "" when report is not a JSON object."""
-    m0 = load(models0)
-    if not isinstance(m0, dict):
-        raise Fails("MODELS0 is not an object")
-    h = load(report) if report else None
-    if h is None:
-        return dump({k: _norm_models(k, m0[k]) for k in CLIS if k in m0})
+def catalog(report):
+    """Only the installed CLIs and their reported models, in answer order."""
+    h = load(report)
     if not isinstance(h, dict):
         return ""
-    out = {}
-    for k in CLIS:
-        if k not in h:
-            continue
-        rep = h[k] if isinstance(h[k], list) else []
-        base = m0.get(k) if isinstance(m0.get(k), list) else []
-        out[k] = _norm_models(k, [*rep, *base])
-    return dump(out)
+    return dump({k: _norm_models(k, h[k]) for k in CLIS if k in h})
 
 
 def resolve_cli(cat, model, cli=None):
@@ -478,19 +464,23 @@ def agylisted(h):
     return x if isinstance(x, list) else []
 
 
+def agybase(m, e):
+    return re.sub("-(" + "|".join(e["antigravity"]) + ")$", "", m)
+
+
 def modeleffs(m, g, e, h):
     """The efforts model m of CLI g takes from EFFORTS (e) and host report h."""
     if g != "antigravity":
         return dot(e, g)
     every = e["antigravity"]
-    s, listed = re.sub("-(" + "|".join(every) + ")$", "", m), agylisted(h)
+    s, listed = agybase(m, e), agylisted(h)
     return [f for f in every if f"{s}-{f}" in listed] or every
 
 
 def byagy(cat, e, h):
     """{<model>: its efforts (modeleffs)} for each Antigravity model of cat and of the report h."""
-    out, cut = {}, lambda: "-(" + "|".join(e["antigravity"]) + ")$"
-    for m in list(cat.get("antigravity") or ()) + [y for x in agylisted(h) if isinstance(x, str) for y in (x, re.sub(cut(), "", x))]:
+    out = {}
+    for m in list(cat.get("antigravity") or ()) + [y for x in agylisted(h) if isinstance(x, str) for y in (x, agybase(x, e))]:
         out[m] = modeleffs(m, "antigravity", e, h)
     return out
 
@@ -532,12 +522,29 @@ def judging(cat, c, e, h, r):
             "missing": missing(j, h)}
 
 
-def settings(cat, c, e, h):
+def settings(cat, c, e, h, faults=None, read=None):
     """modelsettings()'s answer as JSON text, from catalogue cat, control record c, EFFORTS e and host report h."""
     c, e, h = load(c), load(e), load(h)
     if not cat.strip():
         return ""
     c_map = _as_catalog(load(cat))
     b, r = seatnow(c_map, "builder", c), seatnow(c_map, "reviewer", c)
-    return dump({"builder": one(c_map, c, e, h, "builder", b), "reviewer": one(c_map, c, e, h, "reviewer", r),
-                 "judge": None if r is None else judging(c_map, c, e, h, r)})
+    result = {"builder": one(c_map, c, e, h, "builder", b), "reviewer": one(c_map, c, e, h, "reviewer", r),
+              "judge": None if r is None else judging(c_map, c, e, h, r)}
+    for seat in result.values():
+        if seat is None:
+            continue
+        for cli, entry in seat["clis"].items():
+            if faults and cli in faults:
+                entry["fault"] = faults[cli]
+                if read and cli in read:
+                    entry["read"] = f"read {read[cli]}"
+        agent = seat["agent"]
+        model = seat["model"]
+        if agent == "antigravity" and model == agybase(model, e):
+            efforts = seat["modelEfforts"].get(model)
+            if efforts and (not seat["effort"] or seat["effort"] in efforts):
+                continue
+        if agent in c_map and model not in c_map[agent]:
+            seat["notReported"] = f"not reported by {agent}"
+    return dump(result)

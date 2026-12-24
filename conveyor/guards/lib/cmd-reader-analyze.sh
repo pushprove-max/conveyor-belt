@@ -30,8 +30,12 @@ sub split_env_s {
   return @out;
 }
 
+my %active;
 sub run_text {
   my ($text, $depth, $line_no, $stdin) = @_;
+  # Scripts can reach the shell again through stdin, ssh or eval.
+  return if $active{$text};
+  local $active{$text} = 1;
   local $shell_depth = $depth;
   my ($pipes) = parse_shell($text, $depth, $line_no);
   return analyze_pipelines($pipes, $depth, $stdin);
@@ -75,12 +79,29 @@ sub analyze_pipelines {
   return @outputs;
 }
 
+my %written_lines;
+sub record_output {
+  my ($file, @bodies) = @_;
+  my $path = norm_path($file);
+  return if $path eq "";
+  for my $body (@bodies) {
+    # A variable cat path can copy the destination back into itself on every pass.
+    next if $body =~ /\n\z/ && exists $WRITTEN{$path} && index("\n$WRITTEN{$path}", "\n$body") >= 0;
+    unless ($body =~ /\n\z/) {
+      # Only suppress a repeated append to the running copy. Earlier lines can be quoted data.
+      next if $written_lines{$path}{$body} && $active{$WRITTEN{$path}};
+      $written_lines{$path}{$body} = 1;
+      $body .= "\n";
+    }
+    $WRITTEN{$path} .= $body;
+  }
+}
+
+our ($cmd_line, %patterns);
 sub analyze_cmd {
   my ($cmd, $pipe_data, $depth) = @_;
+  local $cmd_line = $cmd->{line};
   my @cmd_outs;
-  if ($cmd->{group}) {
-    push @cmd_outs, analyze_pipelines($cmd->{group}, $depth, $pipe_data);
-  }
 
   # First, process command substitutions inside this command (they run first).
   for my $sub (@{$cmd->{subs}}) {
@@ -111,29 +132,34 @@ sub analyze_cmd {
   my @hs_bodies = @{$cmd->{herestrings}};
 
   my @argv = @{$cmd->{argv}};
-  emit_paths(@argv, @{$cmd->{in_files}}, @{$cmd->{out_files}}) if $paths;
+  my $head = @argv ? basename_of($argv[0]) : "";
+  my $cwd = $CWD;
+  local %patterns;
   my @arg_subs = @{$cmd->{arg_subs}};
   for my $file (@{$cmd->{in_files}}) {
-    push @hd_bodies, written_inputs($file);
+    push @hd_bodies, written_inputs($file, $cmd->{subs});
   }
 
   # Collect output text this command produces (heredocs, here-strings, echo/printf args).
-  my $head = @argv ? basename_of($argv[0]) : "";
   my $is_data_prod = $DATA_PRODUCERS{$head} ? 1 : 0;
   my @produced;
-  push @produced, @hd_bodies if @hd_bodies;
-  push @produced, @hs_bodies if @hs_bodies;
-  if ($head eq "cat") {
-    push @produced, written_inputs($_) for grep { !/^-/ } @argv[1..$#argv];
+  my $stdin = [@hd_bodies, @hs_bodies, @$pipe_data];
+  if ($cmd->{group}) {
+    push @produced, analyze_pipelines($cmd->{group}, $depth, $stdin);
+  } else {
+    push @produced, @hd_bodies, @hs_bodies;
   }
-  if ($head eq "tee" || $head eq "cat") {
-    push @produced, @$pipe_data if @{$cmd->{out_files}} || $head eq "tee";
-  }
-  if ($head eq "tee") {
-    for my $a (@argv[1..$#argv]) {
-      next if $a =~ /^-/;
-      my $np = norm_path($a);
-      $WRITTEN{$np} .= join("\n", @produced) . "\n" if $np ne "" && @produced;
+  if ($head eq "cat" || $head eq "tee") {
+    my @files = grep { $argv[$_] !~ /^-/ } 1..$#argv;
+    if ($head eq "cat") {
+      push @produced, written_inputs($argv[$_], $arg_subs[$_]) for @files;
+    }
+    # Move the input so the pipeline does not accumulate a second copy at every cat.
+    if ($head eq "tee" || !@files || @{$cmd->{out_files}} || grep { $_ eq "-" } @argv) {
+      push @produced, splice @$pipe_data;
+    }
+    if ($head eq "tee" && @produced) {
+      record_output($argv[$_], @produced) for @files;
     }
   }
   if ($is_data_prod && @argv > 1) {
@@ -143,11 +169,7 @@ sub analyze_cmd {
     push @produced, join(" ", @argv[$start..$#argv]) if $start < @argv;
   }
   if (@{$cmd->{out_files}} && @produced) {
-    my $blob = join("\n", @produced) . "\n";
-    for my $f (@{$cmd->{out_files}}) {
-      my $np = norm_path($f);
-      $WRITTEN{$np} .= $blob if $np ne "";
-    }
+    record_output($_, @produced) for @{$cmd->{out_files}};
   }
 
   push @cmd_outs, @produced;
@@ -158,8 +180,56 @@ sub analyze_cmd {
   }
 
   # Unwrap and analyze the command invocation itself.
-  analyze_argv(\@argv, \@arg_subs, $depth, [@hd_bodies, @hs_bodies, @$pipe_data]) if @argv;
+  analyze_argv(\@argv, \@arg_subs, $depth, $stdin) if @argv;
+  if ($paths) {
+    local $CWD = $cwd;
+    for my $i (0..$#argv) {
+      emit_paths($patterns{$arg_subs[$i]} ? "pattern" : "path", $argv[$i]);
+    }
+    emit_paths("path", @{$cmd->{in_files}}, @{$cmd->{out_files}});
+  }
   return @cmd_outs;
+}
+
+# A script or unfamiliar launcher can pass quoted commands to a shell or ssh.
+sub analyze_launcher {
+  my ($args, $subs, $start, $depth, $stdin) = @_;
+  for my $i ($start .. $#$args) {
+    my $prog = basename_of($args->[$i]);
+    next unless $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
+    analyze_argv([@$args[$i..$#$args]], [@$subs[$i..$#$args]], $depth, $stdin);
+    last;
+  }
+}
+
+# Each word keeps its own substitution list through wrapper removal, even when two words are identical.
+sub search_patterns {
+  my ($flags, $args, $subs, $i) = @_;
+  my (@explicit, $first);
+  my $ended = 0;
+  for (; $i < @$args; ++$i) {
+    my $a = $args->[$i];
+    if ($ended || $a !~ /^-./s) { $first //= $i; next }
+    if ($a eq "--") { $ended = 1; next }
+    if ($a =~ /^--([^=]+)(=.*)?\z/s) {
+      my ($key, $value) = ($1, $2);
+      next if !defined $value && grep { $_ eq $key } @{$flags->{long}};
+      return unless grep { $_ eq $key } @{$flags->{lv}};
+      return if !defined $value && ++$i >= @$args;
+      push @explicit, $i if $key eq "regexp";
+      next;
+    }
+    for my $j (1..length($a)-1) {
+      my $key = substr($a, $j, 1);
+      next if index($flags->{s}, $key) >= 0;
+      return if index($flags->{v}, $key) < 0;
+      return if $j == length($a)-1 && ++$i >= @$args;
+      push @explicit, $i if $key eq "e";
+      last;
+    }
+  }
+  push @explicit, $first if !@explicit && defined $first;
+  $patterns{$subs->[$_]} = 1 for @explicit;
 }
 
 sub analyze_argv {
@@ -177,6 +247,12 @@ sub analyze_argv {
   my $head = basename_of($argv[0]);
   my @rest = @argv[1..$#argv];
   my @rsubs = @asubs[1..$#asubs];
+
+  if ($paths) {
+    my $git = $head eq "git" && @rest && $rest[0] eq "grep";
+    my $name = $git ? "git grep" : $head =~ /^[ef]grep$/ ? "grep" : $head;
+    search_patterns($search_flags->{$name}, \@rest, \@rsubs, $git ? 1 : 0) if exists $search_flags->{$name};
+  }
 
   # Wrappers
   if ($head eq "env") {
@@ -208,8 +284,13 @@ sub analyze_argv {
     return;
   }
 
+  my $container = $head =~ /^(?:docker|podman)$/;
+  my $container_val = qr/^(?:-[euwvpfHhlm]|--(?:
+    env|env-file|user|workdir|detach-keys|context|host|config|volume|publish|name|network|mount|
+    entrypoint|file|project-name|project-directory|profile|platform|hostname|label|memory|cpus|gpus|add-host|pull
+  ))$/x;
   my %WRAP_VAL = (
-    sudo     => qr/^(-[ughpCDRTUrt]|--(?:user|group|host|prompt|close-from|chdir|chroot|command-timeout|other-user))$/,
+    sudo     => qr/^(-[AbEHikKnPSsv]*[ughpCDRTUrt]|--(?:user|group|host|prompt|close-from|chdir|chroot|command-timeout|other-user))$/,
     exec     => qr/^-a$/,
     nice     => qr/^(-n|--adjustment)$/,
     timeout  => qr/^(-[sk]|--(?:signal|kill-after))$/,
@@ -222,22 +303,33 @@ sub analyze_argv {
     nohup    => qr/^$/,
     setsid   => qr/^$/,
     corepack => qr/^--install-directory$/,
-    uv       => qr/^(?:--(?:directory|project|config-file|cache-dir|python|with|with-editable|with-requirements|group|extra|index|default-index|index-url|extra-index-url|package)|-p)$/,
-    docker   => qr/^(?:-[euw]|--(?:env|env-file|user|workdir|detach-keys|context|host|config))$/,
-    podman   => qr/^(?:-[euw]|--(?:env|env-file|user|workdir|detach-keys))$/,
+    uv       => qr/^(?:--(?:directory|project|config-file|cache-dir|python|with|with-editable|with-requirements|group|extra|index|default-index|index-url|extra-index-url|package|allow-insecure-host)|-p)$/,
+    docker   => $container_val,
+    podman   => $container_val,
+    poetry   => qr/^(?:-[CP]|--(?:directory|project))$/,
+    flock    => qr/^(?:-[wE]|--(?:timeout|conflict-exit-code))$/,
   );
   if (exists $WRAP_VAL{$head}) {
     my $vr = $WRAP_VAL{$head};
     my $sub = "";
+    my $entrypoint;
     my $sudo_shell = 0;
     while (@rest) {
-      if (!$sub && (($head eq "uv" && $rest[0] eq "run") ||
-                    ($head =~ /^(docker|podman)$/ && $rest[0] =~ /^(exec|run)$/))) {
+      if (!$sub && $container && $rest[0] eq "compose") {
+        shift @rest; shift @rsubs;
+        next;
+      }
+      if (!$sub && (($head =~ /^(uv|poetry)$/ && $rest[0] eq "run") ||
+                    ($container && $rest[0] =~ /^(exec|run)$/))) {
         $sub = shift @rest;
         shift @rsubs;
         next;
       }
       my $o = $rest[0];
+      if ($container && $sub eq "run") {
+        $entrypoint = $rest[1] if $o eq "--entrypoint";
+        $entrypoint = $1 if $o =~ /^--entrypoint=(.*)$/;
+      }
       if ($o eq "--") { shift @rest; shift @rsubs; last }
       $sudo_shell = 1 if $head eq "sudo" && $o =~ /^(?:--(?:login|shell)$|-[AbEHkKnPSv]*[is])/;
       if ($head eq "command" && $o =~ /^-[vV]+$/) {
@@ -247,17 +339,46 @@ sub analyze_argv {
       if ($vr ne qr/^$/ && $o =~ $vr) {
         shift @rest; shift @rsubs; shift @rest; shift @rsubs; next;
       }
+      # An unknown option may consume the next word, shifting the image and command.
+      if ($container && $sub && $o =~ /^-/ && $o !~ /^(?:
+          -[ditPTq]+|--(?:rm|detach|interactive|tty|init|privileged|read-only|no-deps|service-ports|quiet)|
+          --[^=]+=.*|-[euwvpfHhlm].+
+        )$/x) {
+        emit("raw", "unknown $head option $o at line $cmd_line", join(" ", @argv));
+        # The option obscures the command boundary. Check possible interpreter input too.
+        for my $arg (@argv) {
+          my $prog = basename_of($arg =~ s/^--entrypoint=//r);
+          next unless is_interp($prog);
+          emit("code", $prog, $_) for @$stdin;
+          last;
+        }
+        run_text($_, $depth + 1, 1) for @$stdin;
+        return;
+      }
       if ($o =~ /^-/) { shift @rest; shift @rsubs; next }
       last;
     }
-    if (($head =~ /^(uv|docker|podman)$/ && !$sub) ||
+    if ((($container || $head =~ /^(uv|poetry)$/) && !$sub) ||
         ($head eq "corepack" && (@rest == 0 || $rest[0] !~ /^(?:npm|pnpm|yarn)(?:@.*)?$/))) {
       emit("cmd", @argv);
       return;
     }
     $rest[0] =~ s/\@.*// if $head eq "corepack";
-    if (($head =~ /^(timeout|gtimeout|docker|podman)$/) && @rest) {
-      shift @rest; shift @rsubs; # duration, container or image
+    if (($container || $head =~ /^(timeout|gtimeout|flock)$/) && @rest) {
+      shift @rest; shift @rsubs; # duration, lock, container or image
+    }
+    if ($head eq "flock" && @rest) {
+      if ($rest[0] =~ /^(?:-c|--command)$/ && @rest > 1) {
+        analyze_shell_args([$rest[1]], [$rsubs[1]], $depth, $stdin);
+        return;
+      }
+      if ($rest[0] =~ /^(?:-c|--command=)(.+)$/s) {
+        analyze_shell_args([$1], [$rsubs[0]], $depth, $stdin);
+        return;
+      }
+    }
+    if (defined $entrypoint && length $entrypoint) {
+      analyze_argv([$entrypoint, @rest], [[], @rsubs], $depth, $stdin);
     }
     if (@rest) {
       analyze_argv(\@rest, \@rsubs, $depth, $head eq "xargs" ? [] : $stdin);
@@ -296,7 +417,7 @@ sub analyze_argv {
 
   # source / . <script>
   if ($head eq "source" || $head eq ".") {
-    run_script_if_written($rest[0], "shell", $depth) if @rest;
+    run_script_if_written($rest[0], "shell", $depth, $rsubs[0]) if @rest;
     emit("cmd", @argv);
     return;
   }
@@ -387,7 +508,8 @@ sub analyze_argv {
       return;
     }
     if (!$has_s && $i < @rest && $rest[$i] ne "-" && $rest[$i] ne "/dev/stdin") {
-      run_script_if_written($rest[$i], "shell", $depth);
+      run_script_if_written($rest[$i], "shell", $depth, $rsubs[$i]);
+      analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
     } else {
       run_text($_, $depth + 1, 1) for @$stdin;
     }
@@ -427,7 +549,8 @@ sub analyze_argv {
       last;
     }
     if ($i < @rest && $rest[$i] ne "-" && $rest[$i] ne "/dev/stdin") {
-      run_script_if_written($rest[$i], $head, $depth);
+      run_script_if_written($rest[$i], $head, $depth, $rsubs[$i]);
+      analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
     } else {
       emit("code", $head, $_) for @$stdin;
     }
@@ -449,34 +572,37 @@ sub analyze_argv {
   }
 
   # Direct execution of a script written earlier in the same command
-  run_script_if_written($argv[0], "shell", $depth);
+  run_script_if_written($argv[0], "shell", $depth, $asubs[0]);
   emit("cmd", @argv);
 
-  # An unfamiliar launcher can still pass a command to a shell or ssh.
-  return if $DATA_PRODUCERS{$head};
-  for my $i (0 .. $#rest) {
-    my $prog = basename_of($rest[$i]);
-    next unless $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
-    analyze_argv([@rest[$i..$#rest]], [@rsubs[$i..$#rest]], $depth, $stdin);
-    last;
+  # Search terms, file names and issue labels are data. Unknown launchers may forward stdin.
+  return if $DATA_PRODUCERS{$head} || $head =~ /^(?:[ef]?grep|rg|cat|tee)$/;
+  if ($head eq "gh") {
+    my $i = 0;
+    while ($i < @rest) {
+      if ($rest[$i] =~ /\A(?:-R|--repo)\z/) { $i += 2 }
+      elsif ($rest[$i] =~ /\A(?:-R|--repo=).+/) { $i++ }
+      else { last }
+    }
+    return if $i < @rest && $rest[$i] =~ /\A(?:issue|pr)\z/;
   }
+  analyze_launcher(\@rest, \@rsubs, 0, $depth, $stdin);
 }
 
 sub written_inputs {
-  my ($path) = @_;
+  my ($path, $subs) = @_;
+  for my $sub (@{$subs // []}) {
+    return @{$sub->{outputs}} if defined $sub->{raw} && $path eq $sub->{raw} && $path =~ /^<\(/;
+  }
   return unless %WRITTEN && defined $path && $path ne "";
   return values %WRITTEN if $path =~ /[\$`]/;
   my $np = norm_path($path);
   return exists $WRITTEN{$np} ? ($WRITTEN{$np}) : ();
 }
 
-my %active;
 sub run_script_if_written {
-  my ($path, $role, $depth) = @_;
-  for my $body (written_inputs($path)) {
-    # A variable command can name the very script we are reading.
-    next if $active{$body};
-    local $active{$body} = 1;
+  my ($path, $role, $depth, $subs) = @_;
+  for my $body (written_inputs($path, $subs)) {
     if ($role eq "shell") { run_text($body, $depth + 1, 1) }
     else { emit("code", $role, $body) }
   }

@@ -223,6 +223,9 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "$GUARD_ROOT/.conveyor/project.j
     # Skip non-tests before resetting the count from earlier segments.
     case "${WR_HEAD##*/}" in
       pytest|vitest|jest) [[ ${WRAP[1]-} == --version ]] && continue ;;
+      python|python3) [[ ${WRAP[1]-} == -m && ${WRAP[2]-} == pytest && ${WRAP[3]-} == --version ]] && continue ;;
+      npx|pnpx|bunx)
+        case "${WRAP[1]-}" in pytest|vitest|jest) [[ ${WRAP[2]-} == --version ]] && continue ;; esac ;;
     esac
     WR_HO=0
     if wr_cmd "$WR_HEAD" .conveyor/test-changed.sh; then

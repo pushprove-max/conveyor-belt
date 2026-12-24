@@ -265,6 +265,34 @@ class TerminalHttpRoutes(unittest.TestCase):
         self.assertEqual(dh.get('/api/terms', jar).json()['unlocked'], True)
         self.assertEqual(dh.post('/api/terms/lock', {}, jar).status, 200, 'lock when already locked must stay 200')
 
+    def test_perf_refuses_untrusted_or_excess_reports_and_keeps_only_200_private_lines(self):
+        url = '/api/terms/perf'
+        body = {'oldWidth': 390, 'oldHeight': 844, 'width': 844, 'height': 390, 'renderer': 'dom', 'embedded': 0,
+                'browser': 'Safari/18.2', 'gapMs': 2000, 'fits': 1, 'resizes': 1, 'bytes': 100, 'longTaskMs': 1100}
+        self.assertEqual(dh.post(url, body).status, 401)
+        _, jar = dh.login()
+        self.assertEqual(dh.post(url, body, jar, origin=None).status, 403)
+        self.assertEqual(dh.post(url, dict(body, session='secret'), jar).status, 400)
+        self.assertEqual(dh.post(url, dict(body, browser='private device'), jar).status, 400)
+        self.assertEqual(dh.post(url, dict(body, fits=True), jar).status, 400)
+        self.assertEqual(dh.post(url, dict(body, browser='x' * 2048), jar).status, 413)
+        path = os.path.join(os.path.dirname(AU), 'term-perf.jsonl')
+        self.assertFalse(os.path.exists(path))
+        dh.write(path, ''.join(json.dumps(dict(body, time=i)) + '\n' for i in range(200)))
+        with mock.patch.object(ds._term, '_PERF_TIMES', ds._term._PERF_TIMES.copy()), \
+                mock.patch.object(time, 'monotonic', return_value=100) as clock:
+            for _ in range(6):
+                self.assertEqual(dh.post(url, body, jar).status, 200)
+            self.assertEqual(dh.post(url, body, jar).status, 429)
+            clock.return_value += 60
+            self.assertEqual(dh.post(url, body, jar).status, 200)
+        rows = [json.loads(line) for line in dh.lines(path)]
+        self.assertEqual(len(rows), 200)
+        self.assertEqual(rows[0]['time'], 7)
+        self.assertGreater(rows[-1].pop('time'), 199)
+        self.assertEqual(rows[-1], body)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
     def test_ticket_enforces_own_page_grant_and_origin(self):
         # Bug: POST /api/terms/ticket skipping own_page(), grant, or enrolled origin checks, or extending idleExp.
         secret, jar, t_login = enroll_admin_mfa_session(MDNS_ORIGIN)

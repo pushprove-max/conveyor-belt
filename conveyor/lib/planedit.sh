@@ -56,8 +56,10 @@ planeditsave() (
     { plandie "Keep the issue count. Give Markdown and each title and body nonblank text without NUL, up to $PFARGMAX bytes each."; return; }
   b=$(pfbatch <(jq -c .batch <<<"$edit")) && [ -n "$b" ] || { plandie "The batch must be $PFBATCHFORM."; return; }
   md=$(jq -j '.markdown, "."' <<<"$edit") || return 1
-  why=$(pfdraftcheck "$1" "${md%.}" "$b") || { plandie "${why:-Could not check the draft.}"; return; }
+  why=$(pfdraftcheck "$1" "${md%.}" "$b") || { plandie "Could not check the draft."; return; }
+  edit=$(jq -c --slurpfile points <(printf '%s' "$why") '.draftPoints = $points[0]' <<<"$edit") || return 1
   if jq -e --rawfile md "$a/plan" --slurpfile old "$a/batch" '.markdown == $md and .batch == $old[0]' <<<"$edit" >/dev/null; then
+    planwrite "$1" '.draftPoints = $points[0]' --slurpfile points <(printf '%s' "$why") || return 1
     echo "Draft unchanged · rev $2"
     return 0
   fi
@@ -74,7 +76,7 @@ planeditfinish() {
     { IFS= read -r digest && IFS= read -r edit && ! IFS= read -r key && [ -z "$key" ]; } < "$f" &&
     [[ $digest =~ ^[a-f0-9]{64}$ && $(p_sha256 <<<"$edit") = "$digest" ]] &&
     target=$(jq -er --arg id "$1" --slurpfile p "$d/plan.json" --slurpfile old "$a/batch" "$PFOK"'
-      select(.id == $id and (.batch | batchok) and .batch.plan == "plan" and (.markdown | type == "string")
+      select(.id == $id and (.batch | batchok) and .batch.plan == "plan" and (.markdown | type == "string") and (.draftPoints | type == "array")
         and (.batch.issues | length) == ($old[0].issues | length) and .batch.mockup == $old[0].mockup
         and (.target == $p[0].planRev or .target == $p[0].planRev + 1)) | .target' <<<"$edit") ||
     { plandie "Plan $1 has a damaged pending edit. Restore the plan from backup." 1; return; }
@@ -85,5 +87,6 @@ planeditfinish() {
       mv -f "$tmp" "$a/$key" || { rm -f "$tmp"; return 1; }
   done
   prvstale "$1" "The draft changed at revision $target." &&
-    planwrite "$1" 'del(.draftRepair) | .planRev = $rev | .updated = $now' --argjson rev "$target" --arg now "$(clock)" && rm -f "$f"
+    planwrite "$1" 'del(.draftRepair) | .draftPoints = $edit[0].draftPoints | .planRev = $rev | .updated = $now' \
+      --slurpfile edit <(printf '%s' "$edit") --argjson rev "$target" --arg now "$(clock)" && rm -f "$f"
 }

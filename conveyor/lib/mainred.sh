@@ -684,14 +684,14 @@ redpick() {
   while IFS= read -r l; do
     c=$(cardall "$l" 2>/dev/null) && ! jq -se 'length > 0 and (any(.step | IN("landed", "closed")) | not)' <<<"$c" >/dev/null || o+=("$l")
   done < <(jq -r '.[] | select(any(.cases[]?; .file // "" | test("\\.(md|txt|rst)$"; "i"))) | .card | strings | select(. != "")' <<<"$rec")
-  s=$(jq -c --args 'map(if .card | IN($ARGS.positional[]) then . else .cases |= map(select(.file // "" | test("\\.(md|txt|rst)$"; "i") | not)) | select(.cases != [] or .push != null) end)' "${o[@]}" <<<"$rec") || s=$rec
+  s=$(jq -c --args 'map(if .card | IN($ARGS.positional[]) then . else .cases |= map(select(.file // "" | test("\\.(md|txt|rst)$"; "i") | not)) | select(.cases != [] or .push != null or .post != null) end)' "${o[@]}" <<<"$rec") || s=$rec
   # The record goes to jq on its input, not as an argument: Linux refuses one over 128 KiB (issue 369).
   [ "$s" = "$rec" ] || { jq -c '{reds: .}' <<<"$s" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" && rec=$s; } \
     || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
   seen=$(jq -r '.[] | .card | strings | select(. != "")' <<<"$rec" | cardsseen) || { exec {lock}>&-; return 0; } # failed, as a failed cardall() did, no pick
   while IFS=$'\t' read -r s p c; do # The card goes last: read drops an empty tab-separated field between two others.
     # A push block (pushred()) whose commit origin holds now (pushed by hand) is none: its entry loses it, and goes with no case.
-    [ "$p" != true ] || ! atorigin "$s" || { jq -c --arg s "$s" '{reds: map(if .sha == $s then del(.push) else . end | select(.cases != [] or .push != null))}' <<<"$rec" > "$MAINRED.new" \
+    [ "$p" != true ] || ! atorigin "$s" || { jq -c --arg s "$s" '{reds: map(if .sha == $s then del(.push) else . end | select(.cases != [] or .push != null or .post != null))}' <<<"$rec" > "$MAINRED.new" \
       && mv -f "$MAINRED.new" "$MAINRED" && rec=$(jq -c .reds "$MAINRED") || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
       jq -e --arg s "$s" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null || continue; }
     # The machine's yes (room()), as for any card: held back, the loop asks again at its next turn.

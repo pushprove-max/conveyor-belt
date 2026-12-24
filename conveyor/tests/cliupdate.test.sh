@@ -37,7 +37,7 @@ case "\${1:-} \${2:-}" in
   "run --help") printf '%s\n' '--format --session --standalone --archived'; exit 0 ;;
   "--setting-sources ") exit 0 ;;
   "debug models") printf '{"models":[{"slug":"gpt-stub","visibility":"list"}]}\n'; exit 0 ;;
-  "models ") printf 'prov/stub-1\n'; exit 0 ;;
+  "models ") [ ! -e "$vf.models-fail" ] || exit 1; printf 'prov/stub-1\n'; exit 0 ;;
   "update "|"upgrade ")
     printf '%s\n' "\$0 \$*" >> "$vf.log"
     $xupd
@@ -143,10 +143,14 @@ t_cliupdetect() {
   [ "$rc" = 2 ] && jq -e '.ok == false and .error == "manual" and .manualCommand == null' <<<"$out" >/dev/null \
     || fail "unmanaged agy update did not exit 2 manual (rc=$rc): $out"
   # Bug caught (E10): Homebrew update path was never executed; verify brew upgrade runs and bumps version.
+  # A failed post-update probe counted the previous version's models. Only the worker publishes that count.
+  echo '{"clis":{"opencode":["prov/old","prov/older"]}}' > "$ST/clis.json"
+  touch "$d/v.opencode.models-fail"
   out=$(_cu_run clis update opencode --force --json) || fail "brew opencode update failed to start: $out"
   _cu_wait_worker "$d" || fail "brew opencode worker did not finish"
   grep -q -- 'upgrade opencode' "$d/brew.log" || fail "brew update args wrong: $(cat "$d/brew.log" 2>&1)"
-  jq -e '.worker.state == "done" and .worker.toVersion == "2.5.0"' <<<"$(_cu_run clis status --json)" >/dev/null \
+  jq -e '.worker | .state == "done" and .toVersion == "2.5.0" and .smokeOk and .modelsCount == null
+    and (.error | startswith("opencode did not give its models:"))' <<<"$(_cu_run clis status --json)" >/dev/null \
     || fail "brew opencode worker failed: $(_cu_run clis status --json)"
 }
 

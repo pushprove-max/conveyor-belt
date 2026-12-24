@@ -15,25 +15,43 @@
 # push's log and reason. Under the record's lock, as mainred(). A blocked main-red fix card whose entry it gives a new
 # card is closed then (redswapped()).
 pushred() { # <main's commit> <check> <card> <issue> [<the push's log>] [<its reason>]
-  local lock rec s c open=false
+  local entry
+  entry=$(jq -cn --arg k "$2" --arg c "$3" --arg n "$4" --arg l "${5:-}" --arg r "${6:-}" '
+    {check: $k, card: $c, issue: ($n | tonumber? // 0)}
+    + (if $l == "" then {} else {log: $l} end) + (if $r == "" then {} else {reason: $r[-1500:]} end)') || return 1
+  checkred "$1" "$2" push "$entry"
+}
+# Only push failures expire at origin. A check after landing can fail on a pushed commit.
+checkred() { # <commit> <key> <push|post> <entry json>
+  local lock rec s c covered entry=$4 open=false
   [ -n "$1" ] && [ -n "$2" ] || return 1
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" \
-    || { echo "conveyor: the main-is-red record could not be locked; the push block of $2 gets no fix card" >&2; return 1; }
-  rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) || rec='[]'
-  while IFS=$'\t' read -r s c; do # The card goes last: read drops an empty tab-separated field between two others.
-    if ! redlive "$c" < /dev/null; then # blocked, on this commit: kept, with this push's log and reason (an older log is pruned)
+    || { echo "conveyor: the main-is-red record could not be locked; the check $2 gets no fix card" >&2; return 1; }
+  rec='[]'
+  if [ -e "$MAINRED" ]; then
+    rec=$(jq -ce '.reds | arrays' "$MAINRED") || { exec {lock}>&-; return 1; }
+  fi
+  while IFS=$'\t' read -r s covered c; do # The card goes last: read drops an empty tab-separated field between two others.
+    if [ "$3" = post ]; then
+      redopen "$c" < /dev/null || continue
+      entry=$(jq -c --argjson held "$covered" '.checks -= $held | select(.checks != [])' <<<"$entry") ||
+        { exec {lock}>&-; return 1; }
+      [ -z "$entry" ] || continue
+    elif ! redlive "$c" < /dev/null; then
       [ "$s" = "$1" ] && redopen "$c" < /dev/null || continue; open=true; break
     elif [ -z "$c" ] || [ -z "$(cardall "$c" 2>/dev/null)" ]; then ! atorigin "$s" || continue; fi
     exec {lock}>&-; return 0
-  done < <(jq -r --arg k "$2" '.[] | select(.push.check? == $k) | [.sha, .card // ""] | @tsv' <<<"$rec")
+  done < <(jq -r --arg k "$2" --arg kind "$3" '
+    .[] | select(if $kind == "post" then any(.post.checks[]?; IN($k | split(" ")[]))
+                 else .push.check? == $k end) | [.sha, (.post.checks // [] | tojson), .card // ""] | @tsv' <<<"$rec")
   # An entry of main's commit already (main red there too): it takes the push block, and its fix card, when on the
   # belt, clears both; one whose card ended (closed as already done, or blocked) is picked again, with a new card.
   [ "$open" = true ] || { c=$(jq -r --arg s "$1" '.[] | select(.sha == $s) | .card // ""' <<<"$rec") && [ -n "$c" ] && redlive "$c" < /dev/null && open=true; }
-  jq -c --arg s "$1" --arg k "$2" --arg c "$3" --arg n "$4" --arg l "${5:-}" --arg r "${6:-}" --argjson o "$open" '{push: ({check: $k, card: $c, issue: ($n | tonumber? // 0)}
-      + (if $l == "" then {} else {log: $l} end) + (if $r == "" then {} else {reason: $r[-1500:]} end))} as $p
+  jq -c --arg s "$1" --arg kind "$3" --slurpfile entry <(printf '%s' "$entry") --argjson o "$open" '
+    {($kind): ($entry[0] | if $kind == "post" then .output = ([.output[.checks[]]] | join("")) else . end)} as $p
     | {reds: (if any(.[]; .sha == $s) then map(if .sha == $s then . + $p + (if $o then {} else {card: null} end) else . end)
         else . + [{sha: $s, cases: [], card: null} + $p] end | .[-100:])}' <<<"$rec" > "$MAINRED.new" \
-    && mv -f "$MAINRED.new" "$MAINRED" || { exec {lock}>&-; echo "conveyor: the push block of $2: the main-is-red record could not be written" >&2; return 1; }
+    && mv -f "$MAINRED.new" "$MAINRED" || { exec {lock}>&-; echo "conveyor: the check $2: the main-is-red record could not be written" >&2; return 1; }
   exec {lock}>&-
   # The records' lock comes before the main-red record's (pick()'s order), so it is taken once that one is let go.
   [ -n "$c" ] && [ "$open" = false ] || return 0
@@ -61,6 +79,7 @@ redlive() { # <card id, or "">
 }
 # An entry's title (mainred()): "Main is red: <cases>"; a push block's (pushred()): "Push blocked: <check> fails on main", its cases after it.
 REDTITLE='def redtitle: ((if .push then "Push blocked: \(.push.check) fails on main" + ([.cases[].case] | if . == [] then "" else "; main is red: " + join(", ") end)
+  elif .post then "Main is red: checks after landing"
   else "Main is red: " + ([.cases[].case] | join(", ")) end)[0:200]);'
 # What stands in for the issue of a main-red fix card (card()), from its entry as it is now (mainred()): the title
 # "Main is red: <cases>", and a body naming main's commit, each case with the last commit that changed its files (and
@@ -89,12 +108,13 @@ redissue() { # <card, or main's commit>
            + (if .push.log then " The push'"'"'s whole output is in \(.push.log)." else "" end)
            + (if .push.reason then "\n\nThe end of its output:\n\n```\n\(.push.reason)\n```" else "" end)
            + "\n\nMake the check \(.push.check) pass on main.\(if .cases == [] then "" else "\n\n" end)" end)
+         + (if .post then "Checks after landing failed on main at \(.sha). Fix the failure.\n\nLandings since the last good run:\n\(.post.landings)\nCheck output:\n```\n\(.post.output)\n```\n\n" else "" end)
          + (if .cases == [] then "" else "These test cases fail on main at \(.sha[0:12]). A card'"'"'s test step failed each on its run and its run again, and it failed again when run on main, without the card'"'"'s change. A card that fails only cases that fail on main waits (no fix session, no block) until main changes, then tests again.\n\n"
          + ([.cases[] | "- `\(.case)`, found by card \(.by). The last commit that changed \(if .files == [] then "its file" else .files | join(", ") end): \(if .last == "" then "none found" else .last end)."
            + if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0])." + if $sp then "" else " This card links \(.files[0]) to the files that landing changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end end] | join("\n"))
          + "\n\nThe engine proves the fix by each case'"'"'s name: keep the name of each case as it is here, and do not remove a case or fold it into an other one. A case whose name is not in the run with your change blocks this card."
          + "\n\nMake the cases pass on main." end)
-         + "\n\nDone when: \([if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."
+         + "\n\nDone when: \([if .post then "the checks after landing pass on main" else empty end, if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."
          + ((.yes // []) | map("\n\n" + .) | join(""))
          + ((.decided | strings | sub("\n+\\z"; "")) // ""))}' "$MAINRED" 2>/dev/null
 }
@@ -166,6 +186,14 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
     && [ -n "$push" ] && cases=$(jq -r --arg c "$c" 'any(.reds[]?; .card == $c and .cases != [])' "$MAINRED" 2>/dev/null) || return 1
   [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
     || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its $([ "$push" = null ] && echo cases || echo "push check") again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return 0; }
+  local base
+  base=$(jq -er --arg c "$c" '[.reds[] | select(.card == $c) | .post.base] | first // ""' "$MAINRED") || { ncblock "$c" "$n" "$wt" "Could not read the checks for $c." "$why"; return 0; }
+  if [ -n "$base" ]; then
+    unset REDRAN REDPASS
+    REDSHA=$(git -C "$wt" rev-parse HEAD) && err=$(postchecks "$wt" "$base" "$REDSHA" "$c" 2>&1 3>&1 4>&1) ||
+      { ncblock "$c" "$n" "$wt" "$t. Checks after landing still fail: $err" "$why"; return 0; }
+    res="Not needed: the checks after landing pass on main."
+  fi
   if [ "$push" != null ]; then
     # Open a Test step start line before redpushrun() writes step: "test" live records (pushgatelive()), matching
     # cardtest() (lib/cardland.sh), so the snapshot keeps both the slot-wait and hook-run live records visible.
@@ -173,7 +201,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
     redpushrun "$wt" "$(jq -r '.check // "the pre-push hook"' <<<"$push")" || { ncblock "$c" "$n" "$wt" "$t. $REDPUSHWHY" "$why"; return 0; }
     pr=${REDPUSHWHY%.}; res="Not needed: the session made no change, and ${pr,}."
   fi
-  if [ "$push" = null ] || [ "$cases" = true ]; then
+  if { [ "$push" = null ] && [ -z "$base" ]; } || [ "$cases" = true ]; then
     redproof "$c" "$wt"
     [ $? = 3 ] || { t+="${pr:+. $pr}.$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
       [ -n "${6:-}" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return 0; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return 0; }
@@ -183,9 +211,9 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
   # (REDPUSH), and main is still the commit the check and cases ran on (REDSHA; bugproof.sh redclosed()): else it stays
   # open, its reason not "Not needed". When main moved, the reason says the cases passed on the earlier commit, not
   # that main is no longer red.
-  err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$res" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(REDPUSH=$push locked redclosed "$c" "$res" "${REDSHA:-}") \
+  err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$res" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(REDPUSH=$push REDPOST=$base locked redclosed "$c" "$res" "${REDSHA:-}") \
     || { t+="${pr:+. $pr}"
-      if [ "$push" != null ] && [ "$cases" != true ]; then : # no case ran: no result of them to name
+      if [ "$cases" != true ] && { [ "$push" != null ] || [ -n "$base" ]; }; then : # no case ran: no result of them to name
       elif res=$(head -n 1 "$wt.unfixed"); res=${res/, so the card closes as already done/}; [[ $err == "$REDMOVED"* && $res == "Main is no longer red for "* ]]; then res=${res#Main is no longer red for }; t+=". Its cases ran on main before it moved: ${res/: they pass / pass }"
       else t+=".$NCRED$res"; fi
       ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return 0; }

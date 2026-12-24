@@ -20,6 +20,18 @@ pf_copy() {
 # The setup of a filing case (plan.json at planRev 4, decision/plan, mockup/ui, decision/batch, round 1 with no
 # finding, and plan.md, ui.html, b2, b3, batch.json).
 pf_setup() { pf_copy planfile pf_make; }
+# A generated batch with the same input hash that a draft records before a later pick.
+pf_generated() {
+  pf_setup
+  echo '{"id":"D1","title":"Store","options":[{"id":"A","name":"Files"},{"id":"B","name":"SQLite"}],"chosen":"A"}' > "$T/$CASE/D1" || fail "write decision"
+  pf_put decision D1 "$T/$CASE/D1"
+  pf_recorddraft
+}
+pf_recorddraft() {
+  local of record=$ST/plans/$PFID/plan.json
+  of=$( . "$SRC/lib/planreview.sh" && . "$SRC/lib/plandraft.sh" && PLANS=$ST/plans plandraftof "$PFID" ) &&
+    jq --arg of "$of" '.draftOf = $of' "$record" > "$record.new" && mv "$record.new" "$record" || fail "record draft inputs"
+}
 # The setup of a plain-plan filing case (pf_setup's artifacts plus decision/plain, decision/batch with no mockup,
 # round 1 with no finding, and plain.md alongside plan.md, ui.html, b2, b3, batch.json).
 pf_setup_plain() { pf_copy planfile_plain pf_make_plain; }
@@ -90,7 +102,7 @@ pf_batch_write() {
 # and the engine's real prvartifact().
 pf_put() {
   # shellcheck disable=SC2016 # expanded in fx_in
-  local id=${PFID:-} cmd='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh"' q
+  local id=${PFID:-} cmd='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh"' q
   if [ "${1:-}" = --id ]; then
     [ $# -ge 2 ] || fail "pf_put takes [--id <id>] <kind> <name> <file>..."
     id=$2; shift 2

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # research-file <title> < <body> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message> --
-# the research lane's filing command, its way to GitHub (and, with --tell, to the Foreman: below). Inside research-bash
-# (which has no network), it sends requests to the filer outside the sandbox on file descriptors 7 and 6. When invoked
+# the research lane's filing command (and, with --tell, its way to the Foreman: below). Inside research-bash
+# it sends requests to the filer outside the sandbox on file descriptors 7 and 6. When invoked
 # directly in a non-Claude research worktree with no fd 7/6 pipe open, it runs serve() in the research worktree with
 # CONVEYOR_LANE=research and the shared research-filer folder under filing.lock so filed issues still start held. It
 # prints the new issue's link (or edit/release output), and below it a note when the check whether the issue is about

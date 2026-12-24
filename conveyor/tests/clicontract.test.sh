@@ -10,11 +10,12 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$SRC/tests/helpers/opencode.sh"
 
 # askmodel() called alone in the engine shell, as `conveyor.sh run` makes it; prints its answer, else why not.
 ctask() { # <the model's seat setup, a command>
   setup "[$(issue 7 2026-01-01)]"; export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME"; mkdir -p "$T/$CASE/cards"
-  eval "$1"
+  eval "$1"; seedclis
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names \
     && d=$(mktemp -d) && askmodel "$d" 60 low "" question && cat "$d/answer" ) > "$T/$CASE/out" 2>&1
@@ -22,7 +23,7 @@ ctask() { # <the model's seat setup, a command>
 
 # A command run in the engine shell, as `conveyor.sh run` makes it; prints what it prints.
 cread() { # <command>
-  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; seedclis
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && eval "$1" ) > "$T/$CASE/out" 2>&1
 }
@@ -99,7 +100,7 @@ t_contractopencodenostandalone() {
 # seat's CLI takes) on a fresh worktree of the case's main; prints the step's usage, else why not; then runs <after>.
 csession() { # <the builder seat's setup> [<after>: commands on the worktree $w]
   setup "[$(issue 7 2026-01-01)]"; export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME" "$T/$CASE/cards"
-  eval "$1"
+  eval "$1"; seedclis
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names \
     && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo '{}' > "$w.settings" \
@@ -466,7 +467,7 @@ STUBEOF
   # shellcheck disable=SC2016 # expanded in cread's shell
   # stub: agy is not installed where tests run; rejects conflicting --model suffix and --effort as real agy does
   cread 'printf "%s\n" "$s" > "$STUB/agy" && chmod +x "$STUB/agy"
-    : # antigravity models come from catalogue
+    jq -cn "{clis: {antigravity: [\"gemini-4-neon-medium\"]}}" > "$ST/clis.json"
     jq -c ".model = {cli: \"antigravity\", model: \"gemini-4-neon-low\"}" "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
     d=$T/$CASE/ask && mkdir -p "$d" && out=$(askmodel "$d" 60 medium "" question); echo "ask=$? out=$out ans=$(cat "$d/answer" 2>/dev/null)"
     for pair in "gemini-4-neon-xhigh:medium" "gemini-4-neon-minimal:low" "gemini-4-neon-high:high" "gemini-4-neon:medium" "gemini-4-neon-xhigh:" "gemini-4-high-preview:medium"; do

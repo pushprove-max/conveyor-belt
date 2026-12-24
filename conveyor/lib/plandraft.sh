@@ -6,8 +6,7 @@
 # of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
 # not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
 # again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON,
-# pfbatch() refuses the batch, or a check of the filing refuses the plan and batch, with the reason a preflight gives
-# (pfdraftcheck(), commands/plan-file.sh). The caller holds the plan's lock.
+# or pfbatch() refuses the batch. Filing faults stay with the readable draft. The caller holds the plan's lock.
 plandraftsave() {
   local d=$PLANS/$1 m x v o b p why rc rep='' qn=0 cn=0 rn=''
   m=$(planmarked "$3") || return 1
@@ -41,19 +40,21 @@ plandraftsave() {
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
   p=$(jq -r .plan <<<"$x") || return 1
-  why=$(pfdraftcheck "$1" "$p" "$b") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
+  why=$(pfdraftcheck "$1" "$p" "$b") || return 1
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
-    && plansave "$1" '(. + {draftOf: $h}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' --arg h "$o" --arg rn "$rn" \
+    && plansave "$1" '(. + {draftOf: $h, draftPoints: $points[0]}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
+      --slurpfile points <(printf '%s' "$why") --arg h "$o" --arg rn "$rn" \
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
     && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }
 }
-# <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
+# <id> [manifest]: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
 # decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
 plandraftof() {
-  local m
-  m=$(prvmanifest "$PLANS/$1/artifacts") && m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
+  local m=${2-}
+  if [ $# -eq 1 ]; then m=$(prvmanifest "$PLANS/$1/artifacts") || return 1; fi
+  m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
 }
-# <id>: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
+# <id> [manifest]: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
 # they are now (its draftOf is plandraftof() now), or one stored by hand (plan artifact) with no draftOf; false with no
 # batch, or one drafted from others (a pick, a decision or a mockup saved since its draft turn started, while it ran
 # too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
@@ -62,6 +63,6 @@ planbatchfresh() {
   [ -f "$PLANS/$1/artifacts/decision/batch" ] || { echo false; return 0; }
   o=$(jq -r '.draftOf // empty' "$PLANS/$1/plan.json") || return 1
   [ -n "$o" ] || { echo true; return 0; }
-  x=$(plandraftof "$1") || return 1
+  x=$(plandraftof "$@") || return 1
   if [ "$x" = "$o" ]; then echo true; else echo false; fi
 }

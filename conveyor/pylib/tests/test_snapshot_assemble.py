@@ -537,32 +537,32 @@ class SameBytes(unittest.TestCase):
         records with a quote, a backslash, non-ASCII letters, DEL and a float; or a memo kept from an earlier build
         gives this one a stale result: the wrong time planted for the landed line's time must not reach the
         snapshot, as build() empties the memos when it starts. Each build in a new fixture at the same path, as a
-        second build in one folder reads the files the first one kept; the host's facts that differ from one build
-        to the next are fixed: the commit's time (so its sha), the GitHub read's time and the disk's free space."""
+        second build in one folder reads the files the first one kept. The wall clock advances ten minutes while
+        the fixture's snapshot time, commit, GitHub read, disk space, cores and available tools stay fixed."""
         putback(self)
         os.environ.update(GIT_AUTHOR_DATE="2026-11-10T00:00:00Z", GIT_COMMITTER_DATE="2026-11-10T00:00:00Z")
-        free = mock.patch.object(procs, "dfk", lambda p: 1000)
-        free.start()
-        self.addCleanup(free.stop)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         odd = [line("c20261110T060000-ex-6", 6, "picked", "06:00:00", title='say "hi" \\ to Zoë\x7f'),
                line("c20261110T060000-ex-6", 6, "blocked", "06:30:00", reason='build: ünïcode "quoted" \\ failed', took=1.5)]
         outs = []
-        for helpers in (oldhelpers.patched, contextlib.nullcontext):
+        for clock, helpers in ((NOW, oldhelpers.patched), (NOW + 600, contextlib.nullcontext)):
             shutil.rmtree(d)
             os.makedirs(d)
             st, args = fixture(d)
             write(os.path.join(st, "cards.jsonl"), "".join(x + "\n" for x in CARDS + odd))
-            write(os.path.join(d, "github", "gh"), "true\n")
+            # A live serena --version can time out on just one build. Keep tool lookup and Git refs local.
+            args.extend([f"path={d}/cards", f"benchsource={d}/main"])
             os.utime(os.path.join(d, "github", "gh"), (NOW, NOW))
             cardruns.EPOCHS["2026-11-10T03:00:00Z"] = 0
-            with helpers():
+            with helpers(), mock.patch("time.time", return_value=clock), \
+                    mock.patch.object(procs, "dfk", return_value=1000), mock.patch.object(procs, "ncpu", return_value=2):
                 rc, out, err = run_in(st, args)
             self.assertEqual(rc, 0, err)
             outs.append(out)
+        if outs[0] != outs[1]:
+            self.fail(asmfix.snapshot_diff(*outs))
         self.assertIn("Zoë", outs[1])
-        self.assertEqual(outs[0], outs[1])
 
 
 class Reads(unittest.TestCase):

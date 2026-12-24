@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # True when a Bash hook input's command files an issue (foreman.sh files says how it is read); run with jq -e.
 # foreman.sh files and the plugin's filing and filed hook lines (filing-hook.sh) both read it.
-# With --arg strict 1 (foreman.sh filed, for an output that links no issue) it keeps only what shows a filing: a quoted text
+# With --arg strict 1 (foreman.sh filed, for an output that links no issue), output_words first opens quoted scripts
+# for bash -c, eval and output piped to a possible command runner. In the remaining command a quoted text
 # with a space in it is read as one word, its spaces turned to _ and its other characters kept (a search for 'gh issue' or a
 # title that says -X PATCH is no command, and a mutation in quotes still shows createIssue), except a command substitution
 # ($(...) or backticks, at any depth and with parentheses in its own quotes) inside double quotes, which runs and is read
@@ -56,8 +57,15 @@ def heredoc($c; $t; $e; $q; $n):
   else . end
   | if $c == "\n" and (.hd | length) > 0 and .r == null and ($e | not) and (.k[-1] // "") != "H" and ($t | is_quote | not)
     then .k += ["H"] | .l = "" else . end;
-def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: false, p: "", r: null, hd: [], he: false};
-  (.k[-1] // "") as $t | .e as $e | .p as $q | (.k | length) as $n | ($c | test("\\s")) as $w
+def shell_scan($outer):
+  . as $source
+  | reduce (match("\(esc)|(?s:.)"; "g")) as $m ({o: [], k: [], e: false, p: "", r: null, hd: [], he: false};
+  $m.string as $c
+  | (.k[-1] // "") as $t | .e as $e | .p as $q | (.k | length) as $n | ($c | test("\\s")) as $w
+  # Keep the original spelling for group detection, with each here-document isolated from shell syntax.
+  | if $outer and .parts[-1].body != ($t == "H") then
+      .parts += [{body: ($t == "H"), start: $m.offset}]
+    else . end
   | if ($c | length) > 1 then (if $t == "h" then . else ($c | decoded) as $d
       | .o += [if ($d | test("\\s")) and ($t | is_quote) then "_" else $d end] | .p = "a" end) | .e = false
     elif .e then (if $c == "\n" and $t != "h" and $t != "q" then . else (if $c == "`" and $t != "h" and any(.k[]; . == "b") then (if $t == "B" then .k |= .[:-1] else .k += ["B"] end) else . end)
@@ -65,7 +73,7 @@ def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: f
       | .p = (if $c == "$" and any(.k[]; . == "b") then "$" else "\\" end) end) | .e = false
     elif $t == "H" then (if .he then .he = false | (if $c == "\n" then . else .l += "\\" + $c end)
       elif $c == "\\" and (.hd[0].q | not) then .he = true elif $c != "\n" then .l += $c
-      else .o += [(.l | scan), $c] | (if (if .hd[0].t then .l | sub("^\t+"; "") else .l end) == .hd[0].w
+      else (if $outer then . else .o += [(.l | shell_scan(false)), $c] end) | (if (if .hd[0].t then .l | sub("^\t+"; "") else .l end) == .hd[0].w
         then .k |= .[:-1] | .hd |= .[1:] else . end) | .l = "" end) | .p = $c
     elif $t == "h" then (if $c == "\n" then .k |= .[:-1] | .o += [$c] | .p = $c elif .k[-2] != "b" then . elif $c == "\\" then .e = true
       elif $c == "`" then .k |= .[:-2] | .o += [$c] | .p = "a" else . end)
@@ -83,7 +91,11 @@ def scan: reduce (match("\(esc)|(?s:.)"; "g").string) as $c ({o: [], k: [], e: f
       elif $c == ")" and ($t == "c" or $t == "C" or $t == "m") then .k |= .[:-1]
       elif $w and (.o | join("") | test("(^|[;&|()`{!\\n]|\\b(do|then|else|if|elif|while|until|time)\\s)\\s*case$")) then .k += ["a"] else . end) | .o += [$c]
       | .p = (if ($c == "`" and $t == "b") or ($c == ")" and $t == "C") or ($c == "$" and .p == "$") then "a" elif $c == "\\" then .p else $c end)
-    end | heredoc($c; $t; $e; $q; $n)) | .o + (if .k[-1] == "H" then [.l | scan] else [] end) | join("");
+    end | heredoc($c; $t; $e; $q; $n))
+  | if $outer then range(0; .parts | length) as $i
+      | {body: .parts[$i].body, c: $source[.parts[$i].start:.parts[$i+1].start]}
+    else .o + (if .k[-1] == "H" then [.l | shell_scan(false)] else [] end) | join("") end;
+def scan: shell_scan(false);
 # searches: each quoted part of the words of a search command (rg, grep, egrep, fgrep or git grep at the start of a
 # command) made _: its pattern is text it looks for, never a command (`rg 'gh issue create' f`). A double quote with a $,
 # a backtick or a backslash in it, and any word after one, are kept: a command substitution there runs.
@@ -98,13 +110,17 @@ def searches: gsub("(?<c>(^|[;&|\\n({!`]|\\$\\()\\s*((do|then|else|elif|if|while
 # after unescaped ASCII ` \t\n;&|(<>` `. An unclosed quote (such as an apostrophe in a here-doc body) is emitted as
 # unquoted text and the rest is re-scanned from after it with the saved context stack .qk, so later lines still split at
 # separators.
-def sh_parts:
+def sh_parts($docs):
   def push($k; $v): if (.out | length) > 0 and .out[-1].k == $k then .out[-1].v += $v else .out += [{k: $k, v: $v}] end;
   def addq($v): .out[-1].v += $v;
   def run($p0; $k0):
-    reduce (match("\\\\(?s:.)|&>|\\n|;|#|'|\"|\\$|&|\\||\\{|\\}|\\(|\\)|[^\\\\\\n;#'\"$&|{}()]+|\\\\"; "g").string) as $t
+    # Keep the quote stack across a document, but never parse its contents as outer syntax.
+    reduce (if $docs and contains("<<") then shell_scan(true) else {c: .} end
+      | if .body then . else .c | match("\\\\(?s:.)|&>|\\n|;|#|'|\"|\\$|&|\\||\\{|\\}|\\(|\\)|[^\\\\\\n;#'\"$&|{}()]+|\\\\"; "g").string end) as $t
       ({out: [], q: "", p: $p0, dol: false, k: $k0, qk: []};
-      if .q == "h" then
+      if ($t | type) == "object" then
+        if .q == "d" then addq($t.c) else push("body"; $t.c) end
+      elif .q == "h" then
         if $t == "\n" then .q = "" | push("p"; $t) | .p = $t | .dol = false
         elif ($t | startswith("\\")) and ($t | endswith("\n")) then addq("\\") | .q = "" | push("p"; "\n") | .p = "\n" | .dol = false
         else addq($t) end
@@ -152,6 +168,7 @@ def sh_parts:
           + ($rest | run($op[-1:]; $qk))
       else .out end;
   run(""; []) | map(select(.v != ""));
+def sh_parts: sh_parts(false);
 # cont: joins bash line continuations (backslash + newline outside single quotes, $'...' quotes and comments) before
 # decoded runs, so a newline decoded from \\x0a, \\u000a or \\%0a after a backslash is never stripped as a continuation.
 def cont:
@@ -167,12 +184,15 @@ def cmds: [splits(";|\\n|(?<![<>])&(?!>)|(?<!>)\\|")];
 # qcmds: cmds, with no cut inside a quote, a # comment or after a backslash, where bash ends no command: a `gh api` edit
 # whose quoted body has a newline or a `;` stays one command, so kept_tokens can read it whole, while a quote inside a
 # # comment pairs with nothing on the next line.
-def qtokens:
-  reduce sh_parts[] as $t ({out: [], c: "", s: ""};
+def qtokens($docs):
+  def flush: if .c == "" then . else .out += [{c, s, code}] | .c = "" | .s = "" | .code = "" end;
+  reduce sh_parts($docs)[] as $t ({out: [], c: "", s: "", code: ""};
     if $t.k == "p" then (if .c != "" then .s += $t.v else . end)
-    elif .s != "" then .out += [{c: .c, s: .s}] | .c = $t.v | .s = ""
-    else .c += $t.v end)
-  | (if .c != "" then .out += [{c: .c, s: .s}] else . end) | .out;
+    elif $t.k == "body" then flush | .out += [{body: true, c: $t.v, s: "", code: ""}]
+    else (if .s != "" then flush else . end)
+      | .c += $t.v | .code += (if $t.k == "u" then $t.v else "_" end) end)
+  | flush | .out;
+def qtokens: qtokens(false);
 def qcmds: [qtokens[].c];
 # call($prog; $flag; $end): a whole command that is $prog with only the flags $flag reads and one endpoint $end (after a
 # `do`, `then`, `(`, `{`, `!` or `x=$(`); a word neither reads leaves it a filing. It reads the command with its quotes,
@@ -341,15 +361,80 @@ def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+ap
 def globbed: qcmds | map(sh_parts | map(if .k == "u" then .v else "_" end) | join("")) | join(";") | unedits | cmds
   | any(test("\\bgh(-write)?\(flags)\\s+api(?!\\S)") and test("[*?\\[]|\\{\\S*(,|\\.\\.)"));
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
-# textdoc: a whole command that is `cat`, redirections (redir) and one here-document whose word is quoted ('EOF' or "EOF"), its body
-# up to its word's line or the end, and nothing after: bash expands nothing in that body and runs none of it, so it
-# files nothing (an example of a filing shown to the owner). The strict read reads it as no filing: scan reads each
-# line of a here-document as a command, as bash or a $(...) can run it.
-def textdoc: split("\n") as $l
-  | any($l[0] | capture("^\\s*cat(?>\(redir))*\\s+<<(?<t>-?)\\s*(?<q>['\"])(?<w>[\\w.-]+)\\k<q>(?>\(redir))*\\s*$");
-    . as $h | $l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w]) as $i
-    | $i == null or ($l[$i + 2:] | all(. == "")));
 def strip_quotes: gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "");
+# Match shell words even after env, a path or a pipe, but not a script name like foreman.sh.
+def shell_word: "(?<![\\w.-])(((ba|da|a|k|mk|z|tc|c|fi|s)?sh|eval|busybox|source|xargs)\\b|\\.(?=\\s))";
+# A variable in a file name changes where the text goes, not which command reads it.
+def doc_args: "(?>[ \\t]+\(redir_target)|[ \\t]*\(redir_op)[ \\t]*((\(lch)|\(dvar))+|\"([^\"$\\\\\u0060]|\(dvar))+\"|\(redir_target)))*";
+# Only a simple filter ends the search for a runner safely. A loop or group can run input after a separator.
+def text_filter: "[ \\t]*(cat|tee|head|tail|wc|sort|uniq|tr|cut|grep|rg|jq|sed|awk)\(doc_args)[ \\t]*";
+def text_pipe: "([ \\t]*\\|\(text_filter))*[ \\t]*";
+def piped: test("^\\|&?\\n*$");
+# A function's caller can redirect its output anywhere. Keep its whole body visible.
+# Ordinary groups inherit a pipe or process substitution from their closing token.
+def scoped_tokens:
+  {"(": ")", "$(": ")", "<(": ")", ">(": ")", "{": "}", "`": "`", while: "done", until: "done", for: "done",
+   select: "done", if: "fi", case: "esac"} as $close
+  | "[^ \\t\\n;&|()<>=]+" as $name
+  | "(?:function\\s+\($name)(?:\\s*\\(\\s*\\))?(?=\\s|$)|\($name)\\s*\\(\\s*\\))" as $signature
+  | qtokens(true) as $ts
+  | reduce range(0; $ts | length) as $i ({stack: [], out: $ts};
+      .out[$i].grouped = any(.stack[]; .runs)
+      # \\G resumes at the end of a signature or opener, including 'function f' without parentheses.
+      | reduce ($ts[$i].code | scan("[$<>]?\\(|[)`]|\\G\\s*(?:(?:do|then|else|elif|!|time(?:\\s+-p)?)\\s+)*\\K(?:\($signature)|(?:[{}]|while|until|for|select|if|case|done|fi|esac)(?=\\s|[)<>]|$))")) as $word (.;
+          # The body can start on the next line. Consume the signature as one word.
+          if $word | test("^\($signature)$") then .function = true
+          elif .stack[-1].close == $word then
+            .stack[-1].start as $start
+            | .stack |= .[:-1]
+            | if ($ts[$i].s | piped) or ($ts[$i].code | contains(">("))
+              then .out[range($start + 1; $i + 1)].grouped = true else . end
+          elif $close[$word] then
+            .function as $function
+            | .function = false
+            | .stack += [{close: $close[$word], start: $i,
+                          runs: ($function or $word == "`" or ($close[$word] == ")" and $word != "("))}]
+          else . end))
+  | .out;
+# Start at a command boundary outside quotes. Only a literal commit message may wrap the cat in "$(...)".
+def textdoc:
+  scoped_tokens as $ts
+  | (first(range(0; $ts | length) | select($ts[.].c | contains("<<"))) // null) as $n
+  | if $n == null then . else
+    ($ts[:$n] | map(.c + .s) | join("")) as $before
+    | ($ts[$n:] | map(.c + .s) | join("") | split("\n")) as $l
+    | "(?<msg>git[ \\t]+commit[ \\t]+-m[ \\t]+\"\\$\\(cat)" as $message
+    | ($l[0] | capture("\\A[ \\t]*(?:\($message)|(?!(done|fi|esac)\\b)\(lch)+)\(doc_args)[ \\t]*<<(?<t>-?)[ \\t]*(?<q>['\"]?)(?<w>[\\w.-]+)\\k<q>\(doc_args)\(text_pipe)\\z") // null) as $h
+    | if $h == null or $ts[$n].grouped or ($l[0] | strip_quotes | test(shell_word)) then . else
+      ($l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w])) as $i
+      | if $i == null or ($h.msg != null and (($l[$i+2] // "") | test("^[ \\t]*\\)\"") | not))
+          or ($h.q == "" and ($l[1:$i+1] | any(test("\\$\\(|\u0060|\\\\$")))) then .
+        elif $h.msg then
+          # A quote opened after the message can span later lines.
+          $before + ((($l[0] | split("$(")[0]) + ($l[$i+2:] | join("\n") | sub("^[ \\t]*\\)"; ""))) | textdoc)
+        else $before + $l[0] + "\n" + $l[$i+1]
+          + (if $i+2 < ($l | length) then "\n" + ($l[$i+2:] | join("\n") | textdoc) else "" end)
+        end
+      end
+    end;
+# Keep curl's config for cfgok. For a shell script, strict must see spaces inside the quoted command too.
+def output_words($outer):
+  scoped_tokens | reverse | reduce .[] as $t ({out: [], runs: false, curl: false};
+    (($t.s | piped) and .runs) as $runs
+    | ($t.s == "|" and .curl) as $config
+    | .curl = ($t.c | test("^\\s*curl\\s"))
+    | .runs = ($runs or ($t.c | test("\\A\(text_filter)\\z") | not))
+    | ($t.c | test("\\A[ \\t]*(echo|printf)[ \\t]")) as $print
+    | .out += [($t.c |
+        if $t.body then output_words($outer or $t.grouped)
+        elif $print and $config then .
+        elif ($print and ($outer or $runs or $t.grouped))
+          or ((($print | not) or args_unsafe) and test("(\\A|\\$\\()[ \\t]*(\\S*/)?(eval|\(shell_word)[ \\t]+-[a-zA-Z]*c[a-zA-Z]*)[ \\t]"))
+        then if strict then sh_parts | map(if .k == "s" or .k == "d" then .v[1:-1] | scan else .v end) | join("") else . end
+        elif $print and (args_unsafe | not)
+        then sh_parts | map(if .k | is_quote then "_" else .v end) | join("")
+        else . end) + $t.s])
+  | .out | reverse | join("");
 def issue_var_re: "\\bissue\(flags)\\s+\(vword)";
 def gh_filing_re: "\\b(issue\(flags)\\s+(create|new)\\b|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))";
 def filing_re: "(\(gh_filing_re)|\(issue_var_re))";
@@ -420,7 +505,10 @@ def checkissue_ok: checkissue_plain or checkissue_dq;
 # `issue create` calls in that text, so a quoted body that shows one is no call.
 # With --arg why 1 it prints JSON describing why the command stayed a possible filing: {"kind":"gh"} for a gh filing
 # or globbed command, {"kind":"other","part":<command>,"why":<reason>} for a non-gh command, or null.
-.tool_input.command // "" | if strict and textdoc then "" else masked end | if ($ARGS.named.text // "") != "" then decode_sep else
+.tool_input.command // ""
+| if contains("<<") then textdoc else . end
+| if test("\\b(echo|printf)\\b") or (strict and test(shell_word)) then output_words(false) else . end
+| masked | if ($ARGS.named.text // "") != "" then decode_sep else
 # globbed reads the commands before kept_tokens drops any: a read's bare endpoint or flag value can hold a brace list
 # that bash makes into a post (`gh api {repos/o/n/issues,-f,title=x}`).
 globbed as $g

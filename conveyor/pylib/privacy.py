@@ -16,7 +16,8 @@ import sys
 import tempfile
 
 USAGE = "usage: check.sh [--terms <file>] [--json] [<file>...] | check.sh --terms <file> --mask <key>..."
-MEDIA_RE = re.compile(r"\.(gif|mp4|png|jpe?g|webm|webp)$", re.IGNORECASE)
+_MEDIA_PICTURES = r"gif|png|jpe?g|webp"
+MEDIA_RE = re.compile(rf"\.({_MEDIA_PICTURES}|mp4|webm)$", re.IGNORECASE)
 
 # name, extended regular expression, matched with grep -E. An email is a hit unless it is the login of a web address
 # (<scheme>://<user>[:<pass>]@<host>, with only RFC 3986 userinfo characters minus ' ( ) , ; between :// and @; a
@@ -25,9 +26,9 @@ MEDIA_RE = re.compile(r"\.(gif|mp4|png|jpe?g|webm|webp)$", re.IGNORECASE)
 # person's: git@ after ssh://, git@<host> before a colon, or git@<host> alone where the host is github.com or
 # gitlab.com (any other user at those hosts is still a hit), or is support@github.com (any case), the fixed address
 # GitHub's bots write in a Signed-off-by line, or is a systemd instance unit name (<name>@<instance>.service, also
-# .slice, .socket, .scope, .target, .mount, .timer or .path), not an address. A home path is a hit unless its user is
-# dev, the neutral user of the demo's container (docs/demo/record-terminal.sh). A folder after /home/ or /Users/ that
-# starts with a dot (/home/.claude) is no user's home, as no user name starts with a dot. A /home/ or /Users/ right
+# .slice, .socket, .scope, .target, .mount, .timer or .path), or is a scaled picture name such as icon@2x.png.
+# A home path is a hit unless its user is dev, the neutral user of the demo's container (docs/demo/record-terminal.sh).
+# A folder that starts with a dot under /home/ or /Users/ (/home/.claude) is no user's home. A /home/ or /Users/ right
 # after a shell variable, a closing } or ) or another path part ($C/home/hf, ${T}/Users/a, tmp/home/x) is a folder
 # under that path, not an absolute home path; at the start of a path, after a space, a quote, = or : it is still a hit.
 # An sk- key starts a word: sk- right after a letter or digit is part of another word, as in a SWE-bench task ID
@@ -42,6 +43,9 @@ _EMAIL_URL_RE = re.compile(rf"^[A-Za-z][A-Za-z0-9+.-]*://({_EMAIL_URL_USERINFO})
 _EMAIL_EXAMPLE_RE = re.compile(rb"@([a-z0-9-]+\.)*example\.(com|org|net):?$", re.IGNORECASE)
 _EMAIL_GIT_SSH_RE = re.compile(rb"^(git@[^:]+:$|git@(github\.com|gitlab\.com)$)")
 _EMAIL_SUPPORT_RE = re.compile(rb"^support@github\.com:?$", re.IGNORECASE)
+_EMAIL_PICTURE_RE = re.compile(
+    rf"@[0-9]+x\.({_MEDIA_PICTURES}|svg|avif|bmp|ico|tiff?|heic|heif):?$".encode("ascii"), re.IGNORECASE
+)
 _EMAIL_UNIT_RE = re.compile(rb"^[^@]+@[^@]*\.(service|slice|socket|scope|target|mount|timer|path):?$")
 HOME_RX = r"/(Users|home)/[^./[:space:]][^/[:space:]]*"
 TOKEN_RX = (r"(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}"
@@ -477,6 +481,8 @@ def _keep_email_match(match):
     if _EMAIL_GIT_SSH_RE.match(match):
         return False
     if _EMAIL_SUPPORT_RE.match(match):
+        return False
+    if _EMAIL_PICTURE_RE.search(match):
         return False
     return not _EMAIL_UNIT_RE.match(match)
 

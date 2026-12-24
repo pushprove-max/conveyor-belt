@@ -219,10 +219,8 @@
   // Benchmarks' Live Run says LIVE or Idle; Rules' Lanes, the cards at once in force. Push & Checks counts the commits landed and not pushed of the project in
   // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
   const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
-  const healsLists = (x) => {
-    const d = obj(x.read('declined'));
-    return d && Array.isArray(d.heals) ? d.heals.filter((r) => obj(r) && (!x.one || r.repo === x.one)) : null;
-  };
+  // The demo's address rules and tests for Plan, Rules presets, the project wizard and safeControls omit ct-shell-heals.js.
+  const heals = window.CT_SHELL_HEALS?.(obj);
   const FIGURES = {
     live: {
       active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined'),
@@ -245,41 +243,7 @@
       explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.filter(activeTestFile).length : null; },
       history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
     },
-    selfheals: {
-      areas: (x) => {
-        const ls = healsLists(x);
-        if (!ls) return null;
-        const seen = new Set();
-        ls.forEach((r) => (Array.isArray(r.entries) ? r.entries : []).forEach((e) => { if (obj(e)) seen.add(`${r.repo}|${e.area || ''}`); }));
-        return seen.size;
-      },
-      entries: (x) => {
-        const c = x.count('selfheals');
-        if (c !== null) return c;
-        const ls = healsLists(x);
-        return ls ? ls.reduce((n, r) => n + (Array.isArray(r.entries) ? r.entries.filter(obj).length : 0), 0) : null;
-      },
-      docs: (x) => {
-        const ls = healsLists(x);
-        return ls ? ls.reduce((n, r) => n + (obj(r.docs) && Array.isArray(r.docs.entries) ? r.docs.entries.filter(obj).length : 0), 0) : null;
-      },
-      ssot: (x) => {
-        const ls = healsLists(x);
-        if (!ls) return null;
-        const ssots = ls.map((r) => obj(r.ssot)).filter(Boolean);
-        if (!ssots.length) return null;
-        if (ssots.some((s) => obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'))) return 'LIVE';
-        return ssots.reduce((n, s) => n + (Array.isArray(s.open) ? s.open.filter(obj).length : 0), 0);
-      },
-      tools: (x) => {
-        const ls = healsLists(x);
-        return ls && ls.some((r) => (obj(r.check) && r.check.state === 'running') || (obj(r.fix) && r.fix.state === 'running')) ? 'LIVE' : null;
-      },
-      dropped: (x) => {
-        const ls = healsLists(x);
-        return ls ? ls.reduce((n, r) => n + droppedCount(r), 0) : null;
-      },
-    },
+    get selfheals() { return heals.figures; },
     benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
     telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), projects: (x) => x.count('machine') },
     rules: {
@@ -289,16 +253,11 @@
       lanes: (x) => { const n = x.rules('lanes'); return n === null ? null : `${n} ${n === '1' ? 'card' : 'cards'}`; },
     },
   };
-  // Exact dropped count of one selfheals list entry: uses droppedTotal when it is a non-negative integer, else falls
-  // back to counting dropped entries with a dropped object (older snapshots).
-  const droppedCount = (r) => (obj(r) && Number.isInteger(r.droppedTotal) && r.droppedTotal >= 0
-    ? r.droppedTotal
-    : (obj(r) && Array.isArray(r.dropped) ? r.dropped.filter((e) => obj(e) && e.dropped).length : 0));
   function subFigures(dest, x) {
+    if (!obj(x) || Array.isArray(x)) throw new TypeError('subFigures expects a figure context');
     const out = {};
     Object.entries(FIGURES[dest] || {}).forEach(([k, fn]) => {
-      let v;
-      try { v = fn(x); } catch { v = null; }
+      const v = fn(x);
       if (v !== null && v !== undefined && v !== '') out[k] = String(v);
     });
     return out;
@@ -762,7 +721,7 @@
     if (!ro.efforts.includes(effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
     return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort } };
   }
-  // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planrun.sh): an OpenCode model as
+  // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planlaunch.sh): an OpenCode model as
   // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
   // (parts/plan-review.js) seats. Bug: Review plan sent the bare OpenCode model, which `plan review` refused.
   const sentModel = (c, m) => (c === 'opencode' && typeof m === 'string' && !m.startsWith('opencode:') ? `opencode:${m}` : m);
@@ -773,7 +732,7 @@
     return p ? `${p.id}@${p.planRev}` : '';
   }
   // A changed revision, a trashed plan or a newer plan for a start cancels confirmation. Even at the same revision,
-  // a stop needs the same live run or round and a retry needs an unanswered turn below the cap.
+  // a retry needs the same unanswered turn below the cap.
   function planArmedLive(armed, list) {
     if (!obj(armed) || armed.rev !== planRevOf(list, armed.id)) return null;
     if (!armed.id) return Array.isArray(list) && list.some((p) => p?.live) ? null : armed;
@@ -782,13 +741,11 @@
     if (armed.act === 'resume') {
       if (planAtCap(p) || armed.retryRun !== planDeadRun(p)) return null;
       if (!armed.retryRun && (p.live || !planResumable(p))) return null;
-    } else if (p.live && armed.act !== 'stop') return null;
-    if (armed.act === 'stop' && !planStops(p).some(({ body }) =>
-      body.run === armed.body?.run && body.round === armed.body?.round)) return null;
+    } else if (p.live) return null;
     return armed;
   }
   const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;
-  // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
+  // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planlaunch.sh). A
   // run that ended done saved its answer (planfinish()). A lost runner can also leave a turn unanswered.
   const PLAN_RESUMABLE = ['new', 'failed', 'refused', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
@@ -927,19 +884,21 @@
       stage: kind === 'draft' || kind === 'mockup' ? 'document' : 2,
     };
   }
+  // Older rounds could say done even when no reviewer answered.
+  const planReviewState = (r) => r.state === 'done' && r.consensus?.ok === 0 ? 'failed' : r.state;
   function planCompletedReview(prev, next, title) {
     if (!obj(prev.round) || prev.round.state !== 'running') return null;
     const nextRev = obj(next.round) ? next.round : null;
     if (!nextRev || nextRev.state === 'running' || nextRev.state === 'stopped') return null;
-    const done = nextRev.state === 'done';
+    const state = planReviewState(nextRev), done = state === 'done';
     return {
       id: next.id,
       run: Number.isInteger(nextRev.round) ? nextRev.round : (prev.round.round || 0),
       kind: 'review',
-      state: nextRev.state || '',
+      state: state || '',
       title,
       tone: done ? 'ok' : 'bad',
-      message: `Plan "${title}" ${done ? 'review ready' : `review ${nextRev.state || 'ended'}`}`,
+      message: `Plan "${title}" ${done ? 'review ready' : `review ${state || 'ended'}`}`,
       stage: 'document',
     };
   }
@@ -991,8 +950,8 @@
     }
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount, weekly, projectAct, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
-    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
+    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

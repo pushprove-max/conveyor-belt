@@ -578,8 +578,8 @@ def redqueued(f, cards, ended, nt):
         return []
     on = {o.get("card") for o in (_obj(y) for y in cards) if isinstance(o, dict)}
     try:
-        r = [{"title": redtitle(e), "sha": e.get("sha"), "card": e.get("card"), "pushonly": (e.get("cases") or []) == []}
-             for e in v.get("reds") or [] if isinstance(e, dict) and ((e.get("cases") or []) != [] or e.get("push") is not None)
+        r = [{"title": redtitle(e), "sha": e.get("sha"), "card": e.get("card"), "pushonly": (e.get("cases") or []) == [] and not e.get("post")}
+             for e in v.get("reds") or [] if isinstance(e, dict) and ((e.get("cases") or []) != [] or e.get("push") is not None or e.get("post") is not None)
              and (e.get("card") is None or e["card"] not in on)]
     except (AttributeError, TypeError):
         return []

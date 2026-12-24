@@ -551,6 +551,9 @@ so a fix can withdraw a reading that the reviewer rejected. The reply of a fix o
 with no `Assumed:` line keeps the earlier lines. When no reading is safe, the session
 changes nothing and says what is unclear.
 
+The release of an issue is your approval of all that it asks. The rules of a card tell each session this, so that it
+does not ask you to approve the work of its own issue.
+
 When a session needs your decision, it changes nothing and writes one line `NEEDS-OWNER: <the decision>` just before
 the `## Done when` section of its reply. Conveyor blocks the card with the reason "<step>: the session changed nothing
 and waits for the owner's decision: <the decision>". A session that changes nothing and ends its reply with a question
@@ -568,8 +571,8 @@ click **Retry**. Before you click it, keep your answer on the card with `conveyo
 refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
 issue, or a `decide` of the card. The next card's brief shows that answer under `## Owner
 decisions`, so the build does not ask again. `conveyor.sh retry <issue | card id> --no-decision` gives the card
-back with no answer. A main-red fix card is not blocked in this way: it runs its
-cases again on main.
+back with no answer. A main-red fix card for failed test cases alone runs its cases again on main instead.
+If the card also has a failed check after landing or a push block, it waits for your answer.
 
 Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
 `.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the
@@ -590,7 +593,7 @@ now, when that check cannot run, or when the earlier reply fails an item or name
 (or moved to a slice by a size split), Conveyor checks the fix session's own reply instead. Because that reply does not
 repeat the `D<n>` lines, a Done-when fix session runs to state the evidence for the current files.
 
-A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
+A main-red fix card for failed test cases alone runs its cases on main once before its build session. A case that fails that run keeps the
 card going. When every case passes that run and main did not move while they ran, the card ends as `closed` with no
 session (if main moved meanwhile, the card does not close and blocks).
 If a case then fails on the same commit, Conveyor opens a new fix card. Other cases that fail on that commit
@@ -610,8 +613,8 @@ and the card is blocked. So a test file with named cases, other than an engine c
 for each case that passes. If the file passes but the run gives no result for a red case, the block tells you to
 put the case's original name back.
 
-A main-red fix card whose session changes no file runs its cases again on main. When they all pass, the card ends as
-`closed` only if main did not move while they ran and no new case or push block joined its entry in the main-red record
+A fix card for test cases alone runs its cases again on main if the session changes no file. When they all pass, the card ends as
+`closed` only if main did not move while they ran and no new case, failed check after landing or push block joined its entry in the main-red record
 during the run. If main moved during the run, the card blocks and its reason says the cases passed on main before it
 moved and did not run on main as it is now. If a new case or a push block joined the entry during the run, the card
 also stays blocked: the reason names the joined case, or says a push block joined and the cases passing does not make
@@ -628,6 +631,13 @@ When a main-red fix card ends as `closed` because its cases pass on main, each o
 flaky-test record, with the card as its source. Such a case failed on main and then passed when it ran alone. Each
 card is a different source. So when such cards close often for one case, the rule of the flaky-test record (below)
 files its issue, and card test steps keep the case off.
+
+A "Main is red: checks after landing" card goes straight to its build session. If another open card already
+covers a failed check, the new card's brief omits that check's output. Conveyor checks its change as
+it checks a bug fix. If the session changes no file, Conveyor runs lint, the product checks and
+`test.checkCommand` again on main. It also runs any push check and test cases on the card. The card closes
+only if all pass, main stays on the same commit and no new case or check joins the entry. Otherwise it blocks.
+Newer cards that cover its test cases alone cannot close it.
 
 A "Push blocked" fix card (see Push, below) is not a main-red fix card here, also when main is red at its commit.
 Its cases passing on main do not close it, as its push check can still fail. Before its build session it runs no
@@ -973,9 +983,8 @@ When a session brought a card onto main by a change to documentation files alone
 one that passed its tests, the push checks also run on its new change before the landing gate. When they fail, the
 card is not ready, and at its turn the landing gate runs them again and blocks it if they fail again.
 
-A card that waits on another card runs no lint, checks or tests while it waits. This is true when it waits for the
-files of the other card, and when it waits for the landing turn. When its turn comes, it runs its Test step once, on
-main after the other card landed. When a card starts its Test step, the order of the cards that wait on its files is
+A card that waits for another card's files runs no lint, checks or tests while it waits. When its turn comes, it
+runs its Test step once if it still needs a pass. When a card starts its Test step, the order of the cards that wait on its files is
 fixed. The claim of each of those cards names the card that it lands after. A ready card is the exception: a waiting
 card whose tests passed before the tests of that card gets no place in the order. It lands first, as the ready rule
 says. A card whose tests pass after it got its place lands first too.
@@ -1520,7 +1529,9 @@ pre-scanner checks tracked source files first, drops candidate groups whose pair
 or verified before batching, and skips the model call when 0 open candidates remain. When open candidates do not fit in
 one dossier, the audit splits them into sequential bounded waves under one run and merges their findings and cards once
 all waves finish. Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
-checks. While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its
+checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
+The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.
+While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its
 progress, and previous results stay visible below. When open candidates exceed the wave cap or a single group exceeds
 the dossier byte limit, a truncated-coverage banner states how many candidate groups were judged out of the total,
 notes that groups beyond the limit were not reviewed yet, and lists skipped file counts.
@@ -1651,8 +1662,11 @@ Board shows such a title as the finding's level (P0 to P3) as a chip, its senten
 level label of its highest finding, and the area label of the parent, or else the area of the file that its first
 finding names.
 
-The land step lands the card first. Then it files the follow-ups of the card. A card that does not land files no
-follow-up. If Conveyor cannot file all of the follow-ups, it withdraws each follow-up that it filed. The change stays
+The land step lands the card first. Then it files the follow-ups of the card. If the commit reaches `main` but
+Conveyor cannot write the `landed` line, it still tries to file the follow-ups before it blocks the card.
+A card that does not land files no follow-up.
+
+If Conveyor cannot file all of the follow-ups, it withdraws each follow-up that it filed. The change stays
 on `main`, and the card stops with the reason "the card landed, but the engine could not file its follow-ups". The
 review of the card is kept, with its findings. A later push of the change does not clear this stop: the Board and the
 Foreman's blocked list keep the card blocked, with its reason.
@@ -1912,16 +1926,14 @@ main).
 
 Every card lands alone, with its own commit on main ([One card at a time](#one-card-at-a-time)). Cards that share a
 file land in turn. A card whose change still applies
-to a main that moved lands on the tests it already passed, with no second run and no second review. Its product checks
-run again on main. A change that had to be reworked to fit is reviewed and tested again (`conveyor/README.md`,
-Same-file cards).
+to a main that moved keeps its review and its passes, with no second run. A change reworked to fit is reviewed and
+tested again (`conveyor/README.md`, Same-file cards).
 
 A ready card lands first. A card is ready when its review gave a GO and its tests passed. It does not wait for a card
 that changes the same files and is still in its tests or its fix, even when that card was picked first. When two cards
 are ready, the card that became ready first lands first. The other card is then put on main with the change that
-landed. When its change applies there, it is not reviewed again, and its tests do not run again (except for the
-landing-turn exceptions below): its pass stands, even
-when the landed change uses the same test files. Two changes that
+landed. When its change applies there, its review and its passes stand, even when the landed change uses the
+same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
 When its change clashes, one session fits it onto main, and it is reviewed and tested again before it
 lands. A card in the `order` list still goes before the cards that are not in it. So the Board shows a ready card as
@@ -1933,25 +1945,32 @@ until its own tests pass: then it goes past a card that is still in its tests an
 list (or neither is in it). It does not go past a card that is earlier or later in the `order` list.
 
 Each time a landing is refused, the card's records get a `land` line with the result `refused`. Its `reason` is
-`stale` (main moved), `passed` (an ordered or ready card went past it), `release` (a release run is under way), `turn`
-(another card has the landing turn), `redgone` (the other open card that held a failing main-red case closed before
+`stale` (main moved and the card needs a pass), `passed` (an ordered or ready card went past it), `release`
+(a release run is under way), `redgone` (the other open card that held a failing main-red case closed before
 landing) or `contract` (the persisted-contract check refused the commit). Its `sec` is the
 seconds from the start of the land step. A card that lands on its
 first try has no `refused` line.
 
-When main moved after a card's tests passed, and the change that passed still applies to main, the card usually lands in
-one landing turn. It takes the landing turn, and its change goes onto main (a `fit` line). Its lint, its product checks and
-the project's checks (`test.checkCommand`) run there while it holds the turn. Then it lands in that turn, with no
-`refused` line and no second test run. Other cards wait for the turn. While those checks run, the card counts against
-the card cap. When the cap is full, the checks start only when there is room. Waiting for room and running the checks
-share one 120-second timer. When both together run past 120 seconds, the card gives the turn back. It gets a `refused`
-line with the reason `stale` and runs its checks again outside the turn. When a check fails there, the card goes back to its landing gate, as for any failed check, with no `refused`
-line. A card whose change is not the one that passed its tests gets the `stale` line, and its tests run again. A split
-part whose parent issue has `hidden.json`, and any card in a project whose pre-push hook names the push-gate
-variable, also get the `stale` line and skip the landing turn. Each moves onto main and runs its Test step again there,
-so hidden tests and push checks run on the moved commit. When its
-change on main would be another change (main holds some of its lines already), the card goes to the path for a
-conflict, and its tests run again.
+When main moves after the tests pass, Conveyor fits the change onto main and lands it under one lock. No other
+card can land between those steps. The change must add and remove the same lines. After a clean three-way merge,
+Conveyor checks that the merged files parse. If one fails, the card goes to a fix session.
+
+The card keeps its passes for lint, product checks, the project's checks (`test.checkCommand`) and tests. It needs
+no room under the card cap to land. The `landed` line names the commit the tests ran on in `passedOn` when that
+commit differs from the parent of the new commit. Older records can show a refusal with the reason `turn` or `stale`.
+
+When `passedOn` differs from the parent, Conveyor checks main in a separate worktree. It runs lint on files
+changed since the last run, the product checks and `test.checkCommand`. It runs no test files. The checks use
+no card slot and hold up no landing. If more cards land during the run, one run follows on the newest commit.
+
+Conveyor queues one main-red fix card for the failed checks that no open card covers. Its brief includes
+the output and the landings since the last good run. If the run cannot start or stops early, see Health and the service
+log. The next landing starts the checks again.
+
+The same rule applies to a split part once it passes any hidden tests it owes. The last part must run them with
+the other parts on main. A card that passed the push checks keeps its pass too. The pre-push hook still
+runs at push. If main already holds some of the card's lines, the card goes through the conflict steps and its
+tests run again.
 
 Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
 `failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),
@@ -1983,8 +2002,8 @@ does not use these checks: its cases run again on main, as for a main-red fix ca
 change.
 
 Each fit starts with a `start` line with `of` `fit`, before its `fit` line. Each lint run starts with a `start` line
-with `of` `lint`, before its `lint` line: at the review gate (including the run after its lint fix), at the landing gate
-and in the landing turn. When no review has stood for the card yet, that line also holds `before` `review`. These lines
+with `of` `lint`, before its `lint` line: at the review gate (including the run after its lint fix), and at the landing gate.
+When no review has stood for the card yet, that line also holds `before` `review`. These lines
 name the fit or lint work the card runs before a review or between its review and its Test or Land step. The card stays
 in its step: `stop`, `shut` and the stuck check read past these lines. The
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
@@ -1993,7 +2012,7 @@ judge wait.
 On the Board, these steps after a passed review show on the Land step, "Land: getting ready", with Build done. The
 card's row names the review that passed ("Review 3 passed") and what the card does: "Checking that the change still
 fits main" from the fit's `start` line until a line after its `fit` line, "Lint" in the same way for the lint, "Waiting
-for" the landing turn, room under the card cap or the release, from a `start` line of the Test or Land step with
+for" room under the card cap or the release, from a `start` line of the Test or Land step with
 `waitFor`, or "Waiting on a card that changes the same files" while the card waits at its claim after a `start` line
 of that step with no `waitFor`. A lint before the card's first review shows "Lint" on the step the card is in, with Review still to come.
 A card that built and has no such line now, such as an older card, shows "Between steps"
@@ -2010,9 +2029,7 @@ timeline show "Back to Build" with that reason ("The change conflicts with main"
 ### One card at a time
 
 Each card lands alone. One card at a time lands, with its own commit on main and its own `landed` line. Two ready
-cards with no shared file land one after the other, each in its own landing turn. A card that comes to its landing
-while another card has the landing turn waits for that card to land, then lands. It keeps its claim on its files and
-runs no tests while it waits, and the Board shows it as waiting for the landing turn. The pack setting `landBatch`
+cards with no shared file land one after the other. The pack setting `landBatch`
 is no longer used: a pack that still has it loads with no error and lands each card alone, and `conveyor.sh doctor`
 prints `note: landBatch is no longer used` until you take it out of the pack.
 

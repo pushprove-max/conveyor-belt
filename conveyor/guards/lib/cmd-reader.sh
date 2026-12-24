@@ -18,7 +18,7 @@
 # substitutions $(...), backticks, process substitutions <(...) / >(...), and
 # unquoted here-document substitutions are extracted and parsed as commands.
 # Arithmetic << inside $((...)), ((...)) or $[...] is a shift, not a heredoc.
-# cmd_read <command> paths prints NUL-separated path candidates, including redirects.
+# cmd_read <command> paths <search flags JSON> prints NUL-separated path:, pattern: and code: records, including redirects.
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
@@ -34,6 +34,7 @@ my $MAX_DEPTH = 16;
 my %SHELLS = map { $_ => 1 } qw(bash sh dash zsh ksh ash csh tcsh fish);
 my %INTERPS = map { $_ => 1 } qw(python python2 python3 node nodejs perl ruby php osascript);
 my %KEYWORDS = map { $_ => 1 } qw(if then else elif fi do done while until !);
+my $keyword = join "|", keys %KEYWORDS;
 
 sub is_interp {
   return $INTERPS{$_[0]} || $_[0] =~ /^python[23]\.\d+$/;
@@ -41,19 +42,39 @@ sub is_interp {
 my %DATA_PRODUCERS = map { $_ => 1 } qw(echo printf);
 
 my $paths = ($ARGV[0] // "") eq "paths";
+my $search_flags;
+if ($paths) {
+  require JSON::PP;
+  $search_flags = JSON::PP::decode_json($ARGV[1]);
+}
 my @RECORDS;
 my %WRITTEN;
-my $CWD = "";
+our $CWD = "";
 
 our $shell_depth;
 sub emit {
   my ($kind, @args) = @_;
   if ($paths && $kind eq "code") {
-    # An interpreter string can be a filename or a command handed to the shell.
-    while ($args[1] =~ /(["\x27])([^\n]*?)\1/g) {
-      my $s = $2;
-      emit_paths($s);
-      run_text($s, $shell_depth + 1, 1) if $s =~ /[\s<>;&|]/;
+    # Keep the expression intact too. A quoted path can be only a suffix of a computed filename.
+    print "code:$args[1]\0";
+    while ($args[1] =~ /(["\x27])((?:\\[^\n]|(?!\1)[^\\\n])*)\1/g) {
+      # Keep raw strings too. Only undo quoting here: data escapes are not shell syntax.
+      my ($quote, $raw) = ($1, $2);
+      my $decoded = $raw;
+      $decoded =~ s/\\(["\x27])/$1/g;
+      # JavaScript and double-quoted Perl and Ruby strings consume these path escapes.
+      $decoded =~ s{\\([./])}{$1}g
+        if $args[0] =~ /^node(?:js)?$/ || ($quote eq "\"" && $args[0] =~ /^(?:perl|ruby)$/);
+      for my $s ($raw, $decoded ne $raw ? ($decoded) : ()) {
+        emit_paths("path", $s);
+        next unless $s =~ /[\s<>;&|]/;
+        # Any launcher can pass a command. An unmatched quote in an interpreter
+        # string can also be prose, so check its words as data in that case.
+        local $shell_depth = $shell_depth + 1;
+        my ($pipes) = parse_shell($s, $shell_depth, 1, 1);
+        if ($pipes) { analyze_pipelines($pipes, $shell_depth) }
+        else { emit_paths("path", split /[\s<>;&|]+/, $s) }
+      }
     }
     return;
   }
@@ -61,14 +82,15 @@ sub emit {
 }
 
 sub emit_paths {
+  my $kind = shift;
   for my $word (@_) {
     next if $word eq "";
-    print $word, "\0";
+    print "$kind:$word\0";
     my $p = $word;
     $p =~ s/^(?:--?[\w-]+|\w+)=//;
     $p =~ s{^\$(?:PWD|\{PWD\})/}{};
-    print "$p\0" if $p ne $word;
-    print "$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
+    print "$kind:$p\0" if $p ne $word;
+    print "$kind:$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
   }
 }
 
@@ -204,7 +226,7 @@ sub find_matching_paren {
       } elsif ($c eq "\n" && @hd) {
         $i = $read_hd->($i + 1) - 1;
       } elsif ($c eq "c" && substr($t, $i, 5) =~ /^case\s/
-               && substr($t, $start, $i - $start) =~ /(?:^|[\n;|&(])[ \t]*\z/) {
+               && substr($t, $start, $i - $start) =~ /(?:^|[\n;|&(])[ \t]*(?:(?:$keyword|\{)[ \t]+)*\z/) {
         push @cases, $depth;
       } elsif (@cases && $c eq "e" && $prev =~ /[\s;]/ && substr($t, $i, 5) =~ /^esac\b/) {
         pop @cases;
@@ -287,7 +309,7 @@ sub scan_heredoc_body {
 #                 herestrings => [...], subs => [...], arg_subs => [...] }, ... ] }
 # Each sub hash holds { text => ..., outputs => [...] }.
 sub parse_shell {
-  my ($text, $depth, $line_off) = @_;
+  my ($text, $depth, $line_off, $candidate) = @_;
   if ($depth > $MAX_DEPTH) {
     emit("raw", "command nesting exceeded limit $MAX_DEPTH at line $line_off", $text);
     return ([], []);
@@ -310,6 +332,30 @@ sub parse_shell {
   };
   $cur_cmd = $new_cmd->();
 
+  my $open_group = sub {
+    my ($end) = @_;
+    push @groups, [$end, scalar @pipelines, [@cur_pipe]];
+    @cur_pipe = ();
+  };
+  my $finish_cmd = sub {
+    if ($cur_cmd->{group} || @{$cur_cmd->{argv}} || @{$cur_cmd->{heredocs}} || @{$cur_cmd->{subs}} || @{$cur_cmd->{out_files}} || @{$cur_cmd->{herestrings}}) {
+      push @cur_pipe, $cur_cmd;
+    }
+    $cur_cmd = $new_cmd->();
+  };
+  my $close_group = sub {
+    my ($end) = @_;
+    return unless @groups && $groups[-1][0] eq $end;
+    my (undef, $start, $outer) = @{pop @groups};
+    my @body = splice @pipelines, $start;
+    # An empty case arm can still have substitutions in the selector or pattern.
+    $finish_cmd->();
+    push @body, { cmds => [@cur_pipe] } if @cur_pipe;
+    $cur_cmd->{group} = \@body;
+    @cur_pipe = @$outer;
+  };
+
+  my $line_no = $line_off;
   my $word = "";
   my $have_word = 0;
   my $word_quoted = 0;
@@ -341,17 +387,22 @@ sub parse_shell {
       $function_name = 0;
       return;
     }
+    my $args = $cur_cmd->{argv};
+    if (!$quoted && $w eq "{" && @$args && $args->[0] eq "time" &&
+        (@$args == 1 || (@$args == 2 && $args->[1] eq "-p"))) {
+      $cur_cmd = $new_cmd->();
+    }
     if ($cur_cmd->{kw_lead} && !$quoted) {
       if ($w eq "function") {
         $function_name = 1;
         return;
       }
-      if ($w eq "{") {
-        push @groups, scalar @pipelines;
+      if ($w eq "{" || $w eq "do" || $w eq "if") {
+        $open_group->($w eq "{" ? "}" : $w eq "do" ? "done" : "fi");
         return;
       }
-      if ($w eq "}" && @groups) {
-        $cur_cmd->{group} = [splice @pipelines, pop @groups];
+      if ($w eq "}" || $w eq "done" || $w eq "fi") {
+        $close_group->($w);
         return;
       }
       if ($w eq "for" || $w eq "select") {
@@ -360,6 +411,7 @@ sub parse_shell {
         return;
       }
       if ($w eq "case") {
+        $open_group->("esac");
         $case_depth++;
         $expect_in = 1;
         $cur_cmd->{is_for_hdr} = 1;
@@ -367,6 +419,7 @@ sub parse_shell {
         return;
       }
       if ($w eq "esac") {
+        $close_group->("esac");
         $case_depth-- if $case_depth > 0;
         $in_case_pat = 0;
         return;
@@ -377,15 +430,18 @@ sub parse_shell {
     }
     $cur_cmd->{kw_lead} = 0;
 
+    if ($expect_in && !$quoted && $w eq "in") {
+      $expect_in = 0;
+      $in_case_pat = 1;
+      $cur_cmd->{kw_lead} = 1; # esac can immediately follow in.
+      return;
+    }
     if ($cur_cmd->{is_for_hdr}) {
-      emit_paths($w) if $paths;
-      if ($expect_in && $w eq "in") {
-        $expect_in = 0;
-        $in_case_pat = 1 if $case_depth > 0;
-      }
+      emit_paths("path", $w) if $paths;
       return;
     }
 
+    $cur_cmd->{line} //= $line_no;
     push @{$cur_cmd->{argv}}, $w;
     push @{$cur_cmd->{arg_subs}}, $as;
   };
@@ -393,10 +449,7 @@ sub parse_shell {
   my $end_cmd = sub {
     my ($is_pipe) = @_;
     $flush_word->();
-    if ($cur_cmd->{group} || @{$cur_cmd->{argv}} || @{$cur_cmd->{heredocs}} || @{$cur_cmd->{subs}} || @{$cur_cmd->{out_files}} || @{$cur_cmd->{herestrings}}) {
-      push @cur_pipe, $cur_cmd;
-    }
-    $cur_cmd = $new_cmd->();
+    $finish_cmd->();
     if (!$is_pipe) {
       if (@cur_pipe) {
         push @pipelines, { cmds => [@cur_pipe] };
@@ -406,7 +459,6 @@ sub parse_shell {
   };
 
   my @hd_queue;
-  my $line_no = $line_off;
   my $aend = 0;
   my $prev = "";
   my $mode = "code";
@@ -429,6 +481,7 @@ sub parse_shell {
     if ($mode eq "sq") {
       my $p = index($text, "\x27", $i);
       if ($p < 0) {
+        return if $candidate;
         emit("raw", "unclosed single quote at line $line_no", substr($text, $i));
         $have_word = 1;
         $word .= substr($text, $i);
@@ -579,7 +632,7 @@ sub parse_shell {
       my $raw_sub = substr($text, $i, $e - $i + 1);
       my $sub_obj = { text => $inner, raw => $raw_sub, outputs => [], line => $line_no };
       push @{$cur_cmd->{subs}}, $sub_obj;
-      if ($c eq "\$") {
+      if ($c ne ">") {
         $have_word = 1;
         push @$word_arg_subs, $sub_obj;
         $word .= $raw_sub;
@@ -675,7 +728,9 @@ sub parse_shell {
 
     if ($c eq "(") {
       if (!$in_case_pat) {
-        $end_cmd->(0);
+        $flush_word->();
+        $end_cmd->(0) if @{$cur_cmd->{argv}};
+        $open_group->(")");
       }
       $prev = "(";
       next;
@@ -688,6 +743,7 @@ sub parse_shell {
         $cur_cmd->{kw_lead} = 1;
       } else {
         $end_cmd->(0);
+        $close_group->(")");
       }
       $prev = ")";
       next;
@@ -790,6 +846,7 @@ sub parse_shell {
     emit("raw", "unclosed heredoc at line $line_no", $hd_queue[0]{tag});
   }
   if ($mode eq "dq") {
+    return if $candidate;
     emit("raw", "unclosed double quote at line $line_no", $word);
   }
   return (\@pipelines, []);
@@ -834,5 +891,5 @@ sub read_heredocs {
 '
 
 cmd_read() {
-  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_ANALYZE_PL}" -- "${2-}"
+  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_ANALYZE_PL}" -- "${2-}" "${3-}"
 }

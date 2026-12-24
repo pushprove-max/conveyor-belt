@@ -131,7 +131,7 @@ _cu_finish_worker() { # <job_json> <status> <to_ver> <smoke_ok> <smoke_detail> <
 
 cu_worker() { # <job_file>
   local job_file=${1:-} job='' lfd='' out_file='' upd_rc=0 tail_s='' new_path='' to_ver='' from_ver=''
-  local cli bin path eff expected_latest smoke_out='' smoke_ok=false smoke_det='' hc_out='' mcnt=null
+  local cli bin path eff expected_latest smoke_out='' smoke_ok=false smoke_det='' model_err='' mcnt=null
   local -a cmd=() env_arr=()
   _cu_no_symlink "$CU_LOCK" lock || return 1
   _cu_no_symlink "$CU_STATE" state || return 1
@@ -215,9 +215,10 @@ cu_worker() { # <job_file>
   smoke_out=$(eval "exec ${lfd}>&-"; PATH="$eff" CONVEYOR_MAIN="$MAIN" "$BASH" "$HERE/conveyor.sh" clis --smoke "$cli" 2>&1 </dev/null) || smoke_rc=$?
   smoke_det=$(printf '%s' "$smoke_out" | _cu_sanitize_text 1024 | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')
   [ "$smoke_rc" != 0 ] || smoke_ok=true
-  hc_out=$(eval "exec ${lfd}>&-"; PATH="$eff" hostclis "$cli" 2>/dev/null </dev/null) || hc_out=''
-  if [ -n "$hc_out" ]; then
-    mcnt=$(jq -cn --argjson h "$hc_out" --arg c "$cli" 'if ($h[$c] | type) == "array" then ($h[$c] | length) else null end' 2>/dev/null) || mcnt=null
+  if ! mcnt=$(eval "exec ${lfd}>&-"; PATH="$eff" climodels "$cli" count 2>&1 </dev/null); then
+    model_err=$(printf '%s' "$mcnt" | _cu_sanitize_text 1024)
+    tail_s=$(printf '%s\n%s' "$tail_s" "$model_err" | _cu_sanitize_text "$CU_TAIL_MAX")
+    mcnt=null
   fi
   if [ "$smoke_ok" != true ]; then
     tail_s=$(printf '%s\n--- smoke ---\n%s' "$tail_s" "$smoke_out" | _cu_sanitize_text "$CU_TAIL_MAX")
@@ -225,7 +226,6 @@ cu_worker() { # <job_file>
     exec {lfd}>&-
     return 1
   fi
-  _cu_finish_worker "$job" "done" "$to_ver" true "$smoke_det" "$mcnt" '' "$tail_s"
+  _cu_finish_worker "$job" "done" "$to_ver" true "$smoke_det" "$mcnt" "$model_err" "$tail_s"
   exec {lfd}>&-
-  return 0
 }

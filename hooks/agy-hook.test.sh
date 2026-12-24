@@ -96,6 +96,26 @@ out=$(run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$
 eq "$out" '{"decision":"allow"}' "PreToolUse run_command reply"
 expect_state PreToolUse-run_command working ''
 
+# Fast lane web reads must pass both the native Antigravity bridge and Claude's shared hooks.
+(
+  export CLAUDE_PLUGIN_ROOT=$root CONVEYOR_PROJECT_DIR=$T/repo
+  git -C "$T/repo" config --worktree protocol.allow never
+  web_call() {
+    local call=$1 payload=$2
+    out=$(run_agy PreToolUse "$(jq -cn --arg d "$T/repo" --argjson call "$call" '{conversationId:"s1",cwd:$d,toolCall:$call}')")
+    eq "$out" '{"decision":"allow"}' "Antigravity refused $call"
+    out=$(jq -c --arg d "$T/repo" '. + {cwd:$d,session_id:"s1",hook_event_name:"PreToolUse"}' <<<"$payload" |
+      bash "$root/conveyor/opencode/guard.sh" "$root/hooks/hooks.json" 2>&1) || fail "Claude refused $payload: $out"
+  }
+  for cmd in "curl https://example.com" "git clone https://example.com/repo.git" "gh api repos/example/repo"; do
+    web_call "$(jq -cn --arg c "$cmd" '{name:"run_command",args:{CommandLine:$c}}')" \
+      "$(jq -cn --arg c "$cmd" '{tool_name:"Bash",tool_input:{command:$c}}')"
+  done
+  web_call '{"name":"search_web","args":{"query":"example"}}' '{"tool_name":"WebSearch","tool_input":{"query":"example"}}'
+  web_call '{"name":"read_url_content","args":{"Url":"https://example.com"}}' '{"tool_name":"WebFetch","tool_input":{"url":"https://example.com"}}'
+  git -C "$T/repo" config --worktree --unset protocol.allow
+)
+
 reset_log
 out=$(run_agy PostToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",toolCall:{name:"run_command",id:"b1",args:{CommandLine:"echo ok"}},toolResponse:{output:"ok"}}')")
 eq "$out" '{}' "PostToolUse run_command reply"

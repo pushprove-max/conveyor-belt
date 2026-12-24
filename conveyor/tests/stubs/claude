@@ -18,6 +18,23 @@
 # $STUB/sessions, and $STUB/build runs in the worktree.
 [ "${1:-}" != --version ] || { echo '2.1.337 (Claude Code)'; exit 0; }
 [ "${1:-}" != --help ] || { echo 'Usage: claude [options] [command] [prompt]'; exit 0; } # claudedyn() (lib/control.sh): no session, and no flag listed, so a session's arguments stay as before
+if [[ $* == "-p --input-format stream-json "* ]]; then
+  # Discovery must never run a session or load settings, hooks or MCP servers.
+  [[ $* == *'--output-format stream-json --verbose --setting-sources  --strict-mcp-config --settings {"disableAllHooks":true}' ]] || exit 2
+  [[ $(cat) == '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}' ]] || exit 3
+  [[ -z $(ls -A) ]] || exit 4
+  dir=${0%/*}
+  if [ -p "$dir/start" ]; then
+    echo ready > "$dir/start"
+    read -r < "$dir/resume"
+    exit 7
+  fi
+  [ ! -e "$dir/models.fail" ] || exit 7
+  [ ! -e "$dir/models.out" ] || { cat "$dir/models.out"; exit 0; }
+  echo '{"type":"system"}'
+  echo '{"type":"control_response","response":{"request_id":"1","subtype":"success","response":{"models":[{"value":"alias","resolvedModel":"claude-new"},{"resolvedModel":"claude-a"},{"resolvedModel":"claude-new"}]}}}'
+  exit 0
+fi
 printf 'memory:%s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-unset}" >> "$STUB/memory"
 fmt=text; case " $* " in *" --output-format stream-json "*) fmt=stream ;; *" --output-format json "*) fmt=json ;; esac
 case " $* " in *" --verbose "*) [ $fmt != json ] || fmt=jsonall ;;
@@ -39,7 +56,8 @@ case " $* " in *" --tools "*) ;; *" --permission-mode default "*) { [ "$(cat "$S
   [ ! -f "$STUB/claude-delay" ] || sleep "$(cat "$STUB/claude-delay")"
   a=$(cat "$STUB/claude-answer" 2>/dev/null || echo OK)
   if [ $fmt = text ]; then printf '%s\n' "$a"
-  else answer "$(jq -cn --arg r "$a" '{type: "result", is_error: false, subtype: "success", result: $r, num_turns: 1}')"; fi
+  else answer "$(jq -cn --arg r "$a" --arg args " $* " '{type: "result", is_error: false, subtype: "success", result: $r, num_turns: 1}
+    | if $args | contains(" --model haiku ") then .modelUsage = {"claude-haiku-fixture": {inputTokens: 10, outputTokens: 5}} else . end')"; fi
   exit "$(cat "$STUB/claude-rc" 2>/dev/null || echo 0)"; } ;; esac
 cp "$STUB_BRIEF" "$STUB_BRIEF.last" && mv "$STUB_BRIEF.last" "$STUB/brief"
 echo "$*" >> "$STUB/sessions"; eval "$(sed 's|\$STUB/brief"|$STUB_BRIEF"|g' "$STUB/build")"

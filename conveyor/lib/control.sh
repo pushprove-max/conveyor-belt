@@ -349,10 +349,8 @@ jqget() { # <json> <key> <variable> [<key> <variable>]...
       --args "${k_[@]}" <<<"$j_" 2>/dev/null) && [ "${#x_[@]}" = "${#k_[@]}" ] || return 1
   for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
 }
-healsdefault() { # <step> [models already read]
-  local name
-  name=$(jq -er --arg k "$1" '.heals[$k] // error("no Self-heals step \($k)")' <<<"$MODELDEFAULTS") || return 1
-  defaultmodel claude "$name" "${@:2}"
+healsdefault() { # <step>
+  jq -er --arg k "$1" '.heals[$k] // error("no Self-heals step \($k)")' <<<"$MODELDEFAULTS"
 }
 # What `heals fix` takes (healsfixentries(), lib/healsfix.sh): a finding that holds one of HEALSFIXRE, case ignored; and
 # its usd an entry when the pack sets no heals.fix.estimate. Given to the snapshot as its facts healsfixre and
@@ -419,17 +417,7 @@ seat() { # <builder|reviewer|judge|judgeLight|fix|testFix|tests> [the control re
 # The seats of seat(): the builder's, reviewer's, judge's, fix's and testFix's, each as JSON ("": none) and ended by a
 # NUL; nothing when they cannot be worked out.
 seatpy() { # <catalogue> <control record> <issue or "">
-  # Setup copies the defaults into the record. Resolve only those seats, on the copy passed to the reader.
-  local c=$2 defaults key cli name model
-  defaults=$(jq -r --argjson d "$CTL0" '
-    [["model","claude"], ["reviewer","codex"], ["judge","claude"]][] as [$k,$cli]
-    | select(.[$k] == $d[$k]) | [$k,$cli,$d[$k].model] | @tsv' <<<"$c") || return 1
-  while read -r key cli name; do
-    [ -n "$key" ] || break
-    model=$(defaultmodel "$cli" "$name" "$1")
-    [ "$model" = "$name" ] || c=$(jq -c --arg k "$key" --arg m "$model" '.[$k].model = $m' <<<"$c") || return 1
-  done <<<"$defaults"
-  ctlask seats a="$1" c="$c" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
+  ctlask seats a="$1" c="$2" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
 }
 # The model and effort the review's judge (judged()) runs on now, as {model, effort, agent}. The control record's
 # judge is the one when it names a model, on its CLI (cli, else cliof()); else the first model of the catalogue on
@@ -459,18 +447,13 @@ judgelightfor() { # <worktree>
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
 judgeon() { local c; c=$(ctl 2>/dev/null) && jq -ce 'select(.judgeOn) | .judgeAlways' <<<"$c"; }
-# The per-CLI model catalogue in force, in the variable named: for each installed CLI in hostclis(), its reported
-# models followed by MODELS0's entries for that CLI, each once. In container mode, MODELS0 is used directly.
+# The per-CLI model catalogue in force, in the variable named, from the host report for all logins.
 # Worked out in one pylib.control call (catalog() of pylib/control/seats.py: catalogpy()) and kept, keyed on the
 # report's text (MODELS_K).
 MODELS_K=()
-modelcatalog() { # <variable> [container]
+modelcatalog() { # <variable>
   local m_
-  if [ "${2-}" = container ]; then
-    local HOST_R=''
-  else
-    hostclis >/dev/null 2>&1 || HOST_R=''
-  fi
+  hostclis >/dev/null || return 1
   if [ "${#MODELS_K[@]}" = 2 ] && [ "${MODELS_K[0]}" = "$HOST_R" ]; then m_=${MODELS_K[1]}
   else
     m_=$(catalogpy "$HOST_R") || return 1
@@ -478,11 +461,11 @@ modelcatalog() { # <variable> [container]
   fi
   printf -v "$1" '%s' "$m_"
 }
-catalogpy() { ctlask catalog report="$1" models0="$MODELS0"; } # <the host's report>
+catalogpy() { ctlask catalog report="$1"; } # <the host's report>
 
-defaultmodel() { # <CLI list key> <default name> [catalogue already read by seat]
-  local cat=${3-}
-  if [ "$#" -ge 3 ] || modelcatalog cat; then
+defaultmodel() { # <CLI list key> <default name>
+  local cat
+  if modelcatalog cat; then
     jq -er --arg c "$1" --arg m "$2" -f "$CODE/jq/defaultmodel.jq" <<<"$cat" || printf '%s\n' "$2"
   else
     printf '%s\n' "$2"
@@ -661,133 +644,37 @@ noprice_() {
 progs() {
   printf '%s\n' claude codex opencode
 }
-# The models a CLI has registered on this host, as a JSON array, read from the CLI itself; fails when it offers no
-# list or its list cannot be read. Codex: the models its account can use, the slugs it shows a user (visibility list),
-# from its models cache (models_cache.json in CODEX_HOME, which Codex fetches again as it runs), else from `codex debug
-# models`, its model catalog. OpenCode: `opencode models`, one <provider>/<model> a line. Claude Code has no command
-# that lists its models (its --model takes an alias or a full name): none. For Codex, the models its proxy route
-# offers (codexpxmodels()) are added after its own, each once, so a model the proxy serves is listed before Codex
-# reports it; a second line, px, then says the list has the proxy's models (hostclis() reads it again when the route
-# is off by then).
-climodels() { # <cli>
-  local list='[.models[]? | select((.visibility // "list") == "list") | .slug | strings] | select(length > 0)' own px
-  case $1 in
-    codex) own=$(jq -ce "$list" "${CODEX_HOME:-$HOME/.codex}/models_cache.json" 2>/dev/null \
-      || timeout 20 codex debug models < /dev/null 2>/dev/null | jq -ce "$list" 2>/dev/null) || own=''
-      px=$(codexpxmodels) || px=''
-      [ -n "$own$px" ] || return 1
-      jq -cn --argjson a "${own:-[]}" --argjson b "${px:-[]}" 'reduce ($a + $b)[] as $m ([]; if index([$m]) then . else . + [$m] end)' || return 1
-      [ -z "$px" ] || echo px ;;
-    opencode) timeout 20 opencode models < /dev/null 2>/dev/null | jq -Rsce '[splits("\n") | select(test("^[^/[:space:]]+/[^[:space:]]+$"))] | select(length > 0)' 2>/dev/null ;;
-    # agy models: one model a line, its slug then its display name.
-    antigravity) timeout 20 agy models < /dev/null 2>/dev/null | jq -Rsce '[splits("\n") | capture("^(?<s>[A-Za-z0-9][A-Za-z0-9._:-]*)(\\s|$)").s] | select(length > 0)' 2>/dev/null ;;
-    *) return 1 ;;
-  esac
+# The same model probe and report writer as the Board. A single probe prints its array. A refresh
+# prints the host report and writes each fault to stderr so clis keeps its JSON output.
+climodels() { # <cli> [count] | <fresh | due | cli> <installed CLIs>
+  local CTL_V account
+  ctlread && account=$(ctlacct "$CTL_V") || return 1
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.snapshot.hostcli "$HOST" "$account" "$CLIS" "$CLI_TTL" "${CLIBIN[antigravity]}" "$@"
 }
-# The models Codex's proxy route (codexProxy, kind proxy) offers, as a JSON array: the ids of its models list, GET
-# <baseUrl>/models (its baseUrl ends in /v1, so /v1/models), when every role's Codex sessions always take the route
-# (proxyrole codex is proxy for the builder and the reviewer): the host's report has one Codex list for every role, so
-# a model only the proxy serves is not offered to a role whose sessions run on the subscription (a role on
-# subscription or fallback). The OpenAI API (kind api) is not asked: its list has every model of
-# the API, most of which Codex does not run. Asked as a session asks: sent its key (routekey()) as a Bearer token, or
-# with none the stand-in key (NOKEY). The key goes in the call's environment, never on a command line, and is not sent
-# on to a redirect. An id that is no model name (one with a space, say) is left out. Fails, so Codex's own list is used
-# alone, when no such route is set, or the list does not come within 10 s or has no model.
-codexpxmodels() {
-  local p b KEY_V KEY_FROM
-  pxon && p=$(codexproxyset) || return 1
-  b=$(jq -r '.baseUrl | strings' <<<"$p"); [ -n "$b" ] || return 1
-  routekey "$p"
-  CONVEYOR_APIKEY=${KEY_V:-$NOKEY} timeout 10 python3 -I -c 'import json, os, re, sys, urllib.request
-key = os.environ.pop("CONVEYOR_APIKEY")
-class Stay(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a): return None
-with urllib.request.build_opener(Stay).open(urllib.request.Request(sys.argv[1], headers={"Authorization": "Bearer " + key}), timeout=8) as r: d = json.load(r)
-ids = [x.get("id") for x in (d.get("data") if isinstance(d, dict) else None) or [] if isinstance(x, dict)]
-print(json.dumps([m for m in ids if isinstance(m, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}", m)]))' "${b%/}/models" 2>/dev/null \
-    | jq -ce 'select(length > 0)' 2>/dev/null
-}
-# Whether Codex's proxy route (codexProxy, kind proxy) is the one every role's Codex sessions always take (proxyrole
-# codex is proxy for the builder and the reviewer): codexpxmodels() asks the proxy only then. Kept, keyed on the host
-# file's text (PXON_K), so hostclis() can ask on each read with no program.
-PXON_K=()
-pxon() {
-  local h='' a=1 p r=1 PROXY_ROLE
-  [ ! -e "$HOST" ] || { IFS= read -r -d '' h; a=$?; } 2>/dev/null <"$HOST"
-  # A host file with a NUL byte is read as before and never kept: a bash variable cannot hold it.
-  [ "$a" = 1 ] && [ "${#PXON_K[@]}" = 2 ] && [ "${PXON_K[0]}" = "$h" ] && return "${PXON_K[1]}"
-  if p=$(codexproxyset) && [ "$(jq -r .kind <<<"$p")" != api ]; then
-    r=0; for PROXY_ROLE in builder reviewer; do [ "$(proxyrole codex)" = proxy ] || r=1; done
-  fi
-  [ "$a" != 1 ] || PXON_K=("$h" "$r")
-  return "$r"
-}
-# The host's report: each CLI of CLINAMES installed here (on PATH) and the models it has registered, as {<cli>: its
-# models (climodels), or null when it offers no list or it has not been read}. Read from CLIS; with fresh every CLI is
-# read again, with due only when CLIS is CLI_TTL old, and with a CLI's name that one alone; what was read is written
-# back to CLIS. A CLI that is not installed now is left out, whatever CLIS says.
-# The report as CLIS holds it, for the CLIs installed now, is worked out in one jq run and kept, keyed on CLIS's exact
-# text and those CLIs (HOST_K), so a step that asks again before it is due starts no program for it, nor does a
-# subshell or card started after.
-# CLIS's px is true when its Codex list was read while the proxy route was on (pxon()) as the read started or ended,
-# whether or not the proxy listed any model (codexpxmodels()), or when the proxy's models are in it. Codex is read
-# after every other CLI, and read again while the route is off as its read ends, when its read was not all with the
-# route off, so a role now on the subscription is never printed a model only the proxy serves. A CLIS with no px (one
-# written before px was) and a Codex list is taken as px true: once a role's Codex sessions no longer take the proxy,
-# Codex is read again at the next read, due or not, so a model only the proxy serves is not kept for a role on the
-# subscription until CLI_TTL.
-# What it printed is in HOST_R too ("" when it failed), for a caller that keeps it in its own shell (seatready).
-# keepnull($o): the report to write, with the clis.claude null that $o, the old one, holds for a Claude Code off PATH now.
-KEEPNULL='def keepnull($o): if has("claude") or ([$o.clis | objects | select(has("claude")) | .claude] != [null]) then . else .claude = null end; '
-HOST_K=() # the key, then CLIS read as an object, when it was read (.at, whole seconds), the report and its px
+# Keep reads between probes cheap, keyed on the installed CLIs and the exact report text.
+# A due read retries a failed probe even within CLI_TTL. Plain reads only consult the report.
+HOST_K=()
 hostclis() { # [fresh | due | <cli>]
-  local c old r found=() one=${1:-} t='' a=1 k='' x px='' l ci='' tmp
+  local c k='' t='{}' a=1 x one=${1:-}
   HOST_R=''
   for c in $CLINAMES; do command -v "${CLIBIN[$c]:-$c}" >/dev/null && k+=" $c"; done
-  [ ! -e "$CLIS" ] || { a=''; { IFS= read -r -d '' t; a=$?; } 2>/dev/null <"$CLIS"; }
-  # A file with a NUL byte is read as before and never kept (a bash variable cannot hold it).
-  [ "$a" = 1 ] && [ "${#HOST_K[@]}" = 5 ] && [ "${HOST_K[0]}" = "$k"$'\037'"$t" ] || {
-    mapfile -d '' -t x < <(jq -Rsj '(try fromjson catch null | objects) // {} | . as $o
-        | tojson, ((.at | numbers | floor) // 0 | tostring), ([$ARGS.positional[] | {key: ., value: ($o.clis[.] // null)}] | from_entries | tojson), (if .px | type == "boolean" then .px else $o.clis.codex | type == "array" end | tostring)
-        | . + "\u0000"' --args $k < <(if [ "$a" = 1 ]; then printf '%s' "$t"; else cat "$CLIS"; fi) 2>/dev/null) && [ "${#x[@]}" = 4 ] || return 1
-    HOST_K=('' "${x[@]}"); [ "$a" != 1 ] || HOST_K[0]=$k$'\037'$t
-  }
-  old=${HOST_K[1]}
-  [ "$one" != due ] || { one=''; [ $((HOST_K[2] + CLI_TTL)) -gt "$EPOCHSECONDS" ] || one=fresh; }
-  [ -n "$one" ] || [ "${HOST_K[4]}" != true ] || [[ "$k " != *" codex "* ]] || pxon || one=codex
-  [ -n "$one" ] || { HOST_R=${HOST_K[3]}; printf '%s\n' "$HOST_R"; return 0; }
-  # px: whether Codex's list is read now with the proxy on (pxon(); false when Codex is not installed); kept when not read.
-  [ "$one" != fresh ] && [ "$one" != codex ] || px=false
-  # Each installed CLI and its models: read now, or "*" for those CLIS has (null when it has none).
-  for c in $CLINAMES; do
-    command -v "${CLIBIN[$c]:-$c}" >/dev/null || continue
-    if [ "$c" = codex ] && { [ "$one" = fresh ] || [ "$one" = codex ]; }; then ci=${#found[@]}; found+=("$c" null)
-    elif [ "$one" = fresh ] || [ "$one" = "$c" ]; then found+=("$c" "$(climodels "$c" || echo null)")
-    else found+=("$c" '"*"'); fi
-  done
-  # Codex last, as the host file can change while a CLI is read: px is true when the route was on as the read started
-  # or ended, or the proxy's models are in the list; such a list is read again while the route is off as it ends, so
-  # no model only the proxy serves is printed (or saved) for a role now on the subscription.
-  [ -z "$ci" ] || until px=false; ! pxon || px=true; l=$(climodels codex) || l=null
-    [[ $l != *$'\n'px ]] || { px=true; l=${l%$'\n'px}; }; found[ci + 1]=$l; pxon && px=true || [ "$px" = false ]; do :; done
-  r=$(jq -cn --argjson o "$old" '$ARGS.positional as $p | [range(0; $p | length; 2) | {key: $p[.], value: ($p[. + 1] | fromjson)}
-      | if .value == "*" then .value = ($o.clis[.key] // null) else . end] | from_entries' --args "${found[@]}") || return 1
-  # seen: every CLI a report of this host has listed, kept when one goes (seatwait()), with the CLIs the old report's
-  # clis has, before one is taken out of it (a report written before seen was has only them). A CLI that clis has as
-  # null there is not counted: engines up to v1.9 wrote null for a CLI not installed, Claude Code too (seatwait() counts
-  # that one for its reads again only, as it cannot tell it from an installed one with no list). One CLI read that is not
-  # installed is taken out of clis, not written there as installed with no list, but for that clis.claude null: a read
-  # made while Claude Code is off PATH keeps it (keepnull), or that read (the due one of seatready, `conveyor.sh clis`)
-  # would take away the only record seatwait() has of it. It is in the file only; the report printed has no such CLI.
-  # The new report is written to a file of its own (mktemp), then moved over CLIS: the cards' subshells share $$, so a
-  # name made from it was one file for two cards, and one card's mv could make CLIS the file the other had just emptied.
-  # A report jq could not write is not moved.
-  if tmp=$(mktemp "$CLIS.XXXXXX" 2>/dev/null); then
-    if [ "$one" = fresh ]; then jq -cn --argjson r "$r" --argjson o "$old" --arg px "$px" "$KEEPNULL"'{at: (now | floor), clis: ($r | keepnull($o)), px: ($px == "true"), seen: ([($o.seen | arrays | .[] | strings), ($o.clis | objects | with_entries(select(.value != null)) | keys[]), ($r | keys[])] | unique)}' > "$tmp"
-    else jq -c --arg c "$one" --argjson r "$r" --arg px "$px" "$KEEPNULL"'. as $o | .seen = ([(.seen | arrays | .[] | strings), (.clis | objects | with_entries(select(.value != null)) | keys[]), ($r | keys[])] | unique) | ($r | keepnull($o)) as $k | if $k | has($c) then .clis[$c] = $k[$c] else del(.clis[$c]) end | if $px == "" then . else .px = ($px == "true") end' <<<"$old" > "$tmp"; fi \
-      && mv -f "$tmp" "$CLIS" || rm -f "$tmp"
+  if [ -z "$one" ] || [ "$one" = due ]; then
+    [ ! -e "$CLIS" ] || { IFS= read -r -d '' t; a=$?; } <"$CLIS"
+    [ "$a" = 1 ] || { echo "conveyor: cannot read $CLIS" >&2; return 1; }
+    if [ "${#HOST_K[@]}" != 3 ] || [ "${HOST_K[0]}" != "$k"$'\037'"$t" ]; then
+      mapfile -t x < <(jq -cn --argjson o "$t" '($o.at // 0 | floor),
+        ([$ARGS.positional[] | {key: ., value: ($o.clis[.] // null)}] | from_entries)' --args $k)
+      [ "${#x[@]}" = 2 ] || return 1
+      HOST_K=("$k"$'\037'"$t" "${x[@]}")
+    fi
+    if [ -z "$one" ] || { (( HOST_K[1] + CLI_TTL > EPOCHSECONDS )) && [[ $t != *'"faults"'* ]]; }; then
+      HOST_R=${HOST_K[2]}
+      printf '%s\n' "$HOST_R"
+      return 0
+    fi
   fi
-  HOST_R=$r; printf '%s\n' "$r"
+  HOST_R=$(climodels "$one" "$k") || return 1
+  printf '%s\n' "$HOST_R"
 }
 # Whether a seat's API proxy or subscription-fallback route is locally valid (no network or paid probes).
 # Returns 0 when no route is set, the role uses its own subscription login, or the route's shape and required key
@@ -851,7 +738,8 @@ seatready() { # <role> <its seat>
 # A step's check of its seat before its session starts (session1(), review(), judgecall()). A CLI that an update or a
 # reinstall takes away for a moment must not block the card for good (issue 839): when seatready fails on a CLI that a
 # report of this host has listed (its seen, or the clis of a report written before seen was, with a list for it: a
-# null there is a CLI an engine up to v1.9 found not installed, except Claude Code's, which has no list), the host's CLIs are read again (a fresh report) SEAT_TRIES times, SEAT_PAUSE seconds apart, the card keeping its build slot. When the CLI is
+# null there meant not installed, except that engines up to v1.9 also wrote null for an installed Claude Code),
+# the host's CLIs are read again SEAT_TRIES times, SEAT_PAUSE seconds apart, the card keeping its build slot. When the CLI is
 # still missing, a card of the loop (LOOPCARD, cardrun()) waits in its step: its live record names the CLI (its cli
 # and action) and <worktree>.idle stands, so the machine's count leaves it out (the card cap counts it), until the loop takes
 # that mark away in a turn once the host's report lists the CLI again, with no look at the free slots (cliwake(), lib/run.sh); the step then starts, or waits again
@@ -1778,13 +1666,14 @@ cardpick() { # <issue>
 }
 # The usage of one askmodel() call (lib/askmodel.sh) on <agent>, read from its <folder> before the caller removes it, as the
 # fields of the call's own card line: {model, effort, sec} and {tokens, usage} as a session's line on its program has
-# them, or unread when its output holds no token usage. A Claude call's from its JSON output (askmodel() keeps it in
+# them. Missing token usage sets unread. If modelUsage lacks a single Claude model ID for haiku, askuse() sets
+# model to null and unread even when it can read the tokens. A Claude call's from its JSON output (askmodel() keeps it in
 # raw), split as sessionread.jq splits a session's; a Codex call's from its events (err), as codexread.jq reads a
 # session's; an OpenCode call's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy call's
 # from its events, as agyread.jq reads them. A Codex call cut off before its turn completed (the timeout) has its
 # running total read from the session file Codex kept (rollout()), as judgecall() (lib/review.sh) reads a review
 # judge's. The file is kept: the Board reads Codex's session files for its usage reading and API spend. Its callers:
-# pickcall() (below) and splitcall() (lib/slices.sh).
+# pickcall() (below), splitcall() (lib/slices.sh) and overlapcall() (lib/ovlcards.sh).
 askuse() { # <agent> <folder> <model> <effort> <seconds>
   local s run u=''
   case $1 in
@@ -1792,13 +1681,19 @@ askuse() { # <agent> <folder> <model> <effort> <seconds>
       u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/err" 2>/dev/null) ;;
     opencode) u=$(jq -Rcn --arg m "$3" --argjson s "$5" "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
     antigravity) u=$(jq -Rcn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
-    *) u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" '{model: $m, effort: $e, sec: $s}
-    + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
+    *) u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" '
+    [inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last
+    | ((.modelUsage | objects | keys) // []) as $ids
+    | {effort: $e, sec: $s}
+    + ((.usage | objects
        | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
           h: ((.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0)}
        | select(.i != null and .w != null and .r != null and .o != null)
        | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
-       // {unread: "the judge'"'"'s answer holds no token usage"})' "$2/raw" 2>/dev/null) ;;
+       // {unread: "the judge'"'"'s answer holds no token usage"})
+    + (if $m != "haiku" then {model: $m}
+       elif ($ids | length) == 1 and ($ids[0] | test("^claude-\\S+$")) then {model: $ids[0]}
+       else {model: null, unread: "Claude did not report a single model ID in modelUsage"} end)' "$2/raw" 2>/dev/null) ;;
   esac
   [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg e "$4" --argjson s "$5" '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
   [ -z "$1" ] || u=$(jq -c --arg a "$1" '. + {cli: $a}' <<<"$u" 2>/dev/null || printf '%s\n' "$u") # cli: the CLI the seat ran it on (the Card Inspector's model pill)
@@ -1807,9 +1702,9 @@ askuse() { # <agent> <folder> <model> <effort> <seconds>
 # The judge's call of Pick for me (cardpick()) and of the rule Pick settings (pickjudge(), lib/modelpick.sh), on the
 # issue <issue json> ({number, title, body, labels}). Sets the caller's PICKANS, the answer: {builder, reviewer,
 # judge}, each {model (null for a blank one), effort (null for none), why} as the judge gave them (nothing else
-# checked) or null; PICKMODEL, the judge's model; PICKUSE once the judge was called, the fields of the call's own card line: {model, effort, sec} and
-# {tokens, usage} as a session's line on its program has them (sessionread.jq, codexread.jq, opencoderead.jq), or
-# unread when its output holds no token usage; PICKPRICES, the price table the prompt names ({<model>: {input,
+# checked) or null; PICKMODEL, the judge's model; PICKUSE once the judge was called, the fields of the call's own
+# card line from askuse() above, including unread for missing usage or an unresolved haiku ID;
+# PICKPRICES, the price table the prompt names ({<model>: {input,
 # output}}); and PICKWHY, why it failed: exit 1. With [<seats' models>] ({builder, reviewer, judge}, each [{model, g:
 # its program, efforts}], chosen() of lib/modelpick.sh: the pick lists), the prompt lists those models and efforts
 # for each seat; else each model in the catalogue for the seat's CLI order, at every effort it takes (modeleffs(): an Antigravity
@@ -2983,7 +2878,7 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 # card takes its place in the order from it (testpick()); it goes once the card is picked (fuparents()). So does the pin
 # of an issue whose card still files its follow-ups (filingissues()): until they are filed, no entry names it. A card id stays
 # until `control order` or `unpin` takes it out. An issue of now (`control now`) leaves it when a list of open issues
-# read after its latest `control now` does not list it, and only then: its nowAt (the nowAsked that ask gave it,
+# omits it but lists a higher number (the issue may be newer than the list), and only if its nowAt (the nowAsked that ask gave it,
 # control()) is at most the nowAsked of <seen>, the control record read before the list was asked for (the loop's
 # turn's: pick() and nowclosed()). One asked after that read stays, whether it joined now then or was in now already
 # (reopened since the list was read), and whatever other issue was asked: the owner may have put it there after the
@@ -3015,7 +2910,7 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
       then (.held, .startSeen) |= map(select(IN($open[]) or . > $top)) else . end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or (if $s != null then (IN(($s.order // [])[]) | not) else . > $top end)) and (IN($landed[]) | not)))) else . end
-    | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or ($at[tostring] // 0) > $cut))
+    | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or . > $top or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
     | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"
 }
@@ -3139,7 +3034,7 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
 # nowroom()): while <the control record> the turn read lists an issue or a card id in now (nowof()), the open issues are read with
 # no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s; the list is
 # kept in NOWISSUES so umbrellas() and the background sample() reuse it without a second open-issues read), and adopted under the lock with that record as seen (adopted()), so an issue of its
-# now list they do not list leaves now, unless `control now` asked for it since, as does a card id no entry of TACARDS names. Only a pick did that, so an issue closed while
+# now list missing below the highest open number leaves now unless asked for since. A card id no entry of TACARDS names also leaves. Only a pick did that, so an issue closed while
 # the now slots were full kept its now priority if it was opened again. A read or adopt that fails changes nothing, and
 # stderr says so.
 nowclosed() { # <control record>
@@ -3165,8 +3060,9 @@ nowjoined() { # <control record>
 }
 # Under the lock: a picked line appended, and its issue out of the record's now list. Each writer of a picked line of an
 # issue calls it (pick(), lib/pick.sh; pickbranch(), lib/lane.sh), so an issue leaves now, and its key leaves nowAt,
-# once a card of it is picked, by the now pick or any other. A closed one leaves it at the next pick, or at the next turn that picks nothing
-# (adopted(); nowclosed()). The issue leaves now first, and the line, with the seconds the pick held the lock
+# once a card of it is picked, by the now pick or any other. adopted() also removes a closed issue when a list read
+# after its latest control now includes a higher issue number, even on a turn with no pick (nowclosed()).
+# The picked issue leaves now first, and the line, with the seconds the pick held the lock
 # (lockstamp(), lib/records.sh), is the last write before the lock is free. Fails only when the line is not appended:
 # the issue is then put back in now, with its nowAt. A now list it cannot write is said on stderr.
 pickedput() { # <picked line> <issue> <card>

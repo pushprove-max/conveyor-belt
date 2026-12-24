@@ -29,6 +29,24 @@ t_h28redtwo() {
     || fail "redtests c7 cfix, c7 waiting for main on b.test: two, the engine's fix cfix building, then with no MAINRED: not nothing, then b.test (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: redtests() split the card records with jq's splits(), a regular expression whose time grows with the
+# square of the text. With a real project's records it ran for an hour, and the loop picked and pushed nothing in that
+# time. stdb and pickended() stand in for records of 6 MB; the limit is far above what a plain split needs (under 1 s).
+t_h28redbig() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8
+    tcadd b.test "Tests page: b.test" "b body" "" > /dev/null || exit 8
+    jq -c ".cards[0].foreman = true" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
+    mkdir -p "$CARDS" && echo "{\"mainWait\": {\"cases\": [\"b.test: two\"]}}" > "$CARDS/c7.live" || exit 8
+    jq -nc "range(4000) | {card: \"old\(.)\", issue: 0, step: \"landed\", reason: (\"x\" * 1500)}" > "$CARDS/big" || exit 8
+    stdb() { cat "$CARDS/big"; }; pickended() { :; }
+    wait_run "redtests c7" 30
+    echo "rc=$rc got: [$out]"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0 got: [["b.test"]]' ] \
+    || fail "redtests c7 with records of 6 MB, c7 waiting for main on b.test: two, did not give b.test within 30 s (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Self-heals entry hb9d0e95d08cd. Bug it catches: the loop's turn (turnpick(), lib/run.sh) read control, the same-file
 # check judged #21 alone (one free slot, #4's card on the belt), and `control hold 21` landed while the check ran; the
 # pick after it passed #21 over and started #5, which the check never judged. The hold is made by the check's own

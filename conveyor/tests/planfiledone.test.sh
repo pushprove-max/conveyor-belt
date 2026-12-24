@@ -60,6 +60,8 @@ t_planfilerev() {
   ! loop plan file "$PFID" --rev "$r" > "$T/$CASE/out" 2>&1 && grep -q "is at planRev $((r + 1)), not $r" "$T/$CASE/out" \
     || fail "plan file --rev $r did not refuse the batch drafted again at rev $((r + 1)): $(cat "$T/$CASE/out")"
   pf_nowrite "plan file --rev of a plan that changed since"
+  # A batch stored by hand has no draftOf and must still pass both commands.
+  loop plan preflight "$PFID" || fail "preflight refused a hand-written batch"
   loop plan file "$PFID" --rev "$((r + 1))" > "$T/$CASE/out" 2>&1 && [ "$(wc -l < "$STUB/filed")" = 3 ] \
     || fail "plan file --rev $((r + 1)), the rev the plan is at, did not file its 3 issues: $(cat "$T/$CASE/out")"
 }
@@ -252,7 +254,7 @@ t_planfilequeuebenefit() {
 # --queue lost the journal's queue: true value or duplicated a create.
 t_planfilequeuecreatefail() {
   local out=$T/$CASE/out got
-  pf_setup
+  pf_generated
   # stub: time out on the second create so @2 is ambiguous on the first run
   echo '[ "$n" != 100102 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
   ! loop plan file "$PFID" --queue > "$out" 2>&1 || fail "expected stop when second create failed"
@@ -262,6 +264,8 @@ t_planfilequeuecreatefail() {
   [ "$got" = '[[100101],{}]' ] || fail "@1 did not stay held with nothing released on failed create: $got"
   [ ! -e "$ST/holds-dropped.jsonl" ] || fail "something was released after create failure"
   rm -f "$STUB/create-cmd"
+  # A later pick must not block recovery of the frozen issues.
+  loop plan pick "$PFID" D1 B || fail "change the pick after the filing stopped"
   loop plan file "$PFID" --not-filed > "$out" 2>&1 || fail "continue filing failed: $(cat "$out")"
   [ "$(wc -l < "$STUB/filed")" = 3 ] || fail "continue filing duplicated a create: $(cat "$STUB/filed")"
   got=$(jq -c '[.held, (.released | keys)]' "$ST/control.json")

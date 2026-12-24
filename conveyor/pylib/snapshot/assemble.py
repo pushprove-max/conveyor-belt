@@ -412,9 +412,11 @@ def inputs(f, err):
         rows = rowsio.keptrows(f, k, cst, err)
     host = hostcli.Host(f, c)
     pool, ts = machine(f)
-    if not f.github:
-        with contextlib.suppress(OSError, ValueError):
-            hostcli.hostclis(host, due=True)
+    try:
+        hostcli.hostclis(host, due=not f.github)
+    except (OSError, ValueError) as exc:
+        print(f"conveyor: cannot read or refresh {host.clisfile()}: {exc}", file=err)
+        return None
     lv = {"live": livefiles.live(f.cards), "proof": livefiles.proofs(f.cards), "testout": livefiles.testouts(f.cards)}
     h = healthrun.health_(f, k, c, iss, host, lv, pool)
     old = rowsio.rows(k.retried, cst)

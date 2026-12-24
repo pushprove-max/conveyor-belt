@@ -187,7 +187,7 @@ t_plandraftrepair() {
     plansave "$p" ". + {state: \"failed\", run: 4, draftRun: 4, pid: null, pstart: null, reason: \$w}" --arg w "$w_ext" || exit 1
     planline 4 user "$(plandraftmsg)" >> "$PLANS/$p/messages.jsonl" || exit 1
     plancmd resume "$p" || exit 2
-    grep -qF "Your last draft failed this check: ${w_ext%.}." "$PLANS/$p/runs/5.prompt" && echo "retry=has_reason" || echo "retry=missing"'
+    grep -qF "Your last draft failed this check: ${w_ext%.}." "$PLANS/$p/runs/5.$(jq -r .runId "$PLANS/$p/plan.json").prompt" && echo "retry=has_reason" || echo "retry=missing"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'unesc=0
 body=exact
 repair_rec=10 quote marks repaired

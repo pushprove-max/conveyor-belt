@@ -67,6 +67,15 @@ expect_allow() {
   }
 }
 
+# Fast lane web reads must pass Codex's PreToolUse bridge.
+git -C "$tmp" config --worktree protocol.allow never
+for cmd in "curl https://example.com" "git clone https://example.com/repo.git" "gh api repos/example/repo"; do
+  expect_allow "$cmd" "$(jq -cn --arg d "$tmp" --arg c "$cmd" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:$c}}')"
+done
+expect_allow web_search "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"web_search",tool_input:{query:"example"}}')"
+expect_allow web_fetch "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"web_fetch",tool_input:{url:"https://example.com"}}')"
+git -C "$tmp" config --worktree --unset protocol.allow
+
 expect_deny git-safety \
   "$(jq -cn --arg d "$tmp" '{cwd:$d,session_id:"one",tool_name:"Bash",tool_input:{command:"git push --force"}}')" \
   'force push'

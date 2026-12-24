@@ -28,6 +28,12 @@ EOF
     | jq -r 'first(.candidates[] | select(.kind == "duplicate-helper") | .pairIds[0])'
 }
 
+ssot_consolidate_helper() {
+  # Keep make_slug above the detector's size cutoff after consolidation.
+  printf 'from src.a import normalize_slug\n\ndef make_slug(value, limit):\n    if limit < 1:\n        raise ValueError(limit)\n    if not value:\n        return ""\n    return normalize_slug(value, limit)\n' > "$R/src/b.py"
+  git -C "$R" add src/b.py && git -C "$R" commit -qm 'consolidate helper' || fail "commit fix"
+}
+
 # Build a valid FINDING + CARD block for src/a.py:1-7 and src/b.py:1-7.
 ssot_valid_block() {
   local pid=$1

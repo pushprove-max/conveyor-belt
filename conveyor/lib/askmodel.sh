@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# One answer from a model with no tools: for Claude the last model of the built-in list (MODELS0.claude); for Codex, OpenCode and Antigravity the seat's own model (for Antigravity, when that name carries a different effort suffix and the
-# same model with <effort> is listed by the host or MODELS0, that one), at <effort>, <seconds> at most, run in <folder> (a scratch folder the caller removes), the answer left in <folder>/answer. Returns the CLI's exit (124: the timeout);
+# One answer with no tools: Claude's haiku alias or the seat's own model (for Antigravity, when that name carries a different effort suffix and the
+# same model with <effort> is listed by Antigravity, that one), at <effort>, <seconds> at most, run in <folder> (a scratch folder the caller removes), the answer left in <folder>/answer. Returns the CLI's exit (124: the timeout);
 # when no CLI could be started, a Claude seat sent back an error or an empty answer, or an Antigravity seat exited non-zero with error output, 1 (or its exit) with why on stdout (nothing else is printed there). With ASKSEAT=judge it runs on
 # the judge's seat, its own CLI and model (the split check, lib/slices.sh); ASKSEAT=reviewer, the reviewer's (doctor's check, askcheck()). <a JSON schema> (its text) goes to a claude that takes --json-schema (claudedyn(), lib/control.sh):
 # its answer is then its structured_output, as JSON, when it gives one; to a codex that takes --output-schema (codexcaps() schema), made strict (CXSTRICT), as <folder>/schema.json, its answer then that JSON. Other CLIs, and one without the
@@ -11,12 +11,12 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
     || { echo "no ${ASKSEAT:-builder} model"; return 1; }
   if [ -z "${ASKSEAT:-}" ]; then
     if [ "$agent" = claude ]; then
-      model=$(jq -r --arg m "$model" '.claude | arrays | last // $m' <<<"$MODELS0") || model=''
+      model=haiku
     # Antigravity names carry their effort, and agyexec() omits --effort when it conflicts: pick the asked effort's model when listed.
     elif [ "$agent" = antigravity ] && [ -n "${3:-}" ] && s=$(agyeffortsuffix "$model") && [ "$s" != "$3" ]; then
       e="${model%-"$s"}-$3"
-      hostclis >/dev/null 2>&1 || HOST_R=''
-      ! jq -e --arg m "$e" --argjson d "$MODELS0" '(.antigravity | if type == "array" and length > 0 then . else $d.antigravity // [] end) | index($m) != null' <<<"${HOST_R:-null}" >/dev/null 2>&1 || model=$e
+      hostclis >/dev/null || { echo "could not read the Antigravity model report from $CLIS"; return 1; }
+      if jq -e --arg m "$e" "$MODELCAT"' agylist(.) | index([$m]) != null' <<<"$HOST_R" >/dev/null; then model=$e; fi
     fi
   fi
   # Record the model askmodel() chose so callers that log usage (overlapcall(), splitcall(), pickcall()) do not repeat this rule.

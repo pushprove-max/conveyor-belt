@@ -454,7 +454,7 @@ t_researchhostflags() {
   researchexec_stubs
   tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
-  jq -n '{clis:{codex:["gpt-6.2-sol","cx-alt"],antigravity:["gemini-4-neon-low","gemini-4-neon-high"]}}' > "$ST/clis.json"
+  jq -n '{at:now,clis:{codex:["gpt-6.2-sol","cx-alt"],antigravity:["gemini-4-neon-low","gemini-4-neon-high"]}}' > "$ST/clis.json"
   pack_before=$(cat "$R/.conveyor/project.json")
 
   # 1. Refused flags (unlisted model, unsupported effort, missing model/effort, conflicting agy effort) save nothing.
@@ -517,7 +517,7 @@ t_researchhostflags() {
   out=$(loop lane research create 2>&1) && fail "invalid pack was hidden by host choice: $out"
   [[ $out == *"conveyor pack:"* ]] || fail "invalid pack did not emit pack fault: $out"
 
-  # 8. Pack-only lanes.research (model outside MODELS0) with nothing in host choice works as before.
+  # 8. With no host choice, Research uses the pack's custom model.
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
   tune '.lanes.research = {cli:"codex", model:"custom-pack-model", effort:"low"}'
   out=$(loop lane research create 2>&1) || fail "pack-only create failed: $out"
@@ -560,7 +560,7 @@ t_researchhostremote() {
   chmod +x "$sb/ssh"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
   jq -cn '{host:"buildbox",ssh:"buildbox",main:"/srv/app",records:[{repo:"app",main:"/srv/app"}]}' > "$host"
-  jq -n '{clis:{codex:["gpt-6.2-sol"]}}' > "$ST/clis.json"
+  jq -n '{at:now,clis:{codex:["gpt-6.2-sol"]}}' > "$ST/clis.json"
 
   out=$(PATH=$sb:$PATH loop lane research create --cli codex --model gpt-6.2-sol --effort high 2>&1) \
     || fail "remote flag create failed: $out"
@@ -578,7 +578,22 @@ t_researchhostremote() {
 
   # Without a local worktree, SSH remote matching still reads the host choice over pack.
   chmod -R u+w "$w" && git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
+  # A custom folder must survive create and be the CLI's working directory.
+  local before
+  w=$R-custom
+  before=$(jq -c --arg w "$w" '.records[0].lanes.research.worktree = $w' "$host")
+  printf '%s\n' "$before" > "$host"
   out=$(PATH=$sb:$PATH SSH_TEST_MODE=ok loop lane research create 2>&1) || fail "remote SSH fallback create failed: $out"
   [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "remote SSH fallback lost host choice: $out"
+  [ -d "$w" ] && [ ! -e "$R-research" ] && [ "$(jq -c . "$host")" = "$before" ] || fail "remote create replaced $w: $out"
+  out=$(PATH=$sb:$PATH loop lane research exec --cli codex 2>&1) || fail "remote custom exec failed: $out"
+  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w' "$STUB/exec-codex.json" >/dev/null || fail "exec ignored $w"
+
+  # An existing remote lane must not displace the local main record that lanenote writes.
+  before=$(jq -c --arg m "$R" '.records += [{repo:"local",main:$m,lanes:.records[0].lanes}]
+    | .records[1].lanes.research.worktree = ($m + "-local")' "$host")
+  printf '%s\n' "$before" > "$host"
+  out=$(PATH=$sb:$PATH loop lane research create 2>&1) || fail "local main create failed: $out"
+  [ -d "$R-local" ] && [ "$(jq -c . "$host")" = "$before" ] || fail "remote lane displaced local main: $out"
   return 0
 }

@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # research-model.sh -- sourced, never run: shared model and effort validation for lanes/research.sh and
-# lanes/research-ask (using MODELCAT, MODELS0, EFFORTS from lib/paths.sh and agyeffortsuffix() from lib/agy.sh).
+# lanes/research-ask (using EFFORTS from lib/paths.sh and agyeffortsuffix() from lib/agy.sh).
 
-# Print the host's configured models for <cli> (clis.json, else MODELS0) as a JSON array, prefixing opencode entries.
+# Print the models the host reported for <cli>, with the same prefixes as the Board.
 research_host_models() { # <cli>
-  local cli=$1 clis_file clis_json='{}'
-  clis_file=${CONVEYOR_STATE_DIR:-${STATE%/*}}/clis.json
-  [ ! -f "$clis_file" ] || clis_json=$(jq -c '.clis | objects' "$clis_file" 2>/dev/null) || clis_json='{}'
-  jq -cn --argjson h "$clis_json" --argjson d "$MODELS0" --arg cli "$cli" '
-    ($h[$cli] | if type == "array" and length > 0 then . else $d[$cli] // [] end)
-    | if $cli == "opencode" then map(strings | if startswith("opencode:") then . else "opencode:" + . end) else map(strings) end
-  ' || printf '[]\n'
+  local file=${CONVEYOR_STATE_DIR:-${STATE%/*}}/clis.json
+  python3 -IS -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pylib.control import seats
+from pylib.snapshot.hostcli import _clisread
+path, cli = sys.argv[2:]
+try:
+    report = _clisread(path)
+except (OSError, ValueError) as exc:
+    sys.exit(f"conveyor: cannot read {cli} models from {path}: {exc}")
+models = report.get("clis", {}).get(cli)
+if not isinstance(models, list):
+    sys.exit(f"conveyor: No model list for {cli} in {path}. Run conveyor.sh clis to refresh it.")
+print(json.dumps(seats._norm_models(cli, models)))
+' "${HERE%/lanes}" "$file" "$1"
 }
 
 # Print the effective effort for <cli>/<model>; for an Antigravity model with an effort suffix, refuse a conflicting
@@ -28,9 +37,9 @@ research_agy_effort() { # <cli> <model> <want_effort> <effort>
   printf '%s\n' "$effort"
 }
 
-# Validate <model> shape for <cli> under <mode> (create, exec, ask). No list restricts which models a lane may run.
-research_check_model() { # <create|exec|ask> <catalogue> <cli> <model> <want_model>
-  local cli=$3 model=$4
+# Validate the model name's shape without checking list membership.
+research_check_model() { # <cli> <model>
+  local cli=$1 model=$2
   case $cli in
     opencode) [[ $model =~ ^opencode:[^/[:space:]]+/[^[:space:]]+$ ]] || { echo "conveyor: an OpenCode model is named opencode:<provider>/<model>, not $model" >&2; return 1; } ;;
     antigravity) [[ $model =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { echo "conveyor: \"$model\" is not a valid antigravity model" >&2; return 1; } ;;
@@ -45,7 +54,7 @@ research_check_effort() { # <cli> <effort>
     || { echo "conveyor: invalid research lane effort '${2}' for ${1}" >&2; return 2; }
 }
 
-# Validate <model> (and optional <effort>) against the host's model list for <cli> (clis.json, else MODELS0).
+# Validate <model> (and optional <effort>) against the host's model list for <cli> in clis.json.
 # Accepts Antigravity folded base models (checking effort via modeleffs) and listed raw effort slugs.
 research_check_listed_model() { # <cli> <model> [effort]
   local cli=$1 model=$2 effort=${3:-} host_models

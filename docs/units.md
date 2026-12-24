@@ -406,14 +406,6 @@ A word wider than the pane breaks between whole characters.
   In its Test step, a card with test counts shows a bar of its tests done of all: `▰▰▰▰▰▰▰▰▱▱ 72/89 · 3 failed`. A card
   with only test file counts shows a bar of its test files run of all: `▰▰▰▱▱▱▱▱▱▱ 3/9 files`. This bar needs a total of
   test files above 0. A card with neither, or with test files run and no known total, shows its command or its step.
-  A card that waits for the landing turn names the card that has it by its ID, as the tables do:
-  `fu #1590 lands first (landing turn)`, or `#1590 next batch (has the landing turn)`. When the turn moves to a card
-  that the snapshot does not name yet, the row finds that card on the belt, or else shows `card <N>`, with the number
-  its card id ends in. In a narrow pane, such a row
-  leaves out the time when the time would cut that ID or the first letter of the word after it (`lands` or `next`). If
-  the row still cuts them, the card's own ID leaves out its parent issue (`#1596`, not `#1596 of #1600`). If the row
-  cuts them after that, it cuts the ID of the card that has the turn (`fu #1596  red 19e3… l…`). The live line on the belt
-  says the same.
 - **PICK ORDER**: on the right, `next 5 of 7` when more than five issues are ready, else how many the loop can pick now
   (`2 ready`). An issue that waits for a release is not in this count. A `+` after the count (`next 5 of 7+`, `2+ ready`)
   means a project has more ready issues than the ones it lists, which are at most ten. While a release holds every

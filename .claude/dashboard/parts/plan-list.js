@@ -21,7 +21,7 @@
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea, #plan-budget-edit, #plan-budget-continue, #plan-budget-dialog button, #plan-budget-dialog input').forEach((b) => {
-      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
+      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
     });
     if (box.childNodes.length) studio.prepend(box);
   }
@@ -134,7 +134,7 @@
     };
     if (p.deletedAt) {
       action('restore', 'Restore');
-      action('purge', 'Delete Forever');
+      action('purge', 'Delete Forever', (event) => confirmPurge(h, ctx, api, event.currentTarget, title, () => change(p, 'purge')));
     } else {
       action('edit', 'Rename', () => {
         state.edits.set(p.id, { rev: p.planRev, name: title, description: p.description || '' });
@@ -394,14 +394,31 @@
       api.refresh();
     }
   }
+  function confirmPurge(h, ctx, api, from, title, purge) {
+    const info = h('div', 'plan-bar plan-delete-info');
+    info.append(ctx.text.fill(h('strong'), title, '', new Set(), 'title'),
+      h('p', null, 'This plan, its saved drafts and its screenshots will be permanently deleted. You cannot undo this.'));
+    trashDialog(h, ctx, api, from, 'purge', 'Delete Forever', info, ({ close }) => {
+      close();
+      purge();
+    });
+  }
   function emptyTrash(h, ctx, api, r, draft, from) {
     const trashed = (Array.isArray(r.list) ? r.list : []).filter((p) => p && p.deletedAt);
-    if (!trashed.length || draft.busy || r.failed || r.readOnly || document.getElementById('plan-empty-trash-dialog')) return;
+    if (!trashed.length || draft.busy || r.failed || r.readOnly) return;
+    const countText = `${trashed.length} ${trashed.length === 1 ? 'plan' : 'plans'}`;
+    const info = h('div', 'plan-bar plan-delete-info',
+      `Permanently delete ${countText} in Trash and their screenshots. This cannot be undone. Plans in Trash do not auto-expire.`);
+    trashDialog(h, ctx, api, from, 'empty-trash', 'Empty Trash', info,
+      (controls) => runEmptyTrash({ h, ctx, api, r, draft, trashed, ...controls }));
+  }
+  function trashDialog(h, ctx, api, from, act, label, info, submit) {
+    if (document.getElementById(`plan-${act}-dialog`)) return;
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
-    const heading = h('h2', null, 'Empty Trash');
+    const heading = h('h2', null, label);
     const progress = h('div', 'plan-trash-progress'), error = h('div'), acts = h('div', 'plan-name-actions');
-    dialog.id = 'plan-empty-trash-dialog';
-    heading.id = 'plan-empty-trash-heading';
+    dialog.id = `plan-${act}-dialog`;
+    heading.id = `plan-${act}-heading`;
     dialog.setAttribute('aria-labelledby', heading.id);
     progress.setAttribute('role', 'status');
     error.setAttribute('role', 'alert');
@@ -411,8 +428,8 @@
     };
     const dismiss = api.button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
     const cancel = api.button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
-    const purgeBtn = api.button(h, 'Empty Trash', 'btn btn-final', 'plan-confirm-empty-trash', false,
-      () => runEmptyTrash({ h, ctx, api, r, draft, trashed, close, purgeBtn, cancel, dismiss, progress, error }));
+    const purgeBtn = api.button(h, label, 'btn btn-final', `plan-confirm-${act}`, false,
+      () => submit({ close, purgeBtn, cancel, dismiss, progress, error }));
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
       if (!cancel.disabled) close();
@@ -422,12 +439,9 @@
       const { left, right, top, bottom } = dialog.getBoundingClientRect();
       if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
     });
-    const countText = `${trashed.length} ${trashed.length === 1 ? 'plan' : 'plans'}`;
     head.append(heading, dismiss);
     acts.append(cancel, purgeBtn);
-    dialog.append(head, h('div', 'plan-bar plan-delete-info',
-      `Permanently delete ${countText} in Trash and their screenshots. This cannot be undone. Plans in Trash do not auto-expire.`),
-      progress, acts, error);
+    dialog.append(head, info, progress, acts, error);
     document.body.append(dialog);
     if (dialog.showModal) dialog.showModal();
     else dialog.open = true;

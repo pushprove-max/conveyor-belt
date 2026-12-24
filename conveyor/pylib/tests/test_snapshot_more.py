@@ -289,6 +289,11 @@ class Rates(unittest.TestCase):
 
 
 class CardsFolder(unittest.TestCase):
+    def test_pushed_postcheck_still_needs_a_fix(self):
+        with mock.patch.object(release, "readjson", return_value={"reds": [{"sha": "a", "cases": [], "post": {"checks": ["lint"]}}]}):
+            rows = release.redqueued(mock.Mock(), [], "", ["origin/main"])
+        self.assertEqual(rows, [{"sha": "a", "title": "Main is red: checks after landing"}])
+
     def test_live_claims_and_red(self):
         # Each card's live record (the last value of its file), each claim that gave way, and a main-red fix card's
         # title as its entry is now: a file that does not read gives nothing, never a stop of the snapshot.

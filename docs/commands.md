@@ -50,10 +50,10 @@
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
   Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
-  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked, or when a list of open
-  issues that the loop reads after the issue's latest `control now` no longer shows it (this cleanup runs even when all
-  3 extra slots are full). A
-  paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
+  most 3 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
+  removes it if an open issue list read after the latest `control now` omits it but includes a higher issue number.
+  This check runs even when all 3 extra slots are full. A paused loop or project, and the daily dollar limit,
+  still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
@@ -90,8 +90,10 @@
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
-- Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
-  the same part of the same file. The first check of a turn covers every free slot: it asks about the queued issues
+- Before it picks issues, the loop asks the builder's CLI whether an issue and a card on the belt change
+  the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID
+  from the answer for pricing. Other CLIs use the builder's model. For Antigravity, the check uses the low
+  effort variant if Antigravity lists it. The first check of a turn covers every free slot: it asks about the queued issues
   that the free slots can take, in queue order, against the cards on the belt and against the issues before them in
   that list. A card with no GitHub issue can take a lane and make another issue eligible. After the turn starts such a
   card or the last issue that the check looked at, the turn continues if a slot is still free (for example, when
@@ -715,9 +717,11 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
   `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
-  queue lock, drops candidate groups whose pairs are already dismissed, filed, landed or verified before batching, and
+  queue lock, drops candidate groups whose pairs are already dismissed, filed or landed before batching, and
   judges remaining open candidate groups across sequential bounded waves under one read-only run. At 0 open candidates
-  it finishes with no model call. Verified findings pass pinned-commit quote, non-overlap, production-file, `## Done
+  it finishes with no model call. A `Verified` pair returns to `Open` if an audit finds it again on a descendant
+  of the commit that passed verification.
+  Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
   `testactions/ssot/findings.json`. Truncated, stopped or failed runs hold the watermark and do not store partial
   waves. Unreviewed findings never go into card build prompts.
@@ -752,6 +756,9 @@ Tests:
   one-line reason. Dismissals survive line shifts.
 - `ssot-audit restore <pair id>` returns a `Dismissed` SSOT finding to `Open`.
 - `ssot-audit verify [<pair id>]` checks landed SSOT findings on the default branch and marks each one `Verified`,
+  `Still present` or `Could not verify`. For `Verified`, the detector must check both original symbols in their files
+  and find no match. If a symbol moves, the area disappears or a scan limit prevents the check, the finding shows
+  `Could not verify` and the reason. Without a pair id, the command checks `Landed` findings and retries those marked
   `Still present` or `Could not verify`. Omitted findings are never closed automatically.
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
@@ -1084,7 +1091,7 @@ Plans:
   preview shows the footer and the issue numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
   is available. Once filing starts, you can read the frozen batch.
   Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
-  **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.
+  **Save draft** checks the plan and issues together. You can save a partial fix and return to the editor.
   A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
   Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
@@ -1109,17 +1116,25 @@ Plans:
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names
-  that mockup, or uses `null` if none of your choices has a preview. The batch is kept only when `plan file`
-  can read it (1 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
-  each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
-  bullet, and each body has the required sections and lines. The split settings apply when Conveyor starts a card.
+  that mockup, or uses `null` if none of your choices has a preview. Before it saves the batch, `plan draft`
+  checks that `plan file` can read it (1 to 40 issues). It also checks that each item of the plan is in a body,
+  each control of the mockup is in a `Mockup lines:` range and on a `## Controls` bullet, and each body has the
+  required sections and lines. When Conveyor can read both blocks, it saves the draft and the turn ends with
+  `done`. The plan record lists the filing problems in `draftPoints`. Each entry gives the kind of problem,
+  the issue number and line number where they apply, and the text of the check. Each save checks the draft
+  again, including when `plan artifact` replaces the batch, its plan or its mockup. If a check cannot run,
+  the list names the failed check. `plan preflight` and `plan file` run the checks again and file nothing
+  if any check fails.
+  `plan draft` can save the batch even if a decision or mockup changed during the turn.
+  `plan preflight` and the first `plan file` check for these changes and check the review.
+  The split settings apply when Conveyor starts a card.
   The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
   example of each. These rules come with the plugin. When the message of a draft does not end with the rules as they
   are now, for example a draft that started before an update, `plan resume` sends the message again with them. When they are missing, `plan draft` and a `plan resume` of a
-  draft start no turn, exit 2 and say so. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
-  `plan preflight`, and the plan keeps neither. A draft keeps
+  draft start no turn, exit 2 and say so. If Conveyor cannot read either block, the turn fails and gives the reason.
+  A stop, the cost limit or a CLI failure that ends the run keeps its reason and saves no new draft. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too. When the
-  last draft failed a format or filing check, the next `plan draft` or `plan resume` gives the planner that reason
+  last draft failed a format check, the next `plan draft` or `plan resume` gives the planner that reason
   before the draft's message: "Your last draft failed this check: <reason>. Write the plan and its issues again so
   that this check passes." The chat shows this message as the owner's message of the new turn.
 - `plan resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
@@ -1234,6 +1249,10 @@ Plans:
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
   failed ones too. Findings that the Judge names as the same flaw, also through other findings, count as one flaw.
+  If no reviewer answers in the required form, the round is `failed`. Each failed seat has a reason in `round.json`.
+  The Board's review drawer shows each failure reason and the number of open P0 findings from the last
+  completed round that still block filing. If at least one reviewer answers in the
+  required form, the round is `done` and keeps the findings even if the Judge fails.
   If the review command fails after its worktree is made, `round.json` says `failed`, and the worktree goes. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
   start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
   decisions as they are: run plan draft <id>". Its seats are not
@@ -1269,6 +1288,9 @@ Plans:
   needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), or a repository that `gh` files in and cannot read.
+  If you change a decision or mockup after `plan draft <id>`, both `plan preflight` and the first `plan file`
+  refuse the draft. Run `plan draft <id>` again. If a filing stopped after Conveyor saved its journal,
+  `plan file` resumes with the frozen batch even if a decision or mockup changed.
 - `plan file <id> [--rev <planRev>] [--queue]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
   artifact <id> decision batch <file>`), so the review reads it too. With `--rev`, the command files nothing when the
   plan is at another revision: for example, when another session drafted the batch again after you checked it. The
@@ -1460,6 +1482,8 @@ Setup and the engine:
   CLI processes use that CLI, or when process inspection fails, unless you pass `--force`. It exits 4 if another CLI
   update holds the host lock. After the update, it checks that the same resolved path reports the new version, runs
   `clis --smoke <cli>`, refreshes the CLI model list, and keeps up to 50 sanitized history entries (newest first).
+  If the CLI cannot give its models after the update, `clis status --json` shows the fault in `worker.error`.
+  The model count (`worker.modelsCount`) is `null`. The menu keeps the last list the CLI gave and its read time.
 
 Reading the belt:
 

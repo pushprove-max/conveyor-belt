@@ -26,6 +26,12 @@ run() { jq -cn --arg c "$1" --arg d "$T" '{tool_name:"Bash", tool_input:{command
 Q="'"
 NOTE="setup${Q}s pip install into the virtualenv"
 
+# A label or search term was mistaken for the program reading the note.
+for reader in 'gh issue create --title note --label ssh --body-file -' 'grep -c bash'; do
+  check "$reader reads a note" rc=0 "$(run "$reader <<'END'
+npm install left-pad
+END")"
+done
 # Bug: a tab between `<<` and the quoted end word read no end word, so the note was read as code and blocked.
 check "a note opened with a tab before its quoted end word passes" rc=0 "$(run "mkdir -p d && cat > d/n.md <<	${Q}EOF${Q}
 $NOTE
@@ -142,6 +148,8 @@ check "cd into folder with symlinked node_modules and npm ci is refused" rc=2 \
   "$(run 'cd linked && npm ci')"
 check "npm --omit dev ci still protects linked/node_modules" rc=2 \
   "$(run 'npm --omit dev --prefix linked ci')"
+check "fetch retry count cannot hide ci in a linked folder" rc=2 \
+  "$(run 'cd linked && npm --fetch-retries 5 ci')"
 
 # A variable command must not recursively read its own script for each occurrence.
 check 'bash t.sh with "$BIN" one and "$BIN" two terminates' rc=0 "$(run 'cat > t.sh <<\EOF
@@ -156,14 +164,42 @@ for cmd in \
   $'ssh devhost bash -s <<\\EOF\nnpm install left-pad\nEOF' \
   'echo "npm install left-pad" > s.sh && bash < s.sh' \
   'echo "npm install left-pad" > s.sh && cat s.sh | bash' \
+  'echo "cat <<END" > s; echo "npm install left-pad" >> s; echo END >> s; echo "npm install left-pad" >> s; bash s' \
   '{ echo "npm install left-pad"; } | bash' \
+  "{ cat; } <<'EOF' | bash
+npm install left-pad
+EOF" \
+  '{ cat; } <<< "npm install left-pad" > s.sh; bash s.sh' \
+  '{ echo "npm install left-pad" | cat; } | bash' \
+  'if true; then echo "npm install left-pad"; fi | bash' \
+  'case x in *) echo "npm install left-pad" ;; esac | bash' \
+  '(echo "npm install left-pad") | bash' \
+  'for i in 1; do echo "npm install left-pad"; done | bash' \
+  'bash <(echo "npm install left-pad")' \
+  '{ echo "npm install left-pad"; } > s.sh; bash s.sh' \
+  '{ { npm install left-pad; } }' \
+  'time { npm install left-pad; }' \
   'python3.14 -m pip install flask' \
   'uv run pip install flask' \
   'corepack pnpm add left-pad' \
   'docker exec app npm install left-pad' \
+  'docker run --rm -v "$PWD:/app" -w /app node:22 npm install left-pad' \
+  'podman run -p 8080:80 --name web --network net --mount type=tmpfs,dst=/tmp --entrypoint npm node:22 install left-pad' \
+  'docker compose exec app npm install left-pad' \
+  "docker run --restart no -i node:22 bash <<'EOF'
+npm install left-pad
+EOF" \
+  'echo "npm install left-pad" | docker run --ulimit nofile=1024 -i node:22 bash' \
+  'echo "npm install left-pad" > s.sh; docker compose exec --index 1 app bash < s.sh' \
+  'poetry run pip install flask' \
+  'flock /tmp/l npm install left-pad' \
   'time -p npm install left-pad' \
   'uv --directory web add flask' \
   'npm --omit dev install left-pad' \
+  'npm --fetch-timeout 60000 install left-pad' \
+  'npm --fetch-retry-factor 5 install left-pad' \
+  'npm --cafile ci install left-pad' \
+  'uv --allow-insecure-host example.com pip install flask' \
   'case "$1" in y) echo ok ;; a | b ) npm install left-pad ;; esac' \
   'function f { npm install left-pad; }; f'; do
   check "refuse $cmd" rc=2 "$(run "$cmd")"

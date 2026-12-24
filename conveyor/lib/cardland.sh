@@ -86,10 +86,8 @@ cardready() {
   # settle() left its change outside documentation (*.md) as it was, or the rebuild below (landconflict()) also kept
   # no doubt and no *.md difference from main or from the reviewed tree (docsdoubt()). A card that
   # gave way runs its checks and tests first, holding nothing, and claims only once they passed (ready): its change
-  # applying to main then. Any card lands only on main as its worktree holds it: when main moved since its checks and
-  # tests ran (while it was away, during its tests or before its landing), its change is fitted onto main as it is now,
-  # holding its files, and its product checks run again there, until main stays where they ran; land() checks that
-  # under the lock. Its tests run again only when the fitted change is not the one that passed (testedhere(): a
+  # applying to main then. A pass stands on the same change. landone() fits it under the lock.
+  # Its tests run again only when the fitted change is not the one that passed (testedhere(): a
   # session changed it, or brought it onto main when it no longer applied, or its test files were merged keeping
   # both sides; a clean three-way merge onto main is the change that passed, settle(), and so is one a session changed
   # only in documentation files, settle() and the rebuild marking it tested again). A pass stands whatever test files
@@ -114,10 +112,10 @@ claimflag() { # <step> <field>
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
 cardlanding() {
-  # Back from the landing rebuild with its change outside documentation the one that passed its tests (docpass): it
+  # Back from the landing rebuild with the same change outside documentation (docs) as on the test commit (docpass): it
   # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
   # in doubt (docsdoubt()) does not: tested() writes no pass on it.
-  [ -z "$docpass" ] || { [ "$docpass" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || tested "$wt"; docpass=''; }
+  [ -z "$docpass" ] || { [ "$docs" != "$(cardpatch "$wt" ':(exclude)*.md')" ] || tested "$wt" "$docpass"; docpass=''; }
   away=''; claimflag land away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1
   trc=''
   if [ -z "$away" ]; then
@@ -153,7 +151,7 @@ cardlanding() {
     if [[ -z $tskip || $tskip == "$TESTSKIPSOLO"* ]]; then
       hiddentest "$c" "$n" "$wt" "$issue"; rc=$?
       [ $rc != 2 ] || { block "$c" "$n" "$wt" "test: $HIDDENWHY; nothing landed."; return; }
-      if [ $rc != 0 ]; then locked turnfree "$c"; go=end; hiddenfailed; sx=$?; [ "$go" = end ] && return $sx; return; fi
+      if [ $rc != 0 ]; then go=end; hiddenfailed; sx=$?; [ "$go" = end ] && return $sx; return; fi
     fi
     # Not run again when they passed on what its worktree still holds (that run has its own line): this line says it
     # reused that pass, and names each file that pass kept and the commit of the run that passed it (testcache.sh reusedrec()).
@@ -170,19 +168,21 @@ cardlanding() {
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
     # that ran no test (the rule Skip the Test step, as cardtest() read it: tskip).
     [ -z "$mk" ] || [ -n "$tskip" ] || t=$(ranproof "$wt" "$mk") || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "test: $t"; return; }
-    # A card that gave way claims its files now; a card whose change is not on main as it is now (main moved while it
-    # was away or during its tests) is fitted onto it, and its checks run again there, holding its files (its tests
-    # too when the fitted change is not the one that passed: testedhere()).
-    # A change that no longer applies there is put back as it was (caught) and meets the conflict at landing.
-    if [ -n "$away" ] || [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ]; then
+    # Take back a claim given away during Test. Leave the fit of a passed change to the locked landing.
+    if [ -n "$away" ] || { [ "${HIDDENAT:-}" = 0 ] && [ -z "$HIDDENREC" ] && [ -z "$tskip" ]; }; then
       [ -n "$away" ] && [ "$away" = "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ] || caught=1
       old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); away=''
-      redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
+      redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue" passed; rc=$?
       [ $rc != 1 ] || return
       [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
       [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || continue
     fi
     go=end; cardland; sx=$?
+    if [ "$go" = again ] && [ "${t:-}" = "$STALE" ]; then
+      settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
+      [ $rc != 1 ] || { go=end; return; }
+      [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+    fi
     case $go in again) go=end; continue ;; end) return $sx ;; *) return ;; esac
   done
 }
@@ -194,7 +194,7 @@ cardlanding() {
 mergeparse() {
   local out t
   [ -n "${parsecheck:-}" ] || return 0
-  out=$(parses "$wt"); t=$?
+  if [ "$#" = 2 ]; then out=$1; t=$2; else out=$(parses "$wt"); t=$?; fi
   [ $t != 0 ] || { parsecheck=''; return 0; }
   [ $t = 1 ] || { block "$c" "$n" "$wt" "the engine could not check that the files of the merge onto main parse, so nothing landed: $out"; return; }
   [ -z "$pfix" ] || { block "$c" "$n" "$wt" "a file the card's merge onto main changed still does not parse after its one fix session; nothing landed."$'\n'"$out"; return; }
@@ -270,9 +270,6 @@ cardtest() {
   sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which norun() clears from TEST_WAIT
   # The owner's skip-tests ended its run (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
   [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
-  # A run that failed ends any landing turn the card holds, through its fix or its wait for main or the machine, where
-  # the card that fixes main would wait on it too.
-  [ $rc = 0 ] || locked turnfree "$c"
   go=''
 }
 # card()'s wait for the machine hold or the repair lane (mainred.sh holdwait()), its seconds added to card()'s mainsec, as
@@ -568,9 +565,8 @@ cardfailed() {
 # meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until a turn of the loop finds room for it
 # under the cap and takes both marks away (capfree()). It wakes the loop (wakeloop(), lib/control.sh), so with room
 # already there that turn comes at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/run.sh)
-# and `shut` (shutopen(), lib/stuck.sh) end a card that waits here: no landing of it is under way. Its landing turn
-# (turnon(), lib/claim.sh) ends first: a card that waits for that turn at its land step counts against the cap, so
-# the two would wait on each other for ever. A card that no loop runs (land-branch, `lane fast land`) has no turn to
+# and `shut` (shutopen(), lib/stuck.sh) end a card that waits here: no landing of it is under way.
+# A card that no loop runs (land-branch, `lane fast land`) has no turn to
 # let it go: it goes on at once. Nor does a main-red fix card or a Tests page repair card for main (capred(): named in
 # MAINRED, or redfix.sh redtacard(); redfix(), lib/run.sh; pick.sh redtests()) wait: the cards that fill the cap may
 # wait for main (mainwait(), lib/mainred.sh), so for its fix, and the loop picks no other fix card while it is open
@@ -579,7 +575,7 @@ cardfailed() {
 # that waits.
 # The wait is the card's wait cap, from every caller: opened (waitopen(), lib/waits.sh) before the start line marked waitFor: cap is written, and ended (waitend()) in one write once the wait ends, or by endcard() (lib/stuck.sh) when `shut` kills the card in it. So a card that `shut` ends at any point of the wait has the wait on its blocked line, up to the kill (bug: shut could kill it in a gap where the wait was not kept).
 # Whether card $1 (issue $2) is a main-red fix card (an entry of MAINRED names it) or a Tests page card filed to
-# repair main (redfix.sh redtacard(), matching redhere(), lib/mainred.sh): neither caphold() nor capask() holds such
+# repair main (redfix.sh redtacard(), matching redhere(), lib/mainred.sh): caphold() never holds such
 # a card for room under the cap, as cards that fill the cap may wait for main; other issue-0 cards (follow-ups, heals,
 # slices, non-repair Tests page cards) wait for room under the cap as issue-backed cards do.
 capred() { # <card> <issue>
@@ -591,7 +587,7 @@ caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it w
   local at m=${6:-'{}'}
   [ -n "${LOOPCARD:-}" ] && ! capred "$1" "$2" || { rm -f "$3.capheld"; return 0; }
   : > "$3.capheld" || return 0
-  locked turnfree "$1"; waitopen "$1" cap || :
+  waitopen "$1" cap || :
   record "$1" "$2" start ok "$(jq -cn --arg s "$4" --arg b "$([ "$4" != test ] || echo "${tbefore:-}")" --argjson m "$m" '{of: $s, waitFor: "cap"} + (if $b == "" then {} else {before: $b} end) + $m')" # before: in pretest()'s fit onto main (tstep())
   echo "conveyor: card $1 ${5:-did not land}; it waits for room under the card cap before it works again"; wakeloop
   at=$(date -u +%FT%TZ)
@@ -610,22 +606,12 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
   [ -s "$3.capheld" ] || return 0
   caphold "$1" "$2" "$3" "$4" "waited on another card"
 }
-# A card in its landing turn (landturn(), lib/claim.sh) that was off the cap (its land step's <worktree>.nocap) before
-# its checks run: the loop may have given its slot to another card meanwhile. It asks for room as caphold() does, but
-# keeps the turn: it marks <worktree>.capheld and wakes the loop, and its checks start only once capfree() takes the
-# mark away (landturn() waits within its limit, TURNCHECKSEC, then gives the turn back). A card that caphold() lets go
-# at once (no loop runs it, or capred()) gets no mark.
-capask() { # <issue> <worktree>
-  [ -n "${LOOPCARD:-}" ] && ! capred "${2##*/}" "$1" || return 0
-  : > "$2.capheld" && wakeloop
-}
 # In the loop's turn (turncount(), lib/run.sh): lets go of the held cards (caphold()) while the cards that work and
 # count against the cap (including other active cards such as `land-branch` cards, given as <other count>) are fewer
 # than the cap, and takes away their .idle as it does, so a card let go counts from then.
 # Only a card that waits on another card at its claim (settle(), lib/claim.sh: <worktree>.idle, with its live record
 # naming that card and what it waited) is not counted here, so a card
-# that waits on a held card's files does not keep it held for ever. A card that waits at its land step for the landing
-# turn (landwait(), lib/claim.sh) also names a card, but it counts: it goes on with no look at the cap. Before a held
+# that waits on a held card's files does not keep it held for ever. Before a held
 # card is let go in a turn that left such cards out, each of them gets "owed" in its <worktree>.capheld, so it waits for
 # room when its wait ends (capowed()); one whose .idle is gone once the mark is written works already, so its mark goes
 # and it counts. A card marked "owed" in an earlier turn that has no .idle counts, and its mark stays: its wait may have
@@ -655,11 +641,8 @@ cardland() {
   local capdue='' cb lst # capdue: a landing of this call did not land: the card counts against the cap again and waits for room before it works (caphold()); cb: the BLOCKED line of a contract refusal; lst: SECONDS at its land step's start
   while :; do
     # While a release run is under way (relhold(), lib/push.sh) it waits here, at its land step, and lands once the
-    # run has ended: on main as the release left it, where it is fitted again (STALE, below).
+    # run has ended. landone() fits a passed change onto main as the release left it.
     releasewait "$c" "$n" "$wt"
-    # While another card has the landing turn (turnon(), lib/claim.sh) it waits here too, and lands after that card,
-    # fitted onto main as that card left it (STALE, below). land() reads the turn under the lock (TURNHELD).
-    landwait "$c" "$n" "$wt"
     # An ordered or a ready card went past this one since its claim (it holds its files only from its landing step,
     # so that is where it is passed): it claims again, waits for that card, and is fitted onto main as that card
     # left it. Gone past by an ordered card, it is reviewed again when main moved meanwhile; gone past only by ready
@@ -697,10 +680,18 @@ cardland() {
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
     { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     t5=("$c" "$n" "$wt" "$cmsg" "$extra")
-    # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
+    # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
-    landturn "${me:-}" "${t5[@]}"; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return; go=landed; return; }
-    # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
+    t=$(locked land "${t5[@]}"); rc=$?
+    [ $rc != 0 ] || { landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return; go=landed; return; }
+    if [ $rc = 3 ] || [ $rc = 4 ]; then
+      # The review after a parse fix may have no follow-ups to file.
+      left=''; dec=''; fileup=''
+      rm -f "$wt.nocap"
+      caphold "$c" "$n" "$wt" land
+      parsecheck=1; go=end; mergeparse "$t" "$((rc - 2))"; return
+    fi
+    # Not landed (main moved, a release run, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
     # waits for room under the cap among them (caphold()), so a landing that failed never puts more cards to work than the cap. A refusal goes on its land refused line (landrefused(), lib/claim.sh).
@@ -710,6 +701,7 @@ cardland() {
     # its own, goes to a fix round (cardfailed(): redelse() 2).
     if [ "$t" = "$REDGONE" ]; then
       echo "conveyor: card $c: $t: its tests run again"
+      left=''; dec=''; fileup=''
       redt='' redout=''; rm -f "$wt.ready"; caphold "$c" "$n" "$wt" land; go=again; return
     fi
     # Refused by the persisted-contract check on the commit it would land on (landone(), lib/claim.sh: its reason starts
@@ -721,18 +713,12 @@ cardland() {
       ! grep -qxF -e "$cb" <<<"$cland" || { go=out; return; }
       cland+=$cb$'\n'
     else
-      [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$REFITNO" ] || [ "$t" = "$RELHELD" ] || [ "$t" = "$TURNHELD" ] || { go=out; return; }
+      [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$RELHELD" ] || { go=out; return; }
     fi
-    # Passed, or main moved, or a release run began, or another card took the landing turn, while it went to land: it
-    # filed no follow-up yet (landfile() files them once it lands). A release run or a landing turn: it waits for
-    # its end above. Main moved: it is fitted
-    # onto main as it is now and its checks run again there, its tests only when the fitted change is not the one that passed. A check that failed in its landing turn (REFITNO, landturn()): its landing gate and checks run again and deal with it.
+    # Keep the findings through go=out in case main got the commit but its landed line failed.
     left=''; dec=''; fileup=''
-    # Main moved, a check failed in its landing turn, or the contract check refused it: it is fitted again and runs its checks, or goes to a fix session,
-    # so it waits for room first. Else (a card went past it, a
-    # release run or another card's landing turn) it waits for room once it is found passed (above), which it may be
-    # only after its wait for the run or the turn.
-    [ "$t" != "$STALE" ] && [ "$t" != "$REFITNO" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
+    # A missing pass or a contract refusal needs work again, so wait for room first.
+    [ "$t" != "$STALE" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
     capdue=1
   done
 }
@@ -850,9 +836,9 @@ landconflict() {
   # The follow-ups of the judge's outside findings are filed when it comes back to land.
   if [ -z "$rebased" ] && [ -z "${last:-}" ] && [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]]; then
     left=''; dec=''; fileup=''
-    # Its change outside documentation (*.md) as reviewed (docs), and as tested when its tests passed on it (docpass),
-    # when the clash is in documentation alone (docsonly()).
-    docs=$(cardpatch "$wt" ':(exclude)*.md'); docsonly "$wt.patch" "$docs" || docs=''; docpass=''; ! testedhere "$wt" || docpass=$docs
+    # Save the test commit before cardready() replaces the ready file after a documentation clash.
+    docs=$(cardpatch "$wt" ':(exclude)*.md'); docsonly "$wt.patch" "$docs" || docs=''; docpass=''
+    if [ -n "$docs" ] && testedhere "$wt"; then docpass=$(passedcommit "$wt") || return 1; fi
     rebased=1; caught=1; locked giveway "$c" "$wt"; why=$t; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     # It waits for room before the reset, so the session starts on main as it is once the wait ends.
     cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # cf: what conflicted, on its start lines (conflictof())

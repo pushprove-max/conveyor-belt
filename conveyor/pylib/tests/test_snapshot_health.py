@@ -102,6 +102,17 @@ EXPECT = {
 
 
 class Health(unittest.TestCase):
+    def test_killed_postcheck_reaches_health(self):
+        # A killed worker leaves no error of its own. Its PID can belong to another process now.
+        run = importlib.import_module("pylib.snapshot.healthrun")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        with tempfile.TemporaryDirectory() as st, mock.patch.object(run.procs, "alive", return_value=False) as alive:
+            with open(os.path.join(st, "postcheck.running"), "w") as out:
+                out.write("42 Wed Dec 23 10:00:00 2026\n")
+            record = panels._health_record({"snap": {"health": {"postCheckError": run.posterror(st)}}})
+            alive.assert_called_once_with(42, "Wed Dec 23 10:00:00 2026")
+            self.assertIn("stopped", record["postCheckError"])
+
     def test_withdrawal_is_not_a_split_check(self):
         """With the rule Off, a withdrawn plan alone showed a Split check row with zero checks."""
         rec = [ln("c7", 7, "split", "09:00:00", result="ended"), ln("c7", 7, "review", "09:01:00", result="GO")]

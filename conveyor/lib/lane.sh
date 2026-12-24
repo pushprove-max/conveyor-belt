@@ -435,17 +435,19 @@ branchdrop() { # <entry id>
 # main's head once that card has landed; `lane fast tell <message>` sends a message to the project's Foreman
 # (foreman/tell.sh), as the start of a session in the lane says (pylib/foreman/start.py fastlane). The lane is the
 # owner's alone: land and reset refuse in a Foreman session and inside a card. It never pushes: the lane's own config (a worktree's own, read after every other config file)
-# allows no transport (protocol.allow and each protocol.<name>.allow set to never), so no hook skipped by --no-verify,
-# URL rewrite, remote or push URL, made before or after create, gets a push out. A command's GIT_ALLOW_PROTOCOL
-# outranks those, so the same config also rewrites every URL, push URL included, to a transport no git has (LANEURL:
-# url.<it>.insteadOf and pushInsteadOf the empty prefix), and a rewrite longer than the empty prefix still wins, so it
-# also sets push.gpgSign to a value that is no setting (LANESIGN): git push and send-pack read it before their options,
-# --no-signed included, and stop. A command's -c or GIT_CONFIG_* outranks any config
+# sets push.gpgSign to a value that is no setting (LANESIGN): git push and send-pack read it before their options,
+# --no-signed included, and stop, so no hook skipped by --no-verify, URL rewrite, remote or push URL, made before or
+# after create, gets a push out. It also rewrites every push URL to a transport no git has (LANEURL: url.<it>.pushInsteadOf
+# the empty prefix; a longer rewrite or a remote's own pushurl still wins, so it is not the only stop). A command's -c or GIT_CONFIG_* outranks any config
 # file: the plugin's git guard (conveyor/guards/git-safety.sh, before every Bash call of a session) refuses any push in
 # the lane.
-# A fetch in the lane is refused too; main's checkout fetches for it (reset does).
+# The lane reads from the network as any checkout does (the owner, 2026-12-23: the web is open in the lanes): the
+# transports of LANEREAD are allowed, and every other one is not (protocol.allow never, which also marks the lane for
+# the code that asks for it, and each other protocol.<name>.allow). Bug: all were refused, so git fetch, git ls-remote
+# and a submodule's clone failed in the lane with "transport 'https' not allowed".
 LANEBR=fast-lane
 LANEPROTO='file git ssh http https ext'
+LANEREAD='git ssh https'
 LANEURL=conveyor-fast-lane-refuses-push::
 LANESIGN=conveyor-fast-lane-refuses-push
 # A branch at <tip> holds the lane's change when its tree holds any part of it that main's does not: a hunk of the
@@ -549,12 +551,14 @@ lanetell() {
 laneprotos() {
   { printf '%s\n' $LANEPROTO; git -C "$LANE" config --name-only --get-regexp '^protocol\..+\.allow$' | sed 's/^protocol\.//; s/\.allow$//'; } | sort -u
 }
-# Its push refusal is in force: no transport is allowed in the lane.
+# What the lane's config says of the transport <name>: always for one it reads from, else never.
+laneproto() { if [[ " $LANEREAD " == *" $1 "* ]]; then echo always; else echo never; fi; }
+# Its push refusal is in force. A lane made before LANEREAD, with every transport refused, holds it too.
 lanesealed() {
   local p
   [ "$(git -C "$LANE" config --get protocol.allow)" = never ] || return 1
-  for p in $(laneprotos); do [ "$(git -C "$LANE" config --get "protocol.$p.allow")" = never ] || return 1; done
-  git -C "$LANE" config --get "url.$LANEURL.insteadOf" '^$' >/dev/null && git -C "$LANE" config --get "url.$LANEURL.pushInsteadOf" '^$' >/dev/null \
+  for p in $(laneprotos); do [ "$(laneproto "$p")" = always ] || [ "$(git -C "$LANE" config --get "protocol.$p.allow")" = never ] || return 1; done
+  git -C "$LANE" config --get "url.$LANEURL.pushInsteadOf" '^$' >/dev/null \
     && [ "$(git -C "$LANE" config --get push.gpgSign)" = "$LANESIGN" ]
 }
 # The lane as a command needs it: there, with its push refusal, and with no tracked change.
@@ -578,13 +582,16 @@ owneronly() { # <command>
   { [ -z "${CONVEYOR_CARD:-}" ] && { [ -z "$c" ] || [[ $(cd "$CALLED" && pwd -P)/ != "$c"/* ]]; }; } || w='a card'
   [ -z "$w" ] || { echo "conveyor: the fast lane is the owner's alone: lane fast $1 refuses inside $w" >&2; return 2; }
 }
-# The push refusal, set (again) on the lane in its own config; a lane that is already there gets it too.
+# The push refusal and the reads, set (again) on the lane in its own config; a lane that is already there gets them too,
+# and loses the rewrite of every URL (insteadOf) that an earlier create set, which stopped its reads.
 laneseal() {
   local p
   git config extensions.worktreeConfig true && git -C "$LANE" config --worktree protocol.allow never || return 1
-  for p in $(laneprotos); do git -C "$LANE" config --worktree "protocol.$p.allow" never || return 1; done
-  git -C "$LANE" config --worktree --replace-all "url.$LANEURL.insteadOf" '' && git -C "$LANE" config --worktree --replace-all "url.$LANEURL.pushInsteadOf" '' \
+  # Keep pushes blocked even if the upgrade stops partway through.
+  git -C "$LANE" config --worktree --replace-all "url.$LANEURL.pushInsteadOf" '' \
     && git -C "$LANE" config --worktree push.gpgSign "$LANESIGN" || return 1
+  git -C "$LANE" config --worktree --unset-all "url.$LANEURL.insteadOf" || [ $? = 5 ] || return 1 # 5: it is not set
+  for p in $(laneprotos); do git -C "$LANE" config --worktree "protocol.$p.allow" "$(laneproto "$p")" || return 1; done
   lanesealed
 }
 lanecreate() {

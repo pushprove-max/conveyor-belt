@@ -71,8 +71,8 @@
 # belt: every open card, then every card that has landed and is not yet pushed with its issue closed (landed true;
 #   its step is push or issue, and it takes no builder slot; with the rule "Push when a card lands" off, a card whose
 #   commit is not pushed is not among them: landed lists it, its track labelled "Landed, waiting for Push landed"): step (brief, build, review, fix, tests, landing: the one in progress, the one its live record names while that runs; proof while a bug card's new tests run on main's code without its fix, proofs(); waiting while it waits
-#   on a same-file card, never the landing it waits to begin; not a wait read before that card began to wait on this one: waitof(), pylib/snapshot/snapbelt.py), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict, a wait for a release run and the checks of a landing turn (landturn(), lib/claim.sh) too: offcaps(), pylib/snapshot/livefiles.py), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
-#   of the card it gave up its land turn to while it is fitted, reviewed, fixed or tested again: giveway(); for a card
+#   on a same-file card, never the landing it waits to begin; not a wait read before that card began to wait on this one: waitof(), pylib/snapshot/snapbelt.py), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict, a wait for a release run too: offcaps(), pylib/snapshot/livefiles.py), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
+#   of the card it gave way to while it is fitted, reviewed, fixed or tested again: giveway(); for a card
 #   with no issue, issue 0, that card's name, else its title, from its live or retried records; else null),
 #   gaveWayFixing (it gave that turn up for the fix of its failed tests), review (the number of
 #   the review in progress, else null; it can pass `of`, the 3 of the review rule, after a landing conflict or a test
@@ -113,7 +113,7 @@
 #   ended), label what it is doing ("review 2 of 3", "fix after review 1", "filing follow-ups", "rebuilding after a
 #   conflict", and after the landing "pushing", "push failed; it is tried again", "waiting for GitHub to close the
 #   issue"; "Landed, waiting for Push landed", at null, while push is off and its commit is not pushed; after a passed
-#   review "checking that the change still fits main", "lint" or "waiting for the landing turn", on Land with ready:
+#   review "checking that the change still fits main", "lint" or "waiting for the release", on Land with ready:
 #   true, and lastReview {round, verdict}; "between steps", at null, for a card past its build with no step in work;
 #   "rebuilding after a conflict" on Build with back: true, and back {reason}, while the card rebuilds or ports), since when that began (the live record's at while it runs), reason why Push failed (the push's error, or the issue left open), files a test
 #   run's {run, of}, with now {file, at} the file that runs now and when it began (session.sh watch()), tests its cases {done, of, failed} (null when its command said no count: a line
@@ -189,7 +189,8 @@
 # control: the whole control record as it stands, start (where new issues start) among it (null when it does
 #   not read); forecast: below, at forecast.
 # modelSettings: the build and review models and efforts in force, where each comes from and the choices: the CLIs
-#   installed on this host with the models each has registered, and why a seat cannot start (modelsettings()).
+#   installed on this host, their lists, any fault and last read time, a selected model no longer reported
+#   (notReported), and why a seat cannot start (modelsettings()).
 # researchReports: the research lane's reports, for the Board's Start plan: each .md file under reports/ of the lane's
 #   worktree but its index, reports/INDEX.md, newest first, every one, as {path, title, found: what it found,
 #   from its index line, only with one} (parts.reports(), pylib/snapshot/parts.py); null with no
@@ -281,7 +282,7 @@
 #   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
 #   when it is no number)}; stepModels, the model each Self-heals step runs on when the control record's heals sets
 #   none ({check.first, check.second, fix.fixer, fix.judge, fix.second}: a fix step's pack heals.fix.<step>, else
-#   the resolved defaults of control-defaults.json in the fact healsdefault; null when it is not given).
+#   the defaults of control-defaults.json in the fact healsdefault; null when it is not given).
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;
@@ -329,7 +330,7 @@
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
 #   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and models (the
-#   model catalogue by CLI, as modelSettings gives it, that the Board offers for a CLI that lists none;
+#   model catalogue by CLI, as modelSettings gives it, empty for a CLI that has never answered;
 #   null when it cannot be read), and debug (the limits of a debug run, lib/testdebug.sh: max, the debuggers of
 #   one ask, TADEBUGMAX; limit, the seconds each may run, TADEBUGLIMIT; places, the test actions that run at once,
 #   TAMAX; each null in a shell that has not sourced its file).
@@ -523,13 +524,8 @@ blockwhy() {
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
-  local k cb bw rv a hd m
-  modelcatalog a 2>/dev/null || a='{}'
+  local k cb bw rv hd
   hd=$(jq -ce '.heals' <<<"$MODELDEFAULTS") || return 1
-  for k in $(jq -r 'keys[]' <<<"$hd"); do
-    m=$(healsdefault "$k" "$a" 2>/dev/null) || return 1
-    hd=$(jq -c --arg k "$k" --arg m "$m" '.[$k] = $m' <<<"$hd") || return 1
-  done
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
   rv=$(reviewrules 2>/dev/null) || rv=$MAX_REVIEWS # the reviewsmax in force, as a review reads it (reviewsnow(), lib/control.sh)
@@ -539,7 +535,7 @@ snapfacts() {
     "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=${rv%% *}"
     "efforts=$EFFORTS" "snapkeep=$SNAPKEEP" "pushkeep=$PUSHKEEP" "flakydays=$FLAKY_DAYS" "locklimit=$LOCKLIMIT"
     "tamax=$TAMAX" "tadebugmax=$TADEBUGMAX" "tadebuglimit=$TADEBUGLIMIT" "nodeps=$NODEPS" "lanekinds=$LANEKINDS"
-    "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "models0=$MODELS0" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
+    "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
     "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"

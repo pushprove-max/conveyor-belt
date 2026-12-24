@@ -684,8 +684,14 @@ quotes), a `curl -K -` (or `--config -`) to one non-GitHub host piped directly f
 lines are safe config directives (no `url`, `config` or `next` line), `foreman check-issue` (including
 `ask <project> foreman check-issue` and `conveyor.sh foreman check-issue`, with no command substitution, process
 substitution or here-document in its arguments), and a search such as `rg` or `grep` whose quoted pattern has
-`gh issue create` in it. Each of these calls can
-send its output to a file, as in `2>err` or `>out 2>&1`. A `gh api` call with an unescaped `$` or backtick in double
+`gh issue create` in it. Each of these calls can send its output to a file, as in `2>err` or `>out 2>&1`.
+The hook also lets you print `gh issue create` in quotes with `echo` or `printf`, or put it in a here-document
+for a command such as `tee`. You can write two drafts this way in one command or use a here-document
+with `cat` in a `git commit -m` message. You can also print an example or write a draft inside an `if` or a loop.
+The hook checks the text if you send the output of a loop or a group of commands to a shell
+with a pipe or a process substitution such as `> >(bash)`. It checks function bodies even if it cannot
+see where a call sends the output.
+It also checks a filing that runs in a command substitution. A `gh api` call with an unescaped `$` or backtick in double
 quotes or out of quotes in a flag value, or with a glob or a brace list out of quotes in any word, counts as a filing,
 as the shell can change that word or split it into more words. A filing command that is
 not one plain `gh issue create` (see below) does not run, also when the host file has only one record. When a refused

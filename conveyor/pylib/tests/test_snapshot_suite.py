@@ -442,12 +442,12 @@ class Same(unittest.TestCase):
             self.assertEqual(bench.versionsnow(f), [{"name": "main", "commit": c2}, {"name": "v1.1.0", "commit": c2}, {"name": "v1.0.0", "commit": c1}])
 
     def test_solokey_tracks_installed_claude_builder(self):
-        """Bug caught: solokey() either leaked MODELS0 when Claude is absent from the host report (after seats.catalog()
-        dropped uninstalled CLIs), or failed to use the Claude builder model when Claude is installed."""
-        f = types.SimpleNamespace(models0='{"claude":["claude-opus-5-5"]}', efforts=json.loads(snapfix.efforts()))
+        """Bug caught: a solo run acquired a Claude model that Claude never reported."""
+        f = types.SimpleNamespace(efforts=json.loads(snapfix.efforts()))
         for report, control, want in (
             ({}, {}, "solo-default"),
-            ({"claude": None}, {}, "solo-claude-opus-5-5"),
+            ({"claude": None}, {}, "solo-default"),
+            ({"claude": ["claude-opus-5-5"]}, {}, "solo-claude-opus-5-5"),
             ({"claude": None, "codex": ["gpt-x"]}, {"model": {"cli": "codex", "model": "gpt-x"}}, "solo-default"),
         ):
             h = hostcli.Host(f, control)

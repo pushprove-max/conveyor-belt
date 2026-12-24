@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shell-text readers shared by bash-guardrails.sh and setup.sh:
+# Shell-text readers shared by bash-guardrails.sh, setup.sh and .conveyor/no-browser-tests.sh:
 # split_search_segments, seg_words, seg_words_into, load_words and shq. Sourced, never run; nothing here expands or runs the text it
 # reads.
 

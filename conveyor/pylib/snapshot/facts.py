@@ -14,10 +14,10 @@ The keys, each <key>=<value>, as the shell has them:
   versions                    VERSIONS (lib/paths.sh)
   remote, branch, owner       empty to read them from the pack (names(), lib/prompts.sh)
   shut, ownshut, engshut, nobenefit, cap0, lanesmax, maxreviews, efforts, snapkeep, pushkeep, flakydays, locklimit,
-  tamax, tadebugmax, tadebuglimit, nodeps, lanekinds, nowmax, cardidre, models0, clinames, clibin, clittl, limitcmd
+  tamax, tadebugmax, tadebuglimit, nodeps, lanekinds, nowmax, cardidre, clinames, clibin, clittl, limitcmd
                               the engine's constants of those names (SHUT, OWNSHUT, ENGSHUT, NOBENEFIT, CAP0, LANESMAX,
                               MAX_REVIEWS, EFFORTS, SNAPKEEP, PUSHKEEP, FLAKY_DAYS, LOCKLIMIT, TAMAX, TADEBUGMAX,
-                              TADEBUGLIMIT, NODEPS, LANEKINDS, NOWMAX, CARDIDRE, MODELS0, CLINAMES, CLIBIN as a JSON
+                              TADEBUGLIMIT, NODEPS, LANEKINDS, NOWMAX, CARDIDRE, CLINAMES, CLIBIN as a JSON
                               object, CLI_TTL, LIMIT_CMD), read from their one source by the caller
   bwhy                        the reasons blockedSpend sorts a blocked card by, as blockwhy() (lib/snapshot.sh) prints
                               them: {ownshut: a text, gone: [texts], stall: a text, asks: [texts]}, each text not empty
@@ -73,7 +73,7 @@ from .jqv import JqError, enc, isnum, loads, rx
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobenefit", "cap0", "lanesmax", "maxreviews",
           "efforts", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax", "tadebuglimit", "nodeps",
-          "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
+          "lanekinds", "nowmax", "cardidre", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
         "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut",

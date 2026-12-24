@@ -8,7 +8,14 @@ SRC=$(cd "$(dirname "$0")/../../.." && pwd)
 PASS=0 FAIL=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh"
 
-# format_records <command>: joins each record as `kind:a|b|c` separated by ` ;; `.
+# Stop a recursive reader before the formatter accumulates thousands of records.
+bounded_read() (
+  set -o pipefail
+  timeout 5 bash -c '. "$1" && cmd_read "$2"' _ "$SRC/conveyor/guards/lib/cmd-reader.sh" "$1" |
+    head -c 65536
+)
+
+# Join each record as `kind:a|b|c` separated by ` ;; `.
 format_records() {
   local kind argc i w out='' rec=''
   while IFS= read -r -d '' kind && IFS= read -r -d '' argc; do
@@ -18,14 +25,13 @@ format_records() {
       [ "$i" = 0 ] && rec+="$w" || rec+="|$w"
     done
     [ -z "$out" ] && out=$rec || out+=" ;; $rec"
-  done < <(cmd_read "$1")
+  done
   printf '%s' "$out"
 }
 
 check() {
   local label=$1 want=$2 cmd=$3 got
-  got=$(format_records "$cmd")
-  if [ "$got" = "$want" ]; then
+  if got=$(set -o pipefail; "${4:-cmd_read}" "$cmd" | format_records) && [ "$got" = "$want" ]; then
     PASS=$((PASS + 1)); echo "ok   $label"
   else
     FAIL=$((FAIL + 1)); echo "FAIL $label (expected [$want], got [$got])$(said)"
@@ -34,8 +40,7 @@ check() {
 
 check_has() {
   local label=$1 needle=$2 cmd=$3 got
-  got=$(format_records "$cmd")
-  if [[ $got == *"$needle"* ]]; then
+  if got=$(set -o pipefail; "${4:-cmd_read}" "$cmd" | format_records) && [[ $got == *"$needle"* ]]; then
     PASS=$((PASS + 1)); echo "ok   $label"
   else
     FAIL=$((FAIL + 1)); echo "FAIL $label (expected substring [$needle], got [$got])$(said)"
@@ -59,8 +64,8 @@ check "command substitution inside double quotes runs" \
 check "live backticks inside double quotes run" \
   'cmd:npm|install|left-pad ;; cmd:echo|`npm install left-pad`' \
   'echo "`npm install left-pad`"'
-check "process substitution runs" \
-  'cmd:npm|install|left-pad ;; cmd:cat' \
+check "process substitution runs and keeps its argument position" \
+  'cmd:npm|install|left-pad ;; cmd:cat|<(npm install left-pad)' \
   'cat <(npm install left-pad)'
 
 # Bug: ANSI-C $'...' escaped quote closed the quote early and hid the command after `;`.
@@ -86,6 +91,18 @@ check "arithmetic shift << does not open a heredoc" \
   'echo $((1 << 2)); npm install left-pad'
 
 # Shells, eval, ssh, su, and wrappers recurse into command text.
+check "an unfamiliar launcher must pass stdin to bash" \
+  "cmd:taskset|-c|0|bash ;; cmd:npm|install|left-pad ;; cmd:bash" \
+  "taskset -c 0 bash <<'END'
+npm install left-pad
+END"
+for script in 'bash retry.sh' 'python3 retry.py'; do
+  check "$script must pass stdin to ssh" \
+    "cmd:systemctl|--user|restart|conveyor-machine.service ;; cmd:${script/ /|}|ssh|devhost" \
+    "$script ssh devhost <<'END'
+systemctl --user restart conveyor-machine.service
+END"
+done
 check "bash -c recurses into quoted command" \
   "cmd:npm|install|left-pad" \
   'bash -c "npm install left-pad"'
@@ -115,6 +132,31 @@ check "command -v is lookup, not unwrapped execution" \
   'command -v npm'
 
 # Heredoc fed to bash, piped to bash, via eval $(cat <<...), and written-then-run script (including .. path).
+check "variable stdin paths do not expand the running script exponentially" \
+  'cmd:cat ;; cmd:set|-euo|pipefail ;; cmd:cat|$A ;; cmd:bash ;; cmd:bash ;; cmd:bash|/tmp/t.sh' \
+  'cat > /tmp/t.sh <<'\''EOF'\''
+set -euo pipefail
+cat "$A" | bash
+bash < "$B"
+EOF
+bash /tmp/t.sh' bounded_read
+check_has "appending to a recursive copy stays bounded and reads the appended command" \
+  'cmd:x' \
+  'cat > /tmp/t.sh <<'\''EOF'\''
+set -euo pipefail
+cat "$A" > "$B"
+echo x >> "$B"
+bash "$B"
+bash "$B"
+EOF
+bash /tmp/t.sh' bounded_read
+check "ssh stdin and eval do not reread the active script" \
+  'cmd:cat ;; cmd:cat|$F ;; cmd:bash|s' \
+  'cat > s <<\EOF
+ssh host < "$F"
+eval "$(cat "$F")"
+EOF
+bash s' bounded_read
 check "quoted heredoc to bash is parsed as commands" \
   "cmd:npm|install|left-pad ;; cmd:bash" \
   $'bash <<\x27EOF\x27\nnpm install left-pad\nEOF'

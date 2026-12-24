@@ -142,12 +142,121 @@
     };
   }
 
-  function watchTerminalViewport({ win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed }) {
+  function browserVersion(ua) {
+    for (const [name, token] of [
+      ['Edge', /Edg(?:A|iOS)?\/([\d.]+)/], ['Opera', /OPR\/([\d.]+)/],
+      ['Firefox', /(?:Firefox|FxiOS)\/([\d.]+)/], ['Chrome', /(?:Chrome|CriOS)\/([\d.]+)/],
+      ['Safari', /Version\/([\d.]+).*Safari\//],
+    ]) {
+      const match = token.exec(ua);
+      if (match) return name + '/' + match[1];
+    }
+    return 'Unknown';
+  }
+
+  function watchTurns(options) {
+    const { win, embedded, renderer } = options;
+    const orientation = win.screen.orientation;
+    const source = orientation || win;
+    const event = orientation ? 'change' : 'orientationchange';
+    const pending = new Map();
+    let oldWidth = win.innerWidth;
+    let oldHeight = win.innerHeight;
+
+    function start() {
+      const active = renderer();
+      if (!active || win.document.hidden || isHidden(win)) return;
+      const record = { oldWidth, oldHeight, renderer: active, embedded: Number(embedded),
+        browser: browserVersion(win.navigator.userAgent) };
+      measureTurn(options, record, pending);
+    }
+    function cancelHidden() {
+      if (win.document.hidden || isHidden(win)) pending.forEach((stop) => stop());
+    }
+    source.addEventListener(event, start);
+    win.document.addEventListener('visibilitychange', cancelHidden);
+    return {
+      cancelHidden,
+      resized() {
+        oldWidth = win.innerWidth;
+        oldHeight = win.innerHeight;
+        for (const record of pending.keys()) {
+          record.width ??= oldWidth;
+          record.height ??= oldHeight;
+        }
+      },
+      dispose() {
+        pending.forEach((stop) => stop());
+        source.removeEventListener(event, start);
+        win.document.removeEventListener('visibilitychange', cancelHidden);
+      },
+    };
+  }
+
+  function measureTurn({ win, counts, renderer, report }, record, pending) {
+    const before = { ...counts };
+    const started = win.performance.now();
+    let last = started;
+    let gap = 0;
+    let frame;
+    let observer;
+    let total = 0;
+    const add = (entries) => {
+      for (const entry of entries) total += entry.duration;
+    };
+    if (win.PerformanceObserver?.supportedEntryTypes?.includes('longtask')) {
+      observer = new win.PerformanceObserver((list) => add(list.getEntries()));
+      observer.observe({ entryTypes: ['longtask'] });
+    }
+    function stop() {
+      win.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      pending.delete(record);
+    }
+    function tick() {
+      const now = win.performance.now();
+      gap = Math.max(gap, now - last);
+      last = now;
+      if (now - started < 15000) {
+        frame = win.requestAnimationFrame(tick);
+        return;
+      }
+      if (observer) {
+        add(observer.takeRecords());
+        record.longTaskMs = Math.round(total);
+      }
+      stop();
+      if (gap < 1000 || !renderer() || win.document.hidden || isHidden(win)) return;
+      for (const key of Object.keys(before)) record[key] = counts[key] - before[key];
+      record.width ??= win.innerWidth;
+      record.height ??= win.innerHeight;
+      report({ ...record, gapMs: Math.round(gap) });
+    }
+    pending.set(record, stop);
+    frame = win.requestAnimationFrame(tick);
+  }
+
+  function observePane(win, paneHostEl, onWindowResize) {
+    if (typeof win.ResizeObserver !== 'function' || !paneHostEl) return null;
+    const observer = new win.ResizeObserver((entries) => {
+      if (Array.isArray(entries) && entries.length > 0 && entries.every((ev) => (
+        ev && ev.contentRect && window.DASH_TERM_UI.isHiddenViewport(ev.contentRect.width, ev.contentRect.height)
+      ))) return;
+      onWindowResize();
+    });
+    observer.observe(paneHostEl);
+    return observer;
+  }
+
+  function watchTerminalViewport(options) {
+    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = options;
+    const turns = watchTurns(options);
     let timer;
     const scheduleFit = () => {
       win.clearTimeout(timer);
       timer = win.setTimeout(() => {
         if (isHidden(win)) return;
+        turns.resized();
         onLayout();
         onFit();
       }, 150);
@@ -167,29 +276,20 @@
       });
 
     const onWindowResize = () => {
-      if (isHidden(win)) return;
+      if (isHidden(win)) return turns.cancelHidden();
       vvWatcher.sync(false);
       scheduleFit();
     };
     win.addEventListener('resize', onWindowResize);
 
-    let resizeObs = null;
-    if (typeof win.ResizeObserver === 'function' && paneHostEl) {
-      resizeObs = new win.ResizeObserver((entries) => {
-        if (Array.isArray(entries) && entries.length > 0 && entries.every((ev) => (
-          ev && ev.contentRect && window.DASH_TERM_UI.isHiddenViewport(ev.contentRect.width, ev.contentRect.height)
-        ))) return;
-        onWindowResize();
-      });
-      resizeObs.observe(paneHostEl);
-    }
+    const resizeObs = observePane(win, paneHostEl, onWindowResize);
 
     return () => {
+      turns.dispose();
       win.clearTimeout(timer);
       win.removeEventListener('resize', onWindowResize);
       vvWatcher.dispose();
-      if (resizeObs && typeof resizeObs.disconnect === 'function') resizeObs.disconnect();
-      resizeObs = null;
+      resizeObs?.disconnect?.();
     };
   }
 

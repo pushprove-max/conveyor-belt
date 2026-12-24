@@ -3,11 +3,14 @@
 A lane is a worktree of the project for work outside the belt.
 
 `/conveyor-belt:setup` asks if you want a fast lane and a research lane. On yes, it makes the lane. You can also make a
-lane later with its `create` command, below. A lane that is already there stays as it is. A lane runs on the project's
+lane later with its `create` command, below. An existing lane keeps its worktree. A lane runs on the project's
 engine and reads the main checkout's `.conveyor/project.json`, whatever commit the lane is at.
 
-- **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it. The fast
-  lane never pushes. `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
+Existing Fast and Research lanes get web access the next time you start them.
+
+- **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it.
+  Git can read from remotes over HTTPS, SSH and `git://`. The lane never pushes. Codex can use the network in Auto mode.
+  `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
   card, reviewed and tested as any card is. `lane fast reset` sets the lane to main once that card has landed. Only the
   owner can land and reset: both refuse in a Foreman session and inside a card.
 - **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
@@ -30,13 +33,18 @@ for `cli`, `model`, and `effort`; otherwise Conveyor falls back to `.conveyor/pr
 with `lanes.research` only in `.conveyor/project.json` works as before, and an invalid `lanes.research` in
 `.conveyor/project.json` still reports its fault.
 
+Research `create` and `exec` use the folder in `lanes.research.worktree` in the host record for this checkout.
+If the build machine is another host and no local checkout matches, Conveyor matches the project's Git remote.
+If the record has no folder or no record matches, Conveyor uses the folder at the top level of the host file,
+then `<main checkout>-research`.
+
 To save the choice for this machine without changing the project checkout, pass flags to `create`:
 
 ```sh
 conveyor.sh lane research create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder]
 ```
 
-`create` checks `--model` against that CLI's model list on this machine (`clis.json`, or the built-in defaults) and
+`create` checks `--model` against the models that CLI reported on this machine (`clis.json`) and
 checks `--effort` against the model's supported efforts, then saves `cli`, `model`, and `effort` to the host file
 after setup finishes. If a first setup fails, Conveyor saves no choice. If a registered Research lane folder is on a
 branch with tracked changes, `create` leaves that folder untouched, saves no choice, and reports the branch name and
@@ -46,9 +54,14 @@ and register the lane at the new folder in the host file. Choose any `cli` insta
 well-formed `model` for it, and an `effort` that the CLI takes. `lanes.research.cli` is the default CLI and the initial
 selection.
 
-All four CLIs keep tracked files in the worktree read-only on disk. Shell commands run inside the same read-only,
-no-network sandbox. Only `reports/`, the lane's folder and the temp folder are writable, so sessions can write reports
-under `reports/`. Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
+All four CLIs keep tracked files in the worktree read-only on disk. Shell commands can reach the network.
+The shell blocks connections to Unix sockets except for the macOS name service.
+You can search the web and read pages with the CLI's tools or run `curl` and `gh api` in the shell.
+Run `git clone` in the lane's folder, `reports/` or the temp folder. The shell can write only there.
+For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone and options that run
+programs, such as `--template`, `--config` and `--upload-pack`. It also checks scripts you pipe or
+redirect into a shell, even in the command that makes the clone.
+Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
 `reports/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
@@ -101,6 +114,7 @@ machine-service restarts, unreviewed deploys, unapproved dependency additions an
 After a `cd`, the shell guard checks relative paths from the new folder. This includes writes from Python and
 Node scripts in here-documents. A `cd` in a subshell changes the folder only inside that subshell.
 If a command before `&&` can fail and skip a `cd`, the guard checks both possible folders after the list ends.
+If `cd lib` fails in one of those folders, the guard keeps that folder when the shell skips the next `&& cd`.
 Read-only tools skip these guards.
 
 ## When a lane moves to main
@@ -143,8 +157,7 @@ and `ORCA_CLI_COMMAND` when they are set. That lets lane sessions find and authe
 - In the fast lane, call another installed CLI or agent directly on `PATH`, or run
   `conveyor.sh lane ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>`
   for a validated read-only review.
-- In the research lane, shell commands run inside the no-network sandbox, so direct calls to other model CLIs cannot
-  reach the network. Run
+- In the research lane, run
   `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>`
   (or `conveyor.sh lane ask` with the same flags) to run the query outside the sandbox in read-only mode.
   Tracked files stay read-only, and issues filed with `research-file` still start held.

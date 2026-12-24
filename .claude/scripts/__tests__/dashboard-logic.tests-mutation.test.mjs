@@ -59,6 +59,24 @@ test('reasonOf: a heading is never the reason', () => {
   assert.equal(api.reasonOf('## Why split this file\nIt holds two areas of cases. More.\nVERDICT: split'), 'It holds two areas of cases.');
 });
 
+test('Stop sends code audits to their dedicated control instead of testaction stop', async () => {
+  const id = '0123456789ab';
+  const sent = [];
+  S.ctx.post = async (_, body) => {
+    sent.push([body.action, ...body.args]);
+    return { ok: true, text: async () => 'stopping' };
+  };
+  for (const action of ['ssot-audit', 'fallback-audit', 'guard-audit', 'pattern-scan', 'suite-plan', 'run']) {
+    const out = said();
+    api.stop({ action, id });
+    await out;
+  }
+  assert.deepEqual(sent, [
+    ['ssot-audit-stop', id], ['fallback-audit-stop', id], ['guard-audit-stop', id],
+    ['pattern-scan', 'stop', id], ['suite-plan', 'stop', id], ['testaction', 'stop', id],
+  ]);
+});
+
 // Bug it catches: a suite plan's stop (no file) said "Stop sent: Suite speed plan, null."
 test('stop: a suite plan with no file says its name alone', async () => {
   S.ctx.post = () => Promise.resolve({ ok: true, status: 200, headers: null, text: () => Promise.resolve('stopping') });

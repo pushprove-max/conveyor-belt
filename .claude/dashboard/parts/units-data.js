@@ -111,7 +111,7 @@
     return { done: Math.min(files.run, files.of), of: files.of };
   }
   function live(c, at, name) {
-    if (c.waitsOn) return { command: id(c.waitsOn) + ' lands first (landing turn)' };
+    if (c.waitsOn) return { command: id(c.waitsOn) + ' lands first (same files)' };
     const progress = at === 3 && testCounts(c);
     const action = c.live?.action || '';
     const tool = /^([\w.-]+): (.*)$/s.exec(action);

@@ -768,6 +768,19 @@ class Live(unittest.TestCase):
 
 
 class CallerPath(unittest.TestCase):
+    def test_claude_probe_uses_control_account_and_bounds_the_wait(self):
+        """A daemon login must not replace the seat's account or leave the Board waiting on a hung CLI."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": d}):
+            args = snapfix.snapargs(d, d, {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})
+            f = facts.Facts(d, facts.parse(args))
+            snapfix.write(f.host, '{"accounts":[{"name":"work","configDir":"work"}]}')
+            timeout = hostcli.subprocess.TimeoutExpired("claude", 20)
+            with mock.patch.object(hostcli.subprocess, "run", side_effect=timeout) as run, self.assertRaisesRegex(ValueError, "timed out"):
+                hostcli.climodels(f, "claude", "work")
+            self.assertEqual(run.call_args.kwargs["env"]["CLAUDE_CONFIG_DIR"], os.path.join(d, "work"))
+            self.assertEqual(run.call_args.kwargs["timeout"], 20)
+            self.assertFalse(os.path.exists(run.call_args.kwargs["cwd"]))
+
     def test_clis_on_callers_path(self):
         """Bug: the daemon's build (conveyor.sh snapshot through the state daemon) looked for and ran the CLIs on the
         daemon's own PATH, so a CLI the caller took off PATH was still offered, and one it put on was not (clis.test.sh
@@ -790,7 +803,7 @@ class CallerPath(unittest.TestCase):
                     f = facts.Facts(d, facts.parse(base + path))
                     self.assertEqual(hostcli.Host(f, None).installed(), installed, path)
                     if models:
-                        self.assertEqual(hostcli.climodels(f, "opencode"), (models, False), path)
+                        self.assertEqual(hostcli.climodels(f, "opencode"), models, path)
 
 
 class Routes(unittest.TestCase):

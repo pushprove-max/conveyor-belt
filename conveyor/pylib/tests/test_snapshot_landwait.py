@@ -21,7 +21,7 @@ asm = importlib.import_module("pylib.tests.asmfix")
 OPEN, line = asm.OPEN, asm.line
 LANDS, SEAT = "c20261110T030000-ex-11", "c20261110T031000-ex-12"
 
-# OPEN waits for another card's landing turn (landwait(), lib/claim.sh: a land start line marked waitFor turn); LANDS
+# OPEN waits for another card's landing turn (an old land start line marked waitFor turn); LANDS
 # has begun its landing; SEAT began its landing and then waits for its seat's CLI (seatwait(), lib/control.sh: its
 # live record names the CLI).
 LINES = [line(OPEN, 5, "start", "02:30:00", of="land", waitFor="turn"),

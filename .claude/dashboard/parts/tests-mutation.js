@@ -193,9 +193,13 @@
   }
   // Action a's name, then its file when it has one: a suite plan or pattern scan has none (file null).
   const actSaid = (a) => `${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}`;
-  // A suite plan's or pattern scan's stop is its admin-only action (suite-plan, pattern-scan): the engine's testaction
-  // stop refuses each.
-  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id));
+  // Code audits have a dedicated stop action. Plans and scans take stop as their first argument.
+  function stop(a) {
+    const audit = ['ssot-audit', 'fallback-audit', 'guard-audit'].includes(a.action);
+    const action = ['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction';
+    send(audit ? `${a.action}-stop` : action, audit ? [a.id] : ['stop', a.id],
+      (t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id));
+  }
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of codex.test.sh: the builder seat on Codex, with a stub `codex`.
+. "$(dirname "${BASH_SOURCE[0]}")/opencode.sh" # seedclis()
 
 # One issue, #7, its builder the Codex model cx-1, its review a GO, a
 # Codex home of the case's own, and a stub `codex`: a review (-o) runs as lib.sh's stub does; `exec --help` names
@@ -20,7 +21,7 @@ case " $* " in *" -o "*) exec "$STUB/codex-review" "$@" ;; esac
 [ "$1 $2" != "exec --help" ] || { [ -e "$STUB/cx-old" ] || echo '      --dangerously-bypass-hook-trust'; seq -f '      --option-%g' 20000; exit 0; }
 printf '%s\n' "$@" > "$STUB/cx-args"; pwd > "$STUB/cx-pwd"; cat > "$STUB/cx-brief"; . "$STUB/cx-cmd"
 EOF
-  chmod +x "$STUB/codex"
+  chmod +x "$STUB/codex"; seedclis
 }
 # The opening of a Codex stream, and the session file Codex keeps for it under its home, holding a running total.
 cxstart() { # <thread id> <input> <cached> <output>

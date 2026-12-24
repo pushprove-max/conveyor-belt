@@ -22,7 +22,7 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null],
   decisionNames: ['d1', 'd2', 'd3'], seatsMax: 6 };
 // The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
-// of the plan it names (PLAN for a start), a pick with w.pickAnswer ([status, text], the host's line by default), a
+// unless w.nextRun is set (PLAN for a start), a pick with w.pickAnswer ([status, text], the host's line by default), a
 // step with w.stepAnswer ([status, text]) when set; a
 // read of a run's log is the shared fake server's (w.logReply, w.logAsks); talk, when given, is the saved talk
 // (w.talkReply's messages) of the first read.
@@ -34,7 +34,7 @@ async function page(plans = [PLAN], talk = undefined, d = full()) {
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans) });
   w.planPosts = [];
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     const id = (/^api\/plans\/([0-9a-f]{12})\//.exec(url) || [null, PLAN.id])[1];
     if (/\/pick$/.test(url)) {
@@ -42,7 +42,8 @@ async function page(plans = [PLAN], talk = undefined, d = full()) {
       return Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(t) });
     }
     if (/\/step$/.test(url) && w.stepAnswer) return Promise.resolve({ ok: false, status: w.stepAnswer[0], text: () => Promise.resolve(w.stepAnswer[1]) });
-    return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${id}","run":2,"runId":"${id}.2"}`) });
+    const run = w.nextRun ?? 2;
+    return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(JSON.stringify({ plan: id, run, runId: `${id}.${run}` })) });
   };
   deliver(w, d);
   await settle(); await settle();
@@ -166,6 +167,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
   for (const [label, message, ids] of [['Apply', /D3.*Option D.*Snooze one hour/, 'ABCD'], ['+ 4 More', /4 more visual options.*D3/, 'ABCDEFGH']]) {
     click(`${label} Paid run`);
+    w.nextRun = plan.run + 1;
     w.logReply = { events: [], cursor: plan.planRev, more: false };
     $(w, '#plan-confirm').click();
     await settle(); await settle();
@@ -176,7 +178,8 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     d.options = Array.from(ids, (id) => ({ id, name: id, visualHtml: `<b onclick="bad()">${label}</b><script>bad()</script>` }));
     d.comparison = [['Flow', ...Array.from(ids, (id) => label + id)]];
     plan.planRev++;
-    w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }], cursor: plan.planRev, more: false };
+    plan.run = w.nextRun;
+    w.logReply = { events: [{ run: plan.run, kind: 'end', state: 'done' }], cursor: plan.planRev, more: false };
     advance(w, 2000);
     await settle(); await settle();
     assert.equal($(w, '.quick-picks').textContent, ids);
@@ -433,6 +436,36 @@ test('Send choices sends the choices the plan saved as one planner turn, and no 
   assert.match(w.planPosts[0].body.message, /D-02 \(Layout\): Option B, changed: keep two tabs/);
 });
 
+test('opening an idle plan aborts the old log, permits Apply and resumes without consuming a late reply', async () => {
+  const running = { ...PLAN, state: 'running', run: 2 };
+  const idle = { ...PLAN, id: 'fedcba987654', created: '2026-12-08T04:00:00Z', decisions: [DECISIONS[0]], decisionNames: ['d1'] };
+  const w = await page([running, idle]), fetch = w.fetch;
+  let signal, finish;
+  w.fetch = (url, opt) => {
+    if (!url.includes('/log?')) return fetch(url, opt);
+    signal = opt.signal;
+    return new Promise((resolve) => { finish = resolve; });
+  };
+  advance(w, 2000); await settle();
+  w.fetch = fetch;
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${idle.id}`).click();
+  assert.equal(signal.aborted, true);
+  finish({ ok: true, json: async () => ({ events: [{ run: 2, kind: 'end', state: 'done' }], cursor: 9 }) });
+  await settle();
+  advance(w, 4000); await settle();
+  assert.equal(w.logAsks.length, 1, 'no background log requests');
+  const input = $(w, '#plan-dec-custom');
+  input.value = 'Keep the compact layout';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#plan-apply').click();
+  assert.ok($(w, '#plan-confirm'), 'the idle plan can send a turn');
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${running.id}`).click();
+  await settle();
+  assert.deepEqual(w.logAsks, [w.logAsks[0], w.logAsks[0]], 'the aborted reply neither ended the run nor moved its cursor');
+});
+
 // Bug it catches: a running plan opened while the page followed another plan's run was never followed,
 // as the page followed a live run only when it followed no log at all.
 test('a running plan opened while another plan\'s run is followed has its own log read', async () => {
@@ -489,7 +522,7 @@ test('one failed log read retries and recovers instead of stopping the stream', 
   let logCalls = 0;
   const baseFetch = w.fetch;
   w.fetch = (url, opt) => {
-    if (!opt && /^api\/plans\/[0-9a-f]{12}\/log\?/.test(url)) {
+    if (!opt?.method && /^api\/plans\/[0-9a-f]{12}\/log\?/.test(url)) {
       logCalls += 1;
       if (logCalls === 1) return Promise.resolve({ ok: false, status: 502, json: () => Promise.reject(new Error('bad gateway')) });
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ cursor: 2, more: false, events: [{ run: 2, kind: 'start', sharedAccount: true }, { run: 2, kind: 'end', state: 'done' }] }) });

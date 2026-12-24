@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases, cssAt } from './dashboard-view.helpers.mjs';
+import { deliver, settle, seen, full, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -19,7 +19,7 @@ const ROUND = { round: 1, state: 'done', key: { commitSha: 'b'.repeat(40), planR
 // A plan record as `conveyor.sh plan list` gives it, with stages 1 to 4 saved (ROUND is of its artifacts now, so
 // saved.review is true, as plansaved() gives it), a decision, a mockup, a batch drafted from them as they are
 // (batchFresh, planbatchfresh()), the engine's cap of 6 reviewers (PRVSEATS), the host's review seat costs
-// (planseatusd(): $0.30 a Codex seat at medium, $1.20 a Claude Opus one at high, the Reviewer and Judge roles' first
+// (planledgeragg(): $0.30 a Codex seat at medium, $1.20 a Claude Opus one at high, the Reviewer and Judge roles' first
 // seats), and ROUND.
 const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 2,
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.6, saved: { decision: true, mockup: true, review: true, filed: false },
@@ -44,7 +44,7 @@ async function page(plan, prices, edit) {
     if (url === `plan/mockup?repo=sample&id=${PLAN.id}&name=v1&sha256=${SHA}&source=1`) {
       return Promise.resolve({ ok: true, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' });
     }
-    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     w.planPosts.push({ url, body });
     if (url.endsWith('/review')) return answer(true, 202, `conveyor: plan ${PLAN.id}: review round ${++round} started`);
@@ -61,11 +61,55 @@ test('Stop review must name the running round and disappear after it ends', asyn
   const running = { ...PLAN, round: { ...ROUND, round: 2, state: 'running', findings: [], previousP0: 1 } };
   const stopped = { ...PLAN, round: { ...running.round, state: 'stopped', reason: 'stopped by plan stop' } };
   const w = await page(running);
+  // A failed poll used to lock both Stop controls even with a known review target.
+  $(w, '#plan-document').click();
+  w.plansReply = () => ({ ok: false, status: 503, text: async () => 'Host busy' });
+  advance(w, 2000);
+  await settle();
+  assert.ok($(w, '#plan-retry'));
+  const banner = () => $(w, `#plan-stop-review-${PLAN.id}`);
+  const review = () => $(w, '#plan-review-stop');
+  assert.equal(banner().disabled, false);
+  assert.equal(review().disabled, false);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([w.planPosts.some((x) => /\/stop$/.test(x.url)) ? stopped : running]) });
-  $(w, `#plan-stop-review-${PLAN.id}`).click();
+  review().click();
+  assert.equal(review().textContent, 'Stopping…');
+  assert.equal(banner().textContent, 'Stopping…');
   await settle(); await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 2, rev: PLAN.planRev } }]);
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
+});
+
+test('a failed refresh keeps prior P0 blockers and seat errors visible without announcing review ready', async () => {
+  const running = { ...ROUND, round: 2, state: 'running', findings: [], previousP0: 2,
+    seats: ROUND.seats.slice(0, 2).map((s) => ({ ...s, status: 'running', reason: null })) };
+  const plan = { ...PLAN, saved: { ...PLAN.saved, review: false }, round: running };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const results = () => $(w, '.plan-review-drawer[open] #drawer-results').textContent;
+  async function update(next) {
+    w.plansReply = () => ({ ok: true, status: 200, json: async () => [next] });
+    seen(w, false);
+    seen(w, true);
+    await settle(); await settle();
+  }
+  await update({ ...plan, round: { ...running, state: 'failed', consensus: { ok: 0, of: 2, failed: 2 },
+    seats: [seat(1, 'reviewer', 'architecture', 'failed', 'timed out'), ROUND.seats[1]] } });
+  assert.match(results(), /Review failed · 0 of 2 reviewers answered/);
+  assert.match(results(), /Reviewer 1 \(architecture\) failed: timed out/);
+  assert.match(results(), /Reviewer 2 \(security\) failed: exit 1: 429 Too Many Requests/);
+  assert.match(results(), /2 open P0 findings.*block filing/);
+  assert.doesNotMatch(results(), /Reviewed by|\b0 findings/);
+  const toast = $(w, '.toast-stack').textContent;
+  assert.match(toast, /review failed/);
+  assert.doesNotMatch(toast, /review ready/);
+  await update({ ...PLAN, round: { ...ROUND, round: 3 } });
+  assert.match(results(), /1 of 3 reviewers answered/);
+  assert.match(results(), /429 Too Many Requests/);
+  assert.match(results(), /skipped: no lens/);
+  assert.doesNotMatch(results(), /block filing|timed out/);
 });
 
 test('the start banner survives a lagging list but disappears when the open drawer shows the running review', async () => {

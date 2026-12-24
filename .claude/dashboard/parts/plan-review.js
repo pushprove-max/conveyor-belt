@@ -69,7 +69,7 @@
     const seen = new Set(), findings = [];
     (r.findings || []).forEach((f) => { const x = findingOf(f); if (x && !seen.has(x.id)) { seen.add(x.id); findings.push(x); } });
     if (r.previousP0 !== undefined && !nat(r.previousP0, 0)) return no(`round ${r.round} has an invalid P0 count`);
-    return { round: { n: r.round, state: r.state, previousP0: r.previousP0, rev: r.key.planRev, stale: r.stale === true, staleBy: r.staleBy === undefined ? null : r.staleBy, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds), shas: shasOf(r.manifest) },
+    return { round: { n: r.round, state: window.CT_SHELL.planReviewState(r), previousP0: r.previousP0, rev: r.key.planRev, stale: r.stale === true, staleBy: r.staleBy === undefined ? null : r.staleBy, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds), shas: shasOf(r.manifest) },
       bad: '', left: (r.findings || []).length - findings.length };
   }
   // Whether round r is stale only because a finding was accepted (including legacy rounds with no staleBy).
@@ -299,7 +299,7 @@
         window.PLAN_ACTIONS.tick(row, ctx);
       }
       const stop = window.CT_SHELL.planStops(plan).find((s) => s.body.round === round.n);
-      if (stop) row.append(api.button(h, stop.word, 'btn btn-sm', 'plan-review-stop', dr.busy, () => api.stop(plan, stop)));
+      if (stop) row.append(api.stop(plan, stop, 'plan-review-stop', stop.word));
     } else row.append(api.button(h, 'Open review', 'btn btn-sm', 'plan-review-open', false, api.review));
     return row;
   }
@@ -391,6 +391,31 @@
     if (showBulk) sticky.append(bulkBarEl(h, api, round, open, selectionOf(api.dr.reviewSel, api.plan.id, round)));
     return sticky;
   }
+  function reviewMeta(round) {
+    const reviewers = round.seats.filter((s) => s.role === 'reviewer');
+    const answered = reviewers.filter((s) => s.status === 'ok');
+    const parts = [];
+    if (round.state !== 'done') parts.push('Review ' + round.state);
+    if (reviewers.length && ['done', 'failed'].includes(round.state)) {
+      parts.push(`${answered.length} of ${reviewers.length} reviewer${reviewers.length === 1 ? '' : 's'} answered`);
+    }
+    if (round.state === 'done') {
+      if (answered.length) parts.push('Reviewed by ' + answered.map((s) => s.cli + ' · ' + s.model + ' (' + s.effort + ')').join(', '));
+      const count = round.findings.length;
+      parts.push(count + (count === 1 ? ' finding' : ' findings'));
+    }
+    return parts.join(' · ');
+  }
+  function reviewWarnings({ previousP0, seats }) {
+    const warnings = [];
+    if (previousP0) warnings.push(`${previousP0} open P0 finding${previousP0 === 1 ? '' : 's'} from the last completed round still block${previousP0 === 1 ? 's' : ''} filing.`);
+    for (const s of seats) {
+      if (s.status !== 'failed' && s.status !== 'skipped') continue;
+      const label = s.role === 'judge' ? 'Judge' : `Reviewer ${s.seat} (${s.lens})`;
+      warnings.push(`${label} ${s.status}${s.reason ? ': ' + s.reason : ''}`);
+    }
+    return warnings;
+  }
   function resultsEl(h, ctx, api, fill) {
     const { plan, dr } = api;
     const results = h('div');
@@ -403,13 +428,10 @@
     const decStale = window.PLAN_DEC.stateOf(dr, plan.id).stale;
     const why = staleOf(round, decStale, plan.saved);
     const decidable = canDecide(round, decStale, plan.saved);
-    const reviewers = round.seats.filter((s) => s.role === 'reviewer');
-    const who = reviewers.map((s) => s.cli + ' · ' + s.model + ' (' + s.effort + ')').join(', ');
-    const count = round.findings.length;
-    const meta = h('div', 'board-from', round.state === 'done'
-      ? 'Reviewed by ' + who + ' · ' + count + (count === 1 ? ' finding' : ' findings') : 'Review ' + round.state);
+    const meta = fill(h('div', 'board-from'), reviewMeta(round));
     meta.id = 'drawer-meta';
     results.append(meta);
+    for (const warning of reviewWarnings(round)) results.append(fill(h('div', 'why-block'), warning));
     if (round.reason || why) results.append(fill(h('div', 'why-block'), round.reason || why));
     if (left) results.append(h('div', 'board-from', 'Unread findings: ' + left));
     const open = round.findings.filter((f) => !dispOf(f));

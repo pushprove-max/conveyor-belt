@@ -223,3 +223,48 @@ t_lanefastedit() {
 
   fl_check_edit_post
 }
+
+# The owner, 2026-12-23: the web is open in the Fast lane. Bug: the lane's config refused every transport, so git
+# ls-remote and git fetch failed there with "transport 'https' not allowed". The remote is a real one over ssh, whose
+# stub runs the server's command here, so a push that the lane did not refuse would arrive (the control push does).
+t_lanefastweb() { lanefast_web create; }
+# A manual session used to keep the old transport block until the Board started the lane.
+t_lanefastwebstart() { lanefast_web start; }
+lanefast_web() {
+  local lane url=ssh://example.com out up
+  setup '[]'
+  up=$T/$CASE/up.git url+=$up
+  printf '#!/usr/bin/env bash\nwhile [ $# -gt 1 ]; do shift; done\nexec bash -c "$1"\n' > "$STUB/lane-ssh"; chmod +x "$STUB/lane-ssh"
+  export GIT_SSH=$STUB/lane-ssh GIT_SSH_VARIANT=simple
+  git clone -q --bare "$R" "$up" 2>/dev/null || fail "the remote could not be made"
+  git -C "$R" push -q "$url" HEAD:refs/heads/control 2>/dev/null || fail "the control push, from main's checkout, did not arrive"
+  out=$(loop lane fast create 2>&1) || fail "lane fast create failed: $out"
+  lane=$(git -C "$R" worktree list --porcelain | sed -n 's/^worktree //p' | tail -1)
+  # A lane made before this change: every transport refused, and every URL rewritten.
+  for out in git ssh http https; do git -C "$lane" config --worktree "protocol.$out.allow" never; done
+  git -C "$lane" config --worktree url.conveyor-fast-lane-refuses-push::.insteadOf ''
+  ! git -C "$lane" ls-remote "$url" >/dev/null 2>&1 || fail "the lane as it was made before read from the remote, so the case proves nothing"
+  if [ "$1" = start ]; then
+    git -C "$lane" config --worktree --unset-all url.conveyor-fast-lane-refuses-push::.pushInsteadOf || fail "remove push rewrite"
+    git -C "$lane" config --worktree --unset push.gpgSign || fail "remove push block"
+    git -C "$R" remote set-url origin "$url" || fail "set fixture remote"
+    out=$(cd "$lane" && jq -cn --arg d "$lane" '{cwd:$d,source:"startup"}' |
+      CONVEYOR_MAIN=$R bash "$SRC/foreman/foreman.sh" start) || fail "manual start failed: $out"
+    [ "$(git -C "$lane" config --worktree protocol.https.allow)" = always ] || fail "manual start left HTTPS blocked: $out"
+  else
+    out=$(loop lane fast create 2>&1) || fail "lane fast create on the old lane failed: $out"
+  fi
+  [[ $(git -C "$lane" config --get protocol.http.allow) == never ]] || fail "the Fast lane must refuse plain HTTP reads"
+  [[ $(git -C "$lane" ls-remote "$url" refs/heads/control 2>&1) == *refs/heads/control ]] || fail "git ls-remote does not read in the lane"
+  git -C "$lane" fetch -q "$url" control 2>/dev/null || fail "git fetch does not read in the lane"
+  git -C "$lane" remote add up "$url"; git -C "$lane" config --worktree remote.up.pushurl "$url"
+  git -C "$lane" config --worktree "url.$url.pushInsteadOf" short:
+  for out in "$url" up short: "--no-verify $url" "--no-signed $url"; do
+    # shellcheck disable=SC2086 # an option and an address
+    ! git -C "$lane" push -q $out HEAD:refs/heads/leak 2>/dev/null || fail "git push $out in the lane succeeded"
+  done
+  ! GIT_ALLOW_PROTOCOL=ssh git -C "$lane" push -q --no-verify "$url" HEAD:refs/heads/leak 2>/dev/null || fail "a push with GIT_ALLOW_PROTOCOL succeeded"
+  ! git -C "$up" show-ref -q refs/heads/leak || fail "a push from the lane arrived at the remote"
+  ! git -C "$lane" ls-remote "file://$up" >/dev/null 2>&1 || fail "the lane reads a transport that is not the network (file)"
+  unset GIT_SSH GIT_SSH_VARIANT
+}

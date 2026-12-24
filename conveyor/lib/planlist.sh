@@ -71,22 +71,14 @@ planactivity() {
   PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.planreads --activity "$o" "$wt" 2>/dev/null \
     || echo '{"phase":"starting","reads":0,"recent":[]}'
 }
-# <id> <round> <seats json> <judge seat> <judge cli> <judge model> <judge effort>: aggregate active review seat
+# <id> <round> <seats json> <judge seat> <judge cli> <judge model> <judge effort> <round costs>: aggregate active review seat
 # sidecars (reviews/<n>/seats/<k>.live.json, with seats/<judge>.out fallback for activity when no judge sidecar exists
 # and planuse() on seats/<judge>.out for Judge spend) into {lastOutputAt, usd, activity}. Excludes seats already
 # settled in spend.jsonl so finished seats never affect live activity or spend.
 planreviewlive() {
   local id=$1 n=$2 rseats=$3 jseat=$4 jcli=$5 jmodel=$6 jeffort=$7
-  local sdir=$PLANS/$1/reviews/$2/seats ledger inactive entries='[]' f item has_judge=false jo wt='' jact jmt juse u inflight=null
-  if [ -s "$PLANS/spend.jsonl" ]; then
-    ledger=$(jq -cs --arg p "$id" --argjson n "$n" \
-      '[.[] | objects | select(.plan == $p and .review == $n)] | {paid: (map(.usd) | add), settled: (map(.seat | tostring) | unique)}' \
-      "$PLANS/spend.jsonl") || return 1
-  else
-    ledger='{"paid":null,"settled":[]}'
-  fi
-  inactive=$(jq -cn --argjson settled "$(jq -c .settled <<<"$ledger")" \
-    '$settled | map({key: ., value: true}) | from_entries') || return 1
+  local sdir=$PLANS/$1/reviews/$2/seats ledger=$8 inactive entries='[]' f item has_judge=false jo wt='' jact jmt juse u inflight=null
+  inactive=$(jq -c '.settled // {}' <<<"$ledger") || return 1
   for f in "$sdir"/*.live.json; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     item=$(jq -ces 'select(length == 1) | .[0] | objects |
@@ -172,7 +164,9 @@ planlive() {
   p_alive "$pid" "$ps" && alive=true
   if [ "$kind" = review ]; then
     rseats=$(jq -c '.seats // []' <<<"$r") || return 1
-    rev=$(planreviewlive "$1" "$n" "$rseats" "$seat" "$cli" "$model" "$effort") || return 1
+    local ledger
+    ledger=$(jq -c --arg p "$1" --arg n "$n" '.reviews[$p][$n]' <<<"$2") || return 1
+    rev=$(planreviewlive "$1" "$n" "$rseats" "$seat" "$cli" "$model" "$effort" "$ledger") || return 1
     jq -c --argjson alive "$alive" --argjson rev "$rev" \
       '{live: ({run, kind, startedAt, alive: $alive} + $rev)}' <<<"$r"
     return 0
@@ -207,12 +201,55 @@ planlive() {
          elif $activity != null then {activity: $activity}
          else {} end))}' <<<"$r"
 }
+# Read once under the index lock. Unpriced lines make spent null, but only priced runs
+# count toward runUsd. A review seat that reached no model costs zero and does not count.
+planledgeragg() {
+  local ledger=$PLANS/spend.jsonl
+  [ -e "$ledger" ] || ledger=/dev/null
+  jq -sc 'map(objects) | {
+    reviews: (map(select((.plan | type) == "string" and (.review | type) == "number"))
+      | group_by([.plan, .review]) | reduce .[] as $r ({};
+          .[$r[0].plan][$r[0].review | tostring] = {
+            paid: ($r | map(.usd) | add),
+            settled: ($r | map({key: (.seat | tostring), value: true}) | from_entries)
+          })),
+    seats: ([.[] | select(.review != null and (.usd | type) == "number" and .usd > 0) | {cli, model, effort, usd}]
+      | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})),
+    plans: (map(select(.plan | type == "string")) | group_by(.plan) | map({
+      key: .[0].plan, value: {spent: ('"$PLANSPENT"'),
+        runUsd: ([.[] | select(.run != null and (.usd | type) == "number" and .usd >= 0) | .usd]
+          | if length == 0 then null else add / length end)}
+    }) | from_entries)
+  }' "$ledger"
+}
+# The list row owns these hashes. Other callers read the artifact directly.
+planartifactsha() {
+  if [[ ${planlistroot-} = "$1" ]]; then
+    printf '%s\n' "${planhashes[$2]}"
+  else
+    p_sha256 < "$1/$2"
+  fi
+}
+planlistrow() {
+  local planlistroot=$PLANS/$1/artifacts manifest entries entry decisions
+  local -A planhashes=()
+  manifest=$(prvmanifest "$planlistroot") || return 1
+  entries=$(jq -r '.[] | .sha256 + .artifact' <<<"$manifest") || return 1
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    planhashes[${entry:64}]=${entry:0:64}
+  done <<<"$entries"
+  decisions=$(plandecisions "$1") || return 1
+  cat "$PLANS/$1/plan.json" && plantitle "$1" && plansaved "$1" "$decisions" "$manifest" &&
+    planmockups "$1" && printf '%s\n' "$decisions" && planround "$1" && planbatch "$1" list &&
+    planfiling "$1" list && planshared "$1" && planbatchfresh "$1" "$manifest"
+}
 # List active plans by default. With --all, include plans in Trash.
-# Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),
+# Return one JSON array, newest first, each record with spent, runUsd and seatUsd (planledgeragg()), saved (plansaved()),
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()) and seatsMax (PRVSEATS, the most reviewers a
-# review takes, both for the Board's Review plan), seatUsd (planseatusd()), batch (and batchMissingMockup
+# review takes, both for the Board's Review plan), batch (and batchMissingMockup
 # when an unfrozen refused batch names a missing mockup, planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()),
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()),
 # frozen (whether filing/batch.json exists), ground (the record's, pending when it has none) and live (planlive())
 # for a running plan or review. Return [] with no plans.
 # Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
@@ -221,9 +258,8 @@ planlive() {
 # Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
 # --rev` made on that list wrote over the newer choice; or a Decisions tick that its decisions did not give.
 planlist() {
-  local f id state u b live frozen out=()
+  local f id state costs b live frozen out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
-  u=$(planseatusd) || return 1
   (
     exec {PIX}>>"$PLANS/index.lock" && flock -s "$PIX" || exit 1
     # Upgrade before reading any record. Another writer can enter during the upgrade.
@@ -232,6 +268,7 @@ planlist() {
       flock "$PIX" || exit 1
       break
     done
+    costs=$(planledgeragg) || exit 1
     for f in "$PLANS"/*/plan.json; do
       [ -f "$f" ] || continue
       id=${f%/plan.json}; id=${id##*/}
@@ -244,14 +281,15 @@ planlist() {
       fi
       frozen=false
       [ ! -f "$PLANS/$id/filing/batch.json" ] || frozen=true
-      b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" list && planfiling "$id" list && planshared "$id" \
-        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id") \
-        && live=$(planlive "$id" <<<"$b") \
-        && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 12 then {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
-          seatsMax: $x, seatUsd: $u, filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11]} + (if (.[6] | type) == "object" then .[6] else {batch: .[6]} end) + $live else error("not 12 values") end' --argjson live "$live" <<<"$b")") \
+      b=$(planlistrow "$id") \
+        && live=$(planlive "$id" "$costs" <<<"$b") \
+        && out+=("$(jq -cs --arg id "$id" --argjson frozen "$frozen" --argjson x "$PRVSEATS" 'if length == 10 then [$id, {description: "", shots: [], archivedAt: null} + .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), title: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+          seatsMax: $x, filing: .[7], sharedAccount: .[8], batchFresh: .[9]} + (if (.[6] | type) == "object" then .[6] else {batch: .[6]} end) + $live] else error("not 10 values") end' --argjson live "$live" <<<"$b")") \
         || exit 1
     done
     [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }
-    printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'
+    printf '%s\n' "$costs" "${out[@]}" | jq -cs '.[0] as $costs | .[1:]
+      | map(.[1] + ($costs.plans[.[0]] // {spent: 0, runUsd: null}) + {seatUsd: $costs.seats})
+      | sort_by(.created) | reverse'
   )
 }

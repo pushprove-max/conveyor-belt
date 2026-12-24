@@ -1346,6 +1346,12 @@ test('planActivitySummary, planActivityItems and planCompletedRuns format live a
   const draftPrev = { id: 'fedcba987654', title: 'Draft plan', run: 3, draftRun: 3, state: 'running', live: { kind: 'chat', run: 3 } };
   const stopPrev = { id: 'aaaaaaaaaaaa', title: 'Stopped', run: 1, state: 'running', live: { kind: 'chat', run: 1 } };
   const revPrev = { id: 'bbbbbbbbbbbb', title: 'Reviewed', run: 1, state: 'done', round: { round: 2, state: 'running' } };
+  // Older zero-answer rounds were saved as done and could announce a successful review.
+  const legacy = { ...revPrev, round: { round: 2, state: 'done', consensus: { ok: 0 }, key: { planRev: 1 }, seats: [] } };
+  assert.equal(RV.roundOf(legacy).round.state, 'failed');
+  const [notice] = CT.planCompletedRuns([revPrev], [legacy]);
+  assert.equal(notice.tone, 'bad');
+  assert.match(notice.message, /review failed/);
   const trashPrev = { id: 'cccccccccccc', title: 'Trashed', run: 1, state: 'running', live: { kind: 'start', run: 1 } };
   const doneList = [
     { ...base, state: 'done', live: null },
@@ -1548,16 +1554,18 @@ test('PLAN_ACTIONS.otherProjects and moveState gate moving plans between project
 // live handle, must clear only a log-read error note owned by that handle, and must preserve cursor, ran, and liveEvents.
 test('PLAN_ACTIONS.dropLive clears only the matching live handle and its own log error note', () => {
   const { dropLive } = ctx.window.PLAN_ACTIONS;
-  const oldLive = { id: '0123456789ab', run: 2, cursor: 3 };
-  const newLive = { id: '0123456789ab', run: 3, cursor: 0 };
+  const oldLive = { id: '0123456789ab', run: 2, cursor: 3, ac: new AbortController() };
+  const newLive = { id: '0123456789ab', run: 3, cursor: 0, ac: new AbortController() };
   const otherNote = { word: 'error', tone: 'bad', text: 'unrelated', forRun: { id: oldLive.id, run: 2 } };
   const dr = { live: newLive, note: otherNote, cursor: { [oldLive.id]: 3 }, ran: {}, liveEvents: { [oldLive.id]: { run: 2, items: [1] } }, shared: { [oldLive.id]: { run: 2, on: true } } };
 
   assert.equal(dropLive(dr, oldLive), false, 'stale live handle cannot clear a newer handle');
   assert.equal(dr.live, newLive);
+  assert.equal(newLive.ac.signal.aborted, false);
   assert.equal(dr.note, otherNote);
 
   assert.equal(dropLive(dr), true, 'omitting live clears the current handle');
+  assert.equal(newLive.ac.signal.aborted, true);
   assert.equal(dr.live, null);
   assert.equal(dr.note, otherNote, 'forRun note is preserved');
   assert.equal(dr.cursor[oldLive.id], 3, 'saved cursor is preserved');

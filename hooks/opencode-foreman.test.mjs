@@ -346,6 +346,14 @@ test('execute.before enforces shared Fast-lane guards and filing checks for shel
   assert.equal(readFileSync(startFile, 'utf8').trim(), 'queue')
 
   await before({ sessionID: 'ses_one', callID: 'ok-shell', tool: 'shell', input: { command: 'echo ok' } })
+  // Fast lane web reads must pass OpenCode's execute.before hook.
+  childProcess.execFileSync('git', ['-C', repo, 'config', '--worktree', 'protocol.allow', 'never'])
+  for (const command of ['curl https://example.com', 'git clone https://example.com/repo.git', 'gh api repos/example/repo']) {
+    await before({ sessionID: 'ses_one', callID: command, tool: 'shell', input: { command } })
+  }
+  await before({ sessionID: 'ses_one', callID: 'search', tool: 'websearch', input: { query: 'example' } })
+  await before({ sessionID: 'ses_one', callID: 'fetch', tool: 'webfetch', input: { url: 'https://example.com' } })
+  childProcess.execFileSync('git', ['-C', repo, 'config', '--worktree', '--unset', 'protocol.allow'])
   await before({ sessionID: 'ses_one', callID: 'ok-write', tool: 'write', input: { path: join(repo, 'notes.txt'), content: 'hello\n' } })
   await before({
     sessionID: 'ses_one',

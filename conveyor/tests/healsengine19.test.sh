@@ -29,14 +29,15 @@ t_h19pinfollowup() {
 
 # Bug it catches: nowclosed(), on a turn that picks nothing, read the open issues with asked(), which asks GitHub for
 # the state of each issue of another repository an open issue depends on (farstates(): gh issue view, up to 30 s
-# each), though adopted() reads none of it. Here #6 depends on other/repo#3: the closed #7 still leaves now, and no
-# gh issue view of other/repo#3 is made ($STUB/far-viewed).
+# each), though adopted() reads none of it. Here #11 depends on other/repo#3 and closed #7 leaves now.
+# A stale list ending at #11 also used to drop newly filed #12 when the turn already saw both requests.
 t_h19nowclosedfar() {
-  setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
-  ctlset '.now = [7]'
+  setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 11 2026-01-01 P2))"
+  ctlset '.now = [7,12] | .nowAsked = 2 | .nowAt = {"7":1,"12":2}'
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'nowclosed "$(ctl)"; echo "rc=$?"'
-  [ "$RC" = 0 ] && [ "$(jq -c .now "$ST/control.json")" = '[]' ] || fail "nowclosed did not drop the closed #7 from now (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && jq -e '.now == [12] and .nowAt == {"12":2}' "$ST/control.json" >/dev/null \
+    || fail "nowclosed should keep #12 and drop closed #7 (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
   [ ! -e "$STUB/far-viewed" ] || fail "nowclosed asked GitHub for another repository's issue: $(cat "$STUB/far-viewed")"
 }
 

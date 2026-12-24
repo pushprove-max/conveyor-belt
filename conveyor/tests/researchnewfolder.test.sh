@@ -31,7 +31,7 @@ exit 1
 EOF
   chmod +x "$STUB/codex"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
-  jq -n '{clis:{codex:["gpt-6.2-sol"]}}' > "$ST/clis.json"
+  jq -n '{at:now,clis:{codex:["gpt-6.2-sol"]}}' > "$ST/clis.json"
 
   # Register an existing dirty folder on branch wip-notes with a modified file and a renamed file.
   git -C "$R" worktree add -q -b wip-notes "$old_w" HEAD || fail "worktree add failed"

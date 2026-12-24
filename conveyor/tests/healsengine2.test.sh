@@ -11,7 +11,7 @@
 
 # Bug it catches: a main-red fix card (c7) that went on because another open card (cother) held the case it fails on
 # main (redelse(), from the real cardfailed()) landed though cother was shut after its waits (`reading fresh`, just
-# before landturn()), main unchanged: no card was left to fix the case. cother is shut there by the real shut(), under
+# before land()), main unchanged: no card was left to fix the case. cother is shut there by the real shut(), under
 # the records' lock; the real land() must refuse c7 (REDGONE), main must not move, and c7 must lose its ready mark and
 # go round to run its tests again (go=again). The run's own steps around the verdicts are stubbed, as in
 # t_mainredfailclaim (mainredhold.test.sh).
@@ -26,7 +26,12 @@ t_h2redshut() {
     verdicts() { echo "{\"mainRun\":{\"sha\":\"s\"},\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"}]}"; }
     cardfailed; [ -n "$redt" ] || echo "fixture: cardfailed() did not go on by redelse()"
     reading() { { locked shut cother "[]" && ! redopen cother; } > /dev/null 2>&1 || echo "fixture: cother could not be shut" > "$T/$CASE/shut"; }
-    cardland; echo "go=$go"'
+    last=1 isfu="" merged="" earlier="" res=NO-GO
+    printf "%s\n" "[P2] a.txt:7 wrong value" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$wt.review"
+    cardland; echo "go=$go"
+    echo "pending=$left$dec$fileup"'
+  # A GO after the retry must not file the refused NO-GO's findings.
+  grep -qx 'pending=' "$T/$CASE/run.out" || fail "REDGONE kept stale findings: $(cat "$T/$CASE/run.out")"
   ! grep -q '^fixture:' "$T/$CASE/run.out" || fail "the fixture did not set up a pass by redelse(): $(cat "$T/$CASE/run.out")"
   [ ! -e "$T/$CASE/shut" ] || fail "the fixture's shut of cother at reading fresh did not close it: $(cat "$T/$CASE/run.out")"
   [ "$(git -C "$R" rev-parse HEAD)" = "$(cat "$T/$CASE/before")" ] || fail "the fix card landed after the card that held its case was shut: $(cat "$T/$CASE/run.out")"
@@ -50,7 +55,7 @@ t_h2docspush() {
     redbrief() { :; }; settle() { return 0; }; lintgate() { return 0; }; contractgate() { return 0; }; began() { :; }
     checks() { return 1; }; block() { echo "block $4"; }; tmain=""
     echo "{\"issue\": 7}" > "$FXWT.ready"; parsecheck=1
-    c=c7 n=7 br="" wt=$FXWT sprompt="" issue="" docpass=$(cardpatch "$FXWT" ":(exclude)*.md")
+    c=c7 n=7 br="" wt=$FXWT sprompt="" issue="" docs=$(cardpatch "$FXWT" ":(exclude)*.md") docpass=$(git -C "$FXWT" rev-parse HEAD)
     cardlanding'
   [ "$(tr '\n' , < "$T/$CASE/push" 2>/dev/null)" = "parse,push," ] \
     || fail "the push hook of a docs-only rebuild did not run once, after the parse check: $(cat "$T/$CASE/push" "$T/$CASE/run.out" 2>&1)"

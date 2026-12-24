@@ -599,7 +599,7 @@ class Delivery(Interactive):
             env=direct_env, text=True, timeout=30,
         )
         self.assertIn("Bash runs in a sandbox", claude_direct)
-        self.assertIn("Bash has no network", claude_direct)
+        self.assertIn("Shell commands can reach the network", claude_direct)
 
         # 4. Non-Claude CLI in host-recorded ~/custom-res matches even when .claude/settings.local.json exists.
         agy_out = self._run_start(wt, extra_env={"CONVEYOR_INTERACTIVE_CLI": "agy"})

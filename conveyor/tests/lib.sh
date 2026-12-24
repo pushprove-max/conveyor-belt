@@ -442,7 +442,15 @@ setup() { # <issues json>: a fresh main repo, the three stubs, one billing and o
     || fail "the run's fixture could not be copied into the case's folder"
   caseown
   casestate
-  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
+  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH; clireport
+}
+# A fresh report of the installed CLIs in the case's state folder, with the fixture's seats' models: names() then asks no
+# stub for its models. Bug: since #4037 it asked each one, so its warnings stood before the output a case reads, a stub
+# recorded a call of its own and one that waits held the case for 20 s; main was red in one test file after another. A
+# case about the report itself writes its own, or removes this one. Written with no process start, as setup is.
+clireport() {
+  printf '{"at":%d,"clis":{"claude":["m"],"codex":["x"],"opencode":null,"antigravity":null},"px":false}\n' "$EPOCHSECONDS" > "$ST/clis.json" \
+    || fail "the CLIs' report could not be written to $ST/clis.json"
 }
 # The state folder of a case's fixture copy, as every reader finds it: with no host file (a case writes one into its
 # own folder before setup, if any), it is $R/conveyor/state (lib/paths.sh), where the fixture seeded it, and asking the

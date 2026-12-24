@@ -144,8 +144,8 @@
       && (!rec.model || cur.model === rec.model)
       && (!rec.effort || cur.effort === rec.effort);
   }
-  // The mean cost in USD of one review seat matching seat on this host from p.seatUsd (`plan list`, planseatusd() of
-  // lib/planrun.sh), normalizing OpenCode's prefix and Antigravity's embedded effort; null when none matches.
+  // The mean cost in USD of one review seat matching seat on this host from p.seatUsd (`plan list`, planledgeragg() of
+  // lib/planlist.sh), normalizing OpenCode's prefix and Antigravity's embedded effort; null when none matches.
   function reviewSeatUsd(p, seat) {
     if (!obj(p) || !Array.isArray(p.seatUsd) || !obj(seat)) return null;
     const s = seatFields(seat);
@@ -158,7 +158,7 @@
     return hit ? hit.usd : null;
   }
   // The mean cost in USD of one planner run on seat (defaulting to p's recorded seat) from p.runUsd (`plan list`,
-  // planrunusd() of lib/planrun.sh: of its spend ledger's priced run lines, a run that saved no answer too; null with
+  // planledgeragg() of lib/planlist.sh: of its spend ledger's priced run lines, a run that saved no answer too; null with
   // none). A record with no runUsd (an older engine's) takes it from messages, the plan's saved talk: of its planner
   // lines (each run's answer, planline()), those with a usd of 0 or more. null when reseated or none has one.
   function moreUsd(messages, p, seat) {

@@ -11,6 +11,7 @@
 t_pickfifth() {
   setup "[$(issue 15 2026-01-01 | jq -c '.body = "Change src/a.js."')]"
   loop control rules pick=on >/dev/null || fail "control rules pick=on was refused"
+  echo '{"clis":{"claude":["claude-opus-5-6","claude-haiku-5-5"]}}' > "$ST/clis.json" || fail "could not seed the builder models"
   ANSWER='{"builder":{"model":"claude-haiku-5-5","effort":"high"}}' fx_in 'pickcall() { PICKANS=$ANSWER; }
     SEATCARD=15 PICK="" PICKSEAT="" PICKSEATS=""
     modelpick c1-15 15

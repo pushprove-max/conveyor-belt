@@ -50,7 +50,7 @@ GOOD = [
                        "reviewer": {"why": "w", "asked": 1, "clamp": "none allowed"},
                        "judge": {"model": "m", "effort": None, "why": "w", "asked": {"model": None, "effort": None}}}}),
     line("landed", sha="abc", product=True, rollout=[{"action": "a", "fails": "f", "place": "p"}], waitSec=3,
-         diff={"files": 1, "added": 2, "removed": 0},
+         passedOn="a" * 40, diff={"files": 1, "added": 2, "removed": 0},
          testedits=[{"file": "a", "read": True, "removedAsserts": 0, "changedExpected": 1, "skipsAdded": 0, "timeoutsRaised": 0,
                      "casesDeleted": 0},
                     {"file": "b", "read": False, "removedAsserts": None, "changedExpected": None, "skipsAdded": None,
@@ -217,7 +217,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "filed": "-asked -followups -outside",
     "fix": "-fixSession -willcheckSec",
     "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
-    "landed": "-diff -rollout -testedits -waitSec",
+    "landed": "-diff -rollout -testedits -waitSec -passedOn",
     "lint": "-lint.gate",
     "odd": "firstTry judge kept leftover of product stats title usage",
     "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -pick -pick.asked -pick.judged -pick.seats -repo -testFile -tip",
@@ -243,14 +243,14 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "key", "offService", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden", "timedOut"}
+           "dependsOn", "key", "offService", "filing", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "dependsOn", "key", "url", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
-            "timedOut"}
+            "timedOut", "passedOn"}
 
 
 class Folder(unittest.TestCase):
