@@ -551,6 +551,9 @@ so a fix can withdraw a reading that the reviewer rejected. The reply of a fix o
 with no `Assumed:` line keeps the earlier lines. When no reading is safe, the session
 changes nothing and says what is unclear.
 
+The release of an issue is your approval of all that it asks. The rules of a card tell each session this, so that it
+does not ask you to approve the work of its own issue.
+
 When a session needs your decision, it changes nothing and writes one line `NEEDS-OWNER: <the decision>` just before
 the `## Done when` section of its reply. Conveyor blocks the card with the reason "<step>: the session changed nothing
 and waits for the owner's decision: <the decision>". A session that changes nothing and ends its reply with a question
