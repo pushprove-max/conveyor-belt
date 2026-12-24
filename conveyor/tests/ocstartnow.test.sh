@@ -11,6 +11,68 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/sigurg.sh" # sigurg_wrap()
 
+# A refused build lost its scratch files on resume, or left them behind after the step.
+t_octempresume() {
+  ocwarm
+  cat > "$STUB/oc-1" <<'EOF'
+[ "$TMPDIR" = "$PWD.tmp" ] && echo kept > "$TMPDIR/first" || exit 2
+if [ "$OSTYPE" = linux-gnu ]; then
+  [ /tmp -ef "$TMPDIR" ] && echo private > /tmp/direct || exit 3
+  [ -d "${CONVEYOR_TEST_POOL#*:}" ] || exit 4
+  echo 3500 > "$CONVEYOR_GUARD_STATE/c7-ses_1.testsec" || exit 5
+fi
+echo '{"type":"step_finish","sessionID":"ses_1","part":{"tokens":{"input":1,"output":1}}}'
+echo '{"type":"error","error":{"type":"provider.rate-limit","message":"Too Many Requests","status":429}}'
+exit 1
+EOF
+  cat > "$STUB/oc-2" <<'EOF'
+[[ " $* " == *" --session ses_1 "* ]] && [ "$(cat "$TMPDIR/first")" = kept ] || exit 2
+if [ "$OSTYPE" = linux-gnu ]; then [ "$(cat /tmp/direct)" = private ] || exit 3; fi
+touch "$STUB/resumed"
+EOF
+  # A private ledger reset the CPU budget at the end of the build.
+  fx_in 'if ! p_darwin; then
+    budget=$(mktemp -d /tmp/conveyor-budget.XXXXXXXX) || exit 1
+    export CONVEYOR_GUARD_STATE=$budget
+  fi
+  session "$FXWT" brief
+  rc=$?
+  if ! p_darwin; then
+    [ "$(cat "$budget/c7-ses_1.testsec")" = 3500 ] || rc=1
+    rm -rf -- "$budget" || exit 1
+  fi
+  exit "$rc"'
+  [ "$RC" = 0 ] && [ -f "$STUB/resumed" ] && [ ! -e "$FXWT.tmp" ] && [ ! -L "$FXWT.tmp.pid" ] \
+    || fail "the build lost its files on resume or left them after it ended: $(cat "$T/$CASE/run.out" "$FXWT.err")"
+}
+
+# A killed review filled /tmp across restarts. A sweep must leave unrelated folders alone.
+t_octempkill() {
+  ocwarm
+  echo '[]' > "$STUB/issues.json"
+  mkdir "$FXWT.other.tmp" && touch "$FXWT.other.tmp/keep" || fail "unrelated folder"
+  cat > "$STUB/oc-1" <<'EOF'
+[ "$TMPDIR" = "$PWD.tmp" ] && touch "$TMPDIR/review" || exit 2
+if [ "$OSTYPE" = linux-gnu ]; then [ /tmp -ef "$TMPDIR" ] && touch /tmp/direct || exit 3; fi
+mkdir "$TMPDIR/locked" && touch "$TMPDIR/locked/file" && chmod a-w "$TMPDIR/locked" || exit 4
+EOF
+  # A stale forwarded socket used to prevent the review from starting.
+  fx_in 'export SSH_AUTH_SOCK=/tmp/gone-$BASHPID/agent
+  killedreview() {
+    (ocrun "$FXWT" opencode:prov/mod-1 "" <<<brief) || return 1
+    sessionsweep && [ -f "$FXWT.tmp/review" ] && kill -KILL "$owner"
+  }
+  (owner=$BASHPID; apitries "$FXWT" review "$FXWT.events" killedreview)'
+  [ "$RC" = 137 ] && [ -f "$FXWT.tmp/review" ] && { p_darwin || [ -f "$FXWT.tmp/direct" ]; } \
+    || fail "the killed review did not leave both writes: $(cat "$T/$CASE/run.out")"
+  # A second kill between removing a folder and its marker must not block restart.
+  ln -s "$(readlink "$FXWT.tmp.pid")" "$FXWT.gone.tmp.pid" || fail "leftover marker"
+  # loop: only a new loop start proves it reaps the killed review without a card to run.
+  loop run > "$STUB/restart" 2>&1 || fail "restart failed: $(cat "$STUB/restart")"
+  [ ! -e "$FXWT.tmp" ] && [ ! -L "$FXWT.tmp.pid" ] && [ ! -L "$FXWT.gone.tmp.pid" ] && [ -f "$FXWT.other.tmp/keep" ] \
+    || fail "restart left the review's files or removed an unrelated file"
+}
+
 # An OpenCode review stopped on a login error even with a reviewer fallback. The retry must record its route.
 t_ocreviewfallback() {
   ocwarm

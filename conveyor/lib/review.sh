@@ -183,7 +183,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t='' o
   o=$(p_realpath "$1.review.new"); rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only # o: the answer file (-o) by its real path, as Codex refuses one with a symlink in it ("Not a directory"): a main checkout named through a symlink (`lane fast land`) puts one in the cards folder's path
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
-  (cd "$1" && codexargs && serenaargs "$1" review codex && reviewbin && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
+  (cd "$1" && codexargs && serenaargs "$1" review codex && reviewbin && reviewpath && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
     -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3$SERENA_SAY" "$2")" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
@@ -271,7 +271,7 @@ ocrun() { # <worktree> <opencode:provider/model> <effort> [edit: edit allowed to
   OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" --arg g "$g" '{permission: $p, default_agent: $g, agent: {($g): {mode: "primary", permission: $p}}}') || return 1
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1
   clifallback opencode "$2" || return 1
-  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent "$g" "${m[@]}"
+  cd "$1" && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent "$g" "${m[@]}"
 }
 # One OpenCode review, called by review() and ending as it does, run as claudereview() runs one: the same prompt,
 # with no shell (noshell()), and the same answer file, record fields (OCREVIEWREAD's) and spent file. Its answer is the
@@ -339,7 +339,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   syssplit "$pr" || { rm -rf "$1.rv"; return 1; }
   [ -z "$SYSRULES" ] || sa=(--append-system-prompt "$SYSRULES")
   sec=$SECONDS # CLAUDE_DYN: set by reviewtools() (claudedyn(), lib/control.sh)
-  (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" "${sa[@]}" \
+  (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" "${sa[@]}" \
     --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
     <<<"$SYSPROMPT" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5" claude; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"

@@ -866,6 +866,7 @@ run() { # [max-cards] [serve]
   while read -r p c n k; do [ -z "$p" ] || { mine[$p]="$c $n"; took[$p]=$k; }; done <<<"$adopt"
   while read -r p k t; do [ -z "$p" ] || [ -z "${took[$p]:-}" ] || kids[$p]+="$k $t"$'\n'; done <<<"$held"
   # A push record a loop killed during its push left stays, for health to show it stale, until the next push writes its own (pushended(), lib/push.sh).
+  sessionsweep || exit 1
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
   # A wake (wakeloop(), lib/control.sh, on control hold/release/now/order/resume/adopt/start/cap/guard/guard-5h/dep-guard/force/rules/unpin, preset apply/undo, an unheld retry, a filing, a card's end (cardrun()), a ready card queued (tcadd()), a card entering land (capmark()), or a card waiting for cap room (caphold())) is URG: it kills the turn's timer, as the turn's own end does,

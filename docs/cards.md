@@ -845,11 +845,17 @@ reason gives the cause first, then the option. For a card that was blocked alrea
 the cause and the option, and exits with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. The build and fix sessions run in a sandbox.
-In the cards folder, a session can write only to its worktree, its briefs folder, its screenshots folder, its screenshot run count, its guard logs and its commit trailer file.
+In the cards folder, a session can write only to its worktree, its temporary folder, its briefs folder, its screenshots folder, its screenshot run count, its guard logs and its commit trailer file.
 The session can write Git objects and update its own worktree index. The rest of the main checkout and the decision
 ledger are read-only.
 The session needs Bubblewrap (`bwrap`) on Linux or `sandbox-exec` on macOS.
 If the sandbox cannot start, the session cannot start.
+
+For a build, fix or review, Conveyor sets `TMPDIR` to `<worktree>.tmp`. On Linux, the session also sees this
+folder at `/tmp`. It can still use the shared test slots, budget, shares and sockets for SSH and Conveyor.
+On macOS, `/tmp` stays as it is. A session that resumes during the step keeps its files. Conveyor removes the
+folder when the step ends. If the process dies, the next loop start removes the folder.
+
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option up to 497 characters
 starts with its number, for example `2. keep`. On an adopted card from an older Conveyor whose options exceed 497

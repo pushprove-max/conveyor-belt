@@ -1,19 +1,60 @@
 # SPDX-License-Identifier: Apache-2.0
+# The slot pool holds permits. The command guard keeps its CPU ledger separately.
+sessionbinds() {
+  local f SLOT_DIR budget
+  slot_pool && budget=$(p_testbudget) || return 1
+  tmpbinds=(--bind "$TMPDIR" /tmp)
+  for f in "$SLOT_DIR" "${CONVEYOR_TEST_SHARES:-}" "$budget" "${SSH_AUTH_SOCK:-}" "${CONVEYOR_STDB_SOCK:-}" "${CONVEYOR_TERM_SOCKET:-}"; do
+    [[ $f == /tmp/* ]] || continue
+    [[ $(p_realpath "$f") == "$f" && $f != /tmp/ ]] || { echo "unsafe shared path $f" >&2; return 1; }
+    case $f in
+      "$budget") (umask 077 && mkdir -p -- "$f") || return 1 ;;
+      "$SLOT_DIR"|"${CONVEYOR_TEST_SHARES:-}") ;;
+      *)
+        # A forwarded socket can disappear even after this check.
+        [ ! -S "$f" ] || tmpbinds+=(--bind-try "$f" "$f")
+        continue ;;
+    esac
+    tmpbinds+=(--bind "$f" "$f")
+  done
+}
+sessiondrop() { # <folder> <device and inode>
+  if ! p_absent "$1"; then
+    [ -d "$1" ] && [ ! -L "$1" ] && [ "$(p_devino "$1")" = "$2" ] &&
+      find "$1" -type d -exec chmod u+rwx {} + && rm -rf -- "$1" || {
+      echo "conveyor: cannot safely remove session folder $1" >&2
+      return 1
+    }
+  fi
+  rm -f -- "$1.pid"
+}
+sessionsweep() {
+  local marker pid started key
+  for marker in "$CARDS"/*.tmp.pid; do
+    [ -L "$marker" ] || continue
+    IFS=$'\t' read -r pid started key < <(readlink "$marker") || return 1
+    [[ $pid =~ ^[1-9][0-9]*$ && -n $started && $key =~ ^[0-9]+\ [0-9]+$ ]] || continue
+    p_alive "$pid" "$started" || sessiondrop "${marker%.pid}" "$key" || return 1
+  done
+}
+
 # Protect every waiting card's answer from the builder and its children, even with CONVEYOR_CARDRUN unset.
 buildersandbox() { # <worktree> [debug]
-  local root wt f main ledger dir shotsroot shotsdir
+  local root wt f main ledger dir shotsroot shotsdir temp
   root=$(cd "$CARDS" && pwd -P) && wt=$(pwd -P) || return 1
   shotsroot=$wt.shots.d shotsdir=$wt.shots.d/shots
+  temp=$wt
+  [ "${TMPDIR:-}" != "$1.tmp" ] || temp=$wt.tmp
   # askcards() trusts both the decision ledger and its answeredby file. Protect their directory even before either exists.
   main=$(cd "$MAIN" && pwd -P) || return 1
   ledger=${CONVEYOR_LEDGER:-$main/.claude/metrics/decisions.jsonl}
   dir=$(p_realpath "${ledger%/*}") || return 1
-  [[ ( -d $dir || $dir == "$main"/* ) && $dir/ != "$wt/"* && $dir/ != "$wt.briefs/"* && $dir/ != "$shotsdir/"* ]] \
+  [[ ( -d $dir || $dir == "$main"/* ) && $dir/ != "$wt/"* && $dir/ != "$wt.briefs/"* && $dir/ != "$shotsdir/"* && $dir/ != "$temp/"* ]] \
     && [ ! -L "$ledger" ] && [ ! -L "${ledger%.jsonl}.answeredby.jsonl" ] || {
     echo "conveyor: cannot isolate the decision ledger $ledger" >&2; return 1; }
   local parent=$root
   [ "${2:-}" != debug ] || parent+=/testactions
-  [ "$wt" = "$parent/${1##*/}" ] && [ ! -L "$wt.briefs" ] \
+  [ "$wt" = "$parent/${1##*/}" ] && [ ! -L "$wt.briefs" ] && [ ! -L "$temp" ] \
     && [ ! -L "$shotsroot" ] && { [ ! -e "$shotsroot" ] || [ -d "$shotsroot" ]; } \
     && [ ! -L "$shotsdir" ] && { [ ! -e "$shotsdir" ] || [ -d "$shotsdir" ]; } || {
     echo "conveyor: cannot isolate builder writes for $1 in $root" >&2; return 1; }
@@ -29,7 +70,7 @@ buildersandbox() { # <worktree> [debug]
   fi
   mkdir -p "$shotsdir" || return 1
   if p_darwin; then
-    KEEP+=(sandbox-exec -D "MAIN=$main" -D "OBJECTS=$objects" -D "INDEXDIR=$indexdir"
+    KEEP+=(sandbox-exec -D "MAIN=$main" -D "OBJECTS=$objects" -D "INDEXDIR=$indexdir" -D "TEMP=$temp"
       -D "LEDGER=$dir" -D "ROOT=$root" -D "WT=$wt" -D "BRIEFS=$wt.briefs" -D "SHOTS=$shotsdir"
       -D "TRAILERS=${files[0]}" -D "FAIL=${files[1]}" -D "REFUSED=${files[2]}" -D "SHOTSCOUNT=${files[3]}" -p
       '(version 1) (allow default)
@@ -38,12 +79,12 @@ buildersandbox() { # <worktree> [debug]
          (require-not (subpath (param "OBJECTS"))) (require-not (subpath (param "INDEXDIR")))))
        (deny file-write* (require-all (subpath (param "ROOT"))
          (require-not (subpath (param "WT"))) (require-not (subpath (param "BRIEFS")))
-         (require-not (subpath (param "SHOTS")))
+         (require-not (subpath (param "SHOTS"))) (require-not (subpath (param "TEMP")))
          (require-not (literal (param "TRAILERS"))) (require-not (literal (param "FAIL")))
          (require-not (literal (param "REFUSED"))) (require-not (literal (param "SHOTSCOUNT")))))')
   else
     # A private /proc hides the parent's writable mounts.
-    KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc --ro-bind "$main" "$main")
+    KEEP+=(bwrap --bind / / --dev /dev --unshare-pid --proc /proc "${tmpbinds[@]}" --ro-bind "$main" "$main")
     for f in "$objects" "$indexdir"; do
       [ "$f" = "$wt" ] || KEEP+=(--bind "$f" "$f")
     done
@@ -54,6 +95,7 @@ buildersandbox() { # <worktree> [debug]
       : >> "$f" || return 1
       KEEP+=(--bind "$f" "$f")
     done
+    [ "$temp" = "$wt" ] || KEEP+=(--bind "$temp" "$temp")
     KEEP+=(--new-session --die-with-parent --)
   fi
 }

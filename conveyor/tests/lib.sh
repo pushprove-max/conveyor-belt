@@ -52,6 +52,27 @@ export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconf
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
 # failed), no case runs.
 . "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
+# The private /tmp would hide the fixture's CLIs and HOME. Expose just this run before the builder protects main and cards.
+if [[ $T == /tmp/* ]] && realbox=$(command -v bwrap); then
+  mkdir "$T/bin" || exit 1
+  {
+    printf '#!/usr/bin/env bash\nbox=%q\nroot=%q\n' "$realbox" "$T"
+    cat <<'EOF'
+args=()
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+  if [ "$1" = --bind ] && [ "$3" = /tmp ]; then
+    args+=("$1" "$2" "$3" --bind "$root" "$root")
+    shift 3
+    break
+  fi
+  args+=("$1")
+  shift
+done
+exec "$box" "${args[@]}" "$@"
+EOF
+  } > "$T/bin/bwrap" && chmod +x "$T/bin/bwrap" || exit 1
+  PATH=$T/bin:$PATH
+fi
 # The engine folder and its HEAD, read once per run: each engine a case starts from this folder takes its commit (RAN,
 # lib/paths.sh) from these and starts no git for it (herehead.test.sh). No case commits to this checkout (the fence).
 CONVEYOR_HERE_HEAD=$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null) || CONVEYOR_HERE_HEAD=''

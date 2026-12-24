@@ -365,6 +365,8 @@ p_absent() { # <path>
   while ! [ -e "$up" ] && ! [ -L "$up" ]; do case $up in */*) up=${up%/*}; up=${up:-/} ;; *) up=. ;; esac; done
   [ "$up" != "$1" ] && [ -d "$up" ] && [ -x "$up" ]
 }
+# The session sandbox and the command guard must see the same CPU ledger.
+p_testbudget() { printf '%s\n' "${CONVEYOR_GUARD_STATE:-/tmp/conveyor-test-budget-$EUID}"; }
 # "<size> <mtime epoch>" of each file, one line each; a file that is not there gives no line.
 p_stat() { stat -c '%s %Y' "$@" 2>/dev/null; } # <file>...
 # "<mtime epoch> <path>" of each file, one line each; a file that is not there gives no line.

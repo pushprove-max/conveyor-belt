@@ -313,7 +313,7 @@ Instead: run it once, and after it name the cases or test files you changed sinc
   fi
   if [ "$WR_TESTS" = 1 ]; then
     WR_BUDGET=$(jq -r '.test.sessionBudget // 3600 | numbers' <<<"$WR_PACK" 2>/dev/null); WR_BUDGET=${WR_BUDGET:-3600} # the schema's default
-    WR_LDIR=${CONVEYOR_GUARD_STATE:-/tmp/conveyor-test-budget-$(id -u)}
+    WR_LDIR=$(p_testbudget) || exit 2
     WR_LOG=$WR_LDIR/${CONVEYOR_CARD//\//_}-$WR_SID.testsec
     WR_USED=$(cat "$WR_LOG" 2>/dev/null | awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ { s += $1 } END { print s + 0 }')
     if awk -v u="$WR_USED" -v b="$WR_BUDGET" 'BEGIN { exit !(u > b) }'; then

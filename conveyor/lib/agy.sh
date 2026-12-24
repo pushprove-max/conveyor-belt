@@ -152,7 +152,7 @@ agyrun() { # <worktree> <prompt> <model> [effort] [conversation id to resume]
 agyro() { # <folder> <model> <effort> [flag ...]
   local b
   ! b=$(sgbindir) || export PATH="$b:$PATH"
-  cd "$1" && slot_keepwords && agyexec "$REVIEW_TIMEOUT" "$2" "$3" --sandbox "${@:4}"
+  cd "$1" && reviewwords && agyexec "$REVIEW_TIMEOUT" "$2" "$3" --sandbox "${@:4}"
 }
 # The plugin's bin/ (cb-ast), when its bin/ast-grep runs (ast-grep is installed); fails when not. The one check of it
 # for agy's PATH and words (agyro(), agysay()), a review's and judge's PATH (reviewbin()), a build session's PATH
