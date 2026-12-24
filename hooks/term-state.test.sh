@@ -7,8 +7,10 @@ set -euo pipefail
 script=$(cd "${BASH_SOURCE[0]%/*}" && pwd)/term-state.sh
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
 . "${script%/*}/../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
-T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+# shellcheck source=.claude/scripts/__tests__/socket_fixture.sh
+. "${script%/*}/../.claude/scripts/__tests__/socket_fixture.sh"
+socket_test_dirs '/conveyor-term/foreign.sock'
+trap socket_finish EXIT
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 eq() { [ "$1" = "$2" ] || fail "$3: got [$1], want [$2]"; }
@@ -92,20 +94,16 @@ env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$T/conveyor-term/missing.sock
 [ ! -e "$T/spy.log" ] || fail "guard spawned jq/tmux: $(cat "$T/spy.log")"
 
 # /tmp/ct-<name>/tmux.sock must reject nested subpaths like /tmp/ct-foo/sub/tmux.sock.
-ct_nested=/tmp/ct-test-$$/sub/tmux.sock
-# Only test nested /tmp path if it does not already exist.
-if [ ! -e "/tmp/ct-test-$$" ]; then
-  trap 'rm -rf "$T" "/tmp/ct-test-$$"' EXIT
-  make_sock "$ct_nested"
-  env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_nested,1,0" TMUX_PANE=%1 PATH="$T/spy:$PATH" \
-    bash "$script" set working "nested"
-  [ ! -e "$T/spy.log" ] || fail "nested /tmp/ct-*/sub/tmux.sock was allowed: $(cat "$T/spy.log")"
-  ct_single=/tmp/ct-test-$$/tmux.sock
-  make_sock "$ct_single"
-  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_single,7,0" TMUX_PANE=%2 \
-    bash "$script" set idle
-  [ -s "$T/tmux.log" ] || fail "single-segment /tmp/ct-*/tmux.sock was refused"
-fi
+ct_nested=$SOCKET_FIXTURE/sub/tmux.sock
+make_sock "$ct_nested"
+env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_nested,1,0" TMUX_PANE=%1 PATH="$T/spy:$PATH" \
+  bash "$script" set working "nested"
+[ ! -e "$T/spy.log" ] || fail "nested /tmp/ct-*/sub/tmux.sock was allowed: $(cat "$T/spy.log")"
+ct_single=$SOCKET_FIXTURE/tmux.sock
+make_sock "$ct_single"
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM -u CONVEYOR_TERM_SOCKET TMUX="$ct_single,7,0" TMUX_PANE=%2 \
+  bash "$script" set idle
+[ -s "$T/tmux.log" ] || fail "single-segment /tmp/ct-*/tmux.sock was refused"
 
 # Bug caught: wrong-owner sockets must be rejected when not owned by the current user.
 # Non-root cannot chown temp sockets in $TMPDIR; run the real [ -O ] check when UID is 0.
@@ -152,7 +150,7 @@ if real_tmux=$(command -v tmux 2>/dev/null); then
   fifo=$T/personal.fifo
   mkdir -p "$T/personal"
   mkfifo "$fifo"
-  trap 'env -u TMUX "$real_tmux" -N -S "$personal_sock" kill-server >/dev/null 2>&1 || true; rm -rf "$T" "/tmp/ct-test-$$"' EXIT
+  trap 'env -u TMUX "$real_tmux" -N -S "$personal_sock" kill-server >/dev/null 2>&1 || true; socket_finish' EXIT
   env -u TMUX CONVEYOR_TERM=1 CONVEYOR_TERM_SOCKET="$alt_sock" CONVEYOR_TERM_TMUX_BIN="$real_tmux" \
     "$real_tmux" -S "$personal_sock" -f /dev/null start-server \; \
     set-option -s exit-empty off \; set-option -gw remain-on-exit on \; \

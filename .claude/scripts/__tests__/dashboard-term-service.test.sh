@@ -18,10 +18,11 @@ SCRIPT=$HERE/../dashboard_term_service.sh
 # shellcheck source=.claude/scripts/__tests__/dashboard-term-service.guards.sh
 . "$HERE/dashboard-term-service.guards.sh"
 
-T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/cts.XXXXXX)" && pwd -P)
 REAL_TMUX_PID=''
 ENSURE_TMUX_SOCK=''
-FAKE_CT_DIRS=()
+# shellcheck source=.claude/scripts/__tests__/socket_fixture.sh
+. "$HERE/socket_fixture.sh"
+socket_test_dirs '/macos/home&mac/Library/Caches/conveyor-term/tmux.sock'
 cleanup() {
   if [ -n "$ENSURE_TMUX_SOCK" ]; then
     env -u TMUX tmux -N -S "$ENSURE_TMUX_SOCK" kill-server >/dev/null 2>&1 || true
@@ -30,11 +31,7 @@ cleanup() {
     kill -TERM "$REAL_TMUX_PID" 2>/dev/null || true
     wait "$REAL_TMUX_PID" 2>/dev/null || true
   fi
-  local p
-  for p in "${FAKE_CT_DIRS[@]+"${FAKE_CT_DIRS[@]}"}"; do
-    rm -rf "$p"
-  done
-  rm -rf "$T"
+  socket_finish
 }
 trap cleanup EXIT
 

@@ -32,7 +32,7 @@ touch "$STUB/resumed"
 EOF
   # A private ledger reset the CPU budget at the end of the build.
   fx_in 'if ! p_darwin; then
-    budget=$(mktemp -d /tmp/conveyor-budget.XXXXXXXX) || exit 1
+    budget=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-budget.XXXXXXXX") || exit 1
     export CONVEYOR_GUARD_STATE=$budget
   fi
   session "$FXWT" brief
