@@ -1347,6 +1347,8 @@ Below the plan's spending cap, **Retry last turn** replaces **Stop**.
 If the CLI still runs, Conveyor refuses the retry. Choose **Stop** to stop the CLI.
 **Retry last turn** runs an unanswered turn again on the same plan. If you changed the **Planner** menus in the open plan, the retry uses that seat. You pay for the new run.
 Click **Stop** beside the planner run or review round to end it. Both can run at the same time.
+The Board sends **Stop** right away, even if it could not refresh the list. The host checks
+the plan revision and the run or round number. A newer run or round keeps running.
 You still pay for work already done. Only an admin can start, retry or stop a run.
 
 The confirmation dialog opens in the center of the screen and keeps your place on the page.

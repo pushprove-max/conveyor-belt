@@ -21,7 +21,7 @@
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea, #plan-budget-edit, #plan-budget-continue, #plan-budget-dialog button, #plan-budget-dialog input').forEach((b) => {
-      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
+      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
     });
     if (box.childNodes.length) studio.prepend(box);
   }

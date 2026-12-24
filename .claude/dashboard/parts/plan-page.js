@@ -192,7 +192,7 @@
     ? [h('p', 'board-from plan-shared', 'This plan spends the same Claude usage limit as the cards.')] : []);
   // ---- the one bar of the page: the armed action's confirmation, the selected plan's live jobs, and the last answer ----
   const plansIn = (r) => (Array.isArray(r.list) ? r.list.filter((p) => p && typeof p === 'object' && typeof p.id === 'string') : []);
-  // The plan an action is armed on, in words: a resume's or a stop's own plan, a start's newest plan.
+  // The plan an action is armed on, in words: a resume's own plan, a start's newest plan.
   function revWords(list, id) {
     const p = (Array.isArray(list) ? list : []).find((x) => x && typeof x === 'object' && (id ? x.id === id : true));
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
@@ -246,7 +246,9 @@
     dr.discardConfirm = false;
     dr.startError = '';
     if (!dr.armed && !dr.note) return;
-    dr.armed = null; dr.note = null; rebar();
+    dr.note = null;
+    window.PLAN_ACTIONS.dropArm(dr);
+    rebar();
   }
   function disarm() {
     const dr = draftOf(view.repo), from = dr.armed?.from;
@@ -263,27 +265,24 @@
     paint();
     view.ctx.focusQuiet(document.getElementById('plan-confirm'));
   }
-  // Confirm and run: the plan list read again first (the one kept may be up to READ_MS old), then the armed action sent
-  // only while the plan it was armed on keeps its rev there (paint drops it, and says why, when it does not). An action
-  // disarmed or armed anew while the list is read is not sent.
+  // Navigation can dismiss a dialog, but the confirmed request belongs to its original project.
   function confirm() {
-    const { repo } = view, dr = draftOf(repo), a = dr.armed;
+    const origin = view, { repo } = origin, dr = draftOf(repo), a = dr.armed;
     if (!a || dr.busy) return;
-    const r = readOf((a.act === 'start' && a.repo) || repo);
-    dr.busy = true; dr.note = null;
+    const target = a.act === 'start' ? a.repo : repo, r = readOf(target);
+    const sent = { brief: dr.brief, record: dr.record };
+    Object.assign(dr, { sending: a, armed: null, busy: true, note: null });
     paint();
-    reread((a.act === 'start' && a.repo) || repo).then(() => {
-      dr.busy = false;
-      if (dr.armed !== a) return redraw(repo);
-      if (r.failed) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans again, so it sent nothing: ${r.failed}` }; return redraw(repo); }
-      if (a.act === 'start') {
-        const problem = a.repo !== targetRepoOf(dr, view) ? 'The target project changed.' : window.PLAN_START.startProblem(dr, a.repo, r, view);
-        if (problem) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: problem }; return redraw(repo); }
-      } else if (r.readOnly || view?.missingHost) { dr.armed = null; return redraw(repo); }
-      if (a.act === 'file') dropStaleArm(dr, r);
-      if (dr.armed !== a || !CT().planArmedLive(a, r.list)) return redraw(repo);
-      dr.armed = null;
-      send(repo, a);
+    reread(target).then(() => {
+      let problem;
+      if (origin.machine !== view.machine || window.PLAN_ACTIONS.hostMissing(target, view.hostRepos)) problem = 'The host or project changed.';
+      else if (a.act === 'start' && target !== targetRepoOf(dr, origin)) problem = 'The target project changed.';
+      else if (a.act === 'start') problem = window.PLAN_START.startProblem(dr, target, r, view);
+      const tone = problem || r.failed || r.readOnly ? 'bad' : 'warn';
+      problem ||= armProblem(dr, a, r);
+      if (!problem) return send(repo, a, sent);
+      Object.assign(dr, { busy: false, sending: null, note: { word: 'not sent', tone, text: problem } });
+      redraw(repo);
     });
   }
   const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
@@ -295,12 +294,11 @@
     const round = Number(started[2]);
     if (Number.isSafeInteger(round)) note.forRound = { id: a.id, round };
   }
-  function send(repo, a) {
+  function send(repo, a, sent) {
     const { ctx } = view, dr = draftOf(repo), postRepo = (a.act === 'start' && a.repo) || repo;
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
     const tell = (word, tone, text) => { dr.note = { word, tone, text }; };
-    const sent = { brief: dr.brief, record: dr.record };
-    dr.busy = true; dr.note = null;
+    Object.assign(dr, { sending: a, armed: null, busy: true, note: null });
     if (a.act === 'file') { dr.filingPending = true; tick(); }
     redraw(repo);
     ctx.post(path, Object.assign({ repo: postRepo }, a.body))
@@ -308,7 +306,9 @@
       .then(({ ok, status, t }) => {
         if (!ok) {
           if (a.retryRun) (dr.refusedRetry ||= {})[a.id] = a.retryRun;
-          return tell('refused', 'bad', t || `The server answered ${status}.`);
+          const why = t || `The server answered ${status}.`;
+          if (a.act === 'stop' && window.PLAN_LIST.isLostReply({ status })) return tell('unknown', 'bad', `Check the plan before you retry. ${why}`);
+          return tell('refused', 'bad', why);
         }
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
@@ -321,6 +321,8 @@
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
         dr.filingPending = false;
+        dr.sending = null;
+        if (a.act === 'stop') redraw(repo);
         await reread(postRepo);
         dr.busy = false;
         redraw(view.repo);
@@ -452,7 +454,7 @@
   function customize(id, s) {
     const x = decOf(id), was = x && x.D.staleNotice(x.p, x.st);
     if (!x || !x.d || !x.D.custom(x.st, x.d, s, x.p)) return;
-    if (!was && x.D.staleNotice(x.p, x.st)) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
+    if (!was && x.D.staleNotice(x.p, x.st)) { x.dr.note = null; window.PLAN_ACTIONS.dropArm(x.dr); paint(); } else edited();
   }
   // Action act with body, armed with label on the planRev of the plan in view; more: other keys of the action.
   function armNewest(act, body, label, more = {}) {
@@ -591,7 +593,8 @@
   function screen(name, id = null, stage) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', armed: null, budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    window.PLAN_ACTIONS.dropArm(dr);
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     if (id) followLive(view.repo);
     paint();
@@ -632,7 +635,7 @@
         screen('work', plan.id, 2);
         ctx.focusInto(document.getElementById('plan-question'));
       },
-      review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
+      review: () => { dr.note = null; window.PLAN_ACTIONS.dropArm(dr); dr.reviewOpen = true; paint(); },
       update: () => armOn('update-issue', plan, `Replace the body of GitHub issue ${repo}#${plan.issueNum} with the decisions and draft.`),
       resolve: (body, label) => {
         const wantsQueue = Boolean(plan.filing?.queue && !plan.filing?.queued);
@@ -692,20 +695,22 @@
       }
     }
   }
+  function armProblem(dr, a, r) {
+    if (r.failed) return `The Board could not read the plans again, so it sent nothing: ${r.failed}`;
+    if (r.readOnly) return 'Read only. An admin can change plans.';
+    if (!CT().planArmedLive(a, r.list)) return `The plan changed since you armed "${a.label}" (now ${revWords(r.list, a.id)}). Arm it again.`;
+    if (a.act === 'file') {
+      const plan = CT().planInView(r.list, a.id);
+      const gate = window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, a.id), a.body, Boolean(r.noRelease));
+      if (!gate.ok) return `File is no longer armed: ${gate.why}`;
+      if (a.body.queue === true && r.noRelease) return `File and queue is no longer armed: ${gate.queueWhy}`;
+    }
+  }
   function dropStaleArm(dr, r) {
     dropStaleNote(dr, r);
-    // A drop says why before the bar's answer, never in its place: that answer (a preflight's refusal, say) may show
-    // nowhere else on the page.
-    const drop = (text) => { dr.note = dr.note ? { ...dr.note, text: `${text} ${dr.note.text}` } : { word: 'not armed', tone: 'warn', text }; dr.armed = null; };
-    const ar = dr.armed?.act === 'start' && dr.armed.repo ? readOf(dr.armed.repo) : r;
-    if (ar.readOnly || (ar.failed && !dr.busy)) dr.armed = null;
-    if (dr.armed && !CT().planArmedLive(dr.armed, ar.list)) drop(`The plan changed since you armed "${dr.armed.label}" (now ${revWords(ar.list, dr.armed.id)}). Arm it again.`);
-    if (dr.armed?.act === 'file') {
-      const plan = planOf(view.repo);
-      const gate = plan && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), dr.armed.body, Boolean(r.noRelease));
-      if (!gate?.ok) drop(`File is no longer armed: ${gate?.why || 'No plan open.'}`);
-      else if (dr.armed.body?.queue === true && r.noRelease) drop(`File and queue is no longer armed: ${gate.queueWhy}`);
-    }
+    if (!dr.armed) return;
+    const text = armProblem(dr, dr.armed, dr.armed.act === 'start' ? readOf(dr.armed.repo) : r);
+    if (text) window.PLAN_ACTIONS.dropArm(dr, text);
   }
   function listFormEl(h, ctx, repo, dr, seat) {
     const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
@@ -733,10 +738,7 @@
     if (running) window.PLAN_LIST.lockRun(form);
     return form;
   }
-  const stopFor = (dr, r) => (p, s) => {
-    dr.armed = { act: 'stop', id: p.id, rev: CT().planRevOf(r.list, p.id), label: `Stop plan ${p.id}, ${s.what}`, body: { ...s.body, rev: p.planRev } };
-    confirm();
-  };
+  const stopFor = (dr, r) => window.PLAN_ACTIONS.stopButton(view, dr, r, button, send);
   function studioEl(ctx, repo, dr, r, plan) {
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
@@ -936,7 +938,10 @@
     const same = sameView(el, next.repo, global, machine, next.d);
     const lostHost = Boolean(view && next.missingHost && !view.missingHost);
     if (lostHost) window.PLAN_ACTIONS.dropLive(draftOf(next.repo));
-    if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false, budgetDialog: null });
+    if (lostHost || (view && !same)) {
+      const prev = Object.assign(draftOf(prevRepo), { discardConfirm: false, budgetDialog: null });
+      window.PLAN_ACTIONS.dropArm(prev, null, draftOf(next.repo));
+    }
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
     view = { el, ctx, ...next, data, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };

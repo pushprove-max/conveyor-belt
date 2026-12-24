@@ -299,7 +299,7 @@
         window.PLAN_ACTIONS.tick(row, ctx);
       }
       const stop = window.CT_SHELL.planStops(plan).find((s) => s.body.round === round.n);
-      if (stop) row.append(api.button(h, stop.word, 'btn btn-sm', 'plan-review-stop', dr.busy, () => api.stop(plan, stop)));
+      if (stop) row.append(api.stop(plan, stop, 'plan-review-stop', stop.word));
     } else row.append(api.button(h, 'Open review', 'btn btn-sm', 'plan-review-open', false, api.review));
     return row;
   }

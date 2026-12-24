@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { deliver, settle, seen, full, cases, cssAt } from './dashboard-view.helpers.mjs';
+import { deliver, settle, seen, full, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -61,8 +61,20 @@ test('Stop review must name the running round and disappear after it ends', asyn
   const running = { ...PLAN, round: { ...ROUND, round: 2, state: 'running', findings: [], previousP0: 1 } };
   const stopped = { ...PLAN, round: { ...running.round, state: 'stopped', reason: 'stopped by plan stop' } };
   const w = await page(running);
+  // A failed poll used to lock both Stop controls even with a known review target.
+  $(w, '#plan-document').click();
+  w.plansReply = () => ({ ok: false, status: 503, text: async () => 'Host busy' });
+  advance(w, 2000);
+  await settle();
+  assert.ok($(w, '#plan-retry'));
+  const banner = () => $(w, `#plan-stop-review-${PLAN.id}`);
+  const review = () => $(w, '#plan-review-stop');
+  assert.equal(banner().disabled, false);
+  assert.equal(review().disabled, false);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([w.planPosts.some((x) => /\/stop$/.test(x.url)) ? stopped : running]) });
-  $(w, `#plan-stop-review-${PLAN.id}`).click();
+  review().click();
+  assert.equal(review().textContent, 'Stopping…');
+  assert.equal(banner().textContent, 'Stopping…');
   await settle(); await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 2, rev: PLAN.planRev } }]);
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');

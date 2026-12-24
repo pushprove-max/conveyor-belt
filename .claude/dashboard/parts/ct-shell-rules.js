@@ -773,7 +773,7 @@
     return p ? `${p.id}@${p.planRev}` : '';
   }
   // A changed revision, a trashed plan or a newer plan for a start cancels confirmation. Even at the same revision,
-  // a stop needs the same live run or round and a retry needs an unanswered turn below the cap.
+  // a retry needs the same unanswered turn below the cap.
   function planArmedLive(armed, list) {
     if (!obj(armed) || armed.rev !== planRevOf(list, armed.id)) return null;
     if (!armed.id) return Array.isArray(list) && list.some((p) => p?.live) ? null : armed;
@@ -782,9 +782,7 @@
     if (armed.act === 'resume') {
       if (planAtCap(p) || armed.retryRun !== planDeadRun(p)) return null;
       if (!armed.retryRun && (p.live || !planResumable(p))) return null;
-    } else if (p.live && armed.act !== 'stop') return null;
-    if (armed.act === 'stop' && !planStops(p).some(({ body }) =>
-      body.run === armed.body?.run && body.round === armed.body?.round)) return null;
+    } else if (p.live) return null;
     return armed;
   }
   const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;

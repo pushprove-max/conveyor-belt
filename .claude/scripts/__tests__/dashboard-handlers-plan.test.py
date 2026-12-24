@@ -16,6 +16,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import HM, F, calls, ds, fresh_control
+from dashboard_plan_limits import PlanLimits
 
 ID = '0123456789ab'
 PW2 = 'ana horse battery'
@@ -89,7 +90,7 @@ def mockup_get(text):
     return f'{MOCKUP_GET}&sha256={hashlib.sha256(text.encode()).hexdigest()}'
 
 
-class PlanRoutes(unittest.TestCase):
+class PlanRoutes(PlanLimits):
     def setUp(self):
         dh.fresh()
         dh.control_setup()
@@ -106,23 +107,6 @@ class PlanRoutes(unittest.TestCase):
         for pid in dh.lines(os.path.join(F, 'runner-pid')):
             with contextlib.suppress(OSError, ValueError):
                 os.kill(int(pid), signal.SIGKILL)
-
-    def launch_limits(self, cap=None):
-        """run_script with each limit it is asked for kept in the list returned; cap: the limit it is run with instead,
-        so a case of a hang does not wait the production limit out."""
-        asked, real = [], ds.run_script
-
-        def run(argv, limit, **k):
-            asked.append(limit)
-            return real(argv, limit if cap is None else cap, **k)
-        patch = mock.patch.object(ds, 'run_script', run)
-        patch.start()
-        self.addCleanup(patch.stop)
-        return asked
-
-    def assert_under_handler_timeout(self, asked, what):
-        self.assertTrue(asked and all(x < ds.Handler.timeout for x in asked),
-                        f'{what}: run_script was asked for limits {asked}, not each under the handler timeout of {ds.Handler.timeout} s')
 
     def assert_nothing_ran(self, what):
         self.assertEqual(calls(), '', f'{what}: the host was asked {calls()!r}')
@@ -396,8 +380,11 @@ class PlanRoutes(unittest.TestCase):
             r = dh.post(path, body, self.adm)
             self.assertEqual(r.status, 400, f'round_refused: POST {path} {body} answered {r!r}')
         self.assert_nothing_ran('bad_round_runs_nothing')
+        # A run's shorter timeout cut off the reply during the review's 120 s shutdown window.
+        limits = self.launch_limits()
         r = dh.post(path, {'repo': 'sample', 'rev': 3, 'round': 2}, self.adm)
         self.assertEqual(r.status, 200, f'stop_round: POST stop with round 2 answered {r!r}')
+        self.assertGreater(limits[-1], 120)
         self.assertIn(f'CONVEYOR_MAIN={HM} plan stop {ID} --rev 3 --round 2', calls().splitlines(), f'round_sent: the host was asked {calls()!r}')
 
     def test_preflight_answers_with_the_validators_own_refusal(self):
@@ -556,8 +543,10 @@ class PlanRoutes(unittest.TestCase):
             r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': run}, self.adm)
             self.assertEqual(r.status, 400, f'bad_run_refused: POST stop with run {run!r} answered {r!r}')
         self.assert_nothing_ran('bad_bodies_run_nothing')
+        limits = self.launch_limits()
         r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}, self.adm)
         self.assertEqual(r.status, 200, f'stop_run_200: POST stop with run 2 answered {r!r}')
+        self.assertEqual(limits, [ds.PLAN_STOP_LIMIT], 'ordinary runs must not wait for review shutdown')
         self.assertTrue(calls().endswith(f'plan stop {ID} --rev 3 2'), f'stop_names_its_run: the host was asked {calls()!r}')
 
     def test_a_launch_that_hangs_is_cut_at_its_limit(self):

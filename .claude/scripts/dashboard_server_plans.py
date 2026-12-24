@@ -68,6 +68,7 @@ PLAN_FINDING = re.compile(r'F[1-9][0-9]{0,5}')  # a finding's id, as prvreview()
 PLAN_ROUND_MAX = 999999  # the highest review round `plan decide --round` takes, and its highest --decided (prvdecide())
 PLAN_READ_LIMIT = 20  # seconds a list or a log read may take
 PLAN_STOP_LIMIT = 60  # a stop ends the run's CLI and drops its worktree
+PLAN_REVIEW_STOP_LIMIT = 135  # prvhalt waits up to 120 s before escalation and worktree cleanup
 PLAN_PREFLIGHT_LIMIT = 120  # a preflight checks each issue of the batch and reads gh's repository
 PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
 PLAN_LOG_LINES = 200  # the most events one log read gives; the page reads on from the cursor it is given
@@ -721,7 +722,8 @@ class Plans:
             given = ''.join(shot['data'] + '\n' for shot in shots) + body.get('message', '')
         if act == 'edit':
             given = json.dumps({k: body[k] for k in ('markdown', 'issues')}, separators=(',', ':'), ensure_ascii=False)
-        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body, rec[3]), PLAN_LIMITS[act], given)
+        limit = PLAN_REVIEW_STOP_LIMIT if act == 'stop' and 'round' in body else PLAN_LIMITS[act]
+        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body, rec[3]), limit, given)
         if run is None:
             return None
         if act == 'copy' and not PLAN_ID.fullmatch(run.stdout.strip()):

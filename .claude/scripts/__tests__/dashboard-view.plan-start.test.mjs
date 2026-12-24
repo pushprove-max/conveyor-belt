@@ -235,6 +235,22 @@ test('All projects keeps the issue and notes edited while Refine is in flight', 
   assert.equal($(w, '#gh-refine-note').value, 'Keep the date filter');
 });
 
+test('Start must not erase edits made before its confirmation read returns', async () => {
+  const w = await page('?tab=plan');
+  let release;
+  w.plansReply = () => new Promise((done) => { release = done; });
+  type(w, '#plan-brief', 'Plan A');
+  $(w, '#plan-start').click();
+  type(w, '#plan-brief', 'Plan A and B');
+  assert.deepEqual(w.planPosts, []);
+  w.plansReply = reply([]);
+  release(w.plansReply());
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => p.body.message), ['Plan A']);
+  $(w, '#plan-back').click();
+  assert.equal($(w, '#plan-brief').value, 'Plan A and B');
+});
+
 test('a brief edited while Start plan is in flight keeps the edit when the start is taken', async () => {
   const w = await page('?tab=plan', { sample: [FAILED] });
   $(w, '#plan-back').click();
@@ -318,28 +334,86 @@ test('a plan that answered has no Run turn again', async () => {
   assert.ok(!$(w, `#plan-rerun-${PLAN.id}`));
 });
 
-test('Stop run and Stop review target only the open plan and refuse replacement jobs even at the same rev', async () => {
+test('Stop bypasses a pending poll, survives navigation and shows host refusal for a replacement run', async () => {
   const live = { ...PLAN, state: 'running', round: { state: 'running', round: 2 } };
   const other = { ...live, id: 'ba9876543210' };
-  const w = await page('?tab=plan', { sample: [live, other] });
+  const w = await page('?tab=plan', { sample: [live, other] }, twoProjects());
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${live.id}`).click();
   assert.ok(!$(w, `#plan-stop-${other.id}`));
-  const stop = async (prefix, next) => {
-    const target = $(w, '#plan-stop-' + prefix + live.id);
-    assert.equal(target.textContent, 'Stop');
-    w.plansReply = () => reply([next, other])();
-    target.click();
-    await settle(); await settle();
+  const fetch = w.fetch, stop = `api/plans/${live.id}/stop`;
+  let poll, finish;
+  w.plansReply = (url) => url.includes('repo=sample') ? new Promise((done) => { poll = done; }) : reply([])();
+  w.fetch = (url, opt) => {
+    if (url !== stop) return fetch(url, opt);
+    w.planPosts.push({ url, body: JSON.parse(opt.body) });
+    return new Promise((done) => { finish = done; });
   };
-  await stop('', live);
-  assert.deepEqual(w.planPosts[0].body, { repo: 'sample', run: 1, rev: 1 });
-  const newer = { ...live, run: 3 };
-  await stop('', newer);
-  await stop('review-', { ...newer, round: { state: 'running', round: 4 } });
+  advance(w, 2000);
+  assert.ok(poll);
+  const run = () => $(w, `#plan-stop-${live.id}`);
+  const review = () => $(w, `#plan-stop-review-${live.id}`);
+  run().click();
+  assert.deepEqual(w.planPosts, [{ url: stop, body: { repo: 'sample', run: 1, rev: 1 } }]);
+  assert.equal(run().textContent, 'Stopping…');
+  assert.equal(review().textContent, 'Stop');
+  $(w, '#plan-document').click();
+  $(w, '[data-act="steer-project"][data-project="widgetshop"]').click();
+  await settle();
+  assert.equal($(w, '.plan-studio').dataset.repo, 'widgetshop');
+  $(w, '[data-act="steer-project"][data-project="sample"]').click();
+  await settle();
+  assert.equal(run().textContent, 'Stopping…');
+  finish({ ok: false, status: 409, text: async () => 'run 1 is not the live run (run 3 is); nothing stopped' });
+  await settle();
+  assert.match(barText(w), /refused.*nothing stopped/);
+  const newer = { ...live, run: 3, round: { state: 'running', round: 4 } };
+  w.plansReply = reply([newer, other]);
+  poll(reply([live, other])());
+  await settle(); await settle();
   assert.equal(w.planPosts.length, 1);
   assert.match($(w, '.plan-studio').textContent, /run 3, is running/);
   assert.match($(w, '.plan-studio').textContent, /review round 4, is running/);
+  // A timeout must not look like a refusal or wait for reconciliation to show a warning.
+  w.plansReply = () => new Promise((done) => { poll = done; });
+  review().click();
+  assert.deepEqual(w.planPosts[1].body, { repo: 'sample', round: 4, rev: 1 });
+  finish({ ok: false, status: 504, text: async () => 'Host did not answer' });
+  await settle();
+  assert.match(barText(w), /unknown.*Check the plan before you retry.*Host did not answer/);
+  assert.ok(review().disabled);
+  poll(reply([{ ...newer, round: { ...newer.round, state: 'stopped' } }, other])());
+  await settle();
+  assert.equal(review(), null);
+});
+
+test('switching steps during the confirmation read must not silently drop a confirmed retry', async () => {
+  const w = await page('?tab=plan', { sample: [FAILED] });
+  let release;
+  w.plansReply = () => new Promise((done) => { release = done; });
+  $(w, `#plan-rerun-${PLAN.id}`).click();
+  $(w, '#plan-confirm').click();
+  $(w, '#plan-document').click();
+  assert.ok($(w, '#plan-document-view'));
+  assert.deepEqual(w.planPosts, [], 'retry still requires a fresh list');
+  w.plansReply = reply([{ ...PLAN, run: 2, state: 'running' }]);
+  release(reply([FAILED])());
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/resume`]);
+});
+
+test('leaving an unconfirmed retry by step or project must say which action was dropped', async () => {
+  const w = await page('?tab=plan', { sample: [FAILED] }, twoProjects());
+  const retry = () => $(w, `#plan-rerun-${PLAN.id}`).click();
+  retry();
+  $(w, '#plan-document').click();
+  assert.match(barText(w), /did not send .*Run the last turn/);
+  retry();
+  $(w, '[data-act="steer-project"][data-project="widgetshop"]').click();
+  await settle();
+  assert.equal($(w, '.plan-studio').dataset.repo, 'widgetshop');
+  assert.match(barText(w), /did not send .*Run the last turn/);
+  assert.deepEqual(w.planPosts, []);
 });
 
 test('A changed host or read-only refresh cannot send a pending retry', async () => {
@@ -350,6 +424,7 @@ test('A changed host or read-only refresh cannot send a pending retry', async ()
   next(w, d);
   await settle();
   assert.ok(!$(w, '#plan-confirm'), 'the old host owned the confirmation');
+  assert.match(barText(w), /did not send .*Run the last turn/);
   retry();
   w.plansReply = () => ({ ...reply([FAILED])(), headers: { get: () => 'read' } });
   $(w, '#plan-confirm').click();

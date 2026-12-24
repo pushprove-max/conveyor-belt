@@ -259,6 +259,14 @@
     }
     return null;
   }
+  function dropArm(dr, text, visible = dr) {
+    if (!dr.armed) return;
+    text ||= `The Board did not send “${dr.armed.label}”.`;
+    // Keep the bar's answer, which may show nowhere else on the page.
+    const note = visible.note;
+    visible.note = note ? { ...note, text: `${text} ${note.text}` } : { word: 'not armed', tone: 'warn', text };
+    dr.armed = null;
+  }
   function noteRow(h, ctx, dr, api) {
     const row = h('div', 'plan-bar-row');
     row.setAttribute('role', dr.note.tone === 'bad' ? 'alert' : 'status');
@@ -479,12 +487,22 @@
     if (summary) text.append(' · ', ctx.text.fill(h('span', 'plan-activity-inline'), summary, '', new Set(), 'why'));
     return text;
   }
+  function stopButton({ ctx, repo, missingHost }, dr, r, button, send) {
+    return (plan, s, id = s.id, word = 'Stop') => {
+      const a = dr.sending;
+      const pending = a?.act === 'stop' && a.id === plan.id && a.body.rev === plan.planRev
+        && a.body.run === s.body.run && a.body.round === s.body.round;
+      const off = Boolean(dr.busy || r.readOnly || missingHost);
+      return button(ctx.h, pending ? 'Stopping…' : word, 'btn btn-sm', id, off,
+        () => send(repo, { act: 'stop', id: plan.id, body: { ...s.body, rev: plan.planRev } }));
+    };
+  }
   function bannerAction(h, ctx, plan, dr, r, s, api) {
     const off = Boolean(dr.busy || r.failed || r.readOnly);
     const refused = dr.refusedRetry?.[plan.id];
     const actBtn = dr.open === plan.id && CT().planRetryOnly(plan, s.body.run, refused ? { id: plan.id, run: refused } : null)
       ? retryButton(h, ctx, plan, off, api, dr)
-      : api.button(h, 'Stop', 'btn btn-sm', s.id, off, () => api.stop(plan, s));
+      : api.stop(plan, s);
     actBtn.setAttribute('aria-description', s.what + ' of ' + plan.id);
     return actBtn;
   }
@@ -643,5 +661,5 @@
       budgetAddsRow(h, ctx, api, dialog, input, state, plan, spent, hasCap, off), actions, error);
     return dialog;
   }
-  window.PLAN_ACTIONS = { banners, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, discardDialog, resumeArm, draftArm };
+  window.PLAN_ACTIONS = { banners, stopButton, bar, barTone, barDismissible, barOffScreen, tick, el, nameOf, titleOf, hostMissing, projectChip, otherProjects, moveState, resolveView, spendAmount, spendOf, spendTip, budgetDefault, parseBudgetUsd, budgetDialog, openBudget, closeBudget, submitBudget, briefPreview, keepEvents, started, dropLive, dropArm, discardDialog, resumeArm, draftArm };
 })();
