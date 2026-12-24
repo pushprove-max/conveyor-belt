@@ -139,7 +139,7 @@ hiddencard() { # <s.txt's content in the card's change> [again|''] [<store>] [<c
     eval "$(declare -f block | sed "1s/^block /realblock /")" # and the real block()
     settle() { return 0; }; redbrief() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 0; }; mutstep() { return 0; }
-    orderfix() { :; }; giveway() { :; }; turnfree() { :; }; cardland() { go=end; return 0; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
+    orderfix() { :; }; giveway() { :; }; cardland() { go=end; return 0; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
     session() { printf "%s" "$2" > "$T/$CASE/prompt"; printf "%s" "$5" > "$T/$CASE/delta"; echo "{}"; }
     block() { printf "%s" "$4" > "$T/$CASE/block"; go=end; }; keepbody() { :; }
     '"${4:-}"'
@@ -469,9 +469,25 @@ t_hiddenfiledshut() {
     || fail "with #11 shut, hiddenlast 7 c12 12 did not read #12 as the last part (want last=0), or hiddenlast 7 c11 11 read #11 as the last part with #12 open (want last=1): $(cat "$T/$CASE/run.out")"
 }
 
+# A last part that passed the hidden files used to start Test over after an unrelated landing.
+t_hiddensplitpass() {
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  hiddencard seven '' hiddenparts 'c=c2 n=0 issue=$(cat "$T/$CASE/part2.json")
+    record c1 0 closed ok "$(jq -cn --arg r "$SHUT" "{reason: \$r}")"
+    echo "{}" > "$wt.ready" && tested "$wt" || exit 3
+    cardland() {
+      echo other > other.txt && git add other.txt && git commit -qm "main moves" || exit 3
+      locked land "$c" "$n" "$wt" "part 2" "{}" || exit 4
+      go=landed
+    }'
+  [ "$RC" = 0 ] && [ "$(git -C "$R" show main:s.txt)" = seven ] \
+    && jq -se 'map(select(.card == "c2" and (.step == "test" or .step == "landed"))) |
+      length == 2 and .[0].hidden.pass and .[1].passedOn != null' "$ST/cards.jsonl" >/dev/null \
+    || fail "the last part lost its hidden pass after main moved: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: two concurrent split parts of #7 (with hidden.json) both enter cardtest() while the other is open
-# (HIDDENAT=1), so both skip hiddentest(). When c1 lands onto main (M0 -> M1), landone() granted REFIT to c2 and
-# turnchecks() skipped hiddenbegin()/hiddentest(), letting c2 land and close #7 with zero hidden tests run.
+# so both skip hiddentest(). If c1 lands first, c2 must run the hidden files before it can close #7.
 t_hiddensplitrefit() {
   local l cm
   setup "[$(issue 7 2026-01-01)]"
@@ -480,24 +496,22 @@ t_hiddensplitrefit() {
   hiddenparts
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'cd "$R" || exit 9
-    releasewait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+    redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
     lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; treecheck() { :; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; mutstep() { return 0; }
     orderfix() { :; }; testrulespass() { :; }; checked() { return 0; }; mutsession() { printf "%s" "$7"; }
     session() { printf "%s" "$5" > "$T/$CASE/delta"; echo "{}"; }
     block() { printf "%s" "$4" > "$T/$CASE/block"; go=end; }; keepbody() { :; }
-    landwait() { [ "$c" = c2 ] && [ ! -e "$T/$CASE/landed1" ] || return 0; : > "$T/$CASE/landed1"
+    releasewait() { [ "$c" = c2 ] && [ ! -e "$T/$CASE/landed1" ] || return 0; : > "$T/$CASE/landed1"
       git -C "$T/$CASE/wt1" commit -qm "part 1" && git -C "$R" merge -q --ff-only "$(git -C "$T/$CASE/wt1" rev-parse HEAD)" \
         && record c1 0 landed ok "{\"sha\": \"$(git -C "$R" rev-parse HEAD)\"}"; }
     c=c2 n=0 wt=$FXWT issue=$(cat "$T/$CASE/part2.json") sprompt="Build the issue." br="" parsecheck="" tmain="" away="" docpass="" mk=""
     tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" fileup="" cwaived="" me=$BASHPID
     cmsg=$'"'"'part 2\n\nSplit part of #7'"'"'
-    echo "{\"pid\":$me,\"paths\":[\"s.txt\"]}" > "$FXWT.claim" && tested "$FXWT" && readyput "$FXWT" . || exit 3
-    go=end; cardlanding; echo "go=$go tfix=$tfix"
-    ! turnon > /dev/null || echo "turn held"'
+    echo "{\"pid\":$me,\"paths\":[\"s.txt\"]}" > "$FXWT.claim" && echo "{}" > "$FXWT.ready" || exit 3
+    go=end; cardlanding; echo "go=$go tfix=$tfix"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'go=next tfix=1' ] \
-    || fail "c2 did not refuse REFIT, settle onto c1, and fail hidden tests into a fix round: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
-  [ ! -e "$ST/cards/land.turn" ] || fail "the landing turn was left held: $(cat "$ST/cards/land.turn")"
+    || fail "c2 did not settle onto c1, and fail hidden tests into a fix round: $(cat "$T/$CASE/run.out" "$T/$CASE/block" 2>&1)"
   [ "$(git -C "$R" show main:p1.txt 2>&1)" = one ] && [ "$(git -C "$R" show main:s.txt 2>&1)" = six ] \
     || fail "c2 landed without passing #7's hidden tests, or c1 did not land: $(git -C "$R" log --oneline)"
   [ "$(jq -sc 'map(select(.card == "c2" and ((.step == "land" and .result == "refused") or .step == "fit")) | "\(.step) \(.result) \(if .step == "fit" then .fitKind else .reason end)")' "$ST/cards.jsonl")" = '["land refused stale","fit ok clean"]' ] \

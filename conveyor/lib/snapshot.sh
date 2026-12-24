@@ -71,8 +71,8 @@
 # belt: every open card, then every card that has landed and is not yet pushed with its issue closed (landed true;
 #   its step is push or issue, and it takes no builder slot; with the rule "Push when a card lands" off, a card whose
 #   commit is not pushed is not among them: landed lists it, its track labelled "Landed, waiting for Push landed"): step (brief, build, review, fix, tests, landing: the one in progress, the one its live record names while that runs; proof while a bug card's new tests run on main's code without its fix, proofs(); waiting while it waits
-#   on a same-file card, never the landing it waits to begin; not a wait read before that card began to wait on this one: waitof(), pylib/snapshot/snapbelt.py), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict, a wait for a release run and the checks of a landing turn (landturn(), lib/claim.sh) too: offcaps(), pylib/snapshot/livefiles.py), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
-#   of the card it gave up its land turn to while it is fitted, reviewed, fixed or tested again: giveway(); for a card
+#   on a same-file card, never the landing it waits to begin; not a wait read before that card began to wait on this one: waitof(), pylib/snapshot/snapbelt.py), offCap (true while the card lands, in its land step and not waiting: the one kind of open card that the loop's count against the card cap leaves out; false for the rest, a landing rebuilt after a conflict, a wait for a release run too: offcaps(), pylib/snapshot/livefiles.py), waitsOn (that card's {card, issue, state}, else null), gaveWay (the issue
+#   of the card it gave way to while it is fitted, reviewed, fixed or tested again: giveway(); for a card
 #   with no issue, issue 0, that card's name, else its title, from its live or retried records; else null),
 #   gaveWayFixing (it gave that turn up for the fix of its failed tests), review (the number of
 #   the review in progress, else null; it can pass `of`, the 3 of the review rule, after a landing conflict or a test
@@ -113,7 +113,7 @@
 #   ended), label what it is doing ("review 2 of 3", "fix after review 1", "filing follow-ups", "rebuilding after a
 #   conflict", and after the landing "pushing", "push failed; it is tried again", "waiting for GitHub to close the
 #   issue"; "Landed, waiting for Push landed", at null, while push is off and its commit is not pushed; after a passed
-#   review "checking that the change still fits main", "lint" or "waiting for the landing turn", on Land with ready:
+#   review "checking that the change still fits main", "lint" or "waiting for the release", on Land with ready:
 #   true, and lastReview {round, verdict}; "between steps", at null, for a card past its build with no step in work;
 #   "rebuilding after a conflict" on Build with back: true, and back {reason}, while the card rebuilds or ports), since when that began (the live record's at while it runs), reason why Push failed (the push's error, or the issue left open), files a test
 #   run's {run, of}, with now {file, at} the file that runs now and when it began (session.sh watch()), tests its cases {done, of, failed} (null when its command said no count: a line

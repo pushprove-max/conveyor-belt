@@ -11,7 +11,7 @@
 
 # Bug it catches: a main-red fix card (c7) that went on because another open card (cother) held the case it fails on
 # main (redelse(), from the real cardfailed()) landed though cother was shut after its waits (`reading fresh`, just
-# before landturn()), main unchanged: no card was left to fix the case. cother is shut there by the real shut(), under
+# before land()), main unchanged: no card was left to fix the case. cother is shut there by the real shut(), under
 # the records' lock; the real land() must refuse c7 (REDGONE), main must not move, and c7 must lose its ready mark and
 # go round to run its tests again (go=again). The run's own steps around the verdicts are stubbed, as in
 # t_mainredfailclaim (mainredhold.test.sh).
@@ -50,7 +50,7 @@ t_h2docspush() {
     redbrief() { :; }; settle() { return 0; }; lintgate() { return 0; }; contractgate() { return 0; }; began() { :; }
     checks() { return 1; }; block() { echo "block $4"; }; tmain=""
     echo "{\"issue\": 7}" > "$FXWT.ready"; parsecheck=1
-    c=c7 n=7 br="" wt=$FXWT sprompt="" issue="" docpass=$(cardpatch "$FXWT" ":(exclude)*.md")
+    c=c7 n=7 br="" wt=$FXWT sprompt="" issue="" docs=$(cardpatch "$FXWT" ":(exclude)*.md") docpass=$(git -C "$FXWT" rev-parse HEAD)
     cardlanding'
   [ "$(tr '\n' , < "$T/$CASE/push" 2>/dev/null)" = "parse,push," ] \
     || fail "the push hook of a docs-only rebuild did not run once, after the parse check: $(cat "$T/$CASE/push" "$T/$CASE/run.out" 2>&1)"

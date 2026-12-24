@@ -142,7 +142,7 @@ t_pmsuitehost() {
 t_pmsnapshot() {
   local w=$T/$CASE/cards/c7 s
   pmsetup; touch "$STUB/red"; pmwt c7 'echo two > src/a.txt'
-  # The real cardlanding() records the line, called as card() calls it. Stand-ins: settle() gives it its landing turn
+  # The real cardlanding() records the line, called as card() calls it. Stand-ins: settle() claims its files
   # (0); cardtest() runs only its own run, the real tests() and slowtests(), as cardtest() does for a card on its own
   # (its landing gates, product checks and batch are other cases' work); cardland() ends the pass after the line.
   # shellcheck disable=SC2016 # expanded in fx_in's shell

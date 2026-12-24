@@ -1,19 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """The state of the claims (lib/claim.sh says what a claim is and how a card waits): each card's claim (<card>.claim
-in the cards folder), the landing turn (land.turn) and the order of the cards that wait on one card (after). claim.sh decides what a card waits on; this module writes what follows via exclusive temp files and atomic replacement, under the lock on the card records file (locked(), lib/records.sh): claim.sh holds
+in the cards folder) and the order of the cards that wait on one card (after). claim.sh decides what a card waits on; this module writes what follows via exclusive temp files and atomic replacement, under the lock on the card records file (locked(), lib/records.sh): claim.sh holds
 it as it runs this module, and a Python caller names that file (lock=) for the call to take it (pylib/locks.py).
 Usage: state.py <command> <cards folder> <arg>...
   read <path>                                claimread() (lib/claim.sh): prints the claim JSON object, empty if missing
   live <card>                                claim()'s other live claims (live()), its files the JSON list on stdin
   claim <card> <worktree> <pid> <kh> <kn> <away> <apart>   the end of claim(); on stdin its files' JSON list, its wait
   giveway <card> <worktree> <kind> <cap>     giveway(); kind fixing, fix, red or empty. Exit 1: it did not give way
-  turnon                                     the card that has the landing turn; exit 1 when none, 3 when unsafe/corrupt
-  turntake <card> <pid>                      turntake(); exit 1 when another card has the turn
-  turnfree <card>                            turnfree()
   waiting <card>                             each card waits() names: the cards orderfix() reads readysince() of
   orderfix <card> <order> <ms> <rdy>         orderfix(), the card records on stdin
-Exit 2 on a call this module does not understand, naming the argument; 1 when a file could not be read or written
-(for turnon: 1 when none has it, 3 when land.turn or its claim is unsafe or corrupt).
+Exit 2 on a call this module does not understand, naming the argument; 1 when a file could not be read or written.
 """
 import contextlib
 import functools
@@ -29,11 +25,11 @@ from ..tables import flushed
 from .args import DIGITS, ID, KIND, NUM, PID, Refused, js, pair, rdyarg, word
 
 NONE = {"for": []}  # claim()'s give-way of a card that did not give way
-LIMIT = 1_048_576  # max bytes for one .claim or land.turn record
+LIMIT = 1_048_576  # max bytes for one .claim record
 
 
 class UnsafeState(OSError):
-    """A claim or landing-turn file is unsafe (symlink, FIFO, hard link, oversized) or corrupt."""
+    """A claim file is unsafe (symlink, FIFO, hard link, oversized) or corrupt."""
 
 
 def locking(f):
@@ -188,92 +184,12 @@ def claim(cards, card, wt, pid, paths, wait, kh, kn, away, apart):
             put(p, c)
 
 
-def _turn_pid(t):
-    p = t.get("pid")
-    if isinstance(p, str) and p.isascii() and p.isdigit():
-        p = int(p)
-    if not isinstance(p, int) or isinstance(p, bool) or p <= 0:
-        raise UnsafeState("land.turn: invalid pid")
-    return p
-
-
-def _load_turn(cards):
-    """land.turn as a validated dict, or None when missing; raises UnsafeState when unsafe or corrupt."""
-    t = load(os.path.join(cards, "land.turn"), strict=True)
-    if t is None:
-        return None
-    c = t.get("card")
-    if not isinstance(c, str) or not ID.fullmatch(c):
-        raise UnsafeState("land.turn: invalid card")
-    p = _turn_pid(t)
-    s = t.get("started")
-    if s is not None and (not isinstance(s, str) or not s):
-        raise UnsafeState("land.turn: invalid started")
-    return {"card": c, "pid": p, **({"started": s} if s is not None else {})}
-
-
-@locking
-def turnon(cards):
-    """The card that has the landing turn: its process runs (matching started when recorded) and its claim is a regular
-    file. None when no card has it; raises UnsafeState when land.turn or its claim is unsafe or corrupt."""
-    t = _load_turn(cards)
-    if t is None or not alive(t["pid"], t.get("started")):
-        return None
-    try:
-        with nofollow.directory(cards) as fd:
-            os.close(nofollow.open_regular(fd, t["card"] + ".claim", label="claim state"))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as exc:
-        raise UnsafeState(str(exc)) from exc
-    return t["card"]
-
-
-@locking
-def turntake(cards, card, pid):
-    """The landing turn taken by card, recording process start identity when available; False when another card has it."""
-    if turnon(cards) not in (None, card):
-        return False
-    st = procs.started(pid)
-    put(os.path.join(cards, "land.turn"), {"card": card, "pid": pid, **({"started": st} if st else {})})
-    return True
-
-
-@locking
-def turnfree(cards, card, pid=None, started=None):
-    """card's landing turn ended: land.turn removed when it names card and matches the recorded owner identity."""
-    t = _load_turn(cards)
-    if t is None or t["card"] != card:
-        return False
-    if pid is not None and t["pid"] != pid:
-        return False
-    ts = t.get("started")
-    if ts is not None:
-        if started is not None:
-            if started != ts:
-                return False
-        elif procs.started(t["pid"]) != ts:
-            return False
-    try:
-        with nofollow.directory(cards) as fd:
-            os.unlink("land.turn", dir_fd=fd)
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError) as exc:
-        raise UnsafeState(str(exc)) from exc
-    return True
-
-
 @locking
 def giveway(cards, card, wt, kind, cap):
     """giveway() of lib/claim.sh (its comment says when a card gives way): False when it did not give way. A give-way
     of kind red goes past the cap."""
     p = wt + ".claim"
     c = load(p, strict=True)
-    if c is not None:
-        turnfree(cards, card, pid=c.get("pid"), started=c.get("started"))
-    else:
-        turnfree(cards, card)
     s = kind == "red"
     if s and c is not None and c.get("away") is True:
         c[kind] = True
@@ -357,28 +273,15 @@ def read_cmd(p):
     return 0
 
 
-def turnon_cmd(cards):
-    c = turnon(cards)
-    return show([c]) if c else 1
-
-
-def turnfree_cmd(cards, card):
-    turnfree(cards, card)
-    return 0
-
-
 FIXED = "conveyor: card {} lands after card {}: the order of the cards that wait on card {} is fixed as it starts its Test step"
 CALLS = {  # each command: its count of arguments, and its call, which gives the exit code
     "read": (1, lambda d, a: read_cmd(a[0])),
     "claim": (7, lambda d, a: claim(d, word(a[0], "card"), a[1], int(word(a[2], "pid", PID)), *pair(sys.stdin.read()),
                                     js(a[3], "kh", dict), js(a[4], "kn", dict), js(a[5], "away", dict), js(a[6], "apart", list)) or 0),
     "live": (1, lambda d, a: print(dumps(live(d, word(a[0], "card"), js(sys.stdin.read(), "paths", list)))) or 0),
-    "turnon": (0, lambda d, a: turnon_cmd(d)),
     "orderfix": (4, lambda d, a: show(FIXED.format(x, y, a[0]) for x, y in orderfix(
         d, word(a[0], "card"), js(a[1], "order", list), float(word(a[2], "ms", NUM)) if a[2] else None, rdyarg(a[3]), records()))),
     "giveway": (4, lambda d, a: 0 if giveway(d, word(a[0], "card"), a[1], word(a[2], "kind", KIND), int(word(a[3], "cap", DIGITS))) else 1),
-    "turntake": (2, lambda d, a: 0 if turntake(d, word(a[0], "card"), int(word(a[1], "pid", PID))) else 1),
-    "turnfree": (1, lambda d, a: turnfree_cmd(d, word(a[0], "card"))),
     "waiting": (1, lambda d, a: show(c["card"] for c in claims(d, word(a[0], "card")) if waits(c, a[0]))),
 }
 
@@ -394,7 +297,7 @@ def main(argv):
         return 2
     except UnsafeState as e:
         print(f"claim state: {argv[0]}: {e}", file=sys.stderr)
-        return 3 if argv[0] == "turnon" else 1
+        return 1
     except OSError as e:
         print(f"claim state: {argv[0]}: {e}", file=sys.stderr)
         return 1

@@ -30,8 +30,7 @@ landed or already-fixed card keeps its card record as it is.
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
 changes nothing and names that lane. The cap counts every card of the project on the belt, a card of `conveyor.sh land-branch` too, in any step: its brief, build, fix, review (with the
 judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
-card that waits at its landing claim on another card still counts, and so does a card that runs its checks in its
-landing turn: it waits for room under the cap before they start. A card whose landing fails (main moved, a conflict)
+card that waits at its landing claim on another card still counts. A card whose landing fails
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and
 prints that it waits for room. The fix card of a red main does not wait: it goes on at once. `conveyor.sh shut`
 ends a card that waits for room. `conveyor.sh control stop` ends it too, but not a card that has filed the slices of its issue: that card goes on after the stop and finishes. A card that waits on such a card at its claim can lend its room to it: when its own
@@ -40,11 +39,9 @@ time the belt can hold more cards than the cap. The machine's test slots (the ho
 `testSlots`) limit tests apart from the cap. These waits count:
 
 - a wait at the landing claim on a card that changes the same files,
-- a wait at the land step for the card that has the landing turn,
 - a wait in the Test step for main to change, when main is red.
 
-Each card lands alone, with its own commit on main. A card that comes to its landing while another card has the
-landing turn waits for that card to land, then lands ([One card at a time](../docs/cards.md#one-card-at-a-time)).
+Each card lands alone, with its own commit on main ([One card at a time](../docs/cards.md#one-card-at-a-time)).
 
 A card that waits for its seat's CLI counts against the cap too. The loop picks a new card only while the count is
 under the cap, so waiting cards use up its space. Two picks go past a full cap: a card that others wait on, once
@@ -1473,7 +1470,7 @@ run has its `start` lines marked `before: "review"` too.
 A step line of a card that waited holds `waits`: one `{name, sec}` for each name, with the seconds of all its waits of
 that name added together. The names are `slot`, the `wait` of a `test` line, `judge`, the `judge.sec` of a `review`
 line, and the name of each wait the engine noted for the card since its line before: `cards` (on a card that changes
-the same files), `turn` (for the landing turn), `main` (for main to change), `machine` (for the machine hold or the
+the same files), `main` (for main to change), `machine` (for the machine hold or the
 repair lane), `cap` (for room under the card cap) and `proof` (the bug-card proof check). The `start` line of the
 Test or Land step holds the `waits` noted before it. Other `start` lines never hold `waits`, a `start` line with
 `waitFor` too, so the waits noted before them go on the next line. A card that did not wait has no `waits` on its
@@ -3808,17 +3805,14 @@ blocks.
 
 Every card lands alone: one card at a time lands, with its own commit on main and its own landed line.
 A card is ready once its review gave a GO and its own product checks and changed tests passed. A card that waits on
-another card (for its files or for the landing turn) runs no lint, checks or tests while it waits: it runs its Test
+another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
 step once, at its turn, on main after that card landed. When a card starts its
 Test step (`orderfix()`, `lib/claim.sh`), the order of the cards that wait on its files is fixed: the claim of each one
 names the card it lands after (`after`), and it waits on that card while that card has a live claim and has not given
 way, whatever card goes first by the rules below. A ready card is the one exception (a ready card lands first): a
 waiting card whose tests passed on the change it holds, before the tests of that card passed, gets no place in the
 order, and goes past that card at its next claim. A card whose tests pass after it got its place goes past that card
-too. One card at a time has the landing turn: the card that main moved under after its tests passed takes it to fit
-its change onto main and land (below), and holds it until it lands, gives way, waits at its claim, blocks or fails a
-run. A card that comes to its landing while another card has the turn waits for that card to land, holding nothing,
-and then lands. Two ready cards with no shared file land one after the other, each in its own landing turn. The pack
+too. Two ready cards with no shared file land one after the other. The pack
 setting `landBatch` is no longer used: a pack that still has it loads with no error and lands each card alone, and
 `conveyor.sh doctor` prints `note: landBatch is no longer used` until you take it out of the pack.
 
@@ -3830,15 +3824,12 @@ being the card that took its turn, or that card's name when it has no issue; hov
 change onto main or fixes its failed tests while it waits. Its live record names that card too (gaveWay). A card that has given way 3 times keeps its next turn,
 but not while it waits for main to change when main is red.
 
-A pass stands when main moves. A card's tests are not run again only because main moved. When main moved since its
-checks and tests ran (while it was away, during its tests or before its landing), its change is put on main as it is
-then. When it applies there unchanged, or merges there three-way with no conflict (the same added and removed lines;
-only the lines around them moved), its product checks run again and it lands on the tests it already passed. This is
-also true when the cards that landed since use a test file that its change also uses. A split part whose parent issue
-has `hidden.json`, and any card whose pre-push hook names `CONVEYOR_PUSH_GATE`, do not take the landing turn: each gets
-a `land` line refused as `stale`, moves onto main, and runs its Test step again there so hidden tests and push checks
-run on the moved commit. A change a session had to rework
-to fit is reviewed and tested again. A change confined to the Markdown files that conflicted can keep its test pass. A card
+When main moves, Conveyor fits and lands a passed change under one claim lock. The same added and removed
+lines keep their passes for lint, product checks, `test.checkCommand` and tests. A clean three-way merge must
+also pass the parse check. The `landed` line names the base of the pass in `passedOn` when it differs from the
+parent of the commit. A split part must first pass the hidden tests it owes. A card under `CONVEYOR_PUSH_GATE`
+keeps its pass and the hook still runs at push. A change a session had to rework to fit is reviewed and tested
+again. A change confined to the Markdown files that conflicted can keep its test pass. A card
 whose test files were merged keeping both sides is tested again. If the change no longer applies to main, it is fitted onto main as before.
 Two changes that each passed alone can fail together. The card's tests do not run again to find this. The failure shows
 on main, as main red, and the main-red fix card fixes it.

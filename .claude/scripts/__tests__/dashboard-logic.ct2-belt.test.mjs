@@ -13,7 +13,7 @@ const R = win.BELT_RULES;
 const NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
 const track = (label, land = {}) => ({ label, steps: NAMES.map((name, i) => (i === 4 ? { name, state: 'now', ...land } : { name, state: i < 2 ? 'done' : 'todo' })) });
 
-// Bug it catches: landwait() (lib/claim.sh) writes a live waits.on, so the snapshot gives the row step "waiting", and
+// Bug it catches: an old landing record with waits.on gives the row step "waiting", and
 // the row said "Waiting on #N" in place of "Waiting for the landing turn" that its track names.
 test('waitWords: a landing-turn wait says the track\'s words; a same-file wait names the card it waits on', () => {
   const on = { issue: 12, state: 'landing' };

@@ -1391,9 +1391,8 @@ const verdicts = (rs: Review[]): Seg[][] => rs.map(r => {
   return [{ t: rs.length > 1 ? `R${r.round} ` : '', d: true }, { t: r.verdict || 'no verdict', c: r.verdict === 'GO' ? C.ok : C.you }, ...(f ? [{ t: ` ${f}`, c: C.you }] : [])]
 })
 
-// A card that waits for the landing turn, as the card that has it: by that card's ID in the tables (idOf: `#1590`,
-// `fu #1590`, `red 19e3b6e`), not by the card id the engine's live text holds: at its land step (landwait(),
-// lib/claim.sh) or queued for the next batch at its claim. The card is the snapshot's waitsOn when it names that card
+// Older snapshots name the holder of the landing turn at Land or in the queue for the next batch.
+// Show its ID in the tables (idOf: `#1590`, `fu #1590`, `red 19e3b6e`). Use waitsOn when it names that card
 // id; the live text streams in between snapshots, so waitsOn can still name the card that had the turn before: then
 // the belt's card of that id (belt), else the card id alone (idOf: `card 8`). null for any other
 // live text. The ID comes first and the kind of wait next (`lands` or `next`): WORKER ACTIVITY cuts the text before

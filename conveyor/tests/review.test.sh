@@ -163,7 +163,7 @@ t_unproven() {
     # 5. Last NO-GO with only UNPROVEN at depth cap (capnogounproven), on a clean Git worktree removed via Git.
     git -C "$R" worktree add -q --detach "$CARDS/c7cap" && echo two >> "$CARDS/c7cap/a.txt" && git -C "$CARDS/c7cap" add a.txt || rev_die "c7cap worktree failed"
     printf "%s\n" "UNPROVEN: b.txt may be read before it is written" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$CARDS/c7cap.review"
-    ( releasewait() { :; }; landwait() { :; }
+    ( releasewait() { :; };
       c=c7cap n=7 wt=$CARDS/c7cap issue=$CAPISSUE last=1 isfu=1 res=NO-GO merged="" earlier="" br="" mates=(); cardland )
     [ ! -e "$CARDS/c7cap" ] || git -C "$R" worktree remove --force "$CARDS/c7cap" 2>/dev/null
     rm -rf "$CARDS/c7cap".*; git -C "$R" worktree prune'
@@ -447,7 +447,7 @@ t_declinefailrun() {
   # kept one is shown to be the card's last.
   printf '%s\n' '[P2] [E1] a.txt:1 wrong word, seen again in review 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$FXWT.review"
   # shellcheck disable=SC2016 # expanded inside Zygote-backed fx_in
-  ISSUE=$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"') fx_in 'releasewait() { :; }; landwait() { :; }
+  ISSUE=$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"') fx_in 'releasewait() { :; };
     claim c7 "$FXWT" "$BASHPID" > /dev/null || exit 3
     c=c7 n=7 wt=$FXWT issue=$ISSUE last=1 isfu=1 res=NO-GO merged="" earlier="" br="" sprompt="" go="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" cwaived=""
     cmsg=$(jq -r .msg "$wt.ready"); cardland'

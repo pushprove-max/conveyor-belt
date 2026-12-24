@@ -9,7 +9,7 @@
 # HOLDSWAITS: which of a card's lines holds the waits noted for it (line(), append()): every line but a start line, and
 # the start line of the Test or Land step that no wait of its own opens (no waitFor), so the waits between a card's
 # last line and that step are on its start, as a review line holds its judge's wait. A start line of a wait (caphold(),
-# landwait(), releasewait()) holds none: its own wait is still open, noted on the card's next line.
+# releasewait()) holds none: its own wait is still open, noted on the card's next line.
 # shellcheck disable=SC2034 # HOLDSWAITS: read in lib/records.sh
 HOLDSWAITS='.step != "start" or ((.of | IN("test", "land")) and .waitFor == null)'
 waitopen() { # <card> <name>

@@ -449,7 +449,7 @@ where they are). The machine head in Machine Pulse shows the machine's name unde
 machine**, the machine's state as a chip, then two measures. **Slots** shows "N of M" with a bar under it: the slots
 that all projects use, of the machine's limit. With no limit for the machine, **Slots** shows only the count with no
 bar, and its hover text says there is no limit for the machine. A card that lands uses a slot, but **Cards building** does not count it against the card cap, so the two
-figures can differ. A card that runs its checks again in its landing turn counts while they run. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
+figures can differ. **Cost today** shows today's cost of every project. A chip such as "2 steps have no price"
 follows when steps have no price. Point at a measure to read its full words.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the cost measure shows "$412.30 of
 $800.00" with a bar, and the **Cost today** tile shows "of $800.00" after its figure. On a desktop the name, the state
@@ -3526,7 +3526,7 @@ issue number, as a link, and the issue title.
 - After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
   wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
   shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
-  "Checking that the change still fits main", "Lint", "Waiting for" and what it waits for (the landing turn, room
+  "Checking that the change still fits main", "Lint", "Waiting for" and what it waits for (room
   under the card cap or the release), or "Waiting on a card that changes the same files". The Test step stays to come
   until its tests run.
 - When lint finds problems and the lint fix has not started yet, the row says "Lint: fix starts" on the step that

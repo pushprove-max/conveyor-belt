@@ -1111,8 +1111,7 @@ relheld() {
 # (mainwait(), lib/mainred.sh). It goes on to land once the run has ended. Its wait opens with a start line of the land
 # step marked as this wait (waitFor: release): the snapshot shows a card's live record only after a start line of its
 # step, and stop (halt(), lib/run.sh) ends a card that waits, as nothing of its landing has begun. The landing itself
-# opens with its own start line (began(), card()), which holds the wait's seconds (waitnote() release, as landwait()
-# notes its turn).
+# opens with its own start line (began(), card()), which holds the wait's seconds (waitnote() release).
 releasewait() { # <card> <issue> <worktree>
   local at v ws
   relheld || return 0

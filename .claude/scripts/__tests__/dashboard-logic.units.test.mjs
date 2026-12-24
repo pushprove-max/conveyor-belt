@@ -22,6 +22,12 @@ test('Pulse distinguishes split parts without numbering unrelated cards or inval
   }
 });
 
+test('a same-file wait names the card that lands first without claiming a landing turn', () => {
+  const building = [{ step: 'waiting', waitsOn: { issue: 8 } }];
+  const { belt } = window.UNITS.read({ board: { data: { repo: 'one', building } } });
+  assert.equal(belt[0].command, '#8 lands first (same files)');
+});
+
 test('card ages use Board units and missing times do not show NaN', () => {
   const building = [{ pickedAt: new Date(Date.now() - 300000).toISOString() }, {}];
   const { belt } = window.UNITS.read({ board: { data: { repo: 'one', building } } });

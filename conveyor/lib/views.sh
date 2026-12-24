@@ -759,7 +759,7 @@ health() {
         | {card: $h, issue: ($r.issue // $o.issue // ($h | capture("-(?<n>[0-9]+)$").n | tonumber? ) // null),
            state: (if $r != null then (if $r.end then $r.end.step else $r.stage | if .step == "start" then .of else .step end end) elif $o then "queued" else "gone" end)};
     [$c[] | select(.end == null) | .card] as $open
-    # A card in its land step (its wait for the land turn, and the land; its landed line closes it, so its push is
+    # A card in its land step (its landed line closes it, so its push is
     # never here), while the loop runs, is not gone for its session process having ended: the loop does that work.
     # It is held to STUCK from its last line, as any step.
     | [$c[] | select((.card | IN($gone[])) and ($loop and .last.step == "start" and .last.of == "land" | not)) | .card] as $gone

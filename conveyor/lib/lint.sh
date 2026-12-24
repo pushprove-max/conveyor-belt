@@ -3,7 +3,7 @@
 # The lint check (docs/configuration.md, Lint): the pack's lint.commands, each run on the files of a change it reads,
 # and its result. Sourced, never run: by commands/lint.sh (conveyor.sh lint), commands/size.sh (lintsizelist), commands/heals.sh (lintsize, lintsizeentries and lintsizefiles, in healsfixsize()),
 # commands/doctor.sh (lintdoctor), commands/setup.sh (lintprobe), commands/retry.sh (lintrule) and lib/card.sh (the review and landing gates,
-# lintgate; turnchecks(), lib/claim.sh, runs lintrun() in a card's landing turn). It uses packget (lib/packread.sh) and the
+# lintgate). It uses packget (lib/packread.sh) and the
 # test slots (lib/slots.sh), sourced before it; lintratchet also uses depdirs (lib/push.sh) and CARDS (lib/paths.sh); lintgate
 # the card's steps (block, session, checked, record, giveway, cardpatch), which a card's shell has.
 #
@@ -669,7 +669,6 @@ lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/c
 # never landed on a busy belt), no command's triggers
 # or size exempt file, and no file a command without {files} reads. For a changed trigger, check every match of its
 # command. For a lint field edit, conservatively check every command's matches before reusing the pass.
-# A later run that finds the change red (turnchecks(), lib/claim.sh) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
 # LINTEDAS: <worktree>, a tab and the line lintpassed() last wrote, in the shell's own memory (lintedown(), lib/push.sh).
 lintpassed() { LINTEDAS=$1$'\t'$(printf '%s\t%s\t%s' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")") && printf '%s\n' "${LINTEDAS#*$'\t'}" > "$1.linted"; } # <worktree> <base> <lint field>
 lintstands() { # <worktree> <lint field>

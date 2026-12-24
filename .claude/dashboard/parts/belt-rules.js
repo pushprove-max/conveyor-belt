@@ -162,8 +162,8 @@
   }
   // The words of a belt row of card c in step waiting (the pill of panels/belt.js doing()). A wait its track names
   // (track.jq's label of a Test or Land start line with waitFor: "waiting for the landing turn", "waiting for room under
-  // the card cap", "waiting for the release") is said as the track says it: landwait() (lib/claim.sh) writes a live
-  // waits.on too, which makes its step waiting. Else it waits on a same-file card, and says which, with its state.
+  // the card cap", "waiting for the release") uses the track label. Old landing records can also have waits.on.
+  // Otherwise it waits on a same-file card, and says which, with its state.
   function waitWords(c) {
     const o = c && typeof c === 'object' ? c : {};
     const l = o.track && typeof o.track === 'object' ? o.track.label : null;

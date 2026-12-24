@@ -179,7 +179,6 @@ class Calls(Folder):
             (("orderfix", self.cards, "c7-7", "[]", "", "c8-8\t5\nc9-9 6"), "", "rdy line 2:"),
             (("orderfix", self.cards, "c7-7", "{}", "", ""), "", "order:"),
             (("giveway", self.cards, "c7-7", self.cards + "/c7-7", "later", "3"), "", "kind:"),
-            (("turntake", self.cards, "c7-7"), "", "usage"),
         ]
         for argv, stdin, named in cases:
             with self.subTest(argv=argv):
@@ -197,9 +196,8 @@ class Safety(Folder):
             return cs.main(list(argv)), out.getvalue(), err.getvalue()
 
     # Bug it catches: unrestricted open()/json.load() followed symlinks (including dangling ones), blocked on FIFOs,
-    # accepted hard links, and read unbounded files, while turnon collapsed unsafe/corrupt land.turn into exit 1
-    # (which claim.sh read as "no card holds the turn").
-    def test_load_put_turnon_and_read_reject_unsafe_files(self):
+    # accepted hard links, and read unbounded files.
+    def test_load_put_and_read_reject_unsafe_files(self):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         target = os.path.join(outside.name, "secret.claim")
@@ -250,25 +248,6 @@ class Safety(Folder):
         rc, _, _ = self.cli("read", self.cards, corrupt)
         self.assertEqual(rc, 1)
 
-        # turnon must exit 3 (distinct from 1 = no holder) on symlink, FIFO, corrupt JSON, or unsafe referenced claim.
-        lt = os.path.join(self.cards, "land.turn")
-        for name, setup_fn in (
-            ("symlink", lambda: os.symlink(target, lt)),
-            ("fifo", lambda: os.mkfifo(lt)),
-            ("corrupt", lambda: self.put("land.turn", "{bad")),
-            ("bad-pid", lambda: self.put("land.turn", {"card": "c1-1", "pid": "bad"})),
-            ("empty-started", lambda: self.put("land.turn", {"card": "c1-1", "pid": os.getpid(), "started": ""})),
-            ("sym-claim", lambda: self.put("land.turn", {"card": "sym", "pid": os.getpid()})),
-        ):
-            if os.path.lexists(lt):
-                os.unlink(lt)
-            setup_fn()
-            rc, _, err = self.cli("turnon", self.cards)
-            self.assertEqual(rc, 3, f"turnon did not exit 3 on unsafe land.turn ({name}): rc={rc} err={err}")
-            if name != "sym-claim":
-                with self.assertRaises(cs.UnsafeState):
-                    cs.turnfree(self.cards, "c1-1")
-
     # Bug it catches: put() wrote to predictable <path>.new paths, allowing a pre-planted symlink to redirect writes.
     def test_put_ignores_predictable_dot_new_and_leaves_none(self):
         outside = tempfile.TemporaryDirectory()
@@ -284,8 +263,7 @@ class Safety(Folder):
         self.assertEqual(self.get("c7-7.claim"), {"pid": os.getpid(), "paths": ["a.txt"], "held": True})
         self.assertEqual(os.stat(dest).st_mode & 0o777, 0o600)
 
-    # Bug it catches: checking PID liveness alone and releasing land.turn by card name alone lets a reused PID hold
-    # another card's claim or release an active card's landing turn.
+    # Bug it catches: checking PID liveness alone lets a reused PID hold another card’s claim.
     def test_start_identity_rejects_stale_pid_reuse(self):
         pid = os.getpid()
         real = procs.started(pid)
@@ -298,33 +276,6 @@ class Safety(Folder):
         self.put("c2-2.claim", {"pid": pid, "started": stale, "paths": ["b.txt"], "held": True})
         self.put("c3-3.claim", {"pid": pid, "started": "", "paths": ["c.txt"], "held": True})
         self.assertEqual([c["card"] for c in cs.claims(self.cards, "none")], ["c1-1"])
-
-        self.assertTrue(cs.turntake(self.cards, "c1-1", pid))
-        self.assertEqual(self.get("land.turn")["started"], real)
-        self.assertEqual(cs.turnon(self.cards), "c1-1")
-
-        # Stale started value simulating PID reuse cannot appear live or release the turn.
-        self.put("land.turn", {"card": "c1-1", "pid": pid, "started": stale})
-        self.assertIsNone(cs.turnon(self.cards))
-        self.assertFalse(cs.turnfree(self.cards, "c1-1"))
-        self.assertFalse(cs.turnfree(self.cards, "c1-1", pid=pid, started=real))
-        self.assertTrue(os.path.exists(os.path.join(self.cards, "land.turn")))
-
-        # Matching caller identity releases the turn; giveway preserves started and checks it on turnfree.
-        self.assertTrue(cs.turnfree(self.cards, "c1-1", pid=pid, started=stale))
-        self.assertFalse(os.path.exists(os.path.join(self.cards, "land.turn")))
-
-        self.assertTrue(cs.turntake(self.cards, "c1-1", pid))
-        self.put("c1-1.claim", {"pid": pid, "started": stale, "paths": ["a.txt"], "held": True, "gave": 0})
-        self.assertTrue(cs.giveway(self.cards, "c1-1", os.path.join(self.cards, "c1-1"), "", 3))
-        self.assertEqual(self.get("c1-1.claim")["started"], stale)
-        self.assertTrue(os.path.exists(os.path.join(self.cards, "land.turn")))
-
-        rc, _, err = self.cli("turnfree", self.cards, "c1-1")
-        self.assertEqual(rc, 0, f"turnfree exited {rc} when removing land.turn: {err}")
-        self.assertFalse(os.path.exists(os.path.join(self.cards, "land.turn")))
-        rc, _, err = self.cli("turnfree", self.cards, "c1-1")
-        self.assertEqual(rc, 0, f"turnfree exited {rc} when land.turn was already absent: {err}")
 
 
 if __name__ == "__main__":

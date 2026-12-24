@@ -27,7 +27,7 @@
 # has begun filing its follow-ups or landing (read past a fit's or lint's start line: stepline, lib/records.sh) is
 # left to finish: stopped there, it could leave filed issues with no landing. So is a card that has begun filing the slices of a split (splitcheck(), growcheck(): lib/slices.sh) or has
 # filed them: stopped, its issue would go back to the queue with its slices open. Under the lock, none of them can
-# begin either while this asks. A card that waits at its land step for a release run (releasewait(), lib/push.sh) or for another card's landing turn (landwait(), lib/claim.sh),
+# begin either while this asks. A card that waits at its land step for a release run (releasewait(), lib/push.sh),
 # or after a landing that failed waits for room under the cap (caphold(), lib/cardland.sh), or waits for its seat's CLI (seatwait(), lib/control.sh: its live record names the CLI, so a filed line before it does not spare it), has begun neither (it files its follow-ups only once it has landed), and ends (bug #1076:
 # left, it landed after the stop once the run ended), unless it has filed slices: then it is left to finish, and the stopped loop's turn lets it go from its wait for room
 # (capfree(), lib/cardland.sh, in turncount()). Each card that ends has its processes killed here, all of them (the card, its session or review, the timeout around it), and prints its card id.
@@ -100,8 +100,7 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # step. Only a card in its land step, not waiting on another card or on main, is left out of the loop's count against
 # the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
 # A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
-# away until its next step begins: those run before the landing. So does a card in its landing turn while its checks
-# run on main (landturn(), lib/claim.sh), until they pass; they start once it has room (capask(), lib/cardland.sh).
+# away until its next step begins: those run before the landing.
 # A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
 # lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its turn's timer.
 capmark() { # <card> <the step it begins>
@@ -869,7 +868,7 @@ run() { # [max-cards] [serve]
   # A push record a loop killed during its push left stays, for health to show it stale, until the next push writes its own (pushended(), lib/push.sh).
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
-  # A wake (wakeloop(), lib/control.sh, on control hold/release/now/order/resume/adopt/start/cap/guard/guard-5h/dep-guard/force/rules/unpin, preset apply/undo, an unheld retry, a filing, a card's end (cardrun()), a ready card queued (tcadd()), a card entering land (capmark()), or a card waiting for cap room (caphold()/capask())) is URG: it kills the turn's timer, as the turn's own end does,
+  # A wake (wakeloop(), lib/control.sh, on control hold/release/now/order/resume/adopt/start/cap/guard/guard-5h/dep-guard/force/rules/unpin, preset apply/undo, an unheld retry, a filing, a card's end (cardrun()), a ready card queued (tcadd()), a card entering land (capmark()), or a card waiting for cap room (caphold())) is URG: it kills the turn's timer, as the turn's own end does,
   # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
   trap 'nudged=$((${nudged:-0} + 1)); [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
