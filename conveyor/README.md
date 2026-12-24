@@ -3982,7 +3982,10 @@ When this machine has no `loop.json`, the loop does not run here, and `recordsNo
 `conveyor.sh foreman status` takes its building count from `recordsNow` when the snapshot
 has it. When `recordsNewer` is true, `conveyor.sh foreman status`, and the Board's Needs you and On the belt, say "as
 of <time>, the belt has changed since" and take their blocked and waiting cards from `recordsNow`, and the Board takes
-its building count from it too. When only `loop.json` changed, the Board shows the building count of the snapshot.
+its building count from it too. On the belt shows a card that landed in Push while it waits for a push or
+for its issue to close. A card that blocks or closes leaves the belt. These changes show before the next
+snapshot finishes. The Landed list, costs and test times wait for that snapshot.
+When only `loop.json` changed, the Board shows the building count of the snapshot.
 When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
 time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
 /pulse and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a

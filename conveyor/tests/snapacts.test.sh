@@ -8,6 +8,95 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
+
+# A closing line left a kept card in Landing and a fast pick in Queue. Only a second build
+# from the same records can check both views against the build's push and issue rules.
+t_snapendsnow() {
+  local n c t old=2026-11-01T00:00:00Z sha pushed status view got want yes
+  setup "$(for n in {1..13}; do issue "$n" 2026-11-01 P2; done | jq -sc '.[8].body = "Follow-up to #4"')"
+  echo '4 15' > "$STUB/subs"
+  fx_in 'names && printf %s "$YES"'
+  yes=$(<"$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$yes" ] || fail "no yes prefix"
+  pushed=$(git -C "$R" rev-parse HEAD)
+  # A later filing must not replay an old issue close after the issue reopened.
+  c=c20261101T000000-belt-13
+  keptline "$c" 13 picked "$old"
+  keptline "$c" 13 landed "$old" "{\"sha\":\"$pushed\",\"product\":true}"
+  keptline "$c" 13 pushed "$old"
+  keptline "$c" 13 issue "$old"
+  for n in {1..6}; do
+    c=c20261101T000000-belt-$n
+    keptline "$c" "$n" picked "$old"
+    keptline "$c" "$n" worktree "$old" '{"account":"one"}'
+    keptline "$c" "$n" test "$old" '{"result":"pass"}'
+  done
+  loop snapshot --fresh | jq -e '(.belt | length) == 6 and all(.belt[]; .step == "landing") and (.inFlight | length) == 6' >/dev/null \
+    || fail "the kept snapshot did not start with six cards in Landing"
+  snapback
+  git -C "$R" commit -q --allow-empty -m landing || fail "no commit waiting for push"
+  sha=$(git -C "$R" rev-parse HEAD)
+  local CONVEYOR_NOW=$EPOCHSECONDS
+  t=$(utcat "$CONVEYOR_NOW")
+  for n in {1..12}; do
+    c=c20261101T000000-belt-$n
+    if ((n > 6)); then keptline "$c" "$n" picked "$t"; fi
+    case $n in
+      1|7) keptline "$c" "$n" landed "$t" "{\"sha\":\"$sha\",\"product\":true}" ;;
+      2|8) keptline "$c" "$n" landed "$t" "{\"sha\":\"$pushed\",\"product\":true}"
+           keptline "$c" "$n" pushed "$t" ;;
+      3|9) if ((n == 3)); then
+             keptline "$c" "$n" split "$t" '{"result":"split","split":{"mode":"on","hash":"h","size":{"areas":1,"chars":100,"doneWhen":1,"files":1},"verdict":"split","why":"two changes","filed":[],"cards":["slice1","slice2"]}}'
+           fi
+           keptline "$c" "$n" closed "$t" ;;
+      4) keptline "$c" "$n" blocked "$t" '{"reason":"build failed"}' ;;
+      10) keptline "$c" "$n" blocked "$t" "$(jq -cn --arg r "${yes}page changes" '{reason:$r}')" ;;
+      5|11) keptline "$c" "$n" blocked "$t"
+            # Retry moves the block out of the active records before the build resumes.
+            tail -1 "$ST/cards.jsonl" >> "$ST/retried.jsonl"
+            sed '$d' "$ST/cards.jsonl" > "$ST/resumed" && mv "$ST/resumed" "$ST/cards.jsonl" || fail "retry failed"
+            keptline "$c" "$n" brief "$t" ;;
+      6|12) keptline "$c" "$n" landed "$t" "{\"sha\":\"$pushed\",\"product\":true}"
+            keptline "$c" "$n" blocked "$t" '{"filing":true,"reason":"filing failed"}'
+            keptline "$c" "$n" pushed "$t" ;;
+    esac
+  done
+  # A confirmed close must leave Open. A waiting split counts on the belt, and a changed
+  # release needs both bodies. Losing any of these used to drop or miscount held rows.
+  keptline c20261101T000000-belt-2 2 issue "$t"
+  keptline c20261101T000000-belt-13 13 filed "$t"
+  mkdir -p "$ST/released-bodies" && printf 'before' > "$ST/released-bodies/9.md" &&
+    jq --arg t "$old" --arg sum "$(sha256sum < "$ST/released-bodies/9.md" | cut -d' ' -f1)" \
+      '.held = [3,9] | .released["9"] = {at:$t, changed:"editor", sum:$sum}' "$ST/control.json" > "$ST/new" &&
+    mv "$ST/new" "$ST/control.json" || fail "could not hold the split and edited issues"
+  export CONVEYOR_NOW
+  snapkept > "$T/$CASE/read" && jq -e '.recordsNewer and .recordsNow.landed == 2 and
+    ([.belt[] | select(.step == "push") | .issue] | sort) == [1,7]' "$T/$CASE/read" >/dev/null || fail "the kept read missed a landing"
+  mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "no host"
+  status=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $T/$CASE/read" loop foreman status 2>&1)
+  [[ $status == *"#1 push"* && $status != *"#1 landing"* ]] || fail "foreman status kept the old landing: $status"
+  jq -e '(.open.count == 12) and any(.open.held[]; .issue == 13) and any(.open.issues[]; .issue == 3 and .countIn == "belt") and
+    any(.open.held[]; .issue == 9 and .parent == 4 and .changed.before == "before" and .changed.now == "Follow-up to #4") and
+    any(.open.held[]; .issue == 4 and .umbrella == [15]) and any(.needsYou.waiting[]; .issue == 10 and .sentence == "page changes")' "$T/$CASE/read" >/dev/null ||
+    fail "the correction lost a close, split, edited follow-up, umbrella or card waiting for a yes: $(jq -c '[.open.count,.open.held,.needsYou.waiting]' "$T/$CASE/read")"
+  # Losing the feed between build and read used to discard even the blocks Foreman reads from recordsNow.
+  mv "$ST/snapgh/issues" "$T/$CASE/feed" || fail "no issues feed to remove"
+  snapkept > "$T/$CASE/behind" 2> "$T/$CASE/error" &&
+    grep -q 'cannot update the kept snapshot' "$T/$CASE/error" &&
+    jq -e '.recordsNewer and (.recordsNow | .landed == 2 and any(.blocked[]; .issue == 4)
+      and any(.waiting[]; .issue == 10) and [.started[].issue] == [11])
+      and any(.belt[]; .issue == 11) and all(.belt[]; .issue != 7)' "$T/$CASE/behind" >/dev/null ||
+    fail "missing issues feed lost the records update or showed a finished pick at work: $(<"$T/$CASE/error")"
+  jq 'map(select(.number != 2))' "$STUB/issues.json" > "$STUB/open" && mv "$STUB/open" "$STUB/issues.json" || fail "could not close issue 2"
+  view='{belt: ([.belt[] | {card, step, landed, stepAt, states: [select(.landed) | .track.steps[].state]}] | sort_by(.card)),
+    counts: [.open.issues[] | {issue,countIn}], waiting: [.needsYou.waiting[] | {card,sentence}],
+    queue: (.queue | {next,order,holding,waiting,skipped,cards,red}), held: (.open.held | sort_by(.issue)), split: .open.split,
+    flight: ([.inFlight[].card] | sort), blocked: ([.needsYou.blocked[].card] | sort), unpushed: .health.unpushed,
+    working: ([.belt[] | select(.landed == false)] | length), landed: ([.belt[] | select(.landed)] | length)}'
+  got=$(jq -Sc "$view" "$T/$CASE/read") && want=$(snapfresh | jq -Sc "$view") && [ "$got" = "$want" ] \
+    || fail "closing lines disagree with the build: kept $got fresh $want"
+}
 
 # Self-heals review, two bugs of the acts of a kept belt row whose card has a line since the build. Bug 1: a card that
 # waited for room under the cap (shut takes it) and began landing since (shut refuses it) kept Stop, keep work and Start

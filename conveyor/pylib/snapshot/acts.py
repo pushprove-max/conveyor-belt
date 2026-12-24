@@ -449,17 +449,55 @@ def keptacts(cs):
     return out
 
 
+def endedrows(changed, st, kept, now, args):
+    """Run the build's belt rules on just the changed cards, without asking the tracker or building history."""
+    from .. import rowsview
+    from . import control, health, healthrun, records, rowsio, snapbelt, snapopen
+    from .assemble import closewait
+    from .facts import Facts, parse
+    from .issues import snapissues
+    from .release import relbodies
+    from .snapdefs import Snap
+
+    f = Facts(st, parse(args))
+    ctl = control(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"), records.ctlfacts(f))
+    wait = closewait(f)
+    if wait is None:
+        raise ValueError(f"{f.pack}: closeWait does not read")
+    _, yes, lintyes = f.names()
+    consts = rowsio.consts(f, yes, lintyes)
+    changed = [x for x in changed if x["card"] in now["ended"]]
+    rows = [r for r in rowsview.rows(changed, consts) if r["result"] != ""]
+    ahead, _, _ = healthrun.pushes(f, ctl, None, None)
+    hs = {"time": f.clockstr(), "unpushed": health.unpushed(changed, set(ahead)), "pushError": g(kept, "health", "pushError")}
+    op = g(kept, "open", "issues")
+    iss = None if op is None else [{"number": x["issue"]} for x in op if x["issue"] not in now["endClosed"]]
+    s = Snap({"hs": hs, "control": ctl, "all": [rows, []], "max": consts["max"], "iss": iss, "wait": wait,
+              "tt": {"tac": {}, "tid": {}}, "ow": f.get("owners") or [], "fu": f.text("labels.followup"),
+              "builtl": f.text("labels.built"), "prio": f.get("labels.priorities"), "nobenefit": f.o["nobenefit"],
+              "shuts": consts["shut"], "soff": [], "rb": relbodies(f, ctl)})
+    belt = {r["card"]: {"step": snapbelt.stepof(r, True, None), "stepAt": r["stepAt"], "landed": True,
+                        "track": s.track(r, s.perr)} for r in s.c if snapopen.pending(r)}
+    off = {r["issue"] for r in rows if r["card"] not in belt}
+    off.intersection_update(x["number"] for x in iss or [])
+    held = []
+    if off:
+        # The kept summary lacks bodies and sub-issues. snapacts supplies the local feed, so this cannot ask the tracker.
+        feed = snapissues(f)
+        if feed is None:
+            raise ValueError(f"{f.github}: cannot read the open issues for the kept snapshot")
+        held = [dict(snapopen.heldrow(s, x, {}, g(ctl, "held") or []), since=hs["time"]) for x in feed if x["number"] in off]
+    return {"endBelt": belt, "endHeld": held, "endCounts": {str(h["issue"]): snapopen.heldcount(h) for h in held},
+            "unpushed": health.withnames(hs["unpushed"], {r["card"]: r["name"] for r in rows})}
+
+
 if __name__ == "__main__":  # snapacts() (commands/snapshot.sh) runs it by PYMOD: the card lines on stdin, one a line
     import sys
 
-    from ..views import enc
-    from .jqv import loads
-    got = []
-    for t in sys.stdin:
-        try:
-            v = loads(t)
-        except ValueError:
-            continue
-        if isinstance(v, dict):
-            got.append(v)
-    print(enc(keptacts(got)))
+    from ..views import enc, records
+    got = records(sys.stdin.buffer.read())
+    out = {"acts": keptacts(got)}
+    if len(sys.argv) > 1:
+        with open(sys.argv[2], encoding="utf-8") as stream, open(3, encoding="utf-8") as now:
+            out.update(endedrows(got, sys.argv[1], json.load(stream), json.load(now), sys.argv[3:]))
+    print(enc(out))
