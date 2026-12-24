@@ -274,14 +274,14 @@ t_cliexitlimitclaude() {
   # (after the first write ends: this checks the max of the marks; t_cliexitlimitlock checks two writes at once);
   # each wait is recorded with the marks and whether the queue is held, and apihold()'s wait for the reset ends it
   # (the marks moved into the past), as two days pass without a real wait.
-  local clock='sleep() { case ${FUNCNAME[1]} in apitries) apimark 0 ;; apihold) ;; *) false ;; esac || { clocked "$@"; return; }
+  local clock='sleep() { case ${FUNCNAME[1]} in apirun) apimark 0 ;; apihold) ;; *) false ;; esac || { clocked "$@"; return; }
     jq -cn --arg f "${FUNCNAME[1]}" --arg s "$1" --slurpfile u "$APIERR" --argjson r "$(cat "$APIRESET" 2>/dev/null || echo 0)" --argjson q "$(apifresh && echo true || echo false)" "{f: \$f, s: (\$s | tonumber), u: \$u, r: \$r, q: \$q}" >> "$STUB/waits"
     [ "${FUNCNAME[1]}" != apihold ] || { echo 0 > "$APIERR"; echo 0 > "$APIRESET"; }; }; clocked() { command sleep "$@"; }; ' # sleep: the virtual clock above; any other wait is the engine's own, passed on
   fx_in "$clock"'ctlread >/dev/null 2>&1 && seat fix >/dev/null 2>&1 && seatready fix "${SEAT_V[fix]}" >/dev/null 2>&1 || :; session "$FXWT" "Fix the findings." fix fix; echo "rc=$?"'
   [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] \
     || fail "a fix session that hit the usage limit was not run again: $(wc -l < "$STUB/sessions") sessions, $(cat "$T/$CASE/run.out")"
   # The waits: the backoff, then apihold() for the reset, over a day ahead, still the queue's mark after the other 429.
-  jq -se 'length == 2 and .[0].f == "apitries" and .[1].f == "apihold" and .[1].s > 86400 and .[1].q
+  jq -se 'length == 2 and .[0].f == "apirun" and .[1].f == "apihold" and .[1].s > 86400 and .[1].q
     and (.[1].u[0] >= .[1].r) and (.[1].r - now > 86400)' "$STUB/waits" >/dev/null \
     || fail "a fix session that hit a weekly limit two days from its reset did not wait for it, or another card's 429 ended the queue's wait: $(cat "$STUB/waits" 2>&1) $(cat "$T/$CASE/run.out")"
 }
@@ -298,7 +298,7 @@ t_cliexitapiback() {
   printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"num_turns":1,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}' > "$STUB/r429.json"
   echo 'cat "$STUB/r429.json"; exit 1' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  local clock='sleep() { case ${FUNCNAME[1]} in apitries | apihold) echo 0 > "$APIERR" ;; *) command sleep "$@" ;; esac; }; ' # sleep: a virtual clock, no real wait in the backoff or the queue's hold; any other wait is the engine's own
+  local clock='sleep() { case ${FUNCNAME[1]} in apirun | apihold) echo 0 > "$APIERR" ;; *) command sleep "$@" ;; esac; }; ' # sleep: a virtual clock, no real wait in the backoff or the queue's hold; any other wait is the engine's own
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in "$clock"'ctlread >/dev/null 2>&1 && seat fix >/dev/null 2>&1 && seatready fix "${SEAT_V[fix]}" >/dev/null 2>&1 || :; session "$FXWT" "Fix the findings." fix fix > "$T/$CASE/reason"; echo "rc=$?"; cp "$FXWT.spent" "$T/$CASE/spent"
     turncards() { jq -c --slurpfile s "$T/$CASE/spent" -n "{card: \"c1-7\", issue: 7, step: \"blocked\", time: (now - 3600 | todate), spent: \$s[0]}"; }

@@ -94,8 +94,8 @@ t_codexstop() {
 # refused; a subagent is let through; apply_patch, Codex's file tool, goes unscreened. session() is called as card()
 # calls it for a build, on the card's settings (cardsettings()): what Codex is given needs no loop run.
 t_codexlaunch() {
-  command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
   cxsetup; fx_wt : b.txt one; local wt=$FXWT g
+  guardnode
   # The host's own test slots folder, which is not under /tmp's default one.
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$T/$CASE/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
   # The calls, one a line: the tool and its input, as Codex names them. The test run asks for a larger heap than the
@@ -284,7 +284,7 @@ t_codexapiswitch() {
   # shellcheck disable=SC2016 # expanded in the codex stub
   echo 'echo x >> "$STUB/cx-tries"; echo "API Error: 429 https://demo:pw123@example.com/" >&2; exit 1' > "$STUB/cx-cmd"
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
-  local moved='sleep() { [ "${FUNCNAME[1]}" != apitries ] || [ "$try" != 4 ] || { jq ".model.model = \"cx-1\" | .model.cli = \"codex\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"; }; command sleep "$@"; }; ' # sleep: the engine's wait before the fifth try, which moves the seat as `control model codex` does
+  local moved='sleep() { [ "${FUNCNAME[1]}" != apirun ] || [ "$try" != 4 ] || { jq ".model.model = \"cx-1\" | .model.cli = \"codex\"" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL"; }; command sleep "$@"; }; ' # sleep: the engine's wait before the fifth try, which moves the seat as `control model codex` does
   # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
   fx_in "$moved"'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."; echo "rc=$?"'
   [ "$(wc -l < "$STUB/cl-tries")" = 4 ] && [ "$(wc -l < "$STUB/cx-tries")" = 1 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] \

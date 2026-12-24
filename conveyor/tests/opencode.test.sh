@@ -136,8 +136,8 @@ t_opencodestop() {
 # engine wrote. It runs the loop because t_opencodeguardrules calls guard.sh directly: only a run shows the plugin as
 # the engine wires it for a 2.x session (the config file, its settings and the session's environment and options) screens the calls.
 t_opencodeguardv2() {
-  command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
   ocsetup; echo 'opencode v2.4.1' > "$STUB/oc-version"
+  guardnode
   local plan=$'## Design\nAppend the second line to a.txt for issue 7.\n## Invariants\nExisting lines of a.txt stay unchanged.\n## Reuse\nReuse the existing a.txt file in the worktree.\n## Tests\nVerify a.txt contains the second line after build.\n'
   ocv2stub "$(jq -cn --arg plan "$plan" '[["shell",{"command":"node --max-old-space-size=8192 --test a.test.js"}],["shell",{"command":"rg two"}],["shell",{"command":"cat a.txt"}],["subagent",{"prompt":"x"}],["write",{"path":"package.json","content":"{\"dependencies\": {\"leftpad\": \"1.0.0\"}}"}],["patch",{"patchText":"*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch"}],["write",{"path":"$PLAN","content":$plan}],["patch",{"patchText":"*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch"}]]')"
   out=$(loop run 2>&1) || fail "run exited non-zero: $out" # loop: the session as the engine wires it on 2.x, see above
@@ -372,8 +372,8 @@ t_opencodeapierror() {
     '{"type":"error","error":{"type":"provider.internal","message":"Bad Gateway","status":502}}' \
     '{"type":"error","error":{"type":"provider.internal","message":"The model is overloaded. Try again later."}}' \
     '{"type":"error","error":{"type":"provider.transport","message":"Connection lost while reading the response"}}'
-  # Observe apitries()'s retry pause narrowly without waiting; apihold(), watch() and all other callers keep real sleep.
-  local held='sleep() { if [ "${FUNCNAME[1]}" = apitries ]; then jq -c --arg s "$1" "{s: \$s, action}" "$FXWT.live" >> "$STUB/waits"; return 0; fi; command sleep "$@"; }; ' # sleep: real sleep kept for apihold and watch; apitries wait observed only
+  # Observe apirun()'s retry pause narrowly without waiting; apihold(), watch() and all other callers keep real sleep.
+  local held='sleep() { if [ "${FUNCNAME[1]}" = apirun ]; then jq -c --arg s "$1" "{s: \$s, action}" "$FXWT.live" >> "$STUB/waits"; return 0; fi; command sleep "$@"; }; ' # sleep: real sleep kept for apihold and watch; apirun wait observed only
   fx_in "$held"'{ session "$FXWT" "Build the issue."; echo "rc=$?"; } > "$T/$CASE/r1.out" 2>&1
     cp "$APIERR" "$STUB/marked"; cp "$STUB/calls" "$STUB/calls1"; cp "$STUB/waits" "$STUB/waits1"
     echo '\''{"type":"error","error":{"type":"provider.bad-request","message":"Invalid request","status":400}}'\'' > "$STUB/refusals"

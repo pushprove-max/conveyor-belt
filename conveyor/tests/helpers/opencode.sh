@@ -32,6 +32,12 @@ seedclis() {
     "$ST/clis.json" > "$ST/clis.new" && mv "$ST/clis.new" "$ST/clis.json" || fail "could not add the seats' models to the CLIs' report"
 }
 
+# The session's private /tmp hides fe_tracepath's links. Link the fixture to Node itself.
+guardnode() {
+  local node
+  node=$(type -P node) && node=$(p_realpath "$node") && ln -s "$node" "$STUB/node" || fail "could not put node on the guard's PATH"
+}
+
 # Base OpenCode fixture ($FIXTURE.oc, built once per run via template()): main, origin, stub with the OpenCode stub and
 # GO review, issue #7, control.json set to opencode:prov/mod-1 at no effort, and pack template with
 # Shared OpenCode fixture helper.
@@ -48,6 +54,12 @@ ocbase() { # <folder>
 [ "$*" != 'run --help' ] || { [ -f "$STUB/oc-help" ] && cat "$STUB/oc-help" || printf '%s\n' '  --archived' '  --standalone'; exit 0; }
 [ "$1" != models ] || { echo prov/mod-1; exit 0; }
 [ "$1" != session ] || { echo "$*" >> "$STUB/oc-deleted"; exit 0; }
+# The release notes after landing must not rerun the build script or overwrite its launch record.
+if [[ "$*" == *'--agent conveyor-readonly '* && ( ${PWD##*/} == draft || ${PWD##*/} == rewrite ) ]]; then
+  echo '{"type":"text","part":{"text":"{\"built\":[\"Added a second line to a.txt.\"],\"decisions\":[]}"}}'
+  echo '{"type":"step_finish","part":{"cost":0.01,"tokens":{"input":1,"output":1}}}'
+  exit 0
+fi
 cat > "$STUB/oc-brief"; { echo "$*"; pwd; } > "$STUB/oc-run"
 : > "$STUB/oc-env"
 for k in CLAUDE_PROJECT_DIR CONVEYOR_GUARD_SETTINGS OPENCODE_CONFIG OPENCODE_DISABLE_PROJECT_CONFIG; do
