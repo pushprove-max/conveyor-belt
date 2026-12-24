@@ -271,7 +271,8 @@ tadebugstart() { # <id> <the record, running> <worktree>
     || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the debugger works in could not be made: ${out:0:300}"; return; }
   { packget test.fileCommand cmd && { [ -n "$cmd" ] || cmd=$(ownrunner "$wt" "$t"); }; } 2>/dev/null \
     || { tadrop "$wt"; tafail "$1" "no command runs $t alone: ${cmd:0:300}"; return; }
-  printf 'fail\t%s\t%s\n' "$t" "$c" > "$wt.rerun" && printf '#!/usr/bin/env bash\ncd %q || exit 1\nexport CONVEYOR_TEST_RERUN=%q CONVEYOR_TEST_CASES=%q\n%s %q\n' "$wt" "$wt.rerun" "$t"$'\t'"$c" "$cmd" "$t" > "$wt.run" \
+  jq -nr --arg t "$t" --arg c "$c" '"fail\t\($t)\t\([$c] | @tsv)"' > "$wt.rerun" &&
+    printf '#!/usr/bin/env bash\ncd %q || exit 1\nexport CONVEYOR_TEST_RERUN=%q CONVEYOR_TEST_CASES=%q\n%s %q\n' "$wt" "$wt.rerun" "$t"$'\t'"$c" "$cmd" "$t" > "$wt.run" \
     || { tadrop "$wt"; rm -f "$wt.rerun" "$wt.run"; tafail "$1" "the run list of the case could not be written"; return; }
   p=$TADEBUG$'\n\n'"Test file: $t"$'\n'"Case: $c"$'\n'"Run the case alone: bash $(printf %q "$wt.run")"
   # The session's runner holds no descriptor of this process's (nor the queue's lock), as a judge's (tastart()).

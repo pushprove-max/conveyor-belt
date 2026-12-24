@@ -6,7 +6,7 @@
 # accepting symlinked or wrong-owner /tmp/ct-<uid> fallback dirs, or accepting explicit socket paths >= 104 bytes.
 case_macos_long_home_and_socket_limit() {
   local d=$T/sunpath suffix='/Library/Caches/conveyor-term/tmux.sock' uid home64 home65 home_utf8 got err='' rc=0
-  local fake_uid=$((999000 + ($$ % 900))) fb_link fb_own long_sock
+  local fake_uid=${SOCKET_FIXTURE#/tmp/ct-} long_sock
   mkdir -p "$d/bin" "$d/idbin" "$d/ownbin" "$d/target" "$d/config"
   make_tmux_stub "$d/bin/tmux" ok
   make_infocmp_stub "$d/bin/infocmp" 0
@@ -34,39 +34,24 @@ case_macos_long_home_and_socket_limit() {
   check_eq "$got" "/tmp/ct-$uid/tmux.sock" "multibyte UTF-8 macOS HOME falls back based on bytes, not chars"
 
   # Symlinked /tmp/ct-<fake_uid> fallback dir must be refused.
-  fb_link=/tmp/ct-$fake_uid
-  if [ ! -e "$fb_link" ] && [ ! -L "$fb_link" ]; then
-    ln -s "$d/target" "$fb_link"
-    FAKE_CT_DIRS+=("$fb_link")
-    printf '#!/usr/bin/env bash\nprintf "%s\\n"\n' "$fake_uid" > "$d/idbin/id"
-    chmod +x "$d/idbin/id"
-    rc=0
-    err=$(env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR CONVEYOR_HOST_OS=Darwin HOME="$home65" \
-      PATH="$d/idbin:$PATH" bash "$SCRIPT" socket-path 2>&1) || rc=$?
-    check_eq "$rc" "1" "symlink fallback socket dir refused"
-    check_has "$err" 'refusing symlink fallback socket directory' "symlink fallback error text"
-    rm -f "$fb_link"
-  else
-    fail "test fake fallback path already existed: $fb_link"
-  fi
+  ln -s "$d/target" "$SOCKET_FIXTURE/link"
+  printf '#!/usr/bin/env bash\nprintf "%s\\n"\n' "$fake_uid/link" > "$d/idbin/id"
+  chmod +x "$d/idbin/id"
+  rc=0
+  err=$(env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR CONVEYOR_HOST_OS=Darwin HOME="$home65" \
+    PATH="$d/idbin:$PATH" bash "$SCRIPT" socket-path 2>&1) || rc=$?
+  check_eq "$rc" "1" "symlink fallback socket dir refused"
+  check_has "$err" 'refusing symlink fallback socket directory' "symlink fallback error text"
 
   # Wrong-owner /tmp/ct-<fake_uid> fallback dir must be refused.
-  fb_own=/tmp/ct-$((fake_uid + 1))
-  if [ ! -e "$fb_own" ] && [ ! -L "$fb_own" ]; then
-    mkdir -m 700 "$fb_own"
-    FAKE_CT_DIRS+=("$fb_own")
-    printf '#!/usr/bin/env bash\nprintf "%s\\n"\n' "$((fake_uid + 1))" > "$d/ownbin/id"
-    printf '#!/usr/bin/env bash\nprintf "99999 700\\n"\n' > "$d/ownbin/stat"
-    chmod +x "$d/ownbin/id" "$d/ownbin/stat"
-    rc=0
-    err=$(env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR CONVEYOR_HOST_OS=Darwin HOME="$home65" \
-      PATH="$d/ownbin:$PATH" bash "$SCRIPT" socket-path 2>&1) || rc=$?
-    check_eq "$rc" "1" "wrong-owner fallback socket dir refused"
-    check_has "$err" 'not owned by uid' "wrong-owner fallback error text"
-    rm -rf "$fb_own"
-  else
-    fail "test fake fallback owner path already existed: $fb_own"
-  fi
+  printf '#!/usr/bin/env bash\nprintf "%s\\n"\n' "$fake_uid" > "$d/ownbin/id"
+  printf '#!/usr/bin/env bash\nprintf "99999 700\\n"\n' > "$d/ownbin/stat"
+  chmod +x "$d/ownbin/id" "$d/ownbin/stat"
+  rc=0
+  err=$(env -u CONVEYOR_TERM_SOCKET -u CONVEYOR_TERM_SOCKET_DIR CONVEYOR_HOST_OS=Darwin HOME="$home65" \
+    PATH="$d/ownbin:$PATH" bash "$SCRIPT" socket-path 2>&1) || rc=$?
+  check_eq "$rc" "1" "wrong-owner fallback socket dir refused"
+  check_has "$err" 'not owned by uid' "wrong-owner fallback error text"
 
   # Explicit CONVEYOR_TERM_SOCKET >= 104 bytes is refused loudly (never silently redirected).
   long_sock=/$(printf 'b%.0s' {1..98})/s.sock

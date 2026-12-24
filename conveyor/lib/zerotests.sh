@@ -14,6 +14,7 @@ lands, and its landed line says that it landed with no test.'
 # The reason on the test line of that step, and on the fix session's line.
 ZEROTEST='no test file is linked to the code the change touches, so the card goes back to a fix session once to add or link a test'
 
+FILTERWHY='def filterwhy: "its filter (\(.[1:] | map(casename) | join(", "))) ran no case";'
 # Why a card's run that passed gave no result (tests(), lib/testrun.sh), from nocases(): each test file the card adds
 # or changes that ran no case, or only skipped ones, named in <worktree>.zerocase, one a line (voidrun() takes such
 # a run as a result, and cardfailed() gives it to a test-fix round, with this reason on its test line: zeromark());
@@ -28,7 +29,7 @@ nocasewhy() { # <worktree>
     printf 'zero cases: %s ran no case, or skipped each one, though the run passed; a test file the change adds or changes must run at least one case\n' \
       "$(awk '{ s = s (NR > 1 ? ", " : "") $0 } END { print s }' <<<"$o")"
   else
-    awk -F'\t' 'NR == 1 { c = $2; for (i = 3; i <= NF; i++) c = c ", " $i; print $1 ": its filter (" c ") ran no case, and the run passed" }' <<<"$z" | grep .
+    jq -Rr "$CASENAME$FILTERWHY"'split("\t") | "\(.[0]): \(filterwhy), and the run passed"' <<<"${z%%$'\n'*}"
   fi
 }
 # A failed test line's fields (on jq's input) with nocasewhy()'s reason when its run failed for a changed test file

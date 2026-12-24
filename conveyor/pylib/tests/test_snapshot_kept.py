@@ -6,10 +6,10 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot
 # unit: conveyor/pylib/snapshot/runskept.py
 # unit: conveyor/pylib/snapshot/linesum.py
 # unit: conveyor/pylib/snapshot/records.py
-import hashlib
 import importlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -45,7 +45,7 @@ class Runs(unittest.TestCase):
     """Bug: the snapshot's final assembly made every card's metrics, its runs' sums and its waits again on each build,
     and grew with the card count. Only the issues whose figures can have changed are made again: their cards' lines,
     now (a card still blocked waits to now) or the samples in a card's queue time. Each result is what
-    metrics.cardruns() gives from scratch; a kept card set by hand to "kept" shows which cards were not made again."""
+    metrics.cardruns() gives from scratch. Count the cards passed to metrics.runs to see which were made again."""
 
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
@@ -73,24 +73,10 @@ class Runs(unittest.TestCase):
         self.assertEqual(enc(list(got)), enc(list(metrics.cardruns(self.cs, now, self.smp, 60, YES))), what)
         return got
 
-    def keep(self):
-        """Each kept card's metrics set to "kept", the summary's first line made right for its body."""
-        with open(self.kept, "rb") as fh:
-            head, body = fh.read().split(b"\n", 1)
-        rows = []
-        for ln in body.split(b"\n")[:-1]:
-            f = ln.split(b"\t")
-            c = json.loads(f[1])
-            c["metrics"] = "kept"
-            f[1] = json.dumps(c, separators=(",", ":")).encode()
-            rows.append(b"\t".join(f) + b"\n")
-        body = b"".join(rows)
-        with open(self.kept, "wb") as fh:
-            fh.write(head.split()[0] + b" " + hashlib.sha256(body).hexdigest().encode() + b"\n" + body)
-
     def made(self, now):
-        self.keep()
-        return [c["card"] for c in self.runs(now)[0] if c["metrics"] != "kept"]
+        with mock.patch.object(metrics, "runs", wraps=metrics.runs) as made:
+            self.runs(now)
+        return [c["card"] for call in made.call_args_list for c in call.args[0]]
 
     def test_made_again_only_what_changed(self):
         out, waits = self.same(1794913200, "the first build differs from the cards made from scratch")
@@ -129,7 +115,7 @@ class Runs(unittest.TestCase):
             got = build()
         self.assertCountEqual([call.args[0]["card"] for call in hashed.call_args_list], ["waiting", "changed"])
         self.assertEqual([c["card"] for call in made.call_args_list for c in call.args[0]], ["waiting", "changed"])
-        self.assertEqual(got, metrics.cardruns(cs, now, [], 60, YES))
+        self.assertEqual(enc(list(got)), enc(list(metrics.cardruns(cs, now, [], 60, YES))))
 
     def test_issue_zero_closing_older_block_reuses_cards_after_next_block(self):
         # Closing a changes the latest block for b, but used to invalidate cards after b too.
@@ -159,10 +145,25 @@ class Runs(unittest.TestCase):
     def test_summary_not_its_body(self):
         # A summary whose body is not the one its first line names (its checksum) is not used.
         self.runs(1794913200)
-        self.keep()
         with open(self.kept, "ab") as fh:
             fh.write(b"x")
-        self.assertEqual([c["metrics"] == "kept" for c in self.runs(1794913200)[0]], [False] * 4, "a summary with another body was used")
+        self.assertEqual(self.made(1794913200), ["a0", "a", "b", "c"], "a summary with another body was used")
+
+    def test_matching_stamp_skips_body_checksum_and_unknown_field_reads_text(self):
+        self.runs(1794913200)
+        with open(self.kept, "rb") as fh:
+            body = fh.read().split(b"\n", 1)[1]
+        with mock.patch.object(linesum, "sha", wraps=linesum.sha) as digest:
+            rows, _ = self.runs(1794913200)
+        self.assertNotIn(mock.call(body), digest.call_args_list)
+        printed = rows[0].printed
+        title = printed.pop("title")
+        with mock.patch.object(views, "parse", wraps=views.parse) as parse:
+            self.assertEqual(printed["card"], "a0")
+            parse.assert_not_called()
+            self.assertEqual(printed["title"], title)
+            parse.assert_called_once_with(printed.raw, "a kept snapshot row")
+        self.assertEqual(rows[0]["metrics"]["timeline"], printed["metrics"]["timeline"])
 
     def test_incremental_append_skips_encoding_unchanged_cards(self):
         """Self-heals entry h2a1ecd32a899. Bug caught: runskept.cardruns() wrote cards.jsonl.cardruns without a record
@@ -205,6 +206,100 @@ class Runs(unittest.TestCase):
         self.assertNotIn("c", encoded, f"unchanged closed card c was encoded on incremental append: {encoded}")
         self.assertIn("d", encoded, f"newly appended card d was not encoded: {encoded}")
         self.assertIn("b", encoded, f"open/unretried-blocked card b was not encoded: {encoded}")
+
+
+class SnapshotRows(unittest.TestCase):
+    def setUp(self):
+        self.asm = importlib.import_module("pylib.tests.asmfix")
+        self.asm.putback(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.st, self.args = self.asm.fixture(folder.name)
+        self.path = os.path.join(self.st, "cards.jsonl")
+        self.kept = self.path + ".cardruns"
+
+    def build(self):
+        with mock.patch.object(self.asm.assemble.procs, "dfk", return_value=10 * 1048576):
+            rc, out, err = self.asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        return out
+
+    def test_one_change_does_not_parse_the_other_199_rows(self):
+        line = self.asm.line
+        lines = []
+        for n in range(1, 201):
+            cid = f"c20261110T010000-ex-{n}"
+            lines.extend([line(cid, n, "picked", "01:00:00", title=str(n)),
+                          line(cid, n, "build", "01:30:00", model="claude-sonnet-4-5",
+                               usage={"input": n * 1000, "output": 0, "read": 0, "write": 0, "write1h": 0}),
+                          line(cid, n, "landed", "02:00:00", sha="a" * 40, product=True)])
+        self.asm.write(self.path, "\n".join(lines) + "\n")
+        before = self.build()
+        self.assertEqual(json.loads(before)["landedCount"], 200)
+        self.assertFalse(os.path.exists(self.path + ".priced"))
+        with open(self.path, "a") as fh:
+            fh.write(line(cid, 200, "pushed", "03:00:00") + "\n")
+        parsed = []
+        decode = json.loads
+
+        def count(text, *args, **kwargs):
+            value = decode(text, *args, **kwargs)
+            # Both views.parse and jqv.loads reach here, even for a timeline copied into sums without a card id.
+            if isinstance(value, dict) and ("timeline" in value or "timeline" in (value.get("metrics") or {})):
+                parsed.append(value.get("card"))
+            return value
+
+        with mock.patch.object(json, "loads", count):
+            warm = self.build()
+        self.assertEqual(parsed, [cid])
+        self.assertNotEqual(before, warm)
+        os.unlink(self.kept)
+        cold = self.build()
+        if warm != cold:
+            self.fail(self.asm.snapshot_diff(warm, cold))
+
+    def test_benchmark_reads_session_price_from_snapshot_without_old_price_file(self):
+        with open(self.path, "a") as fh:
+            fh.write(self.asm.line(self.asm.OPEN, 5, "build", "03:30:00", model="claude-sonnet-4-5",
+                                   usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0}) + "\n")
+        self.build()
+        # Only the shell consumer can catch a stale file name or column in the snapshot handoff.
+        plan = subprocess.check_output(["bash", "-c", """
+            HERE=$1 CODE=$1 ST=$2 MAIN=$2 STATE=$2/cards.jsonl MAX_REVIEWS=1
+            . "$HERE/lib/records.sh" state-dir
+            . "$HERE/bench/swe.sh"
+            judgeon() { return 1; }
+            swe_pertask solo agent 1 claude-sonnet-4-5
+        """, "bash", CONVEYOR, self.st], text=True)
+        self.assertEqual(json.loads(plan)["session"], 3)
+
+    def test_snapdefs_upgrade_recomputes_ended_card_daily_dollars(self):
+        build = self.asm.line(self.asm.LANDED, 4, "build", "01:30:00", model="claude-sonnet-4-5",
+                              usage={"input": 1000000, "output": 0, "read": 0, "write": 0, "write1h": 0})
+        picked, landed, *_ = self.asm.CARDS
+        self.asm.write(self.path, f"{picked}\n{build}\n{landed}\n")
+        self.assertEqual(json.loads(self.build())["cost"]["cards"][0]["today"], 3)
+        snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
+        # Simulate a fresh process with changed snapdefs source and its newly imported usd function.
+        runskept.code.cache_clear()
+        self.addCleanup(runskept.code.cache_clear)
+        with mock.patch.object(snapdefs, "__file__", __file__), mock.patch.object(runskept.snapcost, "usd", return_value=7):
+            cards = json.loads(self.build())["cost"]["cards"]
+        self.assertEqual(cards[0]["today"], 7)
+
+    def test_same_size_damage_rebuilds_the_printed_row(self):
+        cold = self.build()
+        with open(self.kept, "r+b") as fh:
+            original = fh.read()
+            fh.seek(original.index(b'"four"'))
+            fh.write(b'"oops"')
+        stamp = os.stat(self.kept).st_mtime_ns + 1000000000
+        os.utime(self.kept, ns=(stamp, stamp))
+        repaired = self.build()
+        if repaired != cold:
+            self.fail(self.asm.snapshot_diff(cold, repaired))
+        with open(self.kept, "rb") as fh:
+            self.assertEqual(fh.read().split(b"\n", 1)[1], original.split(b"\n", 1)[1])
 
 
 class KeepCopy(unittest.TestCase):

@@ -8,6 +8,26 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A full audit wave exceeds Linux's single-argument limit in spfile(). Even with issues off, the last
+# edit must reach validation before any card is queued, not report a missing audit or skip the check.
+t_ssotfilelargeedits() {
+  setup '[]'
+  local id=abcdef012345 edits=() title body n out rc
+  mkdir -p "$ST/testactions" || fail "test actions folder"
+  jq -cn --arg id "$id" '{id: $id, action: "ssot-audit", state: "done", cards: [range(1;41) |
+    {n: ., pairId: ("duplicate-helper:" + ("0000000000000000" + tostring)[-16:]), condition: "Diverged",
+     title: "Original", body: "## Done when\n- Fixed"}]}' > "$ST/testactions/$id.json" || fail "seed audit wave"
+  loop control rules testissues=off >/dev/null || fail "testissues off"
+  title=$(jq -nr '"€" * 200')
+  body=$(jq -nr '"€" * 2400')
+  for ((n=1; n<40; n++)); do
+    edits+=(--edit "$n" "$title" "$body"$'\n\n## Done when\n- Fixed')
+  done
+  out=$(loop ssot-audit file "$id" "${edits[@]}" --edit 40 "$title" "$body" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"card 40 of the SSOT audit $id has no ## Done when"*"; nothing filed"* ]] \
+    || fail "large wave missed the invalid final edit ($rc): $out"
+}
+
 # The fixture of the two cases below: a patterns store with g1 proposed for gone/lint.sh, a file main does not have;
 # a done scan 0000000000c5 with one card for g1; and the dossier of a running diff scan 0000000000c4 ($PFLSCAN) on
 # main's head, whose end (tarun(), psstore()) closes g1 if it is still proposed then.

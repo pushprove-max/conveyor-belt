@@ -36,6 +36,7 @@ t_planrecoverout() {
   touch -t 200001010000 "$d/artifacts/decision/batch" || fail "age batch"
   for file in plan batch; do
     touch -t 202101010000 "$d/artifacts/decision/$file" || fail "record later $file"
+    loop plan list | jq -e '.[0] | .recoveryError and (.recoverable | not)' >/dev/null || fail "offered recovery over newer $file"
     loop plan recover "$PFID" && fail "recovery replaced $file"
     touch -t 200001010000 "$d/artifacts/decision/$file" || fail "age $file"
   done
@@ -57,6 +58,7 @@ t_planrecover() {
 }
 
 pl_check_recovery() {
+  loop plan list | jq -e '.[0].recoverable' >/dev/null || fail "Board cannot recover a readable draft"
   loop plan recover "$PFID" --rev "$(jq .planRev "$r")" || fail "cannot recover old answer"
   jq -e '.run == 2 and .state == "done" and .reason == null and .draftOf == .draftFrom.of and
     any(.draftPoints[]; .kind == "planItem" and .line == 7)' "$r" >/dev/null &&
@@ -79,6 +81,7 @@ t_planresend() {
   # A done state made the Board announce a draft that could not be read.
   pl_wait "$PFID" failed
   jq -es --arg raw "$raw" 'last | .role == "assistant" and .text == $raw and .formatError == "the answer has no plan block"' "$d/messages.jsonl" >/dev/null &&
+    loop plan list | jq -e --arg raw "$raw" '.[0] | .lastAnswer == $raw and .draftAnswered' >/dev/null &&
     jq -e '.draftRun == .run and .draftPoints[0].kind == "unreadable" and .reason == .draftPoints[0].text
       and .reason == "The planner\u0027s answer could not be read as a plan"' "$d/plan.json" >/dev/null &&
     [ "$(loop plan read-draft "$PFID" | jq -c 'del(.rev)')" = "$before" ] ||
@@ -86,7 +89,7 @@ t_planresend() {
   loop plan preflight "$PFID" > "$T/$CASE/check" 2>&1 && fail "preflight allowed the old draft"
   grep -qF "could not be read as a plan" "$T/$CASE/check" || fail "wrong preflight refusal: $(cat "$T/$CASE/check")"
   loop plan pick "$PFID" D1 B || fail "cannot change pick"
-  # The Board's Retry uses resume even though the failed turn saved an assistant line.
+  # Resume also handles a failed turn that saved an assistant line.
   loop plan resume "$PFID" || fail "cannot retry the unreadable answer"
   pl_wait "$PFID" failed
   [[ $(<"$STUB/pl-prompt") == *"the answer has no plan block"$'\n\n'"$raw" ]] ||

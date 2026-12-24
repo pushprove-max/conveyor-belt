@@ -12,16 +12,16 @@
 # and denies other Unix socket connections. Both shells have network access. The broker serves research-file and
 # research-ask outside the sandbox on file descriptors 7 and 6 so filed issues start held and asks run read-only.
 # Exit 126, running nothing, when a folder is not there, one holds or is in the worktree or its git folders (but
-# reports/), git tracks a file in reports/, or no sandbox can run here.
+# the lane's reports), git tracks a file there, or no sandbox can run here.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/reports.sh" || exit 126
 no() { echo "conveyor: the research lane's shell runs nothing: $1" >&2; exit 126; }
 w=()
 for d in "${CONVEYOR_RESEARCH_REPORTS:-}" "${CONVEYOR_RESEARCH_DIR:-}" "${TMPDIR:-/tmp}"; do
   [ -n "$d" ] && [ -d "$d" ] || no "a folder it may write (${d:-unnamed}) is not there"
   w+=("$(cd "$d" && pwd -P)")
 done
-# A folder it may write must not hold the worktree or its git folders, nor be in them (but for reports/ in the
-# worktree), and reports/ must hold no file git tracks: a write there would change what git tracks.
+# Only the lane's report folder may be inside the worktree. No writable folder may contain it or its git folders.
 top=$(git -C "${w[0]}" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P) \
   && gd=$(cd "${w[0]}" && cd "$(git rev-parse --git-dir)" && pwd -P) && cm=$(cd "${w[0]}" && cd "$(git rev-parse --git-common-dir)" && pwd -P) \
   || no "its reports folder (${w[0]}) is in no git worktree"
@@ -31,7 +31,8 @@ for i in "${!w[@]}"; do
       || no "a folder it may write (${w[$i]}) holds or is in the worktree or its git folder ($p); set TMPDIR to a folder apart from them"
   done
 done
-[ -z "$(git -C "$top" ls-files -- "${w[0]}")" ] || no "git tracks a file in its reports folder (${w[0]})"
+[[ ${w[0]} == "$top/$REPORT_DIR" ]] || no "its reports folder must be $top/$REPORT_DIR"
+check_reports "$top" || exit 126
 # The broker (research-file --serve, also dispatching {ask} requests to research-ask --serve-one), outside the sandbox,
 # in the worktree, reading requests on 7 and answering on 6 until every process in the sandbox has ended. Its pipes are
 # named only until both ends are open. Its lock is in its folder (research-filer,

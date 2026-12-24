@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's smaller parts (assemble.py), each as the shell and jq of lib/snapshot.sh made it: the prices
-(dashboard_limit.py cardlines), the files and screenshots of each card waiting for the owner's yes, the cards whose
+(dashboard_limit.py card_costs), the files and screenshots of each card waiting for the owner's yes, the cards whose
 branch is on main (branchon()) and the landed commits main lacks (offmain(), lib/lane.sh), the three days, the whole
 test's failure, the engine's refused commit, the flaky cases, the test rules' burst, the models with no price and their
 notes (foremandir()), the full test suite, the Rules presets (presetlist()) and the split settings; and the kept parts
@@ -12,12 +12,11 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 import time
 
 from ..control import presets as presetmod
 from ..foreman.context import filed_note
-from ..views import enc
+from ..views import Num, enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
 from .facts import (
@@ -25,6 +24,7 @@ from .facts import (
     jsonlines,
     readjson,
     readtext,
+    research_reports,
     research_worktree,
     writeatomic,
 )
@@ -58,40 +58,47 @@ def researchwt(f):
 
 REPORT_HEAD = 4096  # the bytes of a report read for its title
 REPORT_FOUND = 600  # the most characters of what a report found
-INDEX_MAX = 1 << 20  # the bytes of reports/INDEX.md read
+INDEX_MAX = 1 << 20  # the bytes read from each report index
 
 
-def reportindex(root):
-    """{report path from the worktree: what it found} of reports/INDEX.md, whose lines the research lane writes as
-    "<date> <path> <what it found, in one line>" (lanes/research.sh), the path from the worktree or from reports/; a
+def reportindex(root, folder):
+    """{report path from the worktree: what it found} of INDEX.md, whose lines the research lane writes as
+    "<date> <path> <what it found, in one line>" (lanes/research.sh), the path from the worktree or the index folder; a
     line of another shape says nothing. {} with no index."""
     out = {}
     with contextlib.suppress(OSError), open(os.path.join(root, "INDEX.md"), encoding="utf-8", errors="replace") as fh:
         for ln in fh.read(INDEX_MAX).splitlines():
             w = ln.strip().lstrip("-* ").split(None, 2)
             if len(w) == 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", w[0]) and w[1].endswith(".md"):
-                out[w[1] if w[1].startswith("reports/") else f"reports/{w[1]}"] = w[2].strip()[:REPORT_FOUND]
+                out[w[1] if w[1].startswith(folder + "/") else f"{folder}/{w[1]}"] = w[2].strip()[:REPORT_FOUND]
     return out
 
 
 def reports(f):
     """researchReports: the research lane's reports, each .md file under reports/ of its worktree (researchwt()) but
-    the lane's index of them, reports/INDEX.md; newest first (by time, then path), every one, as Start plan offers no other way to pick one: {path, from the
+    its old and current indexes; newest first (by time, then path), every one, as Start plan offers no other way to pick one: {path, from the
     worktree; title, its first "# " line, "" with none; found, its line of the index (reportindex()), only when the
     index has one}. The planner runs in a worktree of main, which has no report, so found is what a brief can carry of
     it. A link is left out, as a lane writes only files. None with no research lane or no reports/ folder."""
     rw = researchwt(f)
-    root = os.path.join(rw, "reports") if rw else ""
+    folder = research_reports()
+    old = os.path.dirname(folder)
+    root = os.path.join(rw, old) if rw else ""
     if not root or not os.path.isdir(root) or os.path.islink(root):
         return None
-    found = []
+    current = os.path.join(rw, folder)
+    found, index = [], {}
     for d, _, names in os.walk(root):
+        if d in (root, current) and "INDEX.md" in names:
+            names.remove("INDEX.md")
+            if not os.path.islink(os.path.join(d, "INDEX.md")):
+                index.update(reportindex(d, os.path.relpath(d, rw)))
         for n in names:
             p = os.path.join(d, n)
-            if n.endswith(".md") and not (d == root and n == "INDEX.md") and not os.path.islink(p):
+            if n.endswith(".md") and not os.path.islink(p):
                 with contextlib.suppress(OSError):
                     found.append((os.path.getmtime(p), os.path.relpath(p, rw)))
-    index, out = reportindex(root), []
+    out = []
     for _, rel in sorted(found, key=lambda x: (-x[0], x[1])):
         title = ""
         with contextlib.suppress(OSError), open(os.path.join(rw, rel), encoding="utf-8", errors="replace") as fh:
@@ -100,8 +107,8 @@ def reports(f):
     return out
 
 
-def priced(f, rows):
-    """(the cards priced, the prices part, whether they were priced): dashboard_limit.py cardlines of the rows."""
+def priced(f, rows, cache=None):
+    """The cards priced, the prices part and whether the price table ran."""
     pp = pk(f, "prices", {})
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(f.clock() - 30 * 86400)))
     part = {"prices": pp, "since": since}
@@ -109,13 +116,14 @@ def priced(f, rows):
     if rw:
         part["research"] = {"worktree": rw, "projects": os.path.join(f.home, ".claude", "projects")}
     try:
-        with tempfile.TemporaryDirectory() as d:
-            a, o = os.path.join(d, "all"), os.path.join(d, "priced")
-            with open(a, "w", encoding="utf-8") as fh:
-                fh.write("".join(enc(r) + "\n" for r in rows))
-            out = healthin.dashboard(f).card_costs(json.loads(enc(part)), a, f.state + ".priced", o)
-            with open(o, encoding="utf-8") as fh:
-                cards = [loads(y) for y in fh.read().split("\n") if y]
+        cards = [{**r, "steps": [dict(s) for s in r.get("steps") or []],
+                  **({"live": dict(r["live"])} if isinstance(r.get("live"), dict) else {})} for r in rows]
+        out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards}, kept=cache)
+        # Keep the price table's JSON spelling (1.0 versus 1) in HISTORY and its checksum.
+        for card in cards:
+            for item in (card, *card["steps"], card.get("live")):
+                if isinstance(item, dict) and type(item.get("usd")) is float:
+                    item["usd"] = Num(str(item["usd"]))
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return [_unpriced(r) for r in rows], None, False
     rm = pk(f, "lanes.research.model", "")

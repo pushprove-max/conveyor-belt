@@ -1683,13 +1683,18 @@ blockhead() { # <reason>
 }
 # The comment block() posts on the issue of a card it blocks. A headline in words (blockhead()). For a review block,
 # the findings the reason names, each whole from the review file (the reason holds a finding cut at 300 characters,
-# card.sh afterreview()); for any other block, the reason whole. Then the review's other findings as a list (priority,
+# card.sh afterreview()); for any other block, the reason without temp entries. Then the review's other findings as a list (priority,
 # file:line, text: no id marks, and no EARLIER, DONE-WHEN or VERDICT lines), its DECLINED findings and the output's
 # tail each folded in <details>, one Next line, and a footer with the card, the kept patch and its base commit. With no
 # review file there are no findings. It reads block()'s reason, shown, patch, pfiles and pnote (bash's dynamic scope).
 # An issue comment holds at most 65536 characters: the lists stop at a length (the rest is in the kept review).
 blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, its first line>
   local all hits rest dec n note fence='```' body next kb tf='' masked
+  # Entries in a shared temp folder can name private files. Keep them on the Board.
+  if [[ $4 == "The build machine has too little temp space."* ]]; then
+    local reason="${reason%%; largest entries in the temp folder:*}"
+    set -- "$1" "$2" "$3" "$reason"
+  fi
   # jq: a finding (findings()) as one Markdown line; a list of such lines as list items within <room> characters.
   local def='def item: . as $f | ($f.line | sub("^(\\[[^\\]]*\\][[:space:]]*)+"; "")) as $t
       | "**\($f.level)** " + (if $f.at != "" and ($t | startswith($f.at)) then "`\($f.at)`" + $t[($f.at | length):] else $t end);

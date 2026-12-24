@@ -7,8 +7,7 @@
 # docs/setup.md) fails alone, with the reason: the other files and the belt keep their space. Writes in the checkout
 # count to the share too, once the file has ended (share_run). A file starts only when
 # the space holds a share for it beside the shares of the files that run there, in this run or in another one
-# (share_noroom, share_take), and it waits for one that runs to end, or for room up to the host file's testTmpWaitSec
-# when none runs, or fails.
+# (share_noroom, share_take). Without a shares folder, testTmpWaitSec bounds the wait.
 
 # share_tmpbase: the folder a run makes its temp folder in, printed: TMPDIR, else /tmp; /tmp too when TMPDIR is under
 # $HOME, as a test file's folder under $HOME is not removed when its run is killed (.conveyor/test-full.sh).
@@ -21,7 +20,8 @@ share_tmpbase() {
 # casepat <case>: the pattern of node's --test-name-pattern or --test-skip-pattern that matches the case name <case>
 # whole, its special characters escaped; the full suite (.conveyor/test-full.sh) and the one-file runner
 # (.conveyor/test-file.sh) both use it.
-casepat() { printf '^%s$' "$(sed 's/[][\\.*+?^${}()|/]/\\&/g' <<<"$1")"; }
+# The four @tsv escapes already match their original characters in a Node regular expression.
+casepat() { printf '^%s$' "$(sed 's#[][*.+?^${}()|/]#\\&#g' <<<"$1")"; }
 
 # share_casefile <file>: whether <file> is an engine case file, whose runner, run on it alone, writes its time to the
 # file CONVEYOR_TEST_TIMES names (case_times(), conveyor/tests/lib.sh). Both runners above time such a file so.
@@ -163,22 +163,21 @@ share_record() (
 share_noroom() {
   local f o=${3:-0} need
   need=$((LIMKB + RESERVEKB + $2 + o))
-  f=$(share_free "$1") || { echo "the free space under $SPACE could not be read (df), so it is not known to hold the file's share"; return 0; }
+  SHARE_WAITWHY=''
+  f=$(share_free "$1") || { SHARE_WHY="the free space under $SPACE could not be read (df), so it is not known to hold the file's share"; echo "$SHARE_WHY"; return 0; }
   [ "$f" -lt "$need" ] || return 1
-  echo "$((f / 1024)) MB is free to this user under $SPACE (its free space, or what is left of the user's quota there when that is less), and it needs $(((need + 1023) / 1024)) MB there: $(((RESERVEKB + 1023) / 1024)) MB for this file, $SHARE MB kept for the belt (the host file's testTmpMB) and $((($2 + o + 1023) / 1024)) MB for running files"
+  SHARE_WAITWHY="waits for room in the temp folder: $((f / 1024)) MB free, $(((need + 1023) / 1024)) MB needed"
+  SHARE_WHY="$((f / 1024)) MB is free to this user under $SPACE (its free space, or what is left of the user's quota there when that is less), and it needs $(((need + 1023) / 1024)) MB there: $(((RESERVEKB + 1023) / 1024)) MB for this file, $SHARE MB kept for the belt (the host file's testTmpMB) and $((($2 + o + 1023) / 1024)) MB for running files"
+  echo "$SHARE_WHY"
 }
 
 # share_take <temp folder>: takes the share of the file that runs in <temp folder>, a file of the shares folder
 # (share_others) that this shell holds an flock on through SHARE_FD, named in SHARE_RES; what the file starts inherits
 # the descriptor, so the share is held until the last of them ends. The room, beside the shares the other files hold
 # there, of this run or of another, is checked and the share taken under the folder's lock, so two runs never both
-# take the last room. While there is no room and a file holds a share there whose release would leave enough room, it
-# waits for one to end (up to half the time left under a file's own time limit, share_room); with none, or when freeing
-# those shares would still not leave enough room, it waits for room (share_roomwait) up to SHARE_WAIT seconds, or not
-# at all once a file of the same run did not start
-# for want of room (a <folder>.noroom beside <temp folder>: share_run), as the room did not come back for that one. It
-# fails when there is still none, and SHARE_WHY says why. With no shares folder it only checks the room, and waits for
-# it the same way. A wait is logged (share_waitlog).
+# take the last room. A file can give back both its reservation and the space it wrote. Wait while any share is
+# held, even if giving back its reservation alone would not be enough. With no shares folder the runner cannot
+# tell whether a file runs, so it waits up to testTmpWaitSec. SHARE_WHY says why a file could not start.
 # Its wait goes to the wait file CONVEYOR_TEST_SLOTWAIT names (a file's run of its own, conveyor/lib/fileeach.sh), in
 # the form of the runner's wait for a test slot (conveyor/conveyor.test.sh), the seconds already there added:
 # `<seconds> <epoch second it began>` while it waits (share_waitbegin), `<seconds>` once it ends. The file's time limit
@@ -192,6 +191,7 @@ share_take() {
   [ -z "${CONVEYOR_TEST_SLOTWAIT:-}" ] || { read -r SHARE_WAITBASE _ < "$CONVEYOR_TEST_SLOTWAIT"; } 2>/dev/null
   [[ $SHARE_WAITBASE =~ ^(0|[1-9][0-9]{0,8})$ ]] || SHARE_WAITBASE=0
   share_room "$@"; r=$?
+  [ -z "${SHARE_MARK:-}" ] || rm -f "$SHARE_MARK"
   [ -n "$SHARE_WAITAT" ] || return "$r"
   [ -z "${CONVEYOR_TEST_SLOTWAIT:-}" ] || { echo "$((SHARE_WAITBASE + EPOCHSECONDS - SHARE_WAITAT))" > "$CONVEYOR_TEST_SLOTWAIT"; } 2>/dev/null
   [ "$r" = 0 ] || [ -z "$SHARE_NOROOM" ] || SHARE_WHY+="; it waited $((EPOCHSECONDS - SHARE_WAITAT)) s for room"
@@ -201,26 +201,27 @@ share_take() {
 # share_waitbegin: the start of share_take's wait, once for each share_take (SHARE_WAITAT), written to the wait file.
 share_waitbegin() {
   [ -z "$SHARE_WAITAT" ] || return 0
+  if [ -n "${SHARE_LOG:-}" ]; then
+    SHARE_MARK=${SHARE_LOG%/*}/room/$BASHPID
+    mkdir -p "${SHARE_MARK%/*}" && echo "$SHARE_WAITWHY" > "$SHARE_MARK" || { SHARE_WHY="could not write the wait to $SHARE_MARK"; return 1; }
+  fi
   SHARE_WAITAT=$EPOCHSECONDS
   [ -z "${CONVEYOR_TEST_SLOTWAIT:-}" ] || { echo "$SHARE_WAITBASE $SHARE_WAITAT" > "$CONVEYOR_TEST_SLOTWAIT"; } 2>/dev/null
 }
 
 # share_room <temp folder>: share_take's own wait and take of the share, as share_take describes them.
 share_room() {
-  local d=${SHARE_DIR:-} l f o w=${SHARE_WAIT:-0} end note=1 left fend=''
+  local d=${SHARE_DIR:-} l f o end
   SHARE_RES=''; SHARE_NOROOM=''; SHARE_WAITED=''
-  ! compgen -G "${1%/*}/*.noroom" > /dev/null || { w=0; note=''; }
-  # Under a time limit of the file's own (CONVEYOR_TEST_END: the engine's fileeach()), the wait for the shares of other
-  # files takes at most half the time left (fend), so the file ends as a host problem (Bug #1662: another run held its
-  # share past the limit of a file that waited). The wait for room alone is not cut by that limit: the limit leaves
-  # it out (share_take), and testTmpWaitSec bounds it.
-  if [[ ${CONVEYOR_TEST_END:-} =~ ^[0-9]+$ ]]; then
-    left=$(((CONVEYOR_TEST_END - EPOCHSECONDS) / 2)); [ "$left" -ge 0 ] || left=0
-    fend=$((SECONDS + left))
-  fi
-  end=$((SECONDS + w))
   if [ -z "$d" ]; then
-    while SHARE_WHY=$(share_noroom "$1" 0); do share_roomwait "$1" "$end" "$note" || return 1; done
+    end=$((SECONDS + SHARE_WAIT))
+    while share_noroom "$1" 0 >/dev/null; do
+      [ -n "$SHARE_WAITWHY" ] || return 1
+      [ "$SECONDS" -lt "$end" ] || { share_stuck "$1"; return 1; }
+      share_waitlog
+      share_waitbegin || return 1
+      sleep 1
+    done
     return 0
   fi
   mkdir -p "$d" 2>/dev/null || { SHARE_WHY="the shares folder $d could not be made"; return 1; }
@@ -229,57 +230,48 @@ share_room() {
     # A share no process holds is left by a run that was killed: it is removed, under the lock, as none is made then.
     for f in "$d"/r.*; do [ ! -f "$f" ] || slot_held "$f" || rm -f "$f"; done
     o=$(share_others "$1")
-    if ! SHARE_WHY=$(share_noroom "$1" 0 "$o"); then
+    if ! share_noroom "$1" 0 "$o" >/dev/null; then
       { SHARE_RES=$(mktemp "$d/r.XXXXXX") && exec {SHARE_FD}>> "$SHARE_RES" && flock "$SHARE_FD" \
         && printf '%s\t%s\t%s\n' "$RESERVEKB" "$SPACE" "$1" > "$SHARE_RES"; } 2>/dev/null \
         || { SHARE_WHY="its share could not be kept in $d"; exec {l}>&-; return 1; }
       exec {l}>&-; return 0
     fi
     exec {l}>&-
-    if [ "$o" = 0 ] || share_noroom "$1" 0 0 > /dev/null; then share_roomwait "$1" "$end" "$note" || return 1
-    elif [ -n "$fend" ] && [ "$SECONDS" -ge "$fend" ]; then
-      SHARE_NOROOM=1; [ -n "$note" ] || share_waitlog; [ -z "$note" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
-    else share_waitlog; share_waitbegin; sleep 0.5; fi
+    [ -n "$SHARE_WAITWHY" ] || return 1
+    [ "$o" != 0 ] || { share_stuck "$1"; return 1; }
+    share_waitlog
+    share_waitbegin || return 1
+    sleep 0.5
   done
 }
 
-# share_roomwait <folder> <end> <note>: after share_take found no room under <folder> and no file holding a share
-# there to wait for, waits 1 s for room while SECONDS is before <end>. Space taken by something other than a test file
-# (Bug #1662: the user's own old files, another program) can go meanwhile. Fails at <end>: SHARE_NOROOM is then 1 (no
-# room in the temp space, a host problem, not a failed test), and, with a <note> (1: the run's first file that did not
-# start so, share_take), SHARE_WHY ends with share_quotanote, whatever the wait was (testTmpWaitSec 0 too); the run's
-# later files give none, so the user's folders are read once. Fails at once, as before, when the free space cannot be
-# read (SHARE_WHY says so), with no SHARE_NOROOM.
-share_roomwait() {
-  share_free "$1" > /dev/null || return 1
-  [ "$SECONDS" -ge "$2" ] || { share_waitlog; share_waitbegin; sleep 1; return 0; }
-  SHARE_NOROOM=1; [ -n "$3" ] || share_waitlog; [ -z "$3" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
+# The card's runner makes its own run folder under the temp base. Never scan the mount point (often /).
+share_stuck() {
+  SHARE_NOROOM=1
+  SHARE_WHY+=$(share_quotanote "$1")
+  [ -n "${SHARE_LOG:-}" ] || return 0
+  local base biggest
+  base=$(share_tmpbase)
+  biggest=$(set -o pipefail
+    find "$base" -mindepth 1 -maxdepth 1 -exec du -sk {} + | sort -rn |
+      awk 'NR <= 5 { sub(/^[0-9]+[[:space:]]/, ""); gsub(/[[:cntrl:]]/, "?"); printf "%s%s", (NR > 1 ? ", " : ""), $0 }') ||
+    biggest="${biggest:+$biggest, }could not measure all entries under $base with du"
+  SHARE_WHY+="; largest entries in the temp folder: $biggest"
 }
 
-# share_waitlog: logs `TESTRUN wait<TAB><file>` to SHARE_LOG, when the caller sets it and SHARE_FILE (share_run), once
-# for each share_take (SHARE_WAITED): as the file begins a wait for its share, or as it fails for want of room with no
-# wait of its own after an earlier file of its run waited for that room (no <note>: its .noroom). A file with no room
-# and no wait (testTmpWaitSec 0, no file holding a share) logs none: the engine's hostwaited() (lib/testlist.sh) reads
-# the line as proof of a wait for room in the run, and a run with no wait is counted, so the test step does not run again with no
-# wait and no cap.
+# Log the wait once for share_take. The start line closes it when the file starts.
 share_waitlog() {
   [ -z "$SHARE_WAITED" ] || return 0
   SHARE_WAITED=1
   [ -z "${SHARE_LOG:-}" ] || [ -z "${SHARE_FILE:-}" ] || printf 'TESTRUN wait\t%s\n' "$SHARE_FILE" >> "$SHARE_LOG"
 }
 
-# share_quotanote <folder>: when what is left of this user's quota on the space <folder> is in (share_quota) is less
-# than the space's free blocks (df), so the quota is the room that is missing, prints a note for the reason that says
-# so and names the user's 5 biggest folders at the top of the space (SPACE), so the owner sees what to clear: the
-# user's own files fill the quota, and they do not go by themselves. Prints nothing else.
+# share_quotanote <folder>: explain when the user's quota limits free space.
 share_quotanote() {
-  local f q b
+  local f q
   f=$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $4 }'); q=$(share_quota "$1") || return 0
   [[ $f =~ ^[0-9]+$ ]] && [[ $q =~ ^[0-9]+$ ]] && [ "$q" -lt "$f" ] || return 0
-  b=$(find "$SPACE" -mindepth 1 -maxdepth 1 -type d -user "$(id -u)" -exec du -sk {} + 2>/dev/null | sort -rn | head -n 5 \
-    | awk -F'\t' '{ printf "%s%s (%d MB)", (NR > 1 ? ", " : ""), $2, $1 / 1024 }')
-  [ -z "$b" ] || b=", and the user's biggest folders there are $b"
-  echo "; the room missing is this user's quota on $SPACE ($((q / 1024)) MB left of it), not the space ($((f / 1024)) MB free): the user's own files there fill it$b"
+  echo "; the room missing is this user's quota on $SPACE ($((q / 1024)) MB left of it), not the space ($((f / 1024)) MB free): the user's own files there fill it"
 }
 
 # share_guard <temp folder> <pid file> <mark>: stops the test file that <pid file> names once its temp folder holds its
@@ -330,14 +322,14 @@ share_guard() {
 # every 0.1 s of clock time, and this function's own `du` and `find`, were counted as the file's: a file's CPU
 # seconds rose with its clock time and with the host's load (a start-up that burns 0.6 CPU s was timed 0.8 to 0.9).
 # SHARE_LOG and SHARE_FILE, when the caller sets both (a run's test log and the test file): `TESTRUN wait<TAB><file>`
-# goes to that log once the file waits for its share, or fails for want of room after an earlier file's wait
+# goes to that log once the file waits for its share
 # (share_waitlog), and `TESTRUN start<TAB><file>` when the command starts after such a wait line: a start with no wait
 # before it tells no reader anything, so a run with no wait logs neither line. Then a run that ran out of
 # time while the file still waited does not name that file as the one that ran out of time (testfails(),
 # conveyor/lib/testrun.sh). The file did not start, so a run again that passes it does not make it flaky.
 SHARE_NOSTART=75
 share_run() (
-  local label=$1 ft=$2 g c='' k st o f pr peak sample; shift 2
+  local SHARE_MARK='' label=$1 ft=$2 g c='' k st o f pr peak sample; shift 2
   mkdir "$ft" || { echo "$label did not start: its temp folder $ft could not be made"; return "$SHARE_NOSTART"; }
   trap 'rm -rf "$ft"; exit 143' TERM INT HUP
   share_take "$ft" || { echo "$label did not start: $SHARE_WHY"; rm -rf "$ft"; [ -z "$SHARE_NOROOM" ] && return 1

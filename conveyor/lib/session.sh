@@ -68,6 +68,17 @@ brief() { # <card> <issue json> <header>
 testlogs() { # <worktree>
   find "$1.testlog" -maxdepth 1 -type f 2>/dev/null | sort
 }
+# One live runner per wait. Ignore a mark left by a killed runner.
+testroom() {
+  local mark pid
+  for mark in "$1.testlog/room/"*; do
+    pid=${mark##*/}
+    [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null && [ -s "$mark" ] || continue
+    IFS= read -r ROOM_ACTION < "$mark" && return 0
+  done
+  ROOM_ACTION=''
+  return 1
+}
 # The cases of a test run that are running now: a runner may keep, in the folder `cases` of that folder, an empty file
 # named after each case from when the case starts until it ends. Each as {name, since: when its file was written}; the
 # live record of the test step holds them (cases), so `health` names a case that has run past CASE_STUCK while the
@@ -177,6 +188,7 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
 watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at] [the CLI its seat runs it on: the live record's seatCli, which stopped() puts on its line as cli and the Card Inspector's running step reads]
   local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false ag=false wn wb wk=0 gk='' cpu=0 cpt=0 pin='' tp='' tt='' tk=0 me=$BASHPID
   local awake seen_awake wall=$seen prev_wall prev_awake elapsed
+  local ROOM_ACTION='' room=''
   if [ "$4" != test ]; then awake=$(p_awake); seen_awake=$awake; fi
   [ "${6:-}" != codex ] || cx=true; [ "${6:-}" != antigravity ] || ag=true; IFS=$'\t' read -r tp tt < <(stdb ask card "${wt##*/}" 2>/dev/null | jq -rs 'map(objects | select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.pid)\t\(.started // "")"' 2>/dev/null); p_alive "$tp" "$tt" || tp='' # tp: the card's own process, the pid and start of its last worktree line (as health and retry read it), while it runs; none for a live file that is not a card's (a run on main, a snapshot)
   # rm only when there is a file to remove (#532: most steps have none).
@@ -205,12 +217,14 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
       mapfile -t outs < <(find "${f%.test}.testlog" -mindepth 2 -maxdepth 2 -type f -path '*.out/*' 2>/dev/null) # the output a run on slots holds of each file (fileeach()), so a count it prints shows live
       now=$(p_stat "$f" "${logs[@]}" "${outs[@]}" | awk '{s = s "," $1; if ($2 > t) t = $2} END {if (NR) print s " " t}')
       cs=$(testcases "${f%.test}"); dn=$(testdone "${f%.test}")
-      [ -n "$now" ] && [ "${now% *} $cs $dn" != "$size" ] || continue
+      testroom "$wt" || :
+      [ -n "$now" ] && { [ "$ROOM_ACTION" != "$room" ] || [ "${now% *} $cs $dn" != "$size" ]; } || continue
+      room=$ROOM_ACTION
       # A case that began or ended (its runner's cases folder) is progress, though nothing was printed.
       [ "$cs $dn" = "${size#* }" ] || st=$(jq -c '.progress = (now | todate)' <<<"$st")
       size="${now% *} $cs $dn"
       new=$(testprogress ${TEST_GIVEN:+-w "$wt"} "$f" "${logs[@]}" \
-        | jq -c --argjson st "$st" --argjson t "${now##* }" --argjson cs "$cs" --argjson dn "$dn" '$st + {files: ({run, of: (.of // $st.list.files)} + (if .over then {over} else {} end)
+        | jq -c --arg room "$room" --argjson st "$st" --argjson t "${now##* }" --argjson cs "$cs" --argjson dn "$dn" '($st | if $room != "" then .action = $room | .waitFor = "slot" elif .waitFor == "slot" then del(.action, .waitFor) else . end) + {files: ({run, of: (.of // $st.list.files)} + (if .over then {over} else {} end)
               + (.now as $f | if $f == null then {} elif $st.files.now.file == $f then {now: $st.files.now} else {now: {file: $f, at: (now | todate)}} end)),
             tests: (.cases as $n | if $n == null then null else {done: $dn.done, of: $n, failed: $dn.failed} end), last: ($t | todate), cases: $cs}' 2>/dev/null) \
         && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"

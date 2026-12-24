@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The saved document and its draft editor.
 import assert from 'node:assert/strict';
-import { deliver, settle, advance, full, cases, $, read } from './dashboard-view.helpers.mjs';
+import { deliver, settle, advance, full, cases, $, read, STUB_RO } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -25,8 +25,8 @@ const PLAN = { id: ID, planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effo
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12,
   saved: { decision: true, filed: false, mockup: true, review: true }, mockups: [], batch: batch(WORDS), filing: null };
 const issue = (at, title, more) => ({ at, title, state: 'unfiled', url: null, number: null, ready: false, attached: at === 1 ? null : false, ui: at === 2, mockup: false, ...more });
-async function page(plan) {
-  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+async function page(plan, extra = '') {
+  const w = v2({ query: '?tab=plan', extra }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
   w.draftReply = (url) => {
@@ -50,6 +50,109 @@ async function page(plan) {
   await settle();
   return w;
 }
+test('saved points hide check output and a choice refreshes only the remaining issue', async () => {
+  const draftPoints = [{ kind: 'planItem', line: 7, issue: null, text: 'planissues **missing** /tmp/plan' },
+    { kind: 'cause', issue: 2, line: null, text: 'conveyor: **Cause** missing in `/tmp/batch`' }];
+  const plan = { ...PLAN, batchFresh: true, draftPoints };
+  const w = await page(plan);
+  assert.match($(w, '.plan-source').textContent, /Saved/);
+  const box = $(w, '.plan-points'), fold = box.querySelector('details');
+  assert.equal(fold.open, false);
+  assert.match(fold.textContent, /Technical details.*planissues.*\/tmp\/plan/s);
+  const visible = box.cloneNode(true);
+  visible.querySelector('details').remove();
+  assert.match(visible.textContent, /Your draft is saved. 2 things.*Line 7.*in no issue yet.*Start button.*Add a Cause section/s);
+  assert.doesNotMatch(visible.textContent, /\/tmp|\*\*|`|planissues|conveyor/);
+  assert.match($(w, '#plan-point-0-1').textContent, /Plan stepper/);
+  assert.equal($(w, '#plan-point-0-leave').textContent, 'Leave it out');
+  assert.equal($(w, '#plan-point-1-edit').textContent, 'Edit this issue');
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [Object.assign(plan, { planRev: 4, draftPoints: draftPoints.slice(1) })] });
+  $(w, '#plan-point-0-1').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/choice`, body: { repo: 'sample', rev: 3, line: 7, choice: 1 } }]);
+  assert.equal($(w, '.plan-points').querySelectorAll('.plan-point').length, 1);
+  assert.match($(w, '.plan-points').textContent, /1 thing to fix.*Start button/s);
+  $(w, '#plan-point-0-edit').click();
+  await settle();
+  assert.equal(w.document.activeElement.id, 'plan-edit-body-1');
+});
+test('Show more appears only while a point is clipped and Show less survives expansion', async () => {
+  const w = await page({ ...PLAN, draftPoints: [{ kind: 'planItem', line: 7 }] }, STUB_RO);
+  const words = $(w, '.plan-point-short'), more = $(w, '.plan-point-more');
+  const resize = w.observers.find((o) => o.on.includes(words)).fn;
+  let height = 20;
+  Object.defineProperties(words, { clientHeight: { value: 20 }, scrollHeight: { get: () => height } });
+  resize();
+  assert.equal(more.hidden, true);
+  height = 40;
+  resize();
+  assert.equal(more.hidden, false);
+  more.click();
+  height = 20;
+  resize();
+  assert.equal(more.hidden, false);
+  assert.equal(more.textContent, 'Show less');
+  more.click();
+  assert.equal(more.hidden, true);
+});
+test('an earlier saved draft does not block retry of a stopped chat', async () => {
+  const w = await page({ ...PLAN, run: 2, draftRun: 1, state: 'stopped' });
+  $(w, `#plan-bar #plan-rerun-${ID}`).click();
+  assert.ok($(w, '#plan-confirm'));
+});
+test('a dead mockup run offers retry even with an earlier draft', async () => {
+  const w = await page({ ...PLAN, run: 2, draftRun: 1, state: 'running', mockupRun: 2,
+    live: { kind: 'mockup', run: 2, alive: false } });
+  assert.equal($(w, `.plan-bar-run #plan-rerun-${ID}`).disabled, false);
+});
+test('an old recovery error does not hide preflight for the newer checked draft', async () => {
+  const w = await page({ ...PLAN, state: 'failed', draftRun: 1, batchFresh: true, draftPoints: [], recoveryError: 'Newer batch' });
+  assert.match($(w, '.plan-points').textContent, /Ready to file/);
+  assert.equal($(w, '#plan-ready-check').disabled, false);
+  assert.equal($(w, '#plan-recover'), null);
+  assert.equal($(w, `#plan-rerun-${ID}`), null);
+});
+test('a saved batch does not hide retry when a re-draft stops before answering', async () => {
+  const w = await page({ ...PLAN, run: 2, draftRun: 2, state: 'stopped', reason: 'Stopped' });
+  $(w, `#plan-bar #plan-rerun-${ID}`).click();
+  assert.ok($(w, '#plan-confirm'));
+});
+test('a stopped resend keeps the answer but resumes the unanswered turn instead of sending another message', async () => {
+  const w = await page({ ...PLAN, batch: null, run: 2, draftRun: 2, state: 'stopped', reason: 'Stopped',
+    lastAnswer: 'Keep these words', draftAnswered: false, draftPoints: [{ kind: 'unreadable', text: 'No plan block' }] });
+  assert.ok($(w, `#plan-bar #plan-rerun-${ID}`));
+  assert.match($(w, '#plan-bar').textContent, /Draft · Stopped/);
+  assert.equal($(w, '#plan-resend').disabled, true);
+  assert.match($(w, '.plan-points').textContent, /Keep these words.*Copy/s);
+  w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 3 }) };
+  $(w, '#plan-rv-draft').click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${ID}/resume`);
+});
+test('an unreadable answer keeps the previous draft and offers resend instead of retry', async () => {
+  const lastAnswer = 'Keep these words';
+  const w = await page({ ...PLAN, state: 'failed', draftRun: 1, batchFresh: true, lastAnswer, draftAnswered: true,
+    draftPoints: [{ kind: 'unreadable', text: 'No plan block' }] });
+  assert.match($(w, '.plan-points').textContent, /Re-draft replaces.*Keep these words.*Copy.*Ask the planner to send it again/s);
+  assert.equal($(w, `#plan-rerun-${ID}`), null);
+  $(w, '#plan-rv-draft').click();
+  assert.match($(w, '.plan-confirm').textContent, /Draft the issues.*replaces the existing draft/s);
+  $(w, '#plan-cancel').click();
+  w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 2 }) };
+  $(w, '#plan-resend').click();
+  assert.equal(w.planPosts[0].url, `api/plans/${ID}/resend`);
+});
+test('a lost draft can be recovered without a paid run and then checked', async () => {
+  const w = await page({ ...PLAN, batch: null, state: 'failed', draftRun: 1, recoverable: true });
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...PLAN, planRev: 4, batchFresh: true, draftPoints: [] }] });
+  $(w, '#plan-recover').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${ID}/recover`);
+  assert.match($(w, '.plan-points').textContent, /Ready to file/);
+  $(w, '#plan-ready-check').click();
+  assert.equal(w.planPosts[1].url, `api/plans/${ID}/preflight`);
+});
 test('a standalone draft opens filing confirmation without a parent chip or umbrella', async () => {
   const w = await page({ ...PLAN, batchFresh: true, batch: [item(1, 'Plan batch store', B3)] });
   const card = $(w, '.plan-file-issue');

@@ -380,15 +380,20 @@ def _inputcode(f, pricedok):
     return h.hexdigest()
 
 
-def keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day):
+def pricecards(f, al, every, yes):
+    codehash = _inputcode(f, True)
+    cache = runskept.Cache(f, [codehash, parts.pk(f, "prices", {}), every, yes])
+    return (*parts.priced(f, al, cache if codehash else None), cache, codehash)
+
+
+def keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash):
     """The card runs and waits from runskept.cardruns(), with its cache environment digest and live-card ids."""
     procs.snaphook(f, "cardruns")
-    codehash = _inputcode(f, pricedok)
     env = None if codehash is None else hashlib.sha256(enc([
         codehash, cst, k.retried, k.archat, models, redtitles, movedout, parts.pk(f, "prices", {}), pricedok, day,
     ]).encode("utf-8", "surrogateescape")).hexdigest()
     live_ids = sorted(set(lv["live"]) | set(lv["proof"]) | set(aways) | set(offcaps))
-    return runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env, live_ids=live_ids)
+    return runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env, live_ids=live_ids, cache=cache)
 
 
 def closewait(f):
@@ -428,8 +433,12 @@ def inputs(f, err):
     redtitles, reds = livefiles.redtitles(f.path("MAINRED"))
     movedout = f.o.get("movedout") or ""
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
+    every, wait = f.tun("sample"), closewait(f)
+    if not isnum(every) or not isnum(wait):
+        print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
+        return None
     with procs.stage("pricing"):
-        pc, pr, pricedok = parts.priced(f, al)
+        pc, pr, pricedok, cache, codehash = pricecards(f, al, every, yes)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     ua, rw, q, nx, bl = picklists(f, c, iss, k, area, fu, builtl)
@@ -443,11 +452,7 @@ def inputs(f, err):
     np_, pnm = parts.noprice(f)
     folder, pn = writenotes(f, pnm)
     ww = f.text("foreman.waitWake")
-    every, wait = f.tun("sample"), closewait(f)
-    if not isnum(every) or not isnum(wait):
-        print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
-        return None
-    cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day)
+    cs, waits = keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitles, movedout, pricedok, day, cache, codehash)
     with procs.stage("tests"):
         tp = tests.parts(f, ks, c, since, defs, refs)
     rem = {x["file"] for x in (tp[0].get("files") or []) if isinstance(x, dict) and x.get("removed") is True} if isinstance(tp[0], dict) else ()

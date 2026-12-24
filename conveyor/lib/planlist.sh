@@ -240,7 +240,31 @@ planlistrow() {
     planhashes[${entry:64}]=${entry:0:64}
   done <<<"$entries"
   decisions=$(plandecisions "$1") || return 1
-  planfindings "$1" list && plantitle "$1" && plansaved "$1" "$decisions" "$manifest" &&
+  local record why mode
+  record=$(planfindings "$1" list) || return 1
+  mode=$(jq -r --arg filing "$PLANFILINGFAIL" 'if any(.draftPoints[]?; .kind == "unreadable") then "answer"
+    elif .state == "failed" and ((.reason // "") | startswith($filing)) then "recover"
+    elif .state == "failed" and .run == .draftRun then "failed" else empty end' <<<"$record") || return 1
+  # A later unanswered turn keeps the earlier draft and any unreadable answer.
+  if [[ $mode = failed || $mode = answer ]]; then
+    local line
+    line=$(planlastline "$1") || return 1
+    record=$(jq -cs '.[0] + {draftAnswered: (.[1].role == "assistant" and .[1].run == .[0].run)}' <<<"$record $line") || return 1
+  fi
+  if [ "$mode" = answer ]; then
+    local answer
+    answer=$(planlastanswer "$1") || { plandie "Cannot read the saved draft answer in messages.jsonl for plan $1." 1; return; }
+    jq -c --slurpfile answer <(printf '%s' "$answer") '.lastAnswer = $answer[0].text' <<<"$record" || return 1
+  elif [ "$mode" = recover ]; then
+    if why=$(planrecover "$1" preview 2>&1); then
+      jq -c '.recoverable = true' <<<"$record" || return 1
+    else
+      jq -c --arg why "$why" '.recoveryError = $why' <<<"$record" || return 1
+    fi
+  else
+    printf '%s\n' "$record"
+  fi
+  plantitle "$1" && plansaved "$1" "$decisions" "$manifest" &&
     planmockups "$1" && printf '%s\n' "$decisions" && planround "$1" && planbatch "$1" list &&
     planfiling "$1" list && planshared "$1" && planbatchfresh "$1" "$manifest"
 }

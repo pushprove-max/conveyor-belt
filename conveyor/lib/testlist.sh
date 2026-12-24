@@ -398,18 +398,18 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
     $r[0] as $r | ($ran | split("\n") | map(select(. != ""))) as $ran
     | ($sel | split("\n") | map(select(. != "") | split("\t"))) as $sel
     | inputs | split("\t") | select(.[0] == "pass" or .[0] == "ok") | . as [$k, $f, $c]
-    | [$r.files[]? | select(.file == $f)] as $fl | [$fl[].cases[].name] as $n
+    | [$r.files[]? | select(.file == $f)] as $fl | [$fl[].cases[].name | [.] | @tsv] as $n
     | [$sel[] | select(.[0] == $f) | .[1]] as $s
     | if IN($ran[]; $f) | not then join("\t")
       elif IN($r.passed[]?; $f) then empty
       elif $fl != [] and $n != [] then select($k == "pass" or (IN($n[]; $c) | not)) | join("\t")
       elif $s == [] then select($k == "ok" and $ch == "") | join("\t")
       elif $k == "ok" then select(IN($s[]; $c) | not) | join("\t")
-      else join("\t"), ($s - [$r.okcases[]? | select(.file == $f) | .cases[]] | unique | .[] | "fail\t\($f)\t\(.)") end' "$1.rerun" 2>/dev/null)
+      else join("\t"), ($s - [$r.okcases[]? | select(.file == $f) | .cases[] | [.] | @tsv] | unique | .[] | "fail\t\($f)\t\(.)") end' "$1.rerun" 2>/dev/null)
   { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "${4:-}" "${5:-}"
     { sed -n 's/^pass\t//p' <<<"$old"; jq -r '.passed[]?' <<<"$3"; } | sort -u | sed 's/^/pass\t/'
-    { sed -n 's/^ok\t//p' <<<"$old"; jq -r '.okcases[]? | .file as $f | .cases[] | "\($f)\t\(.)"' <<<"$3"; } | sort -u | sed 's/^/ok\t/'
-    { { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\(.name)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++'; jq -r '.files[] | select((.cases // []) == []) | .file' <<<"$3"; } | awk -F'\t' 'NF > 1 { f[$1] = 1; print; next } !($1 in f) && !s[$1]++' | sed 's/^/fail\t/'
+    { sed -n 's/^ok\t//p' <<<"$old"; jq -r '.okcases[]? | .file as $f | .cases[] | "\($f)\t\([.] | @tsv)"' <<<"$3"; } | sort -u | sed 's/^/ok\t/'
+    { { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\([.name] | @tsv)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++'; jq -r '.files[] | select((.cases // []) == []) | .file' <<<"$3"; } | awk -F'\t' 'NF > 1 { f[$1] = 1; print; next } !($1 in f) && !s[$1]++' | sed 's/^/fail\t/'
   } > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun"
 }
 # What a card's run that passed passed (tests()), kept on its <worktree>.ready (tested(), lib/claim.sh): <worktree>.passed,
@@ -425,7 +425,7 @@ passlist() { # <worktree>
   if [ -n "$(testlogs "$1")" ]; then f=$(testfails "$1.test" 0) || return 1
   else packget test.command cmd && f=$(jq -cn --arg c "$cmd" '{passed: [$c], passcases: [], okcases: []}') || return 1; fi
   { awk -F'\t' '$1 == "pass" {print $2} $1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null
-    jq -r '((.passcases + .okcases)[] | .file as $f | .cases[] | "\($f)\t\(.)"), (.passed - [.passcases[].file])[]' <<<"$f"
+    jq -r '((.passcases + .okcases)[] | .file as $f | .cases[] | "\($f)\t\([.] | @tsv)"), (.passed - [.passcases[].file])[]' <<<"$f"
   } | jq -cRn --slurpfile x <(testrec "$1" 0 0) --slurpfile k <(jq -c objects "$1.keptat" 2>/dev/null) '$x[0] as $x | [inputs | select(. != "")] | unique as $u | [$u[] | select(contains("\t") | not)] as $w
     | {units: [$u[] | select((contains("\t") | not) or (split("\t")[0] | IN($w[]) | not))],
        cases: (if $x.selected.cases == null and $x.selected.kept == null then null else ($x.selected.cases // 0) + ($x.selected.kept // 0) end),
@@ -454,7 +454,7 @@ keptadd() { # <worktree> <the run's exit> <the HEAD it ran on>
     | reduce ($x.ran // [])[] as $r ($o[0] // {};
         ($h != "" and (IN($f.passed[]?; $r) or any($f.okcases[]?; .file == $r))) as $p
         | if $x.ranCases[$r] == null
-          or (if IN($pass[]; $r) then IN($x.ranWhole[]?; $r) else ([$ok[] | select(.[0] == $r) | .[1]] - $x.ranCases[$r]) == [] end)
+          or (if IN($pass[]; $r) then IN($x.ranWhole[]?; $r) else ([$ok[] | select(.[0] == $r) | .[1]] - ($x.ranCases[$r] | map([.] | @tsv))) == [] end)
         then (if $p then .[$r] = $at else del(.[$r]) end)
           elif $p then .[$r] = ((.[$r] // []) + $at | unique) else . end)
     + ($x.why // {} | map_values(map(select(startswith("kept from the run at ")))) | with_entries(select(.value != [])))' > "$1.keptat.new" \
@@ -567,10 +567,12 @@ treediff() { # <worktree> <from> <to>
 # owner, 2026-11-13: no time limit changes for the turns). timeout itself is given no limit; when the clock runs out
 # it is sent ALRM, its own timer's signal, so it ends the run as on its own timeout: TERM to the command's group, KILL
 # 30 s later, exit 124. It holds no descriptor of the loop's (a lock, the slot) while it runs.
+# The clock stops while a file waits for temp room and no other file in the run is active.
 # With TEST_LATE (the bug-card check's run, bugrun()), when the run's own limit ends the run, a file the runner's logs
 # (testlogs(); its output when it wrote none) name as begun (`== <file>`), not ended (`-- ok|FAIL <file>`, or, in the
 # output, the line that its own `# timeout:` limit stopped it, which fileeach() prints in place of `-- FAIL`) and not
-# stopped by its own limit (`-- timeout <file>`, which fileeach() logs, lib/fileeach.sh) is named
+# stopped by its own limit (`-- timeout <file>`, which fileeach() logs, lib/fileeach.sh) is named only if it is
+# not waiting for room (`TESTRUN wait` until `TESTRUN start`). The clock writes the file name
 # in <worktree>.late as `<seconds><TAB><file><TAB><limit>`: the seconds it ran (from the last look that did not see it
 # begun, so never fewer than it ran, and at most a look's second more), and the run's limit (TEST_TIMEOUT, scaled).
 # Bug (R332): the line held the limit as the file's seconds, so a file that began after others had used most of the
@@ -585,13 +587,15 @@ treediff() { # <worktree> <from> <to>
 # file, in another log, does not move it; named by awk's array order, a file begun before was named in place of the
 # one begun after it.
 testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT, scaled>
-  local s=$SECONDS w wt=${2%.turnwait} f open l=() lim=${3:-${TEST_TIMEOUT:-3600}} p=$SECONDS now
+  local s=$SECONDS w wt=${2%.turnwait} f open l=() lim=${3:-${TEST_TIMEOUT:-3600}} p
+  local ROOM_ACTION='' now=$s
   local -A at=() # at: the last look before each file was seen begun (p: the look before this one), for its own seconds
   closefds
   exec </dev/null >/dev/null 2>&1
   while sleep 1; do
-    if [ -n "${TEST_LATE:-}" ]; then
-      now=$SECONDS
+    p=$now
+    # A file waiting for room must not stop the clock of a sibling holding the share it needs.
+    if testroom "$wt" || [ -n "${TEST_LATE:-}" ]; then
       mapfile -t l < <(testlogs "$wt"); [ ${#l[@]} != 0 ] || l=("$wt.test")
       open=
       while IFS= read -r f; do open=$f; [ -n "${at[$f]:-}" ] || at[$f]=$p
@@ -600,12 +604,15 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
         /^-- FAIL / { delete o[substr($0, 9)] } /^-- timeout / { x[substr($0, 12)] = 1 }
         /^conveyor: .* timed out: it ran past its time limit, [0-9]+ s, and it was stopped there(; the limit is .*)?$/ {
           f = substr($0, 11); sub(/ timed out: it ran past its time limit, [0-9]+ s, and it was stopped there(; the limit is .*)?$/, "", f); delete o[f] }
-        END { for (i = 1; i <= n; i++) if ((b[i] in o) && !(b[i] in x)) print b[i] }')
-      p=$now
+        sub(/^TESTRUN wait\t/, "") { waiting[$0] = 1; next }
+        sub(/^TESTRUN start\t/, "") { delete waiting[$0] }
+        END { for (i = 1; i <= n; i++) if ((b[i] in o) && !(b[i] in x) && !(b[i] in waiting)) print b[i] }')
     fi
+    now=$SECONDS
+    if [ -n "$ROOM_ACTION" ] && [ -z "$open" ]; then s=$((s + now - p)); continue; fi
     w=$(cat "$2" 2>/dev/null); [[ $w =~ ^[0-9]{1,9}$ ]] || w=0
     [ $((SECONDS - s)) -ge $((lim + w)) ] || continue
-    [ -z "${open:-}" ] || printf '%s\t%s\t%s\n' "$((SECONDS - ${at[$open]:-$s}))" "$open" "$lim" > "$wt.late"
+    [ -z "${TEST_LATE:-}" ] || [ -z "$open" ] || printf '%s\t%s\t%s\n' "$((SECONDS - ${at[$open]:-$s}))" "$open" "$lim" > "$wt.late"
     kill -ALRM "$1"; return
   done
 }
@@ -807,9 +814,8 @@ hostonly() { # <log>...
 }
 # Whether the logs of the run in <worktree> (testlogs()) name at least one file not started for a problem of the host
 # (hostonly()), and each such log has, for each such file, the line `TESTRUN wait<TAB><file>` that share_run
-# (.conveyor/test-share.sh) writes once it waits for room, or once it fails for want of room after an earlier file of
-# its run waited for that room (share_waitlog: none with no wait in the run, as testTmpWaitSec 0). Fails for any other
-# run. cardfailed() (lib/cardland.sh) leaves only such a run out of its count of runs with no result. Bug
+# (.conveyor/test-share.sh) writes when that file begins to wait for room (share_waitlog). Fails for any other
+# run. cardvoid() (lib/cardland.sh) leaves only such a run out of its count of runs with no result. Bug
 # it fixes: a temp file or folder that could not be made (a /tmp out of inodes: test-changed.sh nostart(), or
 # share_run's own folder) logs the host line at once, with no wait, so the test step ran again with no wait and no cap.
 hostwaited() { # <worktree>

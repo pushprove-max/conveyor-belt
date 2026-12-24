@@ -462,8 +462,8 @@ class Delivery(Interactive):
         git(main, "worktree", "add", "-q", "--detach", str(wt), c1)
         self.addCleanup(self._make_writable, wt)
         if reports_gitignore:
-            (wt / "reports").mkdir(exist_ok=True)
-            (wt / "reports/.gitignore").write_text("*\n")
+            (wt / "reports/research").mkdir(parents=True, exist_ok=True)
+            (wt / "reports/research/.gitignore").write_text("*\n")
         os.chmod(wt / "README.md", 0o444)
         os.chmod(wt, 0o555)
         (main / "README.md").write_text("v2\n")
@@ -518,8 +518,10 @@ class Delivery(Interactive):
                 self.assertEqual((wt / "README.md").stat().st_mode & 0o222, 0)
                 for expected in (
                     "Research lane:",
-                    "reports/<today, YYYY-MM-DD>/<name>.md",
-                    "reports/INDEX.md",
+                    "reports/research/<today, YYYY-MM-DD>/<name>.md",
+                    "reports/research/INDEX.md",
+                    "No subagents",
+                    {"antigravity": "run_command", "codex": "apply_patch", "opencode": "webfetch"}[cli],
                     "research-file",
                     "research-file --tell",
                     "Benefit:",
@@ -572,7 +574,7 @@ class Delivery(Interactive):
         """Claude must not double-inject, host-recorded paths must match, and non-research worktrees stay unaffected."""
         # Bug caught (#3676): Claude Code already runs research.sh start via .claude/settings.local.json and
         # CONVEYOR_LANE=research; start.py must neither double-inject nor trigger Foreman auto(), and non-research
-        # worktrees (ad-hoc detached, missing reports/.gitignore, branch worktree, main checkout) must be unaffected.
+        # worktrees (ad-hoc detached, missing reports/research/.gitignore, branch worktree, main checkout) must be unaffected.
         custom = Path(self.t, "custom-res")
         wt, c1, c2, git = self._research_fixture(custom=custom, reports_gitignore=False)
         common.NAME = "Foreman"
@@ -615,7 +617,7 @@ class Delivery(Interactive):
         self.assertEqual(git(wt, "rev-parse", "HEAD"), c2)
         self.assertEqual(common.marked(), "")
 
-        # 5. Ad-hoc detached worktree and <main>-research without reports/.gitignore do not match researchlane().
+        # 5. Ad-hoc detached worktree and <main>-research without reports/research/.gitignore do not match researchlane().
         adhoc = Path(self.t, "adhoc-wt")
         git(common.CONVEYOR_MAIN, "worktree", "add", "-q", "--detach", str(adhoc), c1)
         self.assertEqual(self._run_start(adhoc, extra_env={"CONVEYOR_INTERACTIVE_CLI": "codex"}), "")

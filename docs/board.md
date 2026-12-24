@@ -1294,13 +1294,20 @@ Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an uns
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
 Conveyor adds the plan items the planner assigns to each issue under **From the plan** if the body lacks them.
-For an item in no issue, use [plan edit](commands.md) to choose an issue or leave the item out without a model run.
-Conveyor saves a readable draft even when it fails a filing check. You can fix it in **Edit draft** over
-several saves. Run **Preflight** to check the changes. You can file only when all the checks pass.
-If Conveyor cannot read the answer as a plan, it keeps the answer in the chat and leaves your last draft in place.
-The Board shows why the draft failed. Use **Retry last turn** or [`plan resend <id>`](commands.md) to ask
-the planner to correct the format in a short paid turn. Once you save an edit to the previous draft,
-**Retry last turn** and **Re-draft** ask for a new draft.
+Conveyor saves the draft even if a filing check fails. **Draft & Review** lists the points to fix above the draft.
+Click **Show more** to read a long point or open **Technical details** for the full check text.
+For a plan item in no issue, click the issue that should include it or **Leave it out**.
+For a bullet under **Not filed** that matches no item, click **Remove the bullet** or **Keep it as a note**.
+These choices save the change without a model run. For other points, **Edit this issue** opens **Edit draft** at the issue.
+Each save updates the list. When it says **Ready to file**, click **Run preflight**. You can file only when all checks pass.
+
+If Conveyor cannot read the answer as a plan, it shows the answer and keeps your last draft.
+Click **Copy** to keep the text or **Ask the planner to send it again** to correct the format in a short paid turn.
+For an older draft that failed a filing check, **Recover the draft** saves the answer without a paid run.
+The button appears only if Conveyor can read the answer and no newer plan or batch would be lost.
+**Re-draft** replaces the present draft. **Retry last turn** stays hidden for the saved draft.
+If a chat, mockup, re-draft or resend stops before the planner answers, click **Retry last turn**.
+You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
 Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
@@ -1338,7 +1345,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Send reply**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Send reply**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -1363,7 +1370,7 @@ With Claude Code, Antigravity or the Codex app-server, `plan list` gives the liv
 written the styles and started the page body. Conveyor discards the preview when the run ends.
 
 If the planner stops before it answers, the bar says “the run's process is gone”.
-Below the plan's spending cap, **Retry last turn** replaces **Stop**.
+Below the plan's spending cap, **Retry last turn** replaces **Stop** even if you have an earlier draft.
 If the CLI still runs, Conveyor refuses the retry. Choose **Stop** to stop the CLI.
 **Retry last turn** runs an unanswered turn again on the same plan. If you changed the **Planner** menus in the open plan, the retry uses that seat. You pay for the new run.
 Click **Stop** beside the planner run or review round to end it. Both can run at the same time.

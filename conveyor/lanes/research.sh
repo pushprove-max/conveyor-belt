@@ -12,9 +12,9 @@
 #   main checkout, <main checkout>-research or <main checkout>-research-2 and so on, registers it, and removes the new
 #   worktree if setup or saving the choice fails), at the matching record's lanes.research.worktree in the host
 #   file, else top-level lanes.research.worktree (~/ is the
-#   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
+#   home), else <main checkout>-research beside the main checkout; ignores its own report folder and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
-#   lane's shell as CLAUDE_CODE_SHELL (so every Bash call runs where the operating system lets it write only reports/,
+#   lane's shell as CLAUDE_CODE_SHELL (so every Bash call runs where the operating system lets it write only its reports,
 #   the lane's folder and the temp folder; research-bash says how), and its hooks, each run through the shim of the
 #   pinned install in exec form (a command and its arguments, which Claude Code runs outside that shell): start at
 #   SessionStart; guard before a Bash, Edit, Write, MultiEdit or NotebookEdit call; and the Foreman's filing (before a
@@ -47,6 +47,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 . "$HERE/research-model.sh" || exit 1
+. "$HERE/reports.sh" || exit 1
 
 resolve_host_repo() { # prints the matching record's repo name
   local match match_i
@@ -179,6 +180,27 @@ research_new_folder() { # <main checkout>
   return 1
 }
 
+prepare_reports() { # <worktree>
+  local parent=$1/$OLD_REPORTS dir=$1/$REPORT_DIR ignore=$1/$REPORT_DIR/.gitignore
+  check_reports "$1" || return 1
+  [ -d "$parent" ] || chmod u+w "$1" || return 1
+  if [ ! -d "$dir" ]; then
+    if [ -d "$parent" ] && [ ! -w "$parent" ]; then
+      chmod u+w "$parent" || return 1
+      mkdir "$dir" || { chmod u-w "$parent"; return 1; }
+      chmod u-w "$parent" || return 1
+    else
+      mkdir -p "$dir" || return 1
+    fi
+  fi
+  if [ -e "$ignore" ]; then
+    [ -f "$ignore" ] && cmp -s "$ignore" <(echo '*') ||
+      { echo "conveyor: $ignore must contain only *" >&2; return 1; }
+  else
+    echo '*' > "$ignore" || return 1
+  fi
+}
+
 prepare() { # <create|exec> <want_cli> <want_model> <want_effort> [new_folder]
   local mode=$1 want_cli=$2 want_model=$3 want_effort=$4 new_folder=${5:-} pack lane_cli pin jail pd err b cfg branch count host_repo=''
   main=${CONVEYOR_MAIN:?}
@@ -193,8 +215,8 @@ prepare() { # <create|exec> <want_cli> <want_model> <want_effort> [new_folder]
   jail=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$pin/conveyor/lanes/research-bash
   # The lane is read-only by its shell's sandbox and by its files' modes: where those cannot hold, nothing is made.
   [ "$(id -u)" != 0 ] || { echo "conveyor: made no research lane: it runs as root, whom a file's read-only mode does not stop" >&2; return 1; }
-  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir "$pd/w/reports" "$pd/ld" "$pd/tmp" || return 1
-  err=$(CONVEYOR_RESEARCH_REPORTS=$pd/w/reports CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp timeout 10 "$jail" -c true 2>&1 >/dev/null) || {
+  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir -p "$pd/w/$REPORT_DIR" "$pd/ld" "$pd/tmp" || return 1
+  err=$(CONVEYOR_RESEARCH_REPORTS=$pd/w/$REPORT_DIR CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp timeout 10 "$jail" -c true 2>&1 >/dev/null) || {
     rm -rf "$pd"
     echo "conveyor: made no research lane: its commands run in an operating-system sandbox (bubblewrap on Linux, sandbox-exec on macOS), which does not run here: ${err%%$'\n'*}" >&2; return 1; }
   rm -rf "$pd"
@@ -245,8 +267,7 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4], repo=sys.argv[5] 
       [ ! -e "$f" ] || { [ -f "$f" ] && cmp -s "$f" <(echo "$empty"); }
     } || { echo "conveyor: cannot replace $f. Move the existing MCP settings or link out of the lane first." >&2; return 1; }
   fi
-  chmod u+w "$w" && mkdir -p "$ld" "$w/reports" || return 1
-  [ -e "$w/reports/.gitignore" ] || echo '*' > "$w/reports/.gitignore" || return 1
+  prepare_reports "$w" && chmod u+w "$w" && mkdir -p "$ld" || return 1
   cliwire || return 1
   # Keep the pinned install while a lane hook names it (prune in lib/install.sh).
   if [ -n "$settings" ]; then
@@ -382,7 +403,7 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       launch=(env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CLI_CONFIG_CONTENT -u OPENCODE_PERMISSION
         "XDG_CONFIG_HOME=$cfg/research.ochome" "OPENCODE_CONFIG=$cfg/research.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
         "CONVEYOR_GUARD_SETTINGS=$cfg/research.settings" "CONVEYOR_PROJECT_DIR=$w"
-        CONVEYOR_RESEARCH_CLI=opencode "CONVEYOR_RESEARCH_REPORTS=$w/reports" "CONVEYOR_RESEARCH_DIR=$ld"
+        CONVEYOR_RESEARCH_CLI=opencode "CONVEYOR_RESEARCH_REPORTS=$w/$REPORT_DIR" "CONVEYOR_RESEARCH_DIR=$ld"
         opencode "${mode_args[@]}") ;;
     antigravity)
       researchsettings antigravity || return 1
@@ -405,7 +426,7 @@ RESEARCH_PRETOOLUSE='def research_pretooluse:
 
 claudesettings() {
   mkdir -p "$w/.claude" && chmod u+w "$w/.claude" || return 1
-  jq -n --arg model "$model" --arg effort "$effort" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/reports" '
+  jq -n --arg model "$model" --arg effort "$effort" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/$REPORT_DIR" '
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
     '"$RESEARCH_PRETOOLUSE"'
@@ -438,7 +459,7 @@ sys.exit(0 if main.install_opencode_plugin(sys.argv[2]) else 1)
 
 researchsettings() { # <cli: antigravity | codex | opencode>
   mkdir -p "$cfg" || return 1
-  jq -n --arg cli "$1" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg r "$w/reports" '
+  jq -n --arg cli "$1" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg r "$w/$REPORT_DIR" '
     def hook($c): {type: "command", onFailure: "block",
       command: (["/usr/bin/env", "CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)",
         "CONVEYOR_RESEARCH_CLI=\($cli)", "CONVEYOR_RESEARCH_REPORTS=\($r)", "CONVEYOR_RESEARCH_DIR=\($ld)", $shim] + $c
@@ -468,7 +489,16 @@ researchworktree() { # Set w only for a detached worktree of the lane's main che
 refresh() {
   local main=${CONVEYOR_MAIN:-} w
   researchworktree . || { echo "conveyor: start from the detached research worktree of $main." >&2; return 1; }
-  refreshshell "$w"
+  upgrade_reports "$w" && refreshshell "$w"
+}
+
+upgrade_reports() { # <research worktree>
+  # Saved commands can skip prepare, and without Foreman the first hook can be PreToolUse.
+  [ -f "$1/$OLD_REPORTS/.gitignore" ] && [ ! -e "$1/$REPORT_DIR/.gitignore" ] || return 0
+  local main=${CONVEYOR_MAIN:-} w
+  researchworktree "$1" && [ "$w" -ef "$1" ] ||
+    { echo "cannot verify the detached research worktree at $1" >&2; return 1; }
+  prepare_reports "$w"
 }
 
 refreshshell() { # <detached research worktree>
@@ -484,7 +514,8 @@ refreshshell() { # <detached research worktree>
   if ! { { [ -w "$w/.claude" ] || { chmod u+w "$w/.claude" && restore=1; }; } &&
       tmp=$(mktemp "$settings.XXXXXX") &&
       jq -e --arg old "$old" --arg shell "$HERE/research-bash" \
-        'select(.env.CLAUDE_CODE_SHELL == $old) | .env.CLAUDE_CODE_SHELL = $shell' "$settings" > "$tmp" &&
+        --arg reports "$w/$REPORT_DIR" 'select(.env.CLAUDE_CODE_SHELL == $old) |
+          .env.CLAUDE_CODE_SHELL = $shell | .env.CONVEYOR_RESEARCH_REPORTS = $reports' "$settings" > "$tmp" &&
       mv "$tmp" "$settings"; }; then
     [ -z "${tmp:-}" ] || rm -f "$tmp"
     echo "conveyor: could not update the research shell in $settings. Check the lane settings and file permissions." >&2
@@ -498,6 +529,7 @@ refreshshell() { # <detached research worktree>
 follow() { # <the session's folder>
   local main=${CONVEYOR_MAIN:-} w err
   researchworktree "$1" || return 0
+  upgrade_reports "$w" || return 1
   # Older saved commands start Claude directly. Repair the settings for the next session.
   if [ "$cli" = claude ] && [ -n "${CLAUDE_CODE_SHELL:-}" ] && ! [ "$CLAUDE_CODE_SHELL" -ef "$HERE/research-bash" ]; then
     err=$(refreshshell "$w" 2>&1) || printf '# Could not update the research shell in %s. %s\n' "$w" "$err"
@@ -505,8 +537,9 @@ follow() { # <the session's folder>
   . "$HERE/follow.sh" || return 0
   lanefetch "$w" "$main" || return 0
   [ "$(git -C "$w" rev-parse HEAD)" != "$TO" ] || { lanemoved "$w"; return 0; }
+  err=$(check_reports "$w" "$TO" 2>&1) || { lanestay "$w" "$err"; return 0; }
   modes "$w" u+w || { modes "$w" a-w; lanestay "$w" "its tracked files could not be made writable for the checkout"; return 0; }
-  err=$(git -C "$w" checkout -q --detach "$TO" 2>&1) || { modes "$w" a-w; lanestay "$w" "${err:-git checkout failed}"; return 0; }
+  err=$(git -C "$w" checkout -q --no-overwrite-ignore --detach "$TO" 2>&1) || { modes "$w" a-w; lanestay "$w" "${err:-git checkout failed}"; return 0; }
   modes "$w" a-w || { echo "# Your code is main at $(git -C "$w" rev-parse --short HEAD), but its tracked files could not all be made read-only again."; return 0; }
   lanemoved "$w"
 }
@@ -522,22 +555,31 @@ research_cli() {
 }
 
 start() {
-  local in src at='' cli f a
+  local in src at='' cli f a cwd top
   in=$(cat)
   cli=$(research_cli)
   src=$(jq -r '.source // empty | strings' <<<"$in" 2>/dev/null)
-  [ "$src" = compact ] || at=$(follow "$(jq -r '.cwd // empty | strings' <<<"$in" 2>/dev/null || :)")
+  cwd=$(jq -r '.cwd // empty | strings' <<<"$in")
+  [ "$src" = compact ] || at=$(follow "$cwd") || return 1
+  top=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null) || top=${cwd:-.}
   echo "# Research lane: you research and report; you change nothing git tracks. A commit, a push and an edit to a tracked file are refused here."
   case $cli in
     antigravity | codex | opencode)
-      echo "# Tracked files in this worktree are read-only; write only under reports/." ;;
+      echo "# Tracked files in this worktree are read-only; write only under $REPORT_DIR/. No subagents are available."
+      case $cli in
+        antigravity) echo "# Tools: run_command, read_file, write_file, edit_file, list_dir, find_by_name, grep_search, search_web, read_url_content." ;;
+        codex) echo "# Tools: Bash, apply_patch, update_plan, view_image, web_search, web_fetch." ;;
+        opencode) echo "# Tools: shell, read, write, edit, patch, grep, glob, websearch, webfetch." ;;
+      esac ;;
     *)
-      echo "# Bash runs in a sandbox: it can write only reports/, the lane's folder and the temp folder; anything else is read-only." ;;
+      echo "# Tools: Bash, Read, Write, Edit, Grep, Glob, WebSearch, WebFetch."
+      echo "# Bash runs in a sandbox: it can write only $REPORT_DIR/, the lane's folder and the temp folder; anything else is read-only." ;;
   esac
-  echo '# Reports: write each to reports/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to reports/INDEX.md: "<date> <path> <what it found, in one line>".'
+  echo "# Reports: write each to $REPORT_DIR/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to $REPORT_DIR/INDEX.md: \"<date> <path> <what it found, in one line>\"."
+  [ ! -f "$top/$OLD_REPORTS/INDEX.md" ] || echo "# Read earlier reports in $OLD_REPORTS/INDEX.md. Leave that index unchanged."
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).
   f=$(printf %q "$HERE/research-file")
-  echo "# Shell commands can reach the network. Put each git clone in a new folder under reports/."
+  echo "# Shell commands can reach the network. Put each git clone in a new folder under $REPORT_DIR/."
   echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes."
   echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
   echo "# Edit an issue in this project: $f --edit <issue> [--title <title>] < <body file> (bodies up to 65,536 characters)."
@@ -549,7 +591,7 @@ start() {
 }
 
 deny() {
-  jq -cn --arg r "Refused in the research lane: $1. Write what you found as a report under reports/<date>/, and file work you want built as an issue (it starts held until the owner says yes)." \
+  jq -cn --arg r "Refused in the research lane: $1. Write what you found as a report under $REPORT_DIR/<date>/, and file work you want built as an issue (it starts held until the owner says yes)." \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
 }
 
@@ -727,9 +769,12 @@ wrapbash() { # <hook input json>
 }
 
 guard() {
-  local in d c w t cmds words dirs cli
+  local in d c w t cmds words dirs cli reports=${CONVEYOR_RESEARCH_REPORTS:-} err
   in=$(cat)
   d=$(jq -r '.cwd // empty' <<<"$in"); d=${d:-$PWD}
+  if [[ $reports == */"$REPORT_DIR" ]]; then
+    err=$(upgrade_reports "${reports%/"$REPORT_DIR"}" 2>&1) || { deny "$err"; return 0; }
+  fi
   if [ "$(jq -r '.tool_name // empty' <<<"$in")" = Bash ]; then
     cli=$(research_cli)
     case $cli in
@@ -819,7 +864,7 @@ guard() {
     return 0
   fi
   while IFS= read -r t; do
-    [ -z "$t" ] || writes "$t" "$d" || { deny "an edit to $t, outside reports/, the lane's folder and the temp folder"; return 0; }
+    [ -z "$t" ] || writes "$t" "$d" || { deny "an edit to $t, a tracked file or outside $REPORT_DIR/, the lane's folder and the temp folder"; return 0; }
   done < <(jq -r '(.tool_input.file_path // .tool_input.notebook_path // empty), (.tool_input.edits? | arrays | .[] | objects | .file_path // empty) | strings' <<<"$in")
   return 0
 }

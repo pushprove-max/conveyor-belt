@@ -26,11 +26,6 @@
       the pack's model prices, added models and aliases (its `prices`, as JSON), put over the built-in table (use_prices).
   dashboard_limit.py cards  < {cards: [...], prices, since, research}
       Conveyor's cards with each finished session, review and test run priced at list price.
-  dashboard_limit.py cardlines <cards-file> <kept> <priced-file>  < {prices, since, research}
-      The same, for the cards of <cards-file>, one a line (conveyor.sh snapshot): the priced cards go to
-      <priced-file>, one a line, and the rest of the part to stdout. <kept> is a summary of the cards priced last
-      time: a card whose line has not changed since is not priced again (card_costs). <kept>.lanes keeps the
-      research lane's transcripts read last time: one not changed since is not read again (lane_models).
   dashboard_limit.py work  < {steps: [...], live, prices}
       A benchmark trial's sessions priced the same way, as one figure that says whether it is whole (work_cost).
   dashboard_limit.py unpriced  < {prices, models: [...]}
@@ -56,7 +51,7 @@ if _HERE not in sys.path:
 
 # Explicit sibling imports keep one shared object per table/cache/helper; pricing starts first, imports
 # requests, and requests loads usage in full before pricing defines its tables and copies _BUILTINS.
-# card_costs keys the cards it priced by the text of all four files.
+# The snapshot keys its prices by the text of all four files.
 import dashboard_limit_pricing as _pricing
 import dashboard_limit_requests as _requests
 import dashboard_limit_usage as _usage
@@ -304,9 +299,6 @@ def main(argv):
         return 0
     if len(argv) == 2 and argv[1] == "unpriced":
         json.dump(_pricing.unpriced(json.load(sys.stdin)), sys.stdout)
-        return 0
-    if len(argv) == 5 and argv[1] == "cardlines":
-        json.dump(_pricing.card_costs(json.load(sys.stdin), *argv[2:5]), sys.stdout)
         return 0
     if len(argv) >= 7 and argv[1] == "build":
         try:

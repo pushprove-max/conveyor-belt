@@ -33,6 +33,7 @@ from ..rowsview import (
     truth,
     wholeend,
 )
+from ..views import PrintedRow, enc
 
 ISSUE = re.compile(r"-([0-9]+)$")
 DAY = 86400
@@ -131,10 +132,16 @@ def withnames(v, nm):
         return [withnames(x, nm) for x in v]
     if not isinstance(v, dict):
         return v
+    if isinstance(v, PrintedRow) and not nm:
+        return v
     o = {k: withnames(x, nm) for k, x in v.items()}
     if isinstance(o.get("card"), str) and truth(nm.get(o["card"])):
         o["name"] = nm[o["card"]]
-    return o
+        if isinstance(v, PrintedRow):
+            named = PrintedRow(enc(o), o)
+            named.steps = v.steps
+            return named
+    return v if isinstance(v, PrintedRow) and o == v else o
 
 
 def untimed(rec):

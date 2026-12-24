@@ -8,6 +8,25 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
+# A delimiter in a case name used to make rerunsince refuse the whole list after a fix.
+t_reruncaseescapes() {
+  setup '[]'
+  fx_wt 'echo fix >> a.txt' a.test.js '' package.json '{}'
+  local name=$'a\tb\rc\\t\n' cmd
+  jq -cn --arg c "$name" '{passed:[],okcases:[{file:"a.test.js",cases:[$c+"ok"]}],
+    files:[{file:"a.test.js",cases:[{name:$c}]}]}' > "$FXWT.fails"
+  fx_in 'h=$(git -C "$FXWT" rev-parse HEAD) &&
+    rerunlist "$FXWT" old "$(cat "$FXWT.fails")" "$h" "$h" &&
+    rerunsince "$FXWT" new "$h" "$(git -C "$FXWT" write-tree)" || { echo "$RERUN_WHY"; exit 1; }
+    mkdir -p "$FXWT.testlog" && sed -n "s/^fail/TESTRUN case/p" "$FXWT.rerun" > "$FXWT.testlog/run" &&
+    testrec "$FXWT" 1 0 > "$FXWT.rec"'
+  [ "$RC" = 0 ] && grep -qxF $'ok\ta.test.js\ta\\tb\\rc\\\\t\\nok' "$FXWT.rerun" &&
+    jq -e --arg c "$name" '.ranCases["a.test.js"] == [$c]' "$FXWT.rec" >/dev/null ||
+    fail "the card refused or changed its cases: $(cat "$T/$CASE/run.out" "$FXWT.rerun" "$FXWT.rec")"
+  cmd=$(cd "$FXWT" && CONVEYOR_TEST_RERUN=$FXWT.rerun bash "$SRC/lib/filerun.sh" --which a.test.js)
+  [[ $cmd == *$'--test-name-pattern=(^| )(a\tb\rc\\\\t\n)$'* ]] || fail "wrong case filter: $cmd"
+}
+
 # Bug it catches (self-heals list): codesame() kept a JS block comment that opens after code and closes on its line
 # (`f(/* one note */ 1);`) as code, so an edit of its words alone ran the file's tests again. a.js changes only such a
 # comment: printed. b.js keeps its comment and changes the code after it: not printed.

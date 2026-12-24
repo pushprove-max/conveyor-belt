@@ -269,7 +269,8 @@ spfilecheck() { # <all: 0|1>
   local all=${1:-0} out='' u='' k a why n
   [ "$all" = 1 ] || [ "$nocard" != true ] || [ "$ed" != '{}' ] || return 0
   for k in "${todo[@]}"; do
-    a=false; ! jq -e --argjson e "$ed" '$e | has($k.n | tostring)' --argjson k "$k" -n > /dev/null || a=true
+    a=$(jq -r --argjson k "$k" 'has($k.n | tostring)' <<<"$ed") \
+      || { echo "conveyor: the edits of the $what $id do not read; nothing filed" >&2; return 1; }
     [ "$all" = 1 ] || [ "$nocard" != true ] || [ "$a" = true ] || continue
     n=$(jq -r .n <<<"$k")
     if [ "$all" = 1 ] || { { [ "$act" = pattern-scan ] || [ -n "$priority" ]; } && [ "$a" = true ]; }; then
@@ -298,7 +299,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   { exec {lock}>>"$TESTACTS/$id.filing"; } 2>/dev/null && flock -n "$lock" || { echo "conveyor: the $what $id is being filed already, or $TESTACTS cannot be written; nothing filed" >&2; return 1; }
   # An edited card is filed with its edited title and text in place of the record's (the record keeps its own). A
   # pattern scan's card takes the wave of its tier (an audit's, its condition), and depends on none.
-  rec=$(jq -ce --argjson e "$ed" --argjson priority "${priority:-null}" --arg act "$act" --argjson tiers "${PSTIERS:-[]}" 'objects | select(.action == $act) | .cards |= (arrays | map(. + ($e[.n | tostring] // {})))
+  rec=$(jq -ce --slurpfile e <(printf '%s' "$ed") --argjson priority "${priority:-null}" --arg act "$act" --argjson tiers "${PSTIERS:-[]}" 'objects | select(.action == $act) | .cards |= (arrays | map(. + ($e[0][.n | tostring] // {})))
     | if $act == "pattern-scan" then .cards |= (arrays | map(.tier as $t | . + {wave: ((($tiers | index($t)) // ($tiers | length)) + 1), depends: []}))
       elif $priority != null then .cards |= (arrays | map(. + {wave: ($priority[.condition] // 1), depends: []}))
       else . end' "$f" 2>/dev/null) \
@@ -308,13 +309,13 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   c=$(ctl 2>/dev/null) || c=''
   nocard=$(jq -r '.rules.testissues == false' <<<"$c" 2>/dev/null) || nocard=false
   # The cards to file, in wave order, or why none is: each card it depends on is chosen or filed as its kind is.
-  plan=$(jq -c --arg sel "$sel" --argjson nocard "${nocard:-false}" --argjson e "$ed" '(.filed // {}) as $f | .cards as $cs
+  plan=$(jq -c --arg sel "$sel" --argjson nocard "${nocard:-false}" --slurpfile e <(printf '%s' "$ed") '(.filed // {}) as $f | .cards as $cs
     | (if $sel == "" then $cs | map(.n) else $sel | split(",") | map(tonumber) | unique end) as $s
     | ($s - ($cs | map(.n))) as $gone
     | def kind: if startswith("#") then "issue" else "card" end;
       if $gone != [] then {error: "the plan has no card \($gone | map(tostring) | join(", "))"}
       else [$cs[] | select(.n | IN($s[])) | select($f[.n | tostring] == null)] as $todo
-        | (($e | keys | map(tonumber)) - ($todo | map(.n))) as $odd
+        | (($e[0] | keys | map(tonumber)) - ($todo | map(.n))) as $odd
         | if $odd != [] then {error: "card \($odd | map(tostring) | join(", ")) is edited but is not one to file: not in the plan, not chosen or filed before"} else
           [$todo[] | .n as $n | .depends[] | tostring as $d
             | if $f[$d] == null then select((tonumber | IN($s[])) | not) | "card \($n) depends on card \($d), which is neither chosen nor filed"

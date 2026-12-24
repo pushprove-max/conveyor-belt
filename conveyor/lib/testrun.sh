@@ -197,6 +197,7 @@ norun() { rm -rf "$1.testlog" "$1.first" "$1.testlist" "$1.noresult" "$1.zerocas
 # (as cachekeep() reads them), so run whole (track.jq); refused, "refused full run: <why>", when tests() refused the whole selection (TEST_REFUSED); and list, the list of tests the
 # command was given (listcmd(): {mode: "changed", files} or {mode: "whole", why}), when the pack sets test.list; and coverage, the changed lines no test reached
 # ({uncovered: [{file, lines}], count, checked} or {unknown: why}: testlist.sh uncovered()), when the pack sets test.coverage.
+CASENAME='def casename: gsub("\\\\(?<e>.|$)"; ({"t":"\t","r":"\r","n":"\n","\\":"\\"}[.e] // error("invalid case escape: \(.e)")));'
 testrec() { # <worktree> <exit> <seconds>
   local k l logs=() oc dc
   k=$(testcounts "$1.test"); mapfile -t logs < <(testlogs "$1")
@@ -204,10 +205,10 @@ testrec() { # <worktree> <exit> <seconds>
   [ "$oc" = null ] || [ ! -d "$1.testlog/cases" ] || { dc=$(testdone "$1" | jq '.done'); oc=$dc; [ "$dc" != 0 ] || oc=null; } # testdone() (lib/session.sh): a timed-out case is in failed too
   dc=$(cat "${logs[@]}" /dev/null 2>/dev/null | awk -F'\t' '$1 == "TESTRUN case" && $2 !~ /^\// && $2 !~ /(^|\/)\.\.(\/|$)/ { print $2 }' | sort -u | while IFS= read -r l; do [ ! -f "$1/$l" ] || sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1/$l" | jq -cR --arg f "$l" '{f: $f, c: .}'; done | jq -cs 'group_by(.f) | map({key: .[0].f, value: map(.c)}) | from_entries') || dc='{}'
   for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" --argjson oc "${oc:-null}" --argjson dc "${dc:-"{}"}" \
-    --arg w "${TEST_WAIT:-}" --arg sw "${TEST_STEPWAIT:-}" --arg swa "${TEST_STEPWAITAT:-}" --arg re "${TEST_STEPEND:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" "$SLOTWAITAT"'
+    --arg w "${TEST_WAIT:-}" --arg sw "${TEST_STEPWAIT:-}" --arg swa "${TEST_STEPWAITAT:-}" --arg re "${TEST_STEPEND:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" "$SLOTWAITAT$CASENAME"'
     [inputs] as $in
     | [$in[] | capture("^TESTRUN why\t(?<f>[^\t]+)\t(?<w>.+)$")] as $why
-    | [$in[] | capture("^TESTRUN case\t(?<f>[^\t]+)\t(?<c>[^\t]+)$")] as $cs
+    | [$in[] | capture("^TESTRUN case\t(?<f>[^\t]+)\t(?<c>[^\t]+)$") | .c |= casename] as $cs
     | [$in[] | capture("^TESTRUN (?<k>files|cases|kept)=(?<n>[0-9]+)( of=(?<of>[0-9]+))?") | {k, n: (.n | tonumber), of: (.of | tonumber? // null)}] as $l
     | def sum($k): [$l[] | select(.k == $k) | .n] | if . == [] then null else add end;
       def of($k): [$l[] | select(.k == $k) | .of] | if . == [] or any(. == null) then null else add end;
@@ -737,8 +738,8 @@ nocases() { # <worktree> [<test file>...]
 # the cases its filter named (none for a changed test file that ran none): such a file passed nothing, so the list
 # (rerunlist()) keeps its `fail` lines for the run again, not a `pass` line.
 nopass() { # <worktree> <the run's record>
-  jq -c --rawfile z <(nocases "$1") '[$z | split("\n")[] | select(. != "") | split("\t")] as $z | .passed -= [$z[][0]]
-    | .files += [$z[] | {file: .[0], cases: [.[1:][] | {name: ., line: "its filter ran no case"}]}]' <<<"$2"
+  jq -c --rawfile z <(nocases "$1") "$CASENAME"'[$z | split("\n")[] | select(. != "") | split("\t")] as $z | .passed -= [$z[][0]]
+    | .files += [$z[] | {file: .[0], cases: [.[1:][] | {name: casename, line: "its filter ran no case"}]}]' <<<"$2"
 }
 # One run of the command <cmd> in the worktree, on the slot tests() holds. The report file an earlier run wrote
 # (<worktree>.report, reportask()) goes first: a runner that adds to it (tools/mochatimes.cjs) would otherwise give the

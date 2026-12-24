@@ -12,7 +12,6 @@ import shlex
 import shutil
 import socket
 import subprocess
-import tempfile
 import threading
 import time
 import types
@@ -22,6 +21,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
+from fixture_dir import fixture_dir
 
 REAL_TMUX = shutil.which('tmux')
 REQUIRED_SSH_OPTS = (
@@ -54,12 +54,7 @@ class RemoteHostSshTerminals(unittest.TestCase):
         dh.fresh()
 
     def _short_dir(self, prefix):
-        # Short dir under /tmp (not $TMPDIR, which test-file.sh nests deeply) so
-        # <dir>/c/conveyor/board-ssh stays <= SSH_MUX_MAX (45 bytes) on Linux and macOS.
-        d = tempfile.mkdtemp(prefix=prefix, dir='/tmp')
-        os.chmod(d, 0o700)
-        self.addCleanup(shutil.rmtree, d, True)
-        return d
+        return fixture_dir(self.addCleanup, prefix, 24)
 
     def _start_remote_tmux(self):
         """Start an isolated 0700 tmux server acting as the remote build host's conveyor-term service."""
@@ -148,6 +143,12 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         dh.write(os.path.join(dh.BIN, 'ssh'), stub, mode=0o755)
 
     def _enroll_and_unlock(self):
+        # GET /api/terms probes the local socket as well as the remote one.
+        if len(os.fsencode(os.environ['CONVEYOR_TERM_SOCKET_DIR'] + '/tmux.sock')) >= 104:
+            local = self._short_dir('local.')
+            patch = mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=local)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         _, jar = dh.login()
         self.assertEqual(_unlock_local(jar).status, 200)
@@ -585,11 +586,8 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
     def test_remote_socket_probe_macos_long_home_fallback(self):
         # Bug (#3761, E2): remote socket probe omitted the macOS >= 104-byte sun_path fallback to /tmp/ct-<uid>.
         stub_bin = self._short_dir('drp.')
-        fake_uid = 998000 + (os.getpid() % 900)
-        fb_dir = f'/tmp/ct-{fake_uid}'
-        self.assertFalse(os.path.lexists(fb_dir), f'fallback test path already exists: {fb_dir}')
-        os.makedirs(fb_dir, mode=0o700)
-        self.addCleanup(shutil.rmtree, fb_dir, True)
+        fb_dir = fixture_dir(self.addCleanup, 'ct-', 0)
+        fake_uid = fb_dir.removeprefix('/tmp/ct-')
         sock_path = os.path.join(fb_dir, 'tmux.sock')
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:

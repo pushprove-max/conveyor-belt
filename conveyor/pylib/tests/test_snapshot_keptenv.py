@@ -46,9 +46,6 @@ class KeptEnv(unittest.TestCase):
             # Simulate an engine upgrade adding a built-in price for test-new-model with no card-line or day change.
             dl = healthin.dashboard(types.SimpleNamespace(code=CONVEYOR))
             with mock.patch.dict(dl._BUILTINS, {"PRICES": {**dl._BUILTINS["PRICES"], "test-new-model": (5.0, 10.0, 0.5)}}):
-                priced_cache = os.path.join(st, "cards.jsonl.priced")
-                if os.path.exists(priced_cache):
-                    os.unlink(priced_cache)
                 rc, out2, err2 = asm.run_in(st, args)
             self.assertEqual(rc, 0, err2)
             cost2 = json.loads(out2)["cost"]

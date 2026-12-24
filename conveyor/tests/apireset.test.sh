@@ -37,7 +37,7 @@ t_apiresetp2cold() {
   # stub: a resumed session hits the usage limit, as Claude Code ends one; any other ends well
   echo 'case " $* " in *" --resume "*) cat "$STUB/limit.json"; exit 1 ;; esac' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  local clock='sleep() { [ "${FUNCNAME[1]}" = apitries ] || { command sleep "$@"; return; }; echo wait >> "$T/$CASE/waits"; rm -f "$FXWT.warm"; }; ' # sleep: the backoff of apitries() waits no time; any other wait is the engine's own, passed on
+  local clock='sleep() { [ "${FUNCNAME[1]}" = apirun ] || { command sleep "$@"; return; }; echo wait >> "$T/$CASE/waits"; rm -f "$FXWT.warm"; }; ' # sleep: the backoff of apirun() waits no time; any other wait is the engine's own, passed on
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in "$clock"': > "$FXWT.p2warm"; : > "$FXWT.warm"; fixresume() { [ ! -e "$FXWT.warm" ] || echo s-warm; }
     session "$FXWT" "Fix the findings." fix fix > "$T/$CASE/fix"; echo "rc=$?"; [ ! -e "$FXWT.p2cold" ] || echo p2cold'

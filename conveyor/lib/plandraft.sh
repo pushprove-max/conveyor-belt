@@ -94,6 +94,7 @@ plandraftsave() {
   fi
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 4; }
+  [[ ${5:-} != preview ]] || return 0
   why=$(pfdraftcheck "$1" "$p" "$b") || return 1
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
     && plansave "$1" '(. + {draftOf: $h, draftPoints: ($faults + $points[0])}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
@@ -102,7 +103,7 @@ plandraftsave() {
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
     && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }
 }
-# Only the old filing refusal proves the CLI finished before the draft was lost. The caller holds the plan lock.
+# A list preview stops before writing. Recovery repeats the checks under the plan lock.
 planrecover() {
   local d=$PLANS/$1 n cli a why rc end=null usd=null file written ended=''
   n=$(jq -r --arg filing "$PLANFILINGFAIL" 'select(.state == "failed" and .run == .draftRun and
@@ -134,11 +135,12 @@ planrecover() {
     a=$(jq -j --argjson n "$n" 'select(.run == $n and .kind == "text") | .text' "$d/events.jsonl") || return 1
   fi
   [[ $a == *[![:space:]]* ]] || { plandie "The log of run $n has no answer."; return; }
-  why=$(plandraftsave "$1" "$n" "$a" "$usd") || {
+  why=$(plandraftsave "$1" "$n" "$a" "$usd" "${2:-}") || {
     rc=$?
     if [ "$rc" = 1 ]; then plandie "$PLANNOSAVE" 1; else plandie "$why"; fi
     return
   }
+  [[ ${2:-} != preview ]] || return 0
   plansave "$1" '.state = "done" | .reason = null | .incorporatedFindings = .draftFrom.acceptedFindings'
 }
 # <id> [manifest]: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and

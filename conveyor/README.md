@@ -1180,9 +1180,9 @@ cannot be written fails the command.
 
 All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
 OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
-runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/`, the lane's
+runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/research/`, the lane's
 folder and the temp folder are writable. It runs nothing while one of those folders holds the worktree (a TMPDIR above
-it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says why. `create` also
+it) or git tracks a file in `reports/research/`. Where the sandbox cannot run, `create` makes nothing and says why. `create` also
 makes each tracked file and each folder holding one read-only on disk so edit tools cannot write them (as root, it makes
 nothing).
 
@@ -1197,7 +1197,7 @@ tools.
 Across all four CLIs, the guard allows web searches, page reads, `curl`, `gh api` and `git clone`.
 It refuses commits, pushes, git commands that change tracked files, untracked scripts and
 inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
-Reports go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`.
+Reports go to the untracked `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
 The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
 The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
@@ -1574,11 +1574,10 @@ passed and runs that file whole, also when only its `fail` line puts it on the l
 run with no result goes to main, to `mainred.json`, to a wait for main or to a fix session. The step's `test` line has
 the reason `no result: <why>`, and the test step runs again. This is also true for a card that a restarted loop adopted. After the third such run in a
 row, the card is blocked with the reason "the changed tests gave no result 3 times in a row". A run that gives a
-result starts the count again. A run in which a test file could not start because of a problem of the host, such as no
-room in the temp folder, is not counted when the runner waited for room for that file (the host file's
-`testTmpWaitSec`, `docs/setup.md`): the test step runs again until the room comes back. A run in which the runner could
-not make a temp file or folder at all, such as when the temp folder has no free inodes, has no such wait and is
-counted. Any other failed run is a run with a result. This is also true when a file's filter
+result starts the count again. When the runner reports too little temp space and lists the largest entries, the
+card goes to Needs you at once. A runner that cannot make a temp file or folder at all, such as when the temp
+folder has no free inodes, gives no result and counts toward the three runs. Any other failed run is a run
+with a result. This is also true when a file's filter
 ran no case. That file is not kept as passed, and its cases run again. The run's other failures go on to main and the
 fix session as usual.
 
@@ -1764,6 +1763,8 @@ a line `change<TAB><id>` (the staged change it holds for), `base<TAB><commit>` a
 run compares), then `pass<TAB><file>` for each file whose log says it
 ended ok (`-- ok <file>`, below), `ok<TAB><file><TAB><case>` for each case of a file that did not end ok whose output
 line `ok <case>` says it passed (a file killed part-way), and `fail<TAB><file><TAB><case>` for each case that failed.
+In the rerun list and in `TESTRUN case` lines, write a tab as `\t`, a line feed as `\n`, a carriage return as
+`\r` and a backslash as `\\` in each case name. Read these escapes once before you filter the tests.
 A command that reads it runs no file it lists as passed; of a file it names passed cases of, the rest of its cases;
 of a file it names only failed cases of, only those cases; a file it does not name (one that failed naming no case, never finished or never
 began) runs whole. After a session changed the staged change, the file also has a line `changed<TAB><file>` for each
@@ -1807,7 +1808,8 @@ Make it run alone and the speed-up cards, the mutation check and `testaction run
 time limit, its `# timeout: <seconds>` line, if it has one. When the file runs past it, Conveyor stops the file
 and every process it started, and the file fails. The limit counts only the time that the file's cases run: not the
 time that they wait for a free test slot, and not the time that the file's runner waits for room in the temp folder
-before they start (`share_take` in `.conveyor/test-share.sh`, up to the host file's `testTmpWaitSec`). Each file's
+before they start (`share_take` in `.conveyor/test-share.sh`). The runner waits while another test holds a share.
+Only a runner without a shares folder uses the host file's `testTmpWaitSec` to limit this wait. Each file's
 command gets the path of a wait file in `CONVEYOR_TEST_SLOTWAIT`, and its runner writes its waits there, so another
 project's runner can write its own waits the same way. The file holds one line: `<seconds>`, the seconds waited so
 far, or, while a wait goes on, `<seconds> <epoch second the wait began>`, for example `12 1796659200`; Conveyor adds the

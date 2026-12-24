@@ -68,6 +68,7 @@ t_spinereview() {
   grep -q '^- reuse: Search the repo for existing equivalents' "$d/on.wc" && [ "$(wc -m < "$d/on.wc")" -le 2400 ] \
     || fail "with test.cardSpine set the build brief lacks the reuse rule or exceeds 2,400 chars ($(wc -m < "$d/on.wc")): $(cat "$d/on.wc")"
   for m in 'A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding' \
+    'A card can change the contents of a file listed in `test.cardSpine` but cannot rename, move or delete it because the Test step reads the list from main.' \
     'or a file under one (engine/core.sh), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (none), whether or not the issue names the path' \
     'A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding' \
     "that fails on main's code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too" \

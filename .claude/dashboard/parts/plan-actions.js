@@ -251,6 +251,7 @@
     return rect.top < 0 || rect.bottom > viewportHeight;
   }
   function barReason(h, ctx, plan) {
+    if (plan?.recoverable || plan?.recoveryError || plan?.draftAnswered) return null;
     if (plan?.run && plan.draftRun === plan.run && CT().planResumable(plan)) {
       return ctx.text.fill(h('strong', 'why-block'), `Draft · ${plan.reason || plan.state}`, '', new Set(), 'why');
     }
@@ -299,7 +300,7 @@
     const newest = window.PLAN_FILE.versionsOf(p).list.at(-1);
     const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
     const warning = p.batch != null ? ' This replaces the existing draft.' : '';
-    const resumeDraft = Boolean(p.run && p.draftRun === p.run && CT().planResumable(p) && !got.body.message);
+    const resumeDraft = Boolean(p.run && p.draftRun === p.run && showRetry(p) && !got.body.message);
     const label = resumeDraft
       ? `Resume the unanswered draft of plan ${p.id}.${warning} No estimate. No review will start.`
       : got.body.message
@@ -314,6 +315,9 @@
         reseat, unsent, hadReview: D.staleKind(p) === 'review',
       },
     };
+  }
+  function showRetry(plan) {
+    return CT().planResumable(plan) && !plan.draftAnswered && !plan.recoverable && !(plan.recoveryError && plan.batch);
   }
   function retryButton(h, ctx, plan, off, api, dr) {
     const reseat = dr.reseat[plan.id];
@@ -350,9 +354,9 @@
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
     const preflightRunning = Boolean(plan && dr.file?.[plan.id]?.running);
     if (dr.busy && !(dr.wait && !plan) && !preflightRunning) box.append(ctx.chip('Working…', 'info'));
-    if (plan && CT().planAtCap(plan)) {
+    if (CT().planAtCap(plan)) {
       box.append(...atCapBar(h, ctx, dr, plan, api));
-    } else if (CT().planResumable(plan)) {
+    } else if (showRetry(plan)) {
       box.append(retryButton(h, ctx, plan, dr.busy, api, dr));
     }
     if (dr.note) box.append(noteRow(h, ctx, dr, api));

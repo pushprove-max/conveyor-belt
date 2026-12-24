@@ -83,7 +83,6 @@ from dashboard_server_control import (
     TEST_FILE,
     answer_ok,
     control_ok,
-    control_script,
     conveyor_host,
     dash_env,
     drop_unsent,
@@ -121,62 +120,73 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         if not user:
             return self.reply(401, 'log in to steer the loop')
         length = self.headers.get('Content-Length', '')
-        if not length.isdigit() or int(length) > (MAX_CONTROL_BODY if machine else MAX_TEST_LIST_BODY):
+        if not length.isdigit() or int(length) > (MAX_CONTROL_BODY if machine else max(MAX_TEST_LIST_BODY, _patterns.AUDIT_FILE_BODY)):
             return self.send_error(413)
         try:
             body = json.loads(self.rfile.read(int(length)))
         except ValueError:
             return self.send_error(400)
         if not (machine_ok(body) if machine else control_ok(body)):
-            if not machine and isinstance(body, dict) and body.get('action') == 'atonce':
-                return self.reply(400, 'Test files at once must be a whole number from 1 to 999; nothing changed')
-            # A survey setting's refusal names the setting and, when it is a short word or number, the value, so the
-            # page can say which; no other refusal echoes what was sent (the page reads some refusal texts as its own).
-            v = body.get('args') if isinstance(body, dict) and body.get('action') == 'test-settings' else None
-            if isinstance(v, list) and len(v) == 2 and v[0] in ('survey', 'survey-hour') and isinstance(v[1], str):
-                said = json.dumps([v[0], v[1] if re.fullmatch(r'[A-Za-z0-9]{1,12}', v[1]) else 'that value'])
-                return self.reply(400, f'the Board takes no test-settings {said}: survey takes off, weekly or monthly, survey-hour an hour from 0 to 23; nothing changed')
-            # A pattern scan value refused: its flag and what it takes (pattern_scan_why(), the patterns part's).
-            why = None if machine or not (isinstance(body, dict) and isinstance(body.get('args'), list) and all(isinstance(x, str) for x in body['args'])) \
-                else _patterns.pattern_scan_why(body.get('action'), body['args'])
-            return self.reply(400, why) if why else self.send_error(400)
-        # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
-        if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
-            return self.reply(403, 'only an admin builds the test map')
-        # The suite plan, pattern scan and SSOT audit start a Tests seat session, set the pack, host file, control record or findings store, or file cards, and the
-        # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
-        if not machine and (body['action'].startswith(('suite-plan', 'pattern-scan', 'ssot-')) or body['action'] == 'tests-reset' and body['args'] != ['report']) and not _auth.is_admin(user):
-            return self.reply(403, 'only an admin saves or applies a suite reset plan' if body['action'] == 'tests-reset'
-                              else 'only an admin stops a suite plan, a pattern scan or an SSOT audit' if body['args'][:1] == ['stop'] or body['action'] == 'ssot-audit-stop'
-                              else 'only an admin plans the suite, scans commit patterns or runs SSOT audits, applies or dismisses their results or files their cards')
-        # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
-        if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not _auth.is_admin(user):
-            return self.reply(403, 'only an admin changes the test command')
-        # Where a release's suite runs sends the release commit (its Git bundle) to that machine, an ssh host or a leased
-        # devbox: an admin's choice. Check the box only reads what the saved machine has, so a member may press it.
-        if not machine and body['action'] == 'suite-machine' and not _auth.is_admin(user):
-            return self.reply(403, 'only an admin changes where the release suite runs')
-        # A benchmark's run, preflight or Compare starts model sessions on the build machine: an admin's.
-        if not machine and body['action'] == 'bench' and role_of(read_store(), user) != 'admin':
-            return self.reply(403, 'only an admin runs benchmarks')
-        # A judge replay's run calls the judge with the host's model account once a review: an admin's. Its estimate calls no model.
-        if not machine and body['action'] == 'replay' and body['args'][-1] != '--estimate' and role_of(read_store(), user) != 'admin':
-            return self.reply(403, 'only an admin runs a judge replay')
-        # A Tests page action on a list of files is answered one result a file; only it may be over MAX_CONTROL_BODY,
-        # a suite plan's filing, whose edited texts may be up to SUITE_FILE_BODY (the base part's), and a pattern scan's,
-        # up to PS_FILE_BODY (the patterns part's), a Card Spine save, up to SPINE_BODY (the spine part's), and a suite reset's Save plan, up to RESET_BODY (the tests reset part's).
+            return self._invalid_control(body, machine)
+        if not machine and (reason := Handler._admin_required(body['action'], body['args'], user)):
+            return self.reply(403, reason)
+        # Now that the action is known, enforce its own limit, including the original file-list ceiling.
         files = None if machine else test_files(body['action'], body['args'])
+        action = '' if machine else body['action']
         most = {'suite-plan-file': _base.SUITE_FILE_BODY, 'pattern-scan-file': _patterns.PS_FILE_BODY,
-                'ssot-file': _patterns.SSOT_FILE_BODY, 'spine': _spine.SPINE_BODY,
-                'tests-reset': _testsreset.RESET_BODY}.get('' if machine else body['action'], _base.MAX_CONTROL_BODY)
-        if int(length) > most and not files:
+                'spine': _spine.SPINE_BODY, 'tests-reset': _testsreset.RESET_BODY}.get(action, _base.MAX_CONTROL_BODY)
+        most = _patterns.AUDIT_FILE_BODY if _patterns.is_audit_file_action(action) else most
+        if int(length) > (MAX_TEST_LIST_BODY if files else most):
             return self.send_error(413)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to steer the loop')
+        return self._dispatch_control(body, machine, user, files)
+
+    def _invalid_control(self, body, machine):
+        if not machine and isinstance(body, dict) and body.get('action') == 'atonce':
+            return self.reply(400, 'Test files at once must be a whole number from 1 to 999; nothing changed')
+        # A survey setting's refusal names the setting and, when it is a short word or number, the value, so the
+        # page can say which; no other refusal echoes what was sent (the page reads some refusal texts as its own).
+        v = body.get('args') if isinstance(body, dict) and body.get('action') == 'test-settings' else None
+        if isinstance(v, list) and len(v) == 2 and v[0] in ('survey', 'survey-hour') and isinstance(v[1], str):
+            said = json.dumps([v[0], v[1] if re.fullmatch(r'[A-Za-z0-9]{1,12}', v[1]) else 'that value'])
+            return self.reply(400, f'the Board takes no test-settings {said}: survey takes off, weekly or monthly, survey-hour an hour from 0 to 23; nothing changed')
+        # A pattern scan value refused: its flag and what it takes (pattern_scan_why(), the patterns part's).
+        why = None if machine or not (isinstance(body, dict) and isinstance(body.get('args'), list) and all(isinstance(x, str) for x in body['args'])) \
+            else _patterns.pattern_scan_why(body.get('action'), body['args'])
+        return self.reply(400, why) if why else self.send_error(400)
+
+    @staticmethod
+    def _admin_required(action, args, user):
+        # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
+        if action == 'testmap' and role_of(read_store(), user) != 'admin':
+            return 'only an admin builds the test map'
+        # The suite plan, pattern scan and code audit start a Tests seat session, set the pack, host file, control record or findings store, or file cards, and the
+        # suite reset's Save plan and apply write the plan or make the branch that removes test files (its report, at the view's open, reads): an admin's.
+        if (action.startswith(('suite-plan', 'pattern-scan')) or _patterns.is_audit_action(action) or action == 'tests-reset' and args != ['report']) and not _auth.is_admin(user):
+            return ('only an admin saves or applies a suite reset plan' if action == 'tests-reset'
+                              else 'only an admin stops a suite plan, a pattern scan or a code audit' if args[:1] == ['stop'] or _patterns.is_audit_stop_action(action)
+                              else 'only an admin plans the suite, scans commit patterns or runs code audits, applies or dismisses their results or files their cards')
+        # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
+        if action == 'test-settings' and args[0] in ('cpu-time', 'record-times') and not _auth.is_admin(user):
+            return 'only an admin changes the test command'
+        # Where a release's suite runs sends the release commit (its Git bundle) to that machine, an ssh host or a leased
+        # devbox: an admin's choice. Check the box only reads what the saved machine has, so a member may press it.
+        if action == 'suite-machine' and not _auth.is_admin(user):
+            return 'only an admin changes where the release suite runs'
+        # A benchmark's run, preflight or Compare starts model sessions on the build machine: an admin's.
+        if action == 'bench' and role_of(read_store(), user) != 'admin':
+            return 'only an admin runs benchmarks'
+        # A judge replay's run calls the judge with the host's model account once a review: an admin's. Its estimate calls no model.
+        if action == 'replay' and args[-1] != '--estimate' and role_of(read_store(), user) != 'admin':
+            return 'only an admin runs a judge replay'
+
+    def _dispatch_control(self, body, machine, user, files):
         try:
             host, target, main, records = conveyor_host()
         except ValueError as e:
             return self.reply(503, str(e))
+        build = None
         if machine:
             margs = body.get('args') if body['action'] == 'pause' else None
             action, args = 'machine', [body['action']] + ([str(body['usd'])] if 'usd' in body else list(margs or ()))
@@ -190,7 +200,8 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             if record is None:
                 return self.reply(409, 'conveyor/host.json has no record %s; nothing changed' % body['repo'])
             today = datetime.datetime.now(ET).strftime('%Y-%m-%d')
-            script = None if files else _control.control_script(action, args, main, today, record, user)
+            build = functools.partial(_control.control_script, main=main, today=today, record=record, user=user)
+            script = None if files else build(action, args)
             # A setup action changes only a rule the setup asks: one already confirmed (onboarded.rules) is refused
             # on the host, from the record read under the lock its write takes, and nothing changes.
             if body.get('setup'):
@@ -205,56 +216,62 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             if 'undoes' in body:
                 script = _base.undoes_script(body['undoes'], script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
+        on_host = functools.partial(self._on_host, host, target, action, args, 'undoes' in body)
+        return self._execute_control(body, action, args, user, files, script, on_host, build)
 
-        def merged_after(run):
-            return action == 'merge-pr' and run.returncode == 3
+    @staticmethod
+    def _merged_after(action, run):
+        return action == 'merge-pr' and run.returncode == 3
 
+    def _on_host(self, host, target, action, args, undo, script):
+        """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
+        HTTP code and text of the answer, None)."""
         def merged_line(out):
             if action != 'merge-pr':
                 return None
             prefix = f'conveyor: pull request #{args[0]} is merged into '
             return next((line for line in out.splitlines() if line.startswith(prefix)), None)
 
-        def on_host(script):
-            """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
-            HTTP code and text of the answer, None)."""
-            sp = subprocess
-            argv = _ssh.host_argv(target, script)
-            try:
-                # run_script and control_timeout come from other parts.
-                # where a linter reads this file alone.)
-                # A filing's arguments go on stdin (file_stdin(), the patterns part's); any other action's run has none.
-                given = _patterns.file_stdin(action, args)
-                run = _control.run_script(argv, _base.control_timeout(action), **({} if given is None else {'stdin': given}))
-            except sp.TimeoutExpired as e:
-                # merge-pr prints its merged line once GitHub merges, before prmain()'s fetch and issue closes (mergeone(),
-                # lib/push.sh): a timeout after that line still made the merge, so treat it as exit 3 instead of 504.
-                if (said := merged_line(e.stdout)) is None:
-                    return (504, f'{host} did not finish in time; the change may or may not have been made'), None
-                run = sp.CompletedProcess(argv, 3, said + '\n', f'{host} did not finish bringing main or the issues in line in time\n')
-            except OSError as e:
-                return (500, 'could not start %s: %s' % (argv[0], e)), None
-            if run.returncode == 255 and target is not None:
-                return (502, '%s did not answer' % host), None
-            # merge-pr's exit 3 is a merge GitHub made, with main or an issue not brought in line after it (prmerge(),
-            # lib/push.sh): it is done, so the Board takes Merge off, and its answer says what failed after it.
-            if run.returncode != 0 and not merged_after(run):
-                # 412: an Undo refused as another save changed its setting since (exit 3, undokept()), which the Board then drops.
-                err_lines = run.stderr.strip().splitlines()
-                said = (err_lines or [f'{host} refused it (exit {run.returncode})'])[-1]
-                # ssot-file may exit non-zero after filing earlier cards (or filing without queueing): keep its stdout
-                # receipt lines alongside the stderr reason and drop cached reads so the Board knows which cards filed.
-                if action == 'ssot-file' and run.stdout.strip():
-                    _base.drop_history_key(self.directory)
-                    _pages.drop_reads()
-                    said = '\n'.join([run.stdout.strip(), *(err_lines or [said])])
-                return (412 if run.returncode == 3 and 'undoes' in body else 409, said), None
-            # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
-            # GET /history builds it again. Each kept GET /perf, /tuning and /bench copy goes too (kept_read()): a tuning, a run
-            # or a deleted run is seen at once.
-            drop_history_key(self.directory)
-            _pages.drop_reads()
-            return None, run
+        sp = subprocess
+        argv = _ssh.host_argv(target, script)
+        try:
+            # run_script and control_timeout come from other parts.
+            # where a linter reads this file alone.)
+            # A filing's arguments go on stdin (file_stdin(), the patterns part's); any other action's run has none.
+            given = _patterns.file_stdin(action, args)
+            run = _control.run_script(argv, _base.control_timeout(action), **({} if given is None else {'stdin': given}))
+        except sp.TimeoutExpired as e:
+            # merge-pr prints its merged line once GitHub merges, before prmain()'s fetch and issue closes (mergeone(),
+            # lib/push.sh): a timeout after that line still made the merge, so treat it as exit 3 instead of 504.
+            if (said := merged_line(e.stdout)) is None:
+                return (504, f'{host} did not finish in time; the change may or may not have been made'), None
+            run = sp.CompletedProcess(argv, 3, said + '\n', f'{host} did not finish bringing main or the issues in line in time\n')
+        except OSError as e:
+            return (500, f'could not start {argv[0]}: {e}'), None
+        if run.returncode == 255 and target is not None:
+            return (502, f'{host} did not answer'), None
+        # merge-pr's exit 3 is a merge GitHub made, with main or an issue not brought in line after it (prmerge(),
+        # lib/push.sh): it is done, so the Board takes Merge off, and its answer says what failed after it.
+        if run.returncode != 0 and not self._merged_after(action, run):
+            # 412: an Undo refused as another save changed its setting since (exit 3, undokept()), which the Board then drops.
+            err_lines = run.stderr.strip().splitlines()
+            said = (err_lines or [f'{host} refused it (exit {run.returncode})'])[-1]
+            # An audit filing may exit non-zero after filing earlier cards (or filing without queueing): keep its stdout
+            # receipt lines alongside the stderr reason and drop cached reads so the Board knows which cards filed.
+            if _patterns.is_audit_file_action(action) and run.stdout.strip():
+                _base.drop_history_key(self.directory)
+                _pages.drop_reads()
+                said = '\n'.join([run.stdout.strip(), *(err_lines or [said])])
+            return (412 if run.returncode == 3 and undo else 409, said), None
+        # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
+        # GET /history builds it again. Each kept GET /perf, /tuning and /bench copy goes too (kept_read()): a tuning, a run
+        # or a deleted run is seen at once.
+        drop_history_key(self.directory)
+        _pages.drop_reads()
+        return None, run
+
+    def _execute_control(self, body, action, args, user, files, script, on_host, build):
+        run = None
         results = None
         if files:
             # Each file on its own, as the action on that file alone (one ssh call each: a list of issue bodies in one
@@ -263,7 +280,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             # (#1859): one after another, a list of 18 took 70 s, and the browser gave up on the request before the answer.
             def one(fa):
                 f, a = fa
-                err, run = on_host(control_script(action, a, main, today, record, user))
+                err, run = on_host(build(action, a))
                 return {'file': f, 'refused': err[1]} if err else {'file': f, 'id': (run.stdout.strip().splitlines() or ['done'])[-1]}
             with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
                 results = list(pool.map(one, files))
@@ -274,10 +291,13 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
                 command = _control.undo_auto(run.stdout, body['repo'])
                 if not command:
                     return self.reply(400, 'Choose a ruling that held or released one issue')
-                err, run = on_host(_control.control_script(*command, main, today, record, user))
+                err, run = on_host(build(*command))
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
+        return self._control_reply(action, args, user, said, run, results)
+
+    def _control_reply(self, action, args, user, said, run, results):
         # Compare's answer is the whole comparison (totals, the tasks, each flipped task's facts); a Start's and a check's
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
@@ -286,10 +306,10 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         # So is Order first's release --plain, and its Undo's hold --released: the engine's line, which names the issues
         # it released or held, then the record (post(), parts/rules-moves.js).
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
-            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file', 'ssot-file') \
+            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file') or _patterns.is_audit_file_action(action) \
             or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
-        if results is None and merged_after(run):
+        if results is None and self._merged_after(action, run):
             answer = '\n'.join([said] + run.stderr.strip().splitlines())
         # The batch sheet's card count (heals batch|docs <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row. Nor is a preset's preview (preset diff <id>),
@@ -311,34 +331,9 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path == '/events':
-            return self.events()
-        if path == '/history':
-            return self.history()
-        if path == '/work':
-            return self.work()
-        if path == '/tuning':
-            return self.tuning()
-        if path == '/perf':
-            return self.perf()
-        if path == '/older':
-            return self.older()
-        if path == '/donewhen':
-            return self.donewhen()
-        if path == '/shot':
-            return self.shot()
-        if path == '/excerpts':
-            return self.excerpts()
-        if path == '/reviews':
-            return self.reviews()
-        if path == '/diff':
-            return self.diff()
-        if path == '/debug':
-            return self.debug()
-        if path == '/bench':
-            return self.bench()
-        if path == '/part':
-            return self.part()
+        if path in ('/events', '/history', '/work', '/tuning', '/perf', '/older', '/donewhen', '/shot',
+                    '/excerpts', '/reviews', '/diff', '/debug', '/bench', '/part'):
+            return getattr(self, path[1:])()
         if path == '/release-notes':
             return self.release_notes()
         if path in ('/me', '/users'):
@@ -451,6 +446,9 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         action = body.get('action')
         if not isinstance(action, str):
             return self.send_error(400)
+        return Handler._user_action(self, path, user, action, body)
+
+    def _user_action(self, path, user, action, body):
         if path == '/me':
             keys = {'password': {'action', 'old', 'new'}, 'mfa-off': {'action'}, 'revoke': {'action', 'device'},
                     'mfa-setup': {'action'}, 'mfa-on': {'action', 'code'}}.get(action)
@@ -469,7 +467,9 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
                     or not all(isinstance(body[k], str) for k in keys):
                 return self.send_error(400)
             name, role, device = body['user'], body.get('role'), body.get('device')
+        return Handler._change_user(self, path, user, action, body, name, role, device)
 
+    def _change_user(self, path, user, action, body, name, role, device):
         def act(store):
             # Checked again under the store's lock: a login ended, a role taken away or a password reset refuses it.
             users = users_of(store)
@@ -849,48 +849,51 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             self.send_header('Connection', 'close')  # a stream with no Content-Length ends with its connection
             self.end_headers()
 
-            def send(kind, key=None, repo=None):
-                self.wfile.write(events.event(kind, key, repo))  # encoded once a version for every follower
-                self.wfile.flush()
-
-            # The project the page shows (?repo=): its snapshot and panel events hold that project's parts; another shape, the steered one's.
-            shown = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('repo') or [None])[0]
-            shown = shown if shown and _base.REPO.fullmatch(shown) else None
-            feed.look()  # data.js as it is now, not as it was at the last look
-            version, data, texts, events, read = feed.wait(None, 0)
-            parts = None  # what this page has (each panel's text, the feed's): nothing until its snapshot
-            checked = time.monotonic()
-            while True:
-                if data is not None and parts is None:
-                    send('snapshot', shown)
-                    parts = read  # the snapshot's panels, newer than texts for a panel held
-                v, data, texts, events, read = feed.wait(version, _feed.PING)
-                # The login is checked each PING whether or not data flows: changes coming faster than PING must not
-                # keep a logged-out or revoked page following.
-                if v == version or data is None or time.monotonic() - checked >= _feed.PING:
-                    if not self.authed():
-                        return  # logged out, or the device revoked: the stream ends with the login
-                    checked = time.monotonic()
-                if v == version or data is None:
-                    self.wfile.write(b': ping\n\n')
-                    self.wfile.flush()
-                    continue
-                version = v
-                if parts is None:
-                    continue  # its first data: the snapshot, above
-                # A panel held (its text sent lags the one read) is not sent: the page has its last send, or a snapshot
-                # newer than it. When the hold ends, it is sent only to a page that does not have that text yet.
-                changed = [k for k in texts if texts[k] == read.get(k) and parts.get(k) != texts[k]]
-                for k in changed:
-                    send('panel', k, shown)
-                if not changed:
-                    send('updated')
-                parts = {k: texts[k] if texts[k] == read.get(k) else parts.get(k) for k in texts}
+            self._stream_events(feed)
         except (OSError, ssl.SSLError, ValueError):
             return  # the page went away
         finally:
             feed.unfollow()
             self.close_connection = True
+
+    def _stream_events(self, feed):
+        def send(kind, key=None, repo=None):
+            self.wfile.write(events.event(kind, key, repo))  # encoded once a version for every follower
+            self.wfile.flush()
+
+        # The project the page shows (?repo=): its snapshot and panel events hold that project's parts; another shape, the steered one's.
+        shown = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('repo') or [None])[0]
+        shown = shown if shown and _base.REPO.fullmatch(shown) else None
+        feed.look()  # data.js as it is now, not as it was at the last look
+        version, data, texts, events, read = feed.wait(None, 0)
+        parts = None  # what this page has (each panel's text, the feed's): nothing until its snapshot
+        checked = time.monotonic()
+        while True:
+            if data is not None and parts is None:
+                send('snapshot', shown)
+                parts = read  # the snapshot's panels, newer than texts for a panel held
+            v, data, texts, events, read = feed.wait(version, _feed.PING)
+            # The login is checked each PING whether or not data flows: changes coming faster than PING must not
+            # keep a logged-out or revoked page following.
+            if v == version or data is None or time.monotonic() - checked >= _feed.PING:
+                if not self.authed():
+                    return  # logged out, or the device revoked: the stream ends with the login
+                checked = time.monotonic()
+            if v == version or data is None:
+                self.wfile.write(b': ping\n\n')
+                self.wfile.flush()
+                continue
+            version = v
+            if parts is None:
+                continue  # its first data: the snapshot, above
+            # A panel held (its text sent lags the one read) is not sent: the page has its last send, or a snapshot
+            # newer than it. When the hold ends, it is sent only to a page that does not have that text yet.
+            changed = [k for k in texts if texts[k] == read.get(k) and parts.get(k) != texts[k]]
+            for k in changed:
+                send('panel', k, shown)
+            if not changed:
+                send('updated')
+            parts = {k: texts[k] if texts[k] == read.get(k) else parts.get(k) for k in texts}
 
     def do_PATCH(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -900,38 +903,31 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
-        if path == '/login':
-            return self.login()
-        if path == '/logout':
-            return self.logout()
-        if path == '/setup':
-            return self.setup_password()
-        if path == '/restart':
-            return self.restart_collector()
         if path == '/control':
             return self.control()
+        if path == '/answer':
+            return Handler._answer(self)
+        routes = {'/login': self.login, '/logout': self.logout, '/setup': self.setup_password,
+                  '/restart': self.restart_collector, '/time': self.set_time, '/open-at-start': self.set_open_at_start,
+                  '/release-notes': self.save_release_notes, '/api/clis/check': self.clis_check_post,
+                  '/api/clis/update': self.clis_update_post}
+        if path in routes:
+            return routes[path]()
         if path == '/machine':
             return self.control(machine=True)
         if path in ('/me', '/users'):
             return self.users_post(path)
-        if path == '/time':
-            return self.set_time()
-        if path == '/open-at-start':
-            return self.set_open_at_start()
-        if path == '/release-notes':
-            return self.save_release_notes()
         if path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
             return self.plugin_note(path[len('/plugin-'):])
         if path.startswith('/api/update/'):
             return self.update_post(path)
-        if path == '/api/clis/check':
-            return self.clis_check_post()
-        if path == '/api/clis/update':
-            return self.clis_update_post()
         if path.startswith('/api/tracker/'):
             return self.tracker_post(path)
-        if path != '/answer' or not self.own_page():
-            return self.send_error(403) if path == '/answer' else super().do_POST()  # Terms', then Plans' routes, else 403
+        return super().do_POST()  # Terms, then Plans
+
+    def _answer(self):
+        if not self.own_page():
+            return self.send_error(403)
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to answer')
@@ -946,6 +942,9 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             return self.send_error(400)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to answer')
+        return self._record_answer(user, body)
+
+    def _record_answer(self, user, body):
         try:  # the ledger of the decision's record, as the Board read it, never the Board's own checkout's
             env = dict(os.environ, CONVEYOR_LEDGER=record_ledger(body['repo']))
         except ValueError as e:

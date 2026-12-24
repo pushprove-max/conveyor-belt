@@ -278,7 +278,7 @@ Some pack settings that this site names:
   ([Merge PR](#merge-pr)).
 - `lanes.research`: the research lane's `cli` (`claude` by default, or `codex`, `opencode`, `antigravity`), `model`
   (from the builder list for that CLI) and `effort`. `conveyor.sh lane research create` configures all four CLIs with
-  read-only tracked files, writable `reports/`, `research-file` for held issue filing and Foreman messages, MCP
+  read-only tracked files, writable `reports/research/`, `research-file` for held issue filing and Foreman messages, MCP
   isolation, and the shared research-lane guard ([Lanes](lanes.md)).
 - `prices`: your model prices, added models and aliases, by model ID. Set them on the Board's Rules tab (Model
   prices, [The Board](board.md#rules)) or with `conveyor.sh prices` ([Commands](commands.md)). Each entry can have:
@@ -500,8 +500,14 @@ busy machine, the limit of the line is longer ([The load factor](#the-load-facto
 that the file's cases run. Two waits do not count: the wait of its cases for a free test slot (a file of
 `conveyor/tests/`), and the wait of its runner for room in the temp folder before its cases start (the host file's
 `testTmpWaitSec`, [setup.md](setup.md)). Your own runner can tell Conveyor its waits in the same way
-([conveyor/README.md](../conveyor/README.md)). A wait for room that reaches `testTmpWaitSec` still ends as before: the
-file does not start, and its output says how long it waited for room, not that it timed out.
+([conveyor/README.md](../conveyor/README.md)).
+
+While another test file holds a share on the same disk, the card can show “waits for room in the temp folder:
+200 MB free, 384 MB needed”. The Test step pauses its clock for this wait unless another file in the same
+run is active. It checks the space again when a file ends. If no file holds a share and there is still too
+little room, the step stops without a test result. **Needs you** shows the machine problem and the five
+largest entries in the temp folder. Free space
+and retry the card. Only a runner without a shares folder waits up to `testTmpWaitSec` seconds.
 
 If the pack has no `test.fileCommand`, Conveyor runs each test file with the runner of its language, from the folder
 of the package that holds the file: `node --test`, vitest, jest or `bun test` under a `package.json`, `pytest`, `go
@@ -746,6 +752,9 @@ The check of a bug card on main's code follows the same rule. The full suite of 
 The setting `test.cardSpine` in `.conveyor/project.json` splits your tests in two tiers. The Card Tier is the list
 of test files in the setting: the tests of your core state and the faults you must never ship. The Release Tier is
 every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast.
+
+The Test step reads `test.cardSpine` from main. A card can change the contents of a file on that list, but it
+cannot rename, move or delete the file.
 
 Use `conveyor.sh tests spine` to see and change the list:
 

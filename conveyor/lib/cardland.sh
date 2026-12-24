@@ -432,7 +432,7 @@ tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
 # fail line puts it on the list (failsleft(), lib/testlist.sh).
 # Rewrites <worktree>.rerun before logging so a failed write does not claim the file runs whole.
 dropfilter() { # <card> <worktree> <exit>
-  local z zf zcs ch b t off='' f tmp
+  local z ch b t off='' f tmp
   [ "$3" -le 128 ] && [ -s "$2.noresult" ] && [ -s "$2.rerun" ] || return 0
   z=$(nocases "$2" | grep $'\t') || return 0
   ch=$(sed -n '1s/^change\t//p' "$2.rerun")
@@ -450,15 +450,29 @@ dropfilter() { # <card> <worktree> <exit>
       ($1 == "ok" || $1 == "fail" || $1 == "pass") && ($2 in f) { next } 1' \
       <(printf '%s\n' "$z") "$2.rerun"
     awk -F'\t' '$1 != "" && !s[$1]++ { print "fail\t" $1 }' <<<"$z"; } > "$tmp" && mv -f "$tmp" "$2.rerun"; then
-    while IFS=$'\t' read -r zf zcs; do
-      [ -n "$zf" ] && [ -n "$zcs" ] || continue
-      echo "conveyor: card $1: its filter (${zcs//$'\t'/, }) ran no case, so $zf runs whole"
-    done <<<"$z"
+    jq -Rr --arg card "$1" "$CASENAME$FILTERWHY"'split("\t") | "conveyor: card \($card): \(filterwhy), so \(.[0]) runs whole"' <<<"$z"
   else
     rm -f "$tmp"
     echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
   fi
 }
+# A run with no result proves nothing. Retry it without a fix or a run on main. The third in a row blocks
+# the card. A host wait does not count, but when no file can give back room the owner must free space.
+cardvoid() {
+  [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] && hostwaited "$wt" || voids=$((voids + 1))
+  record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
+    '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
+  dropfilter "$c" "$wt" "$rc"
+  if [[ $t == "exit $rc: a problem of the host, not of a test: "*" MB is free to this user under "*"largest entries in the temp folder: "* ]]; then
+    keepbody "$wt" "$issue"
+    block "$c" "$n" "$wt" "The build machine has too little temp space. $t"
+    return
+  fi
+  [ "$voids" -lt 3 ] || { keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests gave no result 3 times in a row ($t); nothing landed."; return; }
+  echo "conveyor: card $c: its test run gave no result ($t): the test step runs again"
+  go=again
+}
+
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
 # moved), next (a fix round, one of TESTFIXES, or a fit onto main that went back) or landed; '' when the repair lane passed it,
 # or when it is a main-red fix card whose failures are other entries' (redelse()). A main-red fix card whose failures
@@ -466,32 +480,18 @@ dropfilter() { # <card> <worktree> <exit>
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
 # whose card it took before, its own or one that landed or closed (run.sh redfix()), so with no other landing under
 # way nothing would end that wait. Its failure goes to a fix round instead, as does that of a Tests page card about the
-# file of such a case (redelse() 2): the Foreman's fix for main. A run with no result because a file did not
-# start for a problem of the host (voidrun()'s hostonly() reason, as no room in the temp space) is not counted among
-# the runs with no result in a row when the runner waited for room for each such file (hostwaited(): up to the host
-# file's testTmpWaitSec), as a block would keep the card in Needs you after the room comes back. One where a temp file
-# or folder could not be made at all (a temp space out of inodes) had no wait, so it is counted: else the step ran
-# again at once, with no cap and no word to anyone.
+# file of such a case (redelse() 2): the Foreman's fix for main.
 cardfailed() {
   # The worktree lacks a dependency folder main has and the failed test output points to a missing dependency or that
   # folder (depsblame(), lib/push.sh): the failure is the project's setup, not the change, and no run on main or fix
   # session mends it. The card is blocked saying so, with no test failures.
   t=$(depsblame "$wt" "$wt.test"); [ -z "$t" ] || { block "$c" "$n" "$wt" "$(depsreason "$t")"; return; }
-  # A run with no result (voidrun(): killed by a signal, as by the service stopping or restarting, also under a
-  # loop that adopted the card) proves nothing: nothing of it runs on main, goes to the main-red record, a wait
-  # for main or a fix session. Its test line says so, and the test step runs again; the third such run in a row
-  # blocks the card (a run with a result, a pass too, starts the count again: above). A host problem's run after a wait for room is not counted (above cardfailed()).
   # Its own run's files kept as passed and not run, and those it ran some cases of (testlist.sh carriedrec()): the
   # step that ran them whole is an earlier one. A run the owner's skip-tests fix ended (ownfix: cardtest()) is no void run and runs nothing on main: its failures so far go to the fix round.
   cr='{}'; [ -z "$own" ] || cr=$(carriedrec "$wt"); local ownfix=''; [ "${TEST_OWNSKIP:-}" != fix ] || ownfix=1; TEST_OWNSKIP=''
   if [ -z "$ownfix${MUTWHY=}" ] && t=$(voidrun "$wt" "$rc"); then
-    [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] && hostwaited "$wt" || voids=$((voids + 1))
-    record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
-      '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
-    dropfilter "$c" "$wt" "$rc"
-    [ "$voids" -lt 3 ] || { keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests gave no result 3 times in a row ($t); nothing landed."; return; }
-    echo "conveyor: card $c: its test run gave no result ($t): the test step runs again"
-    go=again; return
+    cardvoid
+    return
   fi
   out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "$MUTWHY" ] || out=''; [ ! -s "$wt.zerocase" ] || out=$(nopass "$wt" "${out:-"{}"}") # a changed test file that ran no case (lib/zerotests.sh) is a failure, which is the card's: nothing runs on main # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
   # What still did not pass runs on main first (mainred.sh verdicts()): each failure's verdict goes on the test line.

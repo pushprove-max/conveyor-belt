@@ -17,13 +17,6 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# Stub df and python3 in $T/$CASE/bin: python3 fails (no host quota, share_quota), df shows room when <room test> holds.
-roomstubs() { # <room test>
-  local b=$T/$CASE/bin
-  mkdir -p "$b" && printf '%s\n' '#!/usr/bin/env bash' "a=0; { $1; } && a=99999999" \
-    "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
-    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3"
-}
 
 # Bug it catches: the function-name check read the case files from git's index, so a case file the change deletes but
 # has not yet staged as deleted made fnclash.sh fail with "cannot read", and the checks failed with no name defined

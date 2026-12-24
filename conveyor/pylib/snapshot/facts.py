@@ -727,6 +727,11 @@ def read_research_lane(host_data, pack_data, *, main=None, repo=None):
     return _merge_research_lane(host_res, pack_res)
 
 
+def research_reports():
+    with open(os.path.join(CODE, "lanes", "reports.txt"), encoding="utf-8") as source:
+        return source.read().strip()
+
+
 def research_worktree(host, main, home, repo=None):
     """The research lane's worktree for the host record matching repo (when given) else main, "" with none."""
     r = _find_host_record(readjson(host), main=main, repo=repo)

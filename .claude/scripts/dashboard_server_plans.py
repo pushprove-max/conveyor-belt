@@ -59,7 +59,7 @@ PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, 
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|move|delete|restore|pick|budget)')
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|choice|recover|resend|resume|stop|preflight|file|review|decide|rename|copy|move|delete|restore|pick|budget)')
 PLAN_SHOT = re.compile(r'/api/plans/([^/]*)/shots/([^/]*)')
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
@@ -93,6 +93,8 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'i
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
              'rename': ({'repo', 'rev', 'name'}, {'description'}),
              'edit': ({'repo', 'rev', 'markdown', 'issues'}, set()),
+             'choice': ({'repo', 'rev', 'line', 'choice'}, set()),
+             'recover': ({'repo', 'rev'}, set()), 'resend': ({'repo', 'rev'}, set()),
              'copy': ({'repo', 'rev', 'name'}, set()),
              'move': ({'repo', 'to', 'rev'}, set()),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()),
@@ -101,10 +103,11 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'i
              'shots': ({'repo', 'name', 'data'}, set()), 'remove': ({'repo'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan <act> --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
+               'choice': PLAN_PREFLIGHT_LIMIT, 'recover': PLAN_PREFLIGHT_LIMIT, 'resend': PLAN_LAUNCH_LIMIT,
                'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'move': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
                'pick': PLAN_READ_LIMIT, 'budget': PLAN_READ_LIMIT, 'shots': PLAN_READ_LIMIT, 'remove': PLAN_READ_LIMIT, **dict.fromkeys(PLAN_CHANGES, PLAN_READ_LIMIT)}
-PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'move', 'delete', 'restore', 'pick', 'budget', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
+PLAN_ANSWERS = ('edit', 'choice', 'recover', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'move', 'delete', 'restore', 'pick', 'budget', 'shots', 'remove', *PLAN_CHANGES)  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, rev, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -228,7 +231,8 @@ def plan_body_ok(act, body):
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
     if (not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body))
             or (act == 'file' and not plan_file_ok(body))
-            or (act == 'budget' and not plan_usd_ok(body['usd']))):
+            or (act == 'budget' and not plan_usd_ok(body['usd']))
+            or (act == 'choice' and not plan_choice_ok(body))):
         return False
     if act == 'shots':
         return plan_shot_ok({'name': body['name'], 'data': body['data']})
@@ -256,6 +260,12 @@ def plan_body_ok(act, body):
     return act != 'start' or plan_start_ok(body)
 
 
+def plan_choice_ok(body):
+    choice = body['choice']
+    return (type(body['line']) is int and 0 < body['line'] <= PLAN_REV_MAX
+            and (choice in ('leave', 'remove', 'note') or type(choice) is int and 1 <= choice <= 99))
+
+
 def plan_usd_ok(usd):
     return type(usd) in (int, float) and not isinstance(usd, bool) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None
 
@@ -273,6 +283,8 @@ def plan_start_ok(body):
 
 def plan_rev_args(act, body):
     rev = f'--rev {int(body["rev"])}'
+    if act == 'choice':
+        return f'{rev} {body["line"]} {body["choice"]}'
     if act == 'file':
         if 'resolution' in body:
             answer = f'--found {shlex.quote(body["url"])}' if body['resolution'] == 'found' else '--not-filed'
@@ -317,9 +329,10 @@ def plan_script(act, conv, plan, body, main):
                 + (f' --round {int(body["round"])}' if 'round' in body else ''))
     if act == 'move':
         return f'{conv} plan move {q(plan)} --to {q(body["to"])} --rev {int(body["rev"])}'
-    if act in ('preflight', 'file', 'edit', 'rename', 'copy', 'delete', 'restore', *PLAN_CHANGES):  # on the planRev the owner confirmed
+    if act in ('preflight', 'file', 'edit', 'choice', 'recover', 'rename', 'copy', 'delete', 'restore', *PLAN_CHANGES):
+        command = 'edit' if act == 'choice' else act
         desc = f' --description {q(body["description"])}' if 'description' in body else ''
-        return f'{conv} plan {act} {q(plan)} {plan_rev_args(act, body)}{desc}'
+        return f'{conv} plan {command} {q(plan)} {plan_rev_args(act, body)}{desc}'
     if act == 'decide':
         # The reason file `-` only with a reason to give on stdin: a null reason of an accept or a defer has none, and
         # `plan decide` read stdin the server never gave it.

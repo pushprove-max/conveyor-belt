@@ -876,6 +876,10 @@
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     head.append(title, actions);
     section.append(head);
+    if (!p.filing && !p.frozen) {
+      const points = window.PLAN_FILE_EDIT.pointsEl(h, ctx, api, list, read?.source, { fill, canEdit, fetchSource });
+      if (points) section.append(points);
+    }
     if (p.unappliedCount > 0) section.append(window.PLAN_REVIEW.redraftRowEl(h, ctx, api, (el, s) => fill(ctx, el, s), draft));
     if (typeof p.draftRepair === 'string' && p.draftRepair.trim()) {
       const bar = h('div', 'plan-preflight-summary plan-draft-repair');

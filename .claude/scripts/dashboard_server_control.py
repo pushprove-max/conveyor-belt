@@ -18,13 +18,6 @@ from dashboard_server_base import (
     ACCOUNT,
     ANSWER_KEYS,
     ASKED_AT,
-    BENCH_ARM,
-    BENCH_ARMS_MAX,
-    BENCH_ENGINE,
-    BENCH_N,
-    BENCH_RUN,
-    BENCH_RUNS_MAX,
-    BENCH_SIDE,
     CARD_SEATS,
     DECISION_ID,
     DECLINED_ID,
@@ -45,8 +38,6 @@ from dashboard_server_base import (
     RUN_ID,
     STANDING,
     UNSENT,
-    bench_settings_ok,
-    bench_spec_ok,
     pick_model_ok,
     said_ok,
 )
@@ -201,7 +192,19 @@ def control_ok(body):
     if released and not (len(v) > 2 and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[1])):
         return False
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v[2:] if released else v)
-    issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
+    if a in ('hold', 'release'):  # issue numbers, or one card id of a card with no GitHub issue alone (the Queue page's Select bar; `control hold|release` takes it)
+        return (1 <= n <= 50 and all(ISSUE.fullmatch(x) for x in v)) or (n == 1 and body['args'] == v and _base.REDCARD.fullmatch(v[0]) is not None)
+    # Each group returns None only for actions it does not handle. A refusal is final.
+    for check in (_loop_ok, _suite_ok, _seat_ok, _policy_ok, _blocked_ok, _finding_ok,
+                  _issue_ok, _release_ok, _settings_ok, _test_ok, _filing_ok):
+        result = check(a, v)
+        if result is not None:
+            return result
+    return a in _base.CARD_ACTS and n == 1 and _base.BELTCARD.fullmatch(v[0]) is not None
+
+
+def _loop_ok(a, v):
+    n = len(v)
     # record: the record as it is now; it changes nothing (control_script())
     if a == 'pause':
         return pause_args_ok(v)
@@ -214,6 +217,10 @@ def control_ok(body):
         return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0])) or (n == 3 and v[1] == 'from' and lanes_ok(v[0]) and lanes_ok(v[2])) or (n in (2, 4) and v[0] == 'edit' and lanes_ok(v[1], edit=True) and (n == 2 or (v[2] == 'from' and lanes_ok(v[3]))))
     if a in ('guard', 'guard-5h'):
         return n == 1 and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
+
+
+def _suite_ok(a, v):
+    n = len(v)
     if a == 'atonce':  # the test files a parallel release suite runs at once
         return n == 1 and v[0].isascii() and v[0].isdigit() and v[0][0] != '0' and len(v[0]) <= 3
     if a == 'suite-mode':  # how a release's suite runs its test files when the press names no mode
@@ -231,21 +238,10 @@ def control_ok(body):
         return v[:1] == ['ssh'] and n in (2, 4) and suite_word(v[1], '._', '._@-', 128) and (n == 2 or (v[2] == '--dir' and suite_dir_ok(v[3])))
     if a == 'suite-machine-check':  # Check the box: what the suite machine has
         return n == 0
-    if a in ('hold', 'release'):  # issue numbers, or one card id of a card with no GitHub issue alone (the Queue page's Select bar; `control hold|release` takes it)
-        return issues(1, 50) or (n == 1 and body['args'] == v and _base.REDCARD.fullmatch(v[0]) is not None)
-    # The pinned order holds issue numbers and card ids (`control order`): the host checks a card id's shape again.
-    if a in ('order', 'unpin'):
-        return _base.order_ok(a, v)
-    if a == 'rules':
-        # Self-heals expiry (the days before an unfixed, unseen entry leaves the Self-heals list) goes alone: a whole
-        # number from 1 to 3650, as conveyor.sh's control rules takes it.
-        if any(x.startswith('healsdays=') for x in v):
-            d = v[0].removeprefix('healsdays=')
-            return n == 1 and d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 4 and int(d) <= 3650
-        # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to 100000, or off.
-        if any(x.startswith(('cardusd=', 'issueusd=', 'dayusd=')) for x in v):
-            return n == 1 and USD.fullmatch(v[0].partition('=')[2]) is not None
-        return 1 <= n <= 10 and all(quiet_rule_ok(x) if x.startswith('quiet=') else RULE.fullmatch(x) for x in v)
+
+
+def _seat_ok(a, v):
+    n = len(v)
     if a == 'judge' and v in (['on'], ['off']):  # the review's judge, on or off
         return True
     if a == 'judge' and n and v[0] == 'always':  # the finding kinds it always accepts, whole; none clears them
@@ -262,6 +258,20 @@ def control_ok(body):
         return v[1] in CARD_SEATS and seat_args_ok(v[2:], 'clear')
     if a in ('account', 'review-account'):  # one of the host file's accounts, by name (the host checks it is listed); none: no account
         return n == 0 or (n == 1 and ACCOUNT.fullmatch(v[0]) is not None)
+
+
+def _policy_ok(a, v):
+    n = len(v)
+    if a == 'rules':
+        # Self-heals expiry (the days before an unfixed, unseen entry leaves the Self-heals list) goes alone: a whole
+        # number from 1 to 3650, as conveyor.sh's control rules takes it.
+        if any(x.startswith('healsdays=') for x in v):
+            d = v[0].removeprefix('healsdays=')
+            return n == 1 and d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 4 and int(d) <= 3650
+        # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to 100000, or off.
+        if any(x.startswith(('cardusd=', 'issueusd=', 'dayusd=')) for x in v):
+            return n == 1 and USD.fullmatch(v[0].partition('=')[2]) is not None
+        return 1 <= n <= 10 and all(quiet_rule_ok(x) if x.startswith('quiet=') else RULE.fullmatch(x) for x in v)
     if a == 'start':  # where the owner's new issues start, or (collaborator) a collaborator's
         return v in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'held'])
     if a in ('dep-guard', 'push-check'):  # the dependency guard; the run before a push (default: the pack's holds)
@@ -271,11 +281,15 @@ def control_ok(body):
     if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr (default: the pack's holds)
         return v in (['button'], ['release'], ['idle'], ['default'])
     if a == 'merge-pr':  # Merge: the open pull request of Land as pr, merged now, by the number the confirm showed [--time <zone>]
-        return issues(1, 1) or (n == 3 and _base.ISSUE.fullmatch(v[0]) is not None and v[1] == '--time' and ZONE.fullmatch(v[2]) is not None)
+        return (n == 1 and ISSUE.fullmatch(v[0]) is not None) or (n == 3 and _base.ISSUE.fullmatch(v[0]) is not None and v[1] == '--time' and ZONE.fullmatch(v[2]) is not None)
     if a == 'onboarded':  # the Board's setup finished: the keys of the rules the owner confirmed there
         return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
+
+
+def _blocked_ok(a, v):
+    n = len(v)
     if a in ('force', 'now'):  # force: one waiting issue built before its dependencies land (the host refuses it while the guard is on); now: Start now's issue, or its card id for a card with no issue (the base part's CARD; the host checks it names a waiting card)
-        return issues(1, 1) or (a == 'now' and n == 1 and _base.CARD.fullmatch(v[0]) is not None)
+        return (n == 1 and ISSUE.fullmatch(v[0]) is not None) or (a == 'now' and n == 1 and _base.CARD.fullmatch(v[0]) is not None)
     if a == 'retry' and n > 1:
         if v[1:] == ['--fresh'] and _base.BELTCARD.fullmatch(v[0]):
             target = _base.retry_target(v[0])
@@ -295,43 +309,65 @@ def control_ok(body):
     if a == 'undo-auto':
         return n == 1 and re.fullmatch(r'[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+', v[0]) is not None
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
-        return issues(1, 1) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
+        return (n == 1 and ISSUE.fullmatch(v[0]) is not None) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
     if a in ('unblock', 'close-issue', 'decide'):  # a blocked card's Hold, by its issue (unblock <issue> --hold); the Queue page's Close issue, one issue by its number (a card with no issue has none to close); an option of a card's decision: the card id (the base part's CARD), the option's number, 1 to 4, then --asked the time of the question shown
-        return issues(1, 1) if a != 'decide' else n == 4 and _base.CARD.fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
+        return (n == 1 and ISSUE.fullmatch(v[0]) is not None) if a != 'decide' else n == 4 and _base.CARD.fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
+
+
+def _finding_ok(a, v):
+    n = len(v)
     if a == 'build':  # a declined finding, by its line's id
         return n == 1 and DECLINED_ID.fullmatch(v[0]) is not None
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
         return 1 <= n <= 400 and all(DECLINED_ID.fullmatch(x) for x in v)
     if a == 'whole-dismiss':  # a failed whole-feature review in Needs you, by its parent issue number
-        return issues(1, 1)
+        return (n == 1 and ISSUE.fullmatch(v[0]) is not None)
     if a == 'heals':  # the Self-heals list's "File a batch card" (batch), the Docs list's "File a docs sweep card" (docs): an area's label, or - for the entries with none
-        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids (of either list for the last two: the check reads the Docs list too); Moved up to harm's "Queue again": harm --again and one dropped entry's id
-            ids = (_base.HEALS_ID, _base.DOCS_ID) if v[0] in ('fixed', 'keep') else (_base.HEALS_ID,)
-            return (n == 3 and _base.HEALS_ID.fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (_base.HEALS_HARM_MAX if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])
-        if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or _base.LABEL.fullmatch(v[1]) is not None)):
-            return n >= 2 and v[0] in HEALS_STEPS and seat_args_ok(v[1:], 'default')
-        # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
-        rest = v[2:]
-        entry = _base.DOCS_ID if v[0] == 'docs' else _base.HEALS_ID
-        if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
-            return 1 <= len(rest) - 1 <= 400 and all(entry.fullmatch(x) for x in rest[1:])
-        if rest[:1] in (['--held'], ['--queue']):
-            rest = rest[1:]
-        if rest[:1] == ['--prio']:
-            if len(rest) < 2 or rest[1] not in ('P2', 'P3'):
-                return False
-            rest = rest[2:]
-        if rest[:1] == ['--title']:
-            if len(rest) < 2 or not _base.said_ok(rest[1]) or len(rest[1]) > 200:
-                return False
-            rest = rest[2:]
-        return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
+        return _heals_ok(v)
+
+
+def _heals_ok(v):
+    n = len(v)
+    if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids (of either list for the last two: the check reads the Docs list too); Moved up to harm's "Queue again": harm --again and one dropped entry's id
+        ids = (_base.HEALS_ID, _base.DOCS_ID) if v[0] in ('fixed', 'keep') else (_base.HEALS_ID,)
+        return (n == 3 and _base.HEALS_ID.fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (_base.HEALS_HARM_MAX if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])
+    if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or _base.LABEL.fullmatch(v[1]) is not None)):
+        return n >= 2 and v[0] in HEALS_STEPS and seat_args_ok(v[1:], 'default')
+    # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).
+    rest = v[2:]
+    entry = _base.DOCS_ID if v[0] == 'docs' else _base.HEALS_ID
+    if rest[:1] == ['--count']:  # the batch sheet's card count (it files nothing): --count, then the 1 to 400 entries it keeps
+        return 1 <= len(rest) - 1 <= 400 and all(entry.fullmatch(x) for x in rest[1:])
+    if rest[:1] in (['--held'], ['--queue']):
+        rest = rest[1:]
+    if rest[:1] == ['--prio']:
+        if len(rest) < 2 or rest[1] not in ('P2', 'P3'):
+            return False
+        rest = rest[2:]
+    if rest[:1] == ['--title']:
+        if len(rest) < 2 or not _base.said_ok(rest[1]) or len(rest[1]) > 200:
+            return False
+        rest = rest[2:]
+    return len(rest) <= 400 and all(entry.fullmatch(x) for x in rest)
+
+
+def _issue_ok(a, v):
+    n = len(v)
+    # The pinned order holds issue numbers and card ids (`control order`): the host checks a card id's shape again.
+    if a in ('order', 'unpin'):
+        return _base.order_ok(a, v)
     if a in ('approve', 'decline'):  # the issue (or the card id of a card with no issue), then a condition (approve) or a reason (decline), if any
         return 1 <= n <= 2 and (_base.ISSUE.fullmatch(v[0]) or _base.REDCARD.fullmatch(v[0])) is not None and (n == 1 or _base.said_ok(v[1]))
     if a == 'unlabel':  # the issue and the labels that hold it back
         return 2 <= n <= 6 and ISSUE.fullmatch(v[0]) is not None and all(LABEL.fullmatch(x) for x in v[1:])
     if a == 'depends':  # the issue, add or remove, then 1 to DEPENDS_MAX issues of its Depends on: line (the host checks each)
         return 3 <= n <= 2 + DEPENDS_MAX and ISSUE.fullmatch(v[0]) is not None and v[1] in ('add', 'remove') and all(ISSUE.fullmatch(x) for x in v[2:])
+    if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
+        return n == 1 and _base.REDCARD.fullmatch(v[0]) is not None
+
+
+def _release_ok(a, v):
+    n = len(v)
     if a == 'full-test':  # Run full test suite (none), Push landed (push), Push anyway over the red run shown (anyway, its id)
         return v in ([], ['push']) or (n == 2 and v[0] == 'anyway' and RUN_ID.fullmatch(v[1]) is not None)
     if a == 'push-now':  # Push now: what landed, pushed with no full test run (pushtests() runs first, and runs test files only when the push check or Push after a combined test run asks; then the pre-push hook)
@@ -352,6 +388,10 @@ def control_ok(body):
         if n == 2 and v[0] == 'stop' and _base.ASKED_AT.fullmatch(v[1]) is not None:
             return True
         return (n == 1 and version.fullmatch(v[0]) is not None) or (n == 2 and v[0] in ('prep', 'anyway', 'skip', 'stop') and version.fullmatch(v[1]) is not None)
+
+
+def _settings_ok(a, v):
+    n = len(v)
     if a == 'test-settings':  # the Tests page: a test limit of the pack, or one file's mark
         return test_settings_ok(v)
     if a == 'standing':  # the Rules tab: one standing kind of routine yes, on or off
@@ -371,6 +411,10 @@ def control_ok(body):
             or (n in (7, 8) and v[0] == 'add' and v[2] in PROVIDERS and NAME.fullmatch(v[3]) is not None and all(PRICE.fullmatch(x) for x in v[4:]))
             or (n in (2, 3) and v[0] == 'name' and all(NAME.fullmatch(x) for x in v[2:]))
             or (n == 4 and v[0] == 'alias' and v[2] in ('add', 'remove') and MODEL.fullmatch(v[3]) is not None))
+
+
+def _test_ok(a, v):
+    n = len(v)
     if a == 'testaction':  # the Tests page: judge, explain or run one test file or a list of them, or stop one action by
         # its id; an explain with --time, the zone and Time setting of the browser that asked, which its facts' times are in
         if n >= 5 and v[:2] == ['explain', '--time']:
@@ -385,43 +429,7 @@ def control_ok(body):
     if a == 'testmap':  # the Tests page's Build the test map, Update the test map, or its Stop
         return v in (['build'], ['update'], ['stop'])
     if a == 'bench':  # `bench swe`: Start (n, then --solo, or arms and a version, then the shared settings), Stop, List versions, an arm's preflight, an arm saved, Compare (two versions or results keys); the Benchmarks tab sends Start with n and arms, Stop, preflights, the runs' Archive, Restore and Delete, and Compare
-        if v in (['stop'], ['versions']):
-            return True
-        if v[:1] == ['stop']:  # Stop of the run the tab shows, by its id: a late one never stops the run after it
-            return n == 2 and BENCH_RUN.fullmatch(v[1]) is not None
-        if v[:1] == ['runs']:  # Archive, Restore and Delete of the runs named (one, or the runs selected)
-            return (3 <= n <= 2 + BENCH_RUNS_MAX and v[1] in ('archive', 'restore', 'delete')
-                    and all(BENCH_RUN.fullmatch(x) for x in v[2:]))
-        if v[:1] == ['diff']:
-            return n in (3, 4) and all(BENCH_SIDE.fullmatch(x) for x in v[1:3]) and v[3:] in ([], ['--json'])
-        if v[:2] == ['arms', 'save']:
-            return n == 4 and bench_spec_ok(v[2], v[3])
-        if v[:2] == ['arms', 'check']:
-            arms = v[2:]
-            if arms[:1] == ['--settings']:
-                if not (len(arms) >= 2 and bench_settings_ok(arms[1])):
-                    return False
-                arms = arms[2:]
-            return 1 <= len(arms) <= BENCH_ARMS_MAX and all(BENCH_ARM.fullmatch(x) for x in arms)
-        if not (n >= 2 and v[0] == 'run' and BENCH_N.fullmatch(v[1]) is not None and int(v[1]) <= 500):
-            return False
-        rest, arms = v[2:], 0
-        if rest[-1:] == ['--again']:  # a task's Run again: its results are kept apart from the saved ones
-            rest = rest[:-1]
-        if rest[-2:-1] == ['--settings']:
-            if not bench_settings_ok(rest[-1]):
-                return False
-            rest = rest[:-2]
-        if rest == ['--solo']:
-            return True
-        while rest[:1] == ['--arm'] and len(rest) >= 2 and BENCH_ARM.fullmatch(rest[1]) is not None:
-            rest, arms = rest[2:], arms + 1
-        if rest[:1] == ['--task']:  # a task's Run again: that one task, never the first n (n is then 1)
-            t = rest[1] if len(rest) >= 2 else ''  # an id: ASCII letters, digits, . _ -, up to 120, never starting with -
-            if not (v[1] == '1' and 1 <= len(t) <= 120 and t.isascii() and t[0].isalnum() and all(c.isalnum() or c in '._-' for c in t)):
-                return False
-            rest = rest[2:]
-        return arms <= BENCH_ARMS_MAX and (rest == [] or (len(rest) == 2 and rest[0] == '--engine' and BENCH_ENGINE.fullmatch(rest[1]) is not None))
+        return _base.bench_args_ok(v)
     if a == 'mutate':  # the Tests page's Mutation check: one test file or a list of them, to the front of the idle queue
         return 1 <= n <= TEST_FILES_MAX and all(TEST_FILE.fullmatch(x) for x in v)
     if a == 'testrules':  # the Tests page's Auto-file: the switch, a guard, or one setting of a rule
@@ -431,6 +439,10 @@ def control_ok(body):
         return n == 2 and said_ok(v[0]) and said_ok(v[1]) and TEST_FILE.fullmatch(v[0].split(': ', 1)[0]) is not None and ': ' in v[0]
     if a == 'test-close':  # Close its issue as done, or put back a flaky case (its flaky issue closed): the issue, then the comment
         return n == 2 and ISSUE.fullmatch(v[0]) is not None and said_ok(v[1])
+
+
+def _filing_ok(a, v):
+    n = len(v)
     if a == 'replay':  # the Cost panel's judge replay study: a model, an effort if any, --last <n> if any, then --estimate if asked
         if v[-1:] == ['--estimate']:
             v, n = v[:-1], n - 1
@@ -443,12 +455,9 @@ def control_ok(body):
             for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
-    if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
-        return n == 1 and _base.REDCARD.fullmatch(v[0]) is not None
-    if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-', 'ssot-')):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and SSOT audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
+    if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-')) or _patterns.is_audit_action(a):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and code audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
         ok_map = {'part': _base.part_ok, 'spine': _spine.spine_ok, 'tests-reset': _testsreset.tests_reset_ok}
         return ok_map[a](v) if a in ok_map else (_base.suite_plan_ok if a.startswith('suite-plan') else _patterns.pattern_scan_ok)(a, v)
-    return a in _base.CARD_ACTS and n == 1 and _base.BELTCARD.fullmatch(v[0]) is not None
 
 
 def test_files(action, args):
@@ -718,15 +727,30 @@ done'''
             return '%s shut %s' % (conv, q(args[0]))
         said, n = q("Closed from the Board's Needs you list."), q(args[0])
         return f'cd {q(record or main)} || exit 1; {conv} gh-write issue close {n} --comment {said} >/dev/null && {{ {conv} shut {n} --closed || [ $? = 4 ]; }}'
+    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file') or _patterns.is_audit_action(action):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and code audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
+        script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
+        return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
+    script = _run_script(action, args, conv, user)
+    if script is not None:
+        return script
+    script = _test_script(action, args, conv, record or main, user)
+    if script is not None:
+        return script
+    if action in ('approve', 'decline'):
+        return _approval_script(action, args, conv, main, record or main, today, user)
+    # record: a Rules Undo's read first (undoRun, panels/rules.js): `control` with no action prints the record and changes nothing.
+    # A card's button on the belt runs the base part's card_act_script; every other action is a control command. An action prints one line, so `control` after it prints the record the page reads (rules-moves.js post); depends and Pick for me (card <issue> pick) print their own answer.
+    return f'{conv} control' if action == 'record' else _base.card_act_script(conv, action, args[0]) if action in _base.CARD_ACTS else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
+
+
+def _run_script(action, args, conv, user):
+    q = shlex.quote
     if action == 'suite-machine-check':
         # The check's JSON line is the answer. It exits 1 when a need is missing, which is the answer too; with no
         # output (the rule cannot be read) the command's own error is the answer.
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
         return (f'o=$({conv} suite-machine check --json{"" if user and _auth.is_admin(user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file', 'ssot-audit', 'ssot-audit-stop', 'ssot-dismiss', 'ssot-restore', 'ssot-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and SSOT audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
-        script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
-        return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
     if action in ('build', 'dismiss', 'whole-dismiss', 'push-now'):
         return (f'{conv} declined build {q(args[0])}' if action == 'build'
                 else f'{conv} declined dismiss --by {q(f"Board user {user}")} {" ".join(q(x) for x in args)}' if action == 'dismiss'
@@ -735,6 +759,8 @@ done'''
     if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop') and not (action == 'heals' and args[0] in HEALS_STEPS):  # heals check and heals fix run on in the background on the host: each starts its run and returns; a step's model is `control heals`, below
         sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
         return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action.startswith('heals-') else args[1:]))
+    if action == 'bench':
+        return _base.bench_script(args, conv)
     if action == 'full-test':
         # The run goes on on the host after the answer (conveyor.sh full-test starts it and returns); a push over a red
         # suite names the red run the confirm showed and is logged under the Board user who confirmed it.
@@ -758,33 +784,16 @@ done'''
         return (('CONVEYOR_RELSKIP_WAIT=30 ' if args[:1] == ['skip'] else '')
                 + f'{conv} release-run {" ".join(q(x) for x in args)}'
                 + (f' --by {q(f"Board user {user}")}' if args[:1] in (['anyway'], ['skip']) else ''))
+
+
+def _test_script(action, args, conv, record, user):
+    q = shlex.quote
     if action in ('test-settings', 'prices', 'split-limits'):
         # The record's pack (.conveyor/project.json of its main), changed by the engine's own command, which checks it.
         return '%s %s %s' % (conv, action, ' '.join(q(x) for x in args))
     if action == 'pick-models':
         # The record's pack's pick: one seat's list set or cleared (conveyor.sh pick models, which checks it).
         return '%s pick models %s' % (conv, ' '.join(q(x) for x in args))
-    if action == 'bench':
-        if args[0] == 'run' or args[:2] == ['arms', 'check']:
-            # A run takes hours, and an arm's preflight minutes: it starts on the host and goes on after the answer. The
-            # answer is its receipt, the lines the engine prints once it has recorded the admission: a run's
-            # "conveyor: run <id> started", and for each arm checked "<arm>: checking <check id>" (or "<arm>: waiting
-            # ...", behind another request's check). One the engine ends before that (a run already going, the usage
-            # guard reached, an arm or saved revision not there, a version it cannot take) answers its refusal on
-            # stderr, the stream the handler reads when a script fails; one that ends well with no receipt (a run that
-            # reuses each task's saved result prints none) answers its output on stdout, the stream the handler reads
-            # when a script succeeds. Once the receipt is printed, the answer is the receipt alone, whether or not the
-            # work has ended since: its end is in its record, so the answer does not depend on when the poll reads the log.
-            if args[0] == 'run':
-                rest, said = args[1:], "grep -E '^conveyor: run r[0-9]{8}T[0-9]{6}-[0-9]+ started$' \"$l\""
-            else:
-                names = args[4:] if args[2:3] == ['--settings'] else args[2:]
-                rest, said = args, ' && '.join("grep -E '^%s: (checking|waiting) ' \"$l\"" % x for x in dict.fromkeys(names))
-            return ('l=$(mktemp) || exit 1; %s bench swe %s > "$l" 2>&1 < /dev/null & p=$!; '
-                    'while kill -0 "$p" 2>/dev/null && ! { %s; } > /dev/null; do sleep 0.2; done; '
-                    'if a=$(%s); then printf "%%s\\n" "$a"; rm -f "$l"; '
-                    'else wait "$p"; r=$?; if [ "$r" = 0 ]; then cat "$l"; else cat "$l" >&2; fi; rm -f "$l"; exit "$r"; fi') % (conv, ' '.join(q(x) for x in rest), said, said)
-        return '%s bench swe %s' % (conv, ' '.join(q(x) for x in args))
     if action in ('testaction', 'testrules', 'testmap'):
         # A test action starts on the host and returns its id (conveyor.sh testaction); a rule's change is the pack's;
         # a build or update of the test map starts on the host and returns (conveyor.sh testmap build | update), or is stopped.
@@ -796,55 +805,55 @@ done'''
         # An entry of the flaky-test record keeps the case off card test steps; its source names the Board user. flaky
         # off, not add: the action is marked "now" and files no issue, though the entry is a case's third source. In the
         # record's checkout, as gh finds the repository there that flaky off reads the case's issue in (its closing time).
-        return f"cd {q(record or main)} || exit 1; {conv} flaky off {q(args[0])} {q(f'Board user {user}')} {q(args[1])}"
+        return f"cd {q(record)} || exit 1; {conv} flaky off {q(args[0])} {q(f'Board user {user}')} {q(args[1])}"
     if action == 'test-close':
         # Then flaky closed keeps the closing time for the cases a flaky issue was filed for (Put back), so the
         # snapshot's off reads it and not an earlier closing's; an issue filed for no case writes nothing.
-        return f'cd {q(record or main)} || exit 1; {conv} gh-write issue close {q(args[0])} --comment {q(args[1])} && {conv} flaky closed {q(args[0])}'
+        return f'cd {q(record)} || exit 1; {conv} gh-write issue close {q(args[0])} --comment {q(args[1])} && {conv} flaky closed {q(args[0])}'
     if action == 'card-issue':
         # The engine files the issue from the card's record (its title and body), closes it naming the commit the card
         # landed as, and answers its address.
-        return f'cd {q(record or main)} || exit 1; {conv} cardissue {q(args[0])}'
+        return f'cd {q(record)} || exit 1; {conv} cardissue {q(args[0])}'
     if action == 'test-issue':
         # The engine files it (the pack's type and last priority) and keeps it for the file's row: Close its issue as done.
         # The owner pressed the button: the Foreman's mark that a Board started from a Foreman session inherits is
         # dropped, so testissue holds the issue only when the record's new issues start held.
-        return 'cd %s || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= %s testissue %s %s %s' % (q(record or main), conv, q(args[0]), q(args[1]), q(args[2]))
+        return f'cd {q(record)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} testissue {shlex.join(args)}'
     if action == 'unlabel':
         # CONVEYOR_UNLABELED: the release dates the owner's release though only the label held the issue (control release).
         labels = ' '.join(f'--remove-label {q(x)}' for x in args[1:])
-        return f'cd {q(record or main)} || exit 1; {conv} gh-write issue edit {q(args[0])} {labels} >/dev/null && CONVEYOR_UNLABELED=1 {conv} control release {q(args[0])} && {conv} control'
-    if action in ('approve', 'decline'):
-        # The line names the record's pack owner, whose yes it is.
-        owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
-        tracker_sh = q(main + '/conveyor/lib/tracker.sh')
-        path = _base.portable_path(main)  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
-        main, n, said = record or main, q(args[0]), (args[1] if len(args) > 1 else '')
-        if _base.REDCARD.fullmatch(args[0]):
-            return path + card_yes_script(action, args[0], said, conv, owner, main, today, user)
-        # w: the id of the issue's card waiting for the yes, or before (an issue waiting for it before its build).
-        gate = (f'{path}w=$({conv} health | jq -r --argjson n {n} \'first(.waiting[] | select(.issue == $n) | .card | strings)'
-                ' // if any(.before // [] | .[]; .issue == $n) then "before" else empty end\') && [ -n "$w" ]'
-                f' || {{ echo "conveyor: #{args[0]} is not waiting for your yes; nothing changed" >&2; exit 2; }}')
+        return f'cd {q(record)} || exit 1; {conv} gh-write issue edit {q(args[0])} {labels} >/dev/null && CONVEYOR_UNLABELED=1 {conv} control release {q(args[0])} && {conv} control'
 
-        def then(done):  # a card is retried (CONVEYOR_RETRYYES: not once it is shut); an issue before its build is told
-            return f'{{ if [ "$w" = before ]; then echo {q(done)}; else CONVEYOR_RETRYYES="$w" {conv} retry {n}; fi; }}'
-        if action == 'decline':
-            why = ' && %s && %s gh-write issue comment %s --body "Visible change declined: $o, "%s >/dev/null' % (owner, conv, n, q('%s (Board user %s): %s' % (today, user, said))) if said else ''
-            # The card is retried before the hold: retry releases an issue it finds held (retry.sh retryagain()), so a hold
-            # made first was undone and the declined card was built again. CONVEYOR_RETRYYES, as for an approval: the retry is
-            # kept as the owner's answer to the yes, no reset of review-retry's count (retry.sh RETRYREC).
-            held = q(f'conveyor: issue #{args[0]} is held; it is not built until it is released')
-            return f'cd {q(main)} || exit 1; {gate}{why} && {{ [ "$w" = before ] || CONVEYOR_RETRYYES="$w" {conv} retry {n}; }} && {conv} control hold {n} >/dev/null && echo {held}'
-        # conveyor.sh's conditional() reads only the text after "condition:" as a condition.
-        rest = ', %s (Board user %s)' % (today, user) + ('; condition: %s' % said if said else '')
-        return (f'cd {q(main)} || exit 1; {gate} && {owner} && . {tracker_sh} && b=$(gh_run issue view {n} --json body --jq .body)'
-                f' && printf \'%s\\n\\nVisible change approved: %s%s\\n\' "$b" "$o" {q(rest)}'
-                f' | {conv} gh-write issue edit {n} --body-file - >/dev/null && '
-                + then(f'conveyor: issue #{args[0]} is approved before its build; it is picked in its turn'))
-    # record: a Rules Undo's read first (undoRun, panels/rules.js): `control` with no action prints the record and changes nothing.
-    # A card's button on the belt runs the base part's card_act_script; every other action is a control command. An action prints one line, so `control` after it prints the record the page reads (rules-moves.js post); depends and Pick for me (card <issue> pick) print their own answer.
-    return f'{conv} control' if action == 'record' else _base.card_act_script(conv, action, args[0]) if action in _base.CARD_ACTS else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
+
+def _approval_script(action, args, conv, main, record, today, user):
+    q = shlex.quote
+    # The line names the record's pack owner, whose yes it is.
+    owner = f'o=$(bash {q(main + "/conveyor/lib/pack.sh")} get owner.name {q(record + "/.conveyor/project.json")})'
+    tracker_sh = q(main + '/conveyor/lib/tracker.sh')
+    path = _base.portable_path(main)  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
+    main, n, said = record, q(args[0]), (args[1] if len(args) > 1 else '')
+    if _base.REDCARD.fullmatch(args[0]):
+        return path + card_yes_script(action, args[0], said, conv, owner, main, today, user)
+    # w: the id of the issue's card waiting for the yes, or before (an issue waiting for it before its build).
+    gate = (f'{path}w=$({conv} health | jq -r --argjson n {n} \'first(.waiting[] | select(.issue == $n) | .card | strings)'
+            ' // if any(.before // [] | .[]; .issue == $n) then "before" else empty end\') && [ -n "$w" ]'
+            f' || {{ echo "conveyor: #{args[0]} is not waiting for your yes; nothing changed" >&2; exit 2; }}')
+
+    def then(done):  # a card is retried (CONVEYOR_RETRYYES: not once it is shut); an issue before its build is told
+        return f'{{ if [ "$w" = before ]; then echo {q(done)}; else CONVEYOR_RETRYYES="$w" {conv} retry {n}; fi; }}'
+    if action == 'decline':
+        why = f' && {owner} && {conv} gh-write issue comment {n} --body "Visible change declined: $o, "{q(f"{today} (Board user {user}): {said}")} >/dev/null' if said else ''
+        # The card is retried before the hold: retry releases an issue it finds held (retry.sh retryagain()), so a hold
+        # made first was undone and the declined card was built again. CONVEYOR_RETRYYES, as for an approval: the retry is
+        # kept as the owner's answer to the yes, no reset of review-retry's count (retry.sh RETRYREC).
+        held = q(f'conveyor: issue #{args[0]} is held; it is not built until it is released')
+        return f'cd {q(main)} || exit 1; {gate}{why} && {{ [ "$w" = before ] || CONVEYOR_RETRYYES="$w" {conv} retry {n}; }} && {conv} control hold {n} >/dev/null && echo {held}'
+    # conveyor.sh's conditional() reads only the text after "condition:" as a condition.
+    rest = f', {today} (Board user {user})' + (f'; condition: {said}' if said else '')
+    return (f'cd {q(main)} || exit 1; {gate} && {owner} && . {tracker_sh} && b=$(gh_run issue view {n} --json body --jq .body)'
+            f' && printf \'%s\\n\\nVisible change approved: %s%s\\n\' "$b" "$o" {q(rest)}'
+            f' | {conv} gh-write issue edit {n} --body-file - >/dev/null && '
+            + then(f'conveyor: issue #{args[0]} is approved before its build; it is picked in its turn'))
 
 
 def answer_ok(body):

@@ -36,6 +36,11 @@ def state(c):
     return "retried" if truth(g(c, "x", "retried")) else "on the belt" if c.get("result") == "" else c.get("step")
 
 
+def metricrow(c):
+    return {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "state": state(c),
+            "at": alt(g(c, "x", "endAt"), c.get("stepAt")), "sha": c.get("sha"), "metrics": c.get("metrics")}
+
+
 def after(cs):
     return {"1": sum(1 for c in cs if c.get("reviews") == 1), "2": sum(1 for c in cs if c.get("reviews") == 2),
             "3": sum(1 for c in cs if c.get("reviews") == 3), "more": sum(1 for c in cs if isnum(c.get("reviews")) and c["reviews"] > 3)}
@@ -77,17 +82,27 @@ def week(s):
     return [c for c in s.c if landed(c) and day(g(c, "x", "endAt")) >= s.i["since"]]
 
 
+def dailycost(c):
+    days = {}
+    for step in each(c.get("runSteps")):
+        days.setdefault(day(step.get("time")), []).append(step)
+    return {d: {"usd": usd(xs), "estimates": estimated(xs), "last": jmax([x.get("time") for x in xs])}
+            for d, xs in days.items()}
+
+
 def costcards(s):
     i, out = s.i, []
     for c in s.all0:
         if truth(s.laterk.get(tostring(c.get("card")))):
             continue
-        st = [x for x in each(c.get("runSteps")) if day(x.get("time")) >= i["since"]]
-        if not st:
+        days = c.daily if hasattr(c, "daily") else dailycost(c)
+        recent = [v for d, v in days.items() if d >= i["since"]]
+        if not recent:
             continue
-        td = [x for x in st if day(x.get("time")) == i["day"]]
+        today = days.get(i["day"], {"usd": 0, "estimates": 0})
         out.append({"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "state": state(c), "runs": g(c, "metrics", "runs"),
-                    "today": usd(td), "week": usd(st), "last": jmax([x.get("time") for x in st]), "todayEstimate": estimated(td), "weekEstimate": estimated(st)})
+                    "today": today["usd"], "week": usd(recent), "last": jmax([x["last"] for x in recent]),
+                    "todayEstimate": today["estimates"], "weekEstimate": sum(x["estimates"] for x in recent)})
     out = sort_by(out, lambda r: r["last"])[::-1]
     return [{k: v for k, v in r.items() if k != "last"} for r in out]
 
@@ -279,8 +294,7 @@ def metrics(s):
          "prev": totals(ended(s, lambda d: pv <= d < sn), inday(i["smp"], lambda d: pv <= d < sn), inday(i["pu"], lambda d: pv <= d < sn), i["every"],
                         s.waits, i["t0p"], i["t0w"]),
          "days": days(s), "slots": slots(s),
-         "cards": sort_by([{"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "state": state(c),
-                            "at": alt(g(c, "x", "endAt"), c.get("stepAt")), "sha": c.get("sha"), "metrics": c.get("metrics")}
+         "cards": sort_by([c.printed if hasattr(c, "printed") else metricrow(c)
                            for c in s.all0 if day(alt(g(c, "x", "endAt"), c.get("stepAt"))) >= sn], lambda r: r["at"])[::-1],
          "guardWindows": i.get("guardWindows", []),
          "blockedSpend": blockedspend(ended(s, lambda d: d >= sn), i["bwhy"], i["yes"], i["shuts"]),

@@ -15,7 +15,6 @@ pc_seed_github_repo) and the tracker host (projectadd.sh's pa_write_azdo_server)
      signed out so the page shows the `conveyor login gh` sign-in command).
 - The machine-only flow makes zero calls to the stand-in GitHub host.
 """
-import atexit
 import contextlib
 import http.client
 import json
@@ -26,11 +25,12 @@ import socket
 import ssl
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
 import urllib.parse
+
+from fixture_dir import fixture_dir
 
 try:
     import cryptography  # noqa: F401
@@ -279,8 +279,7 @@ def _create_admin_and_cert(env):
 class ProjectWizardE2ETests(unittest.TestCase):
     @classmethod
     def _init_paths(cls):
-        cls.top = os.path.realpath(tempfile.mkdtemp(prefix='conveyor-proj-e2e.'))
-        atexit.register(cls._cleanup_top)
+        cls.top = fixture_dir(cls.addClassCleanup, 'conveyor-proj-e2e.')
         cls.home = os.path.join(cls.top, 'home')
         cls.cfg = os.path.join(cls.top, 'config')
         cls.data = os.path.join(cls.top, 'data')
@@ -297,6 +296,8 @@ class ProjectWizardE2ETests(unittest.TestCase):
         cls.auth = os.path.join(cls.top, 'rulings', 'dashboard-auth.json')
         cls.rulings = os.path.join(cls.top, 'rulings', 'conveyor.jsonl')
         cls.term_sock = os.path.join(cls.run_dir, 't.sock')
+        if len(os.fsencode(cls.term_sock)) >= 104:
+            cls.term_sock = os.path.join(fixture_dir(cls.addClassCleanup, 'ct-', 96), 't.sock')
         for d in (
             cls.home, os.path.join(cls.cfg, 'conveyor'), os.path.join(cls.data, 'conveyor'),
             cls.run_dir, cls.out, cls.bin, os.path.join(cls.claude_dir, 'plugins'),
@@ -385,7 +386,6 @@ class ProjectWizardE2ETests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._init_paths()
-        cls.addClassCleanup(cls._cleanup_top)
         cls.sock_srv = socket.socket(socket.AF_UNIX)
         cls.addClassCleanup(cls.sock_srv.close)
         cls.sock_srv.bind(cls.term_sock)
@@ -408,21 +408,6 @@ class ProjectWizardE2ETests(unittest.TestCase):
         cls.addClassCleanup(_stop_proc, cls.srv_proc)
         cls._wait_server_ready()
         cls.cookie = cls._login()
-
-    @classmethod
-    def _cleanup_top(cls):
-        if getattr(cls, 'top', None) and os.path.exists(cls.top):
-            ver_root = os.path.join(cls.top, 'data', 'conveyor', 'versions')
-            if os.path.exists(ver_root):
-                for root, dirs, files in os.walk(ver_root):
-                    for name in (*dirs, *files):
-                        p = os.path.join(root, name)
-                        if not os.path.islink(p):
-                            with contextlib.suppress(OSError):
-                                os.chmod(p, os.stat(p).st_mode | 0o700)
-                with contextlib.suppress(OSError):
-                    os.chmod(ver_root, os.stat(ver_root).st_mode | 0o700)
-            shutil.rmtree(cls.top, ignore_errors=True)
 
     @classmethod
     def _write_url_map(cls):
@@ -804,6 +789,54 @@ class ProjectWizardE2ETests(unittest.TestCase):
         self.assertEqual(recorded, {}, f'machine-only flow unexpectedly called stand-in GitHub: {recorded}')
         bare = os.path.join(self.data, 'conveyor', 'repos', 'local-new-app.git')
         self.assertIn('refs/heads/main', _git('-C', bare, 'for-each-ref', env=self.env))
+
+
+class ProjectFixtureTests(unittest.TestCase):
+    def test_kill_removes_read_only_project_and_short_socket(self):
+        # Killing just the wizard misses owners that die in Conveyor's recursive shutdown.
+        base = fixture_dir(self.addCleanup, 'long-' + 'x' * 90)
+        # The owners inherit stderr, so EOF waits for cleanup without polling.
+        child = subprocess.run(['bash', '-ec', """
+HERE=$1/conveyor
+. "$HERE/lib/run.sh"
+. ./socket_fixture.sh
+shift
+coproc {
+    socket_test_dirs /tmux.sock
+    echo "$SOCKET_FIXTURE"
+    echo "$T"
+    "$@"
+    socket_finish
+}
+pid=$COPROC_PID
+read -r folder <&"${COPROC[0]}"
+read -r work <&"${COPROC[0]}"
+read -r paths <&"${COPROC[0]}"
+echo "$folder"
+echo "$work"
+echo "$paths"
+kill -KILL $(freeze "$pid")
+wait "$pid"
+""", 'shutdown', ROOT, sys.executable, '-c', """
+import json, os, runpy, signal, socket, sys
+wizard = runpy.run_path(sys.argv[1])['ProjectWizardE2ETests']
+wizard._init_paths()
+sock = socket.socket(socket.AF_UNIX)
+sock.bind(wizard.term_sock)
+os.mkdir(os.path.join(wizard.data, 'versions'))
+os.chmod(wizard.data, 0o500)
+print(json.dumps([wizard.top, wizard.term_sock]), flush=True)
+signal.pause()
+""", os.path.abspath(__file__)], cwd=HERE, env=dict(os.environ, TMPDIR=base),
+                               capture_output=True, timeout=15, check=False)
+        self.assertEqual(child.returncode, 137, child.stderr)
+        folder, work, paths = child.stdout.splitlines()
+        self.assertFalse(os.path.lexists(folder), folder)
+        self.assertFalse(os.path.lexists(work), work)
+        top, sock = json.loads(paths)
+        self.assertEqual(os.path.dirname(top), base)
+        self.assertFalse(os.path.lexists(top), top)
+        self.assertFalse(os.path.lexists(os.path.dirname(sock)), sock)
 
 
 if __name__ == '__main__':

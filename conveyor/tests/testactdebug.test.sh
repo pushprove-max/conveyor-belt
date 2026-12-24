@@ -60,6 +60,7 @@ tdsetup() {
       "const SET = [{ id: 'a' }];" "SET[0].id = 'b';" 'for (const s of SET) {' '  test(`${s.id}: set`, () => {});' '}' \
       'function maker(name) {' '  return {' "    name, rename() { this.name = 'z'; }," '  };' '}' \
       "const made = maker('made');" 'for (const M of [made]) {' '  test(`${M.name}: made`, () => {});' '}' > "$R/tests/y.test.mjs" \
+    && printf '%s\n' 'test("strips \\d", () => {});' >> "$R/tests/y.test.mjs" \
     && git -C "$R" add tests/y.test.mjs tests/[zfadumvs].test.sh tests/w.test.bats && git -C "$R" commit -qam 'two cases' \
     || fail "the test files' cases could not be committed"
   # A pass-through timeout that keeps the limit a CLI is started under ($STUB/td-limit.<the worktree's name>).
@@ -103,6 +104,17 @@ else jq -cn --arg t "$t" '{type: "assistant", message: {content: [{type: "text",
 EOF
   # stub: the shared claude and codex stubs run no command their prompt names and write no file where they run.
   chmod +x "$STUB/td-cli" && cp "$STUB/td-cli" "$STUB/claude" && cp "$STUB/td-cli" "$STUB/codex" || fail "the debugger stubs could not be written"
+}
+
+# A raw backslash in the debugger's rerun file made the runner reject the escape.
+t_tadebugescape() {
+  tdsetup
+  local id
+  : > "$STUB/td-go"
+  id=$(loop testaction debug tests/y.test.mjs 'strips \d' claude:sonnet:low 2>&1) || fail "debug strips \d: $id"
+  # Only the background debugger runs the script that hands the list to td-file.
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.err'" || fail "debugger $id did not finish"
+  grep -qxF 'strips \\d' "$STUB/td-ran.$id" || fail "debugger $id did not escape the backslash in its rerun list"
 }
 
 # Bugs it catches: debuggers of one ask that the Board cannot tell as one round (no round, or each its own); a debugger

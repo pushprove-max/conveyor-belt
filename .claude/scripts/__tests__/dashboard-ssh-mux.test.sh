@@ -11,9 +11,11 @@ set -euo pipefail
 
 SOURCE=$(git rev-parse --show-toplevel)
 DASH=$SOURCE/.claude/scripts/dashboard.sh
-# Short temp dir under /tmp so <dir>/c/conveyor/board-ssh stays <= 45 bytes on macOS and Linux.
-T=$(cd "$(mktemp -d /tmp/dsm.XXXXXX)" && pwd -P)
-trap 'chmod -R u+w "$T" 2>/dev/null || true; rm -rf "$T"' EXIT
+# shellcheck source=.claude/scripts/__tests__/socket_fixture.sh
+. "$SOURCE/.claude/scripts/__tests__/socket_fixture.sh"
+socket_fixture dsm. 24 # Leave room for /c/conveyor/board-ssh in the 45-byte limit.
+T=$SOCKET_FIXTURE
+trap socket_finish EXIT
 fail() { echo "FAIL [dashboard-ssh-mux]: $*" >&2; exit 1; }
 
 BIN=$T/bin MAIN=$T/main OUT=$T/out

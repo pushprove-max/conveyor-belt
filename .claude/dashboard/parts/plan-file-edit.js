@@ -148,7 +148,7 @@
     if (box.showModal) box.showModal();
     else box.open = true;
   }
-  async function editor(h, ctx, api, n, deps) {
+  async function editor(h, ctx, api, n, deps, issue) {
     const { fill, canEdit, fetchSource } = deps;
     const { dr, plan: p, button } = api;
     const box = h('dialog', 'modal-card plan-confirm plan-edit-modal'), head = h('div', 'plan-start-foot');
@@ -190,10 +190,101 @@
       if (!box.isConnected) return;
       if (!canEdit(p, edit)) throw new Error('Reload the page to check this draft.');
       show(edit);
+      if (issue) ctx.focusInto(box.querySelector(`#plan-edit-body-${issue - 1}`));
     } catch (e) {
       loading.remove();
       fill(ctx, error, e.message);
     }
   }
-  window.PLAN_FILE_EDIT = { editor };
+  const reasons = {
+    planItem: 'This part of the plan is in no issue yet.',
+    notFiled: 'This bullet does not match a plan item.',
+    unreadable: "The planner's answer could not be read as a plan.",
+    cause: 'Add a Cause section.', design: 'Add a Design section.', benefit: 'Explain the benefit.',
+    fence: 'Check where the code block ends.', form: 'Check the issue headings and sections.',
+    shape: 'Give the issue a title and a description.', size: 'Shorten the issue.',
+    planItems: 'Check which plan items this issue covers.', items: 'List the parts of the plan to build.',
+    dependency: 'Check which earlier issues this one needs.', chain: 'Check the order of the issues.',
+    mockup: 'Check the mockup for this draft.', range: 'Check the line numbers in the mockup.',
+    umbrella: 'Move the mockup lines to the issue that builds them.',
+    control: 'Check which issue builds this control.', controls: 'Check the controls in this issue.',
+    uncovered: 'Assign the remaining mockup controls to issues.', labels: 'Check the issue labels.',
+    privacy: 'Check for private information.', data: 'Check how the issue describes its data.',
+    plugin: 'Check the project rules for this issue.',
+  };
+  function pointView(point, list) {
+    const title = (x) => x.title.replace(/\x60(?:check|planissues|conveyor(?:\.sh)?(?: [^\x60]*)?)\x60|\*\*|\x60/g, '')
+      .split(/\s+/).filter((word) => !/(?:^|[(:=])(?:~|\.{1,2})?\/|\\|\/.*(?:\/|\.\w)/.test(word)).join(' ').trim() || `Issue ${x.at}`;
+    const issue = list[point.issue - 1];
+    const where = issue ? `${title(issue)} · ` : point.line ? `Line ${point.line} · ` : '';
+    const text = where + (reasons[point.kind] || 'Check the draft. Open Technical details for the reason.');
+    const choices = [];
+    if (point.kind === 'planItem') {
+      for (const x of list) choices.push([x.at, `Add to ${x.at} · ${title(x)}`]);
+      choices.push(['leave', 'Leave it out']);
+    } else if (point.kind === 'notFiled') choices.push(['remove', 'Remove the bullet'], ['note', 'Keep it as a note']);
+    return { text, choices };
+  }
+  function pointsEl(h, ctx, api, list, source, deps) {
+    const { plan: p, busy, button, fix } = api, points = p.draftPoints || [];
+    if (!list.length && !points.length && !p.recoverable && !p.recoveryError) return null;
+    const box = h('section', 'plan-bar plan-points');
+    if (p.recoverable) box.append(button(h, 'Recover the draft', 'btn', 'plan-recover', busy, () => fix('recover')));
+    if (p.recoveryError && !list.length) box.append(h('strong', null, 'This earlier draft cannot be recovered.'));
+    if (list.length) box.append(h('span', null, 'Re-draft replaces the present draft.'));
+    if (points.length) {
+      const lead = list.length ? 'Your draft is saved. ' : '';
+      box.prepend(h('strong', null, `${lead}${points.length} ${points.length === 1 ? 'thing' : 'things'} to fix before you can file it.`));
+    } else if (p.draftPoints && list.length && p.batchFresh && !p.recoverable) {
+      box.dataset.tone = 'ok';
+      box.prepend(h('strong', null, 'Ready to file'), button(h, 'Run preflight', 'btn', 'plan-ready-check', busy, api.preflight));
+    }
+    if (points.length) appendPoints(box, h, ctx, api, list, source, deps);
+    if (points.length || p.recoveryError) {
+      const fold = h('details');
+      fold.append(h('summary', null, 'Technical details'), h('pre', 'plan-file-body',
+        [p.recoveryError, ...points.map((point) => point.text)].filter(Boolean).join('\n\n')));
+      box.append(fold);
+    }
+    return box;
+  }
+  function appendPoints(box, h, ctx, api, list, source, deps) {
+    const { plan: p, busy, button, fix } = api;
+    const off = busy || !deps.canEdit(p, source);
+    for (const [i, point] of p.draftPoints.entries()) {
+      const { text, choices } = pointView(point, list), id = `plan-point-${i}`;
+      const row = h('div', 'plan-point'), words = deps.fill(ctx, h('div', 'plan-point-short'), text);
+      const actions = h('div', 'plan-bar-row');
+      row.append(words, actions);
+      const more = button(h, 'Show more', 'btn btn-xs plan-point-more', id + '-more', false, () => {
+        const short = words.classList.toggle('plan-point-short');
+        more.textContent = short ? 'Show more' : 'Show less';
+        more.setAttribute('aria-expanded', String(!short));
+        measure();
+      });
+      more.setAttribute('aria-expanded', 'false');
+      more.hidden = true;
+      function measure() {
+        more.hidden = words.classList.contains('plan-point-short') && words.scrollHeight <= words.clientHeight;
+      }
+      if (window.ResizeObserver) new window.ResizeObserver(measure).observe(words);
+      actions.append(more);
+      if (point.kind === 'unreadable') {
+        row.insertBefore(h('pre', 'plan-file-body', p.lastAnswer), actions);
+        const ask = button(h, 'Ask the planner to send it again', 'btn', 'plan-resend',
+          busy || window.CT_SHELL.planAtCap(p) || (window.CT_SHELL.planResumable(p) && !p.draftAnswered),
+          () => fix('resend'));
+        ask.append(' ', window.PLAN_START.costHintEl(h, ctx, p, p));
+        actions.append(ctx.text.rawButton(p.lastAnswer, 'Copy', 'plan-copy-answer'), ask);
+      } else if (choices.length) {
+        for (const [choice, label] of choices) actions.append(button(h, label, 'btn', `${id}-${choice}`, off,
+          () => fix('choice', { line: point.line, choice })));
+      } else {
+        actions.append(button(h, 'Edit this issue', 'btn', id + '-edit', off,
+          () => editor(h, ctx, api, list.length, deps, point.issue)));
+      }
+      box.append(row);
+    }
+  }
+  window.PLAN_FILE_EDIT = { editor, pointsEl, pointView };
 })();

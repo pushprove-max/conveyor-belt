@@ -52,7 +52,10 @@ class Reports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rw = os.path.join(d, "research")
             os.makedirs(os.path.join(rw, "reports", "2026-12-05"))
+            os.makedirs(os.path.join(rw, "reports", "research"))
             for rel, text, t in (("2026-12-05/queue.md", "# Queue latency\n", NOW - 60), ("2026-12-05/plain.md", "x\n", NOW - 30),
+                                 ("research/INDEX.md", "2026-12-06 next.md New finding\n", NOW),
+                                 ("research/next.md", "# Next\n", NOW),
                                  ("INDEX.md", index, NOW)):
                 with open(os.path.join(rw, "reports", rel), "w", encoding="utf-8") as fh:
                     fh.write(text)
@@ -60,7 +63,8 @@ class Reports(unittest.TestCase):
             with open(os.path.join(d, "host.json"), "w", encoding="utf-8") as fh:
                 fh.write(json.dumps({"records": [{"repo": "ex", "main": d, "lanes": {"research": {"worktree": rw}}}]}))
             got = parts.reports(mock.Mock(host=os.path.join(d, "host.json"), main=d, home=d))
-        self.assertEqual(got, [{"path": "reports/2026-12-05/plain.md", "title": ""},
+        self.assertEqual(got, [{"path": "reports/research/next.md", "title": "Next", "found": "New finding"},
+                               {"path": "reports/2026-12-05/plain.md", "title": ""},
                                {"path": "reports/2026-12-05/queue.md", "title": "Queue latency",
                                 "found": "Reduce queue snapshot latency on 500-issue repos."}])
 

@@ -23,7 +23,7 @@
     notice(h, box, r, api);
     if (r.stale && !api.locked) return studio.prepend(box);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea, #plan-budget-edit, #plan-budget-continue, #plan-budget-dialog button, #plan-budget-dialog input').forEach((b) => {
-      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
+      if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .plan-copy-answer, .plan-point-more, .opt-zoom')) b.disabled = true;
     });
     if (box.childNodes.length) studio.prepend(box);
   }
@@ -115,7 +115,7 @@
       return row;
     }
     const head = h('div', 'saved-card-head'), info = h('div', 'plan-list-info');
-    const open = () => api.screen('work', p.id, 2);
+    const open = () => api.screen('work', p.id, p.draftPoints || p.recoverable || p.recoveryError ? 'document' : 2);
     const name = h('strong', 'plan-title');
     name.id = `plan-title-${p.id}`;
     info.append(ctx.text.fill(name, title, '', new Set(), 'title'));

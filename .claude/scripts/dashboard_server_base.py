@@ -425,6 +425,78 @@ def bench_spec_ok(name, x):
                 and s.get('cli') in ('claude', 'codex') and isinstance(s.get('model'), str) and MODEL.fullmatch(s['model']) is not None
                 and bench_one_of(s.get('effort', 'low'), EFFORTS))
     return False
+
+
+def bench_args_ok(v):
+    """Validate a Benchmarks tab command before building its host script."""
+    n = len(v)
+    if v in (['stop'], ['versions']):
+        return True
+    if v[:1] == ['stop']:  # Stop of the run the tab shows, by its id: a late one never stops the run after it
+        return n == 2 and BENCH_RUN.fullmatch(v[1]) is not None
+    if v[:1] == ['runs']:  # Archive, Restore and Delete of the runs named (one, or the runs selected)
+        return (3 <= n <= 2 + BENCH_RUNS_MAX and v[1] in ('archive', 'restore', 'delete')
+                and all(BENCH_RUN.fullmatch(x) for x in v[2:]))
+    if v[:1] == ['diff']:
+        return n in (3, 4) and all(BENCH_SIDE.fullmatch(x) for x in v[1:3]) and v[3:] in ([], ['--json'])
+    if v[:2] == ['arms', 'save']:
+        return n == 4 and bench_spec_ok(v[2], v[3])
+    if v[:2] == ['arms', 'check']:
+        arms = v[2:]
+        if arms[:1] == ['--settings']:
+            if not (len(arms) >= 2 and bench_settings_ok(arms[1])):
+                return False
+            arms = arms[2:]
+        return 1 <= len(arms) <= BENCH_ARMS_MAX and all(BENCH_ARM.fullmatch(x) for x in arms)
+    return bench_run_ok(v)
+
+
+def bench_run_ok(v):
+    n = len(v)
+    if not (n >= 2 and v[0] == 'run' and BENCH_N.fullmatch(v[1]) is not None and int(v[1]) <= 500):
+        return False
+    rest, arms = v[2:], 0
+    if rest[-1:] == ['--again']:  # a task's Run again: its results are kept apart from the saved ones
+        rest = rest[:-1]
+    if rest[-2:-1] == ['--settings']:
+        if not bench_settings_ok(rest[-1]):
+            return False
+        rest = rest[:-2]
+    if rest == ['--solo']:
+        return True
+    while rest[:1] == ['--arm'] and len(rest) >= 2 and BENCH_ARM.fullmatch(rest[1]) is not None:
+        rest, arms = rest[2:], arms + 1
+    if rest[:1] == ['--task']:  # a task's Run again: that one task, never the first n (n is then 1)
+        t = rest[1] if len(rest) >= 2 else ''  # an id: ASCII letters, digits, . _ -, up to 120, never starting with -
+        if not (v[1] == '1' and 1 <= len(t) <= 120 and t.isascii() and t[0].isalnum() and all(c.isalnum() or c in '._-' for c in t)):
+            return False
+        rest = rest[2:]
+    return arms <= BENCH_ARMS_MAX and (rest == [] or (len(rest) == 2 and rest[0] == '--engine' and BENCH_ENGINE.fullmatch(rest[1]) is not None))
+
+
+def bench_script(args, conv):
+    if args[0] == 'run' or args[:2] == ['arms', 'check']:
+        # A run takes hours, and an arm's preflight minutes: it starts on the host and goes on after the answer. The
+        # answer is its receipt, the lines the engine prints once it has recorded the admission: a run's
+        # "conveyor: run <id> started", and for each arm checked "<arm>: checking <check id>" (or "<arm>: waiting
+        # ...", behind another request's check). One the engine ends before that (a run already going, the usage
+        # guard reached, an arm or saved revision not there, a version it cannot take) answers its refusal on
+        # stderr, the stream the handler reads when a script fails; one that ends well with no receipt (a run that
+        # reuses each task's saved result prints none) answers its output on stdout, the stream the handler reads
+        # when a script succeeds. Once the receipt is printed, the answer is the receipt alone, whether or not the
+        # work has ended since: its end is in its record, so the answer does not depend on when the poll reads the log.
+        if args[0] == 'run':
+            rest, said = args[1:], "grep -E '^conveyor: run r[0-9]{8}T[0-9]{6}-[0-9]+ started$' \"$l\""
+        else:
+            names = args[4:] if args[2:3] == ['--settings'] else args[2:]
+            rest, said = args, ' && '.join(f"grep -E '^{x}: (checking|waiting) ' \"$l\"" for x in dict.fromkeys(names))
+        return (f'l=$(mktemp) || exit 1; {conv} bench swe {shlex.join(rest)} > "$l" 2>&1 < /dev/null & p=$!; '
+                f'while kill -0 "$p" 2>/dev/null && ! {{ {said}; }} > /dev/null; do sleep 0.2; done; '
+                f'if a=$({said}); then printf "%s\\n" "$a"; rm -f "$l"; '
+                'else wait "$p"; r=$?; if [ "$r" = 0 ]; then cat "$l"; else cat "$l" >&2; fi; rm -f "$l"; exit "$r"; fi')
+    return f'{conv} bench swe {shlex.join(args)}'
+
+
 # every other action: 30 s. start outlasts conveyor.sh's 60 s `timeout 60 gh issue list` (control start), so the
 # panel gets the record and not a 504 while GitHub is slow; raise it with that timeout.
 DECLINED_ID = re.compile(r'd[0-9a-f]{12}')  # a line of the declined list, as conveyor.sh's declined() names it
@@ -434,8 +506,8 @@ HEALS_HARM_MAX = 10  # the most entries one heals harm files (one card each, wit
 # depends reads the open issues and writes the issue's body, each through gh (the write under gh-write's 60 s timeout).
 CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, 'close': 60, 'close-issue': 120, 'start': 90, 'build': 60, 'heals': 60, 'depends': 120,
                    'testaction': 60, 'testmap': 60, 'test-close': 60, 'test-issue': 60, 'card-issue': 150,  # card-issue files and closes, each under gh-write's 60 s; testaction and testmap stop wait up to 40 s for the end
-                   'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60, 'ssot-audit': 60, 'ssot-audit-stop': 60,  # suite-plan, pattern-scan and ssot-audit stop wait as testaction stop; apply waits for the control lock
-                   'suite-plan-file': 600, 'pattern-scan-file': 600, 'ssot-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
+                   'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60,  # suite-plan, pattern-scan and audit stop wait as testaction stop; apply waits for the control lock
+                   'suite-plan-file': 600, 'pattern-scan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
                    'replay': 60, 'heals-check': 120, 'heals-check-stop': 60, 'heals-fix': 120, 'heals-fix-stop': 960,  # heals-check: a copy of main (git archive); its stop waits for the runner to end. heals-fix reads the list against main's files; its stop waits up to 900 s for the run to land what passed (healsfixstop()). replay: the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
@@ -450,6 +522,11 @@ LOCK_WAIT = 70
 
 
 def control_timeout(action):
+    import dashboard_server_patterns as _patterns
+    if _patterns.is_audit_file_action(action):
+        return 600 + LOCK_WAIT
+    if _patterns.is_audit_action(action) and action.endswith(('-audit', '-audit-stop')):
+        return 60 + LOCK_WAIT
     return CONTROL_TIMEOUT.get(action, 30) + LOCK_WAIT
 
 
@@ -753,7 +830,7 @@ def portable_path(main):
 
 
 def suite_plan_script(action, args, conv, home, main):
-    """The command of one checked suite plan action, or of a pattern scan or SSOT audit filing. Filing runs in the
+    """The command of one checked suite plan action, or of a pattern scan or code audit filing. Filing runs in the
     record's checkout <home> (gh finds its repository there), with no Foreman mark, as test-issue's: the owner pressed
     the button. Reads NUL-delimited stdin without mapfile so macOS SSH /bin/bash 3.2 succeeds."""
     q = shlex.quote
@@ -761,10 +838,11 @@ def suite_plan_script(action, args, conv, home, main):
         return f'{conv} testaction suite-plan {" ".join(q(x) for x in args)}'.rstrip()
     if action == 'suite-plan-apply':
         return f'{conv} suite-plan apply {" ".join(q(x) for x in args)}'
-    cmd = 'ssot-audit' if action == 'ssot-file' else action.removesuffix('-file')
+    import dashboard_server_patterns as _patterns
+    cmd = _patterns.audit_cli(action) if _patterns.is_audit_file_action(action) else action.removesuffix('-file')
     return (f'cd {q(home)} || exit 1; {portable_path(main)}'
             'a=(); while IFS= read -r -d "" x; do a+=("$x"); done; [ -z "${x:-}" ] || exit 1; '
-            f'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"')  # suite-plan-file, pattern-scan-file or ssot-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
+            f'CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {cmd} file "${{a[@]}}"')  # suite-plan-file, pattern-scan-file or a code audit filing (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 
 def preset_script(args, conv):

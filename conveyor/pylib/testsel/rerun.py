@@ -7,6 +7,7 @@ The list is one line a fact, tab-separated: `change`, `base`, `tree`, `tested` a
 `pass <file>`; `ok <file> <case>`; `fail <file> [<case>]`; `off <file> [<case>]` (flakyoff(), lib/testrun.sh);
 `changed <file>` and `main <file>`. read() refuses any other line, naming it.
 """
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -16,6 +17,9 @@ HEADS = ("change", "base", "tree", "tested", "from")
 # The fields each kind of line holds, kind included: (least, most).
 ROWS = {"pass": (2, 2), "ok": (3, 3), "fail": (2, 3), "off": (2, 3), "changed": (2, 2), "main": (2, 2)}
 KEEP = ("pass", "ok", "fail")
+# jq @tsv escapes only these four characters. Decode once so a literal \t stays literal.
+ESCAPES = {"\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r"}
+UNESCAPE = {v: k for k, v in ESCAPES.items()}
 Readers = Callable[[list[tuple[str, str]]], set[str]]
 
 
@@ -60,13 +64,23 @@ def read(text: str, name: str) -> Rerun:
         least, most = ROWS.get(f[0], (0, -1))
         if not least <= len(f) <= most or f[1] == "" or (f[0] == "ok" and f[2] == ""):
             raise Refused(f"{name} line {n}: no line of the list (`{line[:80]}`)")
+        if len(f) == 3:
+            try:
+                f[2] = re.sub(r"\\.?|\r", lambda m: UNESCAPE[m[0]], f[2])
+            except KeyError as e:
+                raise Refused(f"{name} line {n}: invalid case escape {e.args[0]!r}") from e
         out.rows.append(f)
     return out
 
 
 def write(r: Rerun) -> str:
     """The list's text: its heads in HEADS order, then its rows."""
-    return "".join(f"{k}\t{r.heads[k]}\n" for k in HEADS if k in r.heads) + "".join("\t".join(x) + "\n" for x in r.rows)
+    lines = [f"{k}\t{r.heads[k]}\n" for k in HEADS if k in r.heads]
+    for row in r.rows:
+        if len(row) == 3:
+            row = [row[0], row[1], row[2].translate(str.maketrans(ESCAPES))]
+        lines.append("\t".join(row) + "\n")
+    return "".join(lines)
 
 
 def keep(old: Rerun, changes: list[tuple[str, str]], readers: Readers, owncases: dict[str, list[str]]) -> list[list[str]]:

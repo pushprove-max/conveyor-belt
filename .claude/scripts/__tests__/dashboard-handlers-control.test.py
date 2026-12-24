@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import dashboard_handlers as h
+from fixture_dir import fixture_dir
 
 
 class ForemanControls(unittest.TestCase):
@@ -137,9 +138,7 @@ def _opt_pairs(argv):
 
 class HostSshMux(unittest.TestCase):
     def _short_dir(self, prefix):
-        d = os.path.realpath(tempfile.mkdtemp(prefix=prefix, dir='/tmp'))
-        self.addCleanup(shutil.rmtree, d, True)
-        return d
+        return fixture_dir(self.addCleanup, prefix, 24)
 
     def test_host_argv_enables_controlmaster_keepalives_and_0700_dir(self):
         # Bug it catches: host_argv() spawned cold ssh without ControlMaster/ControlPersist or ServerAlive keepalives,

@@ -20,6 +20,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import H, U, ds
+from fixture_dir import fixture_dir
 
 PW2 = 'ana horse battery'
 OCTET = 'application/octet-stream'
@@ -531,7 +532,8 @@ class TerminalUploadRoute(unittest.TestCase):
         target = 'build.example.com'
         payload = b'\x00\xfftest'
         cache = ds._TERM_HOST_SOCK_CACHE
-        with tempfile.TemporaryDirectory(dir='/tmp') as tmp, socket.socket(socket.AF_UNIX) as listener, \
+        tmp = fixture_dir(self.addCleanup, 'upload-', 93)
+        with socket.socket(socket.AF_UNIX) as listener, \
                 mock.patch.object(ds, 'conveyor_host', return_value=('build', target, '/remote', {})), \
                 mock.patch.object(ds, '_TERM_UPLOAD_REMOTE_TEMP', tmp), mock.patch.dict(cache, {}, clear=True), \
                 mock.patch.object(ds, 'run_script') as ssh:
