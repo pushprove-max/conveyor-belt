@@ -7,7 +7,6 @@ marks of the cards folder (the jq that writes $d/all)."""
 import contextlib
 import gzip
 import os
-import subprocess
 import sys
 
 from .. import nofollow, rowsview, schema, views
@@ -36,11 +35,8 @@ def rowskey(f, c):
 
 
 def crc(b):
-    """The crc of POSIX cksum of the bytes b: the cksum program's, else release.cksum()'s (a loop over each byte)."""
-    try:
-        return subprocess.run(["cksum"], input=b, capture_output=True, check=True).stdout.split()[0].decode()
-    except (OSError, subprocess.CalledProcessError, IndexError):
-        return cksum(b).split()[0]
+    """The CRC field of POSIX cksum."""
+    return cksum(b).split()[0]
 
 
 def summed(text, key, size, cs, data):

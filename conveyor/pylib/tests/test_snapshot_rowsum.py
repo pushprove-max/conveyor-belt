@@ -5,13 +5,16 @@ function under test. Each run of the view rows (rowsview.rows()) is noted throug
 `<lines given>:<kept states given>`. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_rowsum.py."""
 # unit: conveyor/pylib/snapshot/rowsio.py
+# unit: conveyor/pylib/snapshot/release.py
 # unit: conveyor/pylib/rowsview.py
 import calendar
+import contextlib
 import importlib
 import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -23,6 +26,7 @@ CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 rowsio = importlib.import_module("pylib.snapshot.rowsio")
+release = importlib.import_module("pylib.snapshot.release")
 rowsview = importlib.import_module("pylib.rowsview")
 
 NEW = "conveyor: the snapshot is being made from the whole card records (no summary of them is kept yet); this one takes longer"
@@ -46,6 +50,27 @@ def history80():
             out.append(json.dumps({"card": f"c{i}", "issue": i, "step": s, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0 + n * 60)),
                                    "tokens": {"claude": 1, "codex": 0}, "result": "ok", "sha": "", "reason": "", **x}, separators=(",", ":")))
     return out
+
+
+class Checksum(unittest.TestCase):
+    def test_driftkey_uses_cksum_only_above_64_kib_and_survives_missing_command(self):
+        # The empty cards list and the retried line each add one newline to the key input.
+        line = '{"step":"closed","reason":"%s"}'
+        reason = "x" * (65536 - len(line % "") - 2)
+        with mock.patch.object(subprocess, "run", wraps=subprocess.run) as run:
+            self.assertEqual(release.driftkey([], [line % reason]), "3056567350 65536")
+            run.assert_not_called()
+            large = line % (reason + "x")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(release.driftkey([], [large]), "3079955613 65537")
+            self.assertEqual(err.getvalue(), "")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ["cksum"])
+            run.side_effect = FileNotFoundError("cksum missing")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(release.driftkey([], [large]), "3079955613 65537")
+            self.assertIn("cksum missing", err.getvalue())
+        self.assertEqual(rowsio.crc(("\n" + large + "\n").encode()), "3079955613")
 
 
 class RowSummary(unittest.TestCase):
