@@ -50,6 +50,26 @@ async function page(plan, extra = '') {
   await settle();
   return w;
 }
+test('Fix with the planner posts only open points and their raw issues without filing text or the plan', async () => {
+  const draftPoints = [{ kind: 'benefit', issue: 3, line: null, text: 'Missing benefit' }];
+  const w = await page({ ...PLAN, batchFresh: true, draftPoints });
+  const ask = $(w, '#plan-point-0-repair');
+  assert.match(ask.textContent, /Fix with the planner/);
+  assert.ok(ask.querySelector('.cost-hint').textContent);
+  w.editReply = { status: 202, text: JSON.stringify({ plan: ID, run: 2 }) };
+  ask.click();
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${ID}/repair`, body: { repo: 'sample', rev: 3, draftPoints,
+    issues: [{ at: 3, title: 'Plan batch store', body: B3 + '\nDepends on: @2\n' }] } }]);
+  await settle();
+});
+
+test('an unanswered turn blocks a second paid repair but leaves manual edits available', async () => {
+  const draftPoints = [{ kind: 'benefit', issue: 3, line: null, text: 'Missing benefit' }];
+  const w = await page({ ...PLAN, state: 'stopped', batchFresh: true, draftPoints });
+  assert.equal($(w, '#plan-point-0-repair').disabled, true);
+  assert.equal($(w, '#plan-point-0-edit').disabled, false);
+});
+
 test('saved points hide check output and a choice refreshes only the remaining issue', async () => {
   const draftPoints = [{ kind: 'planItem', line: 7, issue: null, text: 'planissues **missing** /tmp/plan' },
     { kind: 'cause', issue: 2, line: null, text: 'conveyor: **Cause** missing in `/tmp/batch`' }];

@@ -59,7 +59,7 @@ PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, 
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|choice|recover|resend|resume|stop|preflight|file|review|decide|rename|copy|move|delete|restore|pick|budget)')
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|shots|archive|unarchive|purge|update-issue|draft|edit|choice|recover|resend|repair|resume|stop|preflight|file|review|decide|rename|copy|move|delete|restore|pick|budget)')
 PLAN_SHOT = re.compile(r'/api/plans/([^/]*)/shots/([^/]*)')
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
@@ -92,6 +92,7 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'i
              'review': ({'repo', 'rev', 'seats'}, {'judge'}), 'decide': ({'repo', 'how', 'round'}, {'finding', 'decided', 'findings', 'reason'}),
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
              'rename': ({'repo', 'rev', 'name'}, {'description'}),
+             'repair': ({'repo', 'rev', 'draftPoints', 'issues'}, set()),
              'edit': ({'repo', 'rev', 'markdown', 'issues'}, set()),
              'choice': ({'repo', 'rev', 'line', 'choice'}, set()),
              'recover': ({'repo', 'rev'}, set()), 'resend': ({'repo', 'rev'}, set()),
@@ -103,7 +104,7 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'i
              'shots': ({'repo', 'name', 'data'}, set()), 'remove': ({'repo'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan <act> --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
-               'choice': PLAN_PREFLIGHT_LIMIT, 'recover': PLAN_PREFLIGHT_LIMIT, 'resend': PLAN_LAUNCH_LIMIT,
+               'choice': PLAN_PREFLIGHT_LIMIT, 'recover': PLAN_PREFLIGHT_LIMIT, 'resend': PLAN_LAUNCH_LIMIT, 'repair': PLAN_LAUNCH_LIMIT,
                'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'move': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
                'pick': PLAN_READ_LIMIT, 'budget': PLAN_READ_LIMIT, 'shots': PLAN_READ_LIMIT, 'remove': PLAN_READ_LIMIT, **dict.fromkeys(PLAN_CHANGES, PLAN_READ_LIMIT)}
@@ -232,6 +233,7 @@ def plan_body_ok(act, body):
     if (not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body))
             or (act == 'file' and not plan_file_ok(body))
             or (act == 'budget' and not plan_usd_ok(body['usd']))
+            or (act == 'repair' and not all(isinstance(body[k], list) and body[k] for k in ('draftPoints', 'issues')))
             or (act == 'choice' and not plan_choice_ok(body))):
         return False
     if act == 'shots':
@@ -364,7 +366,7 @@ def plan_launch_script(act, conv, plan, body, main):
         arg = f' --rev {int(body["rev"])}'
         if 'seat' in body:
             arg = f' --cli {q(body["seat"]["cli"])} --model {q(body["seat"]["model"])} --effort {q(body["seat"]["effort"])}{arg}'
-        if 'message' in body:
+        if 'message' in body or act == 'repair':
             arg += ' -'
         head = f'{conv} plan {act} {q(plan)}{arg} || exit; id={q(plan)}'
     return (_base.portable_path(main) + head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
@@ -684,7 +686,7 @@ class Plans:
         act, plan = (('remove' if delete else m.group(2)), m.group(1)) if m else ('start', None)
         if (delete and not PLAN_ID.fullmatch(m.group(2))) or (plan is not None and not PLAN_ID.fullmatch(plan)):
             return self.reply(400, 'check the plan and screenshot ids')
-        limits = {'edit': 16 << 20, 'start': PLAN_BODY + PLAN_SHOT_COUNT * PLAN_SHOT_BODY, 'shots': PLAN_SHOT_BODY,
+        limits = {'edit': 16 << 20, 'repair': 16 << 20, 'start': PLAN_BODY + PLAN_SHOT_COUNT * PLAN_SHOT_BODY, 'shots': PLAN_SHOT_BODY,
                   'rename': 4096, 'copy': 4096, 'move': 4096, 'delete': 4096, 'restore': 4096}
         body = self.json_body(limits.get(act, PLAN_BODY))
         if body is None:
@@ -733,8 +735,10 @@ class Plans:
         if act == 'shots' or body.get('shots'):
             shots = [body] if act == 'shots' else body['shots']
             given = ''.join(shot['data'] + '\n' for shot in shots) + body.get('message', '')
-        if act == 'edit':
-            given = json.dumps({k: body[k] for k in ('markdown', 'issues')}, separators=(',', ':'), ensure_ascii=False)
+        if act in ('edit', 'repair'):
+            # The host checks the repair selection against the saved draft under the plan lock.
+            given = json.dumps({k: v for k, v in body.items() if k not in ('repo', 'rev')},
+                               separators=(',', ':'), ensure_ascii=act == 'repair')
         limit = PLAN_REVIEW_STOP_LIMIT if act == 'stop' and 'round' in body else PLAN_LIMITS[act]
         run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body, rec[3]), limit, given)
         if run is None:

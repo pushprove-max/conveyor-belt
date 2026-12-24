@@ -326,6 +326,14 @@ test('unmatched bullets offer note or removal and issue choices keep paths out o
   assert.deepEqual(plain(pointView({ kind: 'planItem' }, list).choices[0]), [1, 'Add to 1 · Read']);
 });
 
+test('repair includes each named source issue once and keeps its batch number', () => {
+  const { repairRequest } = pfCtx.window.PLAN_FILE_EDIT;
+  const source = { issues: [{ title: 'Skip' }, { title: 'Fix', body: 'Raw' }] };
+  const draftPoints = [{ issue: 2 }, { issue: null }, { issue: 2 }];
+  assert.deepEqual(plain(repairRequest(draftPoints, source)), { draftPoints, issues: [{ at: 2, title: 'Fix', body: 'Raw' }] });
+  assert.equal(repairRequest([{ issue: null }], source), null);
+});
+
 test('point text and choices preserve slash pairs and quoted labels in issue titles', () => {
   const { pointView } = pfCtx.window.PLAN_FILE_EDIT;
   const list = [{ at: 1, title: 'Add read/write mode' }, { at: 2, title: 'Hide `Retry` on saved drafts src/view.js' }];
@@ -1385,6 +1393,10 @@ test('planActivitySummary, planActivityItems and planCompletedRuns format live a
   // planCompletedRuns: detects start/chat/draft/mockup/review completions, ignores manual stops, trash, and unchanged plans.
   const base = { id: '0123456789ab', name: 'Live feed', run: 2, state: 'running', live: { kind: 'start', run: 2 } };
   const draftPrev = { id: 'fedcba987654', title: 'Draft plan', run: 3, draftRun: 3, state: 'running', live: { kind: 'chat', run: 3 } };
+  // Repairs used to open Decisions and announce a chat instead of the draft.
+  const repair = { ...draftPrev, draftRun: 2, repairRun: 3 };
+  assert.equal(CT.planRunLabel(repair.live, repair), CT.planRunLabel(draftPrev.live, draftPrev));
+  assert.equal(CT.planCompletedRuns([repair], [{ ...repair, state: 'done', live: null }])[0].kind, 'draft');
   const stopPrev = { id: 'aaaaaaaaaaaa', title: 'Stopped', run: 1, state: 'running', live: { kind: 'chat', run: 1 } };
   const revPrev = { id: 'bbbbbbbbbbbb', title: 'Reviewed', run: 1, state: 'done', round: { round: 2, state: 'running' } };
   // Older zero-answer rounds were saved as done and could announce a successful review.

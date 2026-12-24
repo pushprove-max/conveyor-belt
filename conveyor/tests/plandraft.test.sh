@@ -67,6 +67,83 @@ pl_check_recovery() {
     [ ! -s "$STUB/pl-args" ] || fail "recovery lost the draft, its points or cost, or started a model"
 }
 
+# A repair must neither expose an unrelated issue nor accept its replacement.
+t_planrepair() {
+  local d before broken request rev
+  pf_generated
+  pl_stubs
+  d=$ST/plans/$PFID
+  before=$(loop plan read-draft "$PFID") || fail "read draft"
+  broken=$(jq -c '{markdown,issues} | .issues[1].body |= sub("Benefit:";"Gain:")' <<<"$before")
+  loop plan edit "$PFID" --rev "$(jq .rev <<<"$before")" - <<<"$broken" || fail "break benefit"
+  rev=$(pl_rec "$PFID" .planRev)
+  request=$(jq -ce --slurpfile record "$d/plan.json" '{draftPoints:$record[0].draftPoints, issues:[(.issues[1] + {at:2})]}
+    | select(any(.draftPoints[]; .kind == "benefit" and .issue == 2))' <<<"$broken") || fail "no benefit point"
+  loop plan repair "$PFID" --rev "$rev" - <<<"$(jq '.issues[0].at = 1' <<<"$request")" && fail "started with wrong selection"
+  # Text before the array must reach the same issue-number check as a bare reply.
+  printf '%s\n' 'I will check first.' '[{"at":1,"title":"Wrong","body":"Unrelated"}]' > "$STUB/pl-answer"
+  loop plan repair "$PFID" --rev "$rev" - <<<"$request" || fail "start repair"
+  # Only the detached run reads the actual prompt and applies the answer under the lock.
+  pl_wait "$PFID" failed
+  [[ $(pl_rec "$PFID" .reason) == *"changed issues only"* ]] &&
+    [ "$(loop plan read-draft "$PFID" | jq -c '{markdown,issues}')" = "$broken" ] || fail "unrelated replacement changed draft"
+  # A fenced answer with commentary used to lose a valid repair.
+  printf 'Updated issue:\n```json\n%s\n```\n' "$(jq '[.issues[1] + {at:2}]' <<<"$before")" > "$STUB/pl-answer"
+  loop plan resume "$PFID" || fail "retry repair"
+  # The saved points change only at the end of the background run.
+  pl_wait "$PFID" 'done'
+  jq -es 'length == 2 and .[0] == .[1]' <<<"$request $(tail -1 "$STUB/pl-prompt")" >/dev/null &&
+    [[ $(<"$STUB/pl-prompt") != *"Plan stepper"* && $(<"$STUB/pl-prompt") != *"Start button"* ]] ||
+    fail "repair did not isolate the named issue"
+  [ "$(pl_rec "$PFID" .draftPoints)" = '[]' ] &&
+    [ "$(loop plan read-draft "$PFID" | jq -c 'del(.rev)')" = "$(jq -c 'del(.rev)' <<<"$before")" ] ||
+    fail "repair changed the rest of the draft or left stale points"
+}
+
+# A manual fix after an unanswered repair used to block every later planner turn.
+t_planrepairresume() {
+  local before
+  pf_generated
+  pl_stubs
+  before=$(loop plan read-draft "$PFID") || fail "read draft"
+  pf_batch_put "${PFB2/Benefit:/Gain:}" "$PFB3"
+  touch "$STUB/pl-fail"
+  loop plan repair "$PFID" || fail "start repair"
+  # Only the runner leaves the unanswered user line that resume must supersede.
+  pl_wait "$PFID" failed
+  loop plan edit "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - <<<"$(jq '{markdown,issues}' <<<"$before")" ||
+    fail "manual repair"
+  [ "$(pl_rec "$PFID" .draftPoints)" = '[]' ] || fail "manual repair left points"
+  rm -f "$STUB/pl-fail"
+  pl_draft "$(jq -c '.issues' <<<"$before")"
+  loop plan resume "$PFID" || fail "resume blocked after manual repair"
+  pl_wait "$PFID" 'done'
+  jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated the stale repair"
+}
+
+# A batch replaced during the paid turn can still have the same point at the same number.
+t_planrepairstale() {
+  local g broken request rev
+  pf_generated
+  pl_stubs
+  broken=${PFB2/Benefit:/Gain:}
+  pf_batch_put "$broken" "$PFB3"
+  rev=$(pl_rec "$PFID" .planRev)
+  request=$(jq -c --slurpfile b "$T/$CASE/batch.json" '{draftPoints, issues:[$b[0].issues[1] + {at:2}]}' "$ST/plans/$PFID/plan.json")
+  jq -cn --arg body "$PFB2" '[{at:2,title:"Old title",body:$body}]' > "$STUB/pl-answer"
+  mkfifo "$STUB/pl-gate" || fail "make planner gate"
+  loop plan repair "$PFID" --rev "$rev" - <<<"$request" || fail "launch repair"
+  # Only the live runner can show whether a later artifact wins after the prompt was sent.
+  exec {g}> "$STUB/pl-gate"
+  pf_batch_put "$broken" "$PFB3" '.issues[1].title = "New title"'
+  echo go >&"$g"
+  exec {g}>&-
+  pl_wait "$PFID" failed
+  [[ $(pl_rec "$PFID" .reason) == *"changed during repair"* ]] &&
+    loop plan read-draft "$PFID" | jq -e '.issues[1].title == "New title"' >/dev/null ||
+    fail "stale repair overwrote the new batch"
+}
+
 # A missing plan block lost the answer. Resending must not re-plan or bless a later pick.
 t_planresend() {
   local d before raw prompt reason

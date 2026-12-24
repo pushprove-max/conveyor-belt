@@ -17,7 +17,7 @@ planexec() {
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
       cd "$4" && codexargs && codexsb read-only || exit 1
       args=(--json --skip-git-repo-check "${CODEX_SB[@]}")
-      if [[ ${5:-} != resend && -n ${6:-} ]] && thread=$(cxthread "${6%/*}/$(($7 - 1)).out") && roll=$(cxroll "$thread") && [ -n "$roll" ]; then
+      if [[ ${5:-} != resend && ${5:-} != repair && -n ${6:-} ]] && thread=$(cxthread "${6%/*}/$(($7 - 1)).out") && roll=$(cxroll "$thread") && [ -n "$roll" ]; then
         total=$(cxtotal "$roll")
         jq -cn --arg f "$roll" --argjson t "${total:-null}" '{file: $f, total: $t}' > "$6.out.cxbase" || exit 1
         args=("${CODEX_SB[@]}" resume "$thread" --json --skip-git-repo-check)

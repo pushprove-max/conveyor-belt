@@ -248,9 +248,17 @@
     }
     return box;
   }
+  function repairRequest(draftPoints, source) {
+    const named = new Set(draftPoints.map((point) => point.issue));
+    const issues = source?.issues.flatMap(({ title, body }, i) =>
+      named.has(i + 1) ? [{ at: i + 1, title, body }] : []);
+    return issues?.length && !draftPoints.some((point) => point.kind === 'unreadable') ? { draftPoints, issues } : null;
+  }
   function appendPoints(box, h, ctx, api, list, source, deps) {
     const { plan: p, busy, button, fix } = api;
     const off = busy || !deps.canEdit(p, source);
+    const plannerOff = window.CT_SHELL.planAtCap(p) || (window.CT_SHELL.planResumable(p) && !p.draftAnswered);
+    const repair = repairRequest(p.draftPoints, source);
     for (const [i, point] of p.draftPoints.entries()) {
       const { text, choices } = pointView(point, list), id = `plan-point-${i}`;
       const row = h('div', 'plan-point'), words = deps.fill(ctx, h('div', 'plan-point-short'), text);
@@ -272,7 +280,7 @@
       if (point.kind === 'unreadable') {
         row.insertBefore(h('pre', 'plan-file-body', p.lastAnswer), actions);
         const ask = button(h, 'Ask the planner to send it again', 'btn', 'plan-resend',
-          busy || window.CT_SHELL.planAtCap(p) || (window.CT_SHELL.planResumable(p) && !p.draftAnswered),
+          busy || plannerOff,
           () => fix('resend'));
         ask.append(' ', window.PLAN_START.costHintEl(h, ctx, p, p));
         actions.append(ctx.text.rawButton(p.lastAnswer, 'Copy', 'plan-copy-answer'), ask);
@@ -282,9 +290,14 @@
       } else {
         actions.append(button(h, 'Edit this issue', 'btn', id + '-edit', off,
           () => editor(h, ctx, api, list.length, deps, point.issue)));
+        const ask = button(h, 'Fix with the planner', 'btn', id + '-repair',
+          off || !repair || plannerOff,
+          () => fix('repair', repair));
+        ask.append(' ', window.PLAN_START.costHintEl(h, ctx, p, p));
+        actions.append(ask);
       }
       box.append(row);
     }
   }
-  window.PLAN_FILE_EDIT = { editor, pointsEl, pointView };
+  window.PLAN_FILE_EDIT = { editor, pointsEl, pointView, repairRequest };
 })();

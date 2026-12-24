@@ -267,7 +267,7 @@
       redraw(repo);
     });
   }
-  const SAID = { start: 'Started', resume: 'Resumed', resend: 'Asked for the answer again for', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
+  const SAID = { start: 'Started', resume: 'Resumed', repair: 'Started repairs for', resend: 'Asked for the answer again for', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
   const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
   function tagReview(note, a) {
     if (a.act !== 'review') return;
@@ -295,7 +295,7 @@
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
-        if ((a.act === 'start' || a.act === 'step' || a.act === 'resend') && (!run || !j.plan || (a.id && j.plan !== a.id))) {
+        if ((a.act === 'start' || a.act === 'step' || a.act === 'resend' || a.act === 'repair') && (!run || !j.plan || (a.id && j.plan !== a.id))) {
           tell('unknown', 'bad', 'Check Saved plans before you retry. The reply did not identify the run.');
           return;
         }

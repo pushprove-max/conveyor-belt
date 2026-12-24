@@ -775,11 +775,13 @@
   // more often while one does. A list of another shape, or none, runs nothing.
   const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
     || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
+  const draftRunMatches = (plan, run) => Number.isInteger(run) && run > 0
+    && (plan?.draftRun === run || plan?.repairRun === run);
   const planIsDraftRun = (live, plan) => Boolean(obj(live)
     && (live.kind === 'draft'
-      || (live.kind !== 'review' && live.kind !== 'mockup' && Number.isInteger(live.run) && live.run > 0 && plan?.draftRun === live.run)));
+      || (live.kind !== 'review' && live.kind !== 'mockup' && draftRunMatches(plan, live.run))));
   const planDraftInFlight = (p) => Boolean(obj(p) && p.state === 'running'
-    && (planIsDraftRun(p.live, p) || (Number.isInteger(p.run) && p.run > 0 && p.draftRun === p.run)));
+    && (planIsDraftRun(p.live, p) || draftRunMatches(p, p.run)));
   function planRunLabel(live, plan) {
     const { kind, run } = obj(live) ? live : {};
     if (planIsDraftRun(live, plan)) return 'Drafting the plan and issues';
@@ -864,7 +866,7 @@
   const PLAN_READY_TEXT = { draft: 'draft ready', mockup: 'mockup ready' };
   function planCompletedKind(prev, next) {
     const run = Number.isInteger(next.run) && next.run > 0 ? next.run : 0;
-    if (planIsDraftRun(prev.live, prev) || (run > 0 && next.draftRun === run)) return 'draft';
+    if (planIsDraftRun(prev.live, prev) || draftRunMatches(next, run)) return 'draft';
     if (prev.live?.kind === 'mockup' || (run > 0 && next.mockupRun === run)) return 'mockup';
     return prev.live?.kind || prev.kind || 'chat';
   }
