@@ -684,9 +684,9 @@ cardland() {
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
     t=$(locked land "${t5[@]}"); rc=$?
     [ $rc != 0 ] || { landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return; go=landed; return; }
-    # A later review may have no follow-ups to file.
-    left=''; dec=''; fileup=''
     if [ $rc = 3 ] || [ $rc = 4 ]; then
+      # The review after a parse fix may have no follow-ups to file.
+      left=''; dec=''; fileup=''
       rm -f "$wt.nocap"
       caphold "$c" "$n" "$wt" land
       parsecheck=1; go=end; mergeparse "$t" "$((rc - 2))"; return
@@ -701,6 +701,7 @@ cardland() {
     # its own, goes to a fix round (cardfailed(): redelse() 2).
     if [ "$t" = "$REDGONE" ]; then
       echo "conveyor: card $c: $t: its tests run again"
+      left=''; dec=''; fileup=''
       redt='' redout=''; rm -f "$wt.ready"; caphold "$c" "$n" "$wt" land; go=again; return
     fi
     # Refused by the persisted-contract check on the commit it would land on (landone(), lib/claim.sh: its reason starts
@@ -714,6 +715,8 @@ cardland() {
     else
       [ "$t" = "$PASSED" ] || [ "$t" = "$STALE" ] || [ "$t" = "$RELHELD" ] || { go=out; return; }
     fi
+    # Keep the findings through go=out in case main got the commit but its landed line failed.
+    left=''; dec=''; fileup=''
     # A missing pass or a contract refusal needs work again, so wait for room first.
     [ "$t" != "$STALE" ] && [[ $t != "contract: "* ]] || { caphold "$c" "$n" "$wt" land; go=again; return; }
     capdue=1

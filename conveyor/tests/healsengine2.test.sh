@@ -26,7 +26,12 @@ t_h2redshut() {
     verdicts() { echo "{\"mainRun\":{\"sha\":\"s\"},\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"}]}"; }
     cardfailed; [ -n "$redt" ] || echo "fixture: cardfailed() did not go on by redelse()"
     reading() { { locked shut cother "[]" && ! redopen cother; } > /dev/null 2>&1 || echo "fixture: cother could not be shut" > "$T/$CASE/shut"; }
-    cardland; echo "go=$go"'
+    last=1 isfu="" merged="" earlier="" res=NO-GO
+    printf "%s\n" "[P2] a.txt:7 wrong value" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$wt.review"
+    cardland; echo "go=$go"
+    echo "pending=$left$dec$fileup"'
+  # A GO after the retry must not file the refused NO-GO's findings.
+  grep -qx 'pending=' "$T/$CASE/run.out" || fail "REDGONE kept stale findings: $(cat "$T/$CASE/run.out")"
   ! grep -q '^fixture:' "$T/$CASE/run.out" || fail "the fixture did not set up a pass by redelse(): $(cat "$T/$CASE/run.out")"
   [ ! -e "$T/$CASE/shut" ] || fail "the fixture's shut of cother at reading fresh did not close it: $(cat "$T/$CASE/run.out")"
   [ "$(git -C "$R" rev-parse HEAD)" = "$(cat "$T/$CASE/before")" ] || fail "the fix card landed after the card that held its case was shut: $(cat "$T/$CASE/run.out")"

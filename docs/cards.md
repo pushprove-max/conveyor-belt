@@ -1657,8 +1657,11 @@ Board shows such a title as the finding's level (P0 to P3) as a chip, its senten
 level label of its highest finding, and the area label of the parent, or else the area of the file that its first
 finding names.
 
-The land step lands the card first. Then it files the follow-ups of the card. A card that does not land files no
-follow-up. If Conveyor cannot file all of the follow-ups, it withdraws each follow-up that it filed. The change stays
+The land step lands the card first. Then it files the follow-ups of the card. If the commit reaches `main` but
+Conveyor cannot write the `landed` line, it still tries to file the follow-ups before it blocks the card.
+A card that does not land files no follow-up.
+
+If Conveyor cannot file all of the follow-ups, it withdraws each follow-up that it filed. The change stays
 on `main`, and the card stops with the reason "the card landed, but the engine could not file its follow-ups". The
 review of the card is kept, with its findings. A later push of the change does not clear this stop: the Board and the
 Foreman's blocked list keep the card blocked, with its reason.

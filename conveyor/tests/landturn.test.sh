@@ -238,6 +238,25 @@ t_landpassone() {
   [ "$(st 'select(.card == "c7" and .step == "test") | .result' | paste -sd,)" = pass ] || fail "B's records hold more than its one test line: $(st 'select(.card == "c7" and .step == "test")')"
 }
 
+# A failed landed append after main moved must not lose the last NO-GO's follow-up.
+t_landpassfile() {
+  # shellcheck disable=SC2016 # expanded after A lands in fx_in
+  local BSTEP='releasewait
+    last=1 isfu="" merged="" earlier="" res=NO-GO ended="{}" rebased="" ported=""
+    printf "%s\n" "[P2] a.txt:7 wrong value" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$wt.review"
+    eval "real$(declare -f append)"
+    append() { [ "$(jq -r .step <<<"$1")" != landed ] && realappend "$@"; }
+    followups() { grep -qF "[P2] a.txt:7 wrong value" "$3" && echo "[101]"; }
+    block() { echo "$4"; }
+    cardland'
+  passland 'exit 0' 'exit 0' . '' 'landconflict'
+  [ "$(git -C "$R" show main:a.txt | tail -n 1)" = seven ] &&
+    grep -qxF "landed as $(git -C "$R" rev-parse main) but the record line failed" "$T/$CASE/run.out" ||
+    fail "B did not block after moving main: $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.card == "c7" and .step == "filed") | .followups[]')" = 101 ] ||
+    fail "B lost its P2 follow-up after the landed line failed"
+}
+
 # A parse fix after a clean merge must not carry a NO-GO's follow-ups into the next review.
 t_landpassparse() {
   local PASSMAIN=(a.json $'[\n1,\n2,\n3\n]')
