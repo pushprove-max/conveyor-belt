@@ -718,13 +718,15 @@ Tests:
   one. A scan that you stop while it reads the model's text keeps no patterns.
   `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
   queue lock, drops candidate groups whose pairs are already dismissed, filed or landed before batching, and
-  judges remaining open candidate groups across sequential bounded waves under one read-only run. At 0 open candidates
+  judges the rest in waves. Set `SSOT_MAX_BATCHES` to change the default of three waves per run.
+  The judge can mark a pair as intentional with `SKIP`. Conveyor skips that pair until its evidence changes.
+  At 0 open candidates
   it finishes with no model call. A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
   Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
-  `testactions/ssot/findings.json`. Truncated, stopped or failed runs hold the watermark and do not store partial
-  waves. Unreviewed findings never go into card build prompts.
+  `testactions/ssot/findings.json`. Conveyor saves each completed wave, including its skips.
+  Truncated, stopped or failed runs hold the watermark. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
@@ -1090,8 +1092,11 @@ Plans:
   whitespace and the `Plan:` footer, **Draft source Markdown (differs from filed body)** shows the source. The filing
   preview shows the footer and the issue numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
   is available. Once filing starts, you can read the frozen batch.
-  Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
+  Choose **Edit draft** while the draft is current and idle. If you change a field, **Close**, **Cancel**
+  and Escape ask before discarding your edits.
   **Save draft** checks the plan and issues together. You can save a partial fix and return to the editor.
+  If a save fails, **Copy my edits** copies the plan and issues as JSON. **Load latest** asks before
+  replacing your edits with the saved draft.
   A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
   Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.

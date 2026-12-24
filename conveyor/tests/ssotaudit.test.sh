@@ -12,6 +12,20 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ssot.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
 
+# A private SKIP must not suppress review. A safe SKIP must eliminate the next model call.
+t_ssotskipledger() {
+  tasetup; : > "$STUB/ta-go"
+  local pid id ta=$ST/testactions reason
+  pid=$(ssot_seed_dup) && [ -n "$pid" ] || fail "missing pairId"
+  for reason in test@example.com "Separate formats" unchanged; do
+    printf 'SKIP: %s | %s\n' "$pid" "$reason" > "$STUB/ta-last"
+    id=$(loop testaction ssot-audit --model claude:m:low 2>&1) || fail "audit: $id"
+    # wait_until: the background runner writes the ledger before reporting completion.
+    wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json'" || fail "audit not done"
+  done
+  [ "$(wc -l < "$STUB/ta-args")" = 2 ] && jq -e '.modelSkipped' "$ta/$id.json" >/dev/null || fail "wrong judge count"
+  jq -e --arg p "$pid" '.skippedLedger[$p].reason == "Separate formats"' "$ta/ssot/findings.json" >/dev/null || fail "wrong skip"
+}
 # Bug it catches: running ssotaudit.py while holding queue.lock (TALOCK) blocks `testaction ssot-audit` and other
 # actions until the scan ends, invoking a model call at 0 candidates, or polluting top-level $TESTACTS/*.json.
 t_ssotzerocandidates() {
@@ -370,7 +384,7 @@ t_ssotfileflags() {
 
 # Bug it catches (#3690): truncating full-repo audits above SSOT_MAX_GROUPS instead of running sequential bounded
 # waves, failing to merge findings with sequential card numbers 1..M and advance watermarkSha, failing to exclude
-# handled pairs before batching on rerun, or advancing watermarkSha / persisting partial findings on stop between waves.
+# handled pairs before batching, or losing completed waves or advancing the watermark on stop.
 t_ssotmultiwave() {
   tasetup
   local ta=$ST/testactions py p1 p2 p3 sha1 sha2 sha3 id1 id2 id3 id4 out
@@ -386,25 +400,7 @@ t_ssotmultiwave() {
   ssot_contract_block "$p1" 1 CONTRACT_ALPHA > "$T/$CASE/b1.txt"
   ssot_contract_block "$p2" 2 CONTRACT_BETA > "$T/$CASE/b2.txt"
   ssot_contract_block "$p3" 3 CONTRACT_GAMMA > "$T/$CASE/b3.txt"
-  # stub: multi-wave judge replies with findings for each pairId present in its wave dossier and supports a wave-2 barrier.
-  cat > "$STUB/claude" <<EOF
-#!/usr/bin/env bash
-. "$STUB/wait-poll"
-n=\$(wc -l < "$STUB/ta-args" 2>/dev/null || echo 0); n=\$((n + 1))
-printf 'wave-%d %s\n' "\$n" "\$*" >> "$STUB/ta-args"
-prompt=\$(cat); printf '%s' "\$prompt" > "$STUB/ta-prompt.\$n"
-if [ -e "$T/$CASE/hold-wave-2" ] && [ "\$n" = 2 ]; then
-  : > "$T/$CASE/in-wave-2"
-  wait_poll [ -e "$T/$CASE/wave-2-go" ]
-fi
-out=''
-[[ \$prompt != *"$p1"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b1.txt")"; }
-[[ \$prompt != *"$p2"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b2.txt")"; }
-[[ \$prompt != *"$p3"* ]] || { [ -z "\$out" ] || out+=\$'\\n\\n'; out+="\$(cat "$T/$CASE/b3.txt")"; }
-jq -cn --arg t "\$out" '{type: "assistant", message: {content: [{type: "text", text: \$t}]}}'
-echo '{"type":"result","is_error":false,"result":"end"}'
-EOF
-  chmod +x "$STUB/claude" || fail "multi-wave claude stub"
+  ssot_wave_judge "$p1" "$p2" "$p3"
   # 1. Full-repo audit with SSOT_MAX_GROUPS=2 over 3 groups runs 2 waves, merges 3 findings + cards 1..3, advances watermark.
   id1=$(SSOT_MAX_GROUPS=2 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id1 =~ ^[0-9a-f]{12}$ ]] || fail "scan1: $id1"
   # wait_until: background multi-wave audit completion is reported via action record state.
@@ -441,6 +437,7 @@ EOF
   printf '# bump3\n' >> "$R/src/a.py"
   git -C "$R" add src/a.py && git -C "$R" commit -qm 'bump3' || fail "commit bump3"
   sha3=$(git -C "$R" rev-parse HEAD)
+  printf 'SKIP: %s | Separate limits\n' "$p2" > "$T/$CASE/b2.txt"
   rm -f "$STUB/ta-args"; : > "$T/$CASE/hold-wave-2"
   id3=$(SSOT_MAX_GROUPS=2 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id3 =~ ^[0-9a-f]{12}$ ]] || fail "scan3: $id3"
   # wait_until: wait for background multi-wave audit to reach wave 2 barrier before stopping.
@@ -450,8 +447,11 @@ EOF
   out=$(loop testaction ssot-audit stop "$id3" 2>&1) || fail "stop scan3: $out"
   jq -e '.state == "stopped" and .watermarkHeld == true and .findings == []' "$ta/$id3.json" > /dev/null \
     || fail "stopped multi-wave record wrong: $(cat "$ta/$id3.json")"
-  jq -e --arg s "$sha2" '.watermarkSha == $s' "$ta/ssot/findings.json" > /dev/null \
-    || fail "stopped multi-wave run advanced watermark: $(cat "$ta/ssot/findings.json")"
+  jq -e --arg s "$sha2" --arg id "$id3" --arg p "$p1" --arg q "$p2" --arg h "$sha3" '
+    .watermarkSha == $s and any(.findings[]; .pairId == $p and .scanId == $id and .card.body != null)
+    and (.skippedLedger[$q] | .reason == "Separate limits" and .scanSha == $h and .skippedAt != null
+         and (.fingerprint | test("^[a-f0-9]{64}$")))' "$ta/ssot/findings.json" > /dev/null \
+    || fail "stop lost wave one or advanced watermark: $(cat "$ta/ssot/findings.json")"
   # 4. TERM arriving between wave 1 parse and wave 2 launch stops before wave 2 starts and never advances watermarkSha.
   rm -f "$T/$CASE/hold-wave-2" "$STUB/ta-args"
   cat > "$STUB/python3" <<EOF
@@ -464,7 +464,7 @@ fi
 exec "$py" "\$@"
 EOF
   chmod +x "$STUB/python3" || fail "python3 stop-between-waves wrapper"
-  id4=$(SSOT_MAX_GROUPS=2 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id4 =~ ^[0-9a-f]{12}$ ]] || fail "scan4: $id4"
+  id4=$(SSOT_MAX_GROUPS=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id4 =~ ^[0-9a-f]{12}$ ]] || fail "scan4: $id4"
   # wait_until: background audit transitions to stopped once TERM is observed after wave 1 parse.
   wait_until "[ \"\$(tarec $id4 .state)\" = stopped ]" "cat '$ta/$id4.json' '$ta/$id4.err'" || fail "scan4 did not stop between waves"
   [ "$(wc -l < "$STUB/ta-args")" = 1 ] || fail "wave 2 ran despite stop between waves: $(cat "$STUB/ta-args")"

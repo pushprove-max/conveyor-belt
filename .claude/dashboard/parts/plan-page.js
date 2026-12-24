@@ -625,7 +625,7 @@
   function docWork(h, ctx, plan, r, stop, seat, dr, busy) {
     const { repo } = view;
     const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
-    const file = window.PLAN_FILE.el(h, ctx, { ...api, d: view.d, noRelease: Boolean(r.noRelease), revise, preflight, approve: approveVisible, stop,
+    const file = window.PLAN_FILE.el(h, ctx, { ...api, read: r, d: view.d, noRelease: Boolean(r.noRelease), revise, preflight, approve: approveVisible, stop,
       openDecision: (id) => {
         window.PLAN_DEC.stateOf(dr, plan.id).active = id;
         screen('work', plan.id, 2);

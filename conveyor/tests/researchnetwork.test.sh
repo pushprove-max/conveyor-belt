@@ -4,21 +4,49 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE="researchnetwork researchpipelines" \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/research.sh"
+
 # The network block stopped HTTP clones. Opening HTTP must not expose host sockets or tracked files.
 t_researchnetwork() {
   setup '[]'
   # An existing lane must replace the old, offline shell setting on exec.
-  local pin=1234567890123456789012345678901234567890 w=$R-research out
+  local pin=1234567890123456789012345678901234567890 w=$R-research out ver cmd
   local -x XDG_DATA_HOME=$STUB/data TMPDIR=$T/$CASE/tmp
-  mkdir -p "$XDG_DATA_HOME/conveyor/versions/$pin" "$TMPDIR" || fail "make research folders"
-  ln -s "$SRC" "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor" || fail "link current engine"
+  mkdir -p "$TMPDIR" || fail "make research folders"
+  ver=$XDG_DATA_HOME/conveyor/versions/$pin
+  researchver "$ver"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
   git -C "$R" worktree add -q --detach "$w" HEAD || fail "make old research worktree"
   mkdir -p "$w/.claude"
   jq -n --arg old "$(type -P false)" '{env:{CLAUDE_CODE_SHELL:$old}}' > "$w/.claude/settings.local.json"
   # Capture what Claude sees at launch. A later settings reload cannot prove first-start access.
-  echo 'cat .claude/settings.local.json > "$STUB/launch.json"' > "$STUB/build"
+  echo 'cat .claude/settings.local.json > "$STUB/exec.json"' > "$STUB/build"
   out=$(loop lane research exec --cli claude </dev/null 2>&1) || fail "restart old research lane: $out"
+  jq -e --arg shell "$ver/conveyor/lanes/research-bash" '.env.CLAUDE_CODE_SHELL == $shell' "$STUB/exec.json" >/dev/null ||
+    fail "exec left the offline shell in place"
+
+  # A stale shell must be replaced before Claude reads settings, not just for the next session.
+  out=$(loop lane research create 2>&1) || fail "create research lane: $out"
+  cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
+  [ -n "$cmd" ] || fail "missing printed launch command: $out"
+  # Replace researchver's probe stub with the real sandbox for the manual session.
+  ln -sf "$SRC/lanes/research-bash" "$ver/conveyor/lanes/research-bash" || fail "install research shell"
+  # A failed refresh must stop Claude before it can use settings through a symlink.
+  echo 'cat .claude/settings.local.json > "$STUB/launch.json"' > "$STUB/build"
+  chmod u+w "$w/.claude" && mv "$w/.claude/settings.local.json" "$w/.claude/original" &&
+    ln -s original "$w/.claude/settings.local.json" || fail "link research settings"
+  out=$(PATH=$STUB:$PATH bash -c "$cmd" </dev/null 2>&1) && fail "printed command accepted linked settings"
+  [[ $out == *"untracked settings"* && ! -e $STUB/launch.json ]] || fail "wrong refusal for linked settings: $out"
+  unlink "$w/.claude/settings.local.json" &&
+    jq '.env.CLAUDE_CODE_SHELL = "/bin/false"' "$w/.claude/original" > "$w/.claude/settings.local.json" &&
+    chmod a-w "$w/.claude" || fail "set stale research shell"
+  PATH=$STUB:$PATH bash -c "$cmd" </dev/null || fail "printed research command failed: $cmd"
+  researchnetworkweb "$w"
+}
+
+# Run the saved hooks and sandbox with the environment captured at manual launch.
+researchnetworkweb() {
+  local w=$1
   git -C "$R" update-server-info || fail "prepare fixture for HTTP clone"
   (cd "$w" && NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 python3 - "$R/.git" "$SRC" "$STUB/launch.json" <<'PY'
 import functools
@@ -33,23 +61,17 @@ import threading
 
 settings = pathlib.Path(".claude/settings.local.json")
 config = json.loads(pathlib.Path(sys.argv[3]).read_text())
-env = config["env"].copy()
+env = {**os.environ, **config["env"]}
 shell = pathlib.Path(sys.argv[2], "lanes/research-bash")
-assert shell.samefile(env["CLAUDE_CODE_SHELL"]), "exec left the offline shell in place"
-
-# The printed Claude command skips exec. Its saved hook runs through the shim in the new install.
-config["env"]["CLAUDE_CODE_SHELL"] = "/bin/false"
-settings.write_text(json.dumps(config))
-settings.parent.chmod(0o555)
-args = config["hooks"]["SessionStart"][0]["hooks"][0]["args"]
-hook_env = dict(arg.split("=", 1) for arg in args[:-3])
-script = pathlib.Path(sys.argv[2]).parent / args[-2]
-subprocess.run(["bash", script, args[-1]], env={**os.environ, **config["env"], **hook_env},
+assert shell.samefile(config["env"]["CLAUDE_CODE_SHELL"]), "manual launch kept the offline shell"
+start = config["hooks"]["SessionStart"][0]["hooks"][0]
+subprocess.run([start["command"], *start["args"]], env=env,
                input=json.dumps(dict(source="startup", cwd=os.getcwd())), text=True, check=True)
 assert not os.access(settings.parent, os.W_OK), "start left the settings folder writable"
 saved = json.loads(settings.read_text())["env"]
 assert shell.samefile(saved["CLAUDE_CODE_SHELL"]), "manual start did not restore the current shell"
-guard = subprocess.check_output(["bash", script, "guard"], env={**os.environ, **env, **hook_env},
+hook = next(h for h in config["hooks"]["PreToolUse"] if h["matcher"] == "Bash")["hooks"][0]
+guard = subprocess.check_output([hook["command"], *hook["args"]], env=env,
                                 input=json.dumps(dict(tool_name="Bash", tool_input=dict(command="curl http://127.0.0.1"))),
                                 text=True)
 assert not guard.strip(), guard
@@ -62,7 +84,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, socke
     try:
         subprocess.run([env["CLAUDE_CODE_SHELL"], "-c", 'python3 - "$1" "$2"', "research",
                         f"http://127.0.0.1:{server.server_port}", sys.argv[1]],
-                       env={**os.environ, **env}, check=True, timeout=30, text=True, input="""
+                       env=env, check=True, timeout=30, text=True, input="""
 import errno
 import os
 import pathlib

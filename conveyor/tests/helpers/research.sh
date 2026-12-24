@@ -60,8 +60,18 @@ checkwrapped() { # <label> <wrapped command> <jail path> <reports dir> <lane dir
 checkclaudeweb() {
   local ver=$1 w=$2 payload out settings=$STUB/claude-web.json
   shift 2
-  local -x CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_PROJECT_DIR=$w
+  local -x CLAUDE_CODE_SHELL CONVEYOR_PROJECT_DIR=$w
   local -x CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ST/lanes/research
+  # Older saved commands skip refresh. SessionStart must repair the shell for the next launch.
+  local file=$w/.claude/settings.local.json start
+  jq '.env.CLAUDE_CODE_SHELL = "/bin/false"' "$file" > "$settings" && cat "$settings" > "$file" ||
+    fail "set stale shell for direct Claude start"
+  start=$(jq -er '.hooks.SessionStart[0].hooks[0] | [.command, .args[]] | @sh' "$file") || fail "read Claude start hook"
+  CLAUDE_CODE_SHELL=$(jq -er '.env.CLAUDE_CODE_SHELL' "$file") || fail "read stale Claude shell"
+  (cd "$w" && bash -c "$start" <<<"$(jq -cn --arg d "$w" '{source:"startup",cwd:$d}')") ||
+    fail "direct Claude start failed"
+  CLAUDE_CODE_SHELL=$(jq -er '.env.CLAUDE_CODE_SHELL' "$file") || fail "read restarted Claude shell"
+  [ "$CLAUDE_CODE_SHELL" -ef "$ver/conveyor/lanes/research-bash" ] || fail "direct start left the stale shell in place"
   # guard.sh reads shell commands, while Claude receives a command and its arguments separately.
   jq '.hooks.PreToolUse[].hooks[] |= (.command = ([.command, .args[]] | @sh) | .onFailure = "block")' \
     "$w/.claude/settings.local.json" > "$settings" || fail "cannot read Claude hooks"

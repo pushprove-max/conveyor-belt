@@ -241,17 +241,18 @@ def _serialize(doc):
     return json.dumps(doc, separators=(',', ':'), sort_keys=True) + '\n'
 
 
-def filter_handled(candidates, exclude_ids):
-    """Drop candidate groups whose pairIds are all in exclude_ids; return (actionable, handled_count)."""
-    if not exclude_ids:
+def filter_handled(candidates, exclude_ids, fingerprints=None):
+    """Keep held IDs as context in mixed groups, but omit unchanged judge skips."""
+    if not exclude_ids and not fingerprints:
         return list(candidates), 0
     actionable, handled = [], 0
     for cand in candidates:
         pids = cand.get('pairIds') or ()
-        if pids and all(pid in exclude_ids for pid in pids):
+        remaining = [pid for pid in pids if not fingerprints or fingerprints.get(pid) != cand['evidenceFingerprint']]
+        if pids and all(pid in exclude_ids for pid in remaining):
             handled += 1
         else:
-            actionable.append(cand)
+            actionable.append(dict(cand, pairIds=remaining))
     return actionable, handled
 
 
@@ -356,7 +357,7 @@ TRAIL_RE = re.compile(r'[\s*`_]+$')
 
 @dataclass(frozen=True)
 class AuditSpec:
-    """Span labels become lowercase result keys. A SKIP hook returns a reason or raises ValueError."""
+    """Span labels become lowercase result keys. A SKIP hook returns fields or raises ValueError."""
     name: str
     pair_id_re: re.Pattern
     kinds: frozenset
@@ -366,7 +367,7 @@ class AuditSpec:
     primary: str
     secondary: str = ''
     secondary_optional: bool = False
-    parse_skip: Callable[[str], str] | None = None
+    parse_skip: Callable[[str], dict] | None = None
 
     @property
     def labels(self):
@@ -654,10 +655,10 @@ def _start_block(ctx, ln, s, stray_tag_re):
         ctx['state'] = 'card'
     elif spec.parse_skip is not None and s.startswith('SKIP:'):
         try:
-            why = spec.parse_skip(s[5:].strip())
+            item = spec.parse_skip(s[5:].strip())
         except ValueError as exc:
-            why = f'SKIP: {exc}'
-        ctx['skipped'].append({'line': ln, 'why': why})
+            item = {'why': f'SKIP: {exc}'}
+        ctx['skipped'].append({'line': ln, **item})
     elif stray_tag_re.match(s):
         ctx['skipped'].append({'line': ln, 'why': f'{s.split(":", 1)[0]} is outside a FINDING or CARD block'})
 

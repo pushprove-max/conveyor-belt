@@ -6,7 +6,8 @@ A lane is a worktree of the project for work outside the belt.
 lane later with its `create` command, below. An existing lane keeps its worktree. A lane runs on the project's
 engine and reads the main checkout's `.conveyor/project.json`, whatever commit the lane is at.
 
-Existing Fast and Research lanes get web access the next time you start them.
+Existing Fast and Research lanes get web access on start. An older command that starts Claude directly
+can need one restart in the Research lane.
 
 - **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it.
   Git can read from remotes over HTTPS, SSH and `git://`. The lane never pushes. Codex can use the network in Auto mode.
@@ -70,7 +71,10 @@ read-only review outside the sandbox, sessions run
 takes the effort, refuses extra flags, and runs in read-only mode.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
-  directly through `research-bash`. If Claude Code is not installed, `create` skips without making the worktree and
+  directly through `research-bash`. The printed command updates the shell path before Claude starts. If you start
+  Claude directly, the start hook saves the new path for the next session. If Bash asks you to restart, exit
+  Claude and run your saved command again.
+  If Claude Code is not installed, `create` skips without making the worktree and
   `exec --cli claude` refuses to start. Install Claude Code or pass `--cli codex`, `opencode`, or `antigravity` with
   `--model` (or set `lanes.research.cli`).
 - `codex` turns off MCP servers from the user and worktree settings and passes Conveyor's Codex guard hook on the

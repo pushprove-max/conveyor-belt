@@ -7,6 +7,25 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A direct Claude start hid a failed repair of tracked settings and left the worktree behind main.
+t_researchtrackedsettings() {
+  setup '[]'
+  local w=$R-research out
+  mkdir -p "$R/.claude" &&
+    echo '{"env":{"CLAUDE_CODE_SHELL":"/bin/false"}}' > "$R/.claude/settings.local.json" &&
+    git -C "$R" add -f .claude/settings.local.json &&
+    git -C "$R" commit -qm "track settings" &&
+    git -C "$R" worktree add -q --detach "$w" HEAD &&
+    git -C "$R" commit --allow-empty -qm "advance main" &&
+    git -C "$R" push -q origin main || fail "prepare stale research worktree with tracked settings"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_LANE=research CONVEYOR_RESEARCH_CLI=claude CLAUDE_CODE_SHELL=/bin/false \
+    bash "$SRC/lanes/research.sh" start <<<"$(jq -cn --arg cwd "$w" '{source:"startup",cwd:$cwd}')") ||
+    fail "direct Claude start failed"
+  [[ $out == *"untracked settings"*"# Your code is main at $(git -C "$R" rev-parse --short HEAD)."* ]] ||
+    fail "start text omitted the repair error or the new commit: $out"
+  [ "$(git -C "$w" rev-parse HEAD)" = "$(git -C "$R" rev-parse HEAD)" ] || fail "research stayed behind main"
+}
+
 # Bug caught (#4011 slice 3): lane research create reported no branch/file count for dirty registered folders,
 # offered no --new-folder path to leave the dirty folder untouched, and left orphaned worktrees on failed --new-folder.
 t_researchnewfolder() {

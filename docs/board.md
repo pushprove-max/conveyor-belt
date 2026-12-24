@@ -1286,6 +1286,8 @@ when the planner finishes. To make the changes yourself, click **Edit draft**. T
 while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
 Conveyor saves a readable draft even when it fails a filing check. You can fix it in **Edit draft** over
 several saves. Run **Preflight** to check the changes. You can file only when all the checks pass.
+**Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
+If a save fails, your edits stay in the dialog. Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
 When a plan is open or targeted, its short title appears beside the plan steps.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.

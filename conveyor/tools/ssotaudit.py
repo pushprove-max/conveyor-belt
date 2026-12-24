@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>]
-[--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--batches-dir <dir>] [--max-batches <n>]
+[--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--exclude-fingerprints <file>]
+[--batches-dir <dir>] [--max-batches <n>]
 [--out <file>]: deterministic SSOT drift pre-scanner.
 
 Reads tracked regular files directly from Git blobs at a pinned commit SHA (`git ls-tree` /
@@ -13,6 +14,7 @@ optional read-only `ast-grep` stdin refinement when available, never required)."
 import argparse
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -55,7 +57,9 @@ _pack_one_batch = auditcommon._pack_one_batch
 VERSION = 1
 MAX_GROUPS = 40
 MAX_BYTES = ca.MAXBYTES
-MAX_BATCHES = 10
+MAX_BATCHES = 3
+PAIR_ID_RE = re.compile(r'^(?:duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}$')
+FINGERPRINT_RE = re.compile(r'[0-9a-f]{64}')
 MAX_BATCHES_CAP = 100
 MIN_BYTES = 256
 
@@ -68,7 +72,17 @@ def _load_exclude_file(path):
     return frozenset(data)
 
 
-def scan_candidates(root, sha, project=None, area=None, exclude_ids=None):
+def _load_fingerprints(path):
+    with open(path, encoding='utf-8') as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict) or any(
+            not PAIR_ID_RE.fullmatch(pid) or not isinstance(fp, str) or not FINGERPRINT_RE.fullmatch(fp)
+            for pid, fp in data.items()):
+        raise ValueError(f'--exclude-fingerprints {path} must map pairIds to SHA-256 fingerprints')
+    return data
+
+
+def scan_candidates(root, sha, project=None, area=None, exclude_ids=None, fingerprints=None):
     """Run deterministic SSOT drift detectors at pinned SHA; return (doc_meta, actionable)."""
     proj = project or os.path.basename(root) or 'repo'
     files, skipped = load_files(root, sha, area)
@@ -76,11 +90,26 @@ def scan_candidates(root, sha, project=None, area=None, exclude_ids=None):
     skipped['parseErrors'] += parse_errors
     funcs, spans_by_path = scan.extract_all_funcs(prepared)
     candidates = (scan.detect_duplicate_helpers(funcs, proj)[0]
-                  + scan.detect_diverged_contracts(prepared, proj)[0]
                   + scan.detect_wrapper_bypasses(prepared, spans_by_path, proj)[0])
+    lines = {f.path: f.lines for f in files}
+    for cand in candidates:
+        evidence = []
+        for loc in cand['locations']:
+            path = loc['path']
+            source = lines[path]
+            if cand['kind'] == 'wrapper-bypass':
+                # Keep the call site for proof, but hash its enclosing function or module.
+                span = scan.enclosing_span(spans_by_path.get(path, ()), loc['line'])
+                if span:
+                    source = source[span.line - 1:span.end_line]
+            else:
+                source = source[loc['line'] - 1:loc['endLine']]
+            evidence.append((path, loc['symbol'], source))
+        cand['evidenceFingerprint'] = scan.evidence_digest(evidence)
+    candidates.extend(scan.detect_diverged_contracts(prepared, proj)[0])
     candidates.sort(key=lambda c: (-c['score'], c['kind'], c['key'], c['id']))
     total = len(candidates)
-    actionable, handled_groups = filter_handled(candidates, exclude_ids or frozenset())
+    actionable, handled_groups = filter_handled(candidates, exclude_ids or frozenset(), fingerprints)
     meta = {
         'version': VERSION,
         'project': proj,
@@ -95,11 +124,11 @@ def scan_candidates(root, sha, project=None, area=None, exclude_ids=None):
 
 
 def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROUPS, max_bytes=MAX_BYTES,
-              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES):
+              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES, fingerprints=None):
     """Run deterministic SSOT drift pre-scan at pinned SHA and return compact JSON string."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
-    meta, actionable = scan_candidates(root, sha, project, area, exclude_ids)
+    meta, actionable = scan_candidates(root, sha, project, area, exclude_ids, fingerprints)
     total = meta['candidateGroupsTotal']
     handled_groups = meta['handledGroups']
     doc = {
@@ -141,6 +170,7 @@ def main(argv=None):
     p.add_argument('--max-groups', type=int, default=MAX_GROUPS)
     p.add_argument('--max-bytes', type=int, default=MAX_BYTES)
     p.add_argument('--exclude-file')
+    p.add_argument('--exclude-fingerprints')
     p.add_argument('--batches-dir')
     p.add_argument('--max-batches', type=int, default=MAX_BATCHES)
     p.add_argument('--out')
@@ -168,7 +198,8 @@ def main(argv=None):
         else:
             exclude_ids = _load_exclude_file(a.exclude_file) if a.exclude_file else None
             text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes,
-                             exclude_ids=exclude_ids, batches_dir=a.batches_dir, max_batches=a.max_batches)
+                             exclude_ids=exclude_ids, batches_dir=a.batches_dir, max_batches=a.max_batches,
+                             fingerprints=_load_fingerprints(a.exclude_fingerprints) if a.exclude_fingerprints else None)
         if a.out:
             if not writeatomic(a.out, text):
                 raise ValueError(f'{a.out} could not be written')
