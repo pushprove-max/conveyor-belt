@@ -387,6 +387,7 @@ def _health_record(r):
         "report": g(h, "report"), "timesPlan": g(h, "timesPlan"), "routes": g(h, "routes"),
         "quarantined": g(h, "quarantined"), "unknownRecords": g(h, "unknownRecords"),
         "serviceOld": g(h, "serviceOld"), "engineStopped": g(h, "engineStopped"),
+        "postCheckError": g(h, "postCheckError"),
         "snapshotBuildP95": g(h, "snapshotBuildP95"),
         **({"trackerType": h["trackerType"]} if isinstance(h, dict) and "trackerType" in h else {}),
         **({"trackerHealth": h["trackerHealth"]} if isinstance(h, dict) and "trackerHealth" in h else {}),

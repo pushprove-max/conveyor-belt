@@ -13,7 +13,11 @@
 # (fitted: A's b.txt is in the tree), then runs its body: <linter>, <check>, CC (else exit 0). B's claim is held by
 # this shell. A lands at B's release check. PASSMAIN holds extra files and content on X.
 passland() { # <linter> <check> <ready> <before> <after>
+  local skip='poststart() { :; }'
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02),$(issue 9 2026-01-03)]"
+  tune --arg l "bash $STUB/lint {files}" --arg k "$STUB/check" --arg cc "bash $STUB/cc" \
+    '.lint = {commands: [{files: ["*.txt"], run: $l}]} | .checks = [$k] | .test.checkCommand = $cc'
+  [ -z "${POSTSETUP:-}" ] || git -C "$R" add -f .conveyor/project.json || fail "could not stage the pack for the lint baseline"
   fx_wt "${BCHANGE:-echo seven >> a.txt}" a.txt $'one\ntwo\nthree\nfour\nfive\nsix' ${PASSMAIN[@]+"${PASSMAIN[@]}"}
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" main && (cd "$T/$CASE/cards/c8" && eval "${ACHANGE:-echo eight > b.txt}") \
     && git -C "$T/$CASE/cards/c8" add -A || fail "A's change could not be staged"
@@ -22,8 +26,6 @@ passland() { # <linter> <check> <ready> <before> <after>
     # shellcheck disable=SC2016 # expanded by the stub, which runs with the case's STUB
     printf '%s\n' 'echo "'"$n"' $([ -e b.txt ] && echo fitted || echo old)" >> "$STUB/ran"' "$body" > "$STUB/$n" || fail "the stub $n"
   done
-  tune --arg l "bash $STUB/lint {files}" --arg k "$STUB/check" --arg cc "bash $STUB/cc" \
-    '.lint = {commands: [{files: ["*.txt"], run: $l}]} | .checks = [$k] | .test.checkCommand = $cc'
   printf '%s\n' "$3" > "$STUB/ready"
   # cardland()'s variables, as card() sets them (lib/card.sh); its waits, the reading and the room under the cap are
   # stand-ins. A lands just before B takes the lock.
@@ -35,11 +37,155 @@ passland() { # <linter> <check> <ready> <before> <after>
     go="" br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" mates=() tskip="" cland="" parsecheck="" fileup="" cwaived="" me=$BASHPID
     echo "{\"pid\":$me,\"paths\":[\"a.txt\"]}" > "$FXWT.claim" && echo "{\"issue\": 7, \"msg\": \"title 7 (#7)\", \"extra\": {}}" > "$FXWT.ready" || exit 3
     [ "$(cat "$STUB/ready")" = untested ] || { tested "$FXWT" && readyput "$FXWT" "$(cat "$STUB/ready")"; } || exit 3
+    '"${POSTSETUP:-$skip}"'
     '"$4"'
     c=c7 n=7 wt=$FXWT cmsg=$'"'"'title 7 (#7)\n\nCloses #7'"'"'; '"${BSTEP:-cardland}"'; echo "c7 $go: $t"
     '"$5"
   [ "$RC" = 0 ] || fail "the landings could not run (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+# The worker signals its exit after the last look at main. The other cases measure only pre-landing calls.
+postland() { # <check command body> <before> <after>
+  # shellcheck disable=SC2016 # expanded in fx_in
+  local POSTSETUP='mkfifo "$STUB/finished" || exit 2
+    eval "real$(declare -f postworker)"
+    postworker() { realpostworker "$@"; echo "$?" > "$STUB/finished"; }
+    finished() { read -r status < "$STUB/finished" && [ "$status" = "$1" ]; }
+    later() {
+      local w=$CARDS/c$1
+      git worktree add -q --detach "$w" main && echo "$1" > "$w/$1.txt" && git -C "$w" add -A &&
+        locked land "c$1" "$1" "$w" "title $1 (#$1)" "{}" || exit 7
+    }
+    tests() { echo tests >> "$STUB/ran"; }
+    roomwait() { :; }'
+  # shellcheck disable=SC2016 # expanded by the lint and product check stubs
+  CC=$1 passland 'echo "$*" >> "$STUB/linted"
+    '"${POSTLINT:-}" 'git diff --name-only "$1" "$2" | paste -sd, >> "$STUB/checked"' . "$2" "$3"
+}
+
+# A and B pass separately. The failed combination needs one real fix card and must not hold C.
+t_postred() {
+  # shellcheck disable=SC2016 # expanded in the check and fx_in
+  postland 'if [ -e b.txt ] && grep -qx seven a.txt; then echo incompatible; exit 1; fi' \
+    'treecheck "$FXWT" && treecheck "$CARDS/c8" || exit 4' \
+    'finished 0 && pick=$(locked redpick) && [ -n "$pick" ] && redissue "${pick%% *}" > "$STUB/fix" || exit 5
+     mainredhold; [ $? = 9 ] || exit 6
+     later 9'
+  jq -e '.body | contains("incompatible") and contains("card c7") and contains("card c8")' "$STUB/fix" >/dev/null &&
+    [ "$(st 'select(.mainRed and .step == "picked") | .card' | wc -l)" -eq 1 ] &&
+    [ "$(st 'select(.step == "landed") | .card' | paste -sd,)" = c8,c7,c9 ] &&
+    [ "$(passruns)" = 'cc old,cc fitted,lint fitted,check fitted,cc fitted,' ] ||
+    fail "the combined failure did not get one fix or held C: $(passruns) $(cat "$T/$CASE/run.out")"
+}
+
+# While the first run waits, three real landings must produce one follow-up with only their files.
+t_postlatest() {
+  # shellcheck disable=SC2016 # expanded in the check and fx_in
+  postland 'git rev-parse HEAD >> "$STUB/tips"
+    if [ ! -e 9.txt ]; then echo started > "$STUB/start"; read -r _ < "$STUB/go"; fi' \
+    'mkfifo "$STUB/start" "$STUB/go" || exit 3' \
+    'read -r _ < "$STUB/start"
+     later 9; later 10; later 11
+     echo go > "$STUB/go"; finished 0'
+  [ "$(cat "$STUB/tips")" = "$(git -C "$R" rev-parse main~3 main)" ] &&
+    [ "$(cat "$STUB/linted")" = $'a.txt b.txt\n10.txt 11.txt 9.txt' ] &&
+    [ "$(cat "$STUB/checked")" = $'a.txt,b.txt\n10.txt,11.txt,9.txt' ] ||
+    fail "checks missed a tip, overlapped or repeated old files: $(passruns) $(cat "$T/$CASE/run.out")"
+}
+
+# A disappearing lint finding must not give the same project failure a second fix card.
+t_postretry() {
+  local POSTLINT='if [ ! -e 10.txt ]; then echo "a.txt:7: E1 first-tip"; exit 1; fi'
+  # shellcheck disable=SC2016 # expanded in the check and fx_in
+  postland 'if [ ! -e 10.txt ]; then echo started > "$STUB/start"; read -r _ < "$STUB/go"; fi
+    echo "$PWD/a.txt: same-failure"; exit 1' \
+    'mkfifo "$STUB/start" "$STUB/go" || exit 3
+     deps() { [ -e "$1/9.txt" ] || { echo "setup failed"; return 1; }; }' \
+    'finished 1 && [ -s "${STATE%/*}/postcheck.error" ] || exit 4
+     later 9
+     read -r _ < "$STUB/start"
+     later 10
+     echo go > "$STUB/go"
+     finished 0 && pick=$(locked redpick) && [ -n "$pick" ] && redissue "${pick%% *}" > "$STUB/fix" &&
+       [ -z "$(locked redpick)" ] && [ ! -e "${STATE%/*}/postcheck.error" ]'
+  grep -q "setup failed" "$T/$CASE/run.out" &&
+    jq -e '.body | contains("first-tip") and contains("/tree/a.txt: same-failure") and contains("card c8") and contains("card c7") and contains("card c9")' "$STUB/fix" >/dev/null &&
+    [ "$(cat "$STUB/checked")" = $'9.txt,a.txt,b.txt\n10.txt' ] ||
+    fail "the retry lost landings or queued two fixes: $(passruns) $(cat "$T/$CASE/run.out")"
+}
+
+# An open lint fix must not hide a new project failure or claim lint twice.
+t_postadded() {
+  local POSTLINT='if [ -e 9.txt ]; then echo "9.txt:1: E1 later"; else echo "a.txt:7: E1 first"; fi; exit 1'
+  # shellcheck disable=SC2016 # expanded in the check and fx_in
+  postland 'if [ -e 9.txt ]; then echo new-failure; exit 1; fi
+    echo started > "$STUB/start"; read -r _ < "$STUB/go"' \
+    'mkfifo "$STUB/start" "$STUB/go" || exit 3' \
+    'read -r _ < "$STUB/start"
+     later 9
+     echo go > "$STUB/go"
+     finished 0 && pick=$(locked redpick) && [ -n "$pick" ] &&
+       pick=$(locked redpick) && [ -n "$pick" ] && redissue "${pick%% *}" > "$STUB/fix"'
+  jq -e '[.reds[].post.checks] == [["lint"], ["test.checkCommand"]]' "$ST/mainred.json" >/dev/null &&
+    jq -e '.body | contains("new-failure") and contains("card c9")' "$STUB/fix" >/dev/null ||
+    fail "the lint fix hid a new failure or duplicated lint: $(cat "$T/$CASE/run.out")"
+}
+
+# A concurrent fix must not delete the worker's lint base. Both linters report the same old line.
+t_postoverlap() {
+  # shellcheck disable=SC2016 # expanded by the lint stub
+  local POSTLINT='if [[ $PWD == */postcheck.lint && ! -e "$STUB/paused" ]]; then
+      touch "$STUB/paused"; echo ready > "$STUB/start"; read -r _ < "$STUB/go"
+      [ -f a.txt ] || exit 127
+    fi
+    echo "a.txt:1: E1 old"; exit 1'
+  # shellcheck disable=SC2016 # expanded in the check and fx_in
+  postland 'if [[ $PWD != */tree ]]; then echo still-red; exit 1; fi' \
+    'mkfifo "$STUB/start" "$STUB/go" || exit 3' \
+    'read -r _ < "$STUB/start"
+     base=$(git rev-parse main~2)
+     checkred "$base" test.checkCommand post "{\"base\":\"$base\",\"checks\":[\"test.checkCommand\"]}" || exit 4
+     pick=$(locked redpick); fix=${pick%% *}
+     git worktree add -q --detach "$CARDS/$fix" main || exit 5
+     block() { echo "$4" > "$STUB/block"; }
+     nochange "$fix" 0 "$CARDS/$fix" brief
+     echo go > "$STUB/go"; finished 0'
+  grep -q still-red "$STUB/block" && [ "$(grep -c "^lint " "$STUB/ran")" = 4 ] ||
+    fail "the fix missed the failure or disturbed the worker: $(cat "$T/$CASE/run.out")"
+}
+
+# A landing during a passing recheck keeps the fix open and must not be reported as a push check.
+t_postmoved() {
+  # shellcheck disable=SC2016 # expanded in the check and fx_in
+  postland 'if [[ $PWD == */tree ]]; then echo broken; exit 1; fi
+    echo ready > "$STUB/start"; read -r _ < "$STUB/go"' \
+    'mkfifo "$STUB/start" "$STUB/go" || exit 3' \
+    'finished 0 && pick=$(locked redpick) && fix=${pick%% *} && git worktree add -q --detach "$CARDS/$fix" main || exit 4
+     block() { echo "$4" > "$STUB/block"; }
+     nochange "$fix" 0 "$CARDS/$fix" brief & job=$!
+     read -r _ < "$STUB/start"; later 9; echo go > "$STUB/go"; wait "$job"'
+  grep -q "main moved.*checks after landing" "$STUB/block" && ! grep -q "push check" "$STUB/block" ||
+    fail "the fix closed or named the wrong check: $(cat "$STUB/block")"
+}
+
+# Killing the run after checkout must not leak a registered worktree on retry.
+t_postabandoned() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  postland 'exit 0' 'deps() { [ -e "$1/9.txt" ] || { echo "$1" > "$STUB/abandoned"; kill -KILL "$BASHPID"; }; }' \
+    'finished 1 && old=$(cat "$STUB/abandoned") && [ -e "$old/.git" ] || exit 4
+     later 9; finished 0 && [ ! -e "$old" ] && ! git worktree list --porcelain | grep -Fx "worktree $old"'
+}
+
+# A killed command must leave the original range for a retry even on a landing on its tested parent.
+t_postkilled() {
+  # shellcheck disable=SC2016 # expanded in the check and fx_in
+  postland 'if [ ! -e 9.txt ]; then kill -KILL $$; fi' '' \
+    'finished 1 && grep -q stopped "${STATE%/*}/postcheck.error" && [ ! -s "$MAINRED" ] || exit 6
+     later 9; finished 0 && [ ! -e "${STATE%/*}/postcheck.error" ]'
+  grep -q "stopped before it finished" "$T/$CASE/run.out" &&
+    [ "$(tail -n 1 "$STUB/checked")" = '9.txt,a.txt,b.txt' ] ||
+    fail "the killed check was silent or counted as a pass: $(cat "$T/$CASE/run.out")"
+}
+
 # The land refused and fit lines of card <card>, "<step> <result> <reason or kind>" each, joined by commas.
 landfits() { st "select(.card == \"$1\" and ((.step == \"land\" and .result == \"refused\") or .step == \"fit\")) | \"\(.step) \(.result) \(if .step == \"fit\" then .fitKind else .reason end)\"" | tr '\n' ,; }
 # The runs of the stub checks and tests ($STUB/ran), joined by commas.
@@ -407,6 +553,7 @@ t_landpasspushgate() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R" || exit 9
     redbrief() { :; }; began() { :; }; landextra() { :; }; caphold() { :; }; reading() { :; }
+    poststart() { :; }
     lintgate() { :; }; contractgate() { :; }; checks() { :; }; treecheck() { :; }; parses() { flock -n "$STATE" true && echo unlocked > "$STUB/unlocked"; return 0; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; mutstep() { return 0; }
     orderfix() { :; }; testrulespass() { :; }; stepwait() { :; }; slowtests() { :; }; tests() { :; }

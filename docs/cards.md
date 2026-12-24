@@ -568,8 +568,8 @@ click **Retry**. Before you click it, keep your answer on the card with `conveyo
 refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
 issue, or a `decide` of the card. The next card's brief shows that answer under `## Owner
 decisions`, so the build does not ask again. `conveyor.sh retry <issue | card id> --no-decision` gives the card
-back with no answer. A main-red fix card is not blocked in this way: it runs its
-cases again on main.
+back with no answer. A main-red fix card for failed test cases alone runs its cases again on main instead.
+If the card also has a failed check after landing or a push block, it waits for your answer.
 
 Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
 `.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the
@@ -590,7 +590,7 @@ now, when that check cannot run, or when the earlier reply fails an item or name
 (or moved to a slice by a size split), Conveyor checks the fix session's own reply instead. Because that reply does not
 repeat the `D<n>` lines, a Done-when fix session runs to state the evidence for the current files.
 
-A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
+A main-red fix card for failed test cases alone runs its cases on main once before its build session. A case that fails that run keeps the
 card going. When every case passes that run and main did not move while they ran, the card ends as `closed` with no
 session (if main moved meanwhile, the card does not close and blocks).
 If a case then fails on the same commit, Conveyor opens a new fix card. Other cases that fail on that commit
@@ -610,8 +610,8 @@ and the card is blocked. So a test file with named cases, other than an engine c
 for each case that passes. If the file passes but the run gives no result for a red case, the block tells you to
 put the case's original name back.
 
-A main-red fix card whose session changes no file runs its cases again on main. When they all pass, the card ends as
-`closed` only if main did not move while they ran and no new case or push block joined its entry in the main-red record
+A fix card for test cases alone runs its cases again on main if the session changes no file. When they all pass, the card ends as
+`closed` only if main did not move while they ran and no new case, failed check after landing or push block joined its entry in the main-red record
 during the run. If main moved during the run, the card blocks and its reason says the cases passed on main before it
 moved and did not run on main as it is now. If a new case or a push block joined the entry during the run, the card
 also stays blocked: the reason names the joined case, or says a push block joined and the cases passing does not make
@@ -628,6 +628,12 @@ When a main-red fix card ends as `closed` because its cases pass on main, each o
 flaky-test record, with the card as its source. Such a case failed on main and then passed when it ran alone. Each
 card is a different source. So when such cards close often for one case, the rule of the flaky-test record (below)
 files its issue, and card test steps keep the case off.
+
+A "Main is red: checks after landing" card goes straight to its build session. Conveyor checks its change as
+it checks a bug fix. If the session changes no file, Conveyor runs lint, the product checks and
+`test.checkCommand` again on main. It also runs any push check and test cases on the card. The card closes
+only if all pass, main stays on the same commit and no new case or check joins the entry. Otherwise it blocks.
+Newer cards that cover its test cases alone cannot close it.
 
 A "Push blocked" fix card (see Push, below) is not a main-red fix card here, also when main is red at its commit.
 Its cases passing on main do not close it, as its push check can still fail. Before its build session it runs no
@@ -1943,6 +1949,14 @@ Conveyor checks that the merged files parse. If one fails, the card goes to a fi
 The card keeps its passes for lint, product checks, the project's checks (`test.checkCommand`) and tests. It needs
 no room under the card cap to land. The `landed` line names the commit the tests ran on in `passedOn` when that
 commit differs from the parent of the new commit. Older records can show a refusal with the reason `turn` or `stale`.
+
+When `passedOn` differs from the parent, Conveyor checks main in a separate worktree. It runs lint on files
+changed since the last run, the product checks and `test.checkCommand`. It runs no test files. The checks use
+no card slot and hold up no landing. If more cards land during the run, one run follows on the newest commit.
+
+Conveyor queues one main-red fix card for the failed checks that no open card covers. Its brief includes
+the output and the landings since the last good run. If the run cannot start or stops early, see Health and the service
+log. The next landing starts the checks again.
 
 The same rule applies to a split part once it passes any hidden tests it owes. The last part must run them with
 the other parts on main. A card that passed the push checks keeps its pass too. The pre-push hook still

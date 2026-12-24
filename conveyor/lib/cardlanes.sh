@@ -227,8 +227,8 @@ laneovl() { # <control record> <held> <open issues json> <retried or ""> <count>
 redqueued() {
   local r e s at=()
   [ -s "${MAINRED:-}" ] && r=$(jq -c --slurpfile s <(turncards) "$REDTITLE"'[$s[].card] as $on
-    | [.reds[]? | select((.cases // []) != [] or .push != null) | select(.card == null or (.card | IN($on[]) | not))
-      | {title: redtitle, sha, card, pushonly: ((.cases // []) == [])}]' "$MAINRED" 2>/dev/null) \
+    | [.reds[]? | select((.cases // []) != [] or .push != null or .post != null) | select(.card == null or (.card | IN($on[]) | not))
+      | {title: redtitle, sha, card, pushonly: ((.cases // []) == [] and .post == null)}]' "$MAINRED" 2>/dev/null) \
     || { echo '[]'; return 0; }
   while read -r s; do [ -z "$s" ] || ! atorigin "$s" || at+=("$s"); done < <(jq -r '.[] | select(.pushonly) | .sha' <<<"$r")
   e=$(endedrecs | grep -oE '^\{"card":"[^"]+",' | sort -u) || e=''

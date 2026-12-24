@@ -102,7 +102,7 @@ def redtitle(e):
     if e.get("push"):
         t = f"Push blocked: {e['push'].get('check')} fails on main" + ("" if not cases else "; main is red: " + cases)
     else:
-        t = "Main is red: " + cases
+        t = "Main is red: " + ("checks after landing" if e.get("post") else cases)
     return cut(t, 200)
 
 

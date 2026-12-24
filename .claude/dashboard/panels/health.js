@@ -153,6 +153,11 @@ window.DASH_APP.panel({
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + oldMs);
+      if (r.postCheckError) {
+        check(`Checks after landing${of}`, ctx.chip('Stopped', 'bad'),
+          ctx.text.fill(h('span', 'detail'), r.postCheckError, r.repoUrl || null, new Set(), 'why')).next =
+          'See the service log for the cause. The next landing starts the checks again.';
+      }
       // The machine's Conveyor runs an older commit, whose check refuses this project's pack: it does not run the project.
       const so = r.serviceOld;
       if (so && typeof so === 'object' && typeof so.commit === 'string') {

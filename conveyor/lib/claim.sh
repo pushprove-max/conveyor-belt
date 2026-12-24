@@ -808,14 +808,17 @@ orderfix() { # <card>
   w=$(stdb ask lines cards) || return 1
   printf '%s\n' "$w" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state orderfix "$CARDS" "$1" "$ord" "$ms" "$rdy"
 }
+. "${BASH_SOURCE[0]%/*}/postcheck.sh" || return 1
 # The landing holds its share of RELLANDING (holdtake(), lib/push.sh) throughout, so a release run that begins
 # meanwhile waits for it to end before its suite reads main.
 land() { # <card> <issue> <worktree> <commit message> [extra json for the landed line]
-  local hk rc
+  local hk rc postargs=()
   holdtake; rc=$?
   [ $rc = 0 ] || { if [ $rc = 1 ]; then echo "$RELHELD"; else echo "the release hold could not be made; nothing was landed"; fi; return 1; }
   hk=$RELHOLDFD
-  landone "$@" {hk}>&-; rc=$?; exec {hk}>&-; return $rc
+  landone "$@" {hk}>&-; rc=$?; exec {hk}>&-
+  [ "${#postargs[@]}" = 0 ] || poststart "${postargs[@]}"
+  return $rc
 }
 landone() { # <the arguments of land()>
   local err sha l p base want x h cl o cw wv='' paths=() old passed sp fs kind
@@ -912,6 +915,7 @@ landone() { # <the arguments of land()>
   git update-ref -m "conveyor $1" "refs/heads/$BRANCH" "$sha" "$base" \
     || { echo "main moved during the landing; nothing was landed, and the card's change is left in main's checkout for $OWNER to sort out"; return 1; }
   l=$(line "$1" "$2" landed ok "$x") && append "$l" || { echo "landed as $sha but the record line failed"; return 1; }
+  postargs=("${passed:-$base}" "$base" "$sha")
   # Its issue's attempts record ends with the landing (landgone(), lib/attempts.sh); for a card whose landed line has
   # filing, after landfile() (lib/cardland.sh) filed its follow-ups.
   jq -e '.filing == true' <<<"$x" > /dev/null 2>&1 || landgone "$2" "$1"

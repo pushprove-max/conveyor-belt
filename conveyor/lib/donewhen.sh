@@ -8,14 +8,18 @@
 # (the worktree's HEAD), the head a commit made of the card's staged change on it, which no ref names. They are the
 # pack's checks (the list, or its run when checks is an object), each a script path relative to main's checkout (or
 # absolute): the loop's own copies, not the worktree's, so a card cannot change the check it is held to.
-checks() { # <worktree>; prints the lines of every check that fails, and fails when one does
+checks() { # <worktree> [<base> <head> for checks after landing]
   local base head s out r rc=0 cs=()
   packget checks s && mapfile -t cs < <(jq -r 'if type == "object" then .run // [] else . end | .[]' <<<"$s") || { echo "the project pack's checks could not be read"; return 1; }
-  base=$(git -C "$1" rev-parse HEAD 2>&1) && head=$(cd "$1" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor product checks" 2>&1) \
-    || { echo "the card's change could not be made a commit for the product checks: ${head:-$base}"; return 1; }
+  if [ $# = 3 ]; then base=$2 head=$3
+  else
+    base=$(git -C "$1" rev-parse HEAD 2>&1) && head=$(cd "$1" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor product checks" 2>&1) \
+      || { echo "the card's change could not be made a commit for the product checks: ${head:-$base}"; return 1; }
+  fi
   for s in "${cs[@]}"; do
     [[ $s == /* ]] || s=$MAIN/$s
     out=$(cd "$1" && bash "$s" "$base" "$head" 2>&1 < /dev/null 8>&-); r=$?
+    if [ $# = 3 ] && [ "$r" -ge 126 ]; then echo "$s stopped (exit $r): $out"; return 2; fi
     [ $r = 0 ] || { rc=1; printf '%s (exit %s):\n%s\n' "${s##*/}" "$r" "$out"; }
   done
   return $rc
@@ -27,7 +31,7 @@ checks() { # <worktree>; prints the lines of every check that fails, and fails w
 # call on the same tree prints the kept output and gives the kept result, and does not run the command again. Exit 0
 # when they pass or the pack sets no command (nothing printed); 1 when they fail, with the command and its output
 # (the first 20000 characters); 2 when the key cannot be read (packok()'s reason) or the result cannot be kept, saying why.
-treecheck() { # <worktree>
+treecheck() { # <worktree> [post: report a stopped command separately]
   local cc k h t r out d=$1.checks
   packget test.checkCommand cc 2>/dev/null || { out=$(packok 2>&1 >/dev/null); echo "the project pack's test.checkCommand could not be read${out:+: $out}"; return 2; }
   [ -n "$cc" ] || return 0
@@ -36,7 +40,9 @@ treecheck() { # <worktree>
   k=$d/$h-$t
   if [ -s "$k.rc" ] && [ -f "$k.out" ]; then r=$(<"$k.rc")
   else
-    out=$(cd "$1" && bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?; [ $r = 0 ] || r=1
+    out=$(cd "$1" && bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+    if [ "${2:-}" = post ] && [ "$r" -ge 126 ]; then echo "test.checkCommand stopped (exit $r): $out"; return 2; fi
+    [ $r = 0 ] || r=1
     mkdir -p "$d" && printf '%s\n' "$out" | head -c 20000 > "$k.out" && echo $r > "$k.rc" || { echo "the result of the checks could not be kept in $d"; return 2; }
   fi
   [ "$r" = 0 ] && return 0
@@ -522,11 +528,11 @@ asks() { # <worktree>
 # before the owner answers in the issue (ownerdecided(), commands/retry.sh); a retry after that answer releases a
 # noted hold, and only the owner's releases another. A card
 # of issue 0 (a split part, a Foreman order) is blocked the same way and holds nothing; a main-red fix card (its entry in
-# the main-red record, with no push block) is not blocked here: with no change, it runs main's failing cases again
+# the main-red record, with failed test cases alone) is not blocked here: with no change, it runs main's failing cases again
 # (nochange(), lib/followups.sh), which no answer replaces. Fails when the card blocked.
 ownerwait() { # <card> <issue> <worktree> <step>
   local t x
-  [ "$2" = 0 ] && jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 && return 0
+  [ "$2" = 0 ] && jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 && return 0
   t=$(asks "$3") || return 0
   if [[ $t == 'NEEDS-OWNER: '* ]]; then t="$4: $NEEDSOWNER${t#NEEDS-OWNER: }"; else t="$4: $ASKSOWNER$t"; fi
   block "$1" "$2" "$3" "$t" post || return 1

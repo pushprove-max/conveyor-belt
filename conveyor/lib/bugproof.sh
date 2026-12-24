@@ -342,9 +342,9 @@ bugproof() { # <card> <worktree> <issue json>
   fi
   # A main-red fix card (its entry in the main-red record names it) is proved by main's own failing cases (redproof()).
   # Its change that is only the links the engine staged (mainred.sh linksonly()) is no change, as above: card() drops it.
-  # A push block's fix card (redfix.sh pushred()), with or without cases, is checked as any bug card: its cases passing
-  # on main would close it (redproof() exit 3) while the push check still fails.
-  ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 || { ! linksonly "$1" "$2" || return 0; redproof "$1" "$2"; return; }
+  # A fix for a push or post-landing check needs the usual bug proof. Its test cases alone could pass
+  # on main and close it (redproof() exit 3) while the check still fails.
+  ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 || { ! linksonly "$1" "$2" || return 0; redproof "$1" "$2"; return; }
   # A change with no product code (productchange() prints no path: test files, test helpers beside them, and the pack
   # with them, as a noCache mark for a test file) has no fix to take out: its tests would run on the same code and pass,
   # so it is not run. The review is told, and judges the tests. Bug: a self-heals batch card of test-file fixes and a
@@ -789,11 +789,18 @@ redclosed() { # <card> <closed line> [<commit>]
   add=$({ redcases "$1" || jq -ce --arg c "$1" '[.reds[]? | select(.card == $c)] | select(. != [] and all(.cases == [])) | []' "$MAINRED"; } 2>/dev/null \
     | jq -r --argjson r "${REDRAN:-[]}" '[.[] | select(IN($r[]) | not) | "`\(.name)`"] | join(", ")' 2>/dev/null) || add='its cases could not be read'
   [ $# -lt 3 ] || now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || now=''
-  [ $# -lt 3 ] || { [ -n "$3" ] && [ "$now" = "$3" ]; } \
-    || { moved="$REDMOVED from ${3:0:12} to ${now:0:12} while its $([ -n "${REDRAN:-}" ] && echo "cases ran, so they" || echo "push check ran, so it") did not run on main as it is now."; pre="$moved Also,"; }
+  if [ $# -ge 3 ] && { [ -z "$3" ] || [ "$now" != "$3" ]; }; then
+    local ran="push check ran, so it"
+    if [ -n "${REDRAN:-}" ]; then ran="cases ran, so they"
+    elif [ -n "${REDPOST:-}" ]; then ran="checks after landing ran, so they"; fi
+    moved="$REDMOVED from ${3:0:12} to ${now:0:12} while its $ran did not run on main as it is now."
+    pre="$moved Also,"
+  fi
   if [ -n "$add" ]; then echo "$pre a case joined its entry in the main-red record while its cases ran, and did not run: $add."
   elif ! jq -e --arg c "$1" --argjson p "${REDPUSH:-null}" 'all(.reds[]?; .card != $c or .push == null or .push == $p)' "$MAINRED" >/dev/null 2>&1; then
     echo "$pre a push block joined its entry in the main-red record while its cases ran, and its cases passing does not make that check pass."
+  elif ! jq -e --arg c "$1" --arg b "${REDPOST:-}" 'all(.reds[]?; .card != $c or .post == null or .post.base == $b)' "$MAINRED" >/dev/null 2>&1; then
+    echo "$pre the checks after landing joined its entry and have not passed."
   elif [ -n "$moved" ]; then
     echo "$moved"
   elif append "$2"; then rc=0
@@ -848,7 +855,7 @@ redtakers() { # <card> [<passed: JSON array of case names>]
 redreplaced() { # <card> <issue> <reason>
   local lock by t res rc=1 p=${REDPASS:-[]}
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || return 1
-  jq -e --arg c "$1" 'all(.reds[]?; .card != $c or .push == null)' "$MAINRED" >/dev/null 2>&1 || { exec {lock}>&-; return 1; }
+  jq -e --arg c "$1" 'all(.reds[]?; .card != $c or .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 || { exec {lock}>&-; return 1; }
   [ -n "${REDSHA:-}" ] && [ "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" = "$REDSHA" ] || p='[]'
   if by=$(redtakers "$1" "$p"); then
     t="Replaced: newer main-red fix cards hold each of its cases, on the belt or landed for a case that passes on main: ${by//$'\n'/, }. ${3^}"
@@ -875,7 +882,7 @@ redblockedq() {
 redstale() {
   local c why
   while IFS=$'\t' read -r c why; do
-    [ ! -e "$ST/kept/$c/$c.patch" ] && jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 \
+    [ ! -e "$ST/kept/$c/$c.patch" ] && jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 \
       && redtakers "$c" >/dev/null && locked redstaleclose "$c" || true
   done < <(turncards | redblockedq)
 }
