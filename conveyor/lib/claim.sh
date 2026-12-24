@@ -817,7 +817,10 @@ land() { # <card> <issue> <worktree> <commit message> [extra json for the landed
   [ $rc = 0 ] || { if [ $rc = 1 ]; then echo "$RELHELD"; else echo "the release hold could not be made; nothing was landed"; fi; return 1; }
   hk=$RELHOLDFD
   landone "$@" {hk}>&-; rc=$?; exec {hk}>&-
-  [ "${#postargs[@]}" = 0 ] || poststart "${postargs[@]}"
+  if [ "${#postargs[@]}" != 0 ]; then
+    wakeloop # the worker can push while the card finishes its follow-ups
+    poststart "${postargs[@]}"
+  fi
   return $rc
 }
 landone() { # <the arguments of land()>

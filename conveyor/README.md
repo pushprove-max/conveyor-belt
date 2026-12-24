@@ -321,9 +321,17 @@ cycle, an add to an issue whose card is already running, and a remove of a numbe
 goes turn after turn. A loop that was stopped alone, for example after an update, can leave the processes of its cards
 behind. They hold its run lock, and no loop is over them. When `loop.json` names a loop whose process is gone, the
 next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
-`"loop": false` until that start, as the snapshot does. Each turn calls these functions in this order:
+`"loop": false` until that start, as the snapshot does.
 
-- `turnopen` reads the pack, the machine hold and the control record, and starts the push when one is due. It also
+The loop starts one push worker for the project. A landing, a change to the control record or the end of a push
+wakes it, even during a pick. It checks the files once a second in case it missed a wake. It applies the batch
+and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock. When a restart is
+due, the worker starts no more pushes. The loop keeps picking while a push finishes. The new worker reads the last try
+and the batch hold from the project state.
+
+Each turn calls these functions in this order:
+
+- `turnopen` reads the pack, the machine hold and the control record. It also
   finds the code that a `serve` restarts on.
 - `turnended` blocks each card of the loop that ended without a result or is stuck. When the control record says
   stop, it ends the loop's cards, except a card that has begun to land, to file its follow-ups or to file the slices
@@ -334,11 +342,10 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
 - `turncount` counts the cards that build against the cap, the cards that wait, and the cards in their review or
   Test step, and writes `loop.json`.
 - `turnrestart` runs only when the loop's code is stale and a new script is known. It restarts the loop on the new
-  code, and the new loop adopts the cards in flight. Until the push that runs has ended, the loop of a `serve` that
-  knows its new script goes on picking; the cards it picks then are adopted too, on the code they started with (a loop that runs from a checkout starts them
-  on the checkout's new code). A loop that runs from a checkout also waits until it has run for the time that the
+  code, and the new loop adopts the cards in flight. At restart the loop waits for the worker to finish any push
+  in progress before it loads the new script. A loop that runs from a checkout also waits until it has run for the time that the
   environment variable `CONVEYOR_RESTARTGAP` sets, in seconds (10 minutes when it is not set). Until then it goes on
-  picking, so engine commits that land a few minutes apart cause one restart. Its picks use the jq program files
+  picking and pushing, so engine commits that land a few minutes apart cause one restart. Its picks use the jq program files
   of the commit the loop started on, and each card uses the files of the commit it starts on, so a commit that changes a program file and the code that runs it does not
   stop the picks. When the pick's jq program
   `conveyor/jq/upnext.jq` does not compile on stale code, the loop names that file and its commit, and restarts on the
@@ -360,9 +367,7 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   whereas stopping the machine service (`conveyor.sh machine`) signals the whole process tree including the upkeep job's
   children and can interrupt an in-flight filing. A restart on new code and the end of a `run` wait for the job to end.
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
-  the free slots. It also starts an owed push between its picks: before each pick in `turnpicks`, after a pick for cards
-  with no GitHub issue, and after the same-file check returns. Each mid-turn check uses the same rules as `turnopen` and
-  leaves the held-turn count in `PUSHWAIT` unchanged when no push starts. Each further pick reads the cap again from the control record, stops while a session's API-side
+  the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
@@ -465,13 +470,13 @@ the line failed`, `the append failed twice, a second apart`, or `the line was wr
 the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
 line is `bad`.
 
-When the turn picks nothing, it waits (`turnwait`) until a card, the push or the machine hold's check ends, or until
+When the turn picks nothing, it waits (`turnwait`) until a card or the machine hold's check ends, or until
 the turn's timer ends. `conveyor.sh control` actions that can start or unblock work (`hold`, `release`, `now`, `order`,
 `resume`, `adopt`, `start`, `cap`, `guard`, `guard-5h`, `dep-guard`, `force`, `rules`, `unpin`), `preset apply` and
 `undo`, an unheld `retry`, a ready card added to the queue, a card entering its `land` step or waiting for cap room, and
-the Foreman's filing hooks also end the wait, so the next turn starts at once. A `run` ends at the first turn where none of its cards, pushes, machine hold checks or picks
-is left (`runends`). After its pin moves, with no card or push left, it starts no new machine hold check: it ends when
-the check that runs ends.
+the Foreman's filing hooks also end the wait, so the next turn starts at once. When no card, machine hold check
+or pick remains (`runends`), a `run` waits for the worker to check the last landing and finish any push.
+After its pin moves, with no card or push left, it starts no new machine hold check.
 
 A card with no GitHub issue (a Tests page card or a Foreman card) can be stopped before the loop picks it. `conveyor.sh
 control hold <card id>` holds it, so no turn picks it, and `conveyor.sh control release <card id>` lets the next turn

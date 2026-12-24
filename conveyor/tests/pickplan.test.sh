@@ -324,7 +324,7 @@ t_pickplanback() {
   printf '%s\n' 'cA 2026-11-01T00:00:01Z' | ppcards
   jq -c '.cards[0].card = "cA"' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "cA's card was not set"
   fx_in 'locked append "$(line cA 0 picked ok "{\"title\":\"card cA\",\"noIssue\":\"Card\",\"entry\":\"cA\"}")" && locked append "$(line cA 0 blocked ok "{\"reason\":\"the build failed\"}")" || exit 4
-    cardrun() { echo "$2" >> "$T/$CASE/started"; }; pushmid() { :; }
+    cardrun() { echo "$2" >> "$T/$CASE/started"; }
     asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
     turnpick; echo "turn: $?"; echo "cA lines left: $(stdb ask card cA | wc -l)"; wait'
@@ -347,7 +347,7 @@ t_pickplanending() {
   printf '%s\n' 'cA 2026-11-01T00:00:01Z' 'cB 2026-11-01T00:00:02Z' | ppcards
   fx_in 'mkfifo "$STUB/hold"; { read -r _ < "$STUB/hold"; } & p=$!; s=$(p_started "$p") || exit 4
     ppback cA "{\"pid\":$p,\"started\":\"$s\"}" cB "{\"pid\":$p,\"started\":\"Mon Jan  1 00:00:00 2001\"}"
-    cardrun() { echo "$1" >> "$T/$CASE/started"; }; pushmid() { :; }
+    cardrun() { echo "$1" >> "$T/$CASE/started"; }
     asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
     turnpick; echo "turn: $?"; for c in cA cB; do echo "$c lines left: $(stdb ask card "$c" | wc -l)"; done; kill "$p"; wait'

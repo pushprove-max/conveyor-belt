@@ -2050,7 +2050,13 @@ prints `note: landBatch is no longer used` until you take it out of the pack.
 
 By default, Conveyor lands each card and pushes when you press
 [Push landed](board.md#push-landed-and-run-full-test-suite). Turn on the Rules tab's **Push on landing** rule,
-and the loop pushes main on its own after each landing. Each push goes through the project's own pre-push hook.
+and the loop starts pushes after landings. Each push goes through the project's own pre-push hook.
+
+One push worker runs beside the loop for each project. It checks for landings and rule changes once a second
+even when a pick takes a long time. If more cards land during a push, the worker checks them together when
+that push ends. Push now uses the same lock. A loop that runs from a checkout keeps pushing until a restart
+is due. The loop then keeps picking until the current push ends.
+The new worker takes the next push and keeps the retry time and batch hold.
 
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
 open until you push. The Board and `/pulse` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
@@ -2091,7 +2097,7 @@ the remote removes the "ahead" text.
 
 A push can fail after its commit is on the remote, for example when the update of the pull request fails. Its cards
 then stay at the push step. When their commits later reach the remote's default branch in another way (you merge the
-pull request on GitHub), the loop's next push turn, or Push now, marks those cards pushed with no push. With Land as
+pull request on GitHub), the push worker or Push now marks those cards pushed with no push. With Land as
 `pr`, each card names the pull request that merged it.
 
 A push that fails is one of three kinds:

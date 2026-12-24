@@ -145,6 +145,7 @@ PUSHLAST=${STATE%/*}/pushlast
 # The result of the loop's own push job alone (by loop), written with $PUSHLAST, for pushended(): a Push now or a
 # full test run's refusal writes $PUSHLAST, never this one. pushturn() removes it as the job starts.
 PUSHLOOP=$PUSHLAST.loop
+PUSHSTATE=$PUSHLAST.worker
 # The result of a full test run's push alone (by full), written with $PUSHLAST, for fullpush() (lib/fulltest.sh): a
 # Push now refused while that push ran writes $PUSHLAST, never this one. Bug: fullpush() read $PUSHLAST, and a Push now
 # written between the push's end and that read hid the push's own why, so the card's old push failure was given.
@@ -895,8 +896,8 @@ prff() { # <origin's default branch, fetched>
   git diff --quiet "$at" "$1" || err=$(git diff --binary --no-renames "$at" "$1" | git apply --index 2>&1) || { echo "$REMOTE/$BRANCH does not apply to main's checkout: $err"; return 1; }
   git update-ref -m "conveyor: $REMOTE/$BRANCH after the merge of the landing pull request" "refs/heads/$BRANCH" "$1" "$at" || { echo "$BRANCH moved meanwhile"; return 1; }
 }
-# Merge PR idle (prmergerule()): the loop calls it at a turn that picked nothing, with no card of its own running and no
-# push under way. Under the push lock, it merges the open pull request (mergeone()) when no card in the card records is
+# Merge PR idle (prmergerule()): the loop calls it at a turn that picked nothing, with no card of its own running.
+# Under the push lock, it merges the open pull request (mergeone()) when no card in the card records is
 # open, no push is owed (owed()), and the push run (pushtests()) passes on the commit LANDING holds: the test files
 # linked to every landing in it (those since origin's default branch, fetched now), each alone, once a commit
 # ($PUSHED.prtested). A run that fails goes to the main-fix card as a push's does and holds the merge until main moves
@@ -1154,6 +1155,11 @@ batchdue() {
   local w at=() a t
   t=$(clock) || return 1
   w=$(ctl 2>/dev/null | jq -er '.rules.pushbatchwhen | select(type == "number" or type == "string")' 2>/dev/null) || return 1
+  if [[ $w == *:* ]]; then
+    batchdelay=$(jq -nr --arg now "$t" --arg w "$w" '
+      (($now[0:11] + $w + ":00Z" | fromdate) - ($now | fromdate)) as $d
+      | if $d > 0 then $d else $d + 86400 end') || return 1
+  fi
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
     [ -z "$a" ] || ! a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) || at+=("$a")
   done
@@ -1166,16 +1172,16 @@ batchdue() {
       else ($now[0:11] + $w + ":00Z") as $t | (if $t <= $now then $t else $t | fromdate - 86400 | todate end) as $last
         | any($l[]; .time < $last) end' ) > /dev/null 2>&1
 }
-# The push a turn of the loop starts (run(), lib/run.sh), in run()'s own variables: with the pack read (nopack), no
+# The worker's push: with the pack read (nopack), no
 # push running (pusher) and no restart due (new), the owed push (owed) is started beside the cards as a job, its pid
 # in pusher, at once when it is not the one last tried (tried), else once PUSH_RETRY seconds have passed since that
-# try (triedat); never while it failed its check on main's commit (checkheld()). The turn goes on at once either way.
+# try (triedat); never while it failed its check on main's commit (checkheld()).
 # An owed push that it does not start, with no push running, is held: pushheld() records why, at every turn. A last
 # try that did not start (triedwhy, pushended(): a release run under way, the push lock) is named as that, not as a
 # failure. With the pack unread no push is held: health reads the same pack and fails, saying why (commands/health.sh).
 # With the rule Push after a combined test run on (pushbatch()), the owed push is held until its run is due
-# (batchdue()), so the landings until then go in one push, after one run before it on them all; batchheld (a global
-# of the loop shell, as heldsha is) keeps that owed push, for pushdecided(). The landing of a push block's fix card
+# (batchdue()), so the landings until then go in one push, after one run before it on them all. A finite run reads
+# batchheld to explain why the push still waits. The landing of a push block's fix card
 # (redfix.sh pushred(), or the main-fix card of a failed run before the push) is pushed at once all the same
 # (pushfixowed()): the landings the block held wait for it (issue 1683), and so do the landed fix cards of a failed
 # release once each fix card has landed, so `relfixes()` can restart the release (issue 3685). With no push owed and none running, the landed
@@ -1201,36 +1207,41 @@ pushfillturn() {
   ( pushfillnow ) > /dev/null 2>&1 || :
   return 1
 }
+PUSHRESTART='the loop restarts on new code first, and the new loop starts the push'
 pushturn() {
-  local why='' pstarted=''
+  local why='' c n failed='' batchdelay=''
+  batchheld=''
   if [ -z "$pusher" ] && [ -z "$nopack" ] && owed=$(owed 2>/dev/null); then
-    batchheld=''
-    if [ -n "$new" ]; then why='the loop restarts on new code first, and the new loop starts the push'
+    if [ -n "$new" ]; then why="$PUSHRESTART"
     elif pushbatch && ! batchdue && ! pushfixowed; then
+      [ -z "$batchdelay" ] || deadline=$((SECONDS + batchdelay))
       if pushfillturn && ! owed=$(owed 2>/dev/null); then :; else why="$PUSHBATCHWAIT"; batchheld=$owed; fi
     elif [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
+      deadline=$((triedat + PUSH_RETRY))
       if pushfillturn && ! owed=$(owed 2>/dev/null); then :
       elif [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
-      tried=$owed; triedat=$SECONDS; triedwhy=''; fillat=''; read -r c n _ <<<"$owed"
-      if checkheld; then
+      checkheld && failed=1
+      # Both modes skip turn messages during a push. Publish before serve's last pin check.
+      : > "$PUSHSTATE.busy" || return 1
+      if [ -n "${serve:-}" ]; then
+        restartdue
+        if [ -n "$new" ]; then pushheld "$PUSHRESTART"; return; fi
+      fi
+      tried=$owed; triedat=$SECONDS; triedwhy=''; fillat=''
+      if [ -n "$failed" ]; then
         if pushfillturn && ! owed=$(owed 2>/dev/null); then :; else why="its last push failed its check on main's commit; no push starts until main moves"; fi
-      else rm -f "$PUSHLOOP"; push "$c" "$n" & pusher=$!; pstarted=1; fi
+      else
+        read -r c n _ <<<"$owed"
+        rm -f "$PUSHLOOP" || return 1
+        push "$c" "$n" & pusher=$!
+      fi
     fi
   elif [ -z "$pusher" ] && [ -z "$nopack" ]; then
     pushfillturn || :
   fi
-  [ "${1:-}" = mid ] && [ -z "$pstarted" ] || pushheld "$why"
-}
-# Between the steps of the loop's picks (turnpicks(), lib/pick.sh; turnpick(), lib/run.sh), starts an owed push once
-# any running push has ended, using pushturn()'s own rules. Keeps run()'s c and n local so a pick in progress keeps
-# its values. Passes mid so a call that starts no push leaves PUSHWAIT, heldsha and heldn to turnopen()'s turn count.
-pushmid() {
-  local c n
-  pushended
-  [ -z "$pusher" ] || return 0
-  pushturn mid
+  pushheld "$why"
 }
 # Whether the landing of a push block's fix card, or of a landed fix card of a failed release waiting to restart
 # ($CARDS/release/run.json: failed release-prep or release, ended, restarted null, waitStopped null, with non-empty fixes
@@ -1279,29 +1290,89 @@ pushfixowed() {
   )
   return 1
 }
-# A `run` with no card or push left may end (run(), lib/run.sh): the pack is unread (nopack), no push is owed, a turn
-# tried the owed push (tried), or the rule Push after a combined test run held it (batchheld). Without that last, a
-# run whose landings were fewer than pushbatchwhen, or came before its time, turned for ever, as no turn starts that
-# push; that run exits 1, saying the rule holds the push. Sets owed, for run().
-pushdecided() { [ -n "$nopack" ] || ! owed=$(owed) || [ "$owed" = "$tried" ] || [ "$owed" = "${batchheld:-}" ]; }
-# The loop's word on its push at each turn (and when pushmid() starts a push between picks), for health() (lib/views.sh),
-# kept between turns in the loop shell's heldsha and heldn (globals: a restart's exec starts them again):
-# PUSHWAIT holds {pid, at: the time of that write, sha: the owed commit that no push started (owed), held: <why>,
-# turns: the turns in a row that held that commit}, sha and held null and turns 0 when no push waits. Health reads at
-# too: a loop stuck in a step that does not return (and so neither turns nor passes pushmid()) writes no new at and
-# starts no push.
+# Save a wall time across exec. Within a worker the retry rule uses the shell's elapsed seconds.
+pushsave() {
+  jq -cn --arg tried "$tried" --argjson at "$((EPOCHSECONDS - SECONDS + triedat))" --arg why "$triedwhy" --arg batch "$batchheld" \
+    '{tried:$tried,triedat:$at,triedwhy:$why,batchheld:$batch}' > "$PUSHSTATE.new" && mv -f "$PUSHSTATE.new" "$PUSHSTATE"
+}
+pushread() {
+  [ -e "$PUSHSTATE" ] || return 0
+  # A fetch refusal can span several lines. Only NUL cannot occur in a shell string.
+  { IFS= read -r -d '' tried && IFS= read -r -d '' triedat && IFS= read -r -d '' triedwhy && IFS= read -r -d '' batchheld; } \
+    < <(jq -sj 'if length == 1 and (.[0] | (.triedat | type == "number" and floor == . and . >= 0 and . < 1e12)
+      and ([.tried,.triedwhy,.batchheld] | all(type == "string" and index("\u0000") == null))
+      and ([.tried,.batchheld] | all(contains("\n") | not)))
+    then .[0] | (.tried,.triedat,.triedwhy,.batchheld) | ., "\u0000" else error("invalid push worker state") end' "$PUSHSTATE") \
+    || { echo "conveyor: cannot read $PUSHSTATE" >&2; return 1; }
+  triedat=$((triedat - EPOCHSECONDS + SECONDS))
+}
+# No more turns after this point. A trapped wake must not interrupt the join before exec.
+pushjoin() {
+  [ -n "${worker:-}" ] || return 0
+  trap - URG
+  if [ -z "${PUSHWORK[1]:-}" ] || ! echo "$1" >&"${PUSHWORK[1]}" || ! wait "$worker"; then
+    echo "conveyor: the push worker failed" >&2
+    return 1
+  fi
+  worker=''
+}
+# One decision after the last card of a finite run. A restart instead drains the current push and stops.
+pushworker() {
+  local input msg=start marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat='' rc
+  local deadline='' heldwhy='' pushturnat=$EPOCHSECONDS
+  exec {input}<&0 </dev/null || return 1
+  pushread || return 1
+  while :; do
+    marks=$(p_mtimens "$STATE" "$CONTROL" "$PACK" "$PUSHLOOP" "$PUSHED" "$MAINRED" "$CARDS/release/run.json")
+    # Only a new loop turn counts toward health's three-turn warning.
+    if [[ $msg == turn\ * ]]; then
+      pushturnat=${msg#turn }
+      msg=''
+      if [ -n "$heldsha" ]; then
+        heldn=$((heldn + 1))
+        pushheld "$heldwhy" || return 1
+      fi
+    fi
+    if [ "$marks" != "$last" ] || [ -n "$msg" ] || [ $((SECONDS - checked)) -ge "$IDLE" ] \
+      || { [ -n "$deadline" ] && [ "$SECONDS" -ge "$deadline" ]; }; then
+      last=$marks checked=$SECONDS deadline=''
+      packturn
+      restartdue
+      pushturn; rc=$?
+      if [ -n "$pusher" ]; then
+        wait "$pusher" || : # push writes the result, including a refusal, to PUSHLOOP
+        pushended
+        last=''
+        [ "$msg" = finish ] || msg=ended
+      fi
+      if [ -e "$PUSHSTATE.busy" ]; then rm -f "$PUSHSTATE.busy" || return 1; fi
+      pushsave && [ "$rc" = 0 ] || return 1
+      [ "$msg" != finish ] || return 0
+      # Check the newest landing immediately, unless the loop already sent a command.
+      if [ "$msg" = ended ] && ! read -r -t 0 -u "$input"; then msg=wake; continue; fi
+    fi
+    msg=''
+    if read -r -t 1 -u "$input" msg; then
+      [ "$msg" != stop ] || return 0
+    elif [ "$?" -le 128 ]; then return 0
+    fi
+  done
+}
+# The worker's decision for health(), kept between checks in heldsha and heldn.
+# PUSHWAIT holds {pid, at: the last loop turn, sha: the owed commit that no push started (owed), held: <why>,
+# turns: consecutive loop turns that held that commit}, sha and held null and turns 0 when no push waits.
 pushheld() { # <why, or "" when no push is held>
   local s=''
   [ -z "$1" ] || s=${owed##* }
-  if [ -n "$s" ] && [ "$s" = "${heldsha:-}" ]; then heldn=$((${heldn:-0} + 1)); elif [ -n "$s" ]; then heldn=1; else heldn=0; fi
-  heldsha=$s
+  if [ -z "$s" ]; then heldn=0; elif [ "$s" != "${heldsha:-}" ]; then heldn=1; fi
+  heldsha=$s heldwhy=$1
   # No push held (most turns): the line has no text to quote, and the shell writes it with no jq.
-  { if [ -z "$1" ]; then printf '{"pid":%d,"at":"%s","sha":null,"held":null,"turns":0}\n' "$$" "$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)"
-    else jq -cn --argjson p "$$" --arg s "$s" --arg h "$1" --argjson n "$heldn" \
-      '{pid: $p, at: (now | todate), sha: (if $s == "" then null else $s end), held: $h, turns: $n}'; fi; } \
-    > "$PUSHWAIT.new" 2>/dev/null && mv -f "$PUSHWAIT.new" "$PUSHWAIT" 2>/dev/null || rm -f "$PUSHWAIT.new"
+  { if [ -z "$1" ]; then printf '{"pid":%d,"at":"%s","sha":null,"held":null,"turns":0}\n' "$$" "$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${pushturnat:-$EPOCHSECONDS}")"
+    else jq -cn --argjson p "$$" --arg s "$s" --arg h "$1" --argjson n "$heldn" --argjson at "${pushturnat:-$EPOCHSECONDS}" \
+      '{pid: $p, at: ($at | todate), sha: (if $s == "" then null else $s end), held: $h, turns: $n}'; fi; } \
+    > "$PUSHWAIT.new" && mv -f "$PUSHWAIT.new" "$PUSHWAIT"
 }
-# A turn's check that the push job (pusher) has ended: then no push runs. push() clears its record ($PUSHING) as it
+# The worker checks that the push job (pusher) has ended. push() clears its record ($PUSHING) as it
 # ends; one its job left (the job was killed) stays, for health to show it stale, until the next push writes its own.
 # As the job is found ended, the loop keeps why that push did not start (triedwhy, a global as heldsha is: empty when it
 # started), read from the result it wrote ($PUSHLOOP, of the card tried): a Push now, or a full test run's refusal,

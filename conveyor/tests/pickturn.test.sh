@@ -229,7 +229,6 @@ t_pickturnshare() {
   jq -cn '{reds: [{sha: "deadbeef0000", cases: [{case: "a.test.sh: t", file: "a.test.sh"}], card: null}]}' > "$ST/mainred.json" || fail "mainred.json not written"
   fx_in "$PTPLANS"'
     cardrun() { echo "$2" >> "$T/$CASE/started"; }
-    pushmid() { :; }
     overlap() { OVL=$1; }
     asking=1 urgent="[7]" red="deadbeef0000" redtc="" building=0 others=0 cap=4 left=5 pct="" now=running inuse=0 running=0
     serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json") ONLY=""
@@ -263,7 +262,6 @@ t_pickturnready() {
     i2=$(jq -c "map(. + {readAt: \"2026-12-21T00:00:05Z\"})" "$STUB/issues.json")
     '"$PTPLANS"'
     cardrun() { echo "$2" >> "$T/$CASE/started"; }
-    pushmid() { :; }
     overlap() { OVL=$1; }
     asking=1 urgent="" red="" redtc="" building=0 others=0 cap=2 left=5 pct="" now=running inuse=0 running=0
     serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="$i2" ONLY=""
@@ -400,7 +398,6 @@ t_pickturnreadyctl() {
     # Verify turnpicks() builds a fresh plan and starts #7 after control force 7.
     '"$PTPLANS"'
     cardrun() { echo "$2" >> "$T/$CASE/started"; }
-    pushmid() { :; }
     overlap() { OVL=$1; }
     asking=1 urgent="" red="" redtc="" building=0 others=0 cap=1 left=1 pct="" now=running inuse=0 running=0
     serve=1 pusher="" started=0 waits="" ctl="$c2" issues="$i" ONLY=""
@@ -433,7 +430,6 @@ t_pickturnwakenow() {
       building=${#mine[@]}; inuse=$building
       if [ "${did_wake:-}" != 1 ]; then did_wake=1; locked control now 12 > /dev/null; nudged=$((nudged + 1)); fi
     }
-    pushmid() { :; }
     overlap() { OVL=$1; }
     asking=1 urgent="" red="" redtc="" building=0 others=0 cap=2 left=5 pct="" now=running inuse=0 running=0
     serve=1 pusher="" started=0 waits="" ctl="$c" issues="$i" ONLY=""
@@ -506,7 +502,6 @@ t_pickturnreadynow() {
     '"$PTPLANS"'
     cardrun() { mine[$2]="$2 $2"; echo "$2" >> "$T/$CASE/started"; }
     cardsbusy() { building=${#mine[@]}; inuse=$building; }
-    pushmid() { :; }
     overlap() { OVL=$1; }
     asking=1 urgent="" red="" redtc="" building=0 others=0 cap=1 left=5 pct="" now=running inuse=0 running=0
     serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="$i" ONLY=""
