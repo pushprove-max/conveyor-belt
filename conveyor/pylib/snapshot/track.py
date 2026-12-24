@@ -563,8 +563,8 @@ def lname(ln, nth):
 def lstate(ln):
     st, r = ln.get("step"), ln.get("result")
     if (st == "test" and r == "fail") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
-            or (st == "judge" and r == "failed") or (st == "blocked" and ln.get("stop") != "yes") or (st == "fit" and r == "failed") \
-            or (st == "lint" and r == "error") or (st == "whole" and r == "failed"):
+            or (st in ("judge", "fit", "whole", "relnotes") and r == "failed") or (st == "blocked" and ln.get("stop") != "yes") \
+            or (st == "lint" and r == "error"):
         return "failed"
     return "skipped" if st == "test" and r == "skipped" else "done"
 
@@ -603,7 +603,7 @@ def lextra(ln):
 def lwhy(ln):
     st, r = ln.get("step"), ln.get("result")
     if st == "blocked" or (st == "test" and r != "pass") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
-            or (st == "judge" and r == "failed") or st in ("worktree", "lint"):
+            or (st in ("judge", "relnotes") and r == "failed") or st in ("worktree", "lint"):
         return ln.get("reason")
     if st == "test" and ln.get("list") is not None:
         return g(ln, "list", "why")

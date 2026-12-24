@@ -21,8 +21,8 @@ ENDS = ("landed", "closed", "blocked", "pushed")
 # The lines that are not a card's last stage line (l): its closing lines, the calls beside the review, and a refused
 # landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), and a loopend line (the stop of the review
 # before it: cardfix(), lib/card.sh), and the parent's whole-feature review (wrrec(), lib/whole.sh), written after its
-# card ended, which leave the card at its stage.
-NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole", "hiddenauthor")
+# card ended, and release notes written after landing.
+NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole", "hiddenauthor", "relnotes")
 # The lines of a call that ran beside the review (a judge, a keep-warm ping): they move no clock, their seconds are their sec.
 CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
@@ -524,8 +524,8 @@ def _nomark(s, x, gt):
     # still a priced step, timed from its own time, as no line is before it.
     if first and step != "whole":
         pass
-    elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit", "hiddenauthor") and isinstance(x.get("usage"), dict)) \
-            or (step in ("fit", "hiddenauthor") and isinstance(x.get("unread"), str)):
+    elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit", "hiddenauthor", "relnotes") and isinstance(x.get("usage"), dict)) \
+            or (step in ("fit", "hiddenauthor", "relnotes") and isinstance(x.get("unread"), str)):
         s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first else gt)])
     elif step == "blocked" and isinstance(x.get("spent"), dict):
         s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])
@@ -556,6 +556,8 @@ def fold(s, x, consts):
         s["le"] = {k: x.get(k) for k in ENDLINE}
     if _is("landed", "closed")(x) or (i == 0 and wholeend(x)):
         s["lc"] = {k: x.get(k) for k in ENDLINE}
+    if step == "relnotes":
+        s["releaseNotes"] = {"status": "ok", **x["releaseNotes"]} if x["result"] == "ok" else {"status": "failed", "reason": x["reason"]}
     # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
     # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
     if step == "filed" and isinstance(s.get("lc"), dict) and s["lc"].get("step") == "landed" and s["lc"].get("followups") is None:
@@ -616,6 +618,7 @@ def _x(s, at, end, consts):
     return {"at": "brief" if at == "picked" else "tests" if at == "landing" and ls != "test" else at,
             "review": jadd(r, 1) if at == "review" else None,
             "decision": alt(g(s.get("l"), "decision"), None) if at == "decision" else None,
+            "releaseNotes": s.get("releaseNotes"),
             "tokens": {"claude": s.get("tc"), "codex": s.get("tx")},
             "endAt": alt(g(end, "time"), None), "retriedAt": alt(g(end, "retriedAt"), None), "retriedWhy": alt(g(end, "retriedWhy"), None),
             "waitsOn": g(end, "waitsOn") if g(end, "step") == "blocked" and isinstance(g(end, "waitsOn"), str) else None,

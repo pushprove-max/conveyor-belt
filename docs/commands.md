@@ -1548,6 +1548,8 @@ Reading the belt:
   with its pid, its age, its processor time and the `kill` command that stops it.
 - `status [--json]` prints one view of the project from local state without a Foreman session, model calls, GitHub calls, or a background snapshot build. It shows the loop state (`running`, `paused`, `paused by guard`, `paused by daily limit`, `stopped`, and `pauseUntil` when set), machine pause state, engine version and commit, cap usage (`N/M`), cached weekly and five-hour usage guard percentages, queue counts (`ready`, `waiting`, `held`, noting when open issues are unknown), unpushed landed commits, active belt cards (issue or card ID, step, elapsed time, model, and title), and the Needs you count with one-line reasons. Add `--json` to print a stable JSON object for scripts.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
+  A landed card's `releaseNotes` field is `null` if the card has no notes. When `status` is `ok`, `built` lists
+  what the card built and `decisions` lists other changes. When `status` is `failed`, `reason` tells you why.
   When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
   as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The
   file keeps the last 500 lines.

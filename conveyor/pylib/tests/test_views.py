@@ -138,6 +138,44 @@ class Steps(unittest.TestCase):
 
 
 class Rows(unittest.TestCase):
+    def test_relnotes_preserve_landing_and_spend_through_archive_and_retry(self):
+        """A note could replace the landing, disappear from history or leave an unpriced call out of spend."""
+        rowsio = importlib.import_module("pylib.snapshot.rowsio")
+        snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
+        notes = {"built": ["Show totals.", "List calls."], "decisions": [{"kind": "Default", "text": "Use dollars."}]}
+        reason = "The call timed out."
+        lines = [line("picked"), line("test", result="pass"), line("landed", sha="abc", product=True),
+                 line("relnotes", time="2026-11-01T06:01:00Z", sha="abc", releaseNotes=notes, usage={"output": 24}, sec=3),
+                 line("picked", card="c2"), line("landed", card="c2", sha="def", product=True),
+                 line("relnotes", card="c2", result="failed", reason=reason, unread="timeout", sec=90),
+                 line("picked", card="c3"), line("landed", card="c3", sha="ghi", product=True),
+                 line("picked", card="c4"), line("landed", card="c4", sha="jkl", product=True),
+                 line("relnotes", card="c4", result="failed", reason="No diff.")]
+        data = "\n".join(lines)
+        records = list(map(json.loads, lines))
+        code, out, err = run("steps", data=data)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out), [records[3], records[6]])
+        self.assertEqual(json.loads(jq(snapfix.quoted("lib/records.sh", "SPENTSTEPS"), records)), json.loads(out))
+
+        c = dict(zip(("max", "nodeps", "yes", "lintyes", "shut"), (3, *ROWARGS[1:4], ROWARGS[4:])))
+        rows = rowsio.rows(lines, c)
+        args = [a for k, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:]) for a in ("--arg", k, v)]
+        self.assertEqual(rows, json.loads(jq(source("jq/rows.jq"), records, "--argjson", "max", ROWARGS[0], *args)))
+        self.assertEqual([(r["step"], r["sha"]) for r in rows], [("landed", "abc"), ("landed", "def"), ("landed", "ghi"), ("landed", "jkl")])
+        self.assertEqual((rows[0]["x"]["at"], rows[0]["x"]["endAt"]), ("landing", records[2]["time"]))
+        self.assertEqual([r["steps"][-1]["step"] for r in rows[:2]], ["relnotes", "relnotes"])
+        self.assertEqual(rows[3]["steps"], [])
+        want = [{"status": "ok", **notes}, {"status": "failed", "reason": reason}, None, {"status": "failed", "reason": "No diff."}]
+        self.assertEqual([r["x"]["releaseNotes"] for r in rows], want)
+        ended = jq("map(select(" + snapfix.quoted("lib/archive.sh", "ENDSEL") + "))", records)
+        arch = rowsio.archjoin(list(map(json.dumps, json.loads(ended))), [], [], c)
+        metrics = importlib.import_module("pylib.snapshot.metrics")
+        snap = snapdefs.Snap(snapfix.inputs(*metrics.cardruns(arch, snapfix.NOW, [], 60, c["yes"])))
+        self.assertEqual([snap.landedrow(r)["releaseNotes"] for r in snap.c], want)
+        retried = rowsio.withlive([], rows, {}, {}, {}, {}, {}, {})
+        self.assertEqual([r["x"]["releaseNotes"] for r in retried if r["x"]["retried"]], want)
+
     def test_whole_after_archive_keeps_one_landing(self):
         """A whole review written after archival gave the same parent two endings."""
         rowsio = importlib.import_module("pylib.snapshot.rowsio")

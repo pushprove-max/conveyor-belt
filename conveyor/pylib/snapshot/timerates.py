@@ -25,7 +25,7 @@ from .jqv import (
 )
 from .metrics import inn, landed, origin, r3, r4, share, spread, totals
 
-KIND = {"build": "build", "rebase": "build", "review": "review", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "hiddenauthor": "judge", "fix": "fix", "warm": "fix"}
+KIND = {"build": "build", "rebase": "build", "review": "review", "judge": "judge", "seats": "judge", "split": "judge", "grown": "judge", "fit": "judge", "hiddenauthor": "judge", "relnotes": "judge", "fix": "fix", "warm": "fix"}
 STEPSEC = {"slotWait": "slotSec", "build": "buildSec", "review": "reviewSec", "fix": "fixSec", "tests": "testSec", "landing": "landSec",
            "toPush": "pushSec", "queue": "queueSec"}
 

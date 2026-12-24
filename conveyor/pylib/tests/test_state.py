@@ -243,14 +243,14 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "key", "offService", "filing", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut"}
+           "dependsOn", "key", "offService", "filing", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "dependsOn", "key", "url", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
-            "timedOut", "passedOn"}
+            "timedOut", "passedOn", "releaseNotes"}
 
 
 class Folder(unittest.TestCase):
@@ -312,6 +312,21 @@ class Append(Folder):
 
 
 class Check(Folder):
+    def test_relnotes_requires_bullets_or_a_failure_reason(self):
+        """Reject misplaced or incomplete notes and failures that could look like successful notes."""
+        notes = {"built": ["Show the total."], "decisions": [{"kind": "Default", "text": "Use dollars."}]}
+        ok = line("relnotes", sha="abc", releaseNotes=notes)
+        failed = line("relnotes", "failed", reason="The diff could not be read.")
+        valid = [ok, failed, {**ok, "releaseNotes": {**notes, "decisions": []}}]
+        bad = [line("picked", releaseNotes=notes), line("relnotes"), line("relnotes", "failed"),
+               {**failed, "releaseNotes": notes}, {**failed, "releaseNotes": None}, {**ok, "result": "other"},
+               *[{**ok, "releaseNotes": value} for value in (None, {"built": ["x"]}, {**notes, "built": []},
+                                                            {**notes, "decisions": [{"kind": "Default"}]})]]
+        data = "\n".join(map(json.dumps, valid + bad)) + "\n"
+        rc, out, err = self.call("check", "-", data=data.encode())
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual([int(s.split("\t")[0]) for s in out.splitlines()], list(range(len(valid) + 1, len(valid + bad) + 1)))
+
     def test_checks_every_fixture_line_from_the_table_and_from_stdin(self):
         """Bug: state.py had no check of a table's lines. state.py check prints each refused fixture line (line, field,
         kind) and exits 1 on a bad one; check - (the engine's reccheck(), lib/records.sh) prints the same lines of the
