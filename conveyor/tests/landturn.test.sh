@@ -113,21 +113,35 @@ t_postretry() {
     fail "the retry lost landings or queued two fixes: $(passruns) $(cat "$T/$CASE/run.out")"
 }
 
-# An open lint fix must not hide a new project failure or claim lint twice.
-t_postadded() {
-  local POSTLINT='if [ -e 9.txt ]; then echo "9.txt:1: E1 later"; else echo "a.txt:7: E1 first"; fi; exit 1'
+postadded() { # <check command> <covered check> <new check> <covered text> <new text>
   # shellcheck disable=SC2016 # expanded in the check and fx_in
-  postland 'if [ -e 9.txt ]; then echo new-failure; exit 1; fi
-    echo started > "$STUB/start"; read -r _ < "$STUB/go"' \
+  postland 'echo started > "$STUB/start"; read -r _ < "$STUB/go"
+    '"$1" \
     'mkfifo "$STUB/start" "$STUB/go" || exit 3' \
     'read -r _ < "$STUB/start"
      later 9
      echo go > "$STUB/go"
-     finished 0 && pick=$(locked redpick) && [ -n "$pick" ] &&
-       pick=$(locked redpick) && [ -n "$pick" ] && redissue "${pick%% *}" > "$STUB/fix"'
-  jq -e '[.reds[].post.checks] == [["lint"], ["test.checkCommand"]]' "$ST/mainred.json" >/dev/null &&
-    jq -e '.body | contains("new-failure") and contains("card c9")' "$STUB/fix" >/dev/null ||
-    fail "the lint fix hid a new failure or duplicated lint: $(cat "$T/$CASE/run.out")"
+     read -r _ < "$STUB/start"
+     pick=$(locked redpick) && [ -n "$pick" ] || exit 4
+     echo go > "$STUB/go"
+     finished 0 && pick=$(locked redpick) && [ -n "$pick" ] && redissue "${pick%% *}" > "$STUB/fix"'
+  jq -e --arg held "$2" --arg new "$3" '[.reds[].post.checks] == [[$held], [$new]]' "$ST/mainred.json" >/dev/null &&
+    jq -e --arg held "$4" --arg new "$5" --slurpfile fix "$STUB/fix" '
+      ($fix[0].body | contains("card c9")) and
+      all(.reds[1].post.output, $fix[0].body; contains($new) and (contains($held) | not))' "$ST/mainred.json" >/dev/null ||
+    fail "the $3 fix lost its failure or repeated $2: $(cat "$STUB/fix")"
+}
+
+# An open lint fix must not hide a new project failure or claim lint twice.
+t_postadded() {
+  local POSTLINT='if [ -e 9.txt ]; then echo "9.txt:1: E1 later"; else echo "a.txt:7: E1 first"; fi; exit 1'
+  postadded 'if [ -e 9.txt ]; then echo new-failure; exit 1; fi' lint test.checkCommand 'E1 later' new-failure
+}
+
+# The new lint brief must not assign the same project failure to a second card.
+t_postaddedlint() {
+  local POSTLINT='if [ -e 9.txt ]; then echo "9.txt:1: E1 later"; exit 1; fi'
+  postadded 'echo same-failure; exit 1' test.checkCommand lint same-failure 'E1 later'
 }
 
 # A concurrent fix must not delete the worker's lint base. Both linters report the same old line.
@@ -143,7 +157,7 @@ t_postoverlap() {
     'mkfifo "$STUB/start" "$STUB/go" || exit 3' \
     'read -r _ < "$STUB/start"
      base=$(git rev-parse main~2)
-     checkred "$base" test.checkCommand post "{\"base\":\"$base\",\"checks\":[\"test.checkCommand\"]}" || exit 4
+     checkred "$base" test.checkCommand post "{\"base\":\"$base\",\"checks\":[\"test.checkCommand\"],\"output\":{\"test.checkCommand\":\"still-red\"}}" || exit 4
      pick=$(locked redpick); fix=${pick%% *}
      git worktree add -q --detach "$CARDS/$fix" main || exit 5
      block() { echo "$4" > "$STUB/block"; }

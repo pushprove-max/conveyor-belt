@@ -36,6 +36,7 @@ postfinish() { # <tip> <last good>
   else echo "$tip"; fi
 }
 
+# Keep lint on stdout, product checks on fd 3 and test.checkCommand on fd 4 until checkred assigns them.
 postchecks() { # <worktree> <base> <tip> <lint worktree name>
   local rc
   POSTFAIL=()
@@ -46,10 +47,10 @@ postchecks() { # <worktree> <base> <tip> <lint worktree name>
       POSTFAIL+=(lint)
     elif [ "$rc" != 0 ]; then echo "Lint could not run: $LINT_WHY"; return 2; fi
   fi
-  checks "$1" "$2" "$3"; rc=$?
+  checks "$1" "$2" "$3" >&3 2>&1; rc=$?
   [ "$rc" -lt 2 ] || return 2
   [ "$rc" = 0 ] || POSTFAIL+=(checks)
-  treecheck "$1" post; rc=$?
+  treecheck "$1" post >&4 2>&1; rc=$?
   [ "$rc" -lt 2 ] || return 2
   [ "$rc" = 0 ] || POSTFAIL+=(test.checkCommand)
   [ "${#POSTFAIL[@]}" = 0 ]
@@ -67,16 +68,19 @@ postrun() { # <base> <last good> <tip>
   git worktree add -q --detach "$wt" "$3" || { rmdir "$dir"; return 2; }
   rc=2
   if deps "$wt"; then
-    postchecks "$wt" "$1" "$3" postcheck > "$dir/output" 2>&1; rc=$?
+    { postchecks "$wt" "$1" "$3" postcheck; rc=$?; } 3>"$dir/checks" 4>"$dir/command" >"$dir/lint" 2>&1
     if [ "$rc" = 1 ]; then
       git rev-list "$2..$3" > "$dir/commits" &&
         { endedrecs && recs; } | jq -r --rawfile ids "$dir/commits" '
           select(.step == "landed" and (.sha as $s | $ids | split("\n") | index($s))) |
           "\(.sha[:12]) card \(.card) (#\(.issue))"' > "$dir/landings" &&
-        entry=$(jq -cn --arg base "$1" --rawfile output "$dir/output" --rawfile landings "$dir/landings" --args '{checks: $ARGS.positional, base: $base, output: $output, landings: $landings}' "${POSTFAIL[@]}") &&
+        entry=$(jq -cn --arg base "$1" --rawfile landings "$dir/landings" --rawfile lint "$dir/lint" \
+          --rawfile checks "$dir/checks" --rawfile command "$dir/command" --args '
+          {checks: $ARGS.positional, base: $base, landings: $landings,
+           output: {lint: $lint, checks: $checks, "test.checkCommand": $command}}' "${POSTFAIL[@]}") &&
         checkred "$3" "${POSTFAIL[*]}" post "$entry" || rc=2
     fi
-    [ "$rc" -lt 2 ] || cat "$dir/output" >&2
+    [ "$rc" -lt 2 ] || cat "$dir/lint" "$dir/checks" "$dir/command" >&2
   fi
   git worktree remove --force "$wt" && rm -rf "$dir" || return 2
   return "$rc"

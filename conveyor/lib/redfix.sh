@@ -48,7 +48,7 @@ checkred() { # <commit> <key> <push|post> <entry json>
   # belt, clears both; one whose card ended (closed as already done, or blocked) is picked again, with a new card.
   [ "$open" = true ] || { c=$(jq -r --arg s "$1" '.[] | select(.sha == $s) | .card // ""' <<<"$rec") && [ -n "$c" ] && redlive "$c" < /dev/null && open=true; }
   jq -c --arg s "$1" --arg kind "$3" --slurpfile entry <(printf '%s' "$entry") --argjson o "$open" '
-    {($kind): $entry[0]} as $p
+    {($kind): ($entry[0] | if $kind == "post" then .output = ([.output[.checks[]]] | join("")) else . end)} as $p
     | {reds: (if any(.[]; .sha == $s) then map(if .sha == $s then . + $p + (if $o then {} else {card: null} end) else . end)
         else . + [{sha: $s, cases: [], card: null} + $p] end | .[-100:])}' <<<"$rec" > "$MAINRED.new" \
     && mv -f "$MAINRED.new" "$MAINRED" || { exec {lock}>&-; echo "conveyor: the check $2: the main-is-red record could not be written" >&2; return 1; }
@@ -190,7 +190,7 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
   base=$(jq -er --arg c "$c" '[.reds[] | select(.card == $c) | .post.base] | first // ""' "$MAINRED") || { ncblock "$c" "$n" "$wt" "Could not read the checks for $c." "$why"; return 0; }
   if [ -n "$base" ]; then
     unset REDRAN REDPASS
-    REDSHA=$(git -C "$wt" rev-parse HEAD) && err=$(postchecks "$wt" "$base" "$REDSHA" "$c" 2>&1) ||
+    REDSHA=$(git -C "$wt" rev-parse HEAD) && err=$(postchecks "$wt" "$base" "$REDSHA" "$c" 2>&1 3>&1 4>&1) ||
       { ncblock "$c" "$n" "$wt" "$t. Checks after landing still fail: $err" "$why"; return 0; }
     res="Not needed: the checks after landing pass on main."
   fi

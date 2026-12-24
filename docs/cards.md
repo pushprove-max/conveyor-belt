@@ -629,7 +629,8 @@ flaky-test record, with the card as its source. Such a case failed on main and t
 card is a different source. So when such cards close often for one case, the rule of the flaky-test record (below)
 files its issue, and card test steps keep the case off.
 
-A "Main is red: checks after landing" card goes straight to its build session. Conveyor checks its change as
+A "Main is red: checks after landing" card goes straight to its build session. If another open card already
+covers a failed check, the new card's brief omits that check's output. Conveyor checks its change as
 it checks a bug fix. If the session changes no file, Conveyor runs lint, the product checks and
 `test.checkCommand` again on main. It also runs any push check and test cases on the card. The card closes
 only if all pass, main stays on the same commit and no new case or check joins the entry. Otherwise it blocks.
