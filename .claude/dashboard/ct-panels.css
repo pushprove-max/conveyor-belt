@@ -484,6 +484,20 @@ summary.tl-review { cursor: pointer; }
 .review-loop-end { margin: 0; color: var(--muted); }
 /* The card's cost in its meta row, in the cost colour (as .btn-cost): a live card's, and a landed card's (Landed today). */
 .row-meta > .live-cost, .row-meta > .row-cost { color: var(--warn); }
+.landed-notes, .landed-notes-failed, .landed-build-details { margin-top: var(--sp-2); overflow-wrap: anywhere; }
+.landed-built, .landed-decisions, .landed-notes-failed {
+  background: var(--surface-2); border-left: 3px solid var(--ok); border-radius: 4px;
+  padding: 7px 9px; color: var(--text); font-size: var(--fs-sm);
+}
+.landed-notes ul { margin: 0; padding-left: 15px; list-style: disc; }
+.landed-notes-label { margin-bottom: 3px; text-transform: uppercase; letter-spacing: .04em; font-size: var(--fs-xs); color: var(--muted); }
+.landed-decisions { margin-top: 6px; }
+.landed-decisions, .landed-notes-failed {
+  border-color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--surface));
+}
+.landed-decisions .landed-notes-label, .landed-notes-failed .landed-notes-label { color: var(--warn); }
+.landed-build-details > summary, .landed-build-details + .row-record summary { color: var(--muted); font-size: var(--fs-sm); cursor: pointer; }
+.landed-build-details[open] > summary { border-bottom: 1px solid var(--border); padding-bottom: var(--sp-1); }
 .review-findings { color: var(--text); font-size: var(--fs-sm); }
 .review-findings .dw-head { flex-wrap: wrap; }
 .review-findings .dw-head > .finding-at { flex: none; margin: 0; }

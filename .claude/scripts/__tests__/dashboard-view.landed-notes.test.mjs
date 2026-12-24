@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { cases, clone, full, openEvery, trackOf } from './dashboard-view.helpers.mjs';
+import { live, shown, snap } from './dashboard-view.ct2-helpers.mjs';
+
+const test = cases(import.meta.url);
+
+test('Landed today keeps notes and rollout visible and preserves diagnostics, card text and focus when push finishes', () => {
+  const data = full(), { cards } = data.panels.landed.data, card = cards[0];
+  const notes = { status: 'ok', built: ['Adds <search>.', 'Shows results.'], decisions: [{ kind: 'Default', text: 'Search all cards.' }] };
+  Object.assign(card, {
+    issue: 0, body: 'Find **cards**', pushed: false, releaseNotes: notes,
+    reviews: 1, rounds: data.panels.belt3d.data.landed[0].reviews.slice(0, 1),
+    doneWhen: { items: 2, met: 2, failed: [] },
+    track: trackOf('+++++>', '', { records: [{ name: 'landing', state: 'done', sec: 60, at: card.time }] }),
+  });
+  Object.assign(data.panels.board.data.landed[0], { issue: 0, doneWhen: card.doneWhen });
+  cards.push({ ...card, card: 'plain', releaseNotes: { ...notes, decisions: [] } },
+    { ...card, card: 'failed', releaseNotes: { status: 'failed', reason: 'The model timed out.' } },
+    { ...card, card: 'bad', releaseNotes: {} });
+  data.panels.landed.data.count = cards.length;
+  const w = live({ query: '?tab=overview&view=landed', open: ['landed'] }, data);
+  const panel = shown(w, 'landed');
+  const rows = () => panel.querySelectorAll('ul.rows > li.row');
+  const [row, , plain, failed, bad] = rows();
+  const built = () => row.querySelector('.row-meta + .landed-notes > .landed-built');
+  assert.equal(built().firstChild.textContent, 'What it built');
+  assert.deepEqual(Array.from(built().querySelectorAll('li'), (li) => li.textContent), notes.built);
+  const decisions = built().nextElementSibling;
+  assert.equal(decisions.firstChild.textContent, 'Decisions & other changes');
+  assert.equal(decisions.querySelector('strong').textContent, 'Default:');
+  assert.equal(decisions.querySelector('li').textContent, 'Default: Search all cards.');
+  assert.ok(plain.querySelector('.landed-built'));
+  assert.equal(plain.querySelector('.landed-decisions'), null);
+  assert.match(failed.querySelector(':scope > .landed-notes-failed').textContent, /Release notes not written.*The model timed out/);
+  assert.match(bad.querySelector('.landed-notes-failed').textContent, /Release notes data could not be read/);
+  const details = row.querySelector('details.landed-build-details'), record = row.querySelector('.row-record > details.row-body');
+  assert.equal(details.open, false);
+  assert.match(details.firstChild.textContent, /^Build details/);
+  assert.match(details.previousElementSibling.textContent, /Before deploy: Run migration/);
+  assert.match(row.querySelector('.row-main').textContent, /Pushing/);
+  details.firstChild.click();
+  assert.ok(details.open);
+  assert.ok(details.querySelector('.reviews > li'));
+  assert.match(details.textContent, /1 became a follow-up/);
+  assert.match(details.querySelector('.board-foot .board-donewhen').textContent, /2 of 2 met/);
+  const track = details.querySelector('details.track-detail');
+  openEvery(w, track);
+  assert.ok(track.querySelector('.timeline'));
+  assert.equal(record.firstChild.textContent, 'Card text');
+  record.firstChild.click();
+  assert.equal(record.querySelector('strong').textContent, 'cards');
+  const focus = track.firstChild;
+  focus.focus();
+  const updated = clone(data);
+  Object.assign(updated.panels.landed.data.cards[0], {
+    pushed: true, releaseNotes: { ...notes, built: ['Searches by title.'], decisions: [] },
+  });
+  snap(w, updated);
+  assert.equal(rows()[0], row);
+  assert.equal(built().querySelector('li').textContent, 'Searches by title.');
+  assert.equal(row.querySelector('.landed-decisions'), null);
+  assert.match(row.querySelector('.row-main').textContent, /Landed and pushed/);
+  assert.match(details.previousElementSibling.textContent, /Before deploy: Run migration/);
+  for (const fold of [details, track, record]) assert.ok(fold.isConnected && fold.open);
+  assert.equal(w.document.activeElement, focus);
+});

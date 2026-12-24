@@ -5,6 +5,8 @@ file rewritten after the copy (rowsio.archived()) is tested with the real writer
 Run by conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_archived.py."""
 # unit: conveyor/pylib/snapshot/parts.py
+# unit: conveyor/pylib/snapshot/rowsio.py
+# unit: conveyor/pylib/snapshot/records.py
 import gzip
 import importlib
 import json
@@ -13,12 +15,17 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 asm = importlib.import_module("pylib.tests.asmfix")
+rowsio = importlib.import_module("pylib.snapshot.rowsio")
 line = asm.line
+A, B = "c20261109T010000-ex-1", "c20261109T010000-ex-2"
+ARCHIVE = [line(A, 1, "picked", "00:01:00", title="café"), line(B, 2, "picked", "00:02:00"),
+           line(A, 1, "landed", "00:03:00", sha="a" * 40), line(B, 2, "landed", "00:04:00", sha="b" * 40)]
 
 
 class Archived(unittest.TestCase):
@@ -34,6 +41,70 @@ class Archived(unittest.TestCase):
     def gz(self, name, lines):
         with open(os.path.join(self.arch, name), "wb") as g:
             g.write(gzip.compress("".join(x + "\n" for x in lines).encode("utf-8")))
+
+    def test_reuse(self):
+        """An unchanged build used to read every archived line again."""
+        self.gz("cards-2026-11.jsonl.gz", ARCHIVE + [
+            line(A, 1, "review", "00:05:00", stop="go"), line(A, 1, "pushed", "00:06:00", sec=3)])
+        self.args.append(f"path={self.st}")
+        with mock.patch.object(asm.assemble.procs, "dfk", return_value=1000), mock.patch("time.time", return_value=asm.NOW):
+            rc, first, err = asm.run_in(self.st, self.args)
+            self.assertEqual(rc, 0, err)
+            with mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")):
+                rc, second, err = asm.run_in(self.st, self.args)
+            self.assertEqual(rc, 0, err)
+        if first != second:
+            self.fail(asm.snapshot_diff(first, second))
+
+    def summary(self):
+        name = "cards-2026-11.jsonl.gz"
+        self.gz(name, ARCHIVE)
+        self.path = os.path.join(self.arch, name)
+        self.f = asm.assemble.Facts(self.st, asm.assemble.parse(self.args))
+        self.c = rowsio.consts(self.f, *self.f.names()[1:])
+        self.read([])
+
+    def read(self, live):
+        rows = rowsio.rows(live, self.c)
+        return rowsio.archrows(self.f, [rowsio.archstat(self.path)], self.c, live, rows)[0]
+
+    def rebuilt(self):
+        legacy = [self.f.state + suffix for suffix in (".archrows", ".archpushes", ".archjudged")]
+        for path in legacy:
+            asm.write(path, "old")
+        with mock.patch.object(os, "replace", wraps=os.replace) as replace, \
+                mock.patch.object(rowsio, "archived", wraps=rowsio.archived) as reader:
+            self.read([])
+        reader.assert_called_once()
+        replace.assert_called_once()
+        src, dest = replace.call_args.args
+        self.assertNotEqual(src, dest)
+        self.assertEqual(dest, "cards.jsonl.archive")
+        self.assertFalse(any(map(os.path.exists, legacy)))
+
+    def test_archive_change(self):
+        """A file of the same size with a new modification time must invalidate the summary."""
+        self.summary()
+        t = os.stat(self.path).st_mtime_ns + 2_000_000_000
+        os.utime(self.path, ns=(t, t))
+        self.rebuilt()
+
+    def test_constant_change(self):
+        """Reusing rows made with the old review limit leaves stale results."""
+        self.summary()
+        self.c["max"] += 1
+        self.rebuilt()
+
+    def test_whole_range(self):
+        """A late whole review used to parse unrelated cards too, even across interleaved lines."""
+        self.summary()
+        live = [line(B, 2, "whole", "00:07:00", result="kept", tokens={"claude": 9, "codex": 0})]
+        expected = rowsio.rows(ARCHIVE + live, self.c)
+        with mock.patch.object(rowsio, "archived", side_effect=AssertionError("archive reread")), \
+                mock.patch.object(rowsio.views, "records", wraps=rowsio.views.records) as parse:
+            self.assertEqual(self.read(live), expected)
+        seen = [x for call in parse.call_args_list for x in call.args[0].decode().splitlines() if x in ARCHIVE]
+        self.assertEqual(seen, ARCHIVE[1::2])
 
     def test_part_waits_on_an_archived_part_off_main(self):
         """Bug caught (self-heals list, review E2): the snapshot read the landed commits main lacks (soff) from the live

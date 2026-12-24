@@ -27,12 +27,11 @@ checks() { # <worktree> [<base> <head> for checks after landing]
 # The project's checks (the pack's test.checkCommand: a lint, shellcheck and the like), run in the worktree after each
 # build, fix and rebase session (checked()) and at the start of a card's Test step (card()). Their result is kept for
 # the tree they ran on, in <worktree>.checks/<key>.out and .rc, the key being HEAD and the tree of the worktree's
-# tracked and untracked files (git add -A in a copy of its index, so the card's own index is not touched): a later
-# call on the same tree prints the kept output and gives the kept result, and does not run the command again. Exit 0
-# when they pass or the pack sets no command (nothing printed); 1 when they fail, with the command and its output
-# (the first 20000 characters); 2 when the key cannot be read (packok()'s reason) or the result cannot be kept, saying why.
+# tracked and untracked files (git add -A in a copy of its index, so the card's own index is not touched).
+# Exit 0 on success, 1 with the command and output on failure,
+# 2 when the engine cannot run or keep the checks. Keep up to 20000 characters per attempt.
 treecheck() { # <worktree> [post: report a stopped command separately]
-  local cc k h t r out d=$1.checks priority=()
+  local cc k h t r out d=$1.checks priority=() lf first='' why='' line failures='' mixed=''
   packget test.checkCommand cc 2>/dev/null || { out=$(packok 2>&1 >/dev/null); echo "the project pack's test.checkCommand could not be read${out:+: $out}"; return 2; }
   [ -n "$cc" ] || return 0
   h=$(git -C "$1" rev-parse HEAD 2>/dev/null) || { echo "the worktree's commit could not be read for the checks"; return 2; }
@@ -41,10 +40,28 @@ treecheck() { # <worktree> [post: report a stopped command separately]
   if [ -s "$k.rc" ] && [ -f "$k.out" ]; then r=$(<"$k.rc")
   else
     p_nice priority
-    out=$(cd "$1" && "${priority[@]}" bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+    declare -F loadfactor >/dev/null || . "${BASH_SOURCE[0]%/*}/loadfactor.sh" || return 2
+    lf=$(loadfactor) || { echo "the load factor for the checks could not be read"; return 2; }
+    out=$(cd "$1" && CONVEYOR_LOAD_FACTOR=$lf "${priority[@]}" bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+    if [ "$r" != 0 ]; then
+      while IFS= read -r line; do
+        [[ $line == 'FAIL '* ]] || continue
+        failures+=${failures:+; }$line
+        [[ $line =~ timed\ out\ after|TimeoutExpired|not\ true\ after\ [0-9]+([.][0-9]+)?\ s ]] || mixed=1
+      done <<<"$out"
+      if [[ $r == 124 || ( -n $failures && -z $mixed ) ]]; then
+        why="The checks ran again: ${failures:-exit 124}"
+        first=${out:0:20000}$'\n'$why$'\n'
+        out=$(cd "$1" && CONVEYOR_LOAD_FACTOR=$lf bash -c "$cc" 2>&1 < /dev/null 8>&-); r=$?
+      fi
+    fi
+    out=$first${out:0:20000}
     if [ "${2:-}" = post ] && [ "$r" -ge 126 ]; then echo "test.checkCommand stopped (exit $r): $out"; return 2; fi
     [ $r = 0 ] || r=1
-    mkdir -p "$d" && printf '%s\n' "$out" | head -c 20000 > "$k.out" && echo $r > "$k.rc" || { echo "the result of the checks could not be kept in $d"; return 2; }
+    # A review fix can change the tree before Test. Keep each recovery once, on the cache miss.
+    mkdir -p "$d" && printf '%s\n' "$out" > "$k.out" &&
+      { [ "$r" != 0 ] || [ -z "$why" ] || printf '%s\n' "$why" >> "$d/retries"; } &&
+      echo $r > "$k.rc" || { echo "the result of the checks could not be kept in $d"; return 2; }
   fi
   [ "$r" = 0 ] && return 0
   printf 'The checks failed (test.checkCommand: %s):\n%s\n' "$cc" "$(<"$k.out")"; return 1

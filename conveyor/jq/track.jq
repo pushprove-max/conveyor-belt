@@ -353,7 +353,7 @@
                       or ($l.step == "review" and ($l.result | IN("fail", "stopped"))) or (($l.step | IN("judge", "relnotes")) and $l.result == "failed") or $l.step == "worktree" or $l.step == "lint" then $l.reason
                       # A test run that left linked test files out (testcap(), testrun.sh), or ran only the changed
                       # cases of its own test files (owncases(), testlist.sh): its list's note (rows.jq) says so.
-                      elif $l.step == "test" and $l.list != null then $l.list.why
+                      elif $l.step == "test" then ([$l.reason, $l.list.why | select(. != null and . != "")] | if length > 0 then join("\n") else null end)
                       # A grown line of a split kept whole (On, no filed slices on its line): the judge's why and the reason it was kept whole.
                       elif $l.step == "grown" and $l.result == "split" and $l.grown.mode == "on" and $l.grown.filed == null then $l.grown.why else null end),
                     # A GO review's findings too when the judge found one outside the card's change, sorted one to its list or

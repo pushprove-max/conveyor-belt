@@ -220,6 +220,11 @@ def archnames(a):
         return []
 
 
+def archstat(path):
+    st = os.stat(path)
+    return path, st.st_size, st.st_ino, st.st_mtime_ns
+
+
 def qarch(a, s):
     """qarch(): the split s with each moved entry's kind made the name, with no .jsonl.gz, of the newest archive file
     in folder a that holds a line of its card; an entry whose card no archive file holds stays moved."""
@@ -604,7 +609,7 @@ def adopt(f, issues, err):
 class Copy:
     """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), pushes,
     yes ([(card, kept folder)]), samples, declined (the lines), redpush, ended (the ended list's text), archat (the
-    archive files, each (path, size, inode)) and control (the control record's bytes, read before the card records; b"" when
+    archive files, each (path, size, inode, mtime_ns)) and control (the control record's bytes, read before the card records; b"" when
     there is none, None when it cannot be read). link is this build's link to the kept copy (link()); lineage is
     (lineage, bytes) of it, None once check() dropped a line from cards (cards is then no longer the kept copy: the
     shell's READG='', check()). health is what health reads of cards and retried (healthrun.recs()), None until it is
@@ -778,11 +783,7 @@ def copy(f, issues, err):
                 f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
                        ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])
         arch = os.path.join(f.st, "archive")
-        k.archat = []
-        for n in archnames(arch):
-            p = os.path.join(arch, n)
-            st = os.stat(p)
-            k.archat.append((p, st.st_size, st.st_ino))
+        k.archat = [archstat(os.path.join(arch, n)) for n in archnames(arch)]
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
         k.cards, k.lineage = keepcopy(f, since)
         k.link = link(f)

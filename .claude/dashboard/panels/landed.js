@@ -45,7 +45,22 @@ const committed = (c) => c.step === 'landed' && typeof c.sha === 'string' && c.s
 // filed (asked), each entry an issue number or the card id of a follow-up card (named as it is, with no #).
 const followNames = (c) => [...(Array.isArray(c.followups) ? c.followups : []), ...(Array.isArray(c.asked) ? c.asked : [])]
   .flatMap((n) => (Number.isInteger(n) && n > 0 ? [`#${n}`] : typeof n === 'string' && n !== '' ? [n] : []));
-window.DASH_LANDED_RULES = { committed, fileable: (c) => committed(c) && typeof c.body === 'string', followNames };
+const bullet = (s) => typeof s === 'string' && /\S/.test(s) && !/[\r\n\0]/.test(s);
+const releaseNotesOf = (c) => {
+  if (!committed(c) || c.releaseNotes == null) return null;
+  const { status, built, decisions, reason } = c.releaseNotes;
+  if (status === 'failed' && typeof reason === 'string' && reason.trim()) return { status, reason };
+  if (status === 'ok' && Array.isArray(built) && built.length && built.length <= 4 && built.every(bullet)
+    && Array.isArray(decisions) && decisions.every((d) => d && bullet(d.kind) && bullet(d.text))) return { status, built, decisions };
+  return { status: 'invalid', reason: 'Release notes data could not be read' };
+};
+const buildSummary = (c) => {
+  const counts = [], d = window.BELT_RULES.doneCount(c.doneWhen);
+  if (c.reviews > 0) counts.push(`${c.reviews} ${c.reviews === 1 ? 'review' : 'reviews'}`);
+  if (d) counts.push(`${d} Done when`);
+  return counts.length ? `Build details (${counts.join(' · ')})` : 'Build details';
+};
+window.DASH_LANDED_RULES = { committed, fileable: (c) => committed(c) && typeof c.body === 'string', followNames, releaseNotesOf, buildSummary };
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -195,6 +210,33 @@ window.DASH_APP.panel({
       });
       return go;
     };
+    const notesBlock = (notes) => {
+      const label = (s) => h('div', 'landed-notes-label', s);
+      const text = (s) => ctx.text.fill(h('span'), s, null, new Set(), 'text-sentence');
+      if (notes.status !== 'ok') {
+        const failed = h('div', 'landed-notes-failed');
+        failed.append(label('Release notes not written'), text(notes.reason));
+        return failed;
+      }
+      const box = h('div', 'landed-notes');
+      const list = (cls, title) => {
+        const block = h('div', cls), ul = h('ul');
+        block.append(label(title), ul);
+        box.append(block);
+        return ul;
+      };
+      const built = list('landed-built', 'What it built');
+      for (const s of notes.built) built.append(ctx.text.fill(h('li'), s, null, new Set(), 'text-sentence'));
+      if (notes.decisions.length) {
+        const decisions = list('landed-decisions', 'Decisions & other changes');
+        for (const d of notes.decisions) {
+          const li = h('li');
+          li.append(h('strong', null, `${d.kind}:`), ' ', text(d.text));
+          decisions.append(li);
+        }
+      }
+      return box;
+    };
     // The collector gives them newest first.
     const fill = (li, c) => {
       const json = JSON.stringify([c, FILING.get(keyOf(c)) || null]);
@@ -214,30 +256,31 @@ window.DASH_APP.panel({
       const ups = window.DASH_LANDED_RULES.followNames(c);
       if (ups.length) meta.append(h('span', null, `follow-ups ${ups.join(' ')}`));
       parts.push(head, meta);
-      // A card with no issue always has its record: its body can be missing (an old record dropped), and then says no text.
-      if (c.issue === 0) parts.push(record(c));
+      const notes = releaseNotesOf(c);
+      if (notes) parts.push(notesBlock(notes));
       // Its rollout actions, beside its push state: what an operator must do, in order, to deploy it. No finding.
       (Array.isArray(c.rollout) ? c.rollout : []).forEach((r) => {
         if (r && typeof r.action === 'string') parts.push(h('p', 'row-meta', `Before deploy: ${r.action}. Without it: ${r.fails}. At ${r.place}`));
       });
-      const revs = reviewRows(li, c), up = followChip(c);
-      if (revs) parts.push(revs);
-      if (up) parts.push(up);
-      // A changed card's row is drawn in place (#1940, ctx.patch): its parts drawn the same stay the nodes they are, so
-      // its "Every step", the folds in it and a lint command's name that has the keyboard stay as they are. The card's
-      // own lines (.board-foot: DASH_APP.cardFoot, drawn after) stay in the row as they are.
+      const details = li.querySelector(':scope > .landed-build-details') || h('details', 'landed-build-details');
+      const body = details.querySelector('.landed-build-body') || h('div', 'landed-build-body');
+      ctx.patch(details, [h('summary', null, buildSummary(c)), body]);
+      parts.push(details);
+      if (c.issue === 0) parts.push(record(c));
+      ctx.patch(li, parts);
+      const diagnostics = [reviewRows(body, c), followChip(c)];
       // Its steps are drawn only once it is opened (ctx.trackShell, newest: the row's card of the last draw, li.card);
       // one the owner has open is drawn with them again, and a closed one as its shell, whose steps go until it opens again.
       li.card = c;
-      const was = li.querySelector(':scope > details.track-detail');
+      const was = body.querySelector(':scope > details.track-detail');
       if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) {
-        parts.push(was && was.open ? ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip)
+        diagnostics.push(was && was.open ? ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip)
           : ctx.trackShell(c.track, c.card, c.earlier, () => li.card));
       }
-      ctx.patch(li, [...parts, li.querySelector(':scope > .board-foot')]);
+      ctx.patch(body, [...diagnostics, body.querySelector(':scope > .board-foot')]);
       // The card's own lines from the Board: its Done-when check, stalls, split and the seats the Judge picked
       // (panels/board.js, cardFoot).
-      window.DASH_APP.cardFoot?.(li, 'landed', c, ctx.redraw, true, ctx);
+      window.DASH_APP.cardFoot?.(body, 'landed', c, ctx.redraw, true, ctx);
     };
     const rows = (box, cs) => ctx.list(box, cs, keyOf, () => h('li', 'row'), fill);
     // The cards of one batch (batch: the cards that landed together, in one repo) are one landing: one row that

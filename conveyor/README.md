@@ -452,6 +452,8 @@ card's test runs. The same run moves each line of `turns.jsonl` and `overlap.jso
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
+The snapshot keeps a summary of the archived cards in `cards.jsonl.archive` beside `cards.jsonl`.
+If a whole review arrives after a card went to the archive, the snapshot reads that card's lines from the summary.
 
 The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
 that is not a whole record goes to `quarantined.jsonl` in the state folder, and Health names it. This is a line that
@@ -3515,7 +3517,7 @@ that closed last, in the same format. It tells the model to reuse their ids if a
 `GONE` for them. A
 pattern of an id that the store has is written again while it is `proposed` or `closed`, with the new summary and counts. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
 of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
-`landedSha` up to the head. The before side is the same number of commits before `landedSha`, or fewer when the
+`landedSha` up to the head. The scan counts the same number of commits before `landedSha`, or fewer when the
 history is shorter. `landedSha` is on neither side. When the card's `filedEvidence` keeps an area, both sides count
 only the commits and lines of that area. The log is read with rename detection, so the lines of a moved file are not
 new lines. On each side, `exposed` is the commits that add or remove a line of a file that the signature reads, and

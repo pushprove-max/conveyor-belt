@@ -423,7 +423,7 @@ def inputs(f, err):
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
     with procs.stage("archive"):
-        allrows, apushes, ajudged = rowsio.archrows(k.archat, cst, k.cards, rows)
+        allrows, apushes, ajudged = rowsio.archrows(f, k.archat, cst, k.cards, rows)
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles, reds = livefiles.redtitles(f.path("MAINRED"))
     movedout = f.o.get("movedout") or ""

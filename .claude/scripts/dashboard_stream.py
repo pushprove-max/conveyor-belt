@@ -18,9 +18,9 @@ the times each record's host was last heard from), since (when the stream went d
 is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot line was a rebuild that timed out (a lag line; a same line never is), with
 lag the seconds its kept snapshot is behind, counted to when this file was written, and keptAt when that snapshot was
 made, by this clock, which names the kept snapshot whose lag the Board's Health counts on between two writes)}. It writes stream.json only
-after a line that changed something (a content line) or a stream that went down, and defers replacing it on a
-figures-only live line until the next publication or urgent change: a beat, clock line or deferred figures-only line
-leaves it as it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
+after a line that changed something (a content line) or a stream that went down. Changes to figures and actions alone
+wait until the next publication or urgent change. Beats and clock lines leave it as it is.
+After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
 host}, under ALIVE_MAX bytes), units-feed.json (below) and idle.json (IDLE: {idle, since}, idle_doc: idle after
 IDLE_AFTER s of a live stream with no content line, cleared by the next one; dashboard.sh's cycle runs every 600 s
 while it is set); dashboard.sh's heartbeat copies the alive file into alive.js, and the page counts the stream's age
@@ -28,7 +28,7 @@ from that. After a line that changed something it
 has `dashboard.sh --publish` build data.js again from that and the slower parts the last cycle read, so a card's step
 reaches the page without waiting for the cycle, and the slow reads (the usage limit, GitHub, cost history) never
 hold it up. A build starts at most every GAP seconds: the changes in that time go into the next one, none is lost. A
-live line that changes only a running card's figures (figures_only) is built SLOW seconds after the last build (this
+live line that changes only figures or actions (figures_only) is built SLOW seconds after the last build (this
 feed's or the cycle's) at the soonest, as such a line comes every second while a step runs; any other change in that wait builds after GAP. A
 line that changes nothing (a beat) builds nothing, however long the belt stays quiet. A record's live line is laid
 over its last snapshot's belt.
@@ -81,7 +81,7 @@ TICK = float(os.environ.get('CONVEYOR_STREAM_TICK') or 10)
 BACKOFF = float(os.environ.get('CONVEYOR_STREAM_BACKOFF') or 1)
 BACKOFF_MAX = 30.0
 GAP = 2.0    # s from the start of one build of data.js to the start of the next, at least
-SLOW = 15.0  # the same, when the only changes since the last build are a running card's figures (figures_only)
+SLOW = 15.0  # the same, when only figures or actions changed since the last build (figures_only)
 ALIVE = 'stream-alive.json'  # the feed's heartbeat, beside stream.json: {heardAt, host}
 ALIVE_MAX = 200  # bytes the alive file stays under: a host name that would make it longer is cut
 IDLE = 'idle.json'  # the idle flag, beside the alive file: {idle, since} (idle_doc); dashboard.sh's cycle slows by it
@@ -309,13 +309,13 @@ def config(main):
 
 
 FIGURES = ('tokens', 'usd', 'usdKnown', 'notPriced', 'reading')   # a live card's figures: its counts, and whether its usage is read yet
-LIVE_FIGURES = ('turns', 'lastOutputAt')  # the same, in its `live`: its reply count and the time of its last output
+# watch.py sends the turn count, last output time and current action in live. Only snapshots carry live.at.
+LIVE_FIGURES = ('turns', 'lastOutputAt', 'action')
 
 
 def figures_only(old, new):
-    """True when the live cards new differ from old, the overlay they replace, only in their figures (FIGURES and
-    LIVE_FIGURES): the same cards, each with the same step, action, files and atEnd. With no overlay before, the
-    snapshot's belt is replaced: not figures only."""
+    """True if only figures or actions can have changed since the previous live overlay.
+    The first overlay and changes to cards, steps, files or atEnd are urgent."""
     def rest(c):
         if not isinstance(c, dict):
             return c
@@ -349,7 +349,7 @@ def idle_doc(d, content, now):
 
 def put(out, d, whole=True, idle=None):
     """<out>/stream.json replaced by d, whole: a reader never sees half of it; with whole false (a line that changed
-    nothing, a tick, or a deferred figures-only live line) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
+    nothing, a tick, or a deferred live line) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
     (units_doc), so it stays under the cap /units reads under as the history grows. Then <out>/stream-alive.json
     (alive_doc), the same way, and last <out>/idle.json (idle: idle_doc's), when given. True when all were written."""
     tmp = os.path.join(out, '.stream.json.%d' % threading.get_ident())
@@ -420,12 +420,12 @@ class Feed:
                      for repo, m in recs]
         self.wlock = threading.Lock()
         self.dirty = threading.Event()  # data.js is to be built again
-        self.urgent = threading.Event()  # and a change since the last build is more than figures: after GAP, not SLOW
+        self.urgent = threading.Event()  # a change since the last build needs publication after GAP
         self.built = time.monotonic() - GAP  # when the last build of data.js started (none yet: the first is not held)
         self.shown = None               # what of the stream the last publish showed: (live, error)
         self.gone = False               # the host file changed: stream.json is no longer this feed's
         self.owed = False               # the last write of stream.json failed (put()): write() tries it again
-        self.stream_pending = False     # a figures-only live change waits to be flushed to stream.json before publish
+        self.stream_pending = False     # a deferred live change waits to be flushed to stream.json before publish
         self.content = time.time()      # when the last content line came (the feed's start before the first): idle_doc
 
     # ---- one record's stream ----
@@ -660,8 +660,8 @@ class Feed:
                 changed = True
             self.content = now if changed else self.content  # a content line ends idle (idle_doc); a beat or clock line does not
         # For an urgent change, stream.json is replaced before the publisher is told, so a publish that starts at once
-        # reads this change; a line that changed nothing (a beat, a clock line) or a figures-only live line replaces
-        # only the small files now (put), and figures-only changes are flushed to stream.json before the next publish
+        # reads this change; a line that changed nothing (a beat, a clock line) or a deferred live line replaces
+        # only the small files now (put), and deferred changes are flushed to stream.json before the next publish
         # or urgent write.
         self.write(changed and not slow, pending=changed and slow)
         if changed:
@@ -745,7 +745,7 @@ class Feed:
 
     def write(self, whole=True, pending=False):
         # One write at a time: a document built earlier never replaces one built later; none once the host file changed.
-        # whole: stream.json too (put). pending: a figures-only live change whose stream.json write waits for the next
+        # whole: stream.json too (put). pending: a deferred live change whose stream.json write waits for the next
         # whole write or publish (flush_stream), while the small files (units-feed, alive, idle) are still written now.
         # A stream.json that could not be written (owed) is written by each write after, a line that changed nothing or
         # a tick too, until one works; then data.js is built from it.
@@ -766,7 +766,7 @@ class Feed:
             self.dirty.set()
 
     def flush_stream(self):
-        # Flush a pending figures-only or previously failed stream.json write before launching --publish.
+        # Flush a deferred or previously failed stream.json write before launching --publish.
         with self.wlock:
             if self.gone:
                 return False
@@ -842,16 +842,15 @@ class Feed:
             content = self.content
         return put(self.out, d, whole, idle_doc(d, content, time.time()))
 
-    # ---- data.js, built again after a change: one build at a time, at most every GAP s (SLOW s while only figures
-    # changed), and the changes during the wait or a build give one more ----
+    # ---- data.js, built again after a change: one build at a time, at most every GAP s (SLOW s for figures
+    # and actions alone), and the changes during the wait or a build give one more ----
     def publisher(self):
         while True:
             self.publish_next()
 
     def publish_next(self):
         self.dirty.wait()
-        # Figures only: held until SLOW s after the last build, this feed's or the cycle's, or until a change that is
-        # more comes in that time.
+        # Figures and actions wait until SLOW s after the last build (this feed's or the cycle's) or an urgent change.
         while not self.urgent.is_set():
             left = self.last_build() + SLOW - time.monotonic()
             if left <= 0:
@@ -859,7 +858,7 @@ class Feed:
             self.urgent.wait(left)
         time.sleep(max(0.0, self.built + GAP - time.monotonic()))
         # Cleared before flushing stream_pending: a change arriving during or after the flush sets dirty again so no
-        # figures-only update is lost between clearing dirty and running --publish.
+        # deferred update is lost between clearing dirty and running --publish.
         self.urgent.clear()
         self.dirty.clear()
         if not self.flush_stream():

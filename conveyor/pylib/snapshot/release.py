@@ -324,6 +324,15 @@ CRCT = _crctable()
 
 def cksum(b):
     """What POSIX cksum prints of the bytes b, less its newline: `<crc> <count>`."""
+    if len(b) > 64 * 1024:
+        try:
+            out = subprocess.run(["cksum"], input=b, capture_output=True, check=True).stdout
+            crc, count = out.split()
+            if not crc.isdigit() or int(crc) > 0xFFFFFFFF or count != str(len(b)).encode():
+                raise ValueError("invalid checksum or byte count")
+            return f"{crc.decode('ascii')} {len(b)}"
+        except (OSError, subprocess.CalledProcessError, ValueError) as e:
+            print(f"cksum failed: {e}. Using the Python loop.", file=sys.stderr)
     c = 0
     for x in b:
         c = ((c << 8) & 0xFFFFFFFF) ^ CRCT[(c >> 24) ^ x]

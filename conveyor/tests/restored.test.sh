@@ -295,6 +295,52 @@ t_checkfixtestfile() {
     || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
+# Run the session's check first. The Test step must use its cached verdict and reason.
+checktimeout() {
+  ckpt after_build
+  tune --arg c 'echo "$CONVEYOR_LOAD_FACTOR" >> "$STUB/runs"
+    '"$1"'
+    echo "FAIL x: timed out after 30 seconds"
+    exit 1' '.test.checkCommand = $c' || fail "could not set the project check"
+  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" docpass="" mk=""
+    export CONVEYOR_LOAD_FACTOR=5
+    treecheck "$wt"
+    settle() { :; }; mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }
+    orderfix() { :; }; giveway() { :; }; began() { :; }; hiddenbegin() { :; }; redbrief() { :; }; checkedgate() { :; }
+    session() { echo "$3" >> "$STUB/sessions"; echo "{}"; }
+    mainredhold() { return 9; }; testedhere() { return 1; }; tests() { :; }; zerobounce() { :; }; tested() { :; }
+    hiddentest() { :; }; mutstep() { :; }; cardland() { touch "$STUB/land"; }
+    cardlanding'
+  [ "$RC" = 0 ] || fail "the Test step stopped ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A timeout followed by a pass spent a fix session and lost the flaky case on the Test line.
+t_checkretry() {
+  checktimeout 'if [ "$(wc -l < "$STUB/runs")" -eq 2 ]; then echo recovered; exit 0; fi'
+  [ -f "$STUB/land" ] && [ ! -e "$STUB/sessions" ] || fail "expected recovery and landing: $(cat "$T/$CASE/run.out")"
+  jq -es 'any(.step == "test" and .result == "pass" and (.reason | contains("The checks ran again: FAIL x: timed out after 30 seconds")))' "$ST/cards.jsonl" >/dev/null ||
+    fail "missing retry reason: $(tail -1 "$ST/cards.jsonl")"
+  grep -qx recovered "$FXWT.checks/"*.out && grep -qx 'FAIL x: timed out after 30 seconds' "$FXWT.checks/"*.out || fail "lost check output"
+}
+
+# A persistent timeout must reach the fix session after two tries, even across a cache hit.
+t_checkretryfail() {
+  checktimeout ''
+  [ "$(wc -l < "$STUB/runs")" -eq 2 ] && [ "$(<"$STUB/sessions")" = fix ] || fail "expected two checks and one fix"
+}
+
+# One real failure among timeouts makes a retry unsafe.
+t_checkmixed() {
+  checktimeout 'echo "FAIL y: mismatch"'
+  [ "$(wc -l < "$STUB/runs")" -eq 1 ] && [ "$(<"$STUB/sessions")" = fix ] || fail "mixed failures must go straight to fix"
+}
+
+# An inherited factor above the cap exposes commands that bypass loadfactor().
+t_checkload() {
+  checktimeout 'exit 124'
+  [ "$(<"$STUB/runs")" = $'3\n3' ] || fail "exit 124 should give both attempts the capped factor: $(cat "$STUB/runs")"
+}
+
 # Bug it catches: a card editing one of these state readers or pick files got no records and state rules.
 t_statereaderrules() {
   setup '[]'

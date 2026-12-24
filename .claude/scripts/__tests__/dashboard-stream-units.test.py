@@ -484,7 +484,7 @@ class FiguresCoalescing(unittest.TestCase):
 
         return published, fake_publish
 
-    def test_figures_only_burst_coalesces_stream_json_until_publish(self):
+    def test_figures_and_action_burst_coalesces_stream_json_until_publish(self):
         # Bug it catches: figures-only live events synchronously rewrote stream.json on every tick during active
         # builds, rotating stream.json's stat signature (which invalidates LEDGER_KEYS on GET /history) even though
         # publish_next() defers figures-only data.js rebuilds for SLOW seconds.
@@ -517,6 +517,12 @@ class FiguresCoalescing(unittest.TestCase):
             with open(os.path.join(out, ds.IDLE)) as fp:
                 self.assertFalse(json.load(fp)["idle"], "figures-only live events did not clear idle.json")
 
+            # A tool call alone used to rewrite the entire stream for each new action.
+            f.take(rec, self._live(40, 4, action="Edit", last_output_at="2026-01-02T03:04:09Z"))
+            self.assertEqual(self._card(os.path.join(out, "units-feed.json"))["live"]["action"], "Edit")
+            self.assertEqual(self._stat_sig(stream_path), sig0, "action alone rewrote stream.json")
+            self.assertFalse(f.urgent.is_set())
+
             published, fake_publish = self._publish_recorder(stream_path)
             with mock.patch.object(ds, "SLOW", 0.0), mock.patch.object(ds, "GAP", 0.0), \
                     mock.patch.object(ds.subprocess, "Popen", side_effect=self._fake_popen(fake_publish)):
@@ -525,11 +531,10 @@ class FiguresCoalescing(unittest.TestCase):
             self.assertEqual(len(published), 1)
             self.assertEqual(published[0]["tokens"], {"claude": 40, "codex": 0})
             self.assertEqual(published[0]["live"]["turns"], 4)
+            self.assertEqual(published[0]["live"]["action"], "Edit")
             self.assertFalse(f.stream_pending or f.dirty.is_set() or f.owed)
 
-    def test_figures_burst_followed_by_urgent_change_flushes_immediately_without_duplicate_write(self):
-        # Bug it catches: an urgent transition after a figures-only burst must flush buffered figures to stream.json
-        # immediately and clear stream_pending so publish_next() does not rewrite stream.json a second time.
+    def test_step_change_clears_stale_live_data_immediately_without_duplicate_write(self):
         with tempfile.TemporaryDirectory() as out:
             f, rec = self._seeded_feed(out)
             stream_path = os.path.join(out, "stream.json")
@@ -540,14 +545,14 @@ class FiguresCoalescing(unittest.TestCase):
             self.assertEqual(self._stat_sig(stream_path), sig0)
             self.assertTrue(f.stream_pending)
 
-            f.take(rec, self._live(30, 4, action="Edit"))
+            # When the step changes, watch.py omits the card until the next snapshot.
+            f.take(rec, {"type": "live", "cards": {}})
             self.assertFalse(f.stream_pending, "urgent change did not clear stream_pending")
             self.assertTrue(f.urgent.is_set() and f.dirty.is_set())
-            card = self._card(stream_path)
-            self.assertEqual(card["tokens"], {"claude": 30, "codex": 0})
-            self.assertEqual(card["live"]["action"], "Edit")
-
             sig1 = self._stat_sig(stream_path)
+            self.assertNotEqual(sig1, sig0)
+            self.assertIsNone(self._card(stream_path)["live"])
+
             published, fake_publish = self._publish_recorder(stream_path)
             with mock.patch.object(ds, "GAP", 0.0), \
                     mock.patch.object(ds, "put", wraps=ds.put) as put_spy, \
@@ -557,7 +562,7 @@ class FiguresCoalescing(unittest.TestCase):
             self.assertEqual(put_spy.call_count, 0, "publish_next() rewrote stream.json after urgent write already flushed it")
             self.assertEqual(self._stat_sig(stream_path), sig1)
             self.assertEqual(len(published), 1)
-            self.assertEqual(published[0]["live"]["action"], "Edit")
+            self.assertIsNone(published[0]["live"])
 
     def test_failed_publish_flush_sets_owed_skips_publish_and_retries_on_next_tick(self):
         # Bug it catches: if flushing pending figures in publish_next() fails, running --publish would publish stale

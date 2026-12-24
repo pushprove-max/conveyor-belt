@@ -104,6 +104,45 @@ class Runs(unittest.TestCase):
         self.cs[1] = {**self.cs[1], "usd": 2}
         self.assertEqual(self.made(1794920400), ["a0", "a"], "a changed card made other than its issue's cards again")
 
+    def test_issue_zero_reuses_ended_cards_when_next_pick_changes(self):
+        # One changed pick used to invalidate every issue-zero card. Its replacement and an earlier
+        # block both come from cached cards, so measuring just the changed cards in isolation is wrong too.
+        now = 1794913200
+        blocked = card("waiting", 0, "03", "04", retried=True)
+        blocked["step"] = "blocked"
+        closed = card("closed", 0, "00", "02", blockedAt="2026-11-17T10:01:00Z")
+        closed["step"] = "closed"
+        cs = [closed, blocked, card("changed", 0, "05", "06")]
+        cs.extend(card(str(i), 0, f"{i:02}", f"{i + 1:02}") for i in range(7, 55))
+
+        def build():
+            lineage = ("g1", os.path.getsize(self.f.state))
+            return runskept.cardruns(self.f, cs, now, [], 60, YES, lineage=lineage, link=self.f.state)
+
+        with open(self.f.state, "w") as fh:
+            fh.writelines(enc(c) + "\n" for c in cs)
+        self.assertEqual(build(), metrics.cardruns(cs, now, [], 60, YES))
+        cs[2] = card("changed", 0, "08", "09")
+        with open(self.f.state, "a") as fh:
+            fh.write(enc(cs[2]) + "\n")
+        with mock.patch.object(runskept, "slot", wraps=runskept.slot) as hashed, mock.patch.object(metrics, "runs", wraps=metrics.runs) as made:
+            got = build()
+        self.assertCountEqual([call.args[0]["card"] for call in hashed.call_args_list], ["waiting", "changed"])
+        self.assertEqual([c["card"] for call in made.call_args_list for c in call.args[0]], ["waiting", "changed"])
+        self.assertEqual(got, metrics.cardruns(cs, now, [], 60, YES))
+
+    def test_issue_zero_closing_older_block_reuses_cards_after_next_block(self):
+        # Closing a changes the latest block for b, but used to invalidate cards after b too.
+        now = 1794913200
+        a = card("a", 0, "00", "01")
+        b = card("b", 0, "03", "04")
+        a["step"] = b["step"] = "blocked"
+        self.cs = [a, b, card("later", 0, "05", "06")]
+        self.runs(now)
+        a["step"] = "closed"
+        a["x"].update(blockedAt=a["x"]["endAt"], endAt="2026-11-17T10:02:00Z")
+        self.assertEqual(self.made(now), ["a", "b"])
+
     def test_name_in_two_issues(self):
         # A card name in two issues: every card is made again, as one issue (runs are found by name).
         self.runs(1794913200)

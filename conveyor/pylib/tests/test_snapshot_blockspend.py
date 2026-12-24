@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -33,6 +34,7 @@ assemble = importlib.import_module("pylib.snapshot.assemble")
 facts = importlib.import_module("pylib.snapshot.facts")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 metrics = importlib.import_module("pylib.snapshot.metrics")
+snapcost = importlib.import_module("pylib.snapshot.snapcost")
 snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
 timerates = importlib.import_module("pylib.snapshot.timerates")
 snapfix = importlib.import_module("pylib.tests.snapfix")
@@ -169,6 +171,52 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
 # Each of the four landed cards adds ,"releaseNotes":null (80 bytes in all).
 HISTSUM = "1878337505-30939"
 HISTSHA, HISTSIZE = "88d696305b86d4591f97799af40eccfa34bee3b8081324dff95cfa38b175d65f", 32310
+
+
+class SplitGroups(unittest.TestCase):
+    def test_split_line_reads(self):
+        """Catch rescanning every split for every card, and losing the last matching verdict on a tie."""
+        def parent(name, day, hm, result="kept", **fields):
+            line = at(day, name, 1, hm, "split", result)
+            return {"card": name, "issue": 1, "x": {"log": [line], "split": {"result": result, **fields}}}
+
+        first = parent("first", TODAY, "09:00", filed=[2])
+        split = parent("split", TODAY, "09:00", "split", cards=["child", "entry"], filed=[3])
+        later = parent("later", TODAY, "10:00")
+        child = {"card": "child", "issue": 1, "startedAt": TODAY + "T09:00:00Z"}
+        entry = {"card": "retry", "issue": 2, "x": {"entry": "entry"}}
+        filed = {"card": "filed", "issue": 3}
+        cards = [first, split, later, child, entry, filed]
+        cards.extend(parent(f"old{i}", DAYS9, "08:00") for i in range(997))
+        cards.extend({"card": f"run{i}", "issue": 1, "startedAt": DAYS3 + "T08:00:00Z"} for i in range(997))
+        state = SimpleNamespace(all0=cards, i={"since": DAYS3}, tid={}, grown=[])
+        reads = 0
+
+        class Line(dict):
+            def __getitem__(self, key):
+                nonlocal reads
+                reads += 1
+                return super().__getitem__(key)
+
+        splitlines = snapcost.splitlines
+
+        def counted(s, run):
+            lines = splitlines(s, run)
+            self.assertEqual(len(lines), 1000)
+            return [Line(line) for line in lines]
+
+        with mock.patch.object(snapcost, "splitlines", counted):
+            groups = snapcost.splitgroups(state)
+        self.assertEqual(groups, [
+            {"result": "kept", "parents": [first], "kids": []},
+            {"result": "split", "parents": [split], "kids": []},
+            {"result": "kept", "parents": [later], "kids": []},
+            {"result": "split", "parents": [child], "kids": []},
+            {"result": "split", "parents": [], "kids": [child]},
+            {"result": "split", "parents": [], "kids": [entry]},
+            {"result": "split", "parents": [], "kids": [filed]},
+        ])
+        self.assertLess(reads, 20 * len(cards))
 
 
 class Same(unittest.TestCase):

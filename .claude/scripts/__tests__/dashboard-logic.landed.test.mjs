@@ -7,9 +7,33 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const win = { DASH_APP: { use: () => ({}), panel: () => {} } };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/panels/landed.js', import.meta.url), 'utf8'), { window: win, Map });
-const { committed, fileable } = win.DASH_LANDED_RULES;
+const { committed, fileable, releaseNotesOf, buildSummary } = win.DASH_LANDED_RULES;
 const landed = { step: 'landed', sha: 'abc123', issue: 0 };
+
+test('release notes distinguish missing, unreadable and failed notes from a commit with no decisions', () => {
+  const ok = { status: 'ok', built: ['Adds a search box.'], decisions: [] };
+  const read = (releaseNotes) => releaseNotesOf({ ...landed, releaseNotes });
+  for (const notes of [ok, { ...ok, decisions: [{ kind: 'Default', text: 'Search all cards.' }] },
+    { status: 'failed', reason: 'The model timed out.' }]) assert.deepEqual({ ...read(notes) }, notes);
+  for (const bad of [{}, { status: 'failed', reason: ' ' }, { ...ok, built: [] }, { ...ok, built: ['ok', 1] },
+    { ...ok, decisions: null }, { ...ok, decisions: [{ kind: '', text: 'x' }] }]) {
+    assert.deepEqual({ ...read(bad) }, { status: 'invalid', reason: 'Release notes data could not be read' });
+  }
+  assert.equal(read(null), null);
+  assert.equal(read(undefined), null);
+  for (const row of [{ step: 'closed' }, { step: 'closed', split: { result: 'split', filed: [2] } }, { sha: '' }]) {
+    assert.equal(releaseNotesOf({ ...landed, ...row, releaseNotes: ok }), null);
+  }
+});
+
+test('Build details omits absent counts and shows partial Done when progress', () => {
+  assert.equal(buildSummary(landed), 'Build details');
+  // Match the Inspector even when the check has no met count.
+  assert.equal(buildSummary({ doneWhen: { items: 3 } }), 'Build details (0/3 Done when)');
+  assert.equal(buildSummary({ reviews: 1, doneWhen: { items: 3, met: 2 } }), 'Build details (1 review · 2/3 Done when)');
+});
 
 // Bug it catches: a landed card whose record tcput() dropped (the snapshot gives it no body) showed File on GitHub,
 // and `conveyor.sh cardissue` refused it (exit 2: no card the record keeps), so the button could never work.

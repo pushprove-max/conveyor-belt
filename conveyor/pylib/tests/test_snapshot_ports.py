@@ -77,6 +77,22 @@ CARDS = [
 
 
 class Track(unittest.TestCase):
+    rows_args = ("-s", "--argjson", "max", "3", *(a for n in ("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut") for a in ("--arg", n, "-")))
+
+    def test_pass_keeps_check_retry_and_file_selection(self):
+        # Both log and track used to drop the recovery on a passing Test step.
+        why = "The checks ran again: FAIL x: timed out after 30 seconds"
+        line = {"card": "c1", "issue": 1, "step": "test", "time": "2026-11-10T02:05:00Z", "result": "pass",
+                "reason": why, "list": {"files": 1, "why": "Changed cases only"}}
+        card = json.loads(jq(source("jq/rows.jq"), line, *self.rows_args))[0]
+        log = rowsview.logline(line, 0, None, {})
+        self.assertEqual(card["x"]["log"][0]["reason"], why)
+        self.assertEqual(log["reason"], why)
+        records = json.loads(jq(source("jq/track.jq") + " track(2; null) | .records", card))
+        card["x"]["log"] = [log]
+        for steps in (records, track.track(card, 2, None)["records"]):
+            self.assertEqual([s.get("why") for s in steps if s["name"] == "tests passed"], [why + "\nChanged cases only"])
+
     def test_failed_relnotes_show_the_reason_after_landing(self):
         reason = "The landed diff could not be read."
         log = [ln("landed", "10:00:00"), ln("relnotes", "10:00:03", result="failed", reason=reason)]
@@ -131,8 +147,7 @@ class Track(unittest.TestCase):
         # The card's log, which the track reads, keeps that tail too: rows.jq and its port (rowsview.logline).
         review = {"card": "cD", "issue": 7, "step": "review", "time": "2026-11-10T02:05:00Z", "result": "GO", "tail": tail}
         self.assertEqual(rowsview.logline(review, 0, None, {}).get("tail"), tail, "the port's log entry of the review")
-        args = ["-s", "--argjson", "max", "3", *[a for n in ("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut") for a in ("--arg", n, "-")]]
-        rows = json.loads(jq(source("jq/rows.jq"), review, *args))
+        rows = json.loads(jq(source("jq/rows.jq"), review, *self.rows_args))
         self.assertEqual([x.get("tail") for x in rows[0]["x"]["log"]], [tail], "rows.jq's log entry of the review")
 
     def test_steps_after_a_passed_review(self):
