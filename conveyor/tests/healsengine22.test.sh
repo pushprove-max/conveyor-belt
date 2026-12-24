@@ -31,7 +31,7 @@ t_h22stored() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cachedeps() { echo "$STUB/tracer.so"; }; wt=$FXWT
     mkdir -p "$wt.deps" "$wt.testlog" && printf "%s\n" "== a.test.sh" "-- ok a.test.sh" > "$wt.testlog/a.log" \
-      && printf "F a.test.sh\n" > "$wt.deps/a.test.sh" && printf "pass\ta.test.sh\n" > "$wt.rerun" || exit 8
+      && printf "F a.test.sh\nX %s.rerun\n" "$wt" > "$wt.deps/a.test.sh" && printf "pass\ta.test.sh\n" > "$wt.rerun" || exit 8
     cardstore "$wt" 1; echo "stored $(cat "$wt.deps/.stored")"; ls "$ST/testcache/v1"'
   local n; n=$(sed -n 's/^stored a\.test\.sh\t//p' "$T/$CASE/run.out")
   [ -n "$n" ] && grep -qxF -- "$n" "$T/$CASE/run.out" \
@@ -156,12 +156,18 @@ t_h22gitrun() {
 # so no pass of it was kept. The real tracer records no read under /tmp,
 # where the fixture is: the machine's home here, and a PATH folder first on PATH, are paths outside /tmp that do not
 # exist, so each lookup in them is recorded. The engine is a copy (a link would be read through to this checkout), with
-# one real case file, cardorigin.test.sh: its lib.sh runs git and jq.
+# one real case file, cardorigin.test.sh: its lib.sh runs git and jq. Node probes CPU and memory limits before
+# the Board file runs. A direct lookup of a CPU limit must still refuse the pass and log the first lookup, not
+# the first path in sorted order. Only a run through the file runner exercises the tracer in both runtimes.
 t_h22realfile() {
   [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # the real tracer is Linux's, built with gcc (cachedeps())
-  local f fs=()
+  local f fs=() board=.claude/scripts/__tests__/dashboard-logic.app-tabs.test.mjs
   setup '[]'
-  tune --arg c 'bash .conveyor/test-file.sh' '.test.cache = "manifest" | .test.fileCommand = $c'
+  tune --arg c 'bash .conveyor/test-file.sh' --arg board "$board" '.test.cache = "manifest" | .test.fileCommand = $c
+    | .tests.patterns = ["*.test.sh", "*.test.mjs"] | .test.cardSpine = [$board, "outside.test.mjs"]'
+  for f in "$board" .claude/dashboard/parts/app-{tabs,pins}.js; do
+    mkdir -p "$R/${f%/*}" && cp "$SRC/../$f" "$R/$f" && fs+=("$f") || fail "$f could not be copied"
+  done
   mkdir -p "$R/conveyor/tests" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" \
     || fail "the one-file runner could not be copied into main"
   for f in "$SRC"/*; do case ${f##*/} in tests | foreman | bench | unit | state) continue ;; esac; cp -R "$f" "$R/conveyor/" && fs+=("conveyor/${f##*/}") || fail "$f could not be copied"; done
@@ -171,7 +177,8 @@ t_h22realfile() {
   done
   # The fixture's main ignores conveyor/ (its state folder): the engine's files are added with -f, as the engine's are tracked.
   git -C "$R" add -f .conveyor "${fs[@]}" || fail "main's engine could not be added"
-  fx_wt 'echo "# a change of the card" >> conveyor/tests/cardorigin.test.sh'
+  fx_wt 'echo "# a change of the card" >> conveyor/tests/cardorigin.test.sh' outside.test.mjs \
+    'import { existsSync } from "node:fs"; existsSync("/sys/fs/cgroup/cpu.max"); existsSync("/nonexistent-conveyor-input");'
   # The machine as the run finds it: no Git setting of this runner's (lib.sh), the home and a PATH folder outside
   # /tmp, no XDG_DATA_HOME (so the traced run's is under that home), and its own tracer build. The tracer env of the run that runs this file goes first, and the state daemon of
   # this case's slot Zygote (zyg_stdb()): with the sh-accel builtins unset, the inner engine has no stdb_rpc to ask it.
@@ -184,13 +191,18 @@ t_h22realfile() {
     export HOME=/nonexistent-conveyor-home XDG_CACHE_HOME='"${T@Q}/${CASE@Q}"'/cache PATH=/nonexistent-conveyor-bin:$PATH
     s='"${T@Q}/${CASE@Q}"'/deps.seen; eval "h22_$(declare -f cardstore)"
     cardstore() { [ -z "${2:-}" ] || [ ! -d "$1.deps" ] || { rm -rf "$s" && cp -R "$1.deps" "$s"; }; h22_cardstore "$@"; }
-    tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"
+    tests "$FXWT"; echo "rc $?"
+    while read -r f key; do
+      [ -s "$ST/testcache/v1/$key" ] && echo "stored $f" || echo "missing pass for $f"
+    done < "$FXWT.deps/.stored"
     echo "cachedeps:"
     cachedeps 2>&1 > /dev/null
     echo "deps rc $?"'
   grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/cardorigin.test.sh' "$T/$CASE/run.out" \
+    && grep -qxF "stored $board" "$T/$CASE/run.out" && ! grep -qF 'outside.test.mjs' "$FXWT.deps/.stored" \
+    && grep -qxF 'conveyor: the test cache did not keep outside.test.mjs. It read or looked for /sys/fs/cgroup/cpu.max' "$FXWT.test" \
     || fail "$(h22why "$T/$CASE")
-the card's run did not keep the pass of a real engine case file under the real tracer: $(cat "$T/$CASE/run.out" 2>&1; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+the card must keep the engine and Board passes and log the outside read: $(cat "$T/$CASE/run.out" 2>&1; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
 }
 # Why t_h22realfile's run (<case folder>) kept no pass, on one line: the release keeps only a case's FAIL line, cut to
 # 200 characters (testfails(), lib/testrun.sh), so this goes first on it: the run's rc, cachedeps() asked again, and
@@ -253,7 +265,7 @@ t_h22traceenv() {
   local e
   setup '[]'
   printf '%s\n' "slot_pool() { SLOT_DIR=${T@Q}/${CASE@Q}/slots; }" > "$T/$CASE/slots.sh" \
-    && printf '%s\n' 'printf "%s\n" "$XDG_DATA_HOME" "$HOME" "${PATH%%:*}" "$CONVEYOR_TEST_SHARES" > "$OUT"' > "$T/$CASE/show.sh" \
+    && printf '%s\n' 'printf "%s\n" "$XDG_DATA_HOME" "$HOME" "${PATH%%:*}" "$CONVEYOR_TEST_SHARES" "$CONVEYOR_TEST_SLOTWAIT" > "$OUT"' > "$T/$CASE/show.sh" \
     && mkdir -p "$T/$CASE/tmpfs" || fail "the stand-in slots library or command could not be made"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'unset XDG_DATA_HOME; export TMPDIR='"${T@Q}/${CASE@Q}"'/tmpfs OUT='"${T@Q}/${CASE@Q}"'/env CONVEYOR_TEST_SLOTS='"${T@Q}/${CASE@Q}"'/slots.sh \
@@ -262,6 +274,7 @@ t_h22traceenv() {
   mapfile -t e < "$T/$CASE/env" || fail "the traced command did not run: $(cat "$T/$CASE/run.out")"
   grep -qxF "data ${e[0]}" "$T/$CASE/run.out" || fail "the traced command's XDG_DATA_HOME is '${e[0]}', not the machine's: $(cat "$T/$CASE/run.out")"
   [ "${e[3]}" = "$T/$CASE/slots/shares" ] || fail "the traced command was not given the shares folder of the slots library: '${e[3]}'"
+  [[ ${e[4]} == "${e[2]}"/conveyor-slotwait.* ]] || fail "the slot timer escaped the traced run's private folder: ${e[4]}"
   local p
   for p in "${e[2]}" "${e[1]}"; do
     case $p/ in "$T/$CASE/tmpfs"/*) fail "the traced command's PATH folder or HOME $p is in the run's TMPDIR" ;; /tmp/*) ;; *) fail "the traced command's PATH folder or HOME $p is not in /tmp" ;; esac

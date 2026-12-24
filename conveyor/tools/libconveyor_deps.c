@@ -7,12 +7,13 @@
 //   M <relpath>  a path in the repository that was looked for and is missing (ENOENT, ENOTDIR)
 //   D <relpath>  a folder in the repository that was opened or listed (opendir, open of a folder): a file added to it
 //                can change the run
-//   X <abspath>  a path outside the repository and outside the allowed folders that was read or looked for: the run is
+//   X <abspath>  a read or lookup outside the repository that is not allowed below: the run is
 //                not hermetic
 // A path in $TMPDIR or in a .git/objects folder is not recorded (the deeper of $TMPDIR and the repository wins when
 // one holds the other). The allowed folders: /usr, /lib, /etc/ld.so*, /proc, /dev (and /dev/shm), /tmp; and the system
 // files the owner allowed: /bin/sh (git runs it for a push to a local origin), /etc/ssl, /etc/ubuntu-fips and
-// /var/lib/crypto-config (libssl reads them as python starts its hash module). A write-only
+// /var/lib/crypto-config (libssl reads them as python starts its hash module). runtime_probe also allows Node's
+// program load with CONVEYOR_DEPS_NODE, its lock clock calibration and its isolate's initial memory sizing. A write-only
 // open is not a read and is not recorded; a folder only looked at (stat) is not recorded. A path with a newline in it
 // is recorded as an X line with the newline written as \n, so the run is never kept as hermetic. Paths are made
 // absolute and cut of . and .. by their text, not by following links: a link counts as its own path, F even when it
@@ -30,6 +31,9 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#ifdef __GLIBC__
+#include <execinfo.h>
+#endif
 
 static char root[PATH_MAX], tmp[PATH_MAX], out[PATH_MAX];
 static int ready;
@@ -95,11 +99,38 @@ static size_t under(const char *p, const char *dir) {
   return strncmp(p, dir, n) == 0 && (p[n] == 0 || p[n] == '/') ? n : 0;
 }
 
+// Node sizes its heap in node::NewIsolate. Its locks use the CPU clock.
+// A test opening the very same file is still an outside read. Without caller information, keep the X.
+static int runtime_probe(const char *p) {
+#ifdef __GLIBC__
+  const char *name, *file = strrchr(p, '/') + 1;
+  // Bash starts the node on PATH and V8 maps its own code. tc_digest keys on this tool's version.
+  if (!strcmp(file, "node")) {
+    const char *node = getenv("CONVEYOR_DEPS_NODE");
+    char path[PATH_MAX];
+    if (!node || !realpath(node, path) || strcmp(p, path)) return 0;
+    name = "RemapPages";
+  } else if (strcmp(program_invocation_short_name, "node")) return 0;
+  else if (!strcmp(p, "/sys/devices/system/cpu/cpu0/tsc_freq_khz")) name = "NominalCPUFrequency";
+  else if (under(p, "/sys/fs/cgroup") && (!strcmp(file, "memory.max") || !strcmp(file, "memory.high")))
+    name = "_ZN4node10NewIsolateE"; // libuv alone also matches process.constrainedMemory() in a test.
+  else return 0;
+  void *frames[12];
+  int n = backtrace(frames, 12);
+  for (int i = 0; i < n; i++) {
+    Dl_info info;
+    if (!dladdr(frames[i], &info) || !info.dli_sname) continue;
+    if (strstr(info.dli_sname, name) || (!strcmp(file, "node") && !strcmp(info.dli_sname, "execve"))) return 1;
+  }
+#endif
+  return 0;
+}
+
 static int allowed(const char *p) {
   return under(p, "/usr") || under(p, "/lib") || strncmp(p, "/etc/ld.so", 10) == 0 || under(p, "/proc")
          || under(p, "/dev") || under(p, "/tmp") // /dev holds /dev/shm
          || strcmp(p, "/bin/sh") == 0 || under(p, "/etc/ssl") || strcmp(p, "/etc/ubuntu-fips") == 0
-         || under(p, "/var/lib/crypto-config");
+         || under(p, "/var/lib/crypto-config") || runtime_probe(p);
 }
 
 static void emit(char kind, const char *p) {

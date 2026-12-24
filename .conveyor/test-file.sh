@@ -4,7 +4,7 @@
 # .conveyor/test-file.sh <file>` runs that file alone, in the checkout, with the runner of its kind:
 #   conveyor/tests/<name>.test.sh  bash <file>: an engine case file, the cases named in CONVEYOR_SHELL_TEST_CASE; with
 #                                  only cases named that it does not have, its start-up alone (no case)
-#   *.mjs                          node --max-old-space-size=4096 --test <file>, each case named matched whole
+#   *.mjs                          node --max-old-space-size=4096 --test --test-concurrency=1 <file>, each case named matched whole
 #                                  (--test-name-pattern) and each case kept off skipped (--test-skip-pattern)
 #   *.py                           python3 <file> (unittest.main()), or for a unit module under conveyor/pylib/tests/
 #                                  or conveyor/pylib/foreman/tests/ (test_*.py), python3 -S -m unittest <module> from
@@ -67,7 +67,8 @@ case $f in
     args=()
     for c in "${want[@]}"; do args+=("--test-name-pattern=$(casepat "$c")"); done
     for c in "${off[@]}"; do args+=("--test-skip-pattern=$(casepat "$c")"); done
-    cmd=(node --max-old-space-size=4096 --test "${args[@]}" "$f") ;;
+    # One file needs one worker. Let only the test itself query the machine's CPU limit.
+    cmd=(node --max-old-space-size=4096 --test --test-concurrency=1 "${args[@]}" "$f") ;;
   *.py)
     # A Python file in a tests folder that is no test of its own (data or helpers that the test files import, such
     # as golden_snapshot_tests.py): the default test patterns take it for a test file, and run alone it fails on its

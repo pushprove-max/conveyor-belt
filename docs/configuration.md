@@ -947,7 +947,10 @@ These test files always run:
   worktree also do not count: its folder under the common Git folder's `worktrees/`, and the common Git folder
   outside `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
   test accelerator's build in your cache folder also do not count: they set where and how a test runs, not its
-  result.
+  result. The card runner also reads its case list and slot timer. For files run through `test.fileCommand`,
+  Node can load its own program without losing the pass. Node's clock check and initial heap sizing do not
+  count. A test that reads CPU or memory limits still loses its pass. If an outside read prevents Conveyor from keeping a pass,
+  the run log names the test file and the first such path.
   A program that you start by its name looks for itself in each `PATH` folder. A test file that runs through
   `test.fileCommand` under the tracer gets a `PATH` that finds the same programs with no lookup in your home folder,
   and an empty `HOME` of its own. Your config, cache and data folders (`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and
