@@ -216,10 +216,17 @@ EOF
   chmod +x "$TG_BIN/gh"
 }
 
-# A direct gh call in triage would read the issue as the machine login, bypassing the project's profile.
-tg_mainstate() {
+# A direct gh call in triage or split-part reads would bypass the project's profile.
+tg_read() { # <accepted token> <library> <function> [args...]
   (cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
-    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$1" CODE="$SRC" bash -o pipefail -c '. "$CODE/lib/needsask.sh" && mainstate 7')
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$1" CODE="$SRC" bash -o pipefail -c '. "$CODE/lib/$0.sh" && "$@"' "${@:2}")
+}
+
+tg_check_state() { # <accepted token> <sign-in description>
+  local out
+  out=$(tg_read "$1" needsask mainstate 7 2>&1) && [ "$out" = OPEN ] || fail "triage could not read state $2"
+  out=$(tg_read "$1" partwait issuesread state 30 7 2>&1) && jq -e '.["7"].state == "OPEN"' <<<"$out" >/dev/null \
+    || fail "split-part read failed $2"
 }
 
 # Bug caught: GitHub tracker test, issue list, PR list, and bash gh_run used the machine gh login instead of the
@@ -274,7 +281,7 @@ t_trackergithubauthref() {
   [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.number == 7' <<<"$out" >/dev/null \
     || fail "standalone ghlimit.sh ghissue with saved token failed: rc=$rc out=$out"
 
-  out=$(tg_mainstate "$saved" 2>&1) && [ "$out" = OPEN ] || fail "triage could not read state with the saved token"
+  tg_check_state "$saved" "with the saved token"
   [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'GH_TOKEN' ] \
     || fail "expected GH_TOKEN on every gh call for gh-good, got: $(cat "$TG_LOG")"
   ! grep -qF "$saved" "$TG_LOG" || fail "saved token appeared in gh log"
@@ -291,7 +298,7 @@ t_trackergithubauthref() {
     TG_LOG="$TG_LOG" TG_ACCEPT_TOK="" CODE="$SRC" bash -c '. "$CODE/lib/ghlimit.sh" && ghissue 7 fresh' 2>&1); rc=$?
   [ "$rc" = 0 ] && jq -e '.number == 7' <<<"$out" >/dev/null \
     || fail "standalone ghlimit.sh ghissue with no authRef failed: rc=$rc out=$out"
-  out=$(tg_mainstate "" 2>&1) && [ "$out" = OPEN ] || fail "triage could not read state without authRef"
+  tg_check_state "" "without authRef"
   [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'none' ] \
     || fail "expected no GH_TOKEN when authRef is unset, got: $(cat "$TG_LOG")"
 
@@ -314,9 +321,13 @@ t_trackergithubauthref() {
     || fail "gh_run invalid saved token fell back to gh login: $(cat "$TG_LOG")"
 
   : > "$TG_LOG"
-  out=$(tg_mainstate "$saved" 2>&1); rc=$?
+  out=$(tg_read "$saved" needsask mainstate 7 2>&1); rc=$?
   [ "$rc" != 0 ] && [ -z "$out" ] && [ "$(cut -f2 "$TG_LOG")" = GH_TOKEN ] \
     || fail "triage must fail after one refused token without retrying as the machine login"
+
+  : > "$TG_LOG"
+  out=$(tg_read "$saved" partwait issuesread state 30 7 2>&1) && [ "$out" = '{}' ] && [ "$(cut -f2 "$TG_LOG")" = GH_TOKEN ] \
+    || fail "split-part read must omit the unread issue without retrying as the machine login"
 }
 
 # Bug caught (E7, E9): bash ghok() made a live network call for authRef so a failed gh read as signed out, and
