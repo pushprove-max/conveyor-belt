@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+PLANFILINGFAIL='the draft fails a check of its filing:'
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a well-formed model name (OpenCode: opencode:<provider>/<model>, Antigravity: agy slug
 # shape); the effort one that model takes (modeleffs(): an Antigravity model's are those the host's report lists it
@@ -115,9 +116,9 @@ plango() {
   [ -z "${5:-}" ] || { cli=$5 model=$6 effort=$7; }
   [ "${4:-}" = seated ] || planseat "$cli" "$model" "$effort" || return
   # Give a failed check's reason in the next draft's user line or the short resend prompt.
-  [[ $mk != draft && $mk != resend ]] || why=$(jq -r --argjson n "$n" '(.reason // "") as $w
+  [[ $mk != draft && $mk != resend ]] || why=$(jq -r --argjson n "$n" --arg filing "$PLANFILINGFAIL" '(.reason // "") as $w
     | if .draftRun == $n and .state == "failed" and (
-        ($w | startswith("the draft fails a check of its filing:"))
+        ($w | startswith($filing))
         or ($w | startswith("the answer has "))
         or ($w | startswith("its plan block "))
         or ($w | startswith("its issues block "))

@@ -1159,6 +1159,13 @@ Plans:
   batch has valid JSON but the wrong fields or issue count, the turn fails. The next `plan resume` gives the planner that reason
   before the draft's message: "Your last draft failed this check: <reason>. Write the plan and its issues again so
   that this check passes." The chat shows this message as the owner's message of the new turn.
+- `plan recover <id> [--rev <planRev>]` saves a draft that an older filing check rejected.
+  The failed draft must be the last turn. Conveyor reads the answer from `runs/<n>.out` or, if that file
+  is missing, from `events.jsonl`. It starts no paid turn. Conveyor replaces a saved plan or batch
+  only if it can tell that you saved it before the failed turn ended. If either file was saved in
+  the same second or later, recovery leaves both files in place.
+  If you stopped the run, it reached its cost limit or the CLI failed before it finished, use `plan resume`.
+  After recovery, check `draftPoints` in `plan list`. Use `plan edit` to fix a point, then run `plan preflight`.
 - `plan resend <id> [--rev <planRev>]` asks the planner to correct the format of the unreadable answer.
   This paid turn sends only the answer and the format problem. The draft keeps its original decisions and
   mockup. If you changed either, run `plan draft <id>` to use the changes.
@@ -1188,7 +1195,7 @@ Plans:
   plan's `planRev`. `<dollars>` must be a positive number up to `999999.999999`, with up to 6 decimal places. The
   command changes nothing and exits 2 for an invalid amount, a stale `--rev`, a live run or review, or an unfinished
   filing.
-- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan resend`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
+- With `--rev`, `plan step`, `plan mockup`, `plan draft`, `plan recover`, `plan resend`, `plan resume`, `plan stop`, `plan pick`, `plan budget`, `plan review` and `plan preflight` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan shots add <id> <name> <file>` copies a PNG, JPEG or WebP into the plan's `attachments/` folder
   and prints its id. A plan holds up to eight screenshots of up to 5,242,880 bytes each. The next planner

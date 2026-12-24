@@ -102,6 +102,45 @@ plandraftsave() {
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
     && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }
 }
+# Only the old filing refusal proves the CLI finished before the draft was lost. The caller holds the plan lock.
+planrecover() {
+  local d=$PLANS/$1 n cli a why rc end=null usd=null file written ended=''
+  n=$(jq -r --arg filing "$PLANFILINGFAIL" 'select(.state == "failed" and .run == .draftRun and
+    (.reason | startswith($filing))) | .run' "$d/plan.json") || return 1
+  [[ $n =~ ^[1-9][0-9]*$ ]] || { plandie "Plan $1 has no failed filing check to recover."; return; }
+  if [ -e "$d/events.jsonl" ]; then
+    end=$(jq -nc --argjson n "$n" 'first(inputs | select(.run == $n and .kind == "end")
+      | if .state == "failed" then . else error("The draft run did not fail.") end)' "$d/events.jsonl") || return 1
+    [ -n "$end" ] || { plandie "The event log has no end for run $n."; return; }
+    usd=$(jq -c .usd <<<"$end") || return 1
+  fi
+  for file in "$d"/artifacts/decision/{plan,batch}; do
+    [ -e "$file" ] || continue
+    if [ -z "$ended" ]; then
+      ended=$(jq -er '.time | fromdateiso8601' <<<"$end") || { plandie "Cannot read the end time of run $n."; return; }
+    fi
+    written=$(p_mtimens "$file")
+    # The end event has whole seconds. A write in that second could be a later edit.
+    [[ $written =~ ^[0-9]+$ ]] || { plandie "Cannot read the save time of the ${file##*/}."; return; }
+    if (( written / 1000000000 >= ended )); then
+      plandie "The saved ${file##*/} is as new as the end of run $n or newer. Recovery would replace it."
+      return
+    fi
+  done
+  if [ -e "$d/runs/$n.out" ]; then
+    cli=$(jq -r .cli "$d/plan.json") && a=$(plananswer "$cli" "$d/runs/$n.out") || return 1
+  else
+    echo "Run $n has no output file. Reading its answer from events.jsonl." >&2
+    a=$(jq -j --argjson n "$n" 'select(.run == $n and .kind == "text") | .text' "$d/events.jsonl") || return 1
+  fi
+  [[ $a == *[![:space:]]* ]] || { plandie "The log of run $n has no answer."; return; }
+  why=$(plandraftsave "$1" "$n" "$a" "$usd") || {
+    rc=$?
+    if [ "$rc" = 1 ]; then plandie "$PLANNOSAVE" 1; else plandie "$why"; fi
+    return
+  }
+  plansave "$1" '.state = "done" | .reason = null | .incorporatedFindings = .draftFrom.acceptedFindings'
+}
 # <id> [manifest]: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
 # decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
 plandraftof() {
