@@ -207,13 +207,19 @@ case "$1 ${2:-}" in
   'repo view') printf '{"nameWithOwner":"Acme/Alpha","visibility":"PRIVATE"}\n' ;;
   'label list') printf '[{"name":"P1","color":"ff0000","description":"high"}]\n' ;;
   'issue list') printf '[{"number":7,"title":"Hello","body":"same","labels":[{"name":"P1"}],"milestone":null,"createdAt":"2026-12-20T00:00:00Z","stateReason":null}]\n' ;;
-  'issue view') printf '{"number":7}\n' ;;
+  'issue view') printf '{"number":7,"state":"OPEN"}\n' ;;
   'pr list') printf '[{"number":12,"title":"PR","state":"OPEN"}]\n' ;;
   'api graphql') printf '{"data":{"repository":{"nameWithOwner":"Acme/Alpha","issues":{"nodes":[{"number":7,"body":"same","authorAssociation":"OWNER","author":{"login":"o"},"editor":{"login":"e"},"parent":null,"subIssues":{"nodes":[]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}\n' ;;
   *) echo "unexpected gh args: $*" >&2; exit 1 ;;
 esac
 EOF
   chmod +x "$TG_BIN/gh"
+}
+
+# A direct gh call in triage would read the issue as the machine login, bypassing the project's profile.
+tg_mainstate() {
+  (cd "$TG_REPO" && env -u CONVEYOR_MAIN -u GH_TOKEN -u GH_ENTERPRISE_TOKEN PATH="$TG_BIN:$PATH" HOME="$TG_HOME" XDG_CONFIG_HOME="$TG_XDG" \
+    TG_LOG="$TG_LOG" TG_ACCEPT_TOK="$1" CODE="$SRC" bash -o pipefail -c '. "$CODE/lib/needsask.sh" && mainstate 7')
 }
 
 # Bug caught: GitHub tracker test, issue list, PR list, and bash gh_run used the machine gh login instead of the
@@ -268,6 +274,7 @@ t_trackergithubauthref() {
   [ "$rc" = 0 ] && [[ $out != *"$saved"* ]] && jq -e '.number == 7' <<<"$out" >/dev/null \
     || fail "standalone ghlimit.sh ghissue with saved token failed: rc=$rc out=$out"
 
+  out=$(tg_mainstate "$saved" 2>&1) && [ "$out" = OPEN ] || fail "triage could not read state with the saved token"
   [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'GH_TOKEN' ] \
     || fail "expected GH_TOKEN on every gh call for gh-good, got: $(cat "$TG_LOG")"
   ! grep -qF "$saved" "$TG_LOG" || fail "saved token appeared in gh log"
@@ -284,6 +291,7 @@ t_trackergithubauthref() {
     TG_LOG="$TG_LOG" TG_ACCEPT_TOK="" CODE="$SRC" bash -c '. "$CODE/lib/ghlimit.sh" && ghissue 7 fresh' 2>&1); rc=$?
   [ "$rc" = 0 ] && jq -e '.number == 7' <<<"$out" >/dev/null \
     || fail "standalone ghlimit.sh ghissue with no authRef failed: rc=$rc out=$out"
+  out=$(tg_mainstate "" 2>&1) && [ "$out" = OPEN ] || fail "triage could not read state without authRef"
   [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'none' ] \
     || fail "expected no GH_TOKEN when authRef is unset, got: $(cat "$TG_LOG")"
 
@@ -304,6 +312,11 @@ t_trackergithubauthref() {
     || fail "gh_run invalid saved token failed: rc=$rc out=$out"
   [ "$(cut -f2 "$TG_LOG" | sort -u)" = 'GH_TOKEN' ] \
     || fail "gh_run invalid saved token fell back to gh login: $(cat "$TG_LOG")"
+
+  : > "$TG_LOG"
+  out=$(tg_mainstate "$saved" 2>&1); rc=$?
+  [ "$rc" != 0 ] && [ -z "$out" ] && [ "$(cut -f2 "$TG_LOG")" = GH_TOKEN ] \
+    || fail "triage must fail after one refused token without retrying as the machine login"
 }
 
 # Bug caught (E7, E9): bash ghok() made a live network call for authRef so a failed gh read as signed out, and
