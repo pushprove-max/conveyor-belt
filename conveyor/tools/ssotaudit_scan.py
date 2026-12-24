@@ -777,15 +777,21 @@ def _py_call_name(call, imports):
     return '.'.join(reversed(parts))
 
 
-def _py_imports(tree):
+def _py_imports(tree, package=()):
     imports = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
                 imports[a.asname or a.name.split('.')[0]] = a.name if a.asname else a.name.split('.')[0]
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module
+            if node.level:
+                if node.level > len(package):
+                    continue
+                parent = '.'.join(package[:len(package) + 1 - node.level])
+                module = f'{parent}.{module}' if module else parent
             for a in node.names:
-                imports[a.asname or a.name] = f'{node.module}.{a.name}'
+                imports[a.asname or a.name] = f'{module}.{a.name}'
     return imports
 
 

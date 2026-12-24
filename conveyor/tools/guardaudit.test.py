@@ -170,6 +170,15 @@ other.setup_rules("delete", [])
         self.assertEqual(conflict['actual'], 'save')
         self.assertEqual(hit['symbol'], 'server.base.setup_rules:action')
 
+    def test_relative_import_binds_presets_call_to_routes_folder(self):
+        root = Path(__file__).resolve().parents[2]
+        caller = 'conveyor/pylib/control/presets.py'
+        files = [source(path, (root / path).read_text())
+                 for path in (caller, 'conveyor/pylib/control/routes.py')]
+        literals = [(key, value) for kind, key, value, site in audit._sites(files)
+                    if kind == 'literal' and site['path'] == caller]
+        self.assertIn(('conveyor.pylib.control.routes.folder:home', ''), literals)
+
     def test_bare_field_names_do_not_join_independent_flows(self):
         guards = source('rules.py', '''
 if kind not in ('add', 'create'): reject()

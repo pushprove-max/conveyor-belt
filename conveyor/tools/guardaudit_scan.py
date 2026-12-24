@@ -206,7 +206,7 @@ def _branch_route(node):
 
 def _python_flows(tree, module, functions):
     """Bind a guard to its handler, environment read or direct function argument."""
-    imports = _py_imports(tree)
+    imports = _py_imports(tree, module.split('.')[:-1])
     contexts = {}
     calls = defaultdict(list)
 
