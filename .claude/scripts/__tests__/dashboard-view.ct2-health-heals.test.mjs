@@ -419,7 +419,7 @@ test('Health renders Conveyor version checks when conveyorUpdate is present and 
 
   const dDrift = full();
   health(dDrift).conveyorUpdate = { ...cu, board: { version: '1.59.0', commit: SHA_PIN }, drift: true };
-  const wDrift = page(dDrift);
+  const wDrift = page(dDrift, { list: ['health', 'board'] });
   assert.equal(Number(panel(wDrift, 'health').dataset.faults), faultsWithoutDrift + 1, 'drift adds 1 warning fault');
   assert.match(dd(wDrift, 'Host / Board drift').textContent, /Version mismatch/);
   assert.equal(dd(wDrift, 'Host / Board drift').querySelector('button[data-act="update-sync-board"]'), null, 'non-admin sees no Sync Board button');
@@ -478,7 +478,10 @@ test('⌘K Rollback/Pin and Health update buttons open Versions modal and post r
   const posts = [];
   const d = full();
   health(d).conveyorUpdate = cu;
-  const w = page(d, { before: 'window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: "viewer", role: "member" }) };' });
+  const w = page(d, {
+    list: ['health', 'board'],
+    before: 'window.meReply = { ok: true, status: 200, json: () => Promise.resolve({ user: "viewer", role: "member" }) };',
+  });
   const origFetch = w.fetch;
   w.fetch = (url, init = {}) => {
     const u = String(url);
