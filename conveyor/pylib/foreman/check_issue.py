@@ -13,8 +13,8 @@ a `## Done when` section with a bullet (issueform, lib/issueform.sh), and, in a 
 a `Mockup lines:` line or a `## Controls` section, a `## Data` section that names each writer in the target checkout
 (filing_data.issue_no_data, _data_main). Each failed check prints the hook's refusal text,
 which names the section, on stderr; exit 1 when one fails, and when the fence reader refuses the body (its text names
-the line). The file is read by the hook's body_read: a path, or a link, that ends outside $TMPDIR (/tmp when it is not
-set) and the repository (CONVEYOR_MAIN) is refused, as is a file in a folder below them that is another user's or
+the line). The hook's body_read refuses a path or link that ends outside $TMPDIR (/tmp when unset), the user's Claude
+scratch folder and the repository (CONVEYOR_MAIN), as well as a file in a folder below them that is another user's or
 writable by another user, a file that is not a readable regular file or that is over BODY_MAX bytes: exit 2, and 2 for
 a wrong argument too. Exit 0 when the body passes."""
 import os

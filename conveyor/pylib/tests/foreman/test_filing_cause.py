@@ -295,6 +295,32 @@ class Races(Base):
 
 
 class Limits(Base):
+    def test_claude_scratch_outside_tmpdir(self):
+        # Claude writes outside TMPDIR. Trusting the whole temp parent would also admit other users and links out.
+        uid = os.geteuid()
+        parents = tuple(self.t + p for p in filing_cause.CLAUDE_PARENTS)
+        with mock.patch.object(filing_cause, "CLAUDE_PARENTS", parents), mock.patch.dict(os.environ, TMPDIR=self.out):
+            for parent in (self.t + "/private/tmp", self.tmp):
+                folder = f"{parent}/claude-{uid}"
+                os.makedirs(folder + "/session", mode=0o700)
+                os.chmod(folder, 0o700)
+                body = folder + "/session/body.md"
+                self.write(body, GOOD)
+                f = self.read(f"gh issue create --title t --body-file {body}")
+                self.assertEqual((f.refuse, f.dw), ("", GOOD), body)
+            os.chmod(folder, 0o775)
+            self.unread(body, f"the folder {folder}, ")
+            os.chmod(folder, 0o700)
+            os.environ["TMPDIR"] = parent
+            other = f"{parent}/claude-{uid + 1}"
+            os.mkdir(other)
+            self.write(other + "/body.md", GOOD)
+            self.unread(other + "/body.md", "your Claude scratch folder")
+            with mock.patch.object(os, "geteuid", return_value=uid + 1):
+                self.unread(other + "/body.md", f"the folder {other}, ")
+            os.symlink(self.d + "/body.md", folder + "/link.md")
+            self.unread(folder + "/link.md", "your Claude scratch folder")
+
     def test_sizes(self):
         # A file of exactly BODY_MAX bytes is read whole, an empty one as empty, one byte over is refused by its size.
         self.write(self.tmp + "/max.md", "x" * MAX)

@@ -731,11 +731,14 @@ refused too, and the refusal names the line: a `#` or `##` line in it before a b
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section with at least 20 real characters when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
 body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls, and,
-when the body has a `Mockup lines:` line or a `## Controls` section, the `## Data` section (see below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
-repository, also when a symlink points out of them, and a file larger than 262,144 bytes. It also refuses a file in a
-folder below the temporary folder or the repository that is not yours, or that your group can write to, also when it
-is your own group (`id -g`): another user can be in it. It also refuses the file when its path names a different file
-after the check than the one it read.
+when the body has a `Mockup lines:` line or a `## Controls` section, the `## Data` section (see below).
+Put the file in the temporary folder (`$TMPDIR`), the repository or your Claude scratch folder
+(`/private/tmp/claude-<uid>` or `/tmp/claude-<uid>`, where `id -u` gives your uid).
+The Foreman refuses a symlink in the temporary folder or the repository that points outside all three locations.
+The Foreman refuses a file in another user's scratch folder or a link that leaves your scratch folder.
+You must own the scratch folder and each folder below any of these locations on the way to the file.
+Only you may write to those folders. Even your own group can have other members.
+The Foreman refuses a file larger than 262,144 bytes or a path that names a different file after the check.
 
 The filing check reads a filing command only in one of two forms, each one plain command with nothing before or
 after it:
