@@ -172,7 +172,7 @@ process.stdout.write(JSON.stringify(out));
 
 class HealsSsotToSuiteFileContract(unittest.TestCase):
     def _run_heals_ssot(self, cases):
-        js_path = os.path.join(ROOT, '.claude', 'dashboard', 'parts', 'heals-ssot.js')
+        js_path = os.path.join(ROOT, '.claude', 'dashboard', 'parts')
         driver = r'''
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -181,10 +181,14 @@ const parts = {};
 const win = {
   DASH_APP: {
     part: (name, fn) => { parts[name] = fn; },
+    use: (name, shared) => parts[name](shared),
     filingLimits: { title: Number(titleMax), body: Number(bodyMax), said: 300 },
   },
 };
-vm.runInContext(fs.readFileSync(jsPath, 'utf8'), vm.createContext({ window: win, Uint16Array }));
+const cx = vm.createContext({ window: win, Uint16Array });
+for (const file of ['heals-codeaudit.js', 'heals-ssot.js']) {
+  vm.runInContext(fs.readFileSync(require('node:path').join(jsPath, file), 'utf8'), cx);
+}
 const ssot = parts['heals-ssot']();
 const runId = '0123456789ab';
 const out = JSON.parse(rawCases).map((c) => {

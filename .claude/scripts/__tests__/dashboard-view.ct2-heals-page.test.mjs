@@ -642,6 +642,36 @@ const SSOT_FINDING = (pairId, condition, extra = {}) => ({
   status: 'Open', writtenAt: new Date(T0 - MIN).toISOString(), ...extra,
 });
 
+test('SSOT Drift: a second audit with the same finding ID cannot inherit the SSOT draft or queue button', () => {
+  const w = v2({ tab: 'selfheals' }), ctx = coreOf(w), { h } = ctx;
+  const panes = { ssot: h('div'), guard: h('div') };
+  const deps = {
+    S: { ctx, parts: { panes } }, h, cards: w.DASH_APP.use('heals-cards'),
+    patch: (box, nodes) => box.replaceChildren(...nodes),
+    said: (el, text) => { el.textContent = text; return el; },
+  };
+  const ssot = w.DASH_APP.use('heals-ssot', deps);
+  const guard = w.DASH_APP.use('heals-codeaudit', { deps, cfg: {
+    key: 'guard', prefix: 'guard', name: 'Guard', title: 'Guard Conflicts', left: 'Guard',
+    conditions: [], callouts: true, forceHeld: true,
+  } });
+  const f = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged');
+  const m = { lists: [{ repo: 'sample', ssot: { open: [f] },
+    guard: { open: [{ ...f, trigger: 'Empty input', effect: 'Refused' }] } }] };
+  ssot.draw(m, true);
+  const title = panes.ssot.querySelector('[data-act="ssot-edit-title"]');
+  title.value = 'SSOT draft';
+  title.dispatchEvent(new w.Event('input'));
+  guard.draw(m, true);
+  assert.equal(panes.guard.querySelector('[data-act="guard-edit-title"]').value, f.card.title);
+  assert.equal(panes.guard.querySelectorAll('.sh-ssot-quote-pane').length, 1);
+  assert.match(panes.guard.textContent, /Trigger: Empty input.*Effect: Refused/);
+  assert.ok(panes.guard.querySelector('[data-act="guard-file-held"]'));
+  assert.equal(panes.guard.querySelector('[data-act="guard-file-queue"]'), null);
+  ssot.draw(m, true);
+  assert.equal(panes.ssot.querySelector('[data-act="ssot-edit-title"]').value, 'SSOT draft');
+});
+
 // Bug it catches (#3672): SSOT Drift failed to render open findings, update the ribbon badge, filter by condition,
 // highlight differing quote lines, edit/file cards with two-click spend confirm and partial-failure handling,
 // dismiss/restore findings, show truncated-coverage banner, or display Verified/Still present/Could not verify folds.

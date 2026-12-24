@@ -118,10 +118,10 @@ def pattern_scan_model_ok(x):
     return effort in PS_EFFORTS.get(cli, ()) and _base.MODEL.fullmatch(model) is not None
 
 
-def ps_area_ok(x):
+def ps_area_ok(x, pattern=PS_PATH):
     """--area: never from / or -, no empty, . or .. part (a trailing / is kept, as the host takes it), nor .. anywhere:
     no way out of the checkout."""
-    return PS_PATH.fullmatch(x) is not None and x[0] not in '/-' and '..' not in x and '//' not in x and '.' not in x.split('/')
+    return pattern.fullmatch(x) is not None and x[0] not in '/-' and '..' not in x and '//' not in x and '.' not in x.split('/')
 
 
 def ps_diff_ok(x):
@@ -139,7 +139,8 @@ def ps_since_ok(x):
 
 
 PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--source': PS_SOURCES.__contains__, '--model': pattern_scan_model_ok}
-SSOT_FLAGS = {'--area': ps_area_ok, '--model': pattern_scan_model_ok}
+SSOT_PATH = re.compile(r'[A-Za-z0-9_./[\]-]{1,200}')
+SSOT_FLAGS = {'--area': lambda x: ps_area_ok(x, SSOT_PATH), '--model': pattern_scan_model_ok}
 # What each flag takes, as the checks above read it (PS_PATH, PS_SIDE, PS_SINCE and the ps_*_ok() checks): the 400
 # of a value they refuse says it (ps_fault()).
 PS_TAKES = {'--since': 'all, <N>d with N from 1 to 3650, or a commit or tag of 1 to 120 letters, digits and _ . / -, from a letter or digit, with no ..',
@@ -160,7 +161,8 @@ def _flags_fault(v, flags):
         if k in seen:
             return f'{k} goes once; nothing ran'
         if not flags[k](x):
-            return f'{k} takes {PS_TAKES[k]}; nothing ran'
+            extra = ' (brackets are also allowed)' if flags is SSOT_FLAGS and k == '--area' else ''
+            return f'{k} takes {PS_TAKES[k]}{extra}; nothing ran'
         seen.add(k)
     return '--since and --diff do not go together; nothing ran' if {'--since', '--diff'} <= seen else None
 

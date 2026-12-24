@@ -112,7 +112,7 @@ test('app.js: DASH_APP.NO_ANSWER is the single source of the no-answer wording a
   // Guard every file under .claude/dashboard/ so no inline copy or local NO_ANSWER constant slips back in.
   const copies = dashFiles().filter((f) => f !== 'app.js' && read(f).includes(expected));
   assert.deepEqual(copies, [], 'literal no-answer wording must appear only in app.js');
-  for (const partFile of ['parts/heals-check.js', 'parts/heals-ssot.js', 'parts/release-notes.js']) {
+  for (const partFile of ['parts/heals-check.js', 'parts/heals-codeaudit.js', 'parts/heals-ssot.js', 'parts/release-notes.js']) {
     assert.doesNotMatch(read(partFile), /\bconst\s+NO_ANSWER\b/, `${partFile} must not declare its own NO_ANSWER`);
   }
 });

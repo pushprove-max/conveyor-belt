@@ -84,6 +84,8 @@ class SsotAuditControls(unittest.TestCase):
         body_ml = "Line one with 'quotes'\n\tindented()\n## Done when\n- Consolidated"
         cases = (
             (act('ssot-audit'), ['testaction', 'ssot-audit']),
+            # Brackets in a route directory must reach the host literally.
+            (act('ssot-audit', '--area', 'app/[slug]'), ['testaction', 'ssot-audit', '--area', 'app/[slug]']),
             (act('ssot-audit', '--area', 'conveyor/lib', '--model', 'claude:claude-opus-5-5:high'),
              ['testaction', 'ssot-audit', '--area', 'conveyor/lib', '--model', 'claude:claude-opus-5-5:high']),
             (act('ssot-audit-stop', self.RUN), ['testaction', 'ssot-audit', 'stop', self.RUN]),

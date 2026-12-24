@@ -11,11 +11,24 @@ import vm from 'node:vm';
 const load = (f) => readFileSync(new URL(`../../dashboard/parts/${f}`, import.meta.url), 'utf8');
 const parts = {}, win = { DASH_APP: { part: (name, fn) => { parts[name] = fn; }, filingLimits: { title: 200, body: 2500, said: 300 } } };
 const cx = vm.createContext({ window: win, Uint16Array });
+win.DASH_APP.use = (name, shared) => parts[name](shared);
+vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 const ssot = parts['heals-ssot']();
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const RUN = '0123456789ab';
+
+test('a held-only audit cannot queue or change SSOT priorities and filing mode', () => {
+  const other = parts['heals-codeaudit']({ cfg: {
+    name: 'Guard', forceHeld: true, conditions: [{ label: 'Diverged', priority: 'P0' }],
+  } });
+  const args = (pane) => plain(pane.buildFileArgs(RUN, [{ cardN: 1 }], { mode: 'queue' }).args);
+  assert.deepEqual(args(other), [RUN, '--cards', '1', '--held']);
+  assert.deepEqual(args(ssot), [RUN, '--cards', '1', '--queue']);
+  assert.equal(other.defaultPrio('Diverged'), 'P0');
+  assert.equal(ssot.defaultPrio('Diverged'), 'P1');
+});
 const P1 = 'diverged-contract:1111111111111111';
 const P2 = 'wrapper-bypass:2222222222222222';
 const P3 = 'duplicate-helper:3333333333333333';
@@ -286,6 +299,7 @@ test('formatRunNote, shouldClearStartNote, and validateArea format status notes,
   assert.deepEqual(plain(ssot.validateArea('   ')), { ok: true, area: '' });
   assert.deepEqual(plain(ssot.validateArea(' src/api ')), { ok: true, area: 'src/api' });
   assert.deepEqual(plain(ssot.validateArea('src/api/')), { ok: true, area: 'src/api/' });
+  assert.deepEqual(plain(ssot.validateArea('app/[slug]')), { ok: true, area: 'app/[slug]' });
   for (const bad of ['/etc/passwd', '-flag', 'src/../etc', 'src//api', 'src/./api', '.', 'src/has space', 'a'.repeat(201)]) {
     assert.equal(ssot.validateArea(bad).ok, false, `must reject invalid area ${bad}`);
   }
