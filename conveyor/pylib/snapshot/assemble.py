@@ -56,7 +56,7 @@ from .metrics import guardwindows
 from .rellimit import held as relheld
 from .rellimit import rellimit
 from .testfiles import testowners
-from .upnext import upnext
+from .upnext import pending, resumedsplits, upnext
 
 USAGE = "usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>..."
 # The keys that name a path: in the daemon each is checked with its mine().
@@ -204,23 +204,49 @@ def guarded(f, c, iss, lines):
     return out
 
 
-def pickall(f, c, iss, k):
-    """upnext <issues> '' all: the whole pick list, from what health reads of the records, after the ended list's
-    lines and the landed list's; None when it cannot be read (upall null)."""
+def issueinputs(iss):
+    return [cards.drop(x, "readAt") for x in iss] if iss is not None else None
+
+
+def keptpicks(f, c, iss, k, ended, area, fu, builtl):
+    """Keep the pick lists under the records and the live decisions that upnext and the Board lists read."""
+    if iss is None:
+        return None, None, None, None, None
+    rw = relwait(f, iss, c, k)
+    unread = (None, rw, None, None, None)
     if not isinstance(c, dict):
-        return None
+        return unread
     try:
         o = {"mode": "", "all": "all", "ctl": c, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
-             "fu": f.text("labels.followup"), "prio": f.get("labels.priorities"), "area": f.text("labels.areaPrefix"),
-             "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": f.text("labels.built"),
+             "fu": fu, "prio": f.get("labels.priorities"), "area": area,
+             "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": builtl,
              "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
         r, old = healthrun.recs(f, k)
-        cs = records.loads((k.ended or "").split("\n")) + records.landedtsv(f) + r
+        landed = records.landedtsv(f)
+        cs = ended + landed + r
         o["off"] = parts.offlanded(f, [x["sha"] for x in cs if isinstance(x, dict) and x.get("issue") == 0
                                        and x.get("step") == "landed" and isinstance(x.get("sha"), str)])
-        return upnext(iss, cs, old, o)
+        # Only the local hour affects survey eligibility. Hash the source lines instead of encoding every card.
+        labelled = issues.labelled(f, builtl) if any(builtl in cards.labels(x) for x in iss) else {}
+        # A fresh read matters only when it clears a follow-up or resumed split wait.
+        resumed = resumedsplits(cs + old)
+        waits = [cards.filingnow(cs, cards.readat(iss)), [pending(resumed, x) for x in iss]]
+        h = hashlib.sha256(enc([issueinputs(iss), waits, {**o, "now": time.localtime(o["now"]).tm_hour}, rw, landed, labelled,
+                                testkeys.stats(testkeys.engine(f))]).encode("utf-8", "surrogateescape"))
+        for text in (k.ended or "", "\n".join(k.cards), "\n".join(k.retried)):
+            h.update(b"\0")
+            h.update(text.encode("utf-8", "surrogateescape"))
     except (PackError, JqError, TypeError, AttributeError, OSError):
-        return None
+        return unread
+
+    def make():
+        try:
+            ua = upnext(iss, cs, old, o)
+        except (PackError, JqError, TypeError, AttributeError, OSError):
+            return None
+        return picklists(ua, rw, area, fu, iss, builtl, labelled)
+
+    return parts.keyed(f, "picks", h.hexdigest(), make) or unread
 
 
 def relwait(f, iss, c, k):
@@ -242,24 +268,18 @@ def relwait(f, iss, c, k):
     return {"issues": rl.get("issues"), "cards": alt(rl.get("cards"), []), "version": v}
 
 
-def picklists(f, c, iss, k, area, fu, builtl):
-    """(upall, rw, queue, next, built) of the open issues; each None when they are not listed."""
-    if iss is None:
-        return None, None, None, None, None
-    ua = pickall(f, c, iss, k)
-    rw = relwait(f, iss, c, k)
+def picklists(ua, rw, area, fu, iss, builtl, labelled):
+    """The queue and next picks under the current release hold."""
     try:
         q = cards.queue(ua, rw, area, fu)
     except JqError:
         q = None
     try:
         nx = cards.nextup(ua, rw)
-        bl = None if ua is None else cards.built(iss, builtl, {})
-        if bl:
-            bl = cards.built(iss, builtl, issues.labelled(f, builtl))
+        bl = cards.built(iss, builtl, labelled)
     except JqError:
         nx = bl = None
-    return ua, rw, q, nx, bl
+    return [ua, rw, q, nx, bl]
 
 
 def tacards(f):
@@ -424,7 +444,6 @@ def inputs(f, err):
         return None
     lv = {"live": livefiles.live(f.cards), "proof": livefiles.proofs(f.cards), "testout": livefiles.testouts(f.cards)}
     h = healthrun.health_(f, k, c, iss, host, lv, pool)
-    old = rowsio.rows(k.retried, cst)
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
     with procs.stage("archive"):
@@ -432,7 +451,7 @@ def inputs(f, err):
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
     redtitles, reds = livefiles.redtitles(f.path("MAINRED"))
     movedout = f.o.get("movedout") or ""
-    al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
+    al = rowsio.withlive(allrows, rowsio.rows(k.retried, cst), models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     every, wait = f.tun("sample"), closewait(f)
     if not isnum(every) or not isnum(wait):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
@@ -441,13 +460,14 @@ def inputs(f, err):
         pc, pr, pricedok, cache, codehash = pricecards(f, al, every, yes)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
-    ua, rw, q, nx, bl = picklists(f, c, iss, k, area, fu, builtl)
-    onm, soff = parts.onmain(f, rows, records.loads((k.ended or "").split("\n")))
+    ended = records.loads((k.ended or "").split("\n"))
+    ua, rw, q, nx, bl = keptpicks(f, c, iss, k, ended, area, fu, builtl)
+    onm, soff = parts.onmain(f, rows, ended)
     ht = int(fromdate(h["time"]))
     day, since, prev, t0d, t0w, t0p = parts.days(ht)
     # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept
     # under theirs: the tests part and the flaky list read them.
-    ks = testkeys.keys(f, k, c, since)
+    ks = testkeys.keys(f, k, c, since, issueinputs(iss))
     defs, refs = parts.keyed(f, "owners", ks.owners, lambda: list(testowners(f)))
     np_, pnm = parts.noprice(f)
     folder, pn = writenotes(f, pnm)

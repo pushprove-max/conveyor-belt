@@ -186,7 +186,7 @@ const win = {
   },
 };
 const cx = vm.createContext({ window: win, Uint16Array });
-for (const file of ['heals-codeaudit.js', 'heals-ssot.js']) {
+for (const file of ['heals-quotes.js', 'heals-codeaudit.js', 'heals-ssot.js']) {
   vm.runInContext(fs.readFileSync(require('node:path').join(jsPath, file), 'utf8'), cx);
 }
 const ssot = parts['heals-ssot']();

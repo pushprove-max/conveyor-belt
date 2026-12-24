@@ -720,6 +720,10 @@ reason names that subtype after `session did not end clean:`. Under it are the l
 each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential. When the
 repository is public on GitHub, it also leaves out each line that the privacy check's patterns find.
 
+When Conveyor has no other cause to name, it shows the CLI's last error after `session failed (exit <n>):`.
+The error fits on one line of up to 300 characters. Conveyor reads it from an error event. It ignores the
+session's own answer. If Codex asks for a hardware key, the card stays blocked. Retry it after you sign in.
+
 Sometimes the shell loses the exit status of a build or fix session that ended. If the session's result says that it
 finished, the card goes on to review. If the session failed, the reason `session failed (exit <n>)` (on Antigravity,
 `agy session failed (exit <n>)`) shows the shell's message on the line `the shell said: <message>`, above the last
@@ -741,7 +745,8 @@ When the engine cannot run the Done-when check, the reason names the step that f
 of what that step printed, for example `the engine could not run the Done-when check: names: exit 4: <its output>`.
 All of that output is in the same kept folder, as `<card>.dwerr`.
 
-When the cause is the sign-in (it expired, it is missing or it was refused), the reason says so and what to run, for
+If Codex says it could not refresh the access token or asks you to sign in again, Conveyor treats that error as
+a refused sign-in. When the sign-in expired, is missing or was refused, the reason says so and what to run, for
 example `build: Claude Code's own sign-in expired`, then `run claude /login (or set up the proxy route), then conveyor.sh
 control resume`. A session through a proxy or the API names that route and its base URL instead, for example
 `build: the proxy at http://localhost:4141 refused the call`, with the proxy's answer below. The loop pauses at that first card, so the next cards do not fail in the same way. Cards that already
@@ -1547,6 +1552,12 @@ progress, and previous results stay visible below. When open candidates exceed t
 the dossier byte limit, a truncated-coverage banner states how many candidate groups were judged out of the total,
 notes that groups beyond the limit were not reviewed yet, and lists skipped file counts.
 
+The Board shows up to 200 open, 100 dismissed and 100 filed findings per audit. When a list fills up, the Board
+keeps the most recently updated findings and shows how many you can see out of the total. The ribbon counts
+all open findings. The Board shows up to 1,024 characters per quote and 3,000 per card body.
+If you see only part of a body, the title and body are read-only. Filing uses the full original card.
+For the full SSOT findings, see `testactions/ssot/findings.json` in the state folder.
+
 Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
 split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &
 edit card** panel, edit **Title**, **Priority**, and **Body** and file a card with two-click **File held** or **File &
@@ -1915,6 +1926,7 @@ it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Fla
 
 When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
 block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
+For a failed session, Conveyor also compares the full error shown after `session failed (exit <n>):`.
 Blocks from the Done-when check are compared by the first failure listed after the opening words, not by the opening
 words themselves: a missing item line, an unnamed mark, or the start of a not-met reason (`conveyor/README.md`,
 Repeat issues).

@@ -12,6 +12,7 @@ const load = (f) => readFileSync(new URL(`../../dashboard/parts/${f}`, import.me
 const parts = {}, win = { DASH_APP: { part: (name, fn) => { parts[name] = fn; }, filingLimits: { title: 200, body: 2500, said: 300 } } };
 const cx = vm.createContext({ window: win, Uint16Array });
 win.DASH_APP.use = (name, shared) => parts[name](shared);
+vm.runInContext(load('heals-quotes.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 const ssot = parts['heals-ssot']();
@@ -32,6 +33,29 @@ test('a held-only audit cannot queue or change SSOT priorities and filing mode',
 const P1 = 'diverged-contract:1111111111111111';
 const P2 = 'wrapper-bypass:2222222222222222';
 const P3 = 'duplicate-helper:3333333333333333';
+
+test('title edits cannot file a cut body from a finding or a batch run card', () => {
+  const card = { title: 'Original', body: 'Preview…', bodyCut: true };
+  const run = { id: RUN, cards: [{ ...card, pairId: P2, n: 2 }] };
+  const items = [{ pairId: P1, scanId: RUN, cardN: 1, card }, { pairId: P2 }];
+  const info = ssot.cardFileInfo(items[0], run);
+  assert.match(ssot.buildFileArgs(RUN, [{ ...info, title: 'Edited', body: card.body }]).error, /without edits/);
+  const [{ entries }] = ssot.groupBatchByScan(items, run).groups;
+  const original = ssot.buildFileArgs(RUN, entries, { batch: true });
+  assert.deepEqual(plain(original.args), [RUN, '--cards', '1,2', '--batch']);
+  entries.find(e => e.cardN === 2).title = 'Edited';
+  assert.match(ssot.buildFileArgs(RUN, entries, { batch: true }).error, /without edits/);
+});
+
+test('capped counts retain hidden rows when a visible finding moves to dismissed', () => {
+  const data = ssot.normalizeSsot({ open: [{ pairId: P1 }, { pairId: P2 }], openTotal: 350,
+    dismissed: [{ pairId: P3 }], dismissedTotal: 125, filed: [{ pairId: 'other' }], filedTotal: 105 });
+  const local = { dismissed: new Map([[P1, { why: 'intentional' }]]), restored: new Set(), filed: new Map() };
+  const moved = ssot.applyLocal(data, local);
+  assert.equal(ssot.auditLabel(moved, 'open'), '1 of 349');
+  assert.equal(ssot.auditLabel(moved, 'dismissed'), '2 of 126');
+  assert.equal(ssot.auditLabel(moved, 'filed'), '1 of 105');
+});
 
 // Bug it catches: malformed or missing ssot payloads crashed the view, or open findings rendered out of wave order
 // (Diverged -> Bypass -> Exact copy) or leaked across condition filters.

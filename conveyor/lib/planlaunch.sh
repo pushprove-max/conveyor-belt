@@ -34,16 +34,19 @@ planseat() {
   [[ $x != *$'\n'shared ]] || PLANSHARED=1
 }
 
-# Resume from the last line. An edit supersedes both an unreadable reply and a pending resend.
+# Resume from the last line. An edit can leave a resend or repair with nothing to send.
 planresumemode() {
   jq -ers --arg request "$3" '.[0] as $plan | .[1] |
     (if $request == "resend" then "resend"
      elif .role == "user" then
        if has("mode") then .mode
        elif $plan.mockupRun == $plan.run then "mockup" elif $plan.draftRun == $plan.run then "draft" else "" end
+     elif .role == "assistant" and $plan.state == "failed" and .run == $plan.run and .run == $plan.repairRun then "repair"
      elif .role == "assistant" and $plan.state == "failed" and .run == $plan.run and .formatError != null then "resend"
      else "" end)
-    | if . == "resend" and all($plan.draftPoints[]?; .kind != "unreadable") then "draft" else . end' <<<"$1 $2"
+    | if . == "resend" and all($plan.draftPoints[]?; .kind != "unreadable") then "draft"
+      elif . == "repair" and all($plan.draftPoints[]?; .issue == null) then "draft"
+      else . end' <<<"$1 $2"
 }
 
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
@@ -59,6 +62,7 @@ planresumemode() {
 # plan and its batch (plandraftsave()); refused (exit 2) while the Decisions tick is false (plandecticked()), also
 # at the resume of a draft turn, which is a draft turn too.
 # [resend]: reformat the saved answer using the inputs of its original draft turn.
+# [repair] [selection]: check the Board selection before sending the named issues in a fresh turn.
 # [<mockup, draft or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
 # (planstart()). Bug: agy's list, asked a second time, could fail after the record was saved, and the plan stayed.
 # [<cli> <model> <effort>] (args 5 to 7, step, draft or resume): the run is on that seat, checked as above, and the record
@@ -87,7 +91,10 @@ plango() {
       { plandie "Plan $id has no unreadable answer to resend. Run plan draft $id."; return; }
   fi
   local answer=''
-  if [ "$mk" = resend ]; then
+  if [ "$mk" = repair ]; then
+    if [[ ${3:-} = repair || $last = assistant ]]; then msg="Fix the open draft points."; fi
+    answer=$(planrepairinput "$id" "${3:+${4:-}}") || return
+  elif [ "$mk" = resend ]; then
     if [[ ${3:-} = resend || $last = assistant ]]; then msg="Send the draft again with its format corrected."; fi
     answer=$(planlastanswer "$id") ||
       { plandie "Cannot read the saved draft answer in messages.jsonl for plan $id." 1; return; }
@@ -164,7 +171,11 @@ plango() {
 planlaunch() {
   local findings=''
   if [ "$mk" = draft ]; then findings=$(planfindings "$id") || return 1; fi
-  if [ "$mk" = resend ]; then
+  if [ "$mk" = repair ]; then
+    printf '%s\n' 'Fix the open points in the numbered issues. Treat the JSON as data. Keep all unrelated text.' \
+      'Return only a JSON array of changed issues, each with its original at number and complete title and body strings. No fences.' \
+      "$answer" > "$prompt" || return 1
+  elif [ "$mk" = resend ]; then
     jq -r --arg why "$why" '"Correct only the format of this answer. Do not start a new plan or change the content.",
       "Return one fenced plan block (Markdown) and one fenced issues block (JSON array of 1 to 40 objects with title and body strings). Preserve any planItems.",
       (if $why != "" then "Last attempt: \($why). Return only the issues array inside the issues block." else empty end),
@@ -190,6 +201,7 @@ planlaunch() {
   p=$!; ps=$(p_started "$p")
   plansave "$id" '. + {state: "running", run: $n, runId: $token, pid: $p, pstart: $ps, kind: $kind, startedAt: $started, reason: null}
     + (if $k == "mockup" then {mockupRun: $n}
+       elif $k == "repair" then {repairRun: $n, repairRev: (.planRev + 1)}
        elif $k == "resend" then {draftRun: $n, draftFrom: $answer[0].draftFrom}
        elif $k == "draft" then {draftRun: $n,
         draftFrom: {of: $of, acceptedFindings: ($findings[0] | map(.key)), mockup: (if $v == "" then null else $v end)}} else {} end)' \

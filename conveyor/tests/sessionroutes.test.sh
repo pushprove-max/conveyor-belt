@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
+
+cxrefreshsetup() {
+  cxsetup
+  fx_wt : b.txt one
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  echo '{"codexProxy":{"kind":"proxy","baseUrl":"https://px.example.com","roles":{"builder":"fallback","reviewer":"fallback"}}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":7}}' \
+    '{"type":"turn.failed","error":{"message":"Your access token could not be refreshed."}}' > "$STUB/first"
+  echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":3}}' > "$STUB/second"
+}
+
+# A successful proxy build returned only its own tokens after the subscription lost its sign-in.
+t_buildrefreshspent() {
+  cxrefreshsetup
+  cat > "$STUB/cx-cmd" <<'EOF'
+if ! grep -q conveyor-proxy "$STUB/cx-args"; then cat "$STUB/first"; exit 1; fi
+echo two >> a.txt
+cat "$STUB/second"
+EOF
+  fx_in 'echo "{}" > "$FXWT.settings"; session1 "$FXWT" "Build issue 7."'
+  [ "$RC" = 0 ] && tail -1 "$T/$CASE/run.out" | jq -e '.route == "proxy" and .tokens.codex == 130 and .usage.input == 120 and .usage.output == 10' >/dev/null \
+    || fail "build lost the subscription spend: $(cat "$T/$CASE/run.out")"
+}
+
+# A failed review retry added only the seconds of the subscription call to the blocked card's spend.
+t_reviewrefreshspent() {
+  cxrefreshsetup
+  cat > "$STUB/review-cmd" <<'EOF'
+if [ "$(wc -l < "$STUB/reviews")" -eq 1 ]; then cat "$STUB/first"; else cat "$STUB/second"; fi
+exit 1
+EOF
+  fx_in 'PROXY_ROLE=reviewer REVIEW_TIMEOUT=60 codexreview "$FXWT" brief instructions cx-1 low'
+  [ "$RC" = 2 ] && jq -e '.step == "review" and .route == "proxy" and .tokens.codex == 130 and .usage.input == 120 and .usage.output == 10' "$FXWT.spent" >/dev/null \
+    || fail "failed review lost the subscription spend: $(cat "$T/$CASE/run.out")"
+}

@@ -436,6 +436,7 @@ ca_mark() { # <scan id> <pairId> filed <ref>
         ($v | psref) as $r
         | (if .status | IN("Landed", "Dismissed", "Verified") then . else .status = "Filed" end)
         | .filedIssues = psaddissue($r)
+        | .filedAt = $t
         | .filedIssue = $r end)' \
     --arg p "$2" --arg v "$4" --argjson rec "$p" --arg t "$(clock)"
 }

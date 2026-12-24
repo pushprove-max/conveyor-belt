@@ -1182,7 +1182,8 @@ All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLA
 OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
 runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/research/`, the lane's
 folder and the temp folder are writable. It runs nothing while one of those folders holds the worktree (a TMPDIR above
-it) or git tracks a file in `reports/research/`. Where the sandbox cannot run, `create` makes nothing and says why. `create` also
+it) or git tracks a file in `reports/research/`. `create` checks the sandbox after it sets up the worktree.
+If the sandbox cannot run, `create` says why and stops. The worktree stays unless `--new-folder` made it. `create` also
 makes each tracked file and each folder holding one read-only on disk so edit tools cannot write them (as root, it makes
 nothing).
 
@@ -2770,12 +2771,13 @@ its issue is closed, Put back is turned off, as there is no open issue to close.
 
 When cards are blocked again and again for the same cause, Conveyor files one held issue for that cause. Each
 blocked card's reason gets a signature: its first line, with commit ids, paths, card ids, `#<n>` and other numbers
-each changed to `N`, cut to 60 characters. A block from the Done-when check ("the Done-when check failed again after
+each changed to `N`, cut to 60 characters. For a failed session, the signature keeps the full error shown after
+`session failed (exit <n>):`, including its numbers and paths. A block from the Done-when check ("the Done-when check failed again after
 its one fix session: ...") gets its signature from the first failure after that opening, starting with `Done-when: `:
 a missing item line becomes `Done-when: no met or not met line`, an unnamed mark keeps its word (`Done-when: TODO is
 not named in the reply`), and a not-met item becomes `Done-when: not met: ` followed by the start of the reply's
 reason with `[likely]` and `[uncertain]` removed and commit ids, paths, card ids, `#<n>` and other numbers changed to
-`N`. Any other Done-when failure keeps its words after `Done-when: `, changed the same way. The whole signature stays
+`N`. Any other Done-when failure keeps its words after `Done-when: `, changed the same way. The Done-when signature stays
 within 60 characters. When 3 different cards are blocked with the same signature within 30
 days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. Its title is "Repeated block:
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,

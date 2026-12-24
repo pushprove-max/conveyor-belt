@@ -247,8 +247,7 @@ class Cards(unittest.TestCase):
         assemble = importlib.import_module("pylib.snapshot.assemble")
         upall = [up(n) for n in range(20, 31)]
         rw = {"issues": [30], "cards": [], "version": "1.4.0"}
-        with mock.patch.object(assemble, "pickall", return_value=upall), mock.patch.object(assemble, "relwait", return_value=rw):
-            nx = assemble.picklists(None, None, [], None, "area:", "follow-up", "built")[3]
+        nx = assemble.picklists(upall, rw, "area:", "follow-up", [], "built", {})[3]
         self.assertEqual([(x["issue"], x.get("release")) for x in nx], [*((n, "1.4.0") for n in range(20, 29)), (30, None)])
 
     def test_queue_cards(self):

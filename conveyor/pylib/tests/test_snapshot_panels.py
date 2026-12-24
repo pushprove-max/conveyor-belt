@@ -184,6 +184,8 @@ def _rich_fixture():
             "areas": [{"area": "area:engine", "count": 2}],
             "batched": {"h1": "c-batch-1"},
             "stepModels": {"check.first": "m-h"},
+            "fallbacks": {"open": [{"pairId": "a"}], "openTotal": 201},
+            "guards": {"filed": [{"pairId": "b"}]},
             "entries": [
                 {"id": "legacy1", "time": AT, "card": "c1", "issue": 1, "area": "area:engine",
                  "finding": "f", "why": "the next turn picks it up"},
@@ -213,6 +215,7 @@ def _rich_fixture():
         bench={"runs": []},
         drift={"ok": True},
         health={
+            "postCheckError": "post-check worker stopped",
             "time": "2026-12-09T11:59:00Z", "dayEnds": "2026-12-10T05:00:00Z",
             "loop": True, "state": "running", "runState": "run", "nowMax": 2, "newest": AT,
             "blocked": [], "waiting": [], "stuck": [], "builderCap": 3, "waitingCount": 1,
@@ -506,6 +509,12 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         out = json.loads(self._run_py_panels("history", paths))
         self.assertEqual(sorted(out["panels"].keys()), ["cost", "declined", "landed", "metrics"])
         self.assertEqual(len(out["panels"]["landed"]["data"]["cards"]), 3)
+        # Catch either history builder losing audit findings or inventing them for older snapshots.
+        self.assertEqual(out, json.loads(self._run_jq_panels("history")))
+        rows = out["panels"]["declined"]["data"]["heals"]
+        for key in ("fallbacks", "guards"):
+            self.assertEqual(rows[0][key], conv["records"][0]["snap"]["selfheals"][key])
+            self.assertIsNone(rows[1][key])
 
     def test_malformed_json_and_missing_required_file_fail(self):
         """Bug caught: silently defaulting malformed or missing required inputs instead of exiting nonzero."""

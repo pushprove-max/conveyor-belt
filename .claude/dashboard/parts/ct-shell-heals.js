@@ -17,7 +17,8 @@ window.CT_SHELL_HEALS = (obj) => {
     const audits = ls.map((r) => obj(r[key])).filter(Boolean);
     if (!audits.length) return null;
     if (audits.some((s) => obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'))) return 'LIVE';
-    return audits.reduce((n, s) => n + (Array.isArray(s.open) ? s.open.filter(obj).length : 0), 0);
+    return audits.reduce((n, s) => n + (Number.isInteger(s.openTotal) && s.openTotal >= 0
+      ? s.openTotal : Array.isArray(s.open) ? s.open.filter(obj).length : 0), 0);
   };
   const figures = {
     areas: (x) => {

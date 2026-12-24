@@ -113,6 +113,7 @@ class PrintedRow(dict):
     """A snapshot row with its ready-to-print JSON and the fields its readers use."""
 
     steps: list
+    history: list | None = None
 
     def __init__(self, raw, fields):
         super().__init__(fields)

@@ -326,6 +326,14 @@ test('unmatched bullets offer note or removal and issue choices keep paths out o
   assert.deepEqual(plain(pointView({ kind: 'planItem' }, list).choices[0]), [1, 'Add to 1 · Read']);
 });
 
+test('repair includes each named source issue once and keeps its batch number', () => {
+  const { repairRequest } = pfCtx.window.PLAN_FILE_EDIT;
+  const source = { issues: [{ title: 'Skip' }, { title: 'Fix', body: 'Raw' }] };
+  const draftPoints = [{ issue: 2 }, { issue: null }, { issue: 2 }];
+  assert.deepEqual(plain(repairRequest(draftPoints, source)), { draftPoints, issues: [{ at: 2, title: 'Fix', body: 'Raw' }] });
+  assert.equal(repairRequest([{ issue: null }], source), null);
+});
+
 test('point text and choices preserve slash pairs and quoted labels in issue titles', () => {
   const { pointView } = pfCtx.window.PLAN_FILE_EDIT;
   const list = [{ at: 1, title: 'Add read/write mode' }, { at: 2, title: 'Hide `Retry` on saved drafts src/view.js' }];
@@ -1040,6 +1048,21 @@ test('plan file issueChipOf and hasDepRefs: omits @k jargon on single-issue and 
   assert.equal(PF.hasDepRefs(null), false);
 });
 
+test('preflight targets the refused issue, never copied text or an issue outside the batch', () => {
+  const b = { list: [{ at: 1 }, { at: 2 }, { at: 3 }] };
+  const target = (text) => PF.preflightSummary({}, b, { ok: false, text }, {}).issue;
+  assert.equal(target('conveyor: issue 2: missing ## Cause'), 2);
+  assert.equal(target('Issue 1: missing section'), 1);
+  assert.equal(target('conveyor: issue @2 of the batch is over the limit'), 2);
+  assert.equal(target('conveyor: planissues: issue 2: invalid mockup range'), 2);
+  assert.equal(target('conveyor: mockup line 3: "Issue 2 button" is the label of no "## Controls" bullet of issue 3'), 3);
+  assert.equal(target('conveyor: plan abc: @1, the umbrella, has a "Mockup lines:" line'), 1);
+  assert.equal(target('conveyor: issue 4 has no Benefit line'), undefined);
+  assert.equal(target('The line "Issue 1" is invalid'), undefined);
+  assert.equal(target('conveyor: plan line 12: approving Issue 1 focuses the next approval'), undefined);
+  assert.equal(target('the P0 finding F1 of review round 1 is open: Issue 2 has no rollback'), undefined);
+});
+
 // Bug it catches (#3607): passed preflight showed only "Ready. All issues will stay held." without a check breakdown,
 // or treated stale/superseded preflight results as passed.
 test('plan file currentPreflight and preflightSummary: summarizes passed checks and rejects stale or superseded results', () => {
@@ -1385,6 +1408,10 @@ test('planActivitySummary, planActivityItems and planCompletedRuns format live a
   // planCompletedRuns: detects start/chat/draft/mockup/review completions, ignores manual stops, trash, and unchanged plans.
   const base = { id: '0123456789ab', name: 'Live feed', run: 2, state: 'running', live: { kind: 'start', run: 2 } };
   const draftPrev = { id: 'fedcba987654', title: 'Draft plan', run: 3, draftRun: 3, state: 'running', live: { kind: 'chat', run: 3 } };
+  // Repairs used to open Decisions and announce a chat instead of the draft.
+  const repair = { ...draftPrev, draftRun: 2, repairRun: 3 };
+  assert.equal(CT.planRunLabel(repair.live, repair), CT.planRunLabel(draftPrev.live, draftPrev));
+  assert.equal(CT.planCompletedRuns([repair], [{ ...repair, state: 'done', live: null }])[0].kind, 'draft');
   const stopPrev = { id: 'aaaaaaaaaaaa', title: 'Stopped', run: 1, state: 'running', live: { kind: 'chat', run: 1 } };
   const revPrev = { id: 'bbbbbbbbbbbb', title: 'Reviewed', run: 1, state: 'done', round: { round: 2, state: 'running' } };
   // Older zero-answer rounds were saved as done and could announce a successful review.
@@ -1684,6 +1711,9 @@ test('plan file queue fields: filingOf defaults/validates queue and queued, gate
     { at: 3, pos: '@3', role: 'Child', title: 'C2', body: 'B', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'hold' },
   ];
   const issues = [issue(1), issue(2), issue(3)];
+  // A synchronous File request can be pending before the first journal arrives.
+  const pending = PF.preflightSummary({}, { list: batch }, null, {}, false, undefined, true);
+  assert.equal(pending.pill, 'Filing 1 of 3');
   // Progress must advance past filed issues and stop when the command ends.
   const progress = { state: 'filing', reason: null, running: true, issues: [issues[0],
     ...[2, 3].map((at) => issue(at, { state: 'pending', number: null, url: null, ready: false, attached: null }))] };

@@ -36,7 +36,8 @@ gonestop() { # <the first line of a blocked reason>
 }
 # jq: the signature of a reason: its first line, with card ids, words that hold a /, commit ids (7 to 40 hex
 # characters, one a digit at least: a word of the letters a to f alone is a word), #<n> and other digit runs each
-# made N, spaces collapsed, cut to 60 characters. A Done-when block (dwchecked(), lib/donewhen.sh) starts with a fixed
+# made N, spaces collapsed, cut to 60 characters. Keep a session's last CLI error whole after that prefix.
+# A Done-when block (dwchecked(), lib/donewhen.sh) starts with a fixed
 # 60-character opening, so its signature uses the kind of the first failure after it, under "Done-when: ", without any
 # trailing note block() (lib/push.sh) adds when the patch, comment or evidence fails.
 REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub("[^[:space:]]*/[^[:space:]]*"; "N")
@@ -52,6 +53,9 @@ REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub(
           elif test("^D[0-9]+ was reported not met: ") then "not met: " + (sub("^D[0-9]+ was reported not met: "; "") | gsub("\\[(?:likely|uncertain)\\]"; ""; "i") | norm)
           elif test("^.+? added in .+ is not named in the reply$") then "\(capture("^(?<k>.+?) added in .+ is not named in the reply$").k) is not named in the reply"
           else norm end)) | .[0:60] | rtrimstr(" ")
+    elif test("session failed \\(exit [0-9]+[^)]*\\): ") then
+      dropnotes | capture("^(?<prefix>.*?session failed \\(exit [0-9]+[^)]*\\): )(?<error>.*)$")
+      | (.prefix | norm) + " " + .error
     else norm | .[0:60] end;'
 repeatsig() { jq -nr --arg r "${1%%$'\n'*}" "$REPEATSIG"' $r | sig'; } # <reason>
 repeatsput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }; } # <file> <the record>
@@ -213,7 +217,7 @@ repeatcount() { # <record file> <card> <reason>
   m=$(jq length <<<"$cards")
   title="Repeated block: $sig ($m cards in $REPEAT_DAYS days)"; title=${title:0:200}
   body=$(jq -rn --arg s "$sig" --argjson cs "$cards" --argjson usd "$usd" --arg old "$old" --arg at "$at" --argjson d "$REPEAT_DAYS" '
-    "\($cs | length) cards of this repository were blocked in \($d) days with the same reason, its digits, paths, commit ids and card ids taken out:\n\n`\($s)`\n\n"
+    "\($cs | length) cards of this repository were blocked in \($d) days with the same reason:\n\n`\($s)`\n\n"
     + (if $old != "" then "#\($old) was closed on \($at[0:10]), and this reason came back on \($cs | length) cards since.\n\n" else "" end)
     + "The cards:\n"
     + ([$cs[] | "- \(.card) (issue #\(.issue)), blocked at \(.time), " + ($usd[.card] | if type == "number" then "$\((. * 100 | round) / 100)" else "cost not known" end)] | join("\n"))

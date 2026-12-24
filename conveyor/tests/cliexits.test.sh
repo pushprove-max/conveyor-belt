@@ -153,6 +153,60 @@ t_cliexitcodex() { ce_table build codex; }
 t_cliexitopencodev2() { ce_table build opencode-v2; }
 t_cliexitagy() { ce_table build agy; }
 
+# The 60-character cut grouped different CLI errors with the same opening words.
+t_repeatsession() {
+  local prefix='fix: session failed (exit 1): The provider could not complete the request'
+  . "$SRC/lib/repeats.sh"
+  [ "$(repeatsig "$prefix (403)")" != "$(repeatsig "$prefix (404)")" ] || fail "different provider errors counted together"
+}
+
+# Use the shared Codex stub's event stream and exit in place of a table cell.
+ce_codex() {
+  local CE_STEP=build
+  ce_row codex model
+  mkdir -p "$T/$CASE/table/bin"
+  ln -s "$STUB/codex.shared" "$T/$CASE/table/bin/codex"
+  printf '%s\n' "$1" > "$STUB/codex-rc"
+  cat > "$STUB/codex-usage"
+  ce_run codex '' "$T/$CASE/record" "$1" || fail "Codex session on exit $1"
+}
+
+# A hardware key challenge disappeared behind exit 1. Keep the last error on the first line, redacted and bounded.
+t_cliexitkey() {
+  local pad
+  printf -v pad '%300s' ''
+  ce_codex 1 <<EOF
+{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":7}}
+{"type":"error","message":"Please sign in again"}
+{"type":"turn.failed","error":{"message":"Sign in with a hardware key.\nBearer hidden ${pad// /x.}"}}
+EOF
+  jq -e 'select(.step == "blocked") | (.reason | split("\n")[0]) as $r
+    | ($r | startswith("build: session failed (exit 1): Sign in with a hardware key. Bearer [left out] "))
+      and ($r | length == ("build: session failed (exit 1): " | length) + 300) and (.spent.start == null)' "$ST/cards.jsonl" >/dev/null \
+    || fail "hardware key block: $(tail -1 "$ST/cards.jsonl")"
+}
+
+# A failed refresh after logout missed the sign-in pause and the one return on resume.
+t_cliexitrefresh() {
+  ce_codex 1 <<'EOF'
+{"type":"turn.failed","error":{"message":"Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again."}}
+EOF
+  jq -e 'select(.step == "blocked") | .spent.start.signin and (.reason | startswith("build: the Codex sign-in was refused"))' "$ST/cards.jsonl" >/dev/null \
+    && jq -e '.mode == "pause" and .signin != null' "$ST/control.json" >/dev/null || fail "no sign-in pause: $(tail -1 "$ST/cards.jsonl")"
+  loop control resume && loop control resume || fail "resume after Codex refused the sign-in"
+  jq -se '[.[] | select(.issue == 7 and .step == "blocked")] | length == 1' "$ST/retried.jsonl" >/dev/null \
+    && jq -se 'all(.issue != 7)' "$ST/cards.jsonl" >/dev/null || fail "resume did not put issue 7 back once"
+}
+
+# An answer quoting the provider must not pause a successful session.
+t_cliexitanswer() {
+  ce_codex 0 <<'EOF'
+{"type":"item.completed","item":{"type":"agent_message","text":"Please sign in again"}}
+{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":7}}
+EOF
+  jq -e '.signin == null and .mode != "pause"' "$ST/control.json" >/dev/null || fail "Codex answer paused the loop"
+}
+
 # The table's runner of the build whose exit 0 ends with no output (0 output tokens, no reply, no change: session1()'s
 # nout, retried by apitries()): ce_run's, as on a failed exit (the step blocks, posting its reason), and the reason
 # names the model call that returned no output, with the CLI as the engine names it and its exit, after the 5 tries.

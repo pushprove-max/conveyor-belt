@@ -308,7 +308,8 @@ class Heals(unittest.TestCase):
             "droppedTotal": 6,
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
-            "ssot": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}})
+            **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}
+               for key in ("ssot", "fallbacks", "guards")}})
 
     def test_dropped_bound(self):
         """Bug caught (#3820): healssnap() returned all of healsdropped.jsonl unbounded, bloating live snapshots
@@ -372,6 +373,54 @@ class Heals(unittest.TestCase):
         exp_harm = next(x for x in got["dropped"] if x.get("id") == "expired-harm-10d")
         self.assertEqual((exp_harm["expired"]["ended"], exp_harm["expired"]["state"]), (True, "landed"))
 
+    def test_audits_share_one_scan_and_bound_each_store(self):
+        """Catch repeated action reads, cross-audit card joins and unbounded findings or run previews."""
+        with tempfile.TemporaryDirectory() as st:
+            acts = os.path.join(st, "testactions")
+            audits = (("ssot", "ssot-audit"), ("fallbacks", "fallback-audit"), ("guards", "guard-audit"))
+            body = "b" * 3001
+            quote = "q" * 1024
+            for n, (folder, action) in enumerate(audits, 1):
+                root = os.path.join(acts, folder)
+                os.makedirs(root)
+                rid = f"{n:012x}"
+                cards = [{"n": i, "pairId": str(i)} for i in range(1, 201)]
+                cards[0]["body"] = body
+                cards.append({"n": 201, "pairId": "opaque", "body": body})
+                write(os.path.join(acts, rid + ".json"), json.dumps({
+                    "action": action, "id": rid, "state": "running", "pid": os.getpid(), "cards": cards,
+                    "skipped": [{"line": i} for i in range(201)], "filed": {str(i): "ref" for i in range(201)}}))
+                write(os.path.join(root, rid + ".facts"), json.dumps({"scannedFiles": n}))
+                findings = [{"pairId": "opaque", "scanId": rid, "status": "Open", "writtenAt": T,
+                             "canonical": {"quote": quote}, "copy": {"quote": quote + "x"}, "card": {"body": body}}]
+                # Filing an old finding must move it ahead of the filed cap.
+                findings.append({"pairId": "just-filed", "status": "Filed", "writtenAt": "2026-09-01T00:00:00Z",
+                                 "filedAt": T})
+                findings.extend({"pairId": status + str(i), "status": status, "writtenAt": "2026-10-01T00:00:00Z"}
+                                for status, count in (("Open", 200), ("Dismissed", 101), ("Verified", 100))
+                                for i in range(count))
+                write(os.path.join(root, "findings.json"), json.dumps({"findings": findings}))
+            with mock.patch.object(heals, "actrecords", wraps=heals.actrecords) as scan:
+                snap = heals.healssnap(F(st))
+            scan.assert_called_once_with(acts, strict=False)
+            for n, (folder, _) in enumerate(audits, 1):
+                part = snap[folder]
+                run = part["run"]
+                self.assertEqual(run["coverage"]["scannedFiles"], n)
+                self.assertEqual(run["cards"][0]["body"], body[:2999] + "…")
+                self.assertTrue(run["cards"][0]["bodyCut"])
+                self.assertEqual(part["filed"][0]["pairId"], "just-filed")
+                for key in ("cards", "skipped", "filed"):
+                    self.assertEqual((len(run[key]), run[key + "Total"]), (200, 201))
+                for key, cap in (("open", 200), ("dismissed", 100), ("filed", 100)):
+                    self.assertEqual((len(part[key]), part[key + "Total"]), (cap, cap + 1))
+                first = part["open"][0]
+                self.assertEqual((first["pairId"], first["cardN"]), ("opaque", 201))
+                self.assertEqual(first["canonical"]["quote"], quote)
+                self.assertEqual(first["copy"]["quote"], quote[:-1] + "…")
+                self.assertEqual(first["card"]["body"], body[:2999] + "…")
+                self.assertTrue(first["card"]["bodyCut"])
+
     def test_ssot_wave_progress(self):
         """Bug caught (#3690): selfheals.ssot.run dropped multi-wave batch/batches integers or leaked non-integer
         batch/batches values, or dropped optional handledGroups/batchCount coverage counts from the manifest."""
@@ -386,11 +435,11 @@ class Heals(unittest.TestCase):
                 "handledGroups": 10, "includedGroups": 45, "batchCount": 2,
                 "truncated": False, "truncationReason": None,
             }))
-            got = heals.ssotpart(F(st))
+            got = heals.healssnap(F(st))["ssot"]
             self.assertEqual((got["run"]["batch"], got["run"]["batches"]), (2, 3))
             self.assertEqual((got["run"]["coverage"]["handledGroups"], got["run"]["coverage"]["batchCount"]), (10, 2))
             write(os.path.join(ta, "abcdef012345.json"), json.dumps({**live, "batch": True, "batches": "3"}))
-            bad = heals.ssotpart(F(st))["run"]
+            bad = heals.healssnap(F(st))["ssot"]["run"]
             self.assertNotIn("batch", bad)
             self.assertNotIn("batches", bad)
 

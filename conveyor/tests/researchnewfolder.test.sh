@@ -35,7 +35,8 @@ t_researcholdreports() {
   export XDG_DATA_HOME=$STUB/data
   local engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
   mkdir -p "$engine/lanes"
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude",model:"m",effort:"high"}'
   local w=$R-research out
   savedreports
@@ -142,6 +143,8 @@ t_researchreportcollision() {
   out=$(loop lane research create --new-folder "${choice[@]}" 2>&1) || fail "refusal advice failed: $out"
   local cmd
   cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
+  # Without a host record, resolving the folder again opens the old, blocked worktree.
+  unlink "$XDG_CONFIG_HOME/conveyor/host.json" || fail "remove host record"
   echo 'pwd -P > "$STUB/started"' > "$STUB/build"
   PATH=$STUB:$PATH bash -c "$cmd" </dev/null && [ "$(cat "$STUB/started")" = "$(cd "$R-research-2" && pwd -P)" ] ||
     fail "new launch command did not start in the recovered worktree: $out"
@@ -162,9 +165,8 @@ t_researchnewfolder() {
   new_w=$R-research
   new_w2=$R-research-2
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
-  ln -s "$SRC/codex" "$engine/"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   # stub: fail codex readiness check first to prove failed --new-folder cleans up its new worktree.
   cat > "$STUB/codex" <<'EOF'
 #!/usr/bin/env bash

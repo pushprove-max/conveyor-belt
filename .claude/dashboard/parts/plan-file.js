@@ -213,17 +213,24 @@
     parts.push(n === 1 ? 'held on create' : 'all held on create');
     return parts.join(' · ');
   }
+  // Match validator wording only. Plan lines and review titles can mention unrelated issues.
+  function refusedIssue(text, list) {
+    const at = /^(?:conveyor: )?(?:(?:privacy|planissues): )?issue @?([1-9]\d*)(?=[: ]|$)/i.exec(text)?.[1]
+      ?? /^conveyor: mockup line \d+: ".*" is .*no "## Controls" bullet of issue ([1-9]\d*)(?: can be shown to have it)?(?=\n|$)/.exec(text)?.[1]
+      ?? /^conveyor: plan \S+: @(1), the umbrella,/.exec(text)?.[1];
+    return list[Number(at) - 1]?.at;
+  }
+  function filingSummary({ filing, error }, count, pending) {
+    const base = { passed: false, label: 'Run preflight', summary: '', title: 'Filing has already started.' };
+    if (error) return { ...base, state: 'error', pill: 'Cannot read filing', tone: 'bad', title: error };
+    if (filing?.state === 'done') return { ...base, state: 'filed', pill: 'Filed', tone: 'ok', title: 'This batch is already filed.' };
+    if (!pending && (filing?.ended || filing?.state === 'stopped')) return { ...base, state: 'stopped', pill: 'Filing stopped', tone: 'warn' };
+    const next = filing ? filing.issues.find((j) => j.state !== 'filed')?.at ?? count : 1;
+    return { ...base, state: 'filing', pill: `Filing ${next} of ${count}`, tone: 'info' };
+  }
   // Summarizes the current preflight result (already filtered by currentPreflight) for plan p and its batch b (from batchOf).
-  function preflightSummary(p, b, pre, yes, running = false, journal = filingOf(p, b.list.length)) {
-    if (p.filing) {
-      const { filing, error } = journal;
-      if (error) return { state: 'error', passed: false, label: 'Run preflight', pill: 'Cannot read filing', tone: 'bad', summary: '', title: error };
-      const done = filing.state === 'done', stopped = filing.ended || filing.state === 'stopped';
-      const next = filing.issues.find((j) => j.state !== 'filed')?.at ?? filing.issues.length;
-      const pill = done ? 'Filed' : stopped ? 'Filing stopped' : `Filing ${next} of ${filing.issues.length}`;
-      return { state: 'filed', passed: false, label: 'Run preflight', pill, tone: done ? 'ok' : stopped ? 'warn' : 'info', summary: '',
-        title: done ? 'This batch is already filed.' : 'Filing has already started.' };
-    }
+  function preflightSummary(p, b, pre, yes, running = false, journal = filingOf(p, b.list.length), pending = false) {
+    if (p.filing || (pending && b.list.length)) return filingSummary(journal, b.list.length, pending);
     if (running) {
       return { state: 'running', passed: false, label: 'Running preflight…', pill: 'Checking', tone: 'info', summary: '',
         title: 'Running preflight checks on this batch.' };
@@ -235,6 +242,7 @@
     }
     if (!pre.ok) {
       return { state: 'failed', passed: false, label: 'Run preflight', pill: 'Preflight failed', tone: 'bad', summary: '',
+        issue: refusedIssue(pre.text, b.list),
         title: 'The last preflight refused this batch. Fix the refusal and run Preflight again.' };
     }
     return { state: 'passed', passed: true, label: '✓ Preflight passed', pill: 'Preflight passed', tone: 'ok',
@@ -418,12 +426,19 @@
     }
     return card;
   }
-  function issueEl(h, ctx, x, j, st, api, raw, multi, multiDeps, visibleRule, filing) {
+  function editIssue(h, ctx, api, source, at, recovery = false) {
+    return api.button(h, recovery ? `Edit Issue ${at}` : 'Edit issue', recovery ? 'btn btn-primary' : 'btn',
+      (recovery ? 'plan-fix-' : 'plan-edit-issue-') + at, api.busy,
+      () => window.PLAN_FILE_EDIT.editor(h, ctx, api, source.issues.length, { fill, canEdit, fetchSource }, at));
+  }
+  function issueEl(h, ctx, x, j, st, api, source, multi, multiDeps, visibleRule, filing) {
+    const raw = source?.issues[x.at - 1];
     const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule, { filing, multi }), card = h('article', `plan-file-issue${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
     const id = issueChipOf(x, multiDeps), idChip = ctx.chip(id.text, 'info');
     if (id.title) idChip.title = id.title;
     top.append(idChip, fill(ctx, h('strong', 'plan-file-title'), x.title));
+    if (canEdit(api.plan, source)) top.append(editIssue(h, ctx, api, source, x.at));
     const states = h('div', 'plan-bar-row plan-file-states');
     ['created', 'held', 'attached', 'visible', 'benefit', 'mockup'].forEach((k) => {
       if (k === 'attached' && (!j || j.attached === null)) return;
@@ -443,16 +458,9 @@
     if (raw && bodyDiffers(x.body, raw.body)) {
       card.append(disclosure(h, 'Draft source Markdown (differs from filed body)', raw.body, `source-${x.at}`, multi && hasDepRefs(raw.body) ? DEP_TIP : ''));
     }
-    if (j?.state === 'filed' && j.ready && issueNumber(j.url) === String(j.number)) {
-      const link = h('a', 'btn btn-quiet', `View #${j.number}`);
-      link.href = j.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      card.append(link);
-    }
+    window.PLAN_ACTIONS.appendIssueLink(h, card, j);
     return card;
   }
-  const issueNumber = (url) => /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/issues\/([1-9]\d*)$/.exec(url)?.[1];
   function resolveEl(h, ctx, api, filing, x, multiDeps) {
     const { repo, digest } = filing, row = h('div', 'plan-bar-row'), ref = issueRef(x.at, multiDeps);
     const answer = { journalSha: digest, at: x.at };
@@ -469,7 +477,7 @@
       box.setAttribute('aria-label', `Match ${ref}`);
       head.append(h('h2', 'grow', `Match ${ref}`), api.button(h, 'Close', 'btn btn-quiet', 'plan-match-close', false, close));
       box.append(head, label, error, api.button(h, 'Check link', 'btn btn-primary', 'plan-check-link', false, () => {
-        const url = input.value.trim(), n = issueNumber(url);
+        const url = input.value.trim(), n = window.PLAN_ACTIONS.issueNumber(url);
         if (!n || url.length > 2048 || url !== `${repo}/issues/${n}` || filing.issues.some((j) => String(j.number) === n)) {
           return fill(ctx, error, `Use the link of another issue in ${repo}.`);
         }
@@ -911,13 +919,17 @@
     if (st.running) return ps.label;
     return api.plan.live || api.dr.busy ? 'Wait for the current plan action to finish.' : 'The project is no longer on this Board.';
   }
-  function filingBar(h, ctx, api, st, b, f, draft, result) {
+  function filingBar(h, ctx, api, st, b, f, draft, result, source) {
     const p = api.plan, { list, refused } = b, { filing } = f;
     const g = gate(p, st, undefined, Boolean(api.noRelease));
-    const ps = preflightSummary(p, b, result, st.yes, Boolean(st.running), f);
+    const ps = preflightSummary(p, b, result, st.yes, Boolean(st.running), f, api.dr.filingPending === p.id);
     const pre = h('div', 'plan-file-pre plan-bar-row');
+    pre.id = 'plan-file-bar';
+    pre.tabIndex = -1;
     const check = preflightBtn(h, api, ps, api.busy || !(list.length || refused) || Boolean(p.filing));
-    pre.append(ctx.chip(ps.pill, ps.tone), check);
+    if (window.PLAN_ACTIONS.filingStatus(h, ctx, pre, st, ps, filing)) return pre;
+    if (ps.issue && canEdit(p, source)) pre.append(editIssue(h, ctx, api, source, ps.issue, true));
+    pre.append(check);
     const reasons = [preflightLine(g, ps)];
     if (api.busy) reasons.push(busyReason(api, st, ps));
     if (check.disabled) {
@@ -927,13 +939,12 @@
     if (!draft.primary) {
       const file = fileBtnEl(h, api, g, filing, api.noRelease);
       const queue = fileQueueBtnEl(h, api, g, filing, api.noRelease);
-      pre.append(file);
-      if (queue) pre.append(queue);
+      for (const btn of [file, queue].filter(Boolean)) {
+        pre.append(btn);
+        if (btn.disabled) btn.setAttribute('aria-describedby', 'plan-file-reason');
+      }
       if (!filing) pre.append(h('small', 'board-from', 'Held issues wait for release in Queue. File and queue releases eligible issues after filing.'));
       if (queue || (filing?.queue && !filing.queued)) reasons.push(g.queueWhy);
-      for (const btn of [file, queue]) {
-        if (btn?.disabled) btn.setAttribute('aria-describedby', 'plan-file-reason');
-      }
     }
     const reason = fill(ctx, h('small', 'board-from plan-preflight-summary'), reasons.filter(Boolean).join(' '));
     reason.id = 'plan-file-reason';
@@ -958,13 +969,13 @@
     head.append(heading, revChip);
     box.append(head);
     [error, f.error].filter(Boolean).forEach((e) => box.append(ctx.chip(e, 'bad')));
-    box.append(filingBar(h, ctx, api, st, b, f, draft, result));
+    box.append(filingBar(h, ctx, api, st, b, f, draft, result, read?.source));
     if (result && !result.ok && !filing) box.append(refusalEl(h, ctx, api, result.text));
     const multiDeps = batchHasDepRefs(list), visibleRule = visibleRuleOf(api.d);
     if (filing) box.append(receiptEl(h, ctx, api, filing, list, multiDeps));
     if (list.length) {
       section.append(planSource(h, ctx, api, read));
-      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1], list.length > 1, multiDeps, visibleRule, filing)));
+      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source, list.length > 1, multiDeps, visibleRule, filing)));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
     if (showControls(versionsOf(p).list, b)) {
       const details = h('details');

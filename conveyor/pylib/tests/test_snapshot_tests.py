@@ -421,6 +421,30 @@ class Kept(unittest.TestCase):
                              "a second build with no input changed made a Tests part again, or parsed record lines again")
             self.assertEqual(enc({k: b[k] for k in ("tests", "testMap")}), enc({k: a[k] for k in ("tests", "testMap")}))
 
+    def test_kept_tests_reject_valid_json_damage_and_same_length_test_edit(self):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            path = os.path.join(st, "snapparts", "tests.json")
+            a, _, _ = self.build(main, st, d)
+            b, made, _ = self.build(main, st, d)
+            self.assertEqual(made["tests"], 0)
+            self.assertEqual(b["tests"], a["tests"])
+            write(path, "{}\n")
+            repaired, made, _ = self.build(main, st, d)
+            self.assertEqual(made["tests"], 1)
+            self.assertEqual(repaired["tests"], a["tests"])
+            record = os.path.join(st, "cards.jsonl")
+            with open(record, encoding="utf-8") as f:
+                data = f.read()
+            write(record, data.replace('"t/a.test.sh":3.2', '"t/a.test.sh":7.2'))
+            changed, made, _ = self.build(main, st, d)
+            self.assertEqual(made["tests"], 1)
+            self.assertNotEqual(changed["tests"], a["tests"])
+            os.unlink(path)
+            os.unlink(record + ".tests.copy")
+            cold, _, _ = self.build(main, st, d)
+            self.assertEqual(changed["tests"], cold["tests"])
+
     def test_map_miss_runs_the_tool_probe_once(self):
         """Bug caught: a build that makes the testMap part again ran maptool() (Ruby's or cargo's probe, up to 120 s)
         twice, once for the part's key (testkeys.mapkey()) and once for the part (mapboard())."""

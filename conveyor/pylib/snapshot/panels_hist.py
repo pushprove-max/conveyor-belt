@@ -392,6 +392,8 @@ def _panel_declined(records, cerr):
             "settings": g(ctl, "heals"),
             "seats": seats,
             "ssot": sh.get("ssot"),
+            "fallbacks": sh.get("fallbacks"),
+            "guards": sh.get("guards"),
             "entries": [_heal_entry(x, r, True) for x in each(sh.get("entries"), True) if isinstance(x, dict)],
             "batched": batched if isinstance(batched, dict) else {},
             "docs": docs,

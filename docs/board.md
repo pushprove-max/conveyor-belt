@@ -1299,6 +1299,8 @@ Click **Show more** to read a long point or open **Technical details** for the f
 For a plan item in no issue, click the issue that should include it or **Leave it out**.
 For a bullet under **Not filed** that matches no item, click **Remove the bullet** or **Keep it as a note**.
 These choices save the change without a model run. For other points, **Edit this issue** opens **Edit draft** at the issue.
+Click **Fix with the planner** for a paid turn. The planner gets the open points and only the issues they name.
+Conveyor saves the changed issues and checks the draft again. The plan text and all other issues stay the same.
 Each save updates the list. When it says **Ready to file**, click **Run preflight**. You can file only when all checks pass.
 
 If Conveyor cannot read the answer as a plan, it shows the answer and keeps your last draft.
@@ -1306,7 +1308,8 @@ Click **Copy** to keep the text or **Ask the planner to send it again** to corre
 For an older draft that failed a filing check, **Recover the draft** saves the answer without a paid run.
 The button appears only if Conveyor can read the answer and no newer plan or batch would be lost.
 **Re-draft** replaces the present draft. **Retry last turn** stays hidden for the saved draft.
-If a chat, mockup, re-draft or resend stops before the planner answers, click **Retry last turn**.
+If a chat, mockup, re-draft, resend or repair stops before the planner answers, click **Retry last turn**.
+If you fixed all the points that name an issue, retrying a repair replaces the draft with a new one.
 You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
@@ -1537,10 +1540,18 @@ It shows the preflight result, **Run preflight**, the filing buttons and why a b
 Conveyor runs preflight unless the current plan and review have already passed.
 While preflight runs, the button shows **Running preflight…**.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.
-If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
-click **Approve wording** for each change you agree with. Then click the filing button again.
+If you can edit the draft, click **Edit issue** on an issue card to open the draft at that issue.
+If preflight names an issue you can edit, click **Edit Issue N** in the bar. Save your changes and click **Run preflight**.
+Neither step costs money. **Draft again** runs the planner and costs money.
+Click **Approve wording** for each visible change you agree with. Focus moves to the next issue that needs approval.
+The Board announces how many approvals remain. After the last approval, focus moves to **File N held issues**.
+If you cannot file yet, focus moves to the filing bar.
 Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
-**File N held issues** keeps the issues on hold until you release them in Queue; **File and queue N issues** releases each eligible issue after filing. If filing stops, check the receipts and click **Continue filing**.
+**File N held issues** keeps the issues on hold until you release them in Queue. **File and queue N issues** releases each eligible issue after filing.
+The bar shows the current issue and elapsed time, for example **Filing 2 of 3 · 0m 12s**.
+If you open the plan during filing, the timer starts when the Board first sees the run.
+When filing ends, links to the GitHub issues and **Open Queue** replace the buttons.
+If filing stops, check the receipts and click **Continue filing**.
 If an issue has no link and the Board asks you to check GitHub, look for it there first.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show

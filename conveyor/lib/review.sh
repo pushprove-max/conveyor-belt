@@ -216,11 +216,20 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
          tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries)}}' "$1.events" 2>/dev/null) \
     || f=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the review output could not be read"}')
   f=$(routed "$f" codex)
-  # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()). One whose own login failed,
-  # with the proxy as the reviewer's fallback, runs again at once through the proxy (proxyfallback()).
-  if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "" "$1"; then
-    if proxyfallback codex; then retryreview codexreview "$kn" "$sec" "$@"; return; fi
-    signinstop review; s=$(nostartsaid "$kn" "$1"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
+  # With no verdict, check for a failed start or a sign-in lost during the review.
+  if [ "$no" = 2 ] && [ "$rc" != 0 ]; then
+    local event
+    if ! event=$(sessionerror codex "$1.events"); then
+      s="$s: could not read the Codex error event"
+    elif nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "" "$1" "$event"; then
+      if proxyfallback codex; then
+        if jq -e '.usage' <<<"$f" >/dev/null; then
+          retryspent "$(jq -c '{step: "review"} + .' <<<"$f")" "$(nostartsaid "$kn" "$1")" codexreview "$@"
+        else retryreview codexreview "$kn" "$sec" "$@"; fi
+        return
+      fi
+      signinstop review; s=$(nostartsaid "$kn" "$1"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
+    fi
   fi
   jq -c '{step: "review"} + .' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
-# The planner: `conveyor.sh plan start | step | mockup | draft | recover | resend | resume | stop | list` (commands/plan.sh). A plan is a talk between the
+# The planner: `conveyor.sh plan start | step | mockup | draft | recover | resend | repair | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/askmodel.sh), no builder model in its place. The plan's state is this host's, in PLANS:
 #   index.lock          taken first (planlocked()). `plan list` upgrades from shared to exclusive for pending edits.
@@ -18,6 +18,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       incorporatedFindings (the last successful draft's acceptedFindings, planfinish()),
 #                       draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
 #                       draftPoints (filing faults at the last save and any unreadable answer since then),
+#                       repairRun and repairRev (the targeted repair run and its revision at launch),
 #                       draftRepair (the repair note when the saved draft's issues block was repaired, plandraftsave();
 #                       removed when another batch replaces it, prvput(), planeditfinish(), plandraftsave()),
 #                       and ground, the grounding state of its runs once one has started: running (set as a run
@@ -26,7 +27,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       planrun() and planfinish(), with no planRev more (planground()); plan list gives pending for a record with none}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
 #                       decision block of the answer not saved, plandecsave(), or a repaired draft note, plandraftsave()),
-#                       text, time}, mode on new user lines ("" for chat, mockup, draft or resend), formatError and
+#                       text, time}, mode on new user lines ("" for chat, mockup, draft, resend or repair), formatError and
 #                       draftFrom on an unreadable draft answer, and on an assistant line
 #                       usd (the run's spend, planfinish(); none on a line written before it was added) and mockup:
 #                       the version its mockup turn saved, or null (planline()). A generated version keeps its sha256 and from paths here.
@@ -335,6 +336,10 @@ planfinish() {
       rc=0; planmocksave "$id" "$n" "$a" "$usd" "$6" || rc=$?
       if [ "$rc" = 3 ]; then st=failed why="the answer has no HTML document"
       elif [ "$rc" != 0 ]; then st=failed why=$PLANNOSAVE; fi
+    elif jq -e --argjson n "$n" '.repairRun == $n' <<<"$r" > /dev/null; then
+      if why=$(planrepairapply "$id" "$a" 2>&1); then why=''
+      else st=failed why=${why:-$PLANNOSAVE}; fi
+      planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" || { st=failed why=$PLANNOSAVE; }
     elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
       rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd") || rc=$?
       if [ "$rc" = 3 ]; then
@@ -765,7 +770,7 @@ plancmd() {
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
     shots:*) planshots "$@" ;;
-    update-issue:3 | edit:4 | edit:5 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | recover:1 | recover:3 | resend:1 | resend:3 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
+    update-issue:3 | edit:4 | edit:5 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | recover:1 | recover:3 | resend:1 | resend:3 | repair:1 | repair:3 | repair:4 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -795,7 +800,7 @@ plancmd() {
         u=${!#}
         set -- "${@:1:$#-1}"
       fi
-      [[ $c != recover && $c != resend && $c != resume && $c != stop && $c != draft && $c != step && $c != mockup && $c != preflight || $# = 1 || ($c = stop && $# = 2 && -z $ks) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
+      [[ $c != recover && $c != resend && $c != repair && $c != resume && $c != stop && $c != draft && $c != step && $c != mockup && $c != preflight || $# = 1 || ($c = stop && $# = 2 && -z $ks) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "${usage:-plan $c takes <id> [--rev <planRev>]$m, not: $*}"; return; }
       [[ $c != pick || $# = 3 || ($4 = --rev && $5 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "plan pick takes <id> <decision> <option | none> [--rev <planRev>], not: $*; nothing changed"; return; }
@@ -829,6 +834,13 @@ plancmd() {
           fi
           planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" draft "" "$cli" "$model" "$effort" ;;
         recover) planlocked "$1" planat "$1" "${3:-}" planrecover "$1" ;;
+        repair)
+          local requested=''
+          if [ "$#" = 4 ]; then
+            [ "$4" = - ] || { plandie "Use plan repair $1 --rev <planRev> -."; return; }
+            requested=$(plandraftinput) || return 2
+          fi
+          planlocked "$1" planat "$1" "${3:-}" plango "$1" "" repair "$requested" ;;
         resend) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" resend ;;
         resume) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" "" "" "$cli" "$model" "$effort" ;;
         stop) planstop "$1" "$run" "${3:-}" "$rnd" ;;
@@ -841,6 +853,6 @@ plancmd() {
         preflight) pfpreflight "$1" "${3:-}" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], recover <id> [--rev <planRev>], resend <id> [--rev <planRev>], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], recover <id> [--rev <planRev>], resend <id> [--rev <planRev>], repair <id> [--rev <planRev> [-]], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

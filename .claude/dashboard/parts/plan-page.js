@@ -267,7 +267,7 @@
       redraw(repo);
     });
   }
-  const SAID = { start: 'Started', resume: 'Resumed', resend: 'Asked for the answer again for', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
+  const SAID = { start: 'Started', resume: 'Resumed', repair: 'Started repairs for', resend: 'Asked for the answer again for', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
   const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
   function tagReview(note, a) {
     if (a.act !== 'review') return;
@@ -281,7 +281,7 @@
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
     const tell = (word, tone, text) => { dr.note = { word, tone, text }; };
     Object.assign(dr, { sending: a, armed: null, busy: true, note: null });
-    if (a.act === 'file') { dr.filingPending = true; tick(); }
+    if (a.act === 'file') { dr.filingPending = a.id; tick(); }
     redraw(repo);
     ctx.post(path, Object.assign({ repo: postRepo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
@@ -295,14 +295,14 @@
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
-        if ((a.act === 'start' || a.act === 'step' || a.act === 'resend') && (!run || !j.plan || (a.id && j.plan !== a.id))) {
+        if ((a.act === 'start' || a.act === 'step' || a.act === 'resend' || a.act === 'repair') && (!run || !j.plan || (a.id && j.plan !== a.id))) {
           tell('unknown', 'bad', 'Check Saved plans before you retry. The reply did not identify the run.');
           return;
         }
         applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell });
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
-        dr.filingPending = false;
+        dr.filingPending = null;
         dr.sending = null;
         if (a.act === 'stop') redraw(repo);
         await reread(postRepo);
@@ -533,7 +533,10 @@
     if (!p) return;
     window.PLAN_FILE.stateOf(dr, p.id).yes[at] = text;
     paint();
-    view.ctx.focusQuiet(document.getElementById('plan-file'));
+    const pending = view.el.querySelectorAll('#plan-file-preview .plan-file-visible button');
+    const next = Array.from(pending).find((btn) => Number(btn.closest('article').dataset.at) > at) || pending[0];
+    view.ctx.focusInto(next || view.el.querySelector('#plan-file:enabled') || view.el.querySelector('#plan-file-preview .plan-file-pre'));
+    view.ctx.say(pending.length === 1 ? '1 approval remains.' : `${pending.length} approvals remain.`);
   }
   function plannerSeat(dr) {
     const role = roleOf('builder', view.target.d);
@@ -828,7 +831,7 @@
     const plan = state.plan || null, selected = state.selected || null, current = scr === 'work' ? plan : null;
     return {
       repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], hostRepos: Array.isArray(state.hostRepos) ? state.hostRepos : null, localPicker: Boolean(state.localPicker), theme: state.theme || '',
-      rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr,
+      rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr, filing: dr.filingPending,
       draft: draftSnap(dr, current, current || selected),
       body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null, state.now ?? Date.now()) : listSnap(dr, r, selected),
     };

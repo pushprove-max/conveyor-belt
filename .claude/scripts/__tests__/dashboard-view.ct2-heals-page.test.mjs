@@ -642,6 +642,39 @@ const SSOT_FINDING = (pairId, condition, extra = {}) => ({
   status: 'Open', writtenAt: new Date(T0 - MIN).toISOString(), ...extra,
 });
 
+test('SSOT Drift: an old draft cannot block filing a refreshed read-only preview', async () => {
+  const finding = SSOT_FINDING('diverged-contract:1111111111111111', 'Diverged');
+  const snapshot = (card) => {
+    const d = two();
+    d.panels.declined.data.heals = [{ ...LIST('sample', 30, []), ssot: { open: [{ ...finding, card }] } }];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, snapshot(finding.card));
+  const field = (act) => w.document.querySelector(`[data-act="ssot-${act}"]`);
+  field('edit-title').value = 'Old draft';
+  field('edit-title').dispatchEvent(new w.Event('input'));
+  field('edit-prio').value = 'P2';
+  field('edit-prio').dispatchEvent(new w.Event('change'));
+  for (const title of ['First', 'Rewritten']) {
+    snap(w, snapshot({ title, body: title + '…', bodyCut: true }));
+    assert.equal(field('edit-title').value, title);
+    assert.equal(field('edit-body').value, title + '…');
+    assert.ok(field('edit-title').readOnly && field('edit-body').readOnly);
+    // The retained select must update the draft used by the next redraw and filing.
+    if (title === 'First') {
+      assert.equal(field('edit-prio').value, 'P2');
+      field('edit-prio').value = 'P0';
+      field('edit-prio').dispatchEvent(new w.Event('change'));
+    }
+  }
+  assert.equal(field('edit-prio').value, 'P0');
+  const queue = field('file-queue');
+  queue.click();
+  queue.click();
+  await settle();
+  assert.deepEqual(w.posts.map(p => p.body.args), [[SSOT_RUN, '--cards', '1', '--prio', 'P0', '--queue']]);
+});
+
 test('SSOT Drift: a second audit with the same finding ID cannot inherit the SSOT draft or queue button', () => {
   const w = v2({ tab: 'selfheals' }), ctx = coreOf(w), { h } = ctx;
   const panes = { ssot: h('div'), guard: h('div') };

@@ -229,6 +229,16 @@ test('Step 4 (4. Preflight & File) redraws on wording approval, delayed mockup r
   await settle(); await settle();
   assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/, 'mockup control map redraws once readDoc finishes on Step 4');
 
+  // A redraw used to leave the issue card without a direct route to its draft body.
+  const edit = $(w, '.plan-file-issue #plan-edit-issue-1');
+  assert.equal(edit.textContent, 'Edit issue');
+  edit.click();
+  await settle();
+  assert.equal(w.document.activeElement.id, 'plan-edit-body-0');
+  assert.equal(w.document.activeElement.value, body);
+  $(w, '#plan-close').click();
+  assert.equal(w.document.activeElement.id, edit.id, 'Close returns to the issue card instead of the document header');
+
   // Preflight passes, File stays gated until Approve wording redraws Step 4 and enables File.
   $(w, '#plan-preflight').click();
   await settle(); await settle();

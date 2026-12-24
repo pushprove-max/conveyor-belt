@@ -2406,9 +2406,10 @@ first of these that has it:
 The `roles` of each route set the route of each role, `builder` (build, fix and rebase) and `reviewer` (review):
 
 - `proxy` or `api`, or a role that `roles` does not name: the role's sessions always run on the second route.
-- `fallback`: the role's sessions run on the CLI's own login first. When that login fails before the session starts
-  its work (an expired login, no login, or a refused login), the same step runs again at once on the second route,
-  and the card goes on. If the Claude route has no key, the session gets a stand-in key, so it does not try the
+- `fallback`: the role's sessions run on the CLI's own login first. If the login is missing, expired or refused
+  before work starts, Conveyor runs the step again at once on the second route. It also retries a Codex build,
+  fix or review if Codex loses its sign-in during the work. The card counts the tokens from both tries.
+  If the Claude route has no key, the session gets a stand-in key, so it does not try the
   failed login again. A step that fails on both routes is blocked, and its reason names both causes.
 - `subscription`: the role's sessions never run on the second route.
 

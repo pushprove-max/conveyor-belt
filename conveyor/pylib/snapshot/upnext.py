@@ -115,6 +115,32 @@ def ownlines(body):
     return [y for y in ys if not re.match(r"^\s*>", y)]
 
 
+def resumedsplits(rows):
+    resumed = {}
+    for x in rows:
+        if x.get("step") != "split" or not isinstance(x.get("split"), dict):
+            continue
+        s = x["split"]
+        fl = s.get("filed")
+        if not isinstance(s.get("resumed"), str) or not isinstance(fl, list) or not isinstance(s.get("slices"), list):
+            continue
+        for i, sl in enumerate(s["slices"]):
+            n = fl[i] if i < len(fl) else None
+            if not isnum(n):
+                continue
+            dep = (sl or {}).get("dependsOn") if isinstance(sl, dict) else None
+            d = [fl[k - 1] for k in (dep if isinstance(dep, list) else []) if isnum(k) and k >= 1 and k - 1 < len(fl) and isnum(fl[k - 1])]
+            resumed[str(n)] = {"d": d, "t": x.get("time")}
+    return resumed
+
+
+def pending(resumed, x):
+    r = resumed.get(str(x.get("number")))
+    if r is None or (isinstance(r["t"], str) and isinstance(x.get("readAt"), str) and x["readAt"] > r["t"]):
+        return None
+    return r
+
+
 class Ctx:
     """What upnext.jq works out once of the card lines."""
 
@@ -150,7 +176,7 @@ class Ctx:
                 self.filing[str(x["issue"])] = x.get("step") == "start" and x.get("of") == "file"
         sp = [x for x in both if x.get("step") == "split"]
         self.unrec = unrecorded(both)
-        self.kept, self.resumed = {}, {}
+        self.kept, self.resumed = {}, resumedsplits(sp)
         for x in sp:
             s = x.get("split") if isinstance(x.get("split"), dict) else {}
             if not s.get("cards"):
@@ -159,8 +185,6 @@ class Ctx:
                 for c in (x.get("card"), s.get("resumed")):
                     if isinstance(c, str):
                         self.kept[c] = self.kept.get(c, []) + fl
-            if isinstance(s.get("resumed"), str) and isinstance(s.get("filed"), list) and isinstance(s.get("slices"), list):
-                self.slices(x, s)
 
     @staticmethod
     def landedfollowups(cards):
@@ -183,16 +207,6 @@ class Ctx:
         return d in self.carddone or self.entryof.get(d) in self.carddone \
             or (n is not None and (n not in self.open or self.issuedone.get(str(n), "") > d[1:16]))
 
-    def slices(self, x, s):
-        fl = s["filed"]
-        for i, sl in enumerate(s["slices"]):
-            n = fl[i] if i < len(fl) else None
-            if not isnum(n):
-                continue
-            dep = (sl or {}).get("dependsOn") if isinstance(sl, dict) else None
-            d = [fl[k - 1] for k in (dep if isinstance(dep, list) else []) if isnum(k) and k >= 1 and k - 1 < len(fl) and isnum(fl[k - 1])]
-            self.resumed[str(n)] = {"d": d, "t": x.get("time")}
-
     def splitwait(self, x):
         no = x.get("number")
         s = [c for c in (capture(y, SLICE) for y in ownlines(x.get("body"))) if c is not None]
@@ -205,8 +219,8 @@ class Ctx:
         for c in s:
             if c["c"] is not None and not (isinstance(self.kept.get(c["c"]), list) and no in self.kept[c["c"]]):
                 return f"the split of #{c['p']} by card {c['c']}, whose records do not keep this slice"
-        r = self.resumed.get(str(no))
-        if r is None or (isinstance(r["t"], str) and isinstance(x.get("readAt"), str) and x["readAt"] > r["t"]):
+        r = pending(self.resumed, x)
+        if r is None:
             return None
         h = needs(x.get("body"))[0]
         d = [y for y in r["d"] if y not in h]

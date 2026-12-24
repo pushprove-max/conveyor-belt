@@ -29,6 +29,7 @@ from .facts import (
     writeatomic,
 )
 from .jqv import alt, fromdate_or, jcmp, loads, localmidnight, sort_by, todate, unique
+from .linesum import sha
 from .testhist import fromstart, jsonl
 
 PARTS = "snapparts"
@@ -552,16 +553,14 @@ def keptpart(f, name, key, make):
 
 
 def keyed(f, name, key, make):
-    """The Tests page's part name (tests, testMap, owners) kept in STATE's snapparts folder as <name>.json, under the
-    key in <name>.key: the kept part when its key is key, else make()'s, kept when it is not None and key is not
-    empty. What must stay true: a kept part is never read under another part's key. The writer drops the key, writes
-    the part and then the key; the reader reads the key, the part, then the key again, and takes the part only when
-    both reads of the key are key (a writer between them dropped it)."""
+    """Keep the Tests parts and pick lists in snapparts. Bind the key to the exact JSON so a damaged part or a
+    concurrent writer's part never passes under another key."""
     d = os.path.join(f.st, PARTS)
     pj, pk_ = os.path.join(d, f"{name}.json"), os.path.join(d, f"{name}.key")
-    if key and readtext(pk_) == key:
+    stamp = readtext(pk_) if key else None
+    if stamp and stamp.startswith(key + "\n"):
         t = readtext(pj)
-        if t is not None and readtext(pk_) == key:
+        if t is not None and stamp == key + "\n" + sha(t.encode("utf-8", "surrogateescape")):
             with contextlib.suppress(ValueError):
                 return loads(t)
     v = make()
@@ -569,8 +568,7 @@ def keyed(f, name, key, make):
         # UnicodeError: a key or part with a name that is no UTF-8 is not kept (made again next time).
         with contextlib.suppress(OSError, UnicodeError):
             os.makedirs(d, exist_ok=True)
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(pk_)
-            if writeatomic(pj, enc(v) + "\n"):
-                writeatomic(pk_, key)
+            t = enc(v) + "\n"
+            if writeatomic(pj, t):
+                writeatomic(pk_, key + "\n" + sha(t.encode()))
     return v

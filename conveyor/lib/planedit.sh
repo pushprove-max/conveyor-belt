@@ -29,7 +29,12 @@ planedit() {
     return
   fi
   [[ $4 = - ]] || { plandie "Use plan edit $1 --rev <planRev> -."; return; }
-  input=$(python3 -c '
+  input=$(plandraftinput) || return 2
+  planlocked "$1" planat "$1" "$3" planeditsave "$1" "$3" "$input"
+}
+
+plandraftinput() {
+  python3 -c '
 import json, sys
 limit = 16 << 20
 data = sys.stdin.buffer.read(limit + 1)
@@ -43,17 +48,69 @@ try:
     value = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
     sys.stdout.buffer.write(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
 except (ValueError, RecursionError):
-    sys.exit("Give the draft as one UTF-8 JSON object.")
-') || return 2
-  planlocked "$1" planat "$1" "$3" planeditsave "$1" "$3" "$input"
+    sys.exit(sys.argv[1])
+' "${1:-Give the draft as one UTF-8 JSON object.}"
 }
 
-planeditsave() (
-  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b md why edit digest tmp
-  planidle "$1" || return
+planeditable() {
+  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b
   [[ ! -e $d/filing && ! -L $d/filing && -f $a/plan && ! -L $a/plan && -f $a/batch && ! -L $a/batch ]] &&
     [ "$(planbatchfresh "$1")" = true ] || { plandie "Edit a current draft before filing. Run plan list to check the plan."; return; }
   b=$(pfbatch "$a/batch") && [ -n "$b" ] || { plandie "Run plan draft $1 to make a readable batch."; return; }
+  printf '%s\n' "$b"
+}
+
+# Use raw issue bodies. The Board preview includes text added for filing.
+planrepairinput() {
+  local b input
+  planidle "$1" || return
+  b=$(planeditable "$1") || return
+  input=$(jq -ce --slurpfile record "$PLANS/$1/plan.json" '
+    $record[0].draftPoints as $points
+    | select(.plan == "plan" and ($points | type == "array" and all(.kind != "unreadable")))
+    | {draftPoints:$points, issues:[.issues | to_entries[] | (.key + 1) as $at
+        | select(any($points[]; .issue == $at)) | {at:$at} + .value]}
+    | select(.issues | length > 0)' <<<"$b") ||
+    { plandie "Check plan list. Repair needs an open point that names a saved issue."; return; }
+  if [ -n "$2" ]; then
+    jq -es 'length == 2 and .[0] == .[1]' <<<"$input $2" >/dev/null ||
+      { plandie "The repair request differs from the saved draft. Refresh the plan."; return; }
+  fi
+  printf '%s\n' "$input"
+}
+
+PLANEDITFIELD='def field: type == "string" and test("\\S") and (test("\u0000") | not) and utf8bytelength <= $max;'
+
+planrepairapply() {
+  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b changes edit rev
+  rev=$(jq -er 'select(.repairRev == .planRev) | .planRev' "$d/plan.json") ||
+    { plandie "The draft changed during repair. Check plan list."; return; }
+  b=$(planeditable "$1") || return
+  local marked error="Give the changed issues as one JSON array."
+  marked=$(planmarked "$2") || return 1
+  changes=$(jq -Rers "$PLANDECJQ"'
+    fenceblocks("(?:json|issues)?") as $blocks
+    | if ($blocks | length) == 1 then $blocks[0]
+      elif $blocks == [] and (contains("\u0002") | not) then
+        capture("\\A[^{}\\[\\]]*(?<array>\\[.*\\])[^{}\\[\\]]*\\z"; "m").array
+      else empty end' <<<"$marked") || { plandie "$error"; return; }
+  changes=$(plandraftinput "$error" <<<"$changes") || return 2
+  edit=$(jq -ce --argjson max "$PFARGMAX" --arg id "$1" --argjson rev "$rev" --rawfile md "$a/plan" \
+    --slurpfile record "$d/plan.json" --slurpfile old <(printf '%s' "$b") "$PLANEDITFIELD"'
+    select(type == "array" and length > 0 and length == (unique_by(.at) | length)
+      and all(.[]; keys == ["at","body","title"] and (.body | field) and (.title | field)
+        and (.at | type == "number" and floor == . and . >= 1 and . <= ($old[0].issues | length))
+        and (.at as $at | any($record[0].draftPoints[]; .issue == $at))))
+    | reduce .[] as $row ($old[0]; .issues[$row.at - 1] = ($row | del(.at)))
+    | {id:$id, target:($rev + 1), markdown:$md, batch:.}' <<<"$changes") ||
+    { plandie "Give changed issues only, each with its original number, title and body."; return; }
+  planeditstore "$1" "$rev"
+}
+
+planeditsave() (
+  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b edit
+  planidle "$1" || return
+  b=$(planeditable "$1") || return
   if [ "$#" = 4 ]; then
     local rows input
     rows=$(plandraftitems "$(<"$a/plan")") || { plandie "Could not read the plan items."; return; }
@@ -71,13 +128,18 @@ planeditsave() (
         else empty end' <<<"$b") || { plandie "Check the choice and the open point at plan line $3."; return; }
     set -- "$1" "$2" "$input"
   fi
-  edit=$(jq -ce --argjson max "$PFARGMAX" --arg id "$1" --argjson rev "$2" --slurpfile old <(printf '%s' "$b") '
-    def field: type == "string" and test("\\S") and (test("\u0000") | not) and utf8bytelength <= $max;
+  edit=$(jq -ce --argjson max "$PFARGMAX" --arg id "$1" --argjson rev "$2" --slurpfile old <(printf '%s' "$b") "$PLANEDITFIELD"'
     select(keys == ["issues","markdown"] and (.markdown | field) and $old[0].plan == "plan"
       and (.issues | type == "array" and length == ($old[0].issues | length)
         and all(.[]; keys == ["body","title"] and (.title | field) and (.body | field))))
     | {id: $id, target: ($rev + 1), markdown, batch: ($old[0] + {issues})}' <<<"$3") ||
     { plandie "Keep the issue count. Give Markdown and each title and body nonblank text without NUL, up to $PFARGMAX bytes each."; return; }
+  planeditstore "$1" "$2"
+)
+
+# Both an edit and a repair hold the locks and supply the checked edit, d and a.
+planeditstore() {
+  local b md why digest tmp
   b=$(pfbatch <(jq -c .batch <<<"$edit")) && [ -n "$b" ] || { plandie "The batch must be $PFBATCHFORM."; return; }
   md=$(jq -j '.markdown, "."' <<<"$edit") || return 1
   why=$(pfdraftcheck "$1" "${md%.}" "$b") || { plandie "Could not check the draft."; return; }
@@ -90,7 +152,7 @@ planeditsave() (
   digest=$(p_sha256 <<<"$edit") && tmp=$(mktemp "$d/.edit.XXXXXX") || return 1
   printf '%s\n%s\n' "$digest" "$edit" > "$tmp" && mv -f "$tmp" "$d/.edit.pending" || { rm -f "$tmp"; return 1; }
   planeditfinish "$1" && echo "Draft saved · rev $(( $2 + 1 ))"
-)
+}
 
 # Only under both exclusive locks. Replay the same target even after plan.json was replaced.
 planeditfinish() {

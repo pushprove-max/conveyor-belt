@@ -7,6 +7,18 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/repeats.sh"
+
+# The issue claimed it removed digits even though the CLI status distinguishes two session failures.
+t_repeatsessionbody() {
+  setup '[]'
+  local reason='fix: session failed (exit 1): The provider could not complete the request (403)'
+  rpblocks c20261101T000000-x-1 "$reason" c20261101T000000-x-2 "$reason" c20261101T000000-x-3 "$reason"
+  jq -e '(.body | contains("request (403)")) and (.body | contains("digits") | not)' "$STUB/filed" >/dev/null \
+    || fail "repeat issue lost the CLI status or claimed it removed digits"
+}
+
 # Self-heals entry h9d0e3ed9cb0a. Bug it catches (repeatcount(), lib/repeats.sh): in the plugin's own repository,
 # repeatcount() did not check plugin-bugs.md for a host project's note of the same signature, and its cap count excluded
 # that signature, so with 3 host notes (one matching the blocked cards' signature) it filed a duplicate fourth report.

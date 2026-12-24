@@ -12,10 +12,10 @@ its offset or no longer begins with the bytes it read (`retry` rewrote it).
 linesum() keeps a summary in the file format of linesum() of lib/records.sh: what a reader of the snapshot needs of
 each line of a records file (health's view of each card line, HEALTHLINE; the Tests part's, TESTLINE). Its sum is the
 crc of POSIX cksum of the bytes read, or the copy's lineage (records.Copy), so the copy is not read to check it; its
-key the reader's code; then one JSON line of each record line the reader keeps. It is made anew from the whole file
+key the reader's code and the checksum of the offset and body, then one JSON line per kept line. It is made anew
 when it is missing, has another key, a line of it does not read, or its bytes are no longer the file's first bytes.
 Each summary it keeps is kept apart from the shell readers' (`conveyor.sh health`, `history test`), in <kept>.copy:
-its key is this build's own (the sum of the reader's code), not the shell's filter text, and in one file each reader
+its key is this build's own, not the shell's filter text, and in one file each reader
 would make the other's summary anew from the whole file.
 
 Usage: python3 -S -m pylib.snapshot.linesum <record> <kept> <to> health|tests|jq [<jq filter>]
@@ -86,11 +86,11 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
-def kept(path, k, make, size, part, sig=None, *, digest=sha, check=None):
+def kept(path, k, make, size, part, sig=None, *, digest=sha, snapshot=False):
     """The summary at path (key k) of a record of size bytes, brought up to its end, as its lines. part(a, b): the
     record's bytes a to b; make(bytes): the lines the form makes of whole lines; sig: the record's lineage, else None.
-    digest(bytes): the sum of the first bytes when sig is None (sha by default; linesum() passes crc). check(lines):
-    optional validation of the saved lines; when it returns False the summary is made anew from the start.
+    digest(bytes): the sum of the first bytes when sig is None (sha by default; linesum() passes crc). Snapshot
+    copies bind the offset and body to the key so even a valid JSON edit cannot change the saved values.
     An empty record makes no line and leaves the summary as it is."""
     if size == 0:
         return []
@@ -98,16 +98,18 @@ def kept(path, k, make, size, part, sig=None, *, digest=sha, check=None):
     with contextlib.suppress(OSError), open(path, "rb") as fh:
         head, body = fh.readline(), fh.read()
         h = head.removesuffix(b"\n").decode("utf-8", "replace").split(" ")
-        if (head.endswith(b"\n") and len(h) == 3 and h[0].isdigit() and h[2] == k and int(h[0]) <= size
+        if (head.endswith(b"\n") and len(h) == 3 and h[0].isascii() and h[0].isdigit() and len(h[0]) <= len(str(size))
+                and h[2] == (k + ":" + sha(h[0].encode() + b"\n" + body) if snapshot else k) and int(h[0]) <= size
                 and (not body or body.endswith(b"\n"))
                 and h[1] == (sig if sig is not None else digest(part(0, int(h[0]))))):
-            saved = body.decode("utf-8", "surrogateescape").split("\n")[:-1]
-            if check is None or check(saved):
-                n, lines = int(h[0]), saved
+            n, lines = int(h[0]), body.decode("utf-8", "surrogateescape").split("\n")[:-1]
     if n == size:
         return lines
     lines = lines + make(part(n, size))
-    _put(path, (f"{size} {sig if sig is not None else digest(part(0, size))} {k}\n" + "".join(x + "\n" for x in lines)).encode("utf-8", "surrogateescape"))
+    body = "".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")
+    if snapshot:
+        k += ":" + sha(f"{size}\n".encode() + body)
+    _put(path, f"{size} {sig if sig is not None else digest(part(0, size))} {k}\n".encode() + body)
     return lines
 
 
@@ -155,12 +157,12 @@ HEALTH = ("health", healthvals, views.__file__)
 TESTS = ("tests", testvals, testhist.__file__)
 
 
-def linesum(path, lines, reader, lineage=None, link=None):
+def linesum(path, lines, reader, lineage=None, link=None, *, raw=False):
     """What reader (HEALTH or TESTS) makes of each line of a records file, as a list of values, read from its summary
     kept at <path>.copy and brought up to the file's end via kept(). lines: the file's lines (no newline); with lineage
     ((lineage, bytes), records.Copy.lineage) they are the copy's, whose bytes are read from link up to those bytes. An
-    empty file gives none and leaves its summary as it is. Each value is read back from its JSON line, so a build from
-    the summary and one from the whole file give the same values."""
+    empty file gives none and leaves its summary as it is. With raw=True return the JSON text lines. Otherwise parse
+    each line, so a build from the summary and one from the whole file give the same values."""
     name, fn, modpath = reader
     path += ".copy"
     if lineage is not None and link is not None:
@@ -173,18 +175,8 @@ def linesum(path, lines, reader, lineage=None, link=None):
     if size == 0:
         return []
     part = byterange(data, src)
-    was = []
-
-    def ok(saved):
-        try:
-            was[:] = [views.parse(x, f"line {i} of {path}") for i, x in enumerate(saved, 2)]
-        except views.Refused:
-            was.clear()
-            return False
-        return True
-
-    got = kept(path, codekey(name, modpath), lambda b: [views.enc(v) for v in fn(b)], size, part, cs, digest=crc, check=ok)
-    return was + [views.parse(x, f"line {i} of {path}") for i, x in enumerate(got[len(was):], len(was) + 2)]
+    got = kept(path, codekey(name, modpath), lambda b: [views.enc(v) for v in fn(b)], size, part, cs, digest=crc, snapshot=True)
+    return got if raw else [views.parse(x, f"line {i} of {path}") for i, x in enumerate(got, 2)]
 
 
 def main(argv):

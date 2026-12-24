@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -402,12 +403,14 @@ class ResearchHostConfigTests(unittest.TestCase):
         dh.write(os.path.join(dirty_wt, 'second.txt'), 'also changed\n')
         dh.write(os.path.join(dirty_wt, 'reports', 'keep.md'), 'untracked\n')
         self._write_host([{'repo': 'api', 'main': api, 'lanes': {'research': {'worktree': dirty_wt}}}])
-        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {'claude': ['claude-fable-5-2']}}))
+        # A stale report makes create query every CLI installed on the test host.
+        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'),
+                 json.dumps({'at': int(time.time()), 'clis': {'claude': ['claude-fable-5-2']}}))
         xdg_data = os.path.join(dh.M, 'xdg-data')
-        ver_lanes = os.path.join(xdg_data, 'conveyor', 'versions', pin, 'conveyor', 'lanes')
-        os.makedirs(ver_lanes, exist_ok=True)
-        os.symlink(shutil.which('true'), os.path.join(ver_lanes, 'research-bash'))
+        version = os.path.join(xdg_data, 'conveyor', 'versions', pin)
         stub_bin = os.path.join(dh.M, 'stub-bin')
+        subprocess.run(['bash', '-ec', '. "$SRC/tests/helpers/research.sh"; researchver "$1"', '_', version],
+                       env=dict(os.environ, SRC=CONVEYOR_DIR, STUB=stub_bin), check=True)
         # stub: provide claude on PATH so real research.sh does not skip setup when Claude Code is absent.
         dh.write(os.path.join(stub_bin, 'claude'), '#!/usr/bin/env bash\necho "2.1.329 (Claude Code)"\n', mode=0o755)
         self.addCleanup(self._chmod_tree, dirty_wt)
@@ -440,7 +443,8 @@ class ResearchHostConfigTests(unittest.TestCase):
             self.assertEqual(dh.post('/api/terms/research/setup', {**base_body, 'newFolder': bad_val}, jar).status, 400)
 
         # First setup runs real conveyor.sh lane research create and reports dirty branch + exact count.
-        env_patch = {'XDG_CONFIG_HOME': dh.M, 'XDG_DATA_HOME': xdg_data, 'PATH': f'{stub_bin}:{os.environ.get("PATH", "")}'}
+        env_patch = {'XDG_CONFIG_HOME': dh.M, 'XDG_DATA_HOME': xdg_data, 'TMPDIR': stub_bin,
+                     'PATH': f'{stub_bin}/sandbox:{stub_bin}:{os.environ.get("PATH", "")}'}
         with mock.patch.dict(os.environ, env_patch), \
                 mock.patch.object(ds._term_foreman, '_term_foreman_script', return_value=conveyor_sh):
             evs_dirty = self._parse_ndjson(dh.post('/api/terms/research/setup', base_body, jar).body)
@@ -457,7 +461,7 @@ class ResearchHostConfigTests(unittest.TestCase):
 
             # Retrying with newFolder: True leaves old folder untouched and registers the working new lane.
             evs_new = self._parse_ndjson(dh.post('/api/terms/research/setup', {**base_body, 'newFolder': True}, jar).body)
-            self.assertEqual(evs_new[-1], {'type': 'done', **base_body})
+            self.assertEqual(evs_new[-1], {'type': 'done', **base_body}, evs_new[-1])
 
         self.assertTrue(os.path.isdir(new_wt))
         branch = subprocess.run(['git', '-C', dirty_wt, 'symbolic-ref', '-q', '--short', 'HEAD'],

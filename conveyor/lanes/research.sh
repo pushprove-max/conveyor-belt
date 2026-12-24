@@ -4,8 +4,7 @@
 # 11b). The lane is a worktree of the project where a session researches and reports; it changes nothing
 # tracked, and work it wants built becomes an issue that starts held until the owner says yes.
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
-#   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
-#   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
+#   the state folder): checks the model and refuses root. Then makes the worktree when
 #   it is not there (detached at the pack's defaultBranch), or detaches an existing one that is on a clean branch
 #   (when a registered folder is on a branch with tracked changes, refuses and reports the branch name and changed file
 #   count without touching it; --new-folder leaves that folder untouched, creates a new detached worktree beside the
@@ -28,7 +27,8 @@
 #   filer as Claude). The lane's own folder (`lanes/research` in the state folder) holds
 #   what filing keeps between the two. Last, it makes each file git tracks in the worktree, each folder holding one and
 #   the worktree read-only on disk, so the Edit tools, which run outside the lane's shell, cannot write them either.
-# refresh: the printed command updates the saved research shell before Claude reads its settings.
+# create and exec check the guard and shell in that worktree before registration or launch.
+# refresh: older printed commands update and check the saved shell before Claude reads its settings.
 # start (SessionStart): repairs the shell for older commands and moves the lane to main (follow), then the lane's rules:
 #   where reports go, that work filed by research-file starts held, that a
 #   message for the project's Foreman goes by research-file --tell (foreman/tell.sh), and last where its code is.
@@ -202,7 +202,7 @@ prepare_reports() { # <worktree>
 }
 
 prepare() { # <create|exec> <want_cli> <want_model> <want_effort> [new_folder]
-  local mode=$1 want_cli=$2 want_model=$3 want_effort=$4 new_folder=${5:-} pack lane_cli pin jail pd err b cfg branch count host_repo=''
+  local mode=$1 want_cli=$2 want_model=$3 want_effort=$4 new_folder=${5:-} pack lane_cli pin jail b cfg branch count host_repo=''
   main=${CONVEYOR_MAIN:?}
   pack=$main/.conveyor/project.json
   resolve_lane_cfg "$mode" "$want_cli" "$want_model" "$want_effort" || return $?
@@ -213,16 +213,15 @@ prepare() { # <create|exec> <want_cli> <want_model> <want_effort> [new_folder]
   [[ $pin =~ ^[0-9a-f]{40}$ ]] || { echo "conveyor: the pack of $main pins no Conveyor commit, and none of the plugin's main is taken; run /conveyor-belt:setup first" >&2; return 1; }
   shim=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$pin/shim.sh
   jail=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$pin/conveyor/lanes/research-bash
-  # The lane is read-only by its shell's sandbox and by its files' modes: where those cannot hold, nothing is made.
+  # Root can write through the lane's read-only file modes.
   [ "$(id -u)" != 0 ] || { echo "conveyor: made no research lane: it runs as root, whom a file's read-only mode does not stop" >&2; return 1; }
-  pd=$(mktemp -d) && git init -q "$pd/w" && mkdir -p "$pd/w/$REPORT_DIR" "$pd/ld" "$pd/tmp" || return 1
-  err=$(CONVEYOR_RESEARCH_REPORTS=$pd/w/$REPORT_DIR CONVEYOR_RESEARCH_DIR=$pd/ld TMPDIR=$pd/tmp timeout 10 "$jail" -c true 2>&1 >/dev/null) || {
-    rm -rf "$pd"
-    echo "conveyor: made no research lane: its commands run in an operating-system sandbox (bubblewrap on Linux, sandbox-exec on macOS), which does not run here: ${err%%$'\n'*}" >&2; return 1; }
-  rm -rf "$pd"
   b=$("$HERE/../lib/pack.sh" get defaultBranch "$pack") || return 1
   if [ "$mode" = create ] && [ -n "$new_folder" ]; then
     w=$(research_new_folder "$main") || return 1
+  elif [ "$mode" = exec ] && [ -n "${CONVEYOR_RESEARCH_WORKTREE:-}" ]; then
+    # A printed command can be the only record of a new folder.
+    w=$CONVEYOR_RESEARCH_WORKTREE
+    unset CONVEYOR_RESEARCH_WORKTREE
   else
     w=$(python3 -IS -c '
 import sys
@@ -254,10 +253,7 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4], repo=sys.argv[5] 
     git -C "$w" checkout -q --detach HEAD || return 1
     echo "conveyor: put the research lane's worktree $w on a detached HEAD (it was on $branch)"
   fi
-  if [ "$mode" = exec ] && [ "$cli" = claude ] && ! command -v claude >/dev/null 2>&1; then
-    echo "conveyor: research lane (claude) cannot launch: Claude Code is not installed; install Claude Code or pass --cli codex, opencode, or antigravity with --model" >&2
-    return 1
-  fi
+  [ "$mode" != exec ] || [ "$cli" != claude ] || require_claude || return 1
   ld=${CONVEYOR_STATE_DIR:?}/lanes/research
   cfg=${CONVEYOR_STATE_DIR:?}/lanes/research-config
   if [ "$cli" = antigravity ]; then
@@ -268,13 +264,45 @@ print(research_worktree(sys.argv[2], sys.argv[3], sys.argv[4], repo=sys.argv[5] 
     } || { echo "conveyor: cannot replace $f. Move the existing MCP settings or link out of the lane first." >&2; return 1; }
   fi
   prepare_reports "$w" && chmod u+w "$w" && mkdir -p "$ld" || return 1
+  # The caller can be a session in another project. The hook shim must resolve this worktree.
+  export CONVEYOR_PROJECT_DIR=$w CONVEYOR_RESEARCH_CLI=$cli
   cliwire || return 1
   # Keep the pinned install while a lane hook names it (prune in lib/install.sh).
   if [ -n "$settings" ]; then
     grep -qxF "$settings" "$USES" 2>/dev/null || echo "$settings" >> "$USES" || return 1
   fi
   modes "$w" a-w || return 1
+  research_check
 }
+
+require_claude() {
+  command -v claude >/dev/null 2>&1 && return 0
+  echo "conveyor: research lane (claude) cannot launch: Claude Code is not installed; install Claude Code or pass --cli codex, opencode, or antigravity with --model" >&2
+  return 1
+}
+
+research_check() (
+  local step rc reason hooks=$cfg/research.settings
+  cd "$w" || return 1
+  if [ "$cli" = claude ]; then
+    mkdir -p "$cfg" && hooks=$(mktemp "$cfg/check.XXXXXX") ||
+      { echo "conveyor: Research self-check shell failed: cannot create settings in $cfg" >&2; return 1; }
+    trap 'rm -f "$hooks"' EXIT
+    jq -f "$HERE/research-hooks.jq" "$settings" > "$hooks" ||
+      { echo "conveyor: Research self-check shell failed: cannot read $settings" >&2; return 1; }
+  fi
+  for step in shell report tracked broker; do
+    reason=$(timeout -k 2 15 python3 -IS "$HERE/research-check.py" "$step" "$cli" "$hooks" "$REPORT_DIR" "${jail%/lanes/*}/opencode/guard.sh" 2>&1) || {
+      rc=$?
+      case $rc in
+        124 | 137) echo "conveyor: Research self-check $step timed out after 15 seconds" >&2 ;;
+        *) echo "conveyor: Research self-check $step failed: ${reason//$'\n'/ } (exit $rc)" >&2 ;;
+      esac
+      return 1
+    }
+    [ -z "$reason" ] || echo "$reason" >&2
+  done
+)
 
 parse_lane_flags() { # <create|exec> <usage> <flag args...>
   local mode=$1 usage=$2 seen_cli='' seen_model='' seen_effort='' seen_mode='' seen_new_folder=''
@@ -344,13 +372,8 @@ create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
     [ -z "$created_w" ] || tadrop "$created_w"
     return 1
   }
-  printf 'conveyor: start the research lane with: cd %q &&' "$w"
-  if [ "$cli" = claude ]; then
-    printf ' CONVEYOR_LANE=research CONVEYOR_MAIN=%q %q conveyor/lanes/research.sh refresh &&' "$main" "$shim"
-    # The saved command can run with a different TMPDIR.
-    printf ' env CLAUDE_CODE_TMPDIR="${TMPDIR:-/tmp}"'
-  fi
-  printf ' %q' "${launch[@]}"
+  printf 'conveyor: start the research lane with: cd %q && CONVEYOR_PROJECT_DIR=%q CONVEYOR_RESEARCH_WORKTREE=%q %q conveyor/conveyor.sh lane research exec --cli %q --model %q' "$main" "$main" "$w" "$shim" "$cli" "$model"
+  [ -z "$agy_effort" ] || printf ' --effort %q' "$agy_effort"
   printf '\n'
 }
 
@@ -425,7 +448,13 @@ RESEARCH_PRETOOLUSE='def research_pretooluse:
    {matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [hook(["conveyor/lanes/research.sh", "guard"])]}];'
 
 claudesettings() {
-  mkdir -p "$w/.claude" && chmod u+w "$w/.claude" || return 1
+  local restore='' rc=0 tracked
+  tracked=$(git -C "$w" ls-files -- .claude/settings.local.json .claude/settings.local.json.new) || return 1
+  [ ! -L "$w/.claude" ] && [ ! -L "$w/.claude/settings.local.json" ] &&
+    [ ! -L "$w/.claude/settings.local.json.new" ] && [ -z "$tracked" ] ||
+    { echo "conveyor: check the untracked settings in $w/.claude/settings.local.json" >&2; return 1; }
+  mkdir -p "$w/.claude" || return 1
+  [ -w "$w/.claude" ] || { chmod u+w "$w/.claude" && restore=1; } || return 1
   jq -n --arg model "$model" --arg effort "$effort" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/$REPORT_DIR" '
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
@@ -436,7 +465,9 @@ claudesettings() {
        PreToolUse: research_pretooluse,
        PostToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}],
        PostToolUseFailure: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}]}}' > "$w/.claude/settings.local.json.new" \
-    && mv "$w/.claude/settings.local.json.new" "$w/.claude/settings.local.json" || return 1
+    && mv "$w/.claude/settings.local.json.new" "$w/.claude/settings.local.json" || rc=1
+  [ -z "$restore" ] || chmod u-w "$w/.claude" || return 1
+  return "$rc"
 }
 
 opencodesettings() {
@@ -489,7 +520,10 @@ researchworktree() { # Set w only for a detached worktree of the lane's main che
 refresh() {
   local main=${CONVEYOR_MAIN:-} w
   researchworktree . || { echo "conveyor: start from the detached research worktree of $main." >&2; return 1; }
-  upgrade_reports "$w" && refreshshell "$w"
+  require_claude || return 1
+  local cli=claude settings=$w/.claude/settings.local.json jail=$HERE/research-bash cfg=${TMPDIR:-/tmp}
+  export CONVEYOR_PROJECT_DIR=$w CONVEYOR_RESEARCH_CLI=$cli
+  upgrade_reports "$w" && refreshshell "$w" && research_check
 }
 
 upgrade_reports() { # <research worktree>
@@ -876,7 +910,7 @@ case ${1:-} in
     HERE=$HERE/lanes
     if [ "$1" = exec ]; then execlane "${@:2}"; else create "${@:2}"; fi ;;
   guard) . "$HERE/../lib/portable.sh" && guard ;;
-  refresh) refresh ;;
+  refresh) . "$HERE/../lib/portable.sh" && p_path && refresh ;;
   start) start ;;
   *) echo "usage: research.sh create [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder] | exec --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | refresh | start | guard" >&2; exit 2 ;;
 esac

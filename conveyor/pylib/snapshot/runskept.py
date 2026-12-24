@@ -19,6 +19,7 @@ Readers of an ended card:
   usd, tokens, waits and daily usd, estimates and last step times. Run steps join the priced steps of prior tries.
 * timerates reads STEPSEC and TOTALS, end time, intervals, dollars and estimate flag by card, step and origin.
 * Tests reads its own lines. Panels and history take the printed card, issue, title, state, at, sha and metrics.
+  History also reads the ranges of that text to include in historySum, excluding waitMaxSec and runSec.
   cuts reads step, time, writes and judgeWrites from the source steps. The benchmark reads positive step prices,
   model, time, unread and usage. PrintedRow parses its text on an unlisted lookup."""
 import bisect
@@ -26,6 +27,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -270,6 +272,10 @@ TOTALS = ("runs", "firstReview", "firstReviewOwn", "leadSec", "cycleSec", "findi
 def summary(c, w1, w2, now):
     raw = enc(snapcost.metricrow(c))
     sums = {k: c[k] for k in ("runReviews", "runFixes", "usd")}
+    # cardm and thisRun put these numeric fields between other fields. Other shapes need the full metrics.
+    cuts = list(re.finditer(r',"(?:waitMaxSec|runSec)":(?:null|[-+0-9.eE]+)(?=,)', raw))
+    if len(cuts) == raw.count('"waitMaxSec":') + raw.count('"runSec":'):
+        sums["history"] = [0, *(i for match in cuts for i in match.span()), len(raw)]
     m = c["metrics"]
     sums["totals"] = [m.get(k) for k in TOTALS]
     sums["daily"] = snapcost.dailycost(c)
@@ -296,6 +302,7 @@ def restore(c, run, raw, sums, fresh):
         row["x"] = {**c["x"], "tokens": sums["tokens"]}
     row.rates = sums.get("rates")
     row.printed = views.PrintedRow(raw, snapcost.metricrow(row))
+    row.printed.history = None if fresh else sums.get("history")
     row.printed.steps = c.get("steps") or []
     return row
 
