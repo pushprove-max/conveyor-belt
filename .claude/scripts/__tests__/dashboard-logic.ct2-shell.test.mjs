@@ -304,6 +304,11 @@ test('subFigures rejects invalid input and surfaces reader failures instead of h
   assert.throws(() => CT.subFigures('selfheals', { read() { throw failure; }, count: () => null }), failure);
 });
 
+test('the audit ribbon counts findings beyond the snapshot cap across projects', () => {
+  const read = () => ({ heals: [{ ssot: { open: [{}], openTotal: 350 } }, { ssot: { open: [{}] } }] });
+  assert.equal(CT.subFigures('selfheals', { read, count: () => null }).ssot, '351');
+});
+
 test('a queued audit overrides the open count before it starts running', () => {
   const read = () => ({ heals: [{ ssot: { run: { state: 'queued' }, open: [] } }] });
   assert.equal(CT.subFigures('selfheals', { read, count: () => null }).ssot, 'LIVE');

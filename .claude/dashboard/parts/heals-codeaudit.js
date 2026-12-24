@@ -2,7 +2,6 @@
 // Code audit panes share rendering and filing rules. Each registration gets its own drafts and actions.
 (() => {
   'use strict';
-  const DIFF_CAP = 200;
   // Canonical filing limits live on panels/tests.js (DASH_APP.filingLimits, also read by dashboard_server_control.py).
   const limits = () => window.DASH_APP.filingLimits;
   const titleMax = () => limits().title;
@@ -44,7 +43,19 @@
     const run = isObj(raw.run) && typeof raw.run.state === 'string' ? raw.run : null;
     const cov = isObj(raw.coverage) ? raw.coverage : null;
     const rows = (k) => arr(raw[k]).filter((x) => isObj(x) && typeof x.pairId === 'string');
-    return { present: true, run, coverage: cov, open: rows('open'), dismissed: rows('dismissed'), filed: rows('filed') };
+    const data = { present: true, run, coverage: cov, hidden: {} };
+    for (const key of ['open', 'dismissed', 'filed']) {
+      data[key] = rows(key);
+      const total = raw[key + 'Total'];
+      if (Number.isInteger(total) && total > data[key].length) data.hidden[key] = total - data[key].length;
+    }
+    return data;
+  }
+
+  // Local dismissals, restores and filings move visible rows only.
+  function auditLabel(data, key) {
+    const n = data[key].length, hidden = data.hidden?.[key];
+    return hidden ? `${n} of ${n + hidden}` : String(n);
   }
 
   const isRunning = (run) => Boolean(run && (run.state === 'running' || run.state === 'queued'));
@@ -63,41 +74,6 @@
   function filterOpen(inst, items, cond = 'all') {
     const sorted = sortOpen(inst, items);
     return !cond || cond === 'all' ? sorted : sorted.filter((x) => x.condition === cond);
-  }
-
-  function lcsKeep(a, b) {
-    const m = a.length, n = b.length;
-    if (m > DIFF_CAP || n > DIFF_CAP) {
-      const ka = new Set(), kb = new Set(), lim = Math.min(m, n);
-      for (let i = 0; i < lim; i += 1) if (a[i] === b[i]) { ka.add(i); kb.add(i); }
-      return [ka, kb];
-    }
-    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
-    for (let i = m - 1; i >= 0; i -= 1) {
-      for (let j = n - 1; j >= 0; j -= 1) {
-        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-      }
-    }
-    const ka = new Set(), kb = new Set();
-    let i = 0, j = 0;
-    while (i < m && j < n) {
-      if (a[i] === b[j]) { ka.add(i); kb.add(j); i += 1; j += 1; }
-      else if (dp[i + 1][j] >= dp[i][j + 1]) i += 1;
-      else j += 1;
-    }
-    return [ka, kb];
-  }
-
-  function diffQuotes(canonText, copyText, cStart = 1, kStart = 1) {
-    const a = typeof canonText === 'string' && canonText !== '' ? canonText.split('\n') : [];
-    const b = typeof copyText === 'string' && copyText !== '' ? copyText.split('\n') : [];
-    const cs = Number.isInteger(cStart) && cStart > 0 ? cStart : 1;
-    const ks = Number.isInteger(kStart) && kStart > 0 ? kStart : 1;
-    const [ka, kb] = lcsKeep(a, b);
-    return {
-      canonical: a.map((text, i) => ({ line: cs + i, text, diff: !ka.has(i) })),
-      copy: b.map((text, i) => ({ line: ks + i, text, diff: !kb.has(i) })),
-    };
   }
 
   function validateCardEdit(title, body) {
@@ -126,15 +102,17 @@
   const posInt = (v) => (Number.isInteger(v) && v > 0 ? v : null);
   function cardFileInfo(item, run) {
     const f = isObj(item) ? item : {};
-    const cards = isObj(run) && Array.isArray(run.cards) ? run.cards : [];
-    const hit = cards.find((c) => isObj(c) && c.pairId === f.pairId) || null;
-    const runId = hit && isObj(run) && RUN_ID.test(str(run.id)) ? run.id : null;
+    const cards = isObj(run) ? arr(run.cards) : [];
+    const hit = cards.find((c) => isObj(c) && c.pairId === f.pairId);
+    const runId = hit && RUN_ID.test(str(run.id)) ? run.id : null;
     const scanId = RUN_ID.test(str(f.scanId)) ? f.scanId : runId;
     const cardN = posInt(f.cardN) ?? posInt(hit && hit.n);
     const fCard = isObj(f.card) ? f.card : null;
     const origTitle = str(fCard && fCard.title) || str(hit && hit.title) || str(f.summary).slice(0, titleMax());
-    const origBody = str(fCard && fCard.body) || str(hit && hit.body);
-    return { scanId, cardN, origTitle, origBody, canFile: Boolean(scanId && cardN !== null) };
+    const bodyCard = str(fCard?.body) ? fCard : hit;
+    const origBody = str(bodyCard?.body);
+    const bodyCut = bodyCard?.bodyCut === true;
+    return { scanId, cardN, origTitle, origBody, bodyCut, canFile: Boolean(scanId && cardN !== null) };
   }
 
   function buildFileArgs(inst, scanId, entries, opts = {}) {
@@ -149,6 +127,7 @@
     for (const e of xs) {
       const t = str(e.title), b = str(e.body).replace(/\r\n/g, '\n');
       if (t === str(e.origTitle) && b === str(e.origBody).replace(/\r\n/g, '\n')) continue;
+      if (e.bodyCut) return { ok: false, error: `Card ${e.cardN}: The Board shows only part of the body. File the original card without edits.` };
       const v = validateCardEdit(t, b);
       if (!v.ok) return { ok: false, error: `Card ${e.cardN}: ${v.error}` };
       args.push('--edit', String(e.cardN), v.title, v.body);
@@ -310,8 +289,18 @@
   const draftKey = (repo, pairId) => `${repo}|${pairId}`;
   function draftOf(inst, repo, item, info) {
     const k = draftKey(repo, item.pairId);
-    if (!inst.ui.drafts.has(k)) inst.ui.drafts.set(k, { title: info.origTitle, body: info.origBody, prio: defaultPrio(inst, item.condition) });
-    return inst.ui.drafts.get(k);
+    let draft = inst.ui.drafts.get(k);
+    if (!draft) {
+      draft = { prio: defaultPrio(inst, item.condition) };
+      inst.ui.drafts.set(k, draft);
+    } else if (!info.bodyCut && !draft.bodyCut) {
+      return draft;
+    }
+    // The page keeps the controls and their listeners across redraws.
+    draft.title = info.origTitle;
+    draft.body = info.origBody;
+    draft.bodyCut = info.bodyCut;
+    return draft;
   }
   function noteTo(inst, el, text) {
     const { said } = inst.deps;
@@ -604,18 +593,18 @@
     return box;
   }
 
-  function filterBarEl(inst, open) {
+  function filterBarEl(inst, data) {
     const { h } = inst.deps;
     const bar = h('div', 'sh-chips sh-ssot-filters');
     bar.dataset.key = 'filters';
     bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', `Filter ${inst.cfg.name} findings by condition`);
     const by = new Map();
-    open.forEach((f) => by.set(f.condition, (by.get(f.condition) || 0) + 1));
+    data.open.forEach((f) => by.set(f.condition, (by.get(f.condition) || 0) + 1));
     inst.chips.forEach(({ label, chip, key: k }) => {
       const b = h('button', `sh-chip sh-ssot-cond-${chip}`);
       b.type = 'button'; b.dataset.cond = k; b.dataset.focus = `${inst.cfg.prefix}-cond:${k}`; b.dataset.key = `cond:${k}`;
       b.setAttribute('aria-pressed', String(inst.ui.cond === k));
-      b.append(h('span', 'sh-dot', ''), `${label} `, h('span', 'sh-chip-n', String(k === 'all' ? open.length : by.get(k) || 0)));
+      b.append(h('span', 'sh-dot', ''), `${label} `, h('span', 'sh-chip-n', k === 'all' ? auditLabel(data, 'open') : String(by.get(k) || 0)));
       b.addEventListener('click', () => { inst.ui.cond = k; redrawNow(inst); });
       bar.append(b);
     });
@@ -753,6 +742,10 @@
     ta.rows = 6; ta.maxLength = bodyMax(); ta.value = d.body; ta.dataset.act = `${inst.cfg.prefix}-edit-body`; ta.dataset.focus = `${inst.cfg.prefix}-body:${f.pairId}`;
     ta.addEventListener('input', () => { d.body = ta.value; });
     lb.append(ta);
+    if (info.bodyCut) {
+      ti.readOnly = ta.readOnly = true;
+      sec.append(h('p', 'sh-hint', 'The Board shows only part of the body. Filing uses the full original title and body.'));
+    }
     const acts = h('div', 'sh-acts'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', 'File & queue');
     [['held', held, 'Click again to file held'], ['queue', queue, 'Click again to file and queue']].forEach(([mode, b, ask]) => {
       if (mode === 'queue' && inst.cfg.forceHeld) return;
@@ -804,14 +797,15 @@
   function quotesEl(inst, f, x, sha) {
     const { h } = inst.deps;
     const right = inst.cfg.right && f.copy;
-    const dq = diffQuotes(f.canonical?.quote, right?.quote, f.canonical?.startLine, right?.startLine);
+    const dq = inst.diffQuotes(f.canonical?.quote, right?.quote, f.canonical?.startLine, right?.startLine);
     const quotes = h('div', inst.cfg.right ? 'sh-ssot-quotes' : null);
     quotes.append(quotePaneEl(inst, inst.cfg.left, f.canonical, dq.canonical, x, sha));
     if (inst.cfg.right) quotes.append(quotePaneEl(inst, inst.cfg.right, f.copy, dq.copy, x, sha));
     return quotes;
   }
 
-  function foldEl(inst, repo, name, title, items, renderItem) {
+  function foldEl(inst, repo, name, title, data, renderItem) {
+    const items = data[name];
     const { h } = inst.deps;
     if (!items.length) return null;
     const d = h('details', 'sh-ssot-fold'), fk = foldKey(repo, name);
@@ -820,7 +814,7 @@
     d.addEventListener('toggle', () => { inst.ui.folds.set(fk, d.open); });
     const ul = h('ul', 'sh-dropped sh-ssot-fold-list');
     items.forEach((item) => ul.append(renderItem(item)));
-    d.append(h('summary', 'sh-ssot-fold-sum', `${title} (${items.length})`), ul);
+    d.append(h('summary', 'sh-ssot-fold-sum', `${title} (${auditLabel(data, name)})`), ul);
     return d;
   }
 
@@ -886,7 +880,7 @@
     else ul.append(h('li', 'sh-none', `No open ${inst.cfg.name} finding matches this condition filter.`));
     side.append(ul);
     split.append(side, detailEl(inst, x, shown.find((f) => f.pairId === inst.ui.sel) || null, data.run));
-    work.append(filterBarEl(inst, data.open), split);
+    work.append(filterBarEl(inst, data), split);
     return work;
   }
 
@@ -902,7 +896,7 @@
     m.lists.forEach((x) => {
       const data = normalizeSsot(x[inst.cfg.key]), grp = h('section', 'sh-ssot-group'), head = h('div', 'sh-section-head');
       grp.dataset.repo = x.repo; grp.dataset.key = `grp:${x.repo}`;
-      head.append(S.ctx.tag(x.repo), S.ctx.chip(`${data.open.length} open`, data.open.length ? 'info' : 'quiet'));
+      head.append(S.ctx.tag(x.repo), S.ctx.chip(`${auditLabel(data, 'open')} open`, data.open.length ? 'info' : 'quiet'));
       const st = runState(inst, data.run);
       if (st) head.append(S.ctx.chip(st[0], st[1]));
       const badge = shaBadge(inst, data.run && data.run.commit, x.repoUrl);
@@ -915,7 +909,7 @@
         open.forEach((f) => ul.append(rowEl(inst, f, x, true)));
         grp.append(ul);
       } else grp.append(h('p', 'sh-none', data.run ? `No open ${inst.cfg.subject} findings.` : `No ${inst.cfg.subject} audit run yet.`));
-      if (data.dismissed.length || data.filed.length) grp.append(h('p', 'sh-hint', `${data.dismissed.length} dismissed · ${data.filed.length} filed or landed`));
+      if (data.dismissed.length || data.filed.length) grp.append(h('p', 'sh-hint', `${auditLabel(data, 'dismissed')} dismissed · ${auditLabel(data, 'filed')} filed or landed`));
       out.push(grp);
     });
     patch(sec, out);
@@ -946,9 +940,9 @@
     if (isRunning(data.run)) out.push(runningBoxEl(inst, data.run, x, m.now));
     if (data.open.length) out.push(workEl(inst, x, data));
     else if (!isRunning(data.run) || (!data.dismissed.length && !data.filed.length)) out.push(firstAuditEl(inst, data));
-    const disFold = foldEl(inst, x.repo, 'dismissed', 'Dismissed', data.dismissed, (f) => dismissedRowEl(inst, x, f));
+    const disFold = foldEl(inst, x.repo, 'dismissed', 'Dismissed', data, (f) => dismissedRowEl(inst, x, f));
     if (disFold) out.push(disFold);
-    const filedFold = foldEl(inst, x.repo, 'filed', 'Filed and landed', data.filed, (f) => filedRowEl(inst, x, f));
+    const filedFold = foldEl(inst, x.repo, 'filed', 'Filed and landed', data, (f) => filedRowEl(inst, x, f));
     if (filedFold) out.push(filedFold);
     patch(sec, out);
   }
@@ -973,13 +967,14 @@
   }
 
   window.DASH_APP.part('heals-codeaudit', ({ cfg, deps }) => {
+    const diffQuotes = window.DASH_APP.use('heals-quotes');
     const ui = {
       repo: null, cond: 'all', sel: null, checked: new Set(), busy: false, note: '', started: null,
       areas: new Map(), drafts: new Map(), reasons: new Map(), folds: new Map(), local: new Map(), cur: null,
     };
     const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
     const inst = {
-      cfg, ui, deps,
+      cfg, ui, deps, diffQuotes,
       conditions: new Map(chips.map((c) => [c.key, c])),
       chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],
       START_NOTE: `${cfg.name} audit started.`,
@@ -991,7 +986,7 @@
       normalizeSsot, isRunning, defaultPrio: defaultPrio.bind(null, inst), condTone: condTone.bind(null, inst), filedTone,
       sortOpen: sortOpen.bind(null, inst), filterOpen: filterOpen.bind(null, inst), diffQuotes, validateCardEdit, validateDismissReason: validateDismissReason.bind(null, inst), validateArea: validateArea.bind(null, inst), cardFileInfo,
       buildFileArgs: buildFileArgs.bind(null, inst), groupBatchByScan: groupBatchByScan.bind(null, inst), parseFileResult, formatRunNote: formatRunNote.bind(null, inst), shouldClearStartNote, skippedLabel,
-      runningSteps: runningSteps.bind(null, inst), coverageNote, applyLocal,
+      runningSteps: runningSteps.bind(null, inst), coverageNote, applyLocal, auditLabel,
     };
   });
 })();

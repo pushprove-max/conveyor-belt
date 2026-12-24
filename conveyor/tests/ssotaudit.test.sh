@@ -249,6 +249,9 @@ t_ssotfiledheld() {
   jq -c --arg id "$id2" '.id = $id | del(.filed)' "$ta/$id1.json" > "$ta/$id2.json" || fail "copy scan2 record"
   loop control rules testissues=off > /dev/null 2>&1 || fail "set testissues off"
   out=$(loop ssot-audit file "$id1" 2>&1) || fail "file id1 failed: $out"
+  # Without the filing time, the snapshot can drop a newly filed old finding.
+  jq -e --arg p "$pid" '.findings[] | select(.pairId == $p) | .filedAt | fromdateiso8601' "$ta/ssot/findings.json" > /dev/null \
+    || fail "ssot-audit file did not record the filing time"
   card=$(jq -r --arg p "$pid" 'first(.findings[] | select(.pairId == $p) | .filedIssue)' "$ta/ssot/findings.json")
   # Next audit on the same main must skip the model call because the finding is already Filed.
   rm -f "$STUB/ta-args"
