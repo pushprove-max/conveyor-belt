@@ -45,7 +45,12 @@ lanemoved() { printf '# Your code is main at %s.\n' "$(git -C "$1" rev-parse --s
 # with the owner's work it stays and the line says how far behind main it is. Bug (issue 1908): nothing moved the lane,
 # so its sessions started hand changes on code weeks behind main.
 fastfollow() { # <the lane's worktree>
-  local w=$1 own n st err
+  local w=$1 own n st err LANE=$1
+  # A manual start skips the Board's upgrade of the lane's old read block.
+  . "${BASH_SOURCE[0]%/*}/../lib/lane.sh" && lanefastmain "$LANE" >/dev/null && (cd "$LANE" && laneseal) || {
+    echo "# Could not set Git reads and block pushes in the fast lane. Check the worktree and its Git config permissions."
+    return 1
+  }
   lanefetch "$w" "${CONVEYOR_MAIN:-}" || return 0
   own=$(git -C "$w" rev-list --count "$TO..HEAD") && n=$(git -C "$w" rev-list --count "HEAD..$TO") \
     && st=$(git -C "$w" status --porcelain --untracked-files=normal) || { lanestay "$w" "the lane could not be compared with $FROM"; return 0; }

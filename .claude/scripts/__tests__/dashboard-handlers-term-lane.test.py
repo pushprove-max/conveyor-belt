@@ -14,6 +14,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import AU, ds
+from term_lane_helpers import add_worktree, init_main_repo
 
 REAL_TMUX = shutil.which('tmux')
 LANE_UNSET_ENV = (
@@ -39,28 +40,6 @@ def wrap_lane_cmd(cmd):
 
 def unlock_local(jar):
     return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
-
-
-def init_main_repo(path):
-    os.makedirs(path, exist_ok=True)
-    subprocess.run(['git', 'init', '-q', '-b', 'main', path], check=True)
-    subprocess.run(['git', '-C', path, 'config', 'user.name', 'test'], check=True)
-    subprocess.run(['git', '-C', path, 'config', 'user.email', 'test@example.com'], check=True)
-    dh.write(os.path.join(path, 'README.md'), 'base\n')
-    dh.write(os.path.join(path, '.conveyor', 'project.json'), '{}')
-    subprocess.run(['git', '-C', path, 'add', '.'], check=True)
-    subprocess.run(['git', '-C', path, 'commit', '-qm', 'base'], check=True)
-    return path
-
-
-def add_worktree(main_repo, wt_path, branch, detach=False):
-    args = ['git', '-C', main_repo, 'worktree', 'add', '-q']
-    if detach:
-        args.extend(['--detach', wt_path, 'HEAD'])
-    else:
-        args.extend(['-b', branch, wt_path, 'main'])
-    subprocess.run(args, check=True)
-    return wt_path
 
 
 class TerminalFastLaneLauncher(unittest.TestCase):
@@ -124,6 +103,37 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         _, jar = dh.login()
         self.assertEqual(unlock_local(jar).status, 200)
         return jar
+
+    def test_fast_start_upgrades_read_block_without_allowing_push(self):
+        log = self._start_tmux_fixture()
+        main = init_main_repo(os.path.join(dh.M, 'api'))
+        lane = add_worktree(main, main + '-fast-lane', 'fast-lane')
+        self._write_host([{'repo': 'api', 'main': main}])
+        jar = self._enroll_and_unlock()
+        request = {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude'}
+        # Run the SSH server command locally so an unblocked push would reach the remote.
+        env = dict(os.environ, GIT_SSH_VARIANT='simple', GIT_SSH_COMMAND="""sh -c 'exec sh -c "$2"' sh""")
+        url = 'ssh://example.com' + main
+
+        def git(*args, check=True):
+            return subprocess.run(['git', '-C', lane, *args], env=env, check=check, capture_output=True, text=True)
+
+        git('config', 'extensions.worktreeConfig', 'true')
+        git('config', '--worktree', 'protocol.allow', 'never')
+        for protocol in ('git', 'ssh', 'https'):
+            git('config', '--worktree', f'protocol.{protocol}.allow', 'never')
+        self.assertNotEqual(git('ls-remote', url, check=False).returncode, 0)
+        lock = git('rev-parse', '--absolute-git-dir').stdout.strip() + '/config.worktree.lock'
+        dh.write(lock, '')
+        self.assertEqual(dh.post('/api/terms', request, jar).status, 409)
+        if os.path.exists(log):
+            self.assertFalse(any('new-session' in line for line in dh.lines(log)))
+        os.unlink(lock)
+        self.assertEqual(dh.post('/api/terms', request, jar).status, 201)
+        self.assertIn('refs/heads/main', git('ls-remote', url).stdout)
+        git('fetch', url, 'main')
+        self.assertNotEqual(git('push', '--no-verify', url, 'HEAD:refs/heads/leak', check=False).returncode, 0)
+        self.assertNotIn('refs/heads/leak', git('ls-remote', url).stdout)
 
     def test_lane_fast_cli_validation_and_tmux_launch(self):
         # Bug: POST /api/terms refused kind=lane-fast, accepted invalid CLIs or extra keys, or spawned the selected

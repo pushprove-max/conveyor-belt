@@ -457,11 +457,26 @@ modes() { # <worktree> <a-w or u+w>
 # and stay. It runs only in the research lane: CONVEYOR_LANE=research, as the lane's settings or start hook sets it, in a linked
 # worktree of CONVEYOR_MAIN, not the main checkout, on no branch. It prints the start text's line on where the code is.
 follow() { # <the session's folder>
-  local main=${CONVEYOR_MAIN:-} w err
+  local main=${CONVEYOR_MAIN:-} w err settings tmp restore=''
   [ "${CONVEYOR_LANE:-}" = research ] && [ -n "$main" ] && w=$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null) && w=$(cd "$w" && pwd -P) \
     && [ "$w" != "$(cd "$main" 2>/dev/null && pwd -P)" ] && ! git -C "$w" symbolic-ref -q HEAD >/dev/null \
     && [ "$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)" = "$(git -C "$main" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] \
     || return 0
+  # The printed Claude command reuses settings from create, but its hook follows the current install.
+  if [ "$cli" = claude ] && [ -n "${CLAUDE_CODE_SHELL:-}" ] && ! [ "$CLAUDE_CODE_SHELL" -ef "$HERE/research-bash" ]; then
+    settings=$w/.claude/settings.local.json
+    if ! { [ -x "$HERE/research-bash" ] && [ ! -L "$w/.claude" ] && [ ! -L "$settings" ] && [ -f "$settings" ] &&
+      [ "$(git -C "$w" ls-files --others -- .claude/settings.local.json)" = .claude/settings.local.json ] &&
+      { [ -w "$w/.claude" ] || { chmod u+w "$w/.claude" && restore=1; }; } &&
+      tmp=$(mktemp "$settings.XXXXXX") &&
+      jq -e --arg old "$CLAUDE_CODE_SHELL" --arg shell "$HERE/research-bash" \
+        'select(.env.CLAUDE_CODE_SHELL == $old) | .env.CLAUDE_CODE_SHELL = $shell' "$settings" > "$tmp" &&
+      mv "$tmp" "$settings"; }; then
+      [ -z "${tmp:-}" ] || rm -f "$tmp"
+      echo "# Could not update the research shell in $settings. Check the lane settings and file permissions."
+    fi
+    [ -z "$restore" ] || chmod u-w "$w/.claude" || { echo "# Could not make $w/.claude read-only again."; return 1; }
+  fi
   . "$HERE/follow.sh" || return 0
   lanefetch "$w" "$main" || return 0
   [ "$(git -C "$w" rev-parse HEAD)" != "$TO" ] || { lanemoved "$w"; return 0; }

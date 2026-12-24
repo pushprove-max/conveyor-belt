@@ -227,7 +227,10 @@ t_lanefastedit() {
 # The owner, 2026-12-23: the web is open in the Fast lane. Bug: the lane's config refused every transport, so git
 # ls-remote and git fetch failed there with "transport 'https' not allowed". The remote is a real one over ssh, whose
 # stub runs the server's command here, so a push that the lane did not refuse would arrive (the control push does).
-t_lanefastweb() {
+t_lanefastweb() { lanefast_web create; }
+# A manual session used to keep the old transport block until the Board started the lane.
+t_lanefastwebstart() { lanefast_web start; }
+lanefast_web() {
   local lane url=ssh://example.com out up
   setup '[]'
   up=$T/$CASE/up.git url+=$up
@@ -241,7 +244,16 @@ t_lanefastweb() {
   for out in git ssh http https; do git -C "$lane" config --worktree "protocol.$out.allow" never; done
   git -C "$lane" config --worktree url.conveyor-fast-lane-refuses-push::.insteadOf ''
   ! git -C "$lane" ls-remote "$url" >/dev/null 2>&1 || fail "the lane as it was made before read from the remote, so the case proves nothing"
-  out=$(loop lane fast create 2>&1) || fail "lane fast create on the old lane failed: $out"
+  if [ "$1" = start ]; then
+    git -C "$lane" config --worktree --unset-all url.conveyor-fast-lane-refuses-push::.pushInsteadOf || fail "remove push rewrite"
+    git -C "$lane" config --worktree --unset push.gpgSign || fail "remove push block"
+    git -C "$R" remote set-url origin "$url" || fail "set fixture remote"
+    out=$(cd "$lane" && jq -cn --arg d "$lane" '{cwd:$d,source:"startup"}' |
+      CONVEYOR_MAIN=$R bash "$SRC/foreman/foreman.sh" start) || fail "manual start failed: $out"
+    [ "$(git -C "$lane" config --worktree protocol.https.allow)" = always ] || fail "manual start left HTTPS blocked: $out"
+  else
+    out=$(loop lane fast create 2>&1) || fail "lane fast create on the old lane failed: $out"
+  fi
   [[ $(git -C "$lane" config --get protocol.http.allow) == never ]] || fail "the Fast lane must refuse plain HTTP reads"
   [[ $(git -C "$lane" ls-remote "$url" refs/heads/control 2>&1) == *refs/heads/control ]] || fail "git ls-remote does not read in the lane"
   git -C "$lane" fetch -q "$url" control 2>/dev/null || fail "git fetch does not read in the lane"

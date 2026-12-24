@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: typed Fast lane (POST /api/terms {kind: 'lane-fast', repo, cli})
 # and Research lane (POST /api/terms {kind: 'lane-research', repo, cli}) launchers. Reuses conveyor/lib/lane.sh
-# (unmodified) for Fast lane checks, verifies detached linked worktrees for Research lanes, and launches Research lanes
+# for Fast lane checks and Git settings, verifies detached linked worktrees for Research lanes, and launches Research lanes
 # exclusively through `conveyor.sh lane research exec --cli <cli>` so research guards stay intact.
 import json
 import os
@@ -58,6 +58,7 @@ _TERM_LANE_FIND_SCRIPT = (
     '  echo "conveyor: main checkout is not a linked fast lane worktree" >&2\n'
     '  exit 4\n'
     'fi\n'
+    'laneseal || exit 5\n'
     'printf "%s\\n" "$(cd "$LANE" && pwd -P)"\n'
 )
 
@@ -185,6 +186,8 @@ def _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explic
         raise refuse('Could not load Fast lane checks.', 503, 'service-unavailable')
     if find_run.returncode == 4:
         raise refuse(f'Fast lane folder for {repo} is the main checkout, not a linked worktree.', 409, 'invalid-repo')
+    if find_run.returncode == 5:
+        raise refuse(f'Could not set Git reads and block pushes in the Fast lane for {repo}. Check Git config permissions.', 409, 'invalid-repo')
     if find_run.returncode != 0:
         err = find_run.stderr or ''
         if 'is on ' in err and 'not fast-lane' in err:

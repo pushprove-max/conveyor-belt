@@ -587,10 +587,11 @@ owneronly() { # <command>
 laneseal() {
   local p
   git config extensions.worktreeConfig true && git -C "$LANE" config --worktree protocol.allow never || return 1
-  for p in $(laneprotos); do git -C "$LANE" config --worktree "protocol.$p.allow" "$(laneproto "$p")" || return 1; done
-  git -C "$LANE" config --worktree --unset-all "url.$LANEURL.insteadOf" || [ $? = 5 ] || return 1 # 5: it is not set
+  # Keep pushes blocked even if the upgrade stops partway through.
   git -C "$LANE" config --worktree --replace-all "url.$LANEURL.pushInsteadOf" '' \
     && git -C "$LANE" config --worktree push.gpgSign "$LANESIGN" || return 1
+  git -C "$LANE" config --worktree --unset-all "url.$LANEURL.insteadOf" || [ $? = 5 ] || return 1 # 5: it is not set
+  for p in $(laneprotos); do git -C "$LANE" config --worktree "protocol.$p.allow" "$(laneproto "$p")" || return 1; done
   lanesealed
 }
 lanecreate() {

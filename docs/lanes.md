@@ -3,8 +3,10 @@
 A lane is a worktree of the project for work outside the belt.
 
 `/conveyor-belt:setup` asks if you want a fast lane and a research lane. On yes, it makes the lane. You can also make a
-lane later with its `create` command, below. A lane that is already there stays as it is. A lane runs on the project's
+lane later with its `create` command, below. An existing lane keeps its worktree. A lane runs on the project's
 engine and reads the main checkout's `.conveyor/project.json`, whatever commit the lane is at.
+
+Existing Fast and Research lanes get web access the next time you start them.
 
 - **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it.
   Git can read from remotes over HTTPS, SSH and `git://`. The lane never pushes. Codex can use the network in Auto mode.
