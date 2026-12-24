@@ -23,8 +23,9 @@
 
   function sendWsJson(entry, payload) {
     const ws = entry && entry.ws;
-    if (!ws || ws.readyState !== 1) return;
+    if (!ws || ws.readyState !== 1) return false;
     ws.send(JSON.stringify(payload));
+    return true;
   }
 
   function sendWsBinary(entry, bytes) {

@@ -213,6 +213,8 @@ local and remote sessions, the rail header shows each label separated by a comma
   based on the mode the active program enables.
 - When touch is the main way you point, the browser draws terminal text without WebGL. If a mouse is the main
   pointer, the terminal uses WebGL when available, even on a laptop with a touch screen.
+- When you turn your phone, the terminal stays above the keyboard. It fits the screen 150 ms after the
+  last size change.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
   reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on a word
   to select it (wrapped rows count as one word) and show two drag handles and a **Copy** button above or below the

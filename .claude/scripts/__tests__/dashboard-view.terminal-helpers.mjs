@@ -153,6 +153,12 @@ export function setViewportWidth(w, width) {
   Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: width });
 }
 
+export function resizeWindow(w, width, timers) {
+  setViewportWidth(w, width);
+  w.dispatchEvent(new w.Event('resize'));
+  timers.flush(150);
+}
+
 export function installFakeTimers(w) {
   let nextId = 1;
   const timers = [];

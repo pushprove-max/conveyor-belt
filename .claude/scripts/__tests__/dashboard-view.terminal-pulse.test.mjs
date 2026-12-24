@@ -2,7 +2,7 @@
 // jsdom tests for the collapsible, resizable /pulse dock on /terminal (#3718).
 import assert from 'node:assert/strict';
 import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, installFakeTimers, jsonResp, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp, resizeWindow } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -53,11 +53,6 @@ function bootPulsePage({
       throw new Error(`unexpected fetch: ${method} ${target}`);
     },
   }).then((page) => ({ ...page, eventSources, observers }));
-}
-
-function resizeWindow(w, width) {
-  setViewportWidth(w, width);
-  w.dispatchEvent(new w.Event('resize'));
 }
 
 function installFakeClock(w, start = 10_000) {
@@ -389,7 +384,8 @@ test('resize separator clamps width via pointer drag and keyboard, persists widt
     assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-pulse-1')).width, 560);
 
     // Narrow viewport to 1000px -> max becomes min(560, floor(450)) = 450px.
-    resizeWindow(w, 1000);
+    const timers = installFakeTimers(w);
+    resizeWindow(w, 1000, timers);
     assert.equal(pane.style.width, '450px');
     assert.equal(resizer.getAttribute('aria-valuemax'), '450');
 
@@ -407,6 +403,8 @@ test('resize separator clamps width via pointer drag and keyboard, persists widt
     assert.ok(obs, 'expected ResizeObserver on #pane-host');
     const obsFitsBefore = adapters[0].fitCalls;
     obs.trigger();
+    assert.equal(adapters[0].fitCalls, obsFitsBefore);
+    timers.flush(150);
     assert.equal(adapters[0].fitCalls, obsFitsBefore + 1);
   } finally {
     page.close();
@@ -475,7 +473,7 @@ test('Split uses pulse-overlay when remaining width < 1100px and docks at >= 110
     assert.equal(doc.querySelector('.pane[data-session-id="s-2"]').hidden, false);
 
     // 1460 - 360 = 1100 >= 1100 -> docked beside Split panes.
-    resizeWindow(w, 1460);
+    resizeWindow(w, 1460, installFakeTimers(w));
     assert.equal(shell.classList.contains('pulse-overlay'), false);
     assert.equal(shell.classList.contains('pulse-open'), true);
     assert.equal(doc.querySelector('.pane[data-session-id="s-1"]').hidden, false);

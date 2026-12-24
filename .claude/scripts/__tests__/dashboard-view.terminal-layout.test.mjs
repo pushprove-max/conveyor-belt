@@ -3,7 +3,7 @@
 // sticky touch accessory bar (<= 700px) (#3714).
 import assert from 'node:assert/strict';
 import { cases, cssAt, makeFakeVisualViewport, read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, jsonResp, makeFakeTermAdapter, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp, makeFakeTermAdapter, resizeWindow, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -72,11 +72,6 @@ test('WebGL skips a coarse primary pointer but still loads with a mouse on a tou
   }
 });
 
-function resizeWindow(w, width) {
-  setViewportWidth(w, width);
-  w.dispatchEvent(new w.Event('resize'));
-}
-
 // Bug it catches (#3714, D1): toggling Split failed to mount two independent adapters side by side, left the
 // rail visible, failed to refit both panes on resize, or leaked unfocused pane keyboard input to the wrong WS.
 test('Split mounts two independent adapters side by side, refits both on resize, and routes focus/input to active pane only', async () => {
@@ -130,16 +125,17 @@ test('Split mounts two independent adapters side by side, refits both on resize,
     assert.equal(pane1.querySelectorAll('.pane-head span')[1].textContent, 'Claude Code · 120×36');
     assert.equal(pane2.querySelectorAll('.pane-head span')[1].textContent, 'Codex · 120×36');
 
-    // Resize refits BOTH split adapters and sends resize frames to both WebSockets.
+    // Both panes refit, but unchanged grids need no duplicate frames.
+    const timers = installFakeTimers(w);
     const fit1Before = adapters[0].fitCalls;
     const fit2Before = adapters[1].fitCalls;
     const s1Before = sockets[0].sent.length;
     const s2Before = sockets[1].sent.length;
-    resizeWindow(w, 1440);
+    resizeWindow(w, 1440, timers);
     assert.equal(adapters[0].fitCalls, fit1Before + 1);
     assert.equal(adapters[1].fitCalls, fit2Before + 1);
-    assert.deepEqual(JSON.parse(sockets[0].sent[s1Before]), { type: 'resize', cols: 120, rows: 36 });
-    assert.deepEqual(JSON.parse(sockets[1].sent[s2Before]), { type: 'resize', cols: 120, rows: 36 });
+    assert.equal(sockets[0].sent.length, s1Before);
+    assert.equal(sockets[1].sent.length, s2Before);
 
     // Input from focused pane 1 forwards; stray input from unfocused pane 2 is dropped; VT replies still pass.
     const sent1 = sockets[0].sent.length;
@@ -168,7 +164,7 @@ test('Split mounts two independent adapters side by side, refits both on resize,
     assert.deepEqual(JSON.parse(sockets[1].sent[sent2b]), { type: 'userInput', data: 'echo two\r' });
 
     // Shrinking viewport below 1100 px exits split mode while keeping surviving tab connected.
-    resizeWindow(w, 1024);
+    resizeWindow(w, 1024, timers);
     assert.equal(shell.classList.contains('split-mode'), false);
     assert.equal(splitBtn.disabled, true);
     assert.equal(pane2.hidden, false);
@@ -177,7 +173,7 @@ test('Split mounts two independent adapters side by side, refits both on resize,
     assert.equal(sockets[1].readyState, 1);
 
     // Widening back >= 1100 px re-enables Split; toggling Split on then off restores single pane.
-    resizeWindow(w, 1280);
+    resizeWindow(w, 1280, timers);
     assert.equal(splitBtn.disabled, false);
     const railBtn = doc.getElementById('btn-rail');
     splitBtn.click();
@@ -568,13 +564,14 @@ test('terminal mounts with active CSS theme and responsive fontSize, syncs on th
 
     // Resizing from phone (390px) to desktop (1280px) switches fontSize to 15 and refits.
     const fitsBefore = adapters[0].fitCalls;
-    resizeWindow(w, 1280);
+    const timers = installFakeTimers(w);
+    resizeWindow(w, 1280, timers);
     assert.equal(adapters[0].fontSizeCalls.at(-1), 15);
     assert.ok(adapters[0].fitCalls > fitsBefore);
 
     // Resizing back to phone (700px) switches fontSize back to 12 and refits.
     const fitsBeforePhone = adapters[0].fitCalls;
-    resizeWindow(w, 700);
+    resizeWindow(w, 700, timers);
     assert.equal(adapters[0].fontSizeCalls.at(-1), 12);
     assert.ok(adapters[0].fitCalls > fitsBeforePhone);
   } finally {
@@ -639,6 +636,9 @@ test('document.fonts.ready remeasures fonts before refitting and banner visibili
     assert.equal(adapters[0].remeasureFontCalls, 1);
     assert.equal(adapters[0].fitCalls, fitsBeforeFonts + 1);
     assert.deepEqual(adapters[0].fontCalls, ['remeasureFont', 'fit']);
+    // Opening and refitting the same grid send once, but reconnect needs its own size.
+    const size = { type: 'resize', cols: 120, rows: 36 };
+    assert.deepEqual(sockets[0].sent.map(frame => JSON.parse(frame)), [size]);
 
     // Disconnecting shows #banner-disc -> must refit.
     const fitsBeforeDisc = adapters[0].fitCalls;
@@ -656,6 +656,7 @@ test('document.fonts.ready remeasures fonts before refitting and banner visibili
     assert.ok(adapters[0].fitCalls > fitsBeforeHide, 'hiding disconnected banner must refit');
     sockets[1].open();
     await settle();
+    assert.deepEqual(sockets[1].sent.map(frame => JSON.parse(frame)), [size]);
 
     // WS exited control message calls openExitedSession and shows exited banner -> must refit.
     const fitsBeforeWsExit = adapters[0].fitCalls;
@@ -819,7 +820,7 @@ test('tabs expose role="tab" with synced aria-selected and #sendkey-summary trac
 // Bug it catches (#3779 slice 1): hiding the embedded Terminal tab shrank #term-frame to 0x0,
 // which cleared Split mode, dropped font size to 12, and sent 2x1 resize frames via window.resize,
 // ResizeObserver, or openExitedSession on a hidden pane.
-test('hiding the terminal viewport to 0x0 preserves Split mode and font size and skips resize frames', async () => {
+test('hiding the terminal viewport to 0x0 preserves Split and a mixed resize burst fits both panes only at the last size', async () => {
   const sessions = [
     { id: 's-1', kind: 'shell-local', repo: 'api', label: 'api shell' },
     { id: 's-2', kind: 'shell-local', repo: 'web', label: 'web shell' },
@@ -827,13 +828,14 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
   const observers = [];
   const rawAdapters = [];
   const baseFactory = makeFakeTermAdapter(rawAdapters);
+  let vv;
   let forceNullFit = false;
   const termAdapter = {
     ...baseFactory,
     createTermAdapter() {
       const a = baseFactory.createTermAdapter();
       const realFit = a.fit.bind(a);
-      a.fit = () => (forceNullFit ? null : realFit());
+      a.fit = () => (forceNullFit ? null : { ...realFit(), rows: vv.height / 20 });
       return a;
     },
   };
@@ -856,6 +858,7 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     },
     setup: (w) => {
       Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 800 });
+      vv = makeFakeVisualViewport(w, { height: 800 });
       w.ResizeObserver = class FakeResizeObserver {
         constructor(cb) {
           this.cb = cb;
@@ -892,6 +895,7 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     assert.equal(adapters[0].mountOpts.terminalOptions.fontSize, 15);
     assert.equal(adapters[1].mountOpts.terminalOptions.fontSize, 15);
 
+    const timers = installFakeTimers(w);
     const resizeAtZero = (width, height) => {
       setViewportWidth(w, width);
       Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: height });
@@ -905,9 +909,11 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     const font0Before = adapters[0].fontSizeCalls.length;
     const font1Before = adapters[1].fontSizeCalls.length;
 
-    // Simulate switching away from the Terminal tab (#term-view hidden -> iframe 0x0).
+    // Switching tabs during a pending resize must not apply the narrow font at 0x0.
+    w.dispatchEvent(new w.Event('resize'));
     resizeAtZero(0, 0);
     obs.trigger([{ target: paneHost, contentRect: { width: 0, height: 0 } }]);
+    timers.flush(150);
 
     assert.equal(shell.classList.contains('split-mode'), true, 'Split mode must survive 0x0 resize');
     assert.equal(splitBtn.getAttribute('aria-pressed'), 'true');
@@ -918,22 +924,39 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     assert.equal(sockets[0].sent.length, sent0Before, 'pane 1 must not send resize while 0x0');
     assert.equal(sockets[1].sent.length, sent1Before, 'pane 2 must not send resize while 0x0');
 
-    // Switching back to the Terminal tab keeps Split mode and font size 15, and refits both panes.
+    // Ten events on restore must pin immediately and share one trailing fit per pane.
     resizeAtZero(1280, 800);
+    for (const height of [700, 600, 500]) {
+      vv.height = height;
+      vv.emit('resize');
+      resizeAtZero(1280, 800);
+      const previous = timers.timers.at(-1);
+      obs.trigger([{ target: paneHost, contentRect: { width: 1280, height } }]);
+      assert.equal(previous.cleared, true, 'pane resize must restart the delay');
+      assert.equal(shell.classList.contains('vv-pin'), true);
+      assert.equal(shell.style.getPropertyValue('--term-vvh'), `${height}px`);
+    }
+    timers.flush(149);
+    assert.equal(adapters[0].fitCalls, fits0Before);
+    assert.equal(adapters[1].fitCalls, fits1Before);
+    timers.flush(150);
     assert.equal(shell.classList.contains('split-mode'), true);
     assert.equal(splitBtn.getAttribute('aria-pressed'), 'true');
     assert.equal(adapters[0].fontSizeCalls.at(-1), 15);
     assert.equal(adapters[1].fontSizeCalls.at(-1), 15);
     assert.equal(adapters[0].fitCalls, fits0Before + 1);
     assert.equal(adapters[1].fitCalls, fits1Before + 1);
-    assert.deepEqual(JSON.parse(sockets[0].sent[sent0Before]), { type: 'resize', cols: 120, rows: 36 });
-    assert.deepEqual(JSON.parse(sockets[1].sent[sent1Before]), { type: 'resize', cols: 120, rows: 36 });
+    for (const [i, before] of [sent0Before, sent1Before].entries()) {
+      assert.equal(sockets[i].sent.length, before + 1);
+      assert.deepEqual(JSON.parse(sockets[i].sent[before]), { type: 'resize', cols: 120, rows: 25 });
+    }
 
     // ResizeObserver firing with a 0x0 or 800x0 contentRect while viewport is non-zero must still no-op.
     const fitsAfterRestore = adapters[0].fitCalls;
     const sentAfterRestore = sockets[0].sent.length;
     obs.trigger([{ target: paneHost, contentRect: { width: 0, height: 0 } }]);
     obs.trigger([{ target: paneHost, contentRect: { width: 800, height: 0 } }]);
+    timers.flush(150);
     assert.equal(adapters[0].fitCalls, fitsAfterRestore);
     assert.equal(sockets[0].sent.length, sentAfterRestore);
 
@@ -952,7 +975,18 @@ test('hiding the terminal viewport to 0x0 preserves Split mode and font size and
     const sent0Null = sockets[0].sent.length;
     forceNullFit = true;
     resizeAtZero(1280, 800);
+    timers.flush(150);
     assert.equal(sockets[0].sent.length, sent0Null, 'null fit() must not send resize frame');
+
+    // Closing tabs alone masks a leaked fit callback, so check cancellation too.
+    forceNullFit = false;
+    const beforeHide = adapters.map(a => a.fitCalls);
+    resizeAtZero(1440, 800);
+    const pending = timers.timers.at(-1);
+    w.dispatchEvent(new w.Event('pagehide'));
+    timers.flush(150);
+    assert.equal(pending.cleared, true);
+    assert.deepEqual(adapters.map(a => a.fitCalls), beforeHide);
   } finally {
     page.close();
   }
@@ -1193,18 +1227,21 @@ test('standalone visualViewport resize/scroll pins #term-shell, refits, ignores 
 
     // Shrink by 364px (>= 100px) with offsetTop 24 -> pins, sets vars, refits once.
     const fitsBeforeShrink = adapters[0].fitCalls;
+    const timers = installFakeTimers(w);
     vv.height = 480;
     vv.offsetTop = 24;
     vv.emit('resize');
     assert.equal(shell.classList.contains('vv-pin'), true);
     assert.equal(shell.style.getPropertyValue('--term-vvh'), '480px');
     assert.equal(shell.style.getPropertyValue('--term-vv-top'), '24px');
+    timers.flush(150);
     assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
 
     // Scroll changes offsetTop only -> updates --term-vv-top without redundant refit.
     vv.offsetTop = 40;
     vv.emit('scroll');
     assert.equal(shell.style.getPropertyValue('--term-vv-top'), '40px');
+    timers.flush(150);
     assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
 
     // Pinch-zoom (scale > 1.01) and zero height are ignored without mutating styles or fitting.
@@ -1212,6 +1249,7 @@ test('standalone visualViewport resize/scroll pins #term-shell, refits, ignores 
     vv.height = 300;
     vv.offsetTop = 100;
     vv.emit('resize');
+    timers.flush(150);
     assert.equal(shell.style.getPropertyValue('--term-vvh'), '480px');
     assert.equal(shell.style.getPropertyValue('--term-vv-top'), '40px');
     assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
@@ -1219,6 +1257,7 @@ test('standalone visualViewport resize/scroll pins #term-shell, refits, ignores 
     vv.scale = 1;
     vv.height = 0;
     vv.emit('resize');
+    timers.flush(150);
     assert.equal(shell.classList.contains('vv-pin'), true);
     assert.equal(shell.style.getPropertyValue('--term-vvh'), '480px');
     assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 1);
@@ -1232,6 +1271,7 @@ test('standalone visualViewport resize/scroll pins #term-shell, refits, ignores 
     assert.equal(shell.style.getPropertyValue('--term-vvh'), '');
     assert.equal(shell.style.getPropertyValue('--term-vv-top'), '');
     assert.deepEqual(scrollCalls, [[0, 0]]);
+    timers.flush(150);
     assert.equal(adapters[0].fitCalls, fitsBeforeShrink + 2);
     assert.equal(kbdBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(kbdBtn.classList.contains('on'), false);

@@ -142,8 +142,16 @@
     };
   }
 
-  function watchTerminalViewport(opts) {
-    const { win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed } = opts;
+  function watchTerminalViewport({ win, shellEl, paneHostEl, embedded, onLayout, onFit, isKeyboardOpen, isExternalInputFocused, onKeyboardDismissed }) {
+    let timer;
+    const scheduleFit = () => {
+      win.clearTimeout(timer);
+      timer = win.setTimeout(() => {
+        if (isHidden(win)) return;
+        onLayout();
+        onFit();
+      }, 150);
+    };
     const vvWatcher = embedded
       ? { sync: () => {}, dispose: () => {} }
       : watchVisualViewport({
@@ -152,7 +160,7 @@
         heightVar: '--term-vvh',
         topVar: '--term-vv-top',
         pinClass: 'vv-pin',
-        onHeightChange: onFit,
+        onHeightChange: scheduleFit,
         isKeyboardOpen,
         isExternalInputFocused,
         onKeyboardDismissed,
@@ -160,9 +168,8 @@
 
     const onWindowResize = () => {
       if (isHidden(win)) return;
-      onLayout();
       vvWatcher.sync(false);
-      onFit();
+      scheduleFit();
     };
     win.addEventListener('resize', onWindowResize);
 
@@ -172,12 +179,13 @@
         if (Array.isArray(entries) && entries.length > 0 && entries.every((ev) => (
           ev && ev.contentRect && window.DASH_TERM_UI.isHiddenViewport(ev.contentRect.width, ev.contentRect.height)
         ))) return;
-        onFit();
+        onWindowResize();
       });
       resizeObs.observe(paneHostEl);
     }
 
     return () => {
+      win.clearTimeout(timer);
       win.removeEventListener('resize', onWindowResize);
       vvWatcher.dispose();
       if (resizeObs && typeof resizeObs.disconnect === 'function') resizeObs.disconnect();
