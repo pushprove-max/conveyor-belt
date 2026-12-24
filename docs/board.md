@@ -839,9 +839,9 @@ When you open it, it shows its latest data. After the next update of the Board, 
 its head, for example **Dismiss all** in Declined. Until that update, the buttons stay. They come back when you open
 it, with the latest count.
 
-A running card's step and its action change on the Board at once. Its cost, tokens, reply count and time since its
-last output can be up to 15 s behind. If the page cannot keep its live connection open, it reads the Board's data
-every 15 s, and these figures can be up to 30 s behind.
+A running card's step changes on the Board at once. Its action, cost, tokens, reply count and time since its
+last output can be up to 15 s behind. The `/units` view shows the new action at once. If the page cannot keep its
+live connection open, it reads the Board's data every 15 s, and the action and figures can be up to 30 s behind.
 
 On the belt, a running card shows the model of its step with the effort beside it, for example "Claude Opus 5.6 at
 high". When the effort is not known, it shows the model alone. The head of the card's row shows two measures:
