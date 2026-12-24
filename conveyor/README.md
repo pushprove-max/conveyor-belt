@@ -3230,8 +3230,8 @@ every call. The command returns the action's id once the session has started, or
 
 At most 3 test actions run at once: sessions and runs by hand (`testaction run`, below) together. The command takes
 each ask. When 3 actions run, it keeps the new ask as `queued`. When an action ends, the oldest queued ask starts.
-`conveyor.sh testaction stop <id>` takes a queued ask off without starting it (except a suite plan or pattern scan,
-which use their own `stop` commands); its record says stopped. An ask that
+`conveyor.sh testaction stop <id>` cancels a queued judge, explain, run or debug action.
+Its record says stopped. An ask that
 cannot start (its copy of main cannot be made) is failed, with the reason.
 
 Each action keeps two files in `testactions/` of the state folder, which stay after the session ends:
@@ -3249,9 +3249,10 @@ Each action keeps two files in `testactions/` of the state folder, which stay af
   `[{case, kind, at, reason}]`, `at` the file and line; a line that cannot be read is left out), `pid` while it runs,
   and `reason` for a failed one.
 
-`conveyor.sh testaction stop <id>` stops that one running action, and no other; its record says stopped. It does not
-stop a suite plan or a pattern scan (exit 2): `conveyor.sh testaction suite-plan stop <id>` stops a suite plan, and
-`conveyor.sh testaction pattern-scan stop <id>` stops a pattern scan, each and no other action.
+`conveyor.sh testaction stop <id>` can also stop one of those actions while it runs.
+For any other action, the command exits with code 2. To stop a suite plan, a pattern scan or an SSOT audit,
+use `conveyor.sh testaction suite-plan stop <id>`, `conveyor.sh testaction pattern-scan stop <id>`
+or `conveyor.sh testaction ssot-audit stop <id>`, respectively.
 On the Board, only an admin can stop a suite plan. One time
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
@@ -3570,11 +3571,11 @@ build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit
 audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
 starts cards or issues held or queued with `--held` or `--queue`, refuses findings that are `Dismissed`, `Filed`,
 `Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. With `--batch` and two
-or more unfiled cards, `ssotfilebatch()` validates every selected card through `ssotheld()`, `issueform()` and
+or more unfiled cards, `ca_filebatch()` validates every selected card through `ca_held()`, `issueform()` and
 `psprivate()` first, groups findings by `labels.areaPaths`, chunks each area group by `rules.batchsize` (and splits
 further on the body limit), files one combined card per chunk (taking `--prio`, else the highest priority among bundled
 findings: `Diverged` -> `P1`, `Bypass` -> `P2`, `Exact copy` -> `P3`), records the shared ref on every bundled card in
-`.filed` and via `ssotmark()` for every bundled `pairId`, and prints `Batch <k> (cards <n1,n2,...>): <ref or url>`.
+`.filed` and via `ca_mark()` for every bundled `pairId`, and prints `Batch <k> (cards <n1,n2,...>): <ref or url>`.
 `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
 `Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
 `Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed

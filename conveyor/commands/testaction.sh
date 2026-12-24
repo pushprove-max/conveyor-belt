@@ -33,8 +33,7 @@
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/testdebug.sh" || exit 1
 . "$HERE/lib/suiteplan.sh" || exit 1
-. "$HERE/lib/patternscan.sh" || exit 1
-. "$HERE/lib/ssotaudit.sh" || exit 1
+. "$HERE/lib/codeaudit.sh" || exit 1 # also loads patternscan.sh
 . "$HERE/lib/testcardact.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/mutate.sh" || exit 1
@@ -53,15 +52,23 @@ if [[ $1 == decide && ${3:-} == --accept-unmet ]]; then
   set -- decide "$2" "Accepted not met: ${4//,/, }${5:+ — $5}"
 fi
 case $1 in
-  testaction) shift; if [ "${1:-}:${2:-}:$#" = suite-plan:stop:3 ]; then spstopok "$3" plan && tastop "$3"; elif [ "${1:-}:${2:-}:$#" = pattern-scan:stop:3 ]; then psstopok "$3" && tastop "$3"; elif [ "${1:-}:${2:-}:$#" = ssot-audit:stop:3 ]; then ssotstopok "$3" && tastop "$3"; else testaction "$@"; fi ;;
+  testaction)
+    shift
+    if [ "${1:-}:${2:-}:$#" = suite-plan:stop:3 ]; then spstopok "$3" plan && tastop "$3"
+    elif [ "${1:-}:${2:-}:$#" = pattern-scan:stop:3 ]; then psstopok "$3" && tastop "$3"
+    elif [ "${2:-}:$#" = stop:3 ] && ca_spec "$1"; then ca_stopok "$3" && tastop "$3"
+    else testaction "$@"; fi ;;
   testissue) shift; testissue "$@" ;;
   suite-plan) shift; if [ "${1:-}" = apply ]; then spapply "$@"; else spfile "$@"; fi ;;
   pattern-scan) shift; if [ "${1:-}" = dismiss ]; then psdismiss "$@"; else psfile "$@"; fi ;;
-  ssot-audit) shift; case ${1:-} in dismiss) ssotdismiss "$@" ;; restore) ssotrestore "$@" ;; verify) ssotverify "$@" ;; *) ssotfile "$@" ;; esac ;;
   card) shift; cardnew "$@" ;;
   cardissue) shift; cardissue "$@" ;;
   cardyes) shift; cardyes "$@" ;;
   decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; carddecide "$@" ;;
   mutate) shift; mutate "$@" ;;
   skip-tests) shift; skiptests "$@" ;;
+  *)
+    ca_spec "$1" || { echo "conveyor: unknown test action $1" >&2; exit 2; }
+    shift
+    case ${1:-} in dismiss) ca_dismiss "$@" ;; restore) ca_restore "$@" ;; verify) ca_verify "$@" ;; *) ca_file "$@" ;; esac ;;
 esac

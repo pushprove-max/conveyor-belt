@@ -8,6 +8,24 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ssot.sh"
 
+# An unknown audit could be stopped, filed without a hold check or left unmarked.
+t_auditunknown() {
+  setup '[]'
+  local id=abcdef012345 ta=$ST/testactions out rc=0
+  mkdir -p "$ta" && jq -n --arg id "$id" '{id:$id,action:"unknown-audit",state:"queued"}' > "$ta/$id.json" || fail "seed unknown audit"
+  out=$(loop testaction stop "$id" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == *unknown-audit* ]] && jq -e '.state == "queued"' "$ta/$id.json" >/dev/null \
+    || fail "testaction stop did not refuse unknown-audit ($rc): $out"
+  fx_in '. "'"$SRC"'/lib/suiteplan.sh" && . "'"$SRC"'/lib/codeaudit.sh" || exit 1
+    ca_spec ssot-audit || exit 1
+    spfileheld unknown-audit "[]"; [ "$?" = 2 ] || exit 3
+    spfilemark unknown-audit abcdef012345 1 audit "#1" "{}"; [ "$?" = 2 ] || exit 4
+    taqueue'
+  [ "$RC" = 0 ] || fail "unknown audit hold (3), mark (4) or queue failed ($RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.state == "failed" and (.reason | contains("unknown-audit"))' "$ta/$id.json" >/dev/null \
+    || fail "queue treated an unknown audit as an ordinary test: $(cat "$ta/$id.json")"
+}
+
 # A suffix match must not let an unregistered audit use the SSOT store.
 t_auditregistry() {
   (
