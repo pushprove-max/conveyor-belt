@@ -50,6 +50,26 @@ t_relnotesrewrite() {
     [.landed[] | select(.card == "c7") | .releaseNotes] ==
     [$lines[] | select(.step == "relnotes") | .releaseNotes + {status:"ok"}]' "$STUB/notes-snap" >/dev/null \
     || fail "the landed snapshot row lost the corrected release notes"
+  # A good snapshot can still lose the bullets or decisions between the history panel and the landed row.
+  (cd "$SRC/.." && PYTHONPATH=conveyor python3 -c '
+import json, sys
+from pylib.snapshot.panels_hist import build_history_panels
+snap = json.load(sys.stdin)
+record = {"repo": "sample", "snap": snap}
+json.dump(build_history_panels({"records": [record]}, {}, snap["landed"][0]["time"])["landed"], sys.stdout)
+' < "$STUB/notes-snap" | node --input-type=module -e '
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { full } from "./.claude/scripts/__tests__/dashboard-view.helpers.mjs";
+import { live, shown } from "./.claude/scripts/__tests__/dashboard-view.ct2-helpers.mjs";
+const data = full();
+data.panels.landed = JSON.parse(readFileSync(0, "utf8"));
+const w = live({ query: "?tab=overview&view=landed", open: ["landed"] }, data);
+const row = shown(w, "landed").querySelector("[data-key=\"sample/c7\"]");
+assert.equal(row.querySelector(".landed-built li").textContent, "Adds a second line.");
+assert.equal(row.querySelector(".landed-decisions li").textContent, "Default: The first line stays.");
+w.close();
+') || fail "Landed today lost the release notes from snapshot"
 }
 
 notesfailed() {

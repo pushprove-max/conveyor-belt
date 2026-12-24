@@ -1334,6 +1334,12 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>When a change requires a manual deployment step such as a migration or new environment variable, the reviewer writes a <code>ROLLOUT:</code> line. The builder can also add a <code>Rollout:</code> commit trailer. Rollout lines do not block the card and appear in the commit message and under <strong>Landed today</strong> on the Board.</p>
 
+    <p>In <strong>Landed today</strong>, <strong>What it built</strong> lists what the commit changed.
+    <strong>Decisions &amp; other changes</strong> lists choices and changes outside the request, if any.
+    If Conveyor could not write the notes, <strong>Release notes not written</strong> tells you why.</p>
+    <p>Open <strong>Build details</strong> to see reviews, follow-ups, step times, Done when, stalls, splits and seats.
+    This section starts closed. <strong>Before deploy</strong> stays in view.</p>
+
     <h2 id="self-heals-and-docs">The self-heals list and the docs list</h2>
     <p>Besides checking whether a finding is real, the judge classifies every accepted or outside finding by what its failure does, never by how likely it is.</p>
 
