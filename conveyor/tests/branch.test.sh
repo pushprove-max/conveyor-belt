@@ -11,6 +11,17 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# A manual landing reviewed stale text from the last pick. Only the branch needs another issue read.
+t_branchissuefresh() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'jq ".[0].body = \"old\"" "$STUB/issues.json" > "$ISSUES" &&
+    cardissueof c1-7 7 "" "" > "$STUB/picked" && [ ! -e "$STUB/viewed" ] &&
+    cardissueof c2-7 7 c1-7 "" > "$STUB/branch"'
+  [ "$RC" = 0 ] && jq -e '.body == "old"' "$STUB/picked" >/dev/null &&
+    jq -e '.body == "body of 7"' "$STUB/branch" >/dev/null && [ "$(cat "$STUB/viewed")" = 7 ] \
+    || fail "expected the saved issue for the pick and one fresh read for the branch: $(cat "$T/$CASE/run.out" "$STUB/picked" "$STUB/branch")"
+}
+
 # A path in a branch commit message cannot require a mockup for issue 0.
 t_mockupbranch() {
   branchsetup

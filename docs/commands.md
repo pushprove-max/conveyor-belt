@@ -456,7 +456,8 @@ Cards:
   main go on waiting until main changes. `retry 0` lists the blocked ones by card id. `control release <card id>`
   releases such a card that started held.
 - `land-branch <branch> [--lint-policy yes]` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
-  id (`c<time>-<project>-<issue>`) lands as that issue. A branch named as the card id of a split part
+  id (`c<time>-<project>-<issue>`) lands as that issue. Conveyor reads the issue from the tracker again
+  before review. If the read fails, the card stops. A branch named as the card id of a split part
   (`c<time>-<project>-0`) lands as that part: when its card lands, the part counts as landed, and the umbrella closes
   when each part is landed. This is how to land a part by hand after its card blocked or was shut. The review holds the
   branch to the part's own Done-when items. While the part's own card is open, or after the part has landed,

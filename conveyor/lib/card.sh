@@ -366,10 +366,20 @@ cardtree() {
 }
 # The issue a card is built and reviewed against, as gh prints it. A card of issue 0 (no GitHub issue): its local record stands in, a branch's (branchissue()), a main-red fix card's (redissue()) or a Tests page card's
 # (testcardissue(), lib/testaction.sh). None is split for its size (splitcheck() above); testpick() picks a Tests page card only once released and the cards it depends on by card id landed, and retries a first block once unless it waits on the owner, a shut sibling, or a dollar limit (tcfirst(), lib/partwait.sh).
-# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since, with the `Visible change approved:` lines the owner added since after it (relbody(), lib/pick.sh; relyes(), lib/relfix.sh), and the owner's answers `retry` kept after that (saidbody(), lib/lane.sh). A GitHub issue comes from the open issues the pick read when they hold its body, else from GitHub; a read GitHub's limit refused fails with 3 (ghissue(), lib/ghlimit.sh). Its stderr goes to the card's log; cardopen() blocks the card with the last line of it that names the issue (relbody(): held after the yes or its kept title gone, each saying to release it again; or changed since with its kept text gone), else with `could not read #<n>` (or `could not read the local issue record for card <c>`) and its last non-blank line, or with `(no error output)` when stderr is blank.
+# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since, with the `Visible change approved:` lines the owner added since after it (relbody(), lib/pick.sh; relyes(), lib/relfix.sh), and the owner's answers `retry` kept after that (saidbody(), lib/lane.sh).
+# A picked card uses the pick's list when it holds the issue body. Otherwise it asks the tracker.
+# A branch with an issue always asks the tracker because land-branch reads no list.
+# A read refused by GitHub's rate limit fails with 3 (ghissue(), lib/ghlimit.sh). Its stderr goes to the card's log; cardopen() blocks the card with the last line of it that names the issue (relbody(): held after the yes or its kept title gone, each saying to release it again; or changed since with its kept text gone), else with `could not read #<n>` (or `could not read the local issue record for card <c>`) and its last non-blank line, or with `(no error output)` when stderr is blank.
 # Retry reads the original branch area against the picked base (branchissue()).
 cardissueof() { # <card> <issue> <branch or ""> <tip> [base]
-  if [ -n "$3" ] && [ "$2" = 0 ]; then testcardissue "$1" || branchissue "$3" "$4" "" "${5:-}"; elif [ "$2" = 0 ]; then redissue "$1" || testcardissue "$1"; else local v; v=$(ghissue "$2") && v=$(relbody "$2" "$v") && saidbody "$2" "$v"; fi
+  if [ -n "$3" ] && [ "$2" = 0 ]; then
+    testcardissue "$1" || branchissue "$3" "$4" "" "${5:-}"
+  elif [ "$2" = 0 ]; then
+    redissue "$1" || testcardissue "$1"
+  else
+    local v
+    v=$(ghissue "$2" "${3:+fresh}") && v=$(relbody "$2" "$v") && saidbody "$2" "$v"
+  fi
 }
 # Formats stderr from a failed cardissueof() or brief() call as one line via recwhy() (at most 300 chars): prefers the
 # last line matching <ere> (leading `conveyor: ` stripped), else prefixes the last non-blank line with <what> (or
