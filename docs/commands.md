@@ -1079,7 +1079,7 @@ Plans:
   before the plan wrote it. The Board takes such a line for a mockup turn when it ends with that text and its version
   is higher than the version of each mockup turn before it. An answer with no
   HTML page ends the turn failed with the reason "the answer has no HTML document", and the plan keeps nothing of
-  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets, after the
+  it. A `plan resume` of that turn keeps its page as the next version too. Each chat or mockup turn gets, after the
   decisions, the findings of each review that you accepted into the plan (`plan decide <id> <finding> accept`) after
   the planner's last answer, with their review round,
   under "The review findings the owner accepted into the plan", then one mockup: the newest version, under "The
@@ -1101,17 +1101,31 @@ Plans:
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
   Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
   Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
+- `plan edit <id> --rev <planRev> <line> <choice>` fixes one entry in `draftPoints` without a model run.
+  Use the plan line number from the entry. For `planItem`, give the issue’s position in the batch, counting
+  from 1, or use `leave` to put the item under `## Not filed`. For a `notFiled` bullet that matches no item,
+  use `remove` to delete it or `note` to keep its text as a note above the plan. Check the new revision and
+  line numbers before the next choice.
 - `plan draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->]`
   asks the planner to write the plan and its issues from your choices and the newest mockup.
+  Like **Re-draft plan** on the Board, this command includes all accepted findings from any review round
+  that no saved draft includes yet.
+  A chat, a mockup or a failed draft leaves those findings for the next draft.
+  If you reopen a finding and accept it again, the next draft gets it again.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
   message file or use `-` to read them from standard input. To change seats, give all three seat options.
   For `POST /api/plans/<id>/draft`, send `repo` and `rev`. You can include a `message` with your changes
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block for `plan` and one for `issues` (three or more backticks or tildes,
   with optional horizontal space and the word in any case). The `issues` block holds a JSON array of issues with
-  `title` and `body`, with every quote mark, backslash and line break inside a string escaped. If a closed `issues`
+  `title`, `body` and an optional `planItems` array. The numbers in that array count plan items from 1 in
+  reading order, skipping fenced blocks and bullets under `## Not filed`. Conveyor adds each missing item
+  under `## From the plan` in that issue. The saved issues contain only `title` and `body`.
+  If the planner gives invalid item numbers, Conveyor keeps the valid assignments and flags the affected
+  issues. Check those issues against the plan and save the draft before you run preflight.
+  Escape every quote mark, backslash and line break inside a string. If a closed `issues`
   block fails to parse only because of unescaped quote marks, line breaks or tabs inside strings, Conveyor escapes
-  them (up to 500 quote marks), checks that no text changed and that each item has only text `title` and `body`,
+  them (up to 500 quote marks), checks that no text changed and that each issue has the right fields,
   writes the repair count (for example `10 quote marks repaired`) to the talk and events, and shows it on the Plan
   page. A block with no closing line fails and says the closing line is missing. A closed block that is cut off or
   fails repair (including a repeated key) fails with the issue number (when inside an issue), line and nearby text.
@@ -1199,6 +1213,9 @@ Plans:
   The revision checks the local plan only.
 - `plan list` prints active plans as a JSON array, newest first, with `issueNum`, `description`, `shots`, `archivedAt`
   and what each one spent. Use `plan list --all` to include Trash and read the revision for a restore or purge.
+  `unappliedCount` counts accepted findings still waiting for a draft. Each entry in `unappliedFindings` gives
+  the review `round`, the `findingId` and the decision count (`decidedVersion`).
+  `incorporatedFindings` lists the versions the last successful draft used.
   While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
   `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
   output from the planner, including partial mockup text. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
@@ -1270,7 +1287,8 @@ Plans:
   with no spaces, for example `F1,F2`. All findings in the call are saved together under the plan's lock; if any finding
   is missing, duplicated or stale, nothing changes and the error names it. `decline` needs a reason with some text, and
   the decline goes into `reviews/exceptions.jsonl`. `open` takes back what you recorded, and removes the decline from
-  `reviews/exceptions.jsonl`. `accept` marks the review stale with `staleBy: "accept"`: change the plan, then review it
+  `reviews/exceptions.jsonl`. On the Board, click **Reopen** on a decided finding to do the same.
+  `accept` marks the review stale with `staleBy: "accept"`: change the plan, then review it
   again. The round still takes decisions on its findings until a decision, mockup or draft changes, which sets
   `staleBy: "change"` and locks decisions. Changing the last accepted finding to `open`, `defer` or `decline` clears
   `stale`, and changing the finding named in the stale reason updates it to a remaining accepted finding. With
@@ -1375,7 +1393,9 @@ Lanes and the Foreman:
   `conveyor.sh control release <n>...` releases held issues in the project record and refuses another project's record.
   For research, set `cli`, `model` and `effort` under `lanes.research` in
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
-  that `create` prints to keep the session from calling your MCP servers. If an existing research lane worktree
+  that `create` prints to keep the session from calling your MCP servers. OpenCode reads the model and effort
+  from `research.opencode.json`. Claude Code saves the working folder after each command in a file under
+  `$TMPDIR` (or `/tmp` if unset). If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
   branch. In a research lane, `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,

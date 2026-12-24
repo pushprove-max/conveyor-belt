@@ -72,6 +72,10 @@ t_helpcommand() {
   [ "$HP_RC" = 0 ] && [ -z "$HP_ERR" ] && grep -qxF -- "$want" <<<"$HP_OUT" && grep -qF 'docs/commands.md' <<<"$HP_OUT" \
     || fail "help retry output wrong: rc=$HP_RC err=$HP_ERR out=$HP_OUT"
   setup_out=$HP_OUT
+  # The command table used to offer only the JSON edit, hiding the free point choices.
+  hp_run_src help plan
+  grep -qF 'plan edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>)' <<<"$HP_OUT" ||
+    fail "help plan omitted the point choices"
   hp_run_src retry --help
   [ "$HP_RC" = 0 ] && [ -z "$HP_ERR" ] && [ "$HP_OUT" = "$setup_out" ] \
     || fail "retry --help did not match help retry: rc=$HP_RC err=$HP_ERR out=$HP_OUT"

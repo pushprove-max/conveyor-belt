@@ -536,8 +536,8 @@ answeredat() {
   local c k
   for c in $(answeredmarks); do k=''; { IFS= read -r k < "$CARDS/$c.answered"; } 2>/dev/null; printf '%s\t%s\n' "$c" "$k"; done
 }
-# snapprint()'s filter of a kept snapshot when recordsNow names blocked cards that retry gave back since (gone: no line
-# left in the records): each leaves needsYou's waiting and blocked (but for the push item) and the held issues' reasons
+# snapprint()'s filter of a kept snapshot when recordsNow names blocked cards retried or replaced since (gone):
+# each leaves health's and needsYou's waiting and blocked (but for the push item) and the held issues' reasons
 # (open.held: its {kind: "card", step: "blocked"}), whether or not a card of its issue started since. Bug (#2699): after
 # a retry that left the issue held (a Foreman's `retry --no-decision`) and the owner's release, `foreman status` said
 # "card blocked: retry" until the next build, while retry said the issue had no card. An issue that the owner alone holds
@@ -545,7 +545,7 @@ answeredat() {
 # stayed under labelOrRule until the next build. When every issue has its countIn, the issue's countIn moves too and
 # open.split is their tally (SNAPDEFS), as the build gives both; bug: countIn stayed labelOrRule, so the Board's
 # filters listed it there, and a card started since put the tally back.
-GONENOW=' | $r.gone as $gone | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.card | IN($gone[]) | not)))
+GONENOW=' | $r.gone as $gone | ((.needsYou, .health) | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.card | IN($gone[]) | not)))
   | (.open | objects) |= ([.held | arrays | .[] | objects | select(owneronly) | .issue] as $y0
       | (.held | arrays | .[] | objects | .reasons | arrays) |= map(select((type == "object" and .kind == "card" and .step == "blocked" and (.card | IN($gone[]))) | not))
       | [.held | arrays | .[] | objects | select(owneronly) | .issue | select(IN($y0[]) | not)] as $d
@@ -747,6 +747,11 @@ RECENDS='| ($new | group_by(.card)
         elif $x.step == "picked" or (.step == "blocked" and ($x.step | IN("brief", "build", "fix", "review", "test", "start"))) then null
         else . end) | select(. != null))) as $ends
   | ($ends | INDEX(.card)) as $ended'
+# The sibling a split part is blocked on (waitsOn, as needsYou.blocked has it): Retry of the part retries that
+# sibling, so the Board offers no Retry fresh on it (panels/needs.js). Its blocked line names it (partshut(),
+# lib/partwait.sh); a card blocked before the build has it from the kept needsYou.blocked.
+RECWAITS=' | ([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((.card | type) == "string" and (.waitsOn | type) == "string")
+  | {key: .card, value: .waitsOn}] | from_entries) as $won'
 # Split-part place {n, of[, grown]} for recordsnow(): from kept needsYou.blocked, belt and queue.cards (by card id
 # and pins), plus split lines since the snapshot (never grown cuts), matched by card id or picked.entry.
 RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((.card | type) == "string" and (.part | type) == "object") | {key: .card, value: .part}]
@@ -795,8 +800,8 @@ RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((
 # is a decision line, with that line's time (ASKSNOW keeps the ask of that time); holds, each card of no GitHub issue
 # with a line since, as {state, needsYou}: its state as health's holder() reads it, and needsYou when that state asks
 # the owner whether or not a loop runs (FIXHOLDNOW); gone, each card the kept snapshot holds
-# blocked (health's blocked and waiting, needsYou's, and the held issues' card reasons) with no line left in the records:
-# retry gave it back (GONENOW leaves it out; the archive moves no blocked card). Nothing is
+# blocked (health's blocked and waiting, needsYou's, and the held issues' card reasons) that retry gave back
+# or land-branch replaced (GONENOW leaves it out; the archive moves no blocked card). Nothing is
 # printed when the pack names no owner. A line since is one stamped at <snapshotAt> or later, or a card's line past
 # that card's count in <counts> (KEPTREAD, snapkeep): a line stamped before the build began that waited for the
 # records' lock is appended after the build copied them. A line the snapshot may hold (of the second the build began,
@@ -806,7 +811,8 @@ RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((
 # the owner turned the rule on is counted.
 # Only the lines since are read whole: a line's first "time" field is its own (line(), lib/records.sh).
 recordsnow() { # <snapshotAt> [<counts>]
-  local p at b=null YES LINTYES o c=/dev/null here=true
+  local p at b=null YES LINTYES o c=/dev/null tc=/dev/null here=true
+  [ ! -e "$TESTACTS/cards.json" ] || tc=$TESTACTS/cards.json
   [ ! -s "$CONTROL" ] || c=$CONTROL
   [ -e "$SAYS" ] || here=false
   o=$(jq -er '.owner.name | strings' "$MAIN/.conveyor/project.json" 2>/dev/null) || return 1
@@ -824,7 +830,8 @@ recordsnow() { # <snapshotAt> [<counts>]
       if (e == "blocked") lb[c] = p ? "" : $0; else if (e == "landed" || e == "closed") lb[c] = ""
       if (p) print }' "$STATE" \
     | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
-      --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def filingfail:/,/;$/p' "$HERE/jq/rows.jq")"'
+      --slurpfile tc "$tc" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p' "$HERE/jq/rows.jq")"'
+      ($tc[0] | replaced) as $replaced |
       ($ids | split("\n") | map(select(. != "") | .[9:-1]) | INDEX(.)) as $have
       | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")] as $new
       | $k[0] as $s
@@ -841,15 +848,11 @@ recordsnow() { # <snapshotAt> [<counts>]
       # Its title, as the belt has it, or as its picked line gives it: a card picked since has no line on the belt.
       | ([$s.belt | arrays | .[] | objects | select((.card | type) == "string" and (.title | type) == "string") | {key: .card, value: .title}]
          + [$new[] | select(.step == "picked" and (.title | type) == "string") | {key: .card, value: .title}] | from_entries) as $titles
-      '"$RECENDS"'
-      # The sibling a split part is blocked on (waitsOn, as needsYou.blocked has it): Retry of the part retries that
-      # sibling, so the Board offers no Retry fresh on it (panels/needs.js). Its blocked line names it (partshut(),
-      # lib/partwait.sh); a card blocked before the build has it from the kept needsYou.blocked.
-      | ([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((.card | type) == "string" and (.waitsOn | type) == "string")
-          | {key: .card, value: .waitsOn}] | from_entries) as $won
+      '"$RECENDS$RECWAITS"'
       | '"$RECPARTS"'([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | select((.card | type) == "string")
             | select($have[.card] != null and $ended[.card] == null) | ({card, issue, name: (.name // $names[.card]), title: $titles[.card], reason, since, waitsOn: $won[.card]} + recpart)]
-          + [$ends[] | select(.step == "blocked") | ({card, issue, name: $names[.card], title: $titles[.card], reason, since: .time, waitsOn: ((.waitsOn | strings) // null)} + recpart)]) as $all
+          + [$ends[] | select(.step == "blocked") | ({card, issue, name: $names[.card], title: $titles[.card], reason, since: .time, waitsOn: ((.waitsOn | strings) // null)} + recpart)]
+          | map(select($replaced[.card] == null))) as $all
       | ([$s.belt | arrays | .[] | objects | .card | strings] | INDEX(.)) as $onbelt
       # Of the lines since of one card, its last step line (stepline, null with none) and the step that line $l puts it in,
       # as rows.jq names it, roughly (stepof; null with none).
@@ -891,7 +894,7 @@ recordsnow() { # <snapshotAt> [<counts>]
          gone: ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | .card | strings]
            + [$s.needsYou | objects | (.blocked, .waiting) | arrays | .[] | objects | select(.push != true) | .card | strings]
            + [$s.open | objects | .held | arrays | .[] | objects | .reasons | arrays | .[] | objects | select(.kind == "card" and .step == "blocked") | .card | strings]
-           | unique | map(select($have[.] == null)))}
+           | unique | map(select($have[.] == null or $replaced[.] != null)))}
       | if $ends == [] then . else .loopCards = ($loop.cards // []) | .pushEnabled = ($push != false)
           | .endClosed = ([$new[] | select(.step == "issue" and .result == "ok") | .issue] | unique) end
       # loop.json is written before its turn picks, and again only when it changes: a card in progress that its cards

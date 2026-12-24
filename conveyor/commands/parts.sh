@@ -167,17 +167,6 @@ newparts() { # <parent> <title> <body> [<title> <body>]...
   [ $# -ge 4 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use" >&2; return 2; }
   heldissues "$use" "$p" "" "$@"
 }
-# The items of a plan, from the plan's text with each line kept (unfenced with <mark> 1): `I<TAB><line><TAB><text>` for
-# each item and `N<TAB><line><TAB><text>` for each bullet of its `## Not filed` section. An item is a line outside a
-# fenced block that starts, after any indent, with `- `, `* ` or `<n>. `; its text is the rest of the line with each run
-# of white space made one space and the ends trimmed (a line with no text is none). The `## Not filed` section runs to
-# the next `# ` or `## ` heading. A heading, that one too, can have up to three spaces before it, as Markdown reads one.
-PLANITEMS='/^[\001\002]/ { next }
-/^ ? ? ?##?[ \t]/ { nf = ($0 ~ /^ ? ? ?##[ \t]+Not filed[ \t]*$/); next }
-match($0, /^[ \t]*([-*]|[0-9]+\.) /) {
-  t = substr($0, RLENGTH + 1); gsub(/[[:space:]]+/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
-  if (t != "") printf "%s\t%d\t%s\n", (nf ? "N" : "I"), NR, t
-}'
 # MOCKUPCTL: a line of a mockup that draws a control, as awk reads the line after tolower(): `<button`, `<h1` to `<h6`,
 # `<a`, `<select`, `<summary` or `<nav` as a whole tag name, or `role="tab"`. A line in a script counts too: a mockup
 # often builds its views from template strings.
@@ -350,7 +339,7 @@ planissues() { # <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...
     ln=${j%%$'\t'*} t=${j#*$'\t'}
     [ -z "${named[$t]:-}" ] && [[ $bodies != *"$t"* ]] || continue
     if [ -n "$collect" ]; then
-      draftpoint planItem null "$ln" "plan line $ln: ${t:0:300}" || return
+      draftpoint planItem null "$ln" "This part of the plan is in no issue yet: ${t:0:300}" || return
       continue
     fi
     miss=$((miss + 1))

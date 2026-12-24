@@ -783,7 +783,8 @@ testsuitecores() { # [alone] [worktree]
   [ "${CONVEYOR_SUITE_MODE:-}" != parallel ] || TEST_SUITE_CORES=${CONVEYOR_SUITE_AT_ONCE:-all}
 }
 testonce() { # <worktree> <cmd>
-  local pid clock rc r='' t0 lf lim hard=${TEST_HARD:-0} given='' KEEP=()
+  local pid clock rc r='' t0 lf lim hard=${TEST_HARD:-0} given='' KEEP=() priority=()
+  p_nice priority
   [ ! -s "$1.rerun" ] || r=$1.rerun; rm -f "$1.report" "$1".report.[0-9]* "$1.testfiles" "$1.cores"
   [ -z "${TEST_FILES:-}" ] || { printf '%s\n' "$TEST_FILES" > "$1.testfiles" && given=$1.testfiles; } || return 1
   t0=$(date +%s); lf=$(loadfactor); [ -n "$SLOT_CPUS" ] || slot_keepwords
@@ -795,7 +796,7 @@ testonce() { # <worktree> <cmd>
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
   ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY TEST_TIMED PACK MUT_RUN CONVEYOR_GUARD_BIN && { if [ -n "${TEST_SUITE_CORES:-}" ]; then slot_suite "$TEST_SUITE_CORES" "$1.cores"; else { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ -z "${TEST_SUITE_ONE_CMD:-}" ] || [ -z "$SLOT_CPUS" ] || { read -ra _sc <<<"$SLOT_CPUS" && printf '1 %s\n' "${#_sc[@]}" > "$1.cores"; }; }; fi; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
-    CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE=$(loadlive) CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
+    CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_LIVE=$(loadlive) CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" "${priority[@]}" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?
   kill $clock 2>/dev/null; wait $clock 2>/dev/null; rm -f "$1.turnwait" "$1.gitconfig" # the run's git config (testgit()), with its run ended, whatever its exit

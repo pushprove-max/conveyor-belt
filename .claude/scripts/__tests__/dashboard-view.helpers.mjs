@@ -526,18 +526,18 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       const b = w.notesBody ? w.notesBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve('no notes') });
     }
-    // A project's plans (GET api/plans?repo=…, parts/plan-page.js): w.plansReply(url) is the server's answer; with none, no
-    // plan. w.plansAsks lists the addresses asked.
+    if (url.startsWith('api/plans') && url.includes('?')) {
+      assert.ok(opt && Object.keys(opt).join() === 'signal' && opt.signal instanceof w.AbortSignal, `${url} is read with a plain GET and its abort signal`);
+    }
+    // w.plansReply(url, signal) supplies the list. w.plansAsks lists the addresses asked.
     if (/^api\/plans\?/.test(url)) {
-      assert.equal(opt, undefined, 'the plans are read with a plain GET');
       (w.plansAsks = w.plansAsks || []).push(url);
-      const reply = w.plansReply ? w.plansReply(url) : { ok: true, status: 200, json: () => Promise.resolve([]) };
+      const reply = w.plansReply ? w.plansReply(url, opt.signal) : { ok: true, status: 200, json: () => Promise.resolve([]) };
       return Promise.resolve(reply).then((res) => res.headers ? res : { ...res, headers: new w.Headers({ 'X-Plan-Access': 'write', 'X-Plan-Release': 'write' }) });
     }
     // A plan run's log after its cursor (GET api/plans/<id>/log?repo=…&cursor=…, a planner turn's answer in Plan's chat):
     // w.logReply is the server's JSON ({events, cursor, more}); with none, no event. w.logAsks lists the addresses asked.
     if (/^api\/plans\/[0-9a-f]{12}\/log\?/.test(url)) {
-      assert.ok(opt && Object.keys(opt).join() === 'signal' && opt.signal instanceof w.AbortSignal, `${url} is read with a plain GET and its abort signal`);
       (w.logAsks = w.logAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.logReply || { events: [], cursor: 0, more: false }) });
     }
@@ -545,12 +545,10 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     // the read before failed):
     // w.talkReply(url) is the server's JSON ({messages}); with none, no message. w.talkAsks lists the addresses asked.
     if (/^api\/plans\/[0-9a-f]{12}\/talk\?/.test(url)) {
-      assert.equal(opt, undefined, 'a plan\'s talk is read with a plain GET');
       (w.talkAsks = w.talkAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.talkReply ? w.talkReply(url) : { messages: [] }) });
     }
     if (/^api\/plans\/[0-9a-f]{12}\/draft\?/.test(url)) {
-      assert.equal(opt, undefined, 'draft source is a GET');
       return Promise.resolve({ ok: Boolean(w.draftReply), json: async () => w.draftReply(url) });
     }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}); with none, the server's

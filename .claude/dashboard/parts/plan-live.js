@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
-  const { draftOf, readOf } = window.PLAN_STATE;
+  const { draftOf, readOf, get, retryMs } = window.PLAN_STATE;
 
   function obsolete(p, live) {
     const r = readOf(live.repo);
@@ -33,7 +33,7 @@
     window.PLAN_ACTIONS.dropLive(dr);
     dr.cursor ||= {};
     if (dr.liveEvents?.[id]?.run !== run) (dr.liveEvents ||= {})[id] = { run, items: [] };
-    dr.live = { repo, id, run, ac: new window.AbortController(), cursor: dr.cursor[id] || 0 };
+    dr.live = { repo, id, run, ac: new window.AbortController(), cursor: dr.cursor[id] || 0, failures: 0 };
     readLog(api, repo, dr.live);
   }
 
@@ -59,19 +59,20 @@
       window.PLAN_ACTIONS.dropLive(dr, live);
       if (text) api.say(repo, 'error', text, live.id);
       else if (dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) dr.note = null;
-      api.redraw(repo);
       // The last answer can reach the log before the list shows a new revision.
       if (dr.talk[live.id]) dr.talk[live.id].at = null;
+      readTalk(api, repo, api.planOf(repo));
+      api.redraw(repo);
       api.reread(repo);
     };
     if (missing()) return clear();
     if (!reading() || typeof window.fetch !== 'function') return;
-    window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`, { signal: live.ac.signal })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
+    get(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`, undefined, live.ac.signal)
       .then((j) => {
         if (missing()) return clear();
         if (!reading()) return;
         const { mine, newer, cleared } = logPage(dr, live, j);
+        live.failures = 0;
         const was = window.PLAN_ACTIONS.started(dr, live, mine);
         const evChanged = window.PLAN_ACTIONS.keepEvents(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
@@ -94,30 +95,31 @@
           if (dr.note && dr.note.text === text) dr.note.forLog = live;
           api.redraw(repo);
         }
-        live.timer = window.setTimeout(() => readLog(api, repo, live), LOG_MS);
+        live.timer = window.setTimeout(() => readLog(api, repo, live), retryMs(++live.failures));
       });
   }
 
-  // Saved turns supply the estimate for More options on older plans.
+  // Update the conversation and estimate without replacing the composer or previews.
   function readTalk(api, repo, plan) {
     const dr = draftOf(repo), at = plan ? `${plan.planRev}|${plan.state}` : '';
     if (!plan || api.missingHost(repo) || (dr.talk[plan.id] && dr.talk[plan.id].at === at) || typeof window.fetch !== 'function') return;
     const { id } = plan, was = dr.talk[id] || { messages: null, failed: false }, token = { at, messages: was.messages, failed: was.failed };
     dr.talk[id] = token;
-    window.fetch(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
+    get(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
       .then((j) => {
-        if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
-        dr.talk[id] = { at, messages: j.messages, failed: false };
-        const view = api.view();
-        const p = view && view.repo === repo ? api.planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
-        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p, dr.reseat[p.id] || p);
+        return { at, messages: j.messages, failed: false };
       })
-      .catch((e) => {
+      .catch((e) => ({ at: null, messages: was.messages, failed: `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}` }))
+      .then((talk) => {
         if (dr.talk[id] !== token) return;
-        dr.talk[id] = { at: null, messages: token.messages, failed: true };
-        if (!token.failed) api.say(repo, 'error', `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}`, id);
+        dr.talk[id] = talk;
+        const view = api.view();
+        const p = view && view.repo === repo ? api.planOf(repo) : null;
+        if (p?.id !== id) return;
+        const box = view.el.querySelector('.plan-talk'), more = view.el.querySelector('#plan-more');
+        if (box) window.PLAN_DEC.showTalk(view.ctx, box, talk);
+        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, talk.messages, p, dr.reseat[p.id] || p);
       });
   }
 

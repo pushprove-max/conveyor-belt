@@ -326,6 +326,8 @@ create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
   printf 'conveyor: start the research lane with: cd %q &&' "$w"
   if [ "$cli" = claude ]; then
     printf ' CONVEYOR_LANE=research CONVEYOR_MAIN=%q %q conveyor/lanes/research.sh refresh &&' "$main" "$shim"
+    # The saved command can run with a different TMPDIR.
+    printf ' env CLAUDE_CODE_TMPDIR="${TMPDIR:-/tmp}"'
   fi
   printf ' %q' "${launch[@]}"
   printf '\n'
@@ -338,6 +340,9 @@ execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--ef
   parse_lane_flags exec "$usage" "$@" || return 2
   prepare exec "$want_cli" "$want_model" "$want_effort" || return $?
   cd "$w" || return 1
+  if [ "$cli" = claude ]; then
+    export CLAUDE_CODE_TMPDIR=${TMPDIR:-/tmp}
+  fi
   exec "${launch[@]}"
 }
 
@@ -378,7 +383,7 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
         "XDG_CONFIG_HOME=$cfg/research.ochome" "OPENCODE_CONFIG=$cfg/research.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
         "CONVEYOR_GUARD_SETTINGS=$cfg/research.settings" "CONVEYOR_PROJECT_DIR=$w"
         CONVEYOR_RESEARCH_CLI=opencode "CONVEYOR_RESEARCH_REPORTS=$w/reports" "CONVEYOR_RESEARCH_DIR=$ld"
-        opencode --model "$(ocmodel "$model" "$effort")" "${mode_args[@]}") ;;
+        opencode "${mode_args[@]}") ;;
     antigravity)
       researchsettings antigravity || return 1
       [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
@@ -419,7 +424,8 @@ opencodesettings() {
     || { echo "conveyor: XDG_CONFIG_HOME ($u) is the research lane's own OpenCode config folder; unset it and run create again" >&2; return 1; }
   researchsettings opencode || return 1
   err=$(OC_PLUGIN=${jail%/lanes/*}/opencode/v2 ocready "$cfg/research") || { echo "conveyor: $err" >&2; return 1; }
-  (umask 077; jq '. + {mcp: {}}' "$cfg/research.opencode.json" > "$cfg/research.opencode.json.new") \
+  (umask 077; jq --arg model "$(ocmodel "$model" "$effort")" '. + {model: $model, mcp: {}}' \
+    "$cfg/research.opencode.json" > "$cfg/research.opencode.json.new") \
     && mv "$cfg/research.opencode.json.new" "$cfg/research.opencode.json" \
     || { rm -f "$cfg/research.opencode.json.new"; return 1; }
   python3 -IS -c '
@@ -619,16 +625,35 @@ QUOTED='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | 
       elif .q != null then .o += ($ch | held)
       else .o += $ch end) | .o'
 BACK='def back: explode | map(if . >= 57344 and . < 57472 then . - 57344 else . end) | implode;'
-# Keep groups and substitutions with their redirections. Only top-level list separators end a pipeline.
-PIPELINES='def pipelines:
-  gsub("\\|\\|"; ";") | gsub("\\|&?\\s*"; "|")
-  | reduce scan("[^;&\\n(){}]+|[;&\\n(){}]") as $part ({depth: 0, pipes: [""]};
-      if .depth == 0 and ($part | test("^[;&\\n]$")) then .pipes += [""]
-      else .pipes[-1] += $part
-        | if $part == "(" or $part == "{" then .depth += 1
-          elif $part == ")" or $part == "}" then .depth -= 1 else . end
-      end)
-  | .pipes[];'
+# Check each pipeline inside a group separately. Only a pipe or substitution carries the whole
+# body out. Otherwise expose just its runner to the incoming pipe and the group redirections.
+# A keyword is syntax only at command start. A completed group can end its parent immediately.
+PIPELINES='def runner: test("(^|[\\s;&|({`])(" + $r + ")([\\s;&|<>)`]|$)");
+def pipelines:
+  {"(":")", "{":"}", "if":"fi", case:"esac", for:"done", select:"done", while:"done", until:"done"} as $ends
+  | gsub("\\|\\|"; ";") | gsub("\\|&?\\s*"; "|")
+  | [scan("[^\\s;&|(){}<>`]+|[ \\t]+|\\n|.")] as $tokens
+  | reduce range($tokens | length) as $i ({stack: [], pipe: "", out: [], start: true};
+      $tokens[$i] as $part
+      | if $part | test("^[;&\\n]$") then .out += [.pipe] | .pipe = "" | .start = true
+        elif $ends[$part] and ($part == "(" or .start) then
+          .stack += [{close: $ends[$part], from: $i, parent: .pipe}] | .pipe += $part
+          | .start = ($part | test("^(for|select|case)$") | not)
+        elif $part == .stack[-1].close and ($part == ")" or .start) then
+          .stack[-1] as $group | .stack = .stack[:-1]
+          | .out += [.pipe + $part]
+          | ($part == ")" and ($group.parent | test("[<>$]$"))) as $subst
+          | .start = ($subst | not)
+          | ($tokens[$group.from:$i+1] | join("")) as $body
+          | .pipe = ($group.parent +
+              if $subst or ($part == ")" and .stack[-1].close == "esac") or
+                 (first(range($i+1; $tokens | length) | $tokens[.] | select(test("^[;&|\\n]$"))) // "") == "|" then $body
+              elif $body | runner then " sh " else " " end)
+        else .pipe += $part
+          | .start = (($part | test("^[|`)]$")) or
+              (.start and ($part | test("^(\\s+|then|else|elif|do|!|time|-p|coproc)$"))))
+        end)
+  | .out[], .pipe;'
 # writes <path> <dir>: 0 when the path (a relative one taken from dir), its symbolic links followed, is in a folder the
 # lane's shell may write (the reports folder, the lane's folder or the temp folder) and is no file git tracks nor in a
 # git folder. A .. past where the path is there cannot be resolved here, so such a path is in none.
@@ -744,8 +769,11 @@ guard() {
     done <<<"$cmds"
     if grep -qxE "$RUNNERS" <<<"$cmds"; then
       words=$(jq -rn --arg w "$w" --arg c "$c" --arg r "$RUNNERS" "$BACK $PIPELINES"'
-        ($w, $c) | pipelines | select(test("(^|[\\s;&|({`])(" + $r + ")([\\s;&|<>)`]|$)"))
-        | splits("[;&|\\n]") | sub("^\\s*(\\{\\s+)?[^\\s<>()`]+"; "") | splits("[\\s<>=,:()`]+")
+        ($w, $c) | pipelines | select(runner)
+        | splits("[;&|()`\\n]") | sub("^\\s*(([{}]|if|fi|then|else|elif|do|done|esac|while|until|!|time(\\s+-p)?|coproc)\\s+)*"; "")
+        | sub("^(for|select|case)\\s+[^<>]*$"; "")
+        | sub("^[^\\s<>]+"; "")
+        | splits("[\\s<>=,:]+")
         | select(length > 0 and (startswith("-") | not)) | back' | sort -u)
       while IFS= read -r t; do
         [ -n "$t" ] || continue

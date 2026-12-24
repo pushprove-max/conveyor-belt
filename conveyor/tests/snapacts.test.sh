@@ -9,6 +9,38 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
+
+# land-branch left the old part in Needs you and Foreman's blocked lists. Keep the preceding build
+# for each correction so a fresh build cannot hide a stale block.
+t_snapreplacedpart() {
+  local a c s check
+  branchsetup
+  fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" '"'"'[{"title":"Part","doneWhen":["a"],"covers":[1],"dependsOn":[]}]'"'"' 1'
+  a=$(jq -r '.cards[0].id' "$(nicards)")
+  [ "$(nipick)" = "$a 0 false" ] || fail "the pick did not take part $a"
+  lane "$a" part.txt change || fail "cannot make the branch of part $a"
+  keptline "$a" 0 blocked "$(utcat "$EPOCHSECONDS")" '{"reason":"build failed"}'
+  check='all(.needsYou, .health; [.blocked[].card] == $want and .waiting == [])'
+  s=$(loop snapshot --fresh) && jq -e --argjson want "[\"$a\"]" "$check" <<<"$s" >/dev/null ||
+    fail "the original block of part $a was missing"
+  # Stop at the handoff. Returning to landbranch would require a closing line.
+  fx_in 'card() { exit 0; }; landbranch '"$a"
+  c=$(newest)
+  [ "$RC" = 0 ] && [ -n "$c" ] && [ "$c" != "$a" ] || fail "land-branch did not replace $a: $(cat "$T/$CASE/run.out")"
+  keptread | jq -e --argjson want '[]' "$check"' and (.recordsNow | .blocked == [] and .waiting == [])' >/dev/null ||
+    fail "the kept snapshot still lists $a while $c runs"
+  loop snapshot --fresh | jq -e --argjson want '[]' "$check" >/dev/null ||
+    fail "the fresh snapshot still lists $a while $c runs"
+  keptline "$c" 0 blocked "$(utcat "$EPOCHSECONDS")" '{"reason":"review failed"}'
+  keptread | jq -e --arg c "$c" '[.recordsNow.blocked[].card] == [$c]' >/dev/null ||
+    fail "recordsNow did not list only the new block $c"
+  loop health | jq -e --arg c "$c" '[.blocked[].card] == [$c]' >/dev/null ||
+    fail "Foreman's live health read did not list only the new block $c"
+  loop snapshot --fresh | jq -e --argjson want "[\"$c\"]" "$check" >/dev/null ||
+    fail "the fresh snapshot did not list only the new block $c"
+}
 
 # A closing line left a kept card in Landing and a fast pick in Queue. Only a second build
 # from the same records can check both views against the build's push and issue rules.

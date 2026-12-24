@@ -645,7 +645,9 @@ the note under **Pause all projects** say what the button does, at each width.
     with its step. A part is done when its issue is closed, or when its card landed and no card of it (a follow-up or
     a slice) is still open. When some done parts are still open on GitHub, the count says how many: `8 of 9 done, 5
     not closed yet`. `/pulse` shows the same count in PICK ORDER. Open the row to see each part as landed, building, waiting or blocked. Each done part shows as landed. A part in Held or Queue has
-    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)). In the Control Tower
+    **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
+    When `land-branch` gives the part a new card, the old card leaves Needs you. Its history still shows why it blocked.
+    In the Control Tower
     v2, a part that is building, blocked or landed has **Show its card** too. It opens the card in a drawer
     at the right: **Card #N** with its step, start time, cost and seats and **Open on Live Floor**; **Blocked #N**
     with the step that failed, its failure, the command output, **Open Needs you** and **Retry #N** (click it two
@@ -1277,17 +1279,22 @@ When **Trash** holds plans, a note reminds you that **Trash** does not auto-expi
 Use **+ Start New Plan** above the saved plans. A note under its heading explains that starting a plan reads the repository, proposes visual decisions and drafts issues, and that nothing writes to GitHub until you click **File**. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
 When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
 If the read fails, click **Retry list**.
-You can read the last list but cannot change plans until the next good read. Only admins can change plans.
+If one automatic check times out or the host is busy, the Board marks the last list as stale.
+You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
+If the Board cannot refresh the list after a change, it blocks further changes at once. Only admins can change plans.
 
 The top bar shows four plan steps: **1. Brief**, **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. **1. Brief** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **4. Preflight & File** once a draft exists to jump to preflight and filing. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Modify plan**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
+Conveyor adds the plan items the planner assigns to each issue under **From the plan** if the body lacks them.
+For an item in no issue, use [plan edit](commands.md) to choose an issue or leave the item out without a model run.
 Conveyor saves a readable draft even when it fails a filing check. You can fix it in **Edit draft** over
 several saves. Run **Preflight** to check the changes. You can file only when all the checks pass.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
-If a save fails, your edits stay in the dialog. Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
+Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
+Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
 When a plan is open or targeted, its short title appears beside the plan steps.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
@@ -1322,7 +1329,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Send reply**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -1369,10 +1376,19 @@ plan, a review or a filing runs, and every 30 seconds when nothing runs. While a
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
 
+The Board waits up to 25 seconds for each Plan read. After a failed check, it tries again in 2 seconds,
+then 4 seconds, then 8 seconds, then every 30 seconds. It returns to the usual interval as soon as a check succeeds.
+If your session expires, the Board opens the login page.
+
 The Board follows the log of the open plan. You can open another plan and send it a turn while the first
 planner runs. When you return, the Board reads the log from where it stopped.
 
-In **2. Decisions**, click a question to open it. A check mark means you picked an option.
+In **2. Decisions**, **Planner's reply** shows the latest written answer, even when the planner has no decisions for you.
+Open **Earlier conversation** to read previous turns. Type in **Reply to the planner** and click **Send reply**
+or press Cmd+Enter or Ctrl+Enter. Click **Confirm and run** to start the paid turn.
+If the host refuses the reply or the request fails, your text stays in the box.
+
+Click a question to open it. A check mark means you picked an option.
 If the planner gives a category, its label appears below the question. Technical, visual,
 information architecture and interaction decisions each have their own color.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
@@ -1421,6 +1437,9 @@ If the Board cannot read a decision, it tells you how many it left out. It also 
 
 To start the first draft, click **Draft Plan →** on the last decision. You can also open **3. Draft & Review** and click **Draft Plan & Issues**.
 To replace a draft, click **Re-draft Plan & Issues** if it is out of date or **Re-draft** if it is current.
+The banner above the draft counts accepted findings that no saved draft includes yet.
+Click **Re-draft plan** to include all of them, even those from earlier reviews.
+You can chat or update a mockup first. If the draft fails, the next draft gets those findings again.
 Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat.
 After a failed draft, **Draft Plan & Issues** resumes the unanswered draft and uses the selected Planner seat.
 If a draft already exists, **Re-draft Plan & Issues** and **Re-draft** do the same.
@@ -1458,7 +1477,10 @@ P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as
 **Dismiss** records a decline with the reason "Dismissed in Plan". **Accept finding** records your acceptance and
 marks the finding **Accepted**. Accepting a finding marks the round stale, but the other open findings keep their
 checkboxes, **Accept finding** and **Dismiss** buttons until you change the plan, a decision, a mockup or a note.
-The drawer keeps its scroll position after an accept.
+The drawer keeps its scroll position after an accept. Click **Reopen** on an accepted, dismissed or deferred
+finding to take back your decision while the round still takes changes. If you clear an unsent decision note,
+the finding controls return unless another change still blocks them. If you clear a note while **Apply** waits
+for a reply, the review still becomes stale when the planner takes the note.
 
 Each open finding has a checkbox before its title. A bar stays at the top of the drawer while the findings scroll,
 with **Select all** (half-checked when only some are selected), the `<n> of <open> selected` count,

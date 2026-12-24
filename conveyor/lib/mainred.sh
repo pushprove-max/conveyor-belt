@@ -414,7 +414,8 @@ repairproof() { # <card> <worktree>
 # <worktree>.test, progress logs in <worktree>.testlog; exit as the command's, under the test timeout times the load
 # factor (LOADSCALE, lib/testrun.sh), as testclock() scales a card's run: each file's own limit is scaled (filecmd()).
 cleanrun() { # <worktree> <command> [<list>]
-  local lib=$HERE/lib e=() g=() v pid rs='' l='' lf lim
+  local lib=$HERE/lib e=() g=() v pid rs='' l='' lf lim priority=()
+  p_nice priority
   [ ! -f "$1/conveyor/lib/slots.sh" ] || lib=$1/conveyor/lib
   for v in PATH HOME USER LOGNAME LANG LC_ALL TMPDIR XDG_CONFIG_HOME CONVEYOR_CARDRUN; do [ -z "${!v+x}" ] || e+=("$v=${!v}"); done; GIT_CONFIG_COUNT='' nofsmonitor e # env -i drops the engine's core.fsmonitor=false (lib/nofsmonitor.sh)
   rm -rf "$1.testlog" "$1.report" "$1.testfiles"; mkdir "$1.testlog" 2>"$1.test" || return 1
@@ -429,7 +430,7 @@ cleanrun() { # <worktree> <command> [<list>]
   # The run's git config, as testonce() gives it (testgit(), lib/testgit.sh; none with CONVEYOR_TEST_GIT_FSYNC=1): env -i drops GIT_CONFIG_GLOBAL.
   (cd "$1" && closefds && { [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || { testgit "$1.gitconfig" && g=("GIT_CONFIG_GLOBAL=$1.gitconfig"); }; } \
     && p_setsid env -i "${e[@]}" "${g[@]}" CONVEYOR_LOAD_LIVE="$(loadlive)" CONVEYOR_LOAD_FACTOR="$lf" CONVEYOR_TEST_SLOTS="$lib/slots.sh" CONVEYOR_TEST_LOG="$1.testlog" CONVEYOR_TEST_RERUN="${3:-}" \
-    CONVEYOR_TEST_FILELIST="$l" CONVEYOR_TEST_CASES="${TEST_CASES:-}" timeout --kill-after=30 "$lim" bash -c "$2") > "$1.test" 2>&1 < /dev/null &
+    CONVEYOR_TEST_FILELIST="$l" CONVEYOR_TEST_CASES="${TEST_CASES:-}" timeout --kill-after=30 "$lim" "${priority[@]}" bash -c "$2") > "$1.test" 2>&1 < /dev/null &
   pid=$!
   watch $pid "$1.test" "$1.live" test; v=$?; runnernote "$rs" >> "$1.test"; rm -f "$1.gitconfig"; return $v
 }

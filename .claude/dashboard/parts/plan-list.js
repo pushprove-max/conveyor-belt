@@ -3,9 +3,10 @@
 (() => {
   'use strict';
   function notice(h, box, r, api) {
-    if (r.failed) {
-      box.append(h('h2', null, 'Could not read plans'),
-        h('p', null, r.list?.length ? 'These plans may be out of date.' : 'No plans loaded. Your drafts are safe.'),
+    if (r.failed || r.stale) {
+      box.append(h('h2', null, r.stale ? 'Plan list is stale' : 'Could not read plans'),
+        h('p', 'board-from', r.stale || r.failed),
+        h('p', null, r.list ? 'The list may be out of date.' : 'No plans loaded. Your drafts are safe.'),
         api.button(h, 'Retry list', 'btn', 'plan-retry', r.busy, api.retry));
     }
     if (r.readOnly) box.append(h('p', 'board-from', 'Read only. An admin can change plans.'));
@@ -20,6 +21,7 @@
   function lock(studio, h, r, api) {
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
+    if (r.stale && !api.locked) return studio.prepend(box);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea, #plan-budget-edit, #plan-budget-continue, #plan-budget-dialog button, #plan-budget-dialog input').forEach((b) => {
       if (!b.matches('#plan-cancel, #plan-close, #plan-review-close, #plan-review-stop, #plan-note-close, .plan-dec-row, #plan-dec-prev, #plan-dec-next, .plan-file-dec, #plan-md-copy, #plan-md-download, .opt-zoom')) b.disabled = true;
     });
@@ -212,7 +214,7 @@
     }
     box.append(controls);
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
-    if (blocked) {
+    if (blocked || r.stale) {
       const status = h('div', 'plan-list-status');
       notice(h, status, r, api);
       if (!r.failed && !r.list) status.append(h('h2', null, 'Reading plans…'), h('p', null, 'No plans loaded. Your drafts are safe.'));

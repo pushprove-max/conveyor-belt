@@ -87,6 +87,9 @@ t_planreviewacceptmore() {
     || fail "planprompt did not include F1 and F2 alone: $prompt"
   # Opening the finding named in staleWhy updates staleWhy to F2; opening F2 clears stale.
   loop plan decide "$PFID" F1 open --round 1 --decided 1 > /dev/null || fail "open F1 failed"
+  # A reopened or declined finding must not inflate the number still waiting for a draft.
+  loop plan list | jq -e '.[0] | .unappliedCount == 1 and .unappliedFindings == [{round:1,findingId:"F2",decidedVersion:1}]' > /dev/null \
+    || fail "plan list counted reopened F1 or declined F3"
   [ "$(prd_round '[.stale, .staleBy, .staleWhy]')" = '[true,"accept","the finding F2 was accepted: the plan must change and be reviewed again"]' ] \
     || fail "opening F1 kept staleWhy naming F1 or cleared stale: $(prd_round '[.stale, .staleBy, .staleWhy]')"
   loop plan decide "$PFID" F2 open --round 1 --decided 1 > /dev/null || fail "open F2 failed"
@@ -98,6 +101,8 @@ t_planreviewacceptmore() {
   [ "$(prd_round '[.stale, .staleBy, .staleWhy]')" = '[true,"accept","the finding F2 was accepted: the plan must change and be reviewed again"]' ] \
     || fail "declining F1 kept staleWhy naming F1: $(prd_round '[.stale, .staleBy, .staleWhy]')"
   loop plan decide "$PFID" F2 defer --round 1 --decided 3 > /dev/null || fail "defer F2 failed"
+  loop plan list | jq -e '.[0] | .unappliedCount == 0 and .unappliedFindings == []' > /dev/null \
+    || fail "plan list kept a declined or deferred acceptance"
   [ "$(prd_round '[.stale, .staleBy, .staleWhy]')" = '[false,null,null]' ] \
     || fail "deferring the last accepted finding did not clear stale: $(prd_round '[.stale, .staleBy, .staleWhy]')"
 }

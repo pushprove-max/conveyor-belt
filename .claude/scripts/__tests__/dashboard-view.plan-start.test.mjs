@@ -876,7 +876,7 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch, posts = [];
   w.plansReply = () => reply(plans.sample)();
   w.fetch = (url, opt) => {
-    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !url.startsWith('api/plans/')) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     posts.push([url, body]);
     if (url.endsWith('/archive')) plans.sample = [{ ...plans.sample[0], planRev: body.rev + 1, archivedAt: PLAN.updated }];

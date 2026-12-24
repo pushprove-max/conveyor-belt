@@ -186,11 +186,11 @@ def _fmt_place(issue_num: int, line: int, snippet: str) -> str:
     return f'{where} ("{snippet}")'
 
 
-def _validate_issues(data: object, orig: str, cur: str, insertions: list[int]) -> list[dict[str, str]]:
+def _validate_issues(data: object, orig: str, cur: str, insertions: list[int]) -> list[dict[str, object]]:
     if not isinstance(data, list):
         raise RepairError(f"its issues block is not a list of issues with title and body at {_fmt_place(0, 1, _snippet(orig, 0))}")
     spans = _array_spans(cur)
-    issues: list[dict[str, str]] = []
+    issues: list[dict[str, object]] = []
     for idx, item in enumerate(data):
         issue_num = idx + 1
         elem_start, elem_end = spans[idx] if idx < len(spans) else (0, len(cur))
@@ -208,12 +208,12 @@ def _validate_issues(data: object, orig: str, cur: str, insertions: list[int]) -
                 f'its issues block has a repeated key ("{key}") at {_fmt_place(issue_num, line, _snippet(orig, korig))}'
             )
         for key in item:
-            if key not in ("title", "body"):
+            if key not in ("title", "body", "planItems"):
                 kpos = key_spans[key][0] if key in key_spans else elem_start
                 korig = min(_to_orig_pos(kpos, insertions), len(orig))
                 line = 1 + orig.count("\n", elem_orig, korig)
                 raise RepairError(
-                    f'its issues block has a key other than title and body ("{key}") at {_fmt_place(issue_num, line, _snippet(orig, korig))}'
+                    f'its issues block has a key other than title, body or planItems ("{key}") at {_fmt_place(issue_num, line, _snippet(orig, korig))}'
                 )
         for req in ("title", "body"):
             if req not in item:
@@ -227,7 +227,7 @@ def _validate_issues(data: object, orig: str, cur: str, insertions: list[int]) -
                 raise RepairError(
                     f'its issues block has non-text "{req}" at {_fmt_place(issue_num, line, _snippet(orig, vorig))}'
                 )
-        issues.append({"title": item["title"], "body": item["body"]})
+        issues.append(item)
     return issues
 
 
@@ -247,7 +247,7 @@ def _reject_constant(value: str) -> None:
     raise json.JSONDecodeError(f"Invalid constant {value}", value, 0)
 
 
-def repair_issues(orig: str) -> tuple[list[dict[str, str]], int, int]:
+def repair_issues(orig: str) -> tuple[list[dict[str, object]], int, int]:
     """Repair unescaped quotes and raw newlines/tabs inside JSON strings of an issues block."""
     cur = orig
     insertions: list[int] = []

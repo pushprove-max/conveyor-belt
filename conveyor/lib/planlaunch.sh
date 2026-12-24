@@ -136,7 +136,9 @@ plango() {
 # The last part of plango(), with its arguments, locals and both locks. Open the error file before
 # forking so a delayed runner cannot recreate it after a failed save.
 planlaunch() {
-  planprompt "$id" "$mk" "$retry" "$CARDS/plans/$id.$n" > "$prompt" || return 1
+  local findings=''
+  if [ "$mk" = draft ]; then findings=$(planfindings "$id") || return 1; fi
+  planprompt "$id" "$mk" "$retry" "$CARDS/plans/$id.$n" "$findings" > "$prompt" || return 1
   # Save a seat override before the runner starts: the runner reads its seat there (planrun()).
   [ -z "${5:-}" ] || plansave "$id" '. + {cli: $c, model: $m, effort: $e}' --arg c "$cli" --arg m "$model" --arg e "$effort" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
@@ -154,7 +156,9 @@ planlaunch() {
   exec {err}>&-
   p=$!; ps=$(p_started "$p")
   plansave "$id" '. + {state: "running", run: $n, runId: $token, pid: $p, pstart: $ps, kind: $kind, startedAt: $started, reason: null}
-    + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n, draftFrom: {of: $of, mockup: (if $v == "" then null else $v end)}} else {} end)' \
+    + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n,
+        draftFrom: {of: $of, acceptedFindings: ($findings[0] | map(.key)), mockup: (if $v == "" then null else $v end)}} else {} end)' \
+    --slurpfile findings <(printf '%s' "$findings") \
     --arg token "$token" --arg kind "$kind" --arg started "$started" --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
 }
 

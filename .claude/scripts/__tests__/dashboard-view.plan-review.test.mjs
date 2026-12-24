@@ -245,7 +245,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.deepEqual(await click('Accept finding'), { url: base + '/decide',
     body: { repo: 'sample', round: 1, decided: 0, finding: 'F1', how: 'accept' } });
   assert.match($(w, '.finding.accepted').textContent, /Accepted/);
-  assert.equal($(w, '.finding[data-finding="F1"] button'), null, 'accepted finding shows no buttons');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.finding.accepted button'), b => b.textContent), ['Reopen']);
   assert.ok($(w, '#accept-F2') && $(w, '#decline-F2'), 'other open findings keep Accept finding and Dismiss after an accept');
   fresh(2);
   await click('Run Optional Review Paid run');
@@ -259,6 +259,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.deepEqual(w.planPosts.at(-1), { url: base + '/decide',
     body: { repo: 'sample', round: 2, decided: 0, finding: 'F2', how: 'decline', reason: 'Dismissed in Plan' } });
   assert.match($(w, '.finding.dismissed').textContent, /Dismissed/);
+  assert.ok($(w, '.finding.dismissed #open-F2').disabled, 'read-only refresh locks Reopen');
   assert.ok($(w, '#btn-run-rev').disabled);
   await click('Close');
   assert.equal($(w, '.plan-review-drawer'), null);
@@ -410,12 +411,20 @@ test('accepting one of three findings keeps buttons on the others and preserves 
   plan.saved = { ...plan.saved, review: false };
   $(w, '#accept-F1').click();
   await settle(); await settle();
-  assert.equal($(w, '.finding[data-finding="F1"] button'), null);
+  assert.equal($(w, '.finding.accepted button').textContent, 'Reopen');
   for (const id of ['F2', 'F3']) {
     assert.ok($(w, `#accept-${id}`), `${id} keeps Accept finding`);
     assert.ok($(w, `#decline-${id}`), `${id} keeps Dismiss`);
   }
   assert.equal($(w, '.plan-review.drawer').scrollTop, 180, 'drawer scroll stays after accept');
+  // Reopening must target the decision we saw, even if the next list has already cleared it.
+  plan.round = { ...ROUND, findings };
+  plan.saved = PLAN.saved;
+  $(w, '#open-F1').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.at(-1), { url: `api/plans/${PLAN.id}/decide`,
+    body: { repo: 'sample', round: 1, decided: 1, finding: 'F1', how: 'open' } });
+  assert.ok($(w, '#accept-F1'));
 });
 
 // Bug it catches (#3949): bulk selection bar, single-request Accept selected / Accept all, persistence across redraw,
@@ -554,6 +563,68 @@ test('review drawer supports selecting open findings, Accept selected, Accept al
   }
 });
 
+async function notePage() {
+  const w = await page(PLAN);
+  $(w, '#plan-stage-2').click();
+  const type = (value) => {
+    const field = $(w, '#plan-dec-custom');
+    field.value = value;
+    field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  };
+  type('Keep the label');
+  return { w, type };
+}
+
+test('clearing a note while Apply awaits its reply keeps the accepted turn from reopening stale findings', async () => {
+  const { w, type } = await notePage();
+  const fetch = w.fetch, reply = Promise.withResolvers();
+  w.fetch = (url, opt) => {
+    const response = fetch(url, opt);
+    return url === `api/plans/${PLAN.id}/step` ? reply.promise.then(() => response) : response;
+  };
+  $(w, '#plan-apply').click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.match(w.planPosts[0].body.message, /D-01.*Keep the label/);
+  type('');
+  reply.resolve();
+  await settle(); await settle();
+  assert.match($(w, '.plan-decisions').textContent, /Review stale/);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  assert.equal($(w, '#accept-F1'), null);
+});
+
+test('clearing a decision note restores finding controls only if no earlier note was sent', async () => {
+  const { w, type } = await notePage();
+  assert.match($(w, '.plan-decisions').textContent, /Review stale/);
+  type('');
+  assert.doesNotMatch($(w, '.plan-decisions').textContent, /Review stale/);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  assert.equal($(w, '#accept-F1').disabled, false);
+  assert.equal($(w, '#decline-F1').disabled, false);
+  assert.equal(w.planPosts.length, 0);
+
+  $(w, '#plan-review-close').click();
+  $(w, '#plan-stage-2').click();
+  type('Keep the label');
+  $(w, '#plan-apply').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-dec-custom').value, '');
+  $(w, '#plan-dec-2').click();
+  type('x');
+  type('');
+  assert.match($(w, '.plan-decisions').textContent, /Review stale/);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  assert.equal($(w, '#accept-F1'), null);
+});
+
 // Bug it catches (#4014): accepting findings in the review panel showed only text telling the user to update the plan
 // elsewhere, with no Re-draft button in the panel.
 test('accepting one of three findings shows Re-draft with planner cost cue and open count in one sticky block', async () => {
@@ -564,6 +635,7 @@ test('accepting one of three findings shows Re-draft with planner cost cue and o
   await settle();
   $(w, '#btn-open-drawer').click();
   assert.equal($(w, '#plan-review-redraft'), null, 'no Re-draft button before the first accept');
+  plan.unappliedCount = 1;
   assert.match($(w, '.plan-review-hint').textContent, /Accept finding records your decision\. Then click Re-draft here to put it in the plan\./);
   plan.round = { ...plan.round, stale: true, staleBy: 'accept', staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again',
     findings: [{ ...findings[0], disposition: { state: 'accept' }, decided: 1 }, findings[1], findings[2]] };
@@ -593,7 +665,7 @@ test('accepting one of three findings shows Re-draft with planner cost cue and o
 // Bug it catches (#4014): clicking Re-draft in the review panel could leave two dialogs open or post before confirm.
 test('clicking Re-draft in the review panel closes the drawer, focuses Confirm and run, and posts once on confirm', async () => {
   const findings = [1, 2, 3].map((i) => ({ ...ROUND.findings[0], id: `F${i}`, title: `Finding ${i}`, decided: i - 1 }));
-  const plan = { ...PLAN, runUsd: 0.15, round: { ...ROUND, stale: true, staleBy: 'accept',
+  const plan = { ...PLAN, unappliedCount: 1, runUsd: 0.15, round: { ...ROUND, stale: true, staleBy: 'accept',
     staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again',
     findings: [{ ...findings[0], disposition: { state: 'accept' }, decided: 1 }, findings[1], findings[2]] },
   saved: { ...PLAN.saved, review: false } };
@@ -619,7 +691,7 @@ test('clicking Re-draft in the review panel closes the drawer, focuses Confirm a
 test('a round with staleBy change and accepted findings hides the Re-draft button and pre-accept hint', async () => {
   const findings = [1, 2].map((i) => ({ ...ROUND.findings[0], id: `F${i}`, title: `Finding ${i}`, decided: 1,
     disposition: { state: 'accept' } }));
-  const plan = { ...PLAN, round: { ...ROUND, stale: true, staleBy: 'change', staleWhy: 'plan changed', findings },
+  const plan = { ...PLAN, unappliedCount: 3, round: { ...ROUND, stale: true, staleBy: 'change', staleWhy: 'plan changed', findings },
     saved: { ...PLAN.saved, review: false } };
   const w = await page(plan);
   $(w, '#plan-document').click();
@@ -627,13 +699,19 @@ test('a round with staleBy change and accepted findings hides the Re-draft butto
   $(w, '#btn-open-drawer').click();
   assert.equal($(w, '#plan-review-redraft'), null);
   assert.equal($(w, '.plan-review-hint'), null);
+  // A locked round must not hide earlier accepts from the document after the drawer closes.
+  $(w, '#plan-review-close').click();
+  assert.match($(w, '.plan-doc .plan-unapplied').textContent, /3 accepted findings are not in the draft yet\.Re-draft plan/);
+  $(w, '#plan-unapplied').click();
+  assert.ok($(w, 'dialog.plan-confirm #plan-confirm'));
+  assert.equal(w.planPosts.length, 0);
 });
 
 // Bug it catches (#4014): a plan at its cap left the panel Re-draft button enabled or hid the reason it was disabled.
 test('a plan at its cap disables the panel Re-draft button and shows the cap reason', async () => {
   const findings = [{ ...ROUND.findings[0], id: 'F1', title: 'Finding 1', decided: 1, disposition: { state: 'accept' } },
     { ...ROUND.findings[0], id: 'F2', title: 'Finding 2', decided: 1, disposition: { state: 'accept' } }];
-  const plan = { ...PLAN, spent: 5, planusd: 5, round: { ...ROUND, stale: true, staleBy: 'accept',
+  const plan = { ...PLAN, unappliedCount: 2, spent: 5, planusd: 5, round: { ...ROUND, stale: true, staleBy: 'accept',
     staleWhy: 'the finding F1 was accepted: the plan must change and be reviewed again', findings },
   saved: { ...PLAN.saved, review: false } };
   const w = await page(plan);
@@ -645,4 +723,5 @@ test('a plan at its cap disables the panel Re-draft button and shows the cap rea
   assert.equal(btn.disabled, true);
   assert.match(btn.textContent, /^Re-draft with 2 accepted findings/);
   assert.match($(w, '.plan-review-redraft').textContent, /This plan reached its cap\./);
+  assert.ok($(w, '#plan-unapplied').disabled);
 });

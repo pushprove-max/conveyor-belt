@@ -300,8 +300,8 @@
   async function fetchSource({ plan: p, repo }, n) {
     const hint = 'Could not read this revision. Reload the page to try again.';
     try {
-      const res = await window.fetch(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`);
-      const source = res.ok && sourceOf(p, await res.json(), n);
+      const data = await window.PLAN_STATE.get(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`);
+      const source = sourceOf(p, data, n);
       if (source) return source;
     } catch (cause) {
       throw new Error(hint, { cause });
@@ -637,7 +637,7 @@
     if (was && !(was.failed && was.plan !== plan)) return was;
     const doc = { plan };
     docs.set(url, doc);
-    window.fetch(url).then((res) => {
+    window.PLAN_STATE.get(url, (res) => {
       if (!res.ok) throw new Error(`the server answered ${res.status}`);
       const type = res.headers?.get('Content-Type') || '';
       if (type.split(';')[0].trim() !== 'text/plain') throw new Error(`the server gave ${type || 'no type'}, not the source as text/plain: restart the Board's server`);
@@ -874,6 +874,7 @@
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     head.append(title, actions);
     section.append(head);
+    if (p.unappliedCount > 0) section.append(window.PLAN_REVIEW.redraftRowEl(h, ctx, api, (el, s) => fill(ctx, el, s), draft));
     if (!draft.primary && !filing && ps.passed) {
       const bar = h('div', 'plan-preflight-summary');
       bar.append(ctx.chip(ps.pill, ps.tone), fill(ctx, h('span'), preflightLine(g, ps)));

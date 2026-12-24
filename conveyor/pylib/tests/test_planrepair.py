@@ -52,7 +52,7 @@ class PlanRepairTests(unittest.TestCase):
         ambig = '[{"title": "Delims", "body": "Use "a", "b": "c" and echo "}" here."}]'
         with self.assertRaises(planrepair.RepairError) as ctx:
             planrepair.repair_issues(ambig)
-        self.assertIn('key other than title and body ("b")', str(ctx.exception))
+        self.assertIn('key other than title, body or planItems ("b")', str(ctx.exception))
         self.assertIn("issue 1, line 1", str(ctx.exception))
 
     def test_literal_newline_and_tab_with_unescaped_quotes(self):
@@ -119,8 +119,13 @@ class PlanRepairTests(unittest.TestCase):
         self.assertIn("after 500 quote marks repaired", msg)
         self.assertIn("issue 1, line 1", msg)
 
+    def test_repair_keeps_plan_items(self):
+        # Repair must not discard the assignments before the draft can insert them.
+        issues, _, _ = planrepair.repair_issues('[{"planItems":[2,1],"title":"One","body":"say "hi""}]')
+        self.assertEqual(issues[0]["planItems"], [2, 1])
+
     def test_extra_key_after_repair_fails_with_issue_and_place(self):
-        # Bug it catches (#4002): a repaired block with a key other than title and body must fail naming issue and place.
+        # A repaired block with an unknown key must fail naming issue and place.
         raw = (
             '[\n'
             '  {"title": "One", "body": "ok"},\n'
@@ -134,7 +139,7 @@ class PlanRepairTests(unittest.TestCase):
         with self.assertRaises(planrepair.RepairError) as ctx:
             planrepair.repair_issues(raw)
         msg = str(ctx.exception)
-        self.assertIn('key other than title and body ("priority")', msg)
+        self.assertIn('key other than title, body or planItems ("priority")', msg)
         self.assertIn("issue 2, line 4", msg)
         self.assertIn("priority", msg)
 
