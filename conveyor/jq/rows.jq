@@ -20,12 +20,12 @@
 def filingfail: .step == "blocked" and (.filing == true or (.filing == null and (.reason | type) == "string"
   and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review"))));
 # Cards replaced by land-branch still have their blocked lines. Read by health and recordsnow.
-def replaced: INDEX(.cards[]? | .card as $cur | select($cur | strings | length > 0)
+def replaced: INDEX((.cards[]?, .reds[]?) | .card as $cur | select($cur | strings | length > 0)
   | (.was // [])[] | strings | select(. != $cur); .);
 # notstage: a line that leaves the card at its stage (fold's .l below; rowsview.py NOTL): a closing line, a call beside
 # the review, a refused landing, a fit, a loopend or the parent's whole-feature review (wrrec(), lib/whole.sh), written
-# after its card ended. health() in lib/views.sh reads this def and filingfail from here.
-def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole", "hiddenauthor");
+# after its card ended, or release notes. health() in lib/views.sh reads this def and filingfail from here.
+def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole", "hiddenauthor", "relnotes");
 # wholeend: the whole line of a whole-feature review that ended (kept, none or failed: WRLINE, lib/whole.sh). As a
 # card's first line (whole-<parent>, a parent with no card of its own) it is that card's closing line: no line follows
 # it. One after a card's other lines (the parent's own newest card) closes nothing. Bug (issue 3246): health and the
@@ -66,6 +66,7 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              decision: (if $at == "decision" then $l.decision // null else null end),
              tokens: {claude: $s.tc, codex: $s.tx},
              endAt: ($end.time // null), retriedAt: ($end.retriedAt // null), retriedWhy: ($end.retriedWhy // null),
+             releaseNotes: $s.releaseNotes,
              # The sibling card a split part is blocked on (partshut(), lib/partwait.sh; retry of the part retries it), else null.
              waitsOn: ([$end | select(.step == "blocked") | .waitsOn | strings] | first),
              # How many Done-when items its landed line names unmet (open, lib/dwopen.sh: they keep its issue open), else null.
@@ -254,6 +255,9 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       | .log += [$x | logline($i; $pt)] | .an += 1 | .at = (if $x.step | IN("judge", "warm") then $pt else $x.time end)
       | if ($x.step | IN("landed", "closed", "blocked", "pushed")) and ($x.step != "pushed" or (.le | filingfail | not)) then .le = ($x | endline) else . end
       | if ($x.step | IN("landed", "closed")) or ($i == 0 and ($x | wholeend)) then .lc = ($x | endline) else . end
+      | if $x.step == "relnotes" then
+          .releaseNotes = (if $x.result == "ok" then {status: "ok"} + $x.releaseNotes else {status: "failed", reason: $x.reason} end)
+        else . end
       # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
       # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
       # So too its asked: what the owner's FILE answers filed (landfile(), lib/cardland.sh), each an issue number or a card id.
@@ -274,7 +278,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # So is a fit line (fitrec(), lib/claim.sh): one with a usage holds the fast resolver's judge call, and one with
            # unread a call whose usage could not be read, a step with no price.
            elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase", "whole")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
-             or (($x.step | IN("warm", "fit", "hiddenauthor")) and ($x.usage | type) == "object") or (($x.step | IN("fit", "hiddenauthor")) and ($x.unread | type) == "string")
+             or (($x.step | IN("warm", "fit", "hiddenauthor", "relnotes")) and ($x.usage | type) == "object") or (($x.step | IN("fit", "hiddenauthor", "relnotes")) and ($x.unread | type) == "string")
              then .s1 += [(if .n == 0 then $x.time else $gt end) as $p | $x | stepline($p)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)

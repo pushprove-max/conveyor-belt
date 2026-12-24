@@ -49,6 +49,9 @@ pl_bare() {
 # alone (with $STUB/pl-nolist its list fails).
 pl_setup_nohost() {
   setup '[]'
+  pl_stubs
+}
+pl_stubs() {
   # stub: one stand-in for the four CLIs that can hold until a plan stop ends it; the shared stubs have no agy and cannot hold
   cat > "$STUB/pl-cli" <<'EOF'
 #!/usr/bin/env bash

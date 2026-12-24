@@ -39,7 +39,7 @@ t_branch() {
   lane fast-lane b.txt bee; tip=$(git -C "$R" rev-parse fast-lane); echo "$GO" > "$STUB/review.1"
   out=$(loop land-branch fast-lane) || fail "a good branch did not land: $out"
   c=$(newest); count "0 1 1"
-  [ "$(steps "$c")" = "picked worktree deps brief start review start test start landed " ] || fail "steps of a good branch: $(steps "$c")"
+  [ "$(steps "$c")" = "picked worktree deps brief start review start test start landed relnotes " ] || fail "steps of a good branch: $(steps "$c")"
   [ "$(st 'select(.step == "picked") | [.issue, .branch, .title] | join("|")')" = "0|fast-lane|fix(tooling): fast-lane change" ] || fail "picked line: $(st 'select(.step == "picked")')"
   [ "$(st 'select(.step == "landed") | .sha')" = "$(git -C "$R" rev-parse main)" ] && [ "$(cat "$R/b.txt")" = bee ] && [ -z "$(git -C "$R" status --porcelain)" ] \
     && [ "$(git -C "$R" rev-parse main~1)" = "$init" ] || fail "main is not its old head plus one commit holding the branch's change"
@@ -68,7 +68,7 @@ t_lanelandlink() {
     || fail "the lane's change could not be committed"
   echo "$GO" > "$STUB/review.1"
   out=$(lv land 2>&1) || fail "lane fast land through a symlinked main did not land: $out $(cat "$T/$CASE/cards"/*.err 2>/dev/null)"
-  c=$(newest); [[ $(steps "$c") == *" review "*" landed " ]] && grep -q "card $c, branch fast-lane: landed" <<<"$out" && [ "$(cat "$R/b.txt")" = bee ] \
+  c=$(newest); [[ $(steps "$c") == *" review "*" landed relnotes " ]] && grep -q "card $c, branch fast-lane: landed" <<<"$out" && [ "$(cat "$R/b.txt")" = bee ] \
     || fail "the lane card was not reviewed and landed, or main lacks the change: $(steps "$c") $out"
 }
 # #3110, the judge of that review step. Bug it catches: judgecodex() gave codex its answer file (-o) by the worktree's

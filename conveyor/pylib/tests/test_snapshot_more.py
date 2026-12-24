@@ -308,9 +308,10 @@ class CardsFolder(unittest.TestCase):
             with open(red, "w", encoding="utf-8") as f:
                 json.dump({"reds": [{"card": "r1", "cases": [{"case": "a"}, {"case": "b"}]}, {"card": "r2", "push": {"check": "lint"}, "cases": []},
                                     {"card": "r3", "cases": [{"case": "x" * 300}]}, {"cases": []}]}, f)
-            t = livefiles.redtitles(red)
+            t, entries = livefiles.redtitles(red)
+            self.assertEqual([e["card"] for e in entries], ["r1", "r2", "r3"])
             self.assertEqual([t["r1"], t["r2"], len(t["r3"]), sorted(t)], ["Main is red: a, b", "Push blocked: lint fails on main", 200, ["r1", "r2", "r3"]])
-            self.assertEqual(livefiles.redtitles(os.path.join(d, "none.json")), {})
+            self.assertEqual(livefiles.redtitles(os.path.join(d, "none.json")), ({}, []))
 
     def test_testouts_count_the_mutation_check(self):
         """Bug caught (#2590): the mutation check's files (<card>.mut, <card>.mut.*) were no card's output, and

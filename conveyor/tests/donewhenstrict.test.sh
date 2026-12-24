@@ -96,6 +96,65 @@ t_dwaccepted() {
 }
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+
+# An OUTSIDE ruling on the only proof of a broken D1 used to block the card.
+t_dwoutsidefix() { dwfix outside; }
+# List routing and the P2 stop rule must not end a review with a broken D1.
+t_dwcleanupfix() { dwfix cleanup; }
+# With P3 off, minor used to drop the only accepted proof of a broken D1.
+t_dwp3fix() { dwfix harm; }
+# A P3 that minor would drop must not hide the OUTSIDE blocker on retry.
+t_dwmixedfix() { dwfix mixed; }
+dwfix() {
+  ckpt after_build
+  if [[ $1 == harm || $1 == mixed ]]; then
+    loop control rules P3=off >/dev/null || fail "could not turn P3 off"
+  fi
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "$PREREVIEW scenario=$1
+  "'issue="{\"body\":\"## Done when\\n- Return 503 on error\\n- Log errors\"}"
+    REVIEW_PAUSE=0 vmode="" rv=$REVIEW pretold="" fixtree="" rounds=0
+    pretest() { :; }; prereview() { go=""; }; began() { :; }; warmon() { :; }; warmoff() { :; }
+    review() {
+      : > "$1.events"
+      local priority=P2
+      [[ $scenario != harm && $scenario != mixed ]] || priority=P3
+      printf "%s\n" "[$priority] old.sh:1 catches errors and returns 200" > "$1.review"
+      [[ $scenario != mixed ]] || echo "[P3] old.sh:3 logs twice" >> "$1.review"
+      printf "%s\n" "DONE-WHEN: D2 holds" "USER-VISIBLE: no" "VERDICT: NO-GO" >> "$1.review"
+      echo "{}"
+    }
+    judgeon() { echo "[]"; }
+    judgecall() {
+      [[ $2 == *"answer ACCEPT and name D<n>"* && $3 == *"Active Done-when items: [1,2]"* ]] || exit 4
+      case $scenario in
+        outside|mixed) echo "F1 OUTSIDE: harm: unchanged handler" > "$1.judge" ;;
+        *) echo "F1 ACCEPT: $scenario: D1 does not hold. Cost to every card: none" > "$1.judge" ;;
+      esac
+      [[ $scenario != mixed ]] || echo "F2 ACCEPT: harm: duplicate log. Cost to every card: none" >> "$1.judge"
+      echo "{}"
+    }
+    reviewlines() { :; }
+    cardreview
+    [ "$go" = "" ] && [ "$res" = NO-GO ] || exit 2
+    earlier="" rebased="" tfix="" lfix="" privfix="" p1fix=""
+    afterreview
+    [ "$after" = fix ] || exit 3
+    fixlines "$wt" "$(numbered "$wt")" >> "$o"
+    [ ! -s "$wt.outside" ] || exit 5
+    [[ $scenario == outside ]] || exit 0
+    # With both holds, an unrelated old defect must still reach follow-up filing.
+    printf "%s\n" "[P2] old.sh:2 loses a setting" "DONE-WHEN: D1 holds" "DONE-WHEN: D2 holds" "VERDICT: NO-GO" > "$wt.review"
+    judged "$c" "$n" "$wt" brief "{}" "$issue" "" "" "[1,2]" >/dev/null
+    grep -q "^OUTSIDE: .*loses a setting" "$wt.review" && [ "$(verdict "$wt.review")" = GO ] || exit 6
+    followups "$c" "$(jq -c ".[0]" "$STUB/issues.json")" "$wt.review" || exit 7
+    grep -q "loses a setting" "$STUB/filed"'
+  allset
+  [ "$RC" = 0 ] && grep -qE "^E[0-9]+ .*old.sh:1 catches errors and returns 200" "$T/$CASE/order" \
+    && grep -q "missing DONE-WHEN: D1 holds$" "$T/$CASE/order" \
+    || fail "expected a fix round with the old handler and D1 (exit $RC): $(cat "$T/$CASE/order" "$T/$CASE/run.out")"
+}
+
 # Bug caught: promoted GO via $5 did not name missing DONE-WHEN holds on retry and masked attempt 2's reason;
 # truly missing verdicts on attempt 2 must still say no clear verdict, and rc=2 retries must keep instructions unchanged.
 dwreviewholds_retry() {

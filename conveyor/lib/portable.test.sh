@@ -97,7 +97,8 @@ t_host() {
   [ "$s2" = 5 ] || fail "p_cpurose $k 5: an ended process did not keep the kept reading: $s2"
   # A process whose parent never reaps it stays a zombie, with its start time: it is not alive.
   bash -c 'sleep 0.2 & echo $!; exec sleep 30' > "$T/z" & k=$! # sleep: a child that ends, and a parent that goes on without reaping it
-  wait_until '[ "$(ps -o stat= -p "$(cat "$T/z")" | tr -d " ")" = Z ]' || fail "no zombie: $(ps -o stat= -p "$(cat "$T/z")")"
+  # Z, or ZN when the run has a low priority, as a card's checks have (#4107).
+  wait_until '[[ $(ps -o stat= -p "$(cat "$T/z")") =~ ^[[:space:]]*Z ]]' || fail "no zombie: $(ps -o stat= -p "$(cat "$T/z")")"
   z=$(cat "$T/z")
   s=$(p p_started "$z"); [ -n "$s" ] || fail "a zombie has no start time"
   p p_alive "$z" "$s" && fail "a zombie is alive"

@@ -2,7 +2,7 @@
 # <cli> <model> <effort> <worktree> [kind run-base run]: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
 # subshell becomes, the leader of a process group with the CLI and all it starts. No run keeps a Claude transcript
-# (each is sent the whole talk). A Codex run keeps its session file, where its usage is read (rollout()): as it runs
+# because the prompt supplies all context. A Codex run keeps its session file, where its usage is read (rollout()): as it runs
 # for a plan's run (planwatch()), and after it for a review seat, also one that timed out before its turn ended. A
 # seat's file is removed once it is priced, before another seat starts (prvgroup() of lib/planreview.sh). Bug: a seat
 # run with --ephemeral that timed out left no usage, so its spend had no price and the plan ran nothing more.
@@ -17,7 +17,7 @@ planexec() {
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
       cd "$4" && codexargs && codexsb read-only || exit 1
       args=(--json --skip-git-repo-check "${CODEX_SB[@]}")
-      if [[ -n ${6:-} ]] && thread=$(cxthread "${6%/*}/$(($7 - 1)).out") && roll=$(cxroll "$thread") && [ -n "$roll" ]; then
+      if [[ ${5:-} != resend && -n ${6:-} ]] && thread=$(cxthread "${6%/*}/$(($7 - 1)).out") && roll=$(cxroll "$thread") && [ -n "$roll" ]; then
         total=$(cxtotal "$roll")
         jq -cn --arg f "$roll" --argjson t "${total:-null}" '{file: $f, total: $t}' > "$6.out.cxbase" || exit 1
         args=("${CODEX_SB[@]}" resume "$thread" --json --skip-git-repo-check)

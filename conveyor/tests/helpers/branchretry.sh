@@ -155,7 +155,7 @@ brnext_in() {
   else
     git worktree add -q --detach "$wt" "refs/heads/$BRANCH" || return 5
   fi
-  issue=$(testcardissue "$c") && lbl=$(jq -c .labels <<<"$issue") && resumeplan || return 4
+  issue=$(cardissueof "$c" "$n" "$br" "") && lbl=$(jq -c .labels <<<"$issue") && resumeplan || return 4
   echo "$mode $from $(git -C "$wt" show :s.txt 2>&1 | paste -sd " " -)"; echo "rounds $rounds rollout $pro"; echo "note $note"; echo "labels $lbl"
 }
 

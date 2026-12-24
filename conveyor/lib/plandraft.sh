@@ -36,14 +36,13 @@ PLANPLACE='def place($items):
 # name the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
 # decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
 # of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
-# not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
-# again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON,
-# or pfbatch() refuses the batch. Filing faults stay with the readable draft. The caller holds the plan's lock.
+# not saved. Exit 3 gives planfinish the format error to keep with the answer. Exit 4 leaves the turn
+# unanswered for resume (missing draftFrom or a batch the reader refuses). The caller holds the plan's lock.
 plandraftsave() {
   local d=$PLANS/$1 m x v o b p why rc rep='' qn=0 cn=0 rn=''
   m=$(planmarked "$3") || return 1
   o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
-  [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 3; }
+  [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 4; }
   x=$(jq -Rsc --arg v "$v" "$PLANDECJQ"'def one($w): fenceblocks($w) | if length == 0 then {why: "the answer has no \($w) block"}
       elif length > 1 then {why: "the answer has \(length) \($w) blocks, not one"}
       elif .[0] == null then {why: "its \($w) block has no closing line of three backticks"} else {t: .[0]} end;
@@ -94,7 +93,7 @@ plandraftsave() {
     fi
   fi
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
-  [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
+  [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 4; }
   why=$(pfdraftcheck "$1" "$p" "$b") || return 1
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
     && plansave "$1" '(. + {draftOf: $h, draftPoints: ($faults + $points[0])}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
@@ -102,6 +101,45 @@ plandraftsave() {
       --slurpfile points <(printf '%s' "$why") --arg h "$o" --arg rn "$rn" \
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
     && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }
+}
+# Only the old filing refusal proves the CLI finished before the draft was lost. The caller holds the plan lock.
+planrecover() {
+  local d=$PLANS/$1 n cli a why rc end=null usd=null file written ended=''
+  n=$(jq -r --arg filing "$PLANFILINGFAIL" 'select(.state == "failed" and .run == .draftRun and
+    (.reason | startswith($filing))) | .run' "$d/plan.json") || return 1
+  [[ $n =~ ^[1-9][0-9]*$ ]] || { plandie "Plan $1 has no failed filing check to recover."; return; }
+  if [ -e "$d/events.jsonl" ]; then
+    end=$(jq -nc --argjson n "$n" 'first(inputs | select(.run == $n and .kind == "end")
+      | if .state == "failed" then . else error("The draft run did not fail.") end)' "$d/events.jsonl") || return 1
+    [ -n "$end" ] || { plandie "The event log has no end for run $n."; return; }
+    usd=$(jq -c .usd <<<"$end") || return 1
+  fi
+  for file in "$d"/artifacts/decision/{plan,batch}; do
+    [ -e "$file" ] || continue
+    if [ -z "$ended" ]; then
+      ended=$(jq -er '.time | fromdateiso8601' <<<"$end") || { plandie "Cannot read the end time of run $n."; return; }
+    fi
+    written=$(p_mtimens "$file")
+    # The end event has whole seconds. A write in that second could be a later edit.
+    [[ $written =~ ^[0-9]+$ ]] || { plandie "Cannot read the save time of the ${file##*/}."; return; }
+    if (( written / 1000000000 >= ended )); then
+      plandie "The saved ${file##*/} is as new as the end of run $n or newer. Recovery would replace it."
+      return
+    fi
+  done
+  if [ -e "$d/runs/$n.out" ]; then
+    cli=$(jq -r .cli "$d/plan.json") && a=$(plananswer "$cli" "$d/runs/$n.out") || return 1
+  else
+    echo "Run $n has no output file. Reading its answer from events.jsonl." >&2
+    a=$(jq -j --argjson n "$n" 'select(.run == $n and .kind == "text") | .text' "$d/events.jsonl") || return 1
+  fi
+  [[ $a == *[![:space:]]* ]] || { plandie "The log of run $n has no answer."; return; }
+  why=$(plandraftsave "$1" "$n" "$a" "$usd") || {
+    rc=$?
+    if [ "$rc" = 1 ]; then plandie "$PLANNOSAVE" 1; else plandie "$why"; fi
+    return
+  }
+  plansave "$1" '.state = "done" | .reason = null | .incorporatedFindings = .draftFrom.acceptedFindings'
 }
 # <id> [manifest]: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
 # decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).

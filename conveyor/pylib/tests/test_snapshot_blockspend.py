@@ -164,10 +164,11 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
 # of the review a declined finding came from; none here), 14 bytes. Each landed card's track has "lastReview":null
 # and "back":null, as jq/track.jq gives them, and its Build step model, effort, usd and cli (a journal line from
 # before cli was written: cli null), as jq/track.jq gives them on each step that ran a model. The file also starts with
-# the snapshot's "day" (19 bytes), which historySum leaves out, so HISTSUM is the bash snapshot's still.
+# the snapshot's "day" (19 bytes), which historySum leaves out.
 # Each landed card with issue > 0 also emits "issueKey":"#<n>" (3 cards * 17 bytes = 51 bytes).
-HISTSUM = "4076338544-30859"
-HISTSHA, HISTSIZE = "b3a571de16b19a462db059bdae82308b9fcfefa378c80e28a5402a39cae4de90", 32230
+# Each of the four landed cards adds ,"releaseNotes":null (80 bytes in all).
+HISTSUM = "1878337505-30939"
+HISTSHA, HISTSIZE = "88d696305b86d4591f97799af40eccfa34bee3b8081324dff95cfa38b175d65f", 32310
 
 
 class Same(unittest.TestCase):

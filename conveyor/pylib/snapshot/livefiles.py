@@ -107,9 +107,10 @@ def redtitle(e):
 
 
 def redtitles(path):
-    """{<card>: its title as its entry of the main-red record is now}; {} when the record does not read."""
+    """Current titles by card and the entries they came from, including previous owners."""
     v = readjson(path)
     try:
-        return {e["card"]: redtitle(e) for e in (v.get("reds") or []) if isinstance(e, dict) and e.get("card")}
+        entries = [e for e in (v.get("reds") or []) if isinstance(e, dict) and e.get("card")]
+        return {e["card"]: redtitle(e) for e in entries}, entries
     except (AttributeError, TypeError):
-        return {}
+        return {}, []

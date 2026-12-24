@@ -513,8 +513,11 @@ On both `GO` and `NO-GO`, the reviewer writes `DONE-WHEN: D<n> holds` for each a
 They report any item they cannot confirm as a finding. Items keep their original numbers when Conveyor withdraws one
 or owns it outside the sandbox.
 A `GO` requires all confirmations, even if the judge declines every finding or Conveyor sets aside all P3 findings.
-If the reviewer gives a `GO` without all confirmations, Conveyor tries once more. If the second `GO` also lacks
-a confirmation, Conveyor blocks the card. The same confirmations must be present for a saved `GO` to stand.
+With a confirmation missing, accepted findings get a fix round even at P2 or P3. If a `GO` lacks a
+confirmation, Conveyor tries once more. If the review still gives a `GO` with a missing confirmation and an
+`OUTSIDE` finding, Conveyor sends the finding and the missing item to the fix session, even with P3 off.
+The usual round limit applies. Without such a finding, the missing confirmation blocks the card.
+The same confirmations must be present for a saved `GO` to stand.
 
 Conveyor owns any Done-when item that asks only that a full-suite command passes, such as `test.full`, `test.main`,
 a `test.wholeCommands` runner with no case named, `test.command` (when it is not `test.changed` or `test.checkCommand`),
@@ -842,11 +845,17 @@ reason gives the cause first, then the option. For a card that was blocked alrea
 the cause and the option, and exits with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. The build and fix sessions run in a sandbox.
-In the cards folder, a session can write only to its worktree, its briefs folder, its screenshots folder, its screenshot run count, its guard logs and its commit trailer file.
+In the cards folder, a session can write only to its worktree, its temporary folder, its briefs folder, its screenshots folder, its screenshot run count, its guard logs and its commit trailer file.
 The session can write Git objects and update its own worktree index. The rest of the main checkout and the decision
 ledger are read-only.
 The session needs Bubblewrap (`bwrap`) on Linux or `sandbox-exec` on macOS.
 If the sandbox cannot start, the session cannot start.
+
+For a build, fix or review, Conveyor sets `TMPDIR` to `<worktree>.tmp`. On Linux, the session also sees this
+folder at `/tmp`. It can still use the shared test slots, budget, shares and sockets for SSH and Conveyor.
+On macOS, `/tmp` stays as it is. A session that resumes during the step keeps its files. Conveyor removes the
+folder when the step ends. If the process dies, the next loop start removes the folder.
+
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option up to 497 characters
 starts with its number, for example `2. keep`. On an adopted card from an older Conveyor whose options exceed 497
@@ -1332,7 +1341,9 @@ kind and names the earlier finding by `file:line`. A repeat of a finding decline
 is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. The
 reviewer's list of findings not to raise holds only lines of those three kinds.
 
-A real defect that the card's change did not cause is never declined for that. The judge marks it `OUTSIDE`. The card
+When a finding proves that an active Done-when item fails, the judge accepts it and names the item in the reason.
+This applies even to unchanged code and takes precedence over an earlier `OUTSIDE` ruling.
+The judge marks other real defects that the change did not cause `OUTSIDE`. The card
 gets no fix round for it and lands as its other findings let it. When the card lands, the finding is filed as a
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last `NO-GO` is. The
 Board shows such a finding with the mark "Outside the change". Its **Judge's reason** says "Filed as a follow-up" with
@@ -2039,7 +2050,13 @@ prints `note: landBatch is no longer used` until you take it out of the pack.
 
 By default, Conveyor lands each card and pushes when you press
 [Push landed](board.md#push-landed-and-run-full-test-suite). Turn on the Rules tab's **Push on landing** rule,
-and the loop pushes main on its own after each landing. Each push goes through the project's own pre-push hook.
+and the loop starts pushes after landings. Each push goes through the project's own pre-push hook.
+
+One push worker runs beside the loop for each project. It checks for landings and rule changes once a second
+even when a pick takes a long time. If more cards land during a push, the worker checks them together when
+that push ends. Push now uses the same lock. A loop that runs from a checkout keeps pushing until a restart
+is due. The loop then keeps picking until the current push ends.
+The new worker takes the next push and keeps the retry time and batch hold.
 
 The push closes the issue of each card that it carries. With **Push on landing** off, the issue of a landed card stays
 open until you push. The Board and `/pulse` show it as "landed, not pushed", and the queue does not list it. A parent issue, such
@@ -2080,7 +2097,7 @@ the remote removes the "ahead" text.
 
 A push can fail after its commit is on the remote, for example when the update of the pull request fails. Its cards
 then stay at the push step. When their commits later reach the remote's default branch in another way (you merge the
-pull request on GitHub), the loop's next push turn, or Push now, marks those cards pushed with no push. With Land as
+pull request on GitHub), the push worker or Push now marks those cards pushed with no push. With Land as
 `pr`, each card names the pull request that merged it.
 
 A push that fails is one of three kinds:

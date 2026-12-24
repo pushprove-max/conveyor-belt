@@ -65,7 +65,7 @@ archpick() { # <folder>
 # whole, a split part's amend lines on its split card among them (partamend(), lib/partwait.sh: partrestore() reads
 # them); and its test, bugproof and review lines as the Tests page reads them (TESTLINE, lib/testfiles.sh), so its
 # test runs stay in the page's history (testlines()).
-ENDSEL='(.step | IN("picked", "landed", "pushed", "closed", "blocked", "split", "amend")) or .followups != null or .grown != null'
+ENDSEL='(.step | IN("picked", "landed", "relnotes", "pushed", "closed", "blocked", "split", "amend")) or .followups != null or .grown != null'
 ENDTEST='select(.step | IN("test", "bugproof", "review"))'
 # Each line of a records file as `<month>\t<line>` when its card moves ($m: the selection's cards), else `-\t<line>`.
 # shellcheck disable=SC2016 # jq's own variables

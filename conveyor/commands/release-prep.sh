@@ -103,12 +103,6 @@
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
 RELNOTES_TIMEOUT=600
-# The style of the release notes, docs/releases.md (Release notes); tools/notes-check.sh checks its mechanical rules.
-RELRULES='- No file, script or function names, no paths, no issue or pull request numbers, no commit hashes, no "Closes", no
-  internal unit names. Names a person types or sees (a slash command, a setup question, a setting, a button) are
-  allowed.
-- No command file either, conveyor.sh included: name a command by what the user types in Claude Code or clicks on
-  the Board (for example "Conveyor'"'"'s doctor check"), not by the file that runs it.'
 # The prompt that has the model rewrite a draft the style check refuses (relfix()); the draft and the check's findings
 # are added after it.
 RELFIXEND='- A line that ends with its sources in square brackets (for example "[#12]" or "[ENG-42]") keeps them as they are: they are not

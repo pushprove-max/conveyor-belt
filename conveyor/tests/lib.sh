@@ -52,6 +52,27 @@ export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconf
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
 # failed), no case runs.
 . "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
+# The private /tmp would hide the fixture's CLIs and HOME. Expose just this run before the builder protects main and cards.
+if [[ $T == /tmp/* ]] && realbox=$(command -v bwrap); then
+  mkdir "$T/bin" || exit 1
+  {
+    printf '#!/usr/bin/env bash\nbox=%q\nroot=%q\n' "$realbox" "$T"
+    cat <<'EOF'
+args=()
+while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+  if [ "$1" = --bind ] && [ "$3" = /tmp ]; then
+    args+=("$1" "$2" "$3" --bind "$root" "$root")
+    shift 3
+    break
+  fi
+  args+=("$1")
+  shift
+done
+exec "$box" "${args[@]}" "$@"
+EOF
+  } > "$T/bin/bwrap" && chmod +x "$T/bin/bwrap" || exit 1
+  PATH=$T/bin:$PATH
+fi
 # The engine folder and its HEAD, read once per run: each engine a case starts from this folder takes its commit (RAN,
 # lib/paths.sh) from these and starts no git for it (herehead.test.sh). No case commits to this checkout (the fence).
 CONVEYOR_HERE_HEAD=$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null) || CONVEYOR_HERE_HEAD=''
@@ -112,6 +133,9 @@ CASE_RUNFILE=${CONVEYOR_SHELL_TEST_FILE:-$0}; CASE_RUNFILE=${CONVEYOR_TEST_FILE:
 loadlimit() { # <limit> [<below>]
   awk -v n="$1" -v f="$CASE_LOAD" -v c="${2:-0}" 'BEGIN { x = n * f; x = (x == int(x)) ? x : int(x) + 1; if (c > 0 && x >= c) x = c - 1; if (x < n) x = n; print x }'
 }
+# The ceiling of a case's waits (wait_until, ev_wait) that name none of their own grows with the load too, as the case's
+# time limit does: at a fixed 120 s, redcap failed on a full machine while main was good, and its card waited for main.
+WAIT_CEILING=${WAIT_CEILING:-$(loadlimit 120)}
 # The Foreman's mark (the session it is) is never this machine's own.
 export XDG_STATE_HOME=$T/state
 # The loop asks for a weekly limit reading while a card runs: never Claude's own here; a case sets its own.
@@ -166,7 +190,7 @@ fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 st() { jq -r "$1" "$ST/cards.jsonl"; }
 # Event barriers, with no poll: ev_signal <name> writes a line to the pipe $T/$CASE/ev/<name>; ev_open <name> opens it
 # in EV_FD (reopening when its path was made anew) so writes never block or drop; ev_wait <name> [<seconds>] takes one,
-# blocked in `read -t` at 0% CPU, or at its ceiling (else WAIT_CEILING, 120) names the event and returns 1.
+# blocked in `read -t` at 0% CPU, or at its ceiling (default WAIT_CEILING) names the event and returns 1.
 # A shell's first ev_open or ev_wait of a name keeps its pipe open until that shell ends, or until the pipe at its path
 # is made anew (its folder removed), when the next call opens the new one: a signal is kept for its next ev_wait; with
 # no shell, it waits for an ev_wait. A name not of [A-Za-z0-9_-], or a ceiling not over 0 (`read -t 0` takes none): 2.

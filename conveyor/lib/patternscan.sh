@@ -36,7 +36,7 @@ PSSTOREOK="$PSSTOREONE"' | select(.patterns | all(.[]; type == "object" and (.id
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
 PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, match: ((.match | strings) // null), matchGlob: ((.matchGlob | strings) // null), area: $area, baselinePerWeek, status: "proposed", dismissReason: null, closedReason: null, closedAt: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: (if (.match | type) == "string" then true else null end),
   healIds: ((.healIds | arrays) // []), baselineHealsPerWeek: null, afterHealsPerWeek: null};'
-# Shared jq helpers for psmark() and ssotmark(): parse a #<n> ref as a number (else keep the card id), and append a
+# Shared jq helpers for psmark() and ca_mark(): parse a #<n> ref as a number (else keep the card id), and append a
 # ref to .filedIssues (also folding a legacy .filedIssue) without duplicates.
 PSMARK='def psref: if test("^#[0-9]+$") then .[1:] | tonumber else . end;
   def psaddissue($r): reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);'
@@ -221,7 +221,7 @@ psheld() { # <cards>
       elif $c[$p] != null then "card \(.n) is for the pattern \($p), which a scan closed: \($c[$p])" else empty end] | join("; ")' <<<"$1"
 }
 # The check of one card or a JSON list of cards <card or cards> of `pattern-scan file` or `ssot-audit file` (via
-# ssotcardok()) just before it is filed (spfile() in lib/suiteplan.sh or ssotfilebatch() in lib/ssotaudit.sh, of
+# ca_cardok()) just before it is filed (spfile() in lib/suiteplan.sh or ca_filebatch() in lib/codeaudit.sh, of
 # <what>, such as "pattern scan <id>" or "SSOT audit <id>"): the store's lock taken on the caller's pslockfd, which
 # closes the one of the item before, and held until the next check or the caller's end; then <held fn> (default
 # psheld) on the cards. So no scan closes or updates an entry and no dismissal or filing is written between this check
@@ -257,7 +257,7 @@ pscardok() { # <card or cards json> <what> [<store> <lock> <held fn> <label> <pl
 # with the other's area; the landed lines, which grow with each archive run, went to jq as an argument, which Linux
 # refuses over 128 KiB, so no pattern was set landed again (they go as files now). Card records, main or a store that
 # do not read change nothing: the scan goes on with the store as it is.
-# Also shared by ssotland() (lib/ssotaudit.sh), passing its store, lock, validator, array key, status words and landing jq.
+# Also shared by ca_land() (lib/codeaudit.sh), passing its store, lock, validator, array key, status words and landing jq.
 psland() { # [<store> <lock> <ok jq> <key> <filed> <landed> <apply jq>]
   local store=${1:-$PSSTORE} lockf=${2:-$PSLOCK} ok=${3:-$PSSTOREOK} key=${4:-patterns} stf=${5:-filed} stl=${6:-landed}
   local apply=${7:-'([.filedEvidence | arrays | .[] | objects | select(((.ref | type) == "number" and .ref == $x.issue) or ((.ref | type) == "string" and (tcids(.ref) | any(.[]; . == $x.card))))] | .[-1]) as $e | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds | if $e | has("area") then .area = $e.area else . end | if $e | has("match") then .match = $e.match | .matchGlob = $e.matchGlob | .signatureKnown = (if ($e.match | type) == "string" then true else null end) else . end end'}
@@ -708,7 +708,7 @@ psstopok() { # <id>
     || { echo "conveyor: there is no pattern scan $1; nothing stopped" >&2; return 2; }
 }
 
-# Locked store update frame shared by psmark() and ssotmark(): skips taking the lock when spfile() (lib/suiteplan.sh)
+# Locked store update frame shared by psmark() and ca_mark(): skips taking the lock when spfile() (lib/suiteplan.sh)
 # already holds it on pslockfd (a second open of the lock file would wait for that one for good), reads <store> or
 # falls back to <empty>, validates with <storeok>, runs jq -ce with any extra jq args before <jq program>, writes the
 # result with taput, and closes any lock descriptor it opened. An unreadable store is left untouched (return 1).

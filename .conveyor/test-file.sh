@@ -136,6 +136,8 @@ atexit() {
 tmp=$(mktemp -d "$(share_tmpbase)/test-file.XXXXXXXXXX") || nostart "its temp folder could not be made"
 trap atexit EXIT
 share_init "$tmp" > "$tmp/why" || nostart "$(cat "$tmp/why")"
+share_plan "$f" || nostart "its temp space reservation could not be read"
+(( ${#want[@]} + ${#off[@]} == 0 )) || share_partial
 # In a run of the engine's Test step, share_run logs the file's wait for room (`TESTRUN wait<TAB><file>`) and its start
 # to the log of its host line: the engine's hostwaited() (lib/testlist.sh) reads that wait line, so a run whose file
 # waited for room and did not start is not counted toward the card's block. Bug: with no such line, it was counted.

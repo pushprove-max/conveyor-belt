@@ -36,6 +36,56 @@ t_filecpuside() {
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh" # packcopy()
 
+# A small file used to hold a full share. Its peak can also be gone by the final du.
+t_packsharehistory() {
+  local d=$T/$CASE
+  (
+    cd "$d" || exit 1
+    . "$SRC/../.conveyor/test-share.sh"
+    export XDG_CONFIG_HOME=$d/config CONVEYOR_TEST_SLOTS=$SRC/lib/slots.sh CONVEYOR_TEST_POOL=1:$d/slots
+    unset CONVEYOR_TEST_SHARES
+    share_init "$d" && mkdir -p "$SHARE_DIR" && mkfifo ready || exit 1
+    share_free() { echo "$((LIMKB + 128 * 1024))"; }
+    share_plan small.test.sh && [ "$RESERVEKB" = "$LIMKB" ] || exit 1
+    # The oldest run must fall out before the ten 40 MB runs can lower the reservation.
+    share_record 524288 || exit 1
+    for ((i=0; i<10; i++)); do share_record 40960 || exit 1; done
+    share_plan small.test.sh || exit 1
+    du() {
+      if [ -f finished ]; then echo 4
+      elif [ -s "$2.over" ]; then echo ready > ready; echo 4
+      else echo 102400; fi
+    }
+    checkshare() {
+      # Wait for the guard's second measurement so the first peak is on disk.
+      read -r -t 5 _ <> ready && touch finished &&
+        [ "$(cut -f1 "$SHARE_RES")" = 131072 ] && [ "$(ulimit -f)" = "$LIMKB" ]
+    }
+    share_run small "$d/f" checkshare &&
+      share_plan small.test.sh && [ "$RESERVEKB" = 204800 ] &&
+      share_plan new.test.sh && [ "$RESERVEKB" = "$LIMKB" ]
+  ) || fail "ten 40 MB runs must reserve 128 MB, a 100 MB peak 200 MB, and a new file the full write limit"
+}
+
+# Only the runners know which case filters they applied. A short rerun must not evict a whole-file peak.
+t_packpartialhistory() {
+  local d=$T/$CASE
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-full.sh .conveyor/test-share.sh conveyor/lib/slots.sh conveyor/lib/portable.sh
+  (
+    cd "$R" || exit 1
+    export CONVEYOR_TEST_SHARES=$d/shares CONVEYOR_SUITE_MODE=serial
+    printf '%s\n' 'import sys' 'with open("runs", "a") as log: print(*sys.argv[1:], file=log)' > small.test.py &&
+      git add -f small.test.py &&
+      bash .conveyor/test-file.sh small.test.py &&
+      CONVEYOR_TEST_CASES=$'small.test.py\tone' bash .conveyor/test-file.sh small.test.py &&
+      printf 'fail\tsmall.test.py\ttwo\n' > "$d/rerun" &&
+      CONVEYOR_TEST_RERUN=$d/rerun bash .conveyor/test-full.sh &&
+      [ "$(<runs)" = $'\n-k *.one\n-k *.two' ] &&
+      [ "$(wc -l < "$d"/shares/times.*)" -eq 1 ]
+  ) || fail "selected cases in the card or suite runner changed whole-file temp history or did not run"
+}
+
 # Main ($R) with this checkout's one-file runner as test.fileCommand, the host file <host json>, and card c7's worktree
 # with conveyor/tests/s.test.sh, an engine case file (share_casefile(): the runner's way of running the file that
 # failed for #3187), which writes $T/$CASE/ran and which its run list names as failed. Then the engine's tests() of

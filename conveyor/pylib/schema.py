@@ -477,7 +477,7 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision", "warm", "land", "fit", "loopend", "whole", "hiddenauthor"]
+               "amend", "decision", "warm", "land", "fit", "loopend", "whole", "hiddenauthor", "relnotes"]
 STEPS = get_args(Step)
 # A land refused line's reason (landrefused(), lib/claim.sh) and a fit line's fitKind (fitrec(), lib/claim.sh).
 REFUSALS = ("stale", "passed", "release", "turn", "contract", "redgone")
@@ -486,6 +486,16 @@ FITS = get_args(Fit)
 # A picked line's origin, the card's source (the snapshot's cost by origin, pylib/snapshot/timerates.py, in this order).
 Origin = Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"]
 ORIGINS = get_args(Origin)
+
+
+class ReleaseNoteDecision(Shape):
+    kind: str
+    text: str
+
+
+class ReleaseNotes(Shape):
+    built: Annotated[Strs, nonempty]
+    decisions: list[ReleaseNoteDecision]
 
 
 class CardRecord(Shape):
@@ -643,6 +653,7 @@ class CardRecord(Shape):
     split: Split | EndedSplit | None = ABSENT
     grown: Grown | None = ABSENT
     rollout: list[Rollout] | None = ABSENT
+    releaseNotes: ReleaseNotes | None = ABSENT
     plan: Plan | None = ABSENT
     pick: Pick | None = ABSENT
     lint: Lint | None = ABSENT
@@ -698,6 +709,8 @@ def card_rules(r):
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split", "fit", "lint"),
         step != "judge" or (of in ("review", "split") and result in ("ok", "failed")),  # split: depsback() (lib/pick.sh)
         step != "warm" or result in ("ok", "failed"),
+        "releaseNotes" not in r or (step == "relnotes" and result == "ok" and g("releaseNotes") is not None),
+        step != "relnotes" or (result == "ok" and "releaseNotes" in r) or (result == "failed" and bool(g("reason").strip())),
         step != "land" or (result == "refused" and g("reason") in REFUSALS and conform(float, g("sec")) and g("sec") >= 0),
         step != "fit" or (result in ("ok", "failed") and g("fitKind") in FITS and g("kind") is None and conform(float, g("sec")) and g("sec") >= 0),
         g("fitKind") is None or step == "fit",

@@ -1045,8 +1045,10 @@ The host file holds the machine's settings. Each is unset by default:
   Plain `machine pause` and `machine resume` clear it. Once that time passes, the machine's Conveyor clears `mode` and
   `pauseUntil`, resumes, and logs `conveyor: timed pause ended at <time>; resuming`.
 - `testSlots`: the size of the machine's pool of test slots, one core each (`conveyor/README.md`, Test slots).
-- `testTmpMB`: 2048 when unset. The share of the temp space, in MB, that each test file of this repository's full
-  suite and of a card's test step can write ([Releases](releases.md)).
+- `testTmpMB`: 2048 when unset. This is the most each test file can write in MB, both in the full suite and in
+  a card's test step ([Releases](releases.md)). Before the first run, Conveyor reserves that much space.
+  After that, it reserves twice the largest temp folder size it saw in the last 10 runs of the whole file. It reserves at
+  least 128 MB, but never more than `testTmpMB`. A smaller reservation leaves the write limit unchanged.
 - `testCacheSpotCheck`: 5 when unset. A whole number from 0 to 100: the percentage of the test files that the test
   cache keeps as passed that the full test suite runs anyway, chosen at random. When one of them fails, the run gives
   a cache-integrity warning and runs each file again with no cache. Any other value turns the cache off, and the
@@ -1063,7 +1065,7 @@ The host file holds the machine's settings. Each is unset by default:
 - `testTmpfs`: `"auto"` when unset. The folder where test runs write their temp files, when `TMPDIR` is not set. With
   `"auto"` on Linux, test runs use `/dev/shm` (a RAM disk) when you can write to it and it has at least 2 x
   the number of test slots x `testTmpMB` free. Otherwise, and on macOS, they use `/tmp`. Set `false` to always use `/tmp`, or
-  set the full path of a folder that you can write to, outside your home folder. Each test file keeps its `testTmpMB` share in that folder too.
+  set the full path of a folder that you can write to, outside your home folder. The same reservations and write limits apply there.
   If the value is not one of these, no test runs, and the reason gives the value.
 - `reserveCores`: 0 when unset. The cores that card work never uses, so that you always have free cores. A number
   keeps that many of the highest-numbered cores, and a list of core numbers keeps those cores

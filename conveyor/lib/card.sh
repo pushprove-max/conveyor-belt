@@ -591,15 +591,17 @@ freshreview() {
   [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
   warmon "$c" "$n" "$wt"; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; rseen=$more; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr" "${vis:-}")"; } \
     && { [ ! -s "$wt.tfixseen" ] || more+=$'\n\n'"$(<"$wt.tfixseen")"; } && { [ ! -s "$wt.fitseen" ] || { t=$(<"$wt.fitseen") && more+=$'\n\n'$t && rseen+=$'\n\n'$t; }; } && t=$(reviewed "$wt" "$sprompt$more$pretold" "$ins" "$active"); rc=$?
-  local attempt ft='' jh
+  local attempt ft='' jh reviewp3
   for attempt in 1 2; do
     [ $rc = 0 ] || { warmoff; rm -f "$wt.port"; block "$c" "$n" "$wt" "review $pass: $t"; return; }
     # The judge (judged()): a finding it declines is no finding from here on, and a review left with none is a GO; the issue tells it whether the card is a follow-up, and its area. It reads the card's prompt with reviewseen()'s section (rseen) and the fast resolver's merge (<worktree>.fitseen: what the merge may have dropped from the card), not the rereview() part: fixedbefore() gives it the last fix round's findings. While it runs, <worktree>.reviewed holds the review's fields (its usage; began() drops it), as a bench reads its cost (SWE_LIVES). REVIEWWHOLE=yes tells it this review read the whole change (not the fix alone, rr=fix, nor a port's difference, fin): its GO with no finding line takes each entry the card's reviews listed whose own file:line, the first it cites, is in a file the code changed since off its list (healsnone(), lib/review.sh).
     jh=''; [ "$attempt" != 1 ] || [ "$active" = '[]' ] || [ -e "$wt.firsttry" ] || jh=1
-    redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(JUDGEHOLD=$jh REVIEWWHOLE=$([ -n "$rr$fin" ] || echo yes) judged "$c" "$n" "$wt" "$sprompt$rseen" "$t" "$issue" "$fixtree" "${ftree:-}"); warmoff
+    # Judge and minor must agree on which findings survive this attempt.
+    reviewp3=$(ctl 2>/dev/null | jq -r '.rules.P3' 2>/dev/null)
+    redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(JUDGEHOLD=$jh REVIEWWHOLE=$([ -n "$rr$fin" ] || echo yes) judged "$c" "$n" "$wt" "$sprompt$rseen" "$t" "$issue" "$fixtree" "${ftree:-}" "$active"); warmoff
     ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { t=$(judgecommit "$c" "$n" "$wt" "$t"); jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
-    # The P3 findings it leaves, with the rule P3 off, are listed only (minor()).
-    minor "$wt"
+    # With P3 off, list P3 findings unless the fixer needs them for a missing hold.
+    minor "$wt" "$t" "$reviewp3"
     if [ "$attempt" = 1 ] && [ "$active" != '[]' ] && [ ! -e "$wt.firsttry" ] && [ "$(verdict "$wt.review")" = GO ] && [ "$(reviewverdict "$wt.review" "$active")" = none ]; then
       rm -f "$wt.judge.hold" "$wt.judge.said" "$wt.judge.said.pre" "$wt.review.pre" "$wt.judge.raw"
       warmon "$c" "$n" "$wt"
@@ -745,8 +747,8 @@ cardfix() {
   fi
   go=''
 }
-# The resume of a retried card (card()). A retried issue, or a card with no GitHub issue given back (testcardwas(), lib/testaction.sh; not
-# a branch, nor a main-red fix card, which `retry` gives back built from nothing): the last kept review of its blocked cards comes along (its findings go in the brief,
+# The resume of a retried issue or a card given back with kept work (resumewas(), lib/issues.sh).
+# The last kept review of its blocked cards comes along (its findings go in the brief,
 # and stay kept if this card blocks before a review of its own), and the last kept patch is applied when it still
 # applies. No build and no review only when that review is the review of that patch: both kept by the same card
 # (in its kept folder, or beside its worktree when it could not be moved there). A legacy review-land retry (rland)
@@ -760,7 +762,7 @@ cardfix() {
 # reason in err, when the card must block: a kept patch it could not take out again, or retried lines it could not read (cardtree() has checked the new worktree holds no staged change).
 resumeplan() {
   local prev d t rev='' kw='' crev='[]' yk='' m3='' tried='' mg='' kv # m3: the kept patch was merged three ways onto main (keptmerge()); tried: that merge was tried for a card that would go on to a session; mg: merged for a card that would land with no review or whose loop had finished, kv: its kept review's verdict; yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
-  if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") && [ -n "$prev" ]; then
+  if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || resumewas "$c")") && [ -n "$prev" ]; then
     from=$(jq -r .card <<<"$prev"); fromk=$(jq -r .kept <<<"$prev"); was=$(jq -r .reason <<<"$prev"); rev=$(jq -r .review <<<"$prev")
     [ -z "$rev" ] || cp "$rev" "$wt.review"
     rland=''; [ "$(jq -r '.by // ""' <<<"$prev")" != review-land ] || ! { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } || [ "$(verdict "$wt.review")" = none ] || rland=1
@@ -884,7 +886,7 @@ visplan() {
   elif [ "$seen" != change ]; then
     return 0
   fi
-  if [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge "$minimum" ] && { [ -n "${br:-}" ] || ! p=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") || [ -z "$p" ] || { from=$(jq -r .card <<<"$p"); fromk=$(jq -r .kept <<<"$p"); }; } \
+  if [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge "$minimum" ] && { [ -n "${br:-}" ] || ! p=$(prior "$n" "$([ "$n" != 0 ] || resumewas "$c")") || [ -z "$p" ] || { from=$(jq -r .card <<<"$p"); fromk=$(jq -r .kept <<<"$p"); }; } \
     && v=$(visyes "$(lintkept)" "$issue") && [ "${v:-$nyes}" -ge "$minimum" ]; then
     ybase=$(yesbase "$n")
     if [[ $ybase =~ ^[0-9]{1,3}$ ]]; then yfile=1; else ybase=''; fi

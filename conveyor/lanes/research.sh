@@ -609,12 +609,15 @@ writable() {
   done
   return 1
 }
+# A redirection to a file descriptor (2>&1, >&2) is no command, and &> writes as > does.
+REDIRS='gsub("[0-9]*[<>]&[0-9-]*"; "") | gsub("&>"; ">")'
+PLAIN='gsub("\\$?[\"\u0027]|\\\\"; "") | '"$REDIRS"
 # The command with quotes kept (QUOTED): what a pair of quotes or a backslash holds stays one word (`"a b.txt"`), each
 # character in it that splits words moved up by 0xE000; `back` puts them back. A $ in single quotes or after a
 # backslash (rg '\$HOME') is held too: it expands nothing, so it is no expansion. An ANSI-C quote ($'\x2d') is decoded by
 # the shell, not here, so its word keeps a held backquote: it is read as one made by an expansion.
 QUOTED='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | implode else . end;
-  gsub("[0-9]*[<>]&[0-9-]*"; "") | gsub("&>"; ">")
+  '"$REDIRS"'
   | reduce (explode[] | [.] | implode) as $ch ({o: "", q: null, e: false};
       if $ch == "$" and (.e or (.q != null and .q != "\"")) then .e = false | .o += ($ch | explode | map(. + 57344) | implode)
       elif .e then .e = false | .o += ($ch | held)
@@ -629,28 +632,59 @@ BACK='def back: explode | map(if . >= 57344 and . < 57472 then . - 57344 else . 
 # body out. Otherwise expose just its runner to the incoming pipe and the group redirections.
 # A keyword is syntax only at command start. A completed group can end its parent immediately.
 PIPELINES='def runner: test("(^|[\\s;&|({`])(" + $r + ")([\\s;&|<>)`]|$)");
+# Mark quoted delimiters before either view removes quotes. A shell argument cannot contain NUL.
+def markdocs:
+  gsub("(?<op>(?<!<)<<-?[ \\t]*)(?=[^\\s;&|()<>`]*[\"\u0027\\\\])"; .op + "\u0000");
+def operators: gsub("\\|\\|"; ";") | gsub("\\|&"; "|");
 def pipelines:
-  {"(":")", "{":"}", "if":"fi", case:"esac", for:"done", select:"done", while:"done", until:"done"} as $ends
-  | gsub("\\|\\|"; ";") | gsub("\\|&?\\s*"; "|")
-  | [scan("[^\\s;&|(){}<>`]+|[ \\t]+|\\n|.")] as $tokens
-  | reduce range($tokens | length) as $i ({stack: [], pipe: "", out: [], start: true};
+  {"(":")", "`":"`", "{":"}", "if":"fi", case:"esac", for:"done", select:"done", while:"done", until:"done"} as $ends
+  | operators
+  | [scan("(?<!<)<<-?[ \\t]*[^\\s;&|()<>`]+|[^\\s;&|(){}<>`]+|[ \\t]+|\\n|.")] as $tokens
+  | reduce range($tokens | length) as $i ({stack: [], pipe: "", out: [], start: true, docs: []};
       $tokens[$i] as $part
-      | if $part | test("^[;&\\n]$") then .out += [.pipe] | .pipe = "" | .start = true
-        elif $ends[$part] and ($part == "(" or .start) then
-          .stack += [{close: $ends[$part], from: $i, parent: .pipe}] | .pipe += $part
+      # A comment cannot declare a here-document. A # inside a word is literal.
+      | if $part == "\n" then .comment = false
+        elif (.reading | not) and ($part | startswith("#")) and
+             ($i == 0 or ($tokens[$i-1] | test("^[\\s;&|()<>]+$"))) then .comment = true
+        else . end
+      # Only an expanding here-document can enter a command substitution.
+      | if .reading and ((.docs[0] | test("\\x00")) or
+          ($part != "`" and ($part != "(" or (.pipe | endswith("$") | not)))) then
+          if $part != "\n" then .pipe += $part
+          # Match the full delimiter line, but check each report pipeline on its own.
+          else .out += [.pipe | splits("[;&]")]
+            | if (.docs[0] | startswith("<<-")) then .pipe |= sub("^\\t+"; "") else . end
+            | if .pipe == (.docs[0] | sub("^<<-?[ \\t]*\\x00?"; "")) then .docs = .docs[1:] else . end
+            | .pipe = "" | .reading = (.docs != [])
+          end
+        elif ($part | startswith("<<")) and (.comment or .stack[-1].arith | not) then
+          # Give held separators the same form as the closing line after scanning the whole word.
+          .docs += [$part | back | operators] | .pipe += $part
+        elif ($part | test("^\\s+$")) and (.pipe | endswith("|")) and .docs == [] then .
+        elif $part | test("^[;&\\n]$") then .out += [.pipe] | .pipe = "" | .start = true
+          | .reading = ($part == "\n" and .docs != [])
+        elif $part == "(" or ($part == "`" and (.reading or .stack[-1].close != "`")) or
+             (.start and $part != "`" and $ends[$part]) then
+          .stack += [{close: $ends[$part], from: $i, parent: .pipe, docs: (if .reading then .docs else null end),
+            arith: ($part == "(" and ($tokens[$i-1] == "(" or .stack[-1].arith))}]
+          | if .reading then .docs = [] | .reading = false | .pipe = "" else . end
+          | .pipe += $part
           | .start = ($part | test("^(for|select|case)$") | not)
-        elif $part == .stack[-1].close and ($part == ")" or .start) then
+        elif $part == .stack[-1].close and ($part == ")" or $part == "`" or .start) then
           .stack[-1] as $group | .stack = .stack[:-1]
           | .out += [.pipe + $part]
-          | ($part == ")" and ($group.parent | test("[<>$]$"))) as $subst
+          | ($part == "`" or ($part == ")" and ($group.parent | test("[<>$]$")))) as $subst
           | .start = ($subst | not)
+          | if $group.docs then .docs = $group.docs | .reading = true else . end
           | ($tokens[$group.from:$i+1] | join("")) as $body
           | .pipe = ($group.parent +
               if $subst or ($part == ")" and .stack[-1].close == "esac") or
-                 (first(range($i+1; $tokens | length) | $tokens[.] | select(test("^[;&|\\n]$"))) // "") == "|" then $body
+                 # Keep the body before a redirect substitution. Its separators belong to the inner command.
+                 (first(range($i+1; $tokens | length) | $tokens[.] | select(test("^[;&|\\n(`]$")))
+                   // "" | test("^[|(`]$")) then $body
               elif $body | runner then " sh " else " " end)
         else .pipe += $part
-          | .start = (($part | test("^[|`)]$")) or
+          | .start = (($part | test("^[|)]$")) or
               (.start and ($part | test("^(\\s+|then|else|elif|do|!|time|-p|coproc)$"))))
         end)
   | .out[], .pipe;'
@@ -708,10 +742,8 @@ guard() {
           || { deny "a Bash call, as the lane's sandboxed shell ($HERE/research-bash) is not the one Claude Code runs here; run \`conveyor.sh lane research create\` again and restart the session"; return 0; } ;;
     esac
     # Quotes and backslashes are dropped first, so `git 'commit'` is seen.
-    c=$(jq -r '.tool_input.command // "" | gsub("\\$?[\"\u0027]|\\\\"; "")' <<<"$in")
+    c=$(jq -r ".tool_input.command // \"\" | $PLAIN" <<<"$in")
     w=$(jq -r ".tool_input.command // \"\" | $QUOTED" <<<"$in")
-    # A redirection to a file descriptor (2>&1, >&2) is no command, and &> writes as > does.
-    c=$(sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>/>/g' <<<"$c")
     local GITREAD=$GITREAD reason="a git commit, push or other git command that can change what git tracks"
     if [[ $c == *git*clone* ]]; then
       if cloneok "$c" "$w"; then
@@ -768,13 +800,13 @@ guard() {
       [[ $t != */* ]] || ! writable "$t" "${dirs[@]}" || { deny "running $t, a program neither the lane nor the engine tracks"; return 0; }
     done <<<"$cmds"
     if grep -qxE "$RUNNERS" <<<"$cmds"; then
-      words=$(jq -rn --arg w "$w" --arg c "$c" --arg r "$RUNNERS" "$BACK $PIPELINES"'
-        ($w, $c) | pipelines | select(runner)
+      words=$(jq -r --arg r "$RUNNERS" "$BACK $PIPELINES def quoted: $QUOTED; def plain: $PLAIN;"'
+        .tool_input.command // "" | markdocs | (quoted, plain) | pipelines | select(runner) | gsub("\\x00"; "")
         | splits("[;&|()`\\n]") | sub("^\\s*(([{}]|if|fi|then|else|elif|do|done|esac|while|until|!|time(\\s+-p)?|coproc)\\s+)*"; "")
         | sub("^(for|select|case)\\s+[^<>]*$"; "")
         | sub("^[^\\s<>]+"; "")
         | splits("[\\s<>=,:]+")
-        | select(length > 0 and (startswith("-") | not)) | back' | sort -u)
+        | select(length > 0 and (startswith("-") | not)) | back' <<<"$in" | sort -u)
       while IFS= read -r t; do
         [ -n "$t" ] || continue
         ! writable "$t" "${dirs[@]}" || { deny "a shell or interpreter given $t, which neither the lane nor the engine tracks"; return 0; }

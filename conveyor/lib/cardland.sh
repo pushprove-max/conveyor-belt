@@ -7,6 +7,7 @@
 # its steps in lib/card.sh set and read too.
 # shellcheck disable=SC2154,SC2034
 . "$HERE/lib/contract.sh" && . "$HERE/lib/cardtrail.sh" && . "$HERE/lib/hidden.sh" || exit 1
+. "$HERE/lib/relnotes.sh" || exit 1
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
@@ -303,7 +304,7 @@ mainredhold() {
   [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return 0; }
   go=again; return 0
 }
-# A main-red fix card (issue 0, no branch) whose failed run's verdicts (mainred.sh verdicts()) are all main's, each
+# A main-red fix card (issue 0, including a hand landing) whose failed run's verdicts (mainred.sh verdicts()) are all main's, each
 # a case another entry of the main-red record holds, and none a case of its own entry: those cases are other entries',
 # for their fix cards to fix (mainred() gives a case that fails on a commit no open entry holds it for an entry of its
 # own). Were it to wait for main, two fix cards that each fail only the other's cases would wait for good, with
@@ -324,7 +325,7 @@ mainredhold() {
 # it has no result (voidrun(), lib/testrun.sh: hostonly()), and cardfailed() returns before its verdicts.
 redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
   local o=() l
-  if ! { [ "$2" = 0 ] && [ -z "$3" ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1; }; then
+  if ! { [ "$2" = 0 ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1; }; then
     jq -r '.verdicts[]? | select(.verdict == "main") | .case' <<<"${4:-null}" 2>/dev/null | redtacard "$1" && return 2; return 1
   fi
   jq -e '(.notRun // []) == [] and .timeout == null and (.ownLimit // []) == []' <<<"${5:-null}" > /dev/null 2>&1 || return 2
@@ -683,7 +684,12 @@ cardland() {
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
     t=$(locked land "${t5[@]}"); rc=$?
-    [ $rc != 0 ] || { landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return; go=landed; return; }
+    if [ "$rc" = 0 ]; then
+      landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
+      cardrelnotes "$c" "$n" "$issue" || :
+      go=landed
+      return
+    fi
     if [ $rc = 3 ] || [ $rc = 4 ]; then
       # The review after a parse fix may have no follow-ups to file.
       left=''; dec=''; fileup=''
@@ -773,7 +779,7 @@ keepbody() { # <worktree> <issue json>
   jq -c --slurpfile was "$pb" --argjson l "$l" "$SEE"'(first($was[] | objects) // {}) as $o | (($o.policy | type) == "string") as $p | {body} + (if $p then {policy: $o.policy, policyyes: ($o | .policyyes // approvals)} else {} end) + (if $l != null then {visiblelines: $l} else {} end) + (if $o.visible == true and ($l != null or $p) then {visible: true} else {} end)' <<<"$2" > "$1.body" 2>/dev/null || rm -f "$1.body"
 }
 # The kept body the lint gate reads the owner's yes from (cardready()), by card()'s from, fromk, n and c: the resumed card's (resumeplan()), or
-# for a main-red fix card, built from nothing on a retry, its entry's last given-back card's (redwas()). Nothing when none.
+# for a main-red fix card without a resumed patch, its entry's last given-back card's (redwas()). Nothing when none.
 lintkept() { local pb=''; [ -z "$from" ] || { pb=$fromk/$from.body; [ -e "$pb" ] || pb=$CARDS/$from.body; }
   [ -n "$pb" ] || [ "$n" != 0 ] || { pb=$(prior 0 "$(redwas "$c")") && pb=$(jq -r --arg cs "$CARDS" 'select(.card != "") | if .kept != "" then .kept else $cs end + "/\(.card).body"' <<<"$pb"); } || pb=''; printf '%s' "$pb"; }
 # Whether the `Visible change approved:` lines of an issue ($2, its json) are those of the kept body ($1, a .body file),

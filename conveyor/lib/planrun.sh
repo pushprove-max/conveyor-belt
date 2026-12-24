@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
-# The planner: `conveyor.sh plan start | step | mockup | draft | resume | stop | list` (commands/plan.sh). A plan is a talk between the
+# The planner: `conveyor.sh plan start | step | mockup | draft | recover | resend | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/askmodel.sh), no builder model in its place. The plan's state is this host's, in PLANS:
 #   index.lock          taken first (planlocked()). `plan list` upgrades from shared to exclusive for pending edits.
@@ -17,7 +17,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       mockup: the newest version, decisions or null, acceptedFindings: the accepted versions at launch}),
 #                       incorporatedFindings (the last successful draft's acceptedFindings, planfinish()),
 #                       draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
-#                       draftPoints (filing faults at the last save of the draft, one per check or item),
+#                       draftPoints (filing faults at the last save and any unreadable answer since then),
 #                       draftRepair (the repair note when the saved draft's issues block was repaired, plandraftsave();
 #                       removed when another batch replaces it, prvput(), planeditfinish(), plandraftsave()),
 #                       and ground, the grounding state of its runs once one has started: running (set as a run
@@ -26,7 +26,8 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       planrun() and planfinish(), with no planRev more (planground()); plan list gives pending for a record with none}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
 #                       decision block of the answer not saved, plandecsave(), or a repaired draft note, plandraftsave()),
-#                       text, time}, mode on new user lines ("" for chat, mockup or draft), and on an assistant line
+#                       text, time}, mode on new user lines ("" for chat, mockup, draft or resend), formatError and
+#                       draftFrom on an unreadable draft answer, and on an assistant line
 #                       usd (the run's spend, planfinish(); none on a line written before it was added) and mockup:
 #                       the version its mockup turn saved, or null (planline()). A generated version keeps its sha256 and from paths here.
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
@@ -41,7 +42,8 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       <n>.cli the pid of its CLI and its start (planrun(), planclilive()); <n>.wt once its worktree
 #                       is made (planrun(), plangrounded()). A live mockup can have <n>.preview.html and <n>.preview.json.
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
-# CLI's read-only tools (planexec()), and is sent the whole talk each time. Codex also resumes its thread. A plan's
+# CLI's read-only tools (planexec()). A resend starts fresh with just the answer and format errors.
+# Other turns get the whole talk and Codex can resume its thread. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
 # fails, spends or meets a rate limit stops no card. Sourced by commands/plan.sh.
 PLANS=$ST/plans
@@ -293,6 +295,11 @@ plandecsave() {
       && planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg a "decision/${f##*/}" '{run: $n, kind: "saved", time: $now, artifact: $a}')" || return 1
   done < <(jq -Rsc "$PLANDECJQ"'decblocks[]' <<<"$m")
 }
+# <cli> <output file>: the answer of a turn without a mockup.
+plananswer() {
+  if [ "$1" = antigravity ]; then jq -Rnrj "$AGYPLAN" "$2"
+  else jq -Rrj "$TATEXT" "$2"; fi
+}
 # Why a run whose answer could not be saved failed (planfinish()).
 PLANNOSAVE="its answer could not be saved in the plan's folder"
 # <id> <run> <state> <reason, or ""> [ground] [mockup sources, JSON] [previous refusal reason]
@@ -301,7 +308,8 @@ PLANNOSAVE="its answer could not be saved in the plan's folder"
 # added to the talk and its decision blocks saved as decisions (plandecsave()); for the run mockupRun names, its HTML
 # document saved as the next mockup version and the text after it added to the talk (planmocksave()), or, with no
 # document, the run failed with nothing saved and no talk line, so `plan resume` runs the mockup turn again; for the
-# run draftRun names, its plan and batch saved (plandraftsave()), or the run failed with its reason and nothing saved;
+# run draftRun names, its plan and batch saved (plandraftsave()), an unreadable answer kept for resend,
+# or the run failed with its reason and nothing saved;
 # the end event added and then the record's state set, so a reader that sees the state sees the end event too. The
 # assistant line and the end event have usd, the run's spend as the ledger has it (null when it has no price), for the
 # cost the chat shows. Nothing when the plan's run is no longer n or
@@ -321,8 +329,7 @@ planfinish() {
     '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o") && [ -n "$usd" ]; } || return 1
   if [ "$st" = 'done' ]; then
     if [ -n "${6:-}" ]; then a=$(planmocktext "$o")
-    elif [ "$cli" = antigravity ]; then a=$(jq -Rnrj "$AGYPLAN" "$o" 2>/dev/null)
-    else a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null); fi
+    else a=$(plananswer "$cli" "$o"); fi
     if [[ $a != *[![:space:]]* ]]; then st=failed why="the model gave no answer"
     elif jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then
       rc=0; planmocksave "$id" "$n" "$a" "$usd" "$6" || rc=$?
@@ -330,8 +337,15 @@ planfinish() {
       elif [ "$rc" != 0 ]; then st=failed why=$PLANNOSAVE; fi
     elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
       rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd") || rc=$?
-      [ "$rc" = 0 ] || [ "$rc" = 3 ] || why=$PLANNOSAVE
-      [ "$rc" = 0 ] || st=failed
+      if [ "$rc" = 3 ]; then
+        local meta
+        st=failed
+        if meta=$(jq -c --arg w "$why" --argjson u "$usd" '{usd:$u, formatError:$w, draftFrom}' <<<"$r") &&
+          planline "$n" assistant "$a" "$meta" >> "$d/messages.jsonl"; then
+          why="The planner's answer could not be read as a plan"
+        else rc=1 why=$PLANNOSAVE; fi
+      elif [ "$rc" = 4 ]; then st=failed
+      elif [ "$rc" != 0 ]; then st=failed why=$PLANNOSAVE; fi
     else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || st=failed why=$PLANNOSAVE; fi
   fi
   gr=${5:-}
@@ -339,7 +353,11 @@ planfinish() {
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" --argjson u "$usd" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end), usd: $u}')" || return 1
   # Publish the launch snapshot only after the draft, answer and end event are saved.
   plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end), ground: $g}
-    | if $s == "done" and .draftRun == .run then .incorporatedFindings = .draftFrom.acceptedFindings else . end' \
+    | if $rc == "3" and .draftRun == .run then
+        .draftPoints = [{kind:"unreadable", issue:null, line:null, text:$w}]
+          + [.draftPoints[]? | select(.kind != "unreadable")]
+      elif $s == "done" and .draftRun == .run then .incorporatedFindings = .draftFrom.acceptedFindings
+      else . end' --arg rc "${rc:-}" \
     --arg s "$st" --arg w "$why" --arg g "$gr" || return 1
   if [ "$st" = refused ] && [ -z "${7:-}" ]; then
     plango "$id" "" "" retry
@@ -747,7 +765,7 @@ plancmd() {
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
     shots:*) planshots "$@" ;;
-    update-issue:3 | edit:4 | edit:5 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
+    update-issue:3 | edit:4 | edit:5 | read-draft:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | recover:1 | recover:3 | resend:1 | resend:3 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -777,7 +795,7 @@ plancmd() {
         u=${!#}
         set -- "${@:1:$#-1}"
       fi
-      [[ $c != resume && $c != stop && $c != draft && $c != step && $c != mockup && $c != preflight || $# = 1 || ($c = stop && $# = 2 && -z $ks) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
+      [[ $c != recover && $c != resend && $c != resume && $c != stop && $c != draft && $c != step && $c != mockup && $c != preflight || $# = 1 || ($c = stop && $# = 2 && -z $ks) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "${usage:-plan $c takes <id> [--rev <planRev>]$m, not: $*}"; return; }
       [[ $c != pick || $# = 3 || ($4 = --rev && $5 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "plan pick takes <id> <decision> <option | none> [--rev <planRev>], not: $*; nothing changed"; return; }
@@ -810,6 +828,8 @@ plancmd() {
             m="Revise the drafted plan and its issues with these changes from the owner:"$'\n\n'"$u"$'\n\n'"$m"
           fi
           planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" draft "" "$cli" "$model" "$effort" ;;
+        recover) planlocked "$1" planat "$1" "${3:-}" planrecover "$1" ;;
+        resend) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" resend ;;
         resume) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" "" "" "$cli" "$model" "$effort" ;;
         stop) planstop "$1" "$run" "${3:-}" "$rnd" ;;
         pick) planlocked "$1" planat "$1" "${5:-}" planpick "$1" "$2" "$3" ;;
@@ -821,6 +841,6 @@ plancmd() {
         preflight) pfpreflight "$1" "${3:-}" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] <message file>, mockup <id> [--rev <planRev>] <message file>, draft <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>] [<message file | ->], recover <id> [--rev <planRev>], resend <id> [--rev <planRev>], edit <id> --rev <planRev> (- | <line> <issue | leave | remove | note>), update-issue <id> --rev <planRev>, rename <id> --rev <planRev> - [--description <text>], shots add|list|remove, delete|restore|archive|unarchive|purge <id> --rev <planRev>, copy <id> --rev <planRev> -, move <id> --to <project> --rev <planRev>, resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], budget <id> <dollars> [--rev <planRev>], list, review <id> [--rev <planRev>] --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <findings> accept|defer|decline|open [<reason file>] [--round <n> [--decided <counts>]], gate <id>, preflight <id> [--rev <planRev>] or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed] [--queue], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

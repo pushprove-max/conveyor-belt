@@ -113,7 +113,7 @@ t_rellimitturn() {
   sleep 60 & local c1=$!; echo "$c1" > "$STUB/card1" # sleep: the stand-in process of #1's card in flight, which the turns must leave running; killed below
   export CONVEYOR_OVERLAP_CMD='p=$(cat); n=$(sed -n "/^# The queued issues$/{n;p;q}" <<<"$p" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"
     [ "$n" != "#21" ] || bash "'"$SRC"'/conveyor.sh" release-run stop >> "$STUB/stop.out" 2>&1; echo NONE'
-  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; pushmid() { :; }; c1=$(cat "$STUB/card1"); s1=$(p_started "$c1"); mine[$c1]="c1-1 1"
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; c1=$(cat "$STUB/card1"); s1=$(p_started "$c1"); mine[$c1]="c1-1 1"
     asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json"); runs() { p_alive "$c1" "$s1" && ! p_stopped "$c1" && [ "${mine[$c1]:-}" = "c1-1 1" ]; }
     for t in 1 2; do waits="" picked=""; turnpick || :; wait; echo "turn $t: waits=$waits"; done; runs && echo "c1-1 runs"; freeze "$c1" > /dev/null; runs && echo "frozen c1-1 runs"'
   kill -KILL "$c1" 2>/dev/null; [ "$(tr '\n' ' ' < "$STUB/judged" 2>/dev/null)" = '#21 #5 ' ] && jq -e '(.waitStopped | type) == "string"' "$RUN" > /dev/null \

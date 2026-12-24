@@ -217,7 +217,7 @@ splitcomment() { # <size json> <split json> <note> <owned json>
        | map("- D\(.d) (\($s.doneWhen[.d - 1] | .[0:160])): \(.n)") | join("\n"))' <<<"$2"
 }
 SPLITRETRY='Answer again with one JSON object. Correct that fault and keep what was right. A slice that covers no Done-when item of the issue is not allowed: put its work in the slice that needs it.'
-# Sums two splitcall() usage objects ($1: first, caller's use: second) into the caller's use, reusing jq/tryfold.jq's
+# Sums two askuse() objects ($1: first, caller's use: second) into the caller's use, reusing jq/tryfold.jq's
 # add2() and addusage() so usage.cost is kept only when both calls report a cost.
 splituseadd() {
   local defs

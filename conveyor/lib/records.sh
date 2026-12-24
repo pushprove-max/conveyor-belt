@@ -254,7 +254,7 @@ archsince() { # <cards|retried> <YYYY-MM>
 LANDEDTSV=${STATE%/*}/landed.tsv
 landedall() { [ ! -e "$LANDEDTSV" ] || cat -- "$LANDEDTSV"; }
 # The ended list: the end lines of each card whose lines went to the archive (ENDSEL, lib/archive.sh: its picked,
-# landed, pushed, closed, blocked, split and amend lines, and those that name follow-ups), and its test lines as the Tests
+# landed, relnotes, pushed, closed, blocked, split and amend lines, and those that name follow-ups), and its test lines as the Tests
 # page reads them (ENDTEST), kept live. endedrecs prints it (nothing when there is none; in a snapshot, the copy
 # snapcopy() took with the records', READ_ENDED). The readers that ask whether a card or an issue ended read it beside
 # the live records: the pick (upnext(), lib/pick.sh), the Tests page's pick and its history (testpick(),
@@ -441,11 +441,17 @@ line() { # <card> <issue> <step> <result> [extra json]
   local x=${5:-} p=null w='[]' tf='' m; [ -n "$x" ] || x='{}'
   # A session's reply is kept with each term of the host's terms file made [private] (termmask()), before the reason
   # is cut: the pull request body and the comments made from the line then pass the privacy check (#1988: a build
-  # reply named a term, and every push failed to update the landing pull request until its merge). Nothing is masked
-  # when the mask fails (as with fields that are not one object): gh_write's check still refuses the term.
+  # reply named a term, and every push failed to update the landing pull request until its merge). Release notes
+  # go straight to the snapshot, so keep only a failure if masking fails. Other replies still face gh_write's check.
   [ ! -e "$HOST" ] || tf=$(termsfile)
-  [ -z "$tf" ] || ! m=$(printf '%s' "$x" | jq -c --arg r "$4" '{result: $r} * .' 2>/dev/null \
-    | termmask "$tf" doneLines doneWhenItems reason result 2>/dev/null) || [ -z "$m" ] || x=$m
+  if [ -n "$tf" ]; then
+    if m=$(printf '%s' "$x" | jq -c --arg r "$4" '{result: $r} * .' 2>/dev/null \
+      | termmask "$tf" doneLines doneWhenItems reason result releaseNotes 2>/dev/null) && [ -n "$m" ]; then
+      x=$m
+    elif [ "$3" = relnotes ]; then
+      x=$(jq -c 'del(.releaseNotes) | .result = "failed" | .reason = "The privacy check for the release notes failed."' <<<"$x") || return 1
+    fi
+  fi
   [ -z "${PICK:-}" ] || [ "${PICKCARD:-}" != "$1" ] || p=$PICK
   # The waits noted since the card's last line (lib/waits.sh: of a wait open, its ended seconds); a line that holds none (HOLDSWAITS) leaves them for the next line.
   # A start line has reloadSec: the seconds its code reload took (began(), lib/card.sh), 0 from a writer with no reload.
@@ -566,6 +572,7 @@ record() { # <card> <issue> <step> <result> [extra json]
     [ "$rc" != 0 ] || { case $3 in landed | closed | blocked) codeoff "$1" ;; esac; outkeep "$1" "$3" "$l"; return 0; } # codeoff: append() ran in locked's subshell, CODE is this shell's
     why="the append failed twice, a second apart (exit $rc): $(recwhy "$RECERR")"; [ "$rc" != 3 ] || why="the line was written, but the sync to disk failed: $(recwhy "$RECERR" 'synced')"; } # the sync's own line (ondisk(), pylib/tables.py), not a cache warning state.py prints after it
   echo "conveyor: cannot record $1 $3: ${why:=building the line gave no line}" >&2
+  [ "$3" != relnotes ] || return 1 # The commit has landed. A missing note cannot block it.
   [ "$3" = blocked ] || [ ! -d "$CARDS/$1" ] || block "$1" "$2" "$CARDS/$1" "conveyor: the engine could not write the $3 line of this card to the card records: $why"
   exit 1
 }
@@ -586,7 +593,7 @@ stepsusd() {
 # What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions, reviews
 # and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
 # nothing, so it leaves no total unpriced), the judge calls of a grown change (grown lines: growcheck(), lib/slices.sh)
-# and of the fast resolver (fit lines: fitrec(), lib/claim.sh), each with a usage as a warm line or with unread (a call
+# and of the fast resolver (fit lines: fitrec(), lib/claim.sh), hidden tests and release notes, each with usage or unread (a call
 # whose usage could not be read, so the total is unpriced), their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
 # bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at
 # the rate of the day of its line (its time, which a blocked line's step and a judge call take from it; a review's judge call takes the time of the card's judge line right before the review line, as the snapshot dates it). The issue's
@@ -621,7 +628,7 @@ SPENTSTEPS='reduce (.[] | objects) as $x ({j: {}, out: []}; ($x.card | tostring)
   | (if $p != null and ($pair | not) and ($p | has("sec")) then .out += [{step: "judge", model: $p.model, usage: $p.usage, tokens: $p.tokens, time: $p.time}] else . end)
   | .j |= (del(.[$c]) | if $x.step == "judge" and $x.of == "review" then .[$c] = $x else . end)
   | ([$x | .time as $t
-    | (if (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+    | (if (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit", "hiddenauthor", "relnotes")) and (.usage | type) == "object") or ((.step | IN("grown", "fit", "hiddenauthor", "relnotes")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
     | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: (if $pair and $p != null then $p.time else $t end)})]) as $em
   | .out += $em) | .out + [.j[] | select(has("sec")) | {step: "judge", model, usage, tokens, time}]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the

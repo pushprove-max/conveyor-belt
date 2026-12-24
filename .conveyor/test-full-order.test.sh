@@ -42,6 +42,8 @@ check serial 'a b c d e f g h'
 py=$tmp/py po=$tmp/pyout
 mkdir -p "$po" "$py/.conveyor" "$py/conveyor/tools" "$py/conveyor/pylib/tests/foreman" "$py/conveyor/pylib/foreman/tests" "$py/pylib"
 cp "$here/test-full.sh" "$here/test-file.sh" "$here/test-share.sh" "$py/.conveyor/"
+mkdir -p "$py/conveyor/lib"
+cp "$here/../conveyor/lib/portable.sh" "$py/conveyor/lib/"
 cp "$here/../conveyor/tools/testtime.sh" "$py/conveyor/tools/"
 cd "$py"
 git init -q
@@ -243,7 +245,7 @@ if command -v taskset >/dev/null; then
 
   # Missing taskset (as on macOS): only CONVEYOR_WORKER_THREADS is set, with no warning line.
   mkdir -p "$bpo/notaskset"
-  for tool in bash git jq awk sed grep sort wc mktemp rm chmod mkdir cp cat node timeout mkfifo touch find df stat tr dirname env flock sleep ls readlink printf head tail; do
+  for tool in bash git jq awk sed grep sort wc mktemp rm chmod mkdir cp cat node timeout mkfifo touch find df du stat tr dirname env flock sleep ls readlink printf head tail; do
     p=$(command -v "$tool" 2>/dev/null || true)
     [ -n "$p" ] && [[ $p == /* ]] && ln -sf "$p" "$bpo/notaskset/$tool"
   done

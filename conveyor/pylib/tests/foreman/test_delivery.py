@@ -34,6 +34,14 @@ from pylib.foreman import (
 from pylib.tests.foreman.interactive_fixture import Interactive
 
 
+def limit(seconds):
+    """Scale the timeout by the test run's load factor."""
+    factor = subprocess.check_output(
+        ["bash", "-ec", ". lib/portable.sh; . lib/loadfactor.sh; loadfactor"], cwd=common.CODE, text=True
+    )
+    return seconds * float(factor)
+
+
 class Delivery(Interactive):
     def setUp(self):
         super().setUp()
@@ -52,7 +60,7 @@ class Delivery(Interactive):
         os.environ.pop("CONVEYOR_FOREMAN_SESSION_PID", None)
         # Only a separate claim process proves the waiter survives its exit with the caller's PID.
         out = subprocess.check_output(["bash", common.FHERE + "/foreman.sh", "claim", "s1"],
-                                      cwd=common.CONVEYOR_MAIN, text=True, timeout=20)
+                                      cwd=common.CONVEYOR_MAIN, text=True, timeout=limit(20))
         path = Path(common.FD, "waiter.pid")
         pid, _, session, sid = path.read_text().splitlines()[0].split()
         self.addCleanup(common_claim._waiter_end, "", pid, sid)
@@ -75,7 +83,7 @@ class Delivery(Interactive):
         payload = json.dumps({"session_id": "s1", "cwd": common.CONVEYOR_MAIN})
         # Run the bridge directly so the launcher's pin check cannot mask a state write.
         out = subprocess.check_output(["bash", bridge, "SessionStart"], input=payload, text=True,
-                                      env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD), timeout=10)
+                                      env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD), timeout=limit(10))
         self.assertEqual(json.loads(out), {})
         self.assertFalse(Path(common.FD).exists())
 
@@ -84,7 +92,7 @@ class Delivery(Interactive):
         bridge = Path(common.FHERE).parents[1] / "hooks/opencode-hook.sh"
         payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN})
         out = subprocess.check_output(["bash", bridge, "start"], input=payload, text=True,
-                                      env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD), timeout=10)
+                                      env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD), timeout=limit(10))
         self.assertEqual(out, "")
         self.assertFalse(Path(common.FD).exists())
 
@@ -98,7 +106,7 @@ class Delivery(Interactive):
         def hook(action, **fields):
             payload = dict(session_id="ses_one", cwd=common.CONVEYOR_MAIN, session_pid=os.getpid(), **fields)
             return subprocess.check_output([launcher, action], input=json.dumps(payload), cwd=self.t,
-                                           text=True, timeout=15)
+                                           text=True, timeout=limit(15))
 
         self.assertIn("This session is now the Foreman", hook("start"))
         self.assertIn("Foreman", hook("prompt", prompt="Take on the Foreman role!"))
@@ -123,7 +131,7 @@ class Delivery(Interactive):
         def hook(action, sid="ses_one", **fields):
             payload = dict(session_id=sid, cwd=common.CONVEYOR_MAIN, session_pid=os.getpid(), **fields)
             return subprocess.run(["bash", bridge, action], input=json.dumps(payload), capture_output=True,
-                                  text=True, timeout=15, check=False)
+                                  text=True, timeout=limit(15), check=False)
 
         self.assertEqual(hook("wait", "other").returncode, 0)
         wake = hook("wait")
@@ -147,7 +155,7 @@ class Delivery(Interactive):
         def hook(event, **fields):
             payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         start_reply = hook("SessionStart")
         self.assertNotIn("systemMessage", start_reply)
@@ -197,7 +205,7 @@ class Delivery(Interactive):
         def invoke(event="PostToolUse", sid="s1"):
             subprocess.run([worker, "-c", '"$0" "$1"; exit $?', launcher, event], check=True,
                            input=json.dumps({"conversationId": sid, "cwd": common.CONVEYOR_MAIN}),
-                           cwd=self.t, start_new_session=True, text=True, timeout=10)
+                           cwd=self.t, start_new_session=True, text=True, timeout=limit(10))
             return record.read_text().splitlines()[0].split()
 
         first = invoke()
@@ -230,7 +238,7 @@ class Delivery(Interactive):
         # Only the installed SessionStart command exercises the root conversation filter and registry together.
         def start_profile(parent=""):
             payload = {"conversationId": "s1", "cwd": common.CONVEYOR_MAIN, "parentConversationId": parent}
-            subprocess.check_output([launcher, "SessionStart"], input=json.dumps(payload), text=True, timeout=30,
+            subprocess.check_output([launcher, "SessionStart"], input=json.dumps(payload), text=True, timeout=limit(30),
                                     env=dict(os.environ, ANTIGRAVITY_APP_DATA_DIR=str(alias),
                                              ANTIGRAVITY_ROOT_CONVERSATION_ID=""))
             return json.loads(registry.read_text())
@@ -253,7 +261,7 @@ class Delivery(Interactive):
         registry.write_text(invalid)
         # The installed hook must keep diagnostics out of the SessionStart reply.
         result = subprocess.run(
-            [launcher, "SessionStart"], check=True, capture_output=True, text=True, timeout=30,
+            [launcher, "SessionStart"], check=True, capture_output=True, text=True, timeout=limit(30),
             input=json.dumps({"conversationId": "s1", "cwd": common.CONVEYOR_MAIN}),
             env=dict(os.environ, ANTIGRAVITY_APP_DATA_DIR=self.t, ANTIGRAVITY_ROOT_CONVERSATION_ID=""),
         )
@@ -272,7 +280,7 @@ class Delivery(Interactive):
             payload = dict(conversationId=sid, cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
                                                       env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=root),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         start_reply = hook("SessionStart", root="s1", rootConversationId="s1")
         self.assertIn("Foreman", start_reply["injectSteps"][0]["systemMessage"]["systemMessage"])
@@ -372,7 +380,7 @@ class Delivery(Interactive):
         # Only the public command exercises project routing and the real consumer's process exit.
         wake = subprocess.check_output(["bash", common.ENGINE, "foreman", "wait", "--session", "s1"],
                                        env=dict(os.environ, CONVEYOR_MAIN=common.CONVEYOR_MAIN),
-                                       cwd=common.CONVEYOR_MAIN, text=True, timeout=15)
+                                       cwd=common.CONVEYOR_MAIN, text=True, timeout=limit(15))
         self.assertEqual(wake, "idle wake\n")
         prompt = hook("PreInvocation", invocationNum=0, lastUserInput="hello")
         message = prompt["injectSteps"][0]["systemMessage"]["systemMessage"]
@@ -494,18 +502,18 @@ class Delivery(Interactive):
                     raw = subprocess.check_output(
                         [launchers[cli], "SessionStart"], input=json.dumps(payload),
                         env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=""),
-                        cwd=self.t, text=True, timeout=30,
+                        cwd=self.t, text=True, timeout=limit(30),
                     )
                     ctx = json.loads(raw)["injectSteps"][0]["systemMessage"]["systemMessage"]
                 elif cli == "codex":
                     payload = {"session_id": "res-codex", "cwd": str(wt), "source": "startup"}
                     raw = subprocess.check_output([launchers[cli], "SessionStart"], input=json.dumps(payload),
-                                                  cwd=self.t, text=True, timeout=30)
+                                                  cwd=self.t, text=True, timeout=limit(30))
                     ctx = json.loads(raw)["hookSpecificOutput"]["additionalContext"]
                 else:
                     payload = {"session_id": "ses_res", "cwd": str(wt), "session_pid": os.getpid()}
                     ctx = subprocess.check_output([launchers[cli], "start"], input=json.dumps(payload),
-                                                  cwd=self.t, text=True, timeout=30)
+                                                  cwd=self.t, text=True, timeout=limit(30))
                 self.assertEqual(git(wt, "rev-parse", "HEAD"), c2)
                 self.assertEqual((wt / "README.md").stat().st_mode & 0o222, 0)
                 for expected in (
@@ -531,7 +539,7 @@ class Delivery(Interactive):
         compact_raw = subprocess.check_output(
             [launchers["codex"], "SessionStart"],
             input=json.dumps({"session_id": "res-compact", "cwd": str(wt), "source": "compact"}),
-            cwd=self.t, text=True, timeout=30,
+            cwd=self.t, text=True, timeout=limit(30),
         )
         compact_ctx = json.loads(compact_raw)["hookSpecificOutput"]["additionalContext"]
         self.assertEqual(git(wt, "rev-parse", "HEAD"), c1)
@@ -596,7 +604,7 @@ class Delivery(Interactive):
         claude_direct = subprocess.check_output(
             ["bash", research_sh, "start"],
             input=json.dumps({"source": "compact", "cwd": str(wt)}),
-            env=direct_env, text=True, timeout=30,
+            env=direct_env, text=True, timeout=limit(30),
         )
         self.assertIn("Bash runs in a sandbox", claude_direct)
         self.assertIn("Shell commands can reach the network", claude_direct)
@@ -640,7 +648,7 @@ class Delivery(Interactive):
                        "continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
             bridge = Path(common.FHERE).parents[1] / "hooks/agy-hook.sh"
             out = subprocess.check_output(["bash", bridge, "Stop"], env=delivery._env(),
-                                          input=json.dumps(payload), text=True, timeout=30)
+                                          input=json.dumps(payload), text=True, timeout=limit(30))
             self.assertEqual(json.loads(out), {"decision": ""})
             self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["still pending\n"])
 

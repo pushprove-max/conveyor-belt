@@ -56,6 +56,7 @@ share_init() {
   [[ $SHARE =~ ^[1-9][0-9]{0,6}$ ]] || { echo "the host file's testTmpMB ($host) is '$SHARE', or the file cannot be read: it must be a whole number of MB from 1"; return 1; }
   [[ $SHARE_WAIT =~ ^(0|[1-9][0-9]{0,6})$ ]] || { echo "the host file's testTmpWaitSec ($host) is '$SHARE_WAIT', or the file cannot be read: it must be a whole number of seconds"; return 1; }
   LIMKB=$((SHARE * 1024))
+  RESERVEKB=$LIMKB SHARE_TIMES=''
   SPACE=$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $NF }'); SPACE=${SPACE:-$1}
   # The shares folder (share_others): shares/ in the machine's test slots' folder (conveyor/lib/slots.sh,
   # the library CONVEYOR_TEST_SLOTS names, else the checkout's), found here, as a serial suite reads no slots; empty
@@ -121,16 +122,50 @@ share_others() {
   echo "$n"
 }
 
-# share_noroom <folder> <n> [<KB>]: why a file cannot start under <folder> while <n> other files of the run still run,
-# printed, or exit 1 when it can: the space this user can still write there must hold a share for each of them (each
-# may grow to its share), its own share (LIMKB) for the file, one kept for the belt and <KB> (0), the shares other
-# files hold there, of this run or of another (share_take).
+# share_plan <file>: one times record across worktrees, newest ten runs (end time and peak KB).
+# A batch has one folder for many files and no per-file measurement.
+share_plan() {
+  local key peak
+  RESERVEKB=$LIMKB SHARE_TIMES=''
+  [ -n "$SHARE_DIR" ] && [ -n "$1" ] || return 0
+  # A custom slots library need only supply the slot functions.
+  # shellcheck source=conveyor/lib/portable.sh
+  declare -F p_sha256 > /dev/null || . "${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh" || return 1
+  key=$(printf '%s' "$1" | p_sha256) || return 1
+  SHARE_TIMES=$SHARE_DIR/times.$key
+  [ -e "$SHARE_TIMES" ] || return 0
+  peak=$(awk -F '\t' '
+    NF != 2 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || length($2) > 15 || NR > 10 {
+      print FILENAME ": invalid temp measurement at line " NR > "/dev/stderr"; exit 1
+    }
+    $2 > peak { peak = $2 }
+    END { if (!NR) exit 1; printf "%.0f", peak + 0 }
+  ' "$SHARE_TIMES") || { echo "cannot read temp history for $1 from $SHARE_TIMES" >&2; return 1; }
+  RESERVEKB=$((peak * 2))
+  [ "$RESERVEKB" -ge $((128 * 1024)) ] || RESERVEKB=$((128 * 1024))
+  [ "$RESERVEKB" -le "$LIMKB" ] || RESERVEKB=$LIMKB
+}
+
+# A partial run uses the whole file's reservation but must not displace its peaks.
+share_partial() { SHARE_TIMES=''; }
+
+# Serialize concurrent finishes. Readers see a complete record even while another run updates it.
+share_record() (
+  local next
+  exec 9>> "$SHARE_DIR/lock" && flock -w 60 9 || return 1
+  next=$(mktemp "$SHARE_TIMES.XXXXXX") || return 1
+  trap 'rm -f "$next"' EXIT
+  if [ -e "$SHARE_TIMES" ]; then tail -n 9 "$SHARE_TIMES" > "$next" || return 1; fi
+  printf '%s\t%s\n' "$EPOCHSECONDS" "$1" >> "$next" && mv "$next" "$SHARE_TIMES"
+)
+
+# share_noroom <folder> <running KB> [<other KB>]: keep one full share for the belt.
 share_noroom() {
   local f o=${3:-0} need
-  need=$((($2 + 1) * SHARE * 1024 + LIMKB + o))
+  need=$((LIMKB + RESERVEKB + $2 + o))
   f=$(share_free "$1") || { echo "the free space under $SPACE could not be read (df), so it is not known to hold the file's share"; return 0; }
   [ "$f" -lt "$need" ] || return 1
-  echo "$((f / 1024)) MB is free to this user under $SPACE (its free space, or what is left of the user's quota there when that is less), and it needs $((need / 1024)) MB there: a share (the host file's testTmpMB, $SHARE MB) for each of the $2 file(s) running, one for it and one kept for the belt$([ "$o" = 0 ] || echo ", and $((o / 1024)) MB for the other files that run there (of this run or of another: a suite, a card's test step)")"
+  echo "$((f / 1024)) MB is free to this user under $SPACE (its free space, or what is left of the user's quota there when that is less), and it needs $(((need + 1023) / 1024)) MB there: $(((RESERVEKB + 1023) / 1024)) MB for this file, $SHARE MB kept for the belt (the host file's testTmpMB) and $((($2 + o + 1023) / 1024)) MB for running files"
 }
 
 # share_take <temp folder>: takes the share of the file that runs in <temp folder>, a file of the shares folder
@@ -196,7 +231,7 @@ share_room() {
     o=$(share_others "$1")
     if ! SHARE_WHY=$(share_noroom "$1" 0 "$o"); then
       { SHARE_RES=$(mktemp "$d/r.XXXXXX") && exec {SHARE_FD}>> "$SHARE_RES" && flock "$SHARE_FD" \
-        && printf '%s\t%s\t%s\n' "$LIMKB" "$SPACE" "$1" > "$SHARE_RES"; } 2>/dev/null \
+        && printf '%s\t%s\t%s\n' "$RESERVEKB" "$SPACE" "$1" > "$SHARE_RES"; } 2>/dev/null \
         || { SHARE_WHY="its share could not be kept in $d"; exec {l}>&-; return 1; }
       exec {l}>&-; return 0
     fi
@@ -251,18 +286,21 @@ share_quotanote() {
 # share or more, as the size limit (ulimit -f, share_run) caps one file but not many: TERM to it and its children,
 # KILL 10 s later. It first stops the file (STOP, a builtin) and lets it go on (CONT) only once the TERM is sent: the
 # pkill that finds its children reads every process, 0.2 s and more on a busy machine, and a file wrote two shares in
-# that time. <mark> keeps the folder's size then, for share_run's reason. It looks once the file has started and
+# that time. <mark> records each new peak for share_run, even if the test removes its files. It looks once the file has started and
 # then every 0.1 s: a look each 1 s let a file write a share and more before the first look (#1394). It first closes
 # every descriptor from 3 up it inherited: its `sleep` runs on for up to 0.1 s after share_run kills it, and held the
 # test file's slot (the lock its worker inherits, conveyor/lib/slots.sh) that long, so the suite's next file waited.
 share_guard() {
-  local p='' k f
+  local p='' k f peak=0
   for f in /dev/fd/*; do f=${f##*/}; [[ $f =~ ^[0-9]+$ ]] && [ "$f" -ge 3 ] && eval "exec $f>&-" 2>/dev/null; done
   while :; do
     if [ -n "$p" ] || read -r p < "$2"; then
       k=$(du -sk "$1"); k=${k%%[[:space:]]*}
+      if [ "${k:-0}" -gt "$peak" ]; then
+        echo "$k" >> "$3" && peak=$k
+      fi
       if [ "${k:-0}" -ge "$LIMKB" ]; then
-        kill -STOP "$p"; echo "$k" > "$3"; pkill -TERM -P "$p"; kill -TERM "$p"; kill -CONT "$p"
+        kill -STOP "$p"; pkill -TERM -P "$p"; kill -TERM "$p"; kill -CONT "$p"
         sleep 10; pkill -KILL -P "$p"; kill -KILL "$p"; return 0
       fi
     fi
@@ -299,7 +337,7 @@ share_guard() {
 # conveyor/lib/testrun.sh). The file did not start, so a run again that passes it does not make it flaky.
 SHARE_NOSTART=75
 share_run() (
-  local label=$1 ft=$2 g c='' k st o f pr; shift 2
+  local label=$1 ft=$2 g c='' k st o f pr peak sample; shift 2
   mkdir "$ft" || { echo "$label did not start: its temp folder $ft could not be made"; return "$SHARE_NOSTART"; }
   trap 'rm -rf "$ft"; exit 143' TERM INT HUP
   share_take "$ft" || { echo "$label did not start: $SHARE_WHY"; rm -rf "$ft"; [ -z "$SHARE_NOROOM" ] && return 1
@@ -317,7 +355,20 @@ share_run() (
       NR == 2 || NR == 4 { n[NR] = c($1) + c($2) } END { printf "%.1f\n", n[4] - n[2] }' "$ft.cpu" > "$SHARE_CPU"; rm -f "$ft.cpu"; } 2>/dev/null
   [ "$st" != "$SHARE_NOSTART" ] || st=1
   kill "$g" 2>/dev/null; wait "$g" 2>/dev/null
-  k=$(du -sk "$ft" 2>/dev/null | cut -f1); [ ! -s "$ft.over" ] || read -r k < "$ft.over"
+  k=$(du -sk "$ft"); k=${k%%[[:space:]]*}
+  if ! [[ $k =~ ^[0-9]+$ ]]; then
+    echo "$label could not measure its temp folder $ft with du"; st=1
+  else
+    peak=$k
+    if [ -s "$ft.over" ]; then
+      while read -r sample; do [ "$sample" -le "$peak" ] || peak=$sample; done < "$ft.over"
+    fi
+    # Only the final size overlaps the checkout files counted below.
+    [ "$peak" -lt "$LIMKB" ] || k=$peak
+    if [ -n "$SHARE_TIMES" ] && ! share_record "$peak"; then
+      echo "$label could not write its temp history to $SHARE_TIMES"; st=1
+    fi
+  fi
   # The files new in the checkout ($PWD, its .git and the folder <folder> is in left out) since the command started:
   # the size limit kills only the command that writes, so a test whose last command passes exits 0 with a file cut at
   # its share there, and a test can write many files there that each stay under the limit (#1394).

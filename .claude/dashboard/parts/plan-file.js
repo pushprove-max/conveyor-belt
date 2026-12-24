@@ -214,18 +214,22 @@
     return parts.join(' · ');
   }
   // Summarizes the current preflight result (already filtered by currentPreflight) for plan p and its batch b (from batchOf).
-  function preflightSummary(p, b, pre, yes, running = false) {
+  function preflightSummary(p, b, pre, yes, running = false, journal = filingOf(p, b.list.length)) {
     if (p.filing) {
-      const done = p.filing.state === 'done';
-      return { state: 'filed', passed: false, label: 'Run preflight', pill: '', tone: null, summary: '',
+      const { filing, error } = journal;
+      if (error) return { state: 'error', passed: false, label: 'Run preflight', pill: 'Cannot read filing', tone: 'bad', summary: '', title: error };
+      const done = filing.state === 'done', stopped = filing.ended || filing.state === 'stopped';
+      const next = filing.issues.find((j) => j.state !== 'filed')?.at ?? filing.issues.length;
+      const pill = done ? 'Filed' : stopped ? 'Filing stopped' : `Filing ${next} of ${filing.issues.length}`;
+      return { state: 'filed', passed: false, label: 'Run preflight', pill, tone: done ? 'ok' : stopped ? 'warn' : 'info', summary: '',
         title: done ? 'This batch is already filed.' : 'Filing has already started.' };
     }
     if (running) {
-      return { state: 'running', passed: false, label: 'Running preflight…', pill: '', tone: null, summary: '',
+      return { state: 'running', passed: false, label: 'Running preflight…', pill: 'Checking', tone: 'info', summary: '',
         title: 'Running preflight checks on this batch.' };
     }
     if (!pre) {
-      return { state: 'idle', passed: false, label: 'Run preflight', pill: '', tone: null, summary: '',
+      return { state: 'idle', passed: false, label: 'Run preflight', pill: 'Not checked', tone: 'info', summary: '',
         title: b.refused ? 'Run preflight to see why the batch validator refused this batch.'
           : 'Check batch format, Benefit lines, mockup references, and dependencies without creating GitHub issues.' };
     }
@@ -521,10 +525,12 @@
     const box = root.querySelector('#plan-file-preview');
     if (!box) return () => {};
     const top = box.scrollTop, plan = box.dataset.plan;
+    const menuOpen = root.querySelector('#plan-export')?.open;
     const open = new Set(Array.from(box.querySelectorAll('[data-markdown][open]'), (d) => d.dataset.markdown));
     return () => {
       const now = root.querySelector('#plan-file-preview');
       if (!now || now.dataset.plan !== plan) return;
+      if (menuOpen) root.querySelector('#plan-export').open = true;
       now.querySelectorAll('[data-markdown]').forEach((d) => { d.open = open.has(d.dataset.markdown); });
       now.scrollTop = top;
     };
@@ -729,8 +735,8 @@
     if (summary) row.append(window.PLAN_MD.inline(h, h('div'), summary));
     return row;
   }
-  function preflightBtn(h, api, ps, id, disabled) {
-    const btn = api.button(h, ps.label, ps.passed ? 'btn plan-preflight-btn is-passed' : 'btn plan-preflight-btn', id, disabled, api.preflight);
+  function preflightBtn(h, api, ps, disabled) {
+    const btn = api.button(h, ps.label, ps.passed ? 'btn plan-preflight-btn is-passed' : 'btn plan-preflight-btn', 'plan-preflight', disabled, api.preflight);
     btn.title = ps.title;
     if (ps.state === 'running') btn.setAttribute('aria-busy', 'true');
     return btn;
@@ -842,7 +848,7 @@
     if (ms.disabled && ms.title) dlBtn.title = ms.title;
     return [copyBtn, dlBtn];
   }
-  function docActions(h, ctx, api, draft, list, g, filing, ps, refused, st, read) {
+  function docActions(h, ctx, api, draft, list, st, read) {
     const p = api.plan, actions = h('div', 'plan-bar-row');
     const draftBtn = api.button(h, draft.label, draft.primary ? 'btn btn-ok' : 'btn btn-quiet', 'plan-rv-draft',
       Boolean(draft.why), () => api.draft(p));
@@ -852,34 +858,25 @@
     const reviewWhy = window.PLAN_REVIEW.reviewDrawerWhy(p);
     const review = api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', Boolean(reviewWhy), api.review);
     if (reviewWhy) review.title = reviewWhy;
-    actions.append(review, ...markdownActions(h, api, st, read));
+    const menu = h('details');
+    menu.id = 'plan-export';
+    menu.append(h('summary', 'btn btn-quiet', 'Export'), ...markdownActions(h, api, st, read));
+    actions.append(review, menu);
     if (p.issueNum) {
       actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
     }
-    if (!draft.primary) {
-      if (ps.state === 'failed') actions.append(ctx.chip(ps.pill, ps.tone));
-      actions.append(preflightBtn(h, api, ps, 'plan-preflight', api.busy || !(list.length || refused) || Boolean(filing)));
-      actions.append(fileBtnEl(h, api, g, filing, Boolean(api.noRelease)));
-      const qBtn = fileQueueBtnEl(h, api, g, filing, Boolean(api.noRelease));
-      if (qBtn) actions.append(qBtn);
-    }
     return { actions, review };
   }
-  function documentEl(h, ctx, api, list, g, filing, ps, refused, draft, st, read) {
+  function documentEl(h, ctx, api, list, draft, st, read) {
     const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
     const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan');
     if (p.issueNum) label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
-    const { actions, review } = docActions(h, ctx, api, draft, list, g, filing, ps, refused, st, read);
+    const { actions, review } = docActions(h, ctx, api, draft, list, st, read);
     title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
     head.append(title, actions);
     section.append(head);
     if (p.unappliedCount > 0) section.append(window.PLAN_REVIEW.redraftRowEl(h, ctx, api, (el, s) => fill(ctx, el, s), draft));
-    if (!draft.primary && !filing && ps.passed) {
-      const bar = h('div', 'plan-preflight-summary');
-      bar.append(ctx.chip(ps.pill, ps.tone), fill(ctx, h('span'), preflightLine(g, ps)));
-      section.append(bar);
-    }
     if (typeof p.draftRepair === 'string' && p.draftRepair.trim()) {
       const bar = h('div', 'plan-preflight-summary plan-draft-repair');
       bar.append(ctx.chip('Draft repaired', 'info'), fill(ctx, h('span'), p.draftRepair.trim()));
@@ -904,28 +901,61 @@
     section.append(...list.map((x) => taskRowEl(h, ctx, x)));
     return section;
   }
+  function busyReason(api, st, ps) {
+    if (api.read.failed) return api.read.failed;
+    if (api.read.readOnly) return 'This plan is read only.';
+    if (st.running) return ps.label;
+    return api.plan.live || api.dr.busy ? 'Wait for the current plan action to finish.' : 'The project is no longer on this Board.';
+  }
+  function filingBar(h, ctx, api, st, b, f, draft, result) {
+    const p = api.plan, { list, refused } = b, { filing } = f;
+    const g = gate(p, st, undefined, Boolean(api.noRelease));
+    const ps = preflightSummary(p, b, result, st.yes, Boolean(st.running), f);
+    const pre = h('div', 'plan-file-pre plan-bar-row');
+    const check = preflightBtn(h, api, ps, api.busy || !(list.length || refused) || Boolean(p.filing));
+    pre.append(ctx.chip(ps.pill, ps.tone), check);
+    const reasons = [preflightLine(g, ps)];
+    if (api.busy) reasons.push(busyReason(api, st, ps));
+    if (check.disabled) {
+      if (filing && !g.why) reasons.push(ps.title);
+      check.setAttribute('aria-describedby', 'plan-file-reason');
+    }
+    if (!draft.primary) {
+      const file = fileBtnEl(h, api, g, filing, api.noRelease);
+      const queue = fileQueueBtnEl(h, api, g, filing, api.noRelease);
+      pre.append(file);
+      if (queue) pre.append(queue);
+      if (!filing) pre.append(h('small', 'board-from', 'Held issues wait for release in Queue. File and queue releases eligible issues after filing.'));
+      if (queue || (filing?.queue && !filing.queued)) reasons.push(g.queueWhy);
+      for (const btn of [file, queue]) {
+        if (btn?.disabled) btn.setAttribute('aria-describedby', 'plan-file-reason');
+      }
+    }
+    const reason = fill(ctx, h('small', 'board-from plan-preflight-summary'), reasons.filter(Boolean).join(' '));
+    reason.id = 'plan-file-reason';
+    pre.append(reason);
+    return pre;
+  }
   function el(h, ctx, api) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
-    const g = gate(p, st, undefined, Boolean(api.noRelease)), result = currentPreflight(p, st.pre), ps = preflightSummary(p, b, result, st.yes, Boolean(st.running));
+    const result = currentPreflight(p, st.pre);
     const draft = window.PLAN_REVIEW.draftAction(p, api.busy, list.length, filing), section = h('section', 'plan-stage');
     section.id = 'plan-document-view';
     const read = list.length ? readSource(api, st, list.length) : null;
-    section.append(documentEl(h, ctx, api, list, g, filing, ps, refused, draft, st, read));
+    section.append(documentEl(h, ctx, api, list, draft, st, read));
     if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     const revChip = ctx.chip(`rev ${p.planRev}`, 'info');
     revChip.title = `Revision ${p.planRev} of this plan`;
-    head.append(h('h2', 'board-head', 'Issues'), revChip);
+    const heading = h('h2', 'board-head', 'Issues');
+    heading.id = 'plan-file-heading';
+    heading.tabIndex = -1;
+    head.append(heading, revChip);
     box.append(head);
     [error, f.error].filter(Boolean).forEach((e) => box.append(ctx.chip(e, 'bad')));
+    box.append(filingBar(h, ctx, api, st, b, f, draft, result));
     if (result && !result.ok && !filing) box.append(refusalEl(h, ctx, api, result.text));
-    const pre = h('div', 'plan-file-pre');
-    pre.append(preflightBtn(h, api, ps, draft.primary ? 'plan-preflight' : 'plan-preflight-preview',
-      api.busy || !(list.length || refused) || Boolean(filing)));
-    const line = preflightLine(g, ps);
-    if (line) pre.append(fill(ctx, h('small', 'board-from'), line));
-    box.append(pre);
     const multiDeps = batchHasDepRefs(list), visibleRule = visibleRuleOf(api.d);
     if (filing) box.append(receiptEl(h, ctx, api, filing, list, multiDeps));
     if (list.length) {

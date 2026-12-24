@@ -198,7 +198,7 @@ t_roomrefuseonce() {
   cp "$STUB/issues.json" "$d/issues-one.json" || fail "could not save stub issues"
   # shellcheck disable=SC2016 # expanded inside serveeng
   out=$(RR_PID=$$ RR_STARTED=$started RR_OUT=$d serveeng "$SRC" '
-    nojobs; asked() { cat "$STUB/issues.json"; }; pushdecided() { return 0; }; turnwait() { :; }
+    nojobs; asked() { cat "$STUB/issues.json"; }; turnwait() { :; }
     mkdir -p "$MACH/slots" || exit 1
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:1}'\'' > "$MACH/slots/other-busy.json" || exit 1
     echo "{\"cap\":1}" > "$HOST" || exit 1

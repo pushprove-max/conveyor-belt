@@ -8,6 +8,134 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+
+# Old filing failures lost the whole answer. Replay only that turn, without spending again or replacing later work.
+pl_failed_draft() {
+  reason='the draft fails a check of its filing: missing plan item'
+  pf_generated
+  pl_stubs
+  d=$ST/plans/$PFID
+  r=$d/plan.json
+  jq --arg why "$reason" '.state="failed" | .reason=$why | .run=2 | .draftRun=2
+    | .draftFrom={of:.draftOf, mockup:"ui"} | del(.draftOf)' "$r" > "$r.new" && mv "$r.new" "$r" || fail "record failed turn"
+  pl_draft "$(jq -c '.issues | .[1].body |= sub("Store the plan batch."; "Save it.")' "$T/$CASE/batch.json")"
+  jq -cn --rawfile a "$STUB/pl-answer" --arg why "$reason" '
+    {run:1,kind:"text",text:"```plan\nold\n```\n"}, {run:2,kind:"text",text:$a},
+    {run:2,kind:"end",time:"2020-01-01T00:00:00Z",state:"failed",reason:$why,usd:2.45}' > "$d/events.jsonl" || fail "write failed turn"
+}
+
+# A failed re-draft leaves older files behind. Only a later save must block replay of the CLI output.
+t_planrecoverout() {
+  local d r file reason
+  pl_failed_draft
+  mkdir -p "$d/runs" && jq -Rsc '{type:"item.completed",item:{type:"agent_message",text:.}}' "$STUB/pl-answer" > "$d/runs/2.out" ||
+    fail "write Codex output"
+  # Only the output file holds the answer, so reading events alone cannot pass.
+  jq -c 'select(.kind == "end")' "$d/events.jsonl" > "$d/end" && mv "$d/end" "$d/events.jsonl" || fail "keep end event"
+  touch -t 200001010000 "$d/artifacts/decision/batch" || fail "age batch"
+  for file in plan batch; do
+    touch -t 202101010000 "$d/artifacts/decision/$file" || fail "record later $file"
+    loop plan recover "$PFID" && fail "recovery replaced $file"
+    touch -t 200001010000 "$d/artifacts/decision/$file" || fail "age $file"
+  done
+  pl_check_recovery
+}
+
+# The event stream can still recover a lost draft when the CLI output is gone.
+t_planrecover() {
+  local d r state reason
+  pl_failed_draft
+  rm "$d"/artifacts/decision/{plan,batch} || fail "remove previous draft"
+  for state in 'stopped by plan stop' "the run reached the plan's cap" 'exit 1: interrupted'; do
+    jq --arg w "$state" '.reason=$w | .state=(if ($w | startswith("exit")) then "failed" else "stopped" end)' "$r" > "$r.new" &&
+      mv "$r.new" "$r" || fail "record interruption"
+    loop plan recover "$PFID" && fail "recovered after $state"
+  done
+  jq --arg w "$reason" '.reason=$w | .state="failed"' "$r" > "$r.new" && mv "$r.new" "$r" || fail "restore failed turn"
+  pl_check_recovery
+}
+
+pl_check_recovery() {
+  loop plan recover "$PFID" --rev "$(jq .planRev "$r")" || fail "cannot recover old answer"
+  jq -e '.run == 2 and .state == "done" and .reason == null and .draftOf == .draftFrom.of and
+    any(.draftPoints[]; .kind == "planItem" and .line == 7)' "$r" >/dev/null &&
+    loop plan read-draft "$PFID" | jq -e '(.markdown | contains("Store the plan batch.")) and (.issues[1].body | contains("Save it."))' >/dev/null &&
+    jq -se 'last | .run == 2 and .usd == 2.45' "$d/messages.jsonl" >/dev/null &&
+    [ ! -s "$STUB/pl-args" ] || fail "recovery lost the draft, its points or cost, or started a model"
+}
+
+# A missing plan block lost the answer. Resending must not re-plan or bless a later pick.
+t_planresend() {
+  local d before raw prompt reason
+  pf_generated
+  pl_stubs
+  d=$ST/plans/$PFID
+  before=$(loop plan read-draft "$PFID" | jq -c 'del(.rev)') || fail "cannot read original draft"
+  raw=$'Keep this wording.\n```issues\n[{"title":"Next","body":"Keep me"}]\n```'
+  printf '%s' "$raw" > "$STUB/pl-answer"
+  loop plan draft "$PFID" || fail "cannot start draft"
+  # Only the detached runner saves the answer and publishes the end state.
+  # A done state made the Board announce a draft that could not be read.
+  pl_wait "$PFID" failed
+  jq -es --arg raw "$raw" 'last | .role == "assistant" and .text == $raw and .formatError == "the answer has no plan block"' "$d/messages.jsonl" >/dev/null &&
+    jq -e '.draftRun == .run and .draftPoints[0].kind == "unreadable" and .reason == .draftPoints[0].text
+      and .reason == "The planner\u0027s answer could not be read as a plan"' "$d/plan.json" >/dev/null &&
+    [ "$(loop plan read-draft "$PFID" | jq -c 'del(.rev)')" = "$before" ] ||
+    fail "missing answer, point or previous draft"
+  loop plan preflight "$PFID" > "$T/$CASE/check" 2>&1 && fail "preflight allowed the old draft"
+  grep -qF "could not be read as a plan" "$T/$CASE/check" || fail "wrong preflight refusal: $(cat "$T/$CASE/check")"
+  loop plan pick "$PFID" D1 B || fail "cannot change pick"
+  # The Board's Retry uses resume even though the failed turn saved an assistant line.
+  loop plan resume "$PFID" || fail "cannot retry the unreadable answer"
+  pl_wait "$PFID" failed
+  [[ $(<"$STUB/pl-prompt") == *"the answer has no plan block"$'\n\n'"$raw" ]] ||
+    fail "retry did not ask for a format correction"
+  # A resend with wrong issue fields used to repeat the same prompt on resume.
+  pl_draft '[{"title":"Next","description":"Keep me"}]'
+  loop plan resend "$PFID" --rev "$(pl_rec "$PFID" .planRev)" || fail "cannot resend"
+  pl_wait "$PFID" failed
+  reason=$(pl_rec "$PFID" .reason)
+  [[ $reason == "the batch of the draft is not "* && $(<"$STUB/pl-prompt") == *"title and body"* ]] ||
+    fail "resend omitted issue fields or accepted description: $reason"
+  pl_draft '[{"title":"Next","body":"Keep me"}]'
+  loop plan resume "$PFID" || fail "cannot resume resend"
+  pl_wait "$PFID" 'done'
+  prompt=$(<"$STUB/pl-prompt")
+  [[ $prompt == *"$reason"*"the answer has no plan block"$'\n\n'"$raw" && $prompt != *"Store"* && $prompt != *"Write the plan"* && $prompt != *"Plan stepper"* ]] ||
+    fail "resend lost the reason or sent planning context: $prompt"
+  loop plan list | jq -e '.[0] | .batchFresh == false and all(.draftPoints[]; .kind != "unreadable")' >/dev/null &&
+    loop plan read-draft "$PFID" | jq -e '.issues[0].title == "Next"' >/dev/null ||
+    fail "resend did not replace the draft with its original input snapshot"
+  loop plan resend "$PFID" && fail "resend reused a superseded answer"
+  return 0
+}
+
+pd_editresume() {
+  local input
+  input=$(loop plan read-draft "$PFID" | jq -c '{markdown,issues} | .issues[0].title += " edited"') &&
+    loop plan edit "$PFID" --rev "$(pl_rec "$PFID" .planRev)" - <<<"$input" || fail "edit after failed $1"
+  loop plan resume "$PFID" || fail "edit after failed $1 blocked retry"
+  pl_wait "$PFID" "$2"
+  jq -es 'map(select(.role == "user")) | last.mode == "draft"' "$ST/plans/$PFID/messages.jsonl" >/dev/null ||
+    fail "retry after editing a failed $1 reused the superseded answer"
+}
+
+# Saving an edit cleared the unreadable point but left resume locked in resend mode.
+t_planresendedit() {
+  pf_generated
+  pl_stubs
+  printf 'Missing both blocks' > "$STUB/pl-answer"
+  loop plan draft "$PFID" || fail "cannot start draft"
+  # Only the detached runner writes the assistant line or leaves the resend unanswered.
+  pl_wait "$PFID" failed
+  pd_editresume draft failed
+  pl_draft '[{"title":"Next","description":"Wrong field"}]'
+  loop plan resume "$PFID" || fail "cannot request correction"
+  pl_wait "$PFID" failed
+  pl_draft '[{"title":"Next","body":"Correct field"}]'
+  pd_editresume resend 'done'
+}
 
 # Shared setup for one draft plan p1 with D-01 chosen, mockup ui stored, and issues JSON in $T/$CASE/issues.json.
 pd_setup() {

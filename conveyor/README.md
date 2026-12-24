@@ -321,9 +321,17 @@ cycle, an add to an issue whose card is already running, and a remove of a numbe
 goes turn after turn. A loop that was stopped alone, for example after an update, can leave the processes of its cards
 behind. They hold its run lock, and no loop is over them. When `loop.json` names a loop whose process is gone, the
 next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
-`"loop": false` until that start, as the snapshot does. Each turn calls these functions in this order:
+`"loop": false` until that start, as the snapshot does.
 
-- `turnopen` reads the pack, the machine hold and the control record, and starts the push when one is due. It also
+The loop starts one push worker for the project. A landing, a change to the control record or the end of a push
+wakes it, even during a pick. It checks the files once a second in case it missed a wake. It applies the batch
+and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock. When a restart is
+due, the worker starts no more pushes. The loop keeps picking while a push finishes. The new worker reads the last try
+and the batch hold from the project state.
+
+Each turn calls these functions in this order:
+
+- `turnopen` reads the pack, the machine hold and the control record. It also
   finds the code that a `serve` restarts on.
 - `turnended` blocks each card of the loop that ended without a result or is stuck. When the control record says
   stop, it ends the loop's cards, except a card that has begun to land, to file its follow-ups or to file the slices
@@ -334,11 +342,10 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
 - `turncount` counts the cards that build against the cap, the cards that wait, and the cards in their review or
   Test step, and writes `loop.json`.
 - `turnrestart` runs only when the loop's code is stale and a new script is known. It restarts the loop on the new
-  code, and the new loop adopts the cards in flight. Until the push that runs has ended, the loop of a `serve` that
-  knows its new script goes on picking; the cards it picks then are adopted too, on the code they started with (a loop that runs from a checkout starts them
-  on the checkout's new code). A loop that runs from a checkout also waits until it has run for the time that the
+  code, and the new loop adopts the cards in flight. At restart the loop waits for the worker to finish any push
+  in progress before it loads the new script. A loop that runs from a checkout also waits until it has run for the time that the
   environment variable `CONVEYOR_RESTARTGAP` sets, in seconds (10 minutes when it is not set). Until then it goes on
-  picking, so engine commits that land a few minutes apart cause one restart. Its picks use the jq program files
+  picking and pushing, so engine commits that land a few minutes apart cause one restart. Its picks use the jq program files
   of the commit the loop started on, and each card uses the files of the commit it starts on, so a commit that changes a program file and the code that runs it does not
   stop the picks. When the pick's jq program
   `conveyor/jq/upnext.jq` does not compile on stale code, the loop names that file and its commit, and restarts on the
@@ -360,9 +367,7 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   whereas stopping the machine service (`conveyor.sh machine`) signals the whole process tree including the upkeep job's
   children and can interrupt an in-flight filing. A restart on new code and the end of a `run` wait for the job to end.
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
-  the free slots. It also starts an owed push between its picks: before each pick in `turnpicks`, after a pick for cards
-  with no GitHub issue, and after the same-file check returns. Each mid-turn check uses the same rules as `turnopen` and
-  leaves the held-turn count in `PUSHWAIT` unchanged when no push starts. Each further pick reads the cap again from the control record, stops while a session's API-side
+  the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
@@ -465,13 +470,13 @@ the line failed`, `the append failed twice, a second apart`, or `the line was wr
 the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
 line is `bad`.
 
-When the turn picks nothing, it waits (`turnwait`) until a card, the push or the machine hold's check ends, or until
+When the turn picks nothing, it waits (`turnwait`) until a card or the machine hold's check ends, or until
 the turn's timer ends. `conveyor.sh control` actions that can start or unblock work (`hold`, `release`, `now`, `order`,
 `resume`, `adopt`, `start`, `cap`, `guard`, `guard-5h`, `dep-guard`, `force`, `rules`, `unpin`), `preset apply` and
 `undo`, an unheld `retry`, a ready card added to the queue, a card entering its `land` step or waiting for cap room, and
-the Foreman's filing hooks also end the wait, so the next turn starts at once. A `run` ends at the first turn where none of its cards, pushes, machine hold checks or picks
-is left (`runends`). After its pin moves, with no card or push left, it starts no new machine hold check: it ends when
-the check that runs ends.
+the Foreman's filing hooks also end the wait, so the next turn starts at once. When no card, machine hold check
+or pick remains (`runends`), a `run` waits for the worker to check the last landing and finish any push.
+After its pin moves, with no card or push left, it starts no new machine hold check.
 
 A card with no GitHub issue (a Tests page card or a Foreman card) can be stopped before the loop picks it. `conveyor.sh
 control hold <card id>` holds it, so no turn picks it, and `conveyor.sh control release <card id>` lets the next turn
@@ -527,8 +532,11 @@ check, with a line naming these commands. `conveyor.sh control judge on` switche
 that holds findings before the card acts on it, and marks each finding accepted, declined or outside with a one-line
 reason. It declines a finding only when its proof cannot happen with what the project really
 runs, its claim is wrong, its defect is already fixed on main, or, at a level that `control judge rare` names (below), it is a rare case. A real defect in code that the card neither changed nor broke is never
-declined for that: the judge marks it outside. It becomes an `OUTSIDE:` line of the review, with no fix round for
-this card, and a review with no accepted finding is a GO. When the card lands, each outside finding is filed as a
+declined for that. If it proves that an active Done-when item fails, the judge accepts it and names the item.
+Otherwise the judge marks it outside. A missing confirmation gives accepted findings a fix round even
+when they would go to a list or end the review at P2 or P3. If a GO still lacks a confirmation after the retry,
+the fix session gets the `OUTSIDE:` findings and the missing items, within the usual round limit.
+When the card lands, each remaining outside finding is filed as a
 follow-up of the card, with its level and the card's issue as its parent, as a finding of a last NO-GO is. A card
 at the follow-up depth cap files no follow-up: a P0 or P1 gets a card of its own, which the card's filed
 line does not name. That card goes in the queue, or is filed held with its `Cost to every card:` line when the finding
@@ -557,7 +565,8 @@ the review ends the loop with `new-p2`, and its findings are filed. A review aft
 review with only P3 findings, or a review after the session went cold ends the loop with `new-p2`. This does not occur if another reason ends the loop at that review: `max-reviews` at
 its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
-causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
+causes it, such as a caller the change breaks, or when it proves that an active Done-when item fails.
+For a finding outside the diff, the judge names the changed line or the item. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
 on main, and the reason says which, and why. "Rare case" is no reason to decline, except at a level that `control judge rare` names (below). A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real defect at its level: "only a test gap" and "hypothetical" are no reason to decline it. A change that writes its own copy of a helper, parser, formatter or fact the project already has is a P1 `harm` finding for the judge, as for the reviewer. A style-only copy is a P2 `harm` finding. Each names the canonical file and line and proves it serves the same contract. A thin wrapper that delegates to the canonical implementation is valid. The judge starts the reason of each decline with its kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case` (where the setting allows it), `not this change` or `other`. When a fix makes an accepted finding untrue, the judge declines it with `claim wrong` and states what the fix changed. A finding that repeats an earlier declined one is declined as a repeat, with the earlier kind, when the earlier decline's kind is `claim wrong`, `cannot happen` or `fixed`, or the defect is fixed on main. A repeat is the same claim about the same code with only a value in its proof different (a width, a count, a name, a time). The judge is also given the findings ruled `OUTSIDE` on the cards of the issue. A repeat of one of those, or of a decline of the kind `not this change`, gets its earlier ruling again, and its reason starts with the earlier kind and names the earlier finding by `file:line`. A repeat of a finding declined with another kind, or with no kind, is judged again as a new finding, and so is a finding on lines that a fix round of the card changed after that ruling. A P3 finding (a real but minor defect, such as a
 misleading name or message, a small inconsistency or dead code the change left) is not declined because it causes no
@@ -3226,8 +3235,8 @@ every call. The command returns the action's id once the session has started, or
 
 At most 3 test actions run at once: sessions and runs by hand (`testaction run`, below) together. The command takes
 each ask. When 3 actions run, it keeps the new ask as `queued`. When an action ends, the oldest queued ask starts.
-`conveyor.sh testaction stop <id>` takes a queued ask off without starting it (except a suite plan or pattern scan,
-which use their own `stop` commands); its record says stopped. An ask that
+`conveyor.sh testaction stop <id>` cancels a queued judge, explain, run or debug action.
+Its record says stopped. An ask that
 cannot start (its copy of main cannot be made) is failed, with the reason.
 
 Each action keeps two files in `testactions/` of the state folder, which stay after the session ends:
@@ -3245,9 +3254,10 @@ Each action keeps two files in `testactions/` of the state folder, which stay af
   `[{case, kind, at, reason}]`, `at` the file and line; a line that cannot be read is left out), `pid` while it runs,
   and `reason` for a failed one.
 
-`conveyor.sh testaction stop <id>` stops that one running action, and no other; its record says stopped. It does not
-stop a suite plan or a pattern scan (exit 2): `conveyor.sh testaction suite-plan stop <id>` stops a suite plan, and
-`conveyor.sh testaction pattern-scan stop <id>` stops a pattern scan, each and no other action.
+`conveyor.sh testaction stop <id>` can also stop one of those actions while it runs.
+For any other action, the command exits with code 2. To stop a suite plan, a pattern scan or an SSOT audit,
+use `conveyor.sh testaction suite-plan stop <id>`, `conveyor.sh testaction pattern-scan stop <id>`
+or `conveyor.sh testaction ssot-audit stop <id>`, respectively.
 On the Board, only an admin can stop a suite plan. One time
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
@@ -3566,11 +3576,11 @@ build prompts. `conveyor.sh testaction ssot-audit stop <id>` stops an SSOT audit
 audit through `spfile()` (diverged first, then bypass, then exact copy), sets the priority label with `--prio` and
 starts cards or issues held or queued with `--held` or `--queue`, refuses findings that are `Dismissed`, `Filed`,
 `Landed` or `Verified`, and marks each filed finding `Filed` in `testactions/ssot/findings.json`. With `--batch` and two
-or more unfiled cards, `ssotfilebatch()` validates every selected card through `ssotheld()`, `issueform()` and
+or more unfiled cards, `ca_filebatch()` validates every selected card through `ca_held()`, `issueform()` and
 `psprivate()` first, groups findings by `labels.areaPaths`, chunks each area group by `rules.batchsize` (and splits
 further on the body limit), files one combined card per chunk (taking `--prio`, else the highest priority among bundled
 findings: `Diverged` -> `P1`, `Bypass` -> `P2`, `Exact copy` -> `P3`), records the shared ref on every bundled card in
-`.filed` and via `ssotmark()` for every bundled `pairId`, and prints `Batch <k> (cards <n1,n2,...>): <ref or url>`.
+`.filed` and via `ca_mark()` for every bundled `pairId`, and prints `Batch <k> (cards <n1,n2,...>): <ref or url>`.
 `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
 `Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
 `Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed

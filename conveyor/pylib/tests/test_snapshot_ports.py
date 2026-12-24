@@ -77,6 +77,24 @@ CARDS = [
 
 
 class Track(unittest.TestCase):
+    def test_failed_relnotes_show_the_reason_after_landing(self):
+        reason = "The landed diff could not be read."
+        log = [ln("landed", "10:00:00"), ln("relnotes", "10:00:03", result="failed", reason=reason)]
+        card = {"card": "c1", "issue": 1, "result": "landed", "step": "landed", "x": {"log": log}}
+        records = track.track(card, 2, None)["records"]
+        self.assertEqual([(r["state"], r.get("why")) for r in records[-2:]], [("done", None), ("failed", reason)])
+        self.assertEqual(enc(records), jq(source("jq/track.jq") + " track(2; null) | .records", card))
+
+    def test_relnotes_cost_and_unpriced_calls_reach_both_rate_windows(self):
+        cs = [{"card": k, "issue": 1, "result": "landed", "x": {"log": []},
+               "steps": [ln("relnotes", "10:00:03", sec=3, **price)]} for k, price in (("c1", {"usd": 2}), ("c2", {}))]
+        py = timerates.rates(cs, {}, [], [], 60, [], NOW, NOW - 604800, NOW - 1209600, {}, {}, None)
+        prog = source("jq/metrics.jq") + "\n.n as $n | rates(.cs; {}; []; []; 60; []; $n; $n - 604800; $n - 1209600; {}; {}; null)"
+        for rates in (py, json.loads(jq(prog, {"n": NOW, "cs": cs}))):
+            for window in ("h24", "d7"):
+                r = rates[window]
+                self.assertEqual((r["byStep"]["judge"]["usd"], r["usd"], r["leftOut"]), (2, 2, 1), window)
+
     def test_track_is_jq_track(self):
         # A card's track (the six steps, the 17 of its detail, its label and records) as jq/track.jq gives it: a
         # step read into the wrong place, phase or state shows the Board a step the card did not take.

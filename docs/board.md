@@ -1284,7 +1284,7 @@ You can still change plans. If the next check also fails, you can only read plan
 If the Board cannot refresh the list after a change, it blocks further changes at once. Only admins can change plans.
 
 The top bar shows four plan steps: **1. Brief**, **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. **1. Brief** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
-Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **4. Preflight & File** once a draft exists to jump to preflight and filing. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Modify plan**.
+Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Open **Export** and click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Modify plan**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
@@ -1292,6 +1292,10 @@ Conveyor adds the plan items the planner assigns to each issue under **From the 
 For an item in no issue, use [plan edit](commands.md) to choose an issue or leave the item out without a model run.
 Conveyor saves a readable draft even when it fails a filing check. You can fix it in **Edit draft** over
 several saves. Run **Preflight** to check the changes. You can file only when all the checks pass.
+If Conveyor cannot read the answer as a plan, it keeps the answer in the chat and leaves your last draft in place.
+The Board shows why the draft failed. Use **Retry last turn** or [`plan resend <id>`](commands.md) to ask
+the planner to correct the format in a short paid turn. Once you save an edit to the previous draft,
+**Retry last turn** and **Re-draft** ask for a new draft.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
 Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
@@ -1441,7 +1445,9 @@ The banner above the draft counts accepted findings that no saved draft includes
 Click **Re-draft plan** to include all of them, even those from earlier reviews.
 You can chat or update a mockup first. If the draft fails, the next draft gets those findings again.
 Each of those draft and re-draft buttons asks you to confirm before it runs. The confirmation shows the Planner CLI, model, effort and plan spend against the cap. If you changed the **Planner** menus in the open plan, the draft uses that seat.
-After a failed draft, **Draft Plan & Issues** resumes the unanswered draft and uses the selected Planner seat.
+After a failed draft, **Draft Plan & Issues** uses the selected Planner seat. It asks for a format correction
+if the answer is unreadable and you have not saved an edit since. After an edit it requests a new draft.
+If the planner gave no answer to a draft request, it resumes that request.
 If a draft already exists, **Re-draft Plan & Issues** and **Re-draft** do the same.
 While a non-draft turn has no answer, those draft buttons stay off with "Retry the unanswered turn first."
 If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and click **Apply** or **Send choices** in **Decisions** first to send it.
@@ -1514,7 +1520,8 @@ A second **Draft source Markdown (differs from filed body)** disclosure appears 
 When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.
 **Mockup controls** shows the **Mockup control map** when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
-**Run preflight** sits beside the filing button at the top of the Plan document and stays in sync with the Issues section below.
+Click **4. Preflight & File** to move focus to **Issues**. The bar stays in view as you scroll through the issues.
+It shows the preflight result, **Run preflight**, the filing buttons and why a button is disabled.
 Conveyor runs preflight unless the current plan and review have already passed.
 While preflight runs, the button shows **Running preflight…**.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.

@@ -556,7 +556,34 @@ apihold() { # <worktree> <step> <output file> [<mark>: 0, the queue's, or 1]
     sleep "$(jq -n --argjson u "$at" '[$u - now, 0.1] | max' 2>/dev/null || echo 1)"
   done
 }
+tmpbinds=() # Only a session under apitries has private mounts.
+reviewwords() {
+  slot_keepwords
+  if [ "${#tmpbinds[@]}" -gt 0 ]; then
+    KEEP+=(bwrap --bind / / --dev /dev "${tmpbinds[@]}" --die-with-parent --)
+  fi
+}
+# All tries of one step share the folder, including a resume after a stall or API refusal.
 apitries() { # <worktree> <step> <output file> <command ...>
+  local tmp=$1.tmp me=$BASHPID started key rc TMPDIR tmpbinds=()
+  started=$(p_started "$me") && mkdir -m 700 -- "$tmp" || { echo "cannot start a session with a private folder at $tmp"; return 1; }
+  if ! key=$(p_devino "$tmp") || ! ln -sT "$me"$'\t'"$started"$'\t'"$key" "$tmp.pid"; then
+    rmdir "$tmp"
+    echo "cannot record the owner of $tmp"
+    return 1
+  fi
+  export TMPDIR=$tmp
+  if ! p_darwin && ! sessionbinds; then
+    echo "cannot share the session's test slots or sockets in /tmp"
+    rc=1
+  else
+    apirun "$@"
+    rc=$?
+  fi
+  sessiondrop "$tmp" "$key" || return 1
+  return "$rc"
+}
+apirun() {
   local wt=$1 st=$2 o=$3 t rc api how try=0 w at rs used=null s codex=false oc said tc='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
   # Codex's words are read as Codex's (APISAID) for a Codex review and for a session's try that ran on Codex
   # (<worktree>.out.codex, which session1() writes or removes at each try): read again at each try, never the seat

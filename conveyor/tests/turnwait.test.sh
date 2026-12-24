@@ -66,18 +66,18 @@ t_turnwait() {
   eval "$(sed -n '/^turnwait() {/,/^}/p' "$SRC/lib/run.sh")"
   declare -f turnwait >/dev/null || fail "no turnwait() in lib/run.sh"
   local -A mine=()
-  local timer pusher prober s w side
-  # Stand-ins for the loop's jobs: a card still building, a push still running, a job beside the cards that ends at
+  local timer worker prober s w side
+  # Stand-ins for the loop's jobs: a card still building, a push worker still running, a job beside the cards that ends at
   # once, a machine hold's look that ended at an earlier turn (prober is never cleared), the timer.
   sleep 30 & mine[$!]='c1-1 1' # sleep: a card that still builds
-  sleep 30 & pusher=$! # sleep: a push that still runs
+  sleep 30 & worker=$! # sleep: the push worker that still runs
   ( exit 0 ) & side=$!
   ( exit 0 ) & prober=$!
   sleep 0.2 # sleep: the other jobs have ended before the wait starts, as relfixes() had
   sleep 1 & timer=$!; s=$EPOCHREALTIME # sleep: the turn's timer
   turnwait; w=$(( (${EPOCHREALTIME/[.,]/} - ${s/[.,]/}) / 1000 ))
-  kill "$timer" "$pusher" "${!mine[@]}" 2>/dev/null; wait "$timer" "$pusher" "${!mine[@]}" "$side" "$prober" 2>/dev/null
-  pusher=''
+  kill "$timer" "$worker" "${!mine[@]}" 2>/dev/null; wait "$timer" "$worker" "${!mine[@]}" "$side" "$prober" 2>/dev/null
+  worker=''
   [ "$w" -ge 900 ] || fail "the turn's wait ended after ${w} ms, on a job beside the cards that had ended, not on its 1 s timer"
   # A card that ended before the wait: the wait ends at once, so the turn that follows counts it as gone.
   mine=(); ( exit 3 ) & mine[$!]='c2-2 2'

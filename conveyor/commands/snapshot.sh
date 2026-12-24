@@ -811,7 +811,8 @@ RECPARTS='([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((
 # the owner turned the rule on is counted.
 # Only the lines since are read whole: a line's first "time" field is its own (line(), lib/records.sh).
 recordsnow() { # <snapshotAt> [<counts>]
-  local p at b=null YES LINTYES o c=/dev/null tc=/dev/null here=true
+  local p at b=null YES LINTYES o c=/dev/null tc=/dev/null mr=/dev/null here=true
+  [ ! -e "$MAINRED" ] || mr=$MAINRED
   [ ! -e "$TESTACTS/cards.json" ] || tc=$TESTACTS/cards.json
   [ ! -s "$CONTROL" ] || c=$CONTROL
   [ -e "$SAYS" ] || here=false
@@ -830,8 +831,8 @@ recordsnow() { # <snapshotAt> [<counts>]
       if (e == "blocked") lb[c] = p ? "" : $0; else if (e == "landed" || e == "closed") lb[c] = ""
       if (p) print }' "$STATE" \
     | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
-      --slurpfile tc "$tc" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p' "$HERE/jq/rows.jq")"'
-      ($tc[0] | replaced) as $replaced |
+      --slurpfile tc "$tc" --slurpfile mr "$mr" --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def replaced:/,/;$/p; /^def filingfail:/,/;$/p' "$HERE/jq/rows.jq")"'
+      ($tc[0] + $mr[0] | replaced) as $replaced |
       ($ids | split("\n") | map(select(. != "") | .[9:-1]) | INDEX(.)) as $have
       | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")] as $new
       | $k[0] as $s
@@ -888,7 +889,7 @@ recordsnow() { # <snapshotAt> [<counts>]
          # landed card), else the last line but a push and the lines rowsview.NOTL leaves out (a start line: its step).
          holds: ([$new | group_by(.card)[] | select((.[0].issue // 0) == 0) | .[0].card as $h
            | (if $ended[$h] != null then ($ended[$h].step | if . == "pushed" then "landed" else . end)
-              else map(select(.step | IN("push", "landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "hiddenauthor") | not)) | last
+              else map(select(.step | IN("push", "landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "hiddenauthor", "relnotes") | not)) | last
                 | if . == null then null elif .step == "start" then (.of | strings) // null else .step end end) as $st
            | select($st != null) | {key: $h, value: {state: $st, needsYou: (($st | IN("blocked", "closed")) or ($st == "landed" and $push == false))}}] | from_entries),
          gone: ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | .card | strings]

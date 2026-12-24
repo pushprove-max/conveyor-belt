@@ -129,7 +129,11 @@
       const b = button(h, s.label, cls, s.id, s.off, () => {
         if (s.stage === 'list') return screen('list');
         screen('work', plan.id, s.stage);
-        if (s.stage === 'file') document.getElementById('plan-file-preview')?.scrollIntoView?.({ block: 'start' });
+        if (s.stage === 'file') {
+          const preview = document.getElementById('plan-file-preview');
+          ctx.focusQuiet(preview?.querySelector('h2'));
+          preview?.scrollIntoView?.({ block: 'start' });
+        }
       });
       if (s.title) b.title = s.title;
       if (active) b.setAttribute('aria-current', 'step');
