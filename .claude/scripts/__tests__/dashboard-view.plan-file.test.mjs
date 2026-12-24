@@ -66,22 +66,58 @@ test('a standalone draft opens filing confirmation without a parent chip or umbr
   assert.match($(w, '.plan-confirm').textContent, /1 standalone issue/);
 });
 
-test('Plan keeps the saved @2 in the editor and discards abandoned edits', async () => {
+function setEdit(w, id, value) {
+  const input = $(w, `#plan-edit-${id}`);
+  input.value = value;
+  input.dispatchEvent(new w.Event('input'));
+}
+
+function escapeEditor(w) {
+  const event = new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  assert.equal($(w, '.plan-edit-modal').dispatchEvent(event), false, 'Escape must prevent native dialog dismissal');
+}
+
+test('Escape, Cancel and Close guard only changed fields and discard only on confirmation', async () => {
   const items = batch(WORDS);
   items[2].body += '\nDepends on: #202\nPlan: plan abcd';
   const w = await page({ ...PLAN, batch: items, batchFresh: true });
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
-  // Neither dismissal may leak the abandoned buffer into the next read.
-  for (const action of ['close', 'cancel', 'close']) {
+  let discard = false, prompts = 0;
+  w.confirm = () => { prompts++; return discard; };
+  for (const [action, field] of [['close', 'body-2'], ['cancel', 'title-1'], ['escape', 'plan']]) {
+    const dismiss = () => {
+      if (action === 'escape') $(w, '.plan-edit-modal').dispatchEvent(new w.Event('cancel', { cancelable: true }));
+      else $(w, `#plan-${action}`).click();
+    };
+    discard = false;
+    prompts = 0;
     const reads = w.draftReads;
     $(w, '#plan-edit').click();
     await settle();
     assert.equal(w.draftReads, reads + 1);
     const input = $(w, '#plan-edit-body-2');
     assert.equal(input.value, B3 + '\nDepends on: @2\n');
-    input.value = 'local';
-    input.dispatchEvent(new w.Event('input'));
-    $(w, `#plan-${action}`).click();
+    const original = $(w, `#plan-edit-${field}`).value;
+    setEdit(w, field, 'local');
+    if (action === 'escape') {
+      escapeEditor(w);
+      escapeEditor(w);
+      assert.equal(prompts, 2, 'a second Escape must still ask before discarding');
+      prompts = 0;
+    }
+    dismiss();
+    assert.equal(prompts, 1);
+    assert.equal($(w, `#plan-edit-${field}`).value, 'local');
+    setEdit(w, field, original);
+    dismiss();
+    assert.equal(prompts, 1);
+    assert.equal($(w, '#plan-edit-body-2'), null);
+    $(w, '#plan-edit').click();
+    await settle();
+    setEdit(w, 'body-2', 'abandoned');
+    discard = true;
+    dismiss();
+    assert.equal(prompts, 2);
     assert.equal($(w, '#plan-edit-body-2'), null);
   }
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
@@ -107,17 +143,12 @@ test('draft reads show the reload hint instead of network and JSON errors', asyn
 
 test('Save draft keeps both edits on an uncovered control and shows the revision after correction', async () => {
   const w = await page({ ...PLAN, batchFresh: true });
-  const set = (id, value) => {
-    const input = $(w, `#plan-edit-${id}`);
-    input.value = value;
-    input.dispatchEvent(new w.Event('input'));
-  };
   $(w, '#plan-edit').click();
   await settle();
   const bad = B2(WORDS).replace('M1-5', 'M1-2');
-  set('plan', '# Changed');
-  set('title-1', 'New title');
-  set('body-1', bad);
+  setEdit(w, 'plan', '# Changed');
+  setEdit(w, 'title-1', 'New title');
+  setEdit(w, 'body-1', bad);
   w.editReply = { status: 409, text: 'mockup line 3: Send now' };
   $(w, '#plan-save-draft').click();
   await settle();
@@ -130,12 +161,62 @@ test('Save draft keeps both edits on an uncovered control and shows the revision
   assert.equal($(w, '#plan-edit-plan').value, '# Changed');
   assert.equal($(w, '#plan-edit-body-1').value, bad);
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
-  set('body-1', B2(WORDS));
+  setEdit(w, 'body-1', B2(WORDS));
   w.editReply = { status: 200, text: 'Draft saved · rev 4' };
   $(w, '#plan-save-draft').click();
   await settle();
   assert.equal($(w, '#plan-edit-plan'), null);
   assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
+});
+
+test('a stale save preserves all edits for copying and Load latest replaces the stale revision only on success', async () => {
+  const plan = { ...PLAN, batchFresh: true };
+  const w = await page(plan);
+  $(w, '#plan-edit').click();
+  await settle();
+  setEdit(w, 'plan', '# Mine');
+  setEdit(w, 'title-1', 'Mine');
+  setEdit(w, 'body-2', 'Local body');
+  w.editReply = { status: 409, text: 'Draft revision changed' };
+  $(w, '#plan-save-draft').click();
+  escapeEditor(w);
+  escapeEditor(w);
+  await settle();
+  assert.match($(w, '.plan-edit-foot [role=alert]').textContent, /revision changed/);
+  assert.equal($(w, '#plan-edit-plan').value, '# Mine');
+  assert.equal($(w, '#plan-edit-title-1').value, 'Mine');
+  assert.equal($(w, '#plan-edit-body-2').value, 'Local body');
+  setEdit(w, 'body-2', 'Still editing');
+  let copied;
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async (text) => { copied = text; } } });
+  $(w, '.plan-copy-edits').click();
+  await settle();
+  const { markdown, issues } = w.planPosts[0].body;
+  issues[2].body = 'Still editing';
+  assert.deepEqual(JSON.parse(copied), { markdown, issues });
+  const load = $(w, '#plan-load-latest');
+  w.confirm = () => false;
+  load.click();
+  await settle();
+  assert.equal($(w, '#plan-edit-body-2').value, 'Still editing');
+  w.confirm = () => true;
+  const latest = { ...plan, planRev: 4, batch: [item(1, 'Latest', B1)] };
+  w.plansReply = () => ({ ok: true, json: async () => [latest] });
+  load.click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-edit-foot [role=alert]').textContent, /Could not read/);
+  assert.equal($(w, '#plan-edit-body-2').value, 'Still editing');
+  w.draftReply = () => ({ rev: 4, markdown: '# Latest', issues: [{ title: 'Latest', body: B1 }], mockup: 'v1' });
+  load.click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-edit-plan').value, '# Latest');
+  assert.equal($(w, '#plan-edit-body-2'), null);
+  setEdit(w, 'title-0', 'Merged');
+  w.editReply = { status: 200, text: 'Draft saved · rev 5' };
+  $(w, '#plan-save-draft').click();
+  await settle();
+  assert.deepEqual(w.planPosts[1].body, { repo: 'sample', rev: 4, markdown: '# Latest', issues: [{ title: 'Merged', body: B1 }] });
+  assert.equal($(w, '.plan-edit-modal'), null);
 });
 
 for (const source of ['log', 'list', 'error']) {
@@ -568,6 +649,8 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   bodyTa.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
   assert.equal(w.planPosts.length, 2);
   assert.equal($(w, '#plan-save-draft').disabled, true);
+  assert.equal($(w, '#plan-save-draft').textContent, 'Saving…');
+  assert.equal($(w, '#plan-save-draft').getAttribute('aria-busy'), 'true');
   releaseSave({ ok: true, status: 200, text: async () => 'Draft saved · rev 4' });
   await settle(); await settle();
   assert.equal($(w, '#plan-edit-plan'), null);

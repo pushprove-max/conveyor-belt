@@ -1090,8 +1090,11 @@ Plans:
   whitespace and the `Plan:` footer, **Draft source Markdown (differs from filed body)** shows the source. The filing
   preview shows the footer and the issue numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
   is available. Once filing starts, you can read the frozen batch.
-  Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
+  Choose **Edit draft** while the draft is current and idle. If you change a field, **Close**, **Cancel**
+  and Escape ask before discarding your edits.
   **Save draft** checks the plan and issues together. You can save a partial fix and return to the editor.
+  If a save fails, **Copy my edits** copies the plan and issues as JSON. **Load latest** asks before
+  replacing your edits with the saved draft.
   A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
   Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.

@@ -545,6 +545,8 @@ dialog.plan-confirm.plan-edit-modal { width: min(1120px, 94vw); max-width: 94vw;
   font-size: var(--fs-sm);
 }
 .plan-edit-split-plan .plan-edit-preview-body { min-height: 320px; }
+.plan-edit-foot { position: sticky; bottom: 0; z-index: 1; flex: none; display: grid; gap: 8px; padding: 8px 0; background: var(--surface); }
+.plan-edit-foot [role="alert"] { max-height: 20dvh; overflow: auto; }
 .plan-edit-modal .plan-name-actions { align-items: center; }
 .plan-edit-hint, .plan-key-hint { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); }
 .plan-revise-hint { flex-basis: 100%; }
