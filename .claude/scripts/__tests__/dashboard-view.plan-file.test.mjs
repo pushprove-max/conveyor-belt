@@ -72,9 +72,9 @@ function setEdit(w, id, value) {
   input.dispatchEvent(new w.Event('input'));
 }
 
-function escapeEditor(w) {
+function escapeEditor(w, target = w.document.activeElement) {
   const event = new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-  assert.equal($(w, '.plan-edit-modal').dispatchEvent(event), false, 'Escape must prevent native dialog dismissal');
+  assert.equal(target.dispatchEvent(event), false, 'Escape must prevent native dialog dismissal');
 }
 
 test('Escape, Cancel and Close guard only changed fields and discard only on confirmation', async () => {
@@ -178,11 +178,19 @@ test('a stale save preserves all edits for copying and Load latest replaces the 
   setEdit(w, 'title-1', 'Mine');
   setEdit(w, 'body-2', 'Local body');
   w.editReply = { status: 409, text: 'Draft revision changed' };
+  let prompts = 0;
+  w.confirm = () => { prompts++; return false; };
   $(w, '#plan-save-draft').click();
-  escapeEditor(w);
-  escapeEditor(w);
+  // Disabling the focused Save button leaves Escape targeting body in Chrome.
+  escapeEditor(w, w.document.body);
+  escapeEditor(w, w.document.body);
+  assert.equal(prompts, 0);
   await settle();
   assert.match($(w, '.plan-edit-foot [role=alert]').textContent, /revision changed/);
+  assert.equal(w.document.activeElement, $(w, '.plan-copy-edits'));
+  escapeEditor(w);
+  escapeEditor(w);
+  assert.equal(prompts, 2, 'a second Escape after a conflict must still ask before discarding');
   assert.equal($(w, '#plan-edit-plan').value, '# Mine');
   assert.equal($(w, '#plan-edit-title-1').value, 'Mine');
   assert.equal($(w, '#plan-edit-body-2').value, 'Local body');
@@ -195,7 +203,6 @@ test('a stale save preserves all edits for copying and Load latest replaces the 
   issues[2].body = 'Still editing';
   assert.deepEqual(JSON.parse(copied), { markdown, issues });
   const load = $(w, '#plan-load-latest');
-  w.confirm = () => false;
   load.click();
   await settle();
   assert.equal($(w, '#plan-edit-body-2').value, 'Still editing');
@@ -217,6 +224,8 @@ test('a stale save preserves all edits for copying and Load latest replaces the 
   await settle();
   assert.deepEqual(w.planPosts[1].body, { repo: 'sample', rev: 4, markdown: '# Latest', issues: [{ title: 'Merged', body: B1 }] });
   assert.equal($(w, '.plan-edit-modal'), null);
+  assert.ok(w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
+    'the closed editor must release Escape');
 });
 
 for (const source of ['log', 'list', 'error']) {

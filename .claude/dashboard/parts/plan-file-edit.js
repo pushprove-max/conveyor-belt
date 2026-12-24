@@ -93,7 +93,8 @@
     const recovery = h('div', 'plan-name-actions');
     const copy = () => JSON.stringify({ markdown: edit.markdown, issues: edit.issues }, null, 2);
     const latest = button(h, 'Load latest', 'btn', 'plan-load-latest', false, () => submit(true));
-    recovery.append(ctx.text.rawButton(copy, 'Copy my edits', 'plan-copy-edits'), latest);
+    const copyBtn = ctx.text.rawButton(copy, 'Copy my edits', 'plan-copy-edits');
+    recovery.append(copyBtn, latest);
     actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, dismiss), save, hint);
     foot.append(error, actions);
     box.onkeydown = (e) => {
@@ -126,6 +127,7 @@
         dr.busy = false;
         api.paint();
       }
+      if (copyBtn.isConnected) ctx.focusQuiet(copyBtn);
     }
     return foot;
   }
@@ -138,6 +140,14 @@
       box.append(group);
     });
   }
+  function openEditor(box, dismiss) {
+    // Disabling the focused control during a save sends Escape to the page body.
+    document.addEventListener('keydown', dismiss, true);
+    box.addEventListener('cancel', dismiss);
+    document.body.append(box);
+    if (box.showModal) box.showModal();
+    else box.open = true;
+  }
   async function editor(h, ctx, api, n, deps) {
     const { fill, canEdit, fetchSource } = deps;
     const { dr, plan: p, button } = api;
@@ -148,6 +158,7 @@
     box.setAttribute('aria-labelledby', heading.id);
     error.setAttribute('role', 'alert');
     function close() {
+      document.removeEventListener('keydown', dismiss, true);
       box.remove();
       ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-query'));
     }
@@ -164,11 +175,7 @@
     tools.append(closeBtn);
     head.append(heading, tools);
     box.append(head, loading, error);
-    box.addEventListener('keydown', dismiss);
-    box.addEventListener('cancel', dismiss);
-    document.body.append(box);
-    if (box.showModal) box.showModal();
-    else box.open = true;
+    openEditor(box, dismiss);
     function show(edit) {
       const state = { split: false, previews: [] };
       heading.textContent = `Edit draft · rev ${edit.rev}`;
