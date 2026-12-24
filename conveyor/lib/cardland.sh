@@ -7,6 +7,7 @@
 # its steps in lib/card.sh set and read too.
 # shellcheck disable=SC2154,SC2034
 . "$HERE/lib/contract.sh" && . "$HERE/lib/cardtrail.sh" && . "$HERE/lib/hidden.sh" || exit 1
+. "$HERE/lib/relnotes.sh" || exit 1
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
@@ -683,7 +684,12 @@ cardland() {
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
     t=$(locked land "${t5[@]}"); rc=$?
-    [ $rc != 0 ] || { landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return; go=landed; return; }
+    if [ "$rc" = 0 ]; then
+      landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return
+      cardrelnotes "$c" "$n" "$issue" || :
+      go=landed
+      return
+    fi
     if [ $rc = 3 ] || [ $rc = 4 ]; then
       # The review after a parse fix may have no follow-ups to file.
       left=''; dec=''; fileup=''

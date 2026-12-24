@@ -572,6 +572,7 @@ record() { # <card> <issue> <step> <result> [extra json]
     [ "$rc" != 0 ] || { case $3 in landed | closed | blocked) codeoff "$1" ;; esac; outkeep "$1" "$3" "$l"; return 0; } # codeoff: append() ran in locked's subshell, CODE is this shell's
     why="the append failed twice, a second apart (exit $rc): $(recwhy "$RECERR")"; [ "$rc" != 3 ] || why="the line was written, but the sync to disk failed: $(recwhy "$RECERR" 'synced')"; } # the sync's own line (ondisk(), pylib/tables.py), not a cache warning state.py prints after it
   echo "conveyor: cannot record $1 $3: ${why:=building the line gave no line}" >&2
+  [ "$3" != relnotes ] || return 1 # The commit has landed. A missing note cannot block it.
   [ "$3" = blocked ] || [ ! -d "$CARDS/$1" ] || block "$1" "$2" "$CARDS/$1" "conveyor: the engine could not write the $3 line of this card to the card records: $why"
   exit 1
 }

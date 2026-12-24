@@ -1,4 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
+# The style of the release notes, docs/releases.md (Release notes); tools/notes-check.sh checks its mechanical rules.
+RELRULES='- No file, script or function names, no paths, no issue or pull request numbers, no commit hashes, no "Closes", no
+  internal unit names. Names a person types or sees (a slash command, a setup question, a setting, a button) are
+  allowed.'
+RELRULES+=$'\n''- No command file either, conveyor.sh included: name a command by what the user types in Claude Code or clicks on
+  the Board (for example "Conveyor'"'"'s doctor check"), not by the file that runs it.'
+
 # The pack's release.notesStyle (issue 3170): the path, from the checkout's top, of a text file with the project's own
 # layout rules for its release notes. Sourced by commands/release-prep.sh, whose notes draft (relnotes(), relfirst(),
 # relfix()) gives the file's text to the model in place of the engine's layout lines, and whose style checks

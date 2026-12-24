@@ -1673,7 +1673,7 @@ cardpick() { # <issue>
 # from its events, as agyread.jq reads them. A Codex call cut off before its turn completed (the timeout) has its
 # running total read from the session file Codex kept (rollout()), as judgecall() (lib/review.sh) reads a review
 # judge's. The file is kept: the Board reads Codex's session files for its usage reading and API spend. Its callers:
-# pickcall() (below), splitcall() (lib/slices.sh) and overlapcall() (lib/ovlcards.sh).
+# pickcall() (below), splitcall() (lib/slices.sh), overlapcall() (lib/ovlcards.sh) and cardnotesask() (lib/relnotes.sh).
 askuse() { # <agent> <folder> <model> <effort> <seconds>
   local s run u=''
   case $1 in
