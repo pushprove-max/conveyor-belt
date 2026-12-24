@@ -206,6 +206,7 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "$GUARD_ROOT/.conveyor/project.j
     fi
     WR_HEAD=${WRAP[0]-}
     [ -n "$WR_HEAD" ] || continue
+    [[ ${PREFIX[noexec]} == 1 && ${PREFIX[interactive]-} != 1 ]] && continue
     wr_args
     # cd and pushd move later segments' directory: a command or folder named after them is read from there.
     if [ "$WR_HEAD" = cd ] || [ "$WR_HEAD" = pushd ]; then
@@ -219,6 +220,15 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "$GUARD_ROOT/.conveyor/project.j
     # (`python3 x.test.py`, `python3 test_x.py`), and a package script named test or test:*/test-* (`npm test`, `npm run test:files`,
     # `yarn test:files`). WR_PLAIN: one of them, or one of the pack's own test commands (WR_PACKRUN), not run through
     # testbrief.sh.
+    # Skip non-tests before resetting the count from earlier segments.
+    case "${WR_HEAD##*/}" in
+      pytest|vitest|jest) [[ ${WRAP[1]-} == --version ]] && continue ;;
+    esac
+    WR_HO=0
+    if wr_cmd "$WR_HEAD" .conveyor/test-changed.sh; then
+      [ "${WRAP[1]-}" != --checks ] || continue
+      WR_HO=1
+    fi
     WR_ST=$WR_TESTS; WR_TESTS=0
     case "${WR_HEAD##*/}" in
       *.test.sh|pytest|vitest|jest) WR_TESTS=1 ;;
@@ -229,8 +239,6 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "$GUARD_ROOT/.conveyor/project.j
         WR_X=${WR_ARGS[0]:-}; case "$WR_X" in run|run-script) WR_X=${WR_ARGS[1]:-} ;; esac
         case "$WR_X" in test|t|tst|test:*|test-*|vitest|jest) WR_TESTS=1 ;; esac ;;
     esac
-    # The legacy hand-over runs tests except with --checks.
-    WR_HO=0; wr_cmd "$WR_HEAD" .conveyor/test-changed.sh && [ "${WRAP[1]-}" != --checks ] && WR_HO=1
     if [ "${CONVEYOR_TESTSTEPONLY:-}" = 1 ]; then
       WR_ONE=$((WR_TESTS | WR_HO))
       for WR_C in "${WR_PACKRUN[@]}" "${WR_WHOLE[@]}"; do [ "$WR_ONE" = 1 ] || ! wr_cmd "$WR_HEAD" "$WR_C" || WR_ONE=1; done

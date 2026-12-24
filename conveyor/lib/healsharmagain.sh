@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The card of one entry moved up to harm (healsharmone(), for healsharm(), lib/heals.sh), and `heals harm --again`
 # (healsharmagain()): a dropped harm entry whose card did not land gets its card back in the queue, or a new one.
 # Sourced by lib/heals.sh.
@@ -17,7 +18,7 @@ healsharmone() { # <pipe>
       t=$TYPE; [ "$(jq -r .effect <<<"$e")" != cleanup ] || t=''
       n=$(jq -r .issue <<<"$e")
       if [ "$n" != 0 ]; then
-        par=$(timeout 20 gh issue view "$n" --json labels 2>/dev/null) || { echo "conveyor: the labels of #$n, the issue of entry $id, could not be read; it is not filed" >&2; exit 1; }
+        par=$(gh_run --timeout 20 issue view "$n" --json labels 2>/dev/null) || { echo "conveyor: the labels of #$n, the issue of entry $id, could not be read; it is not filed" >&2; exit 1; }
       else # a card with no GitHub issue: a main-red fix card (healsred()), else one of the record, under the id it has now or had before it was given back (was)
         c=$(jq -r .card <<<"$e")
         par=$(healsred "$c") || par=$(jq -c --arg c "$c" 'first(.cards[]? | select(.card == $c or any(.was[]?; . == $c))) | {labels: [.labels[]? | {name: .}]}' "$TACARDS" 2>/dev/null) || par=''
@@ -78,7 +79,7 @@ healsharmstate() { # <filed>
     | if length == 0 then "none" elif index("in flight") then "in flight" elif index("landed") then "landed" elif index("closed") then "closed" else "blocked" end' <<<"$l") || return 1
   case $s in none|blocked) ;; *) echo "$s"; return 0 ;; esac
   if [[ $f =~ ^[0-9]+$ ]]; then
-    local g; g=$(timeout 20 gh issue view "$f" --json state 2>/dev/null | jq -r .state) || return 1
+    local g; g=$(gh_run --timeout 20 issue view "$f" --json state 2>/dev/null | jq -r .state) || return 1
     case $g in OPEN) if [ "$s" = blocked ]; then echo blocked; else echo queued; fi ;; CLOSED) echo closed ;; *) return 1 ;; esac
   elif [ "$s" = blocked ]; then echo blocked
   elif [ -n "$e" ]; then echo queued

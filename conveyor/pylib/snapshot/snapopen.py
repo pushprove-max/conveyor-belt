@@ -22,8 +22,12 @@ def unmet(c):
     return o if isinstance(o, int) and not isinstance(o, bool) and o > 0 else None
 
 
+def pending(c):
+    return g(c, "x", "after") is not None and c["x"]["after"] != "wait"
+
+
 def onbelt(s):
-    return [c.get("issue") for c in s.c if c.get("result") == "" or (g(c, "x", "after") is not None and c["x"]["after"] != "wait")]
+    return [c.get("issue") for c in s.c if c.get("result") == "" or pending(c)]
 
 
 def queued(s):

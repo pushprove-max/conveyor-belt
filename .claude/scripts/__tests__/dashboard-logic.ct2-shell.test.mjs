@@ -495,6 +495,17 @@ test('paletteEntries indexes all card states with dedup, dynamic actions, termin
   assert.equal(off.some((e) => e.group === 'Terminal'), false, 'terminal actions hidden when terminals are off');
 });
 
+test('a held issue does not hide its unpushed card from Landed today in search', () => {
+  const issue = { repo: 'alpha', issue: 50, title: 'Still open' };
+  const entries = CT.paletteEntries([], {
+    held: [issue],
+    landed: [{ ...issue, card: 'c5-50' }],
+  }, [], (c) => `#${c.issue}`);
+  const hits = CT.paletteHits(entries, '#50');
+  assert.ok(hits.some((e) => e.col === 'held' && e.issue === 50));
+  assert.ok(hits.some((e) => e.landed === 'alpha/c5-50'));
+});
+
 // Bug it catches (#3876): paletteHits ranked unrelated view/rule labels ahead of exact #number matches or broke backtick stripping.
 test('paletteHits ranks exact issue-number queries ahead of prefixes, title mentions, and unrelated labels', () => {
   const entries = [

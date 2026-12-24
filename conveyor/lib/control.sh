@@ -262,6 +262,7 @@ state() { # <control record> <guard reading or weekly percent> [<free KB>]
   printf '%s\n' "$s"
 }
 # GitHub's limit used up: the time it resets, which the pick waits for (ghwait()) and health names as its reason.
+. "$HERE/lib/tracker.sh" || return 1
 . "$HERE/lib/ghlimit.sh" || return 1
 # The line that says the usage guard holds back the picks, with its reading and when picks resume; nothing unless the
 # state (state(), above) is "paused by guard". The loop log (guardtell(), below) and health's guard.said, which
@@ -1762,7 +1763,7 @@ cardpick() { # <issue>
   local n=$1 c s x issue out PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
   c=$(ctl) || return 1
   names || return 1
-  issue=$(gh issue view "$n" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 \
+  issue=$(gh_run issue view "$n" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 \
     || { echo "conveyor: issue #$n cannot be read" >&2; return 1; }
   pickcall "$issue" "$c" || { echo "conveyor: $PICKWHY" >&2; return 1; }
   out=$PICKANS
@@ -2041,7 +2042,7 @@ newestissue() {
   local raw tt=github
   if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
   if [ "$tt" = github ]; then
-    raw=$(timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null) \
+    raw=$(gh_run --timeout 60 issue list --state all --limit 1 --json number 2>/dev/null) \
       && jq -e '.[0].number // 0 | numbers' <<<"$raw"
   else
     raw=$(TRACKER_TIMEOUT=60 tracker_call list_issues '{"state":"all"}' 2>/dev/null) \

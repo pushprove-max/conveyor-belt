@@ -17,6 +17,7 @@ from .jqv import (
     unique,
 )
 from .snapdefs import gap, seatsof, sofar
+from .snapopen import pending
 from .track import reviews
 
 STEPOF = {"build": "build", "review": "review", "fix": "fix", "test": "tests", "rebase": "landing", "land": "landing"}
@@ -139,7 +140,7 @@ def beltrow(s, c):
 
 def belt(s):
     return [beltrow(s, c) for c in [*[c for c in s.c if c.get("result") == ""],
-                                    *[c for c in s.c if g(c, "x", "after") is not None and c["x"]["after"] != "wait"]]]
+                                    *[c for c in s.c if pending(c)]]]
 
 
 def lanekinds(c, cap0, mx):

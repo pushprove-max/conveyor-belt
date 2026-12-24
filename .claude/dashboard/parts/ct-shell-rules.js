@@ -378,24 +378,25 @@
   // Palette entries: base (PALETTE), cards across belt/needs/queue/held/landed (or legacy belt array), Rules groups,
   // and quick actions when data is an object ({belt, queue, held, blocked, landed, repos, steered, terminalsOn, machineState}).
   // Cards/issues are deduplicated by repo:card and repo:#issue (issue > 0) in state priority order.
+  // Held gets its own copy of the earlier keys so an open issue cannot hide its landed card.
   function paletteEntries(base, data, groups, ref) {
     const str = (v) => typeof v === 'string' && v !== '', seen = new Set();
     const d = Array.isArray(data) ? { belt: data } : (obj(data) ? data : {});
     const isCard = (c) => obj(c) && Number.isInteger(c.issue) && c.issue >= 0 && str(c.title) && str(c.repo) && str(c.card);
     const isIssue = (c) => obj(c) && Number.isInteger(c.issue) && c.issue > 0 && str(c.title) && str(c.repo);
-    const fresh = (c) => {
+    const fresh = (c, keys) => {
       const ck = str(c.card) ? `${c.repo}:${c.card}` : null, ik = c.issue > 0 ? `${c.repo}:#${c.issue}` : null;
-      if ((ck && seen.has(ck)) || (ik && seen.has(ik))) return false;
-      if (ck) seen.add(ck); if (ik) seen.add(ik);
+      if ((ck && keys.has(ck)) || (ik && keys.has(ik))) return false;
+      if (ck) keys.add(ck); if (ik) keys.add(ik);
       return true;
     };
-    const pick = (list, ok, extra) => (Array.isArray(list) ? list : []).filter((c) => ok(c) && fresh(c))
+    const pick = (list, ok, extra, keys = seen) => (Array.isArray(list) ? list : []).filter((c) => ok(c) && fresh(c, keys))
       .map((c) => { const r = ref(c); return { label: `${r} ${c.title}`, ref: r, title: c.title, ...extra(c) }; });
     const items = [
       ...pick(d.belt, isCard, (c) => ({ group: `On the belt · ${c.repo}`, dest: 'live', sub: 'active', card: `${c.repo}:${c.card}` })),
       ...pick(d.blocked, isCard, (c) => ({ group: `Needs you · ${c.repo}`, section: 'needs', repo: c.repo, card: c.card, issue: c.issue })),
       ...pick(d.queue, isIssue, (c) => ({ group: `Queue · ${c.repo}`, dest: 'queue', sub: 'board', col: 'queue', repo: c.repo, issue: c.issue })),
-      ...pick(d.held, isIssue, (c) => ({ group: `Held · ${c.repo}`, dest: 'queue', sub: 'board', col: 'held', repo: c.repo, issue: c.issue })),
+      ...pick(d.held, isIssue, (c) => ({ group: `Held · ${c.repo}`, dest: 'queue', sub: 'board', col: 'held', repo: c.repo, issue: c.issue }), new Set(seen)),
       ...pick(d.landed, isCard, (c) => ({ group: `Landed today · ${c.repo}`, dest: 'live', sub: 'landed', landed: `${c.repo}/${c.card}`, repo: c.repo, card: c.card })),
     ];
     const sets = (Array.isArray(groups) ? groups : []).filter((g) => obj(g) && str(g.key) && str(g.name))

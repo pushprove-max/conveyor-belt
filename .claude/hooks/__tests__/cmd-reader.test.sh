@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Tests conveyor/guards/lib/cmd-reader.sh: separates executed programs and decoded arguments from quoted data and
+# non-shell here-documents, while still expanding shells, eval, ssh, interpreters, substitutions, and written scripts.
+set -u
+SRC=$(cd "$(dirname "$0")/../../.." && pwd)
+. "$SRC/conveyor/guards/lib/cmd-reader.sh" || { echo "FAIL cmd-reader.sh could not be sourced"; exit 1; }
+PASS=0 FAIL=0
+. "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh"
+
+# format_records <command>: joins each record as `kind:a|b|c` separated by ` ;; `.
+format_records() {
+  local kind argc i w out='' rec=''
+  while IFS= read -r -d '' kind && IFS= read -r -d '' argc; do
+    rec="$kind:"
+    for ((i = 0; i < argc; i++)); do
+      IFS= read -r -d '' w || break
+      [ "$i" = 0 ] && rec+="$w" || rec+="|$w"
+    done
+    [ -z "$out" ] && out=$rec || out+=" ;; $rec"
+  done < <(cmd_read "$1")
+  printf '%s' "$out"
+}
+
+check() {
+  local label=$1 want=$2 cmd=$3 got
+  got=$(format_records "$cmd")
+  if [ "$got" = "$want" ]; then
+    PASS=$((PASS + 1)); echo "ok   $label"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL $label (expected [$want], got [$got])$(said)"
+  fi
+}
+
+check_has() {
+  local label=$1 needle=$2 cmd=$3 got
+  got=$(format_records "$cmd")
+  if [[ $got == *"$needle"* ]]; then
+    PASS=$((PASS + 1)); echo "ok   $label"
+  else
+    FAIL=$((FAIL + 1)); echo "FAIL $label (expected substring [$needle], got [$got])$(said)"
+  fi
+}
+
+# Bug (#4047): quoted search text inside a for loop was read as a command instead of an argument to gh.
+check "for loop with quoted search argument keeps gh and its argument" \
+  "cmd:gh|issue|list|--search|pip install x" \
+  'for i in 1 2; do gh issue list --search "pip install x"; done'
+
+# Bug (#4047): escaped backticks in double quotes are literal data, not command substitutions.
+check "escaped backticks inside double quotes are data" \
+  'cmd:git|grep|-nF|`npm install x`' \
+  'git grep -nF "\`npm install x\`"'
+
+# Live command substitution, backticks, and process substitution still execute.
+check "command substitution inside double quotes runs" \
+  'cmd:npm|install|left-pad ;; cmd:echo|$(npm install left-pad)' \
+  'echo "$(npm install left-pad)"'
+check "live backticks inside double quotes run" \
+  'cmd:npm|install|left-pad ;; cmd:echo|`npm install left-pad`' \
+  'echo "`npm install left-pad`"'
+check "process substitution runs" \
+  'cmd:npm|install|left-pad ;; cmd:cat' \
+  'cat <(npm install left-pad)'
+
+# Bug: ANSI-C $'...' escaped quote closed the quote early and hid the command after `;`.
+check "ANSI-C quote with escaped quote keeps command after semicolon" \
+  "cmd:echo|'; ;; cmd:npm|install|left-pad" \
+  "echo \$'\\';' ; npm install left-pad"
+check "ANSI-C hex escape and localized quote decode" \
+  "cmd:npm|install|left-pad" \
+  "npm \$'\\x69nstall' \$\"left-pad\""
+
+# Quoted non-shell heredoc is data; unquoted heredoc substitution runs; arithmetic << is a shift.
+check "quoted heredoc to cat is data" \
+  "cmd:cat" \
+  $'cat > n.md <<\x27EOF\x27\nnpm install left-pad\nEOF'
+check "unquoted heredoc runs command substitution even in single quotes" \
+  "cmd:npm|install|left-pad ;; cmd:cat" \
+  $'cat <<EOF\n\x27$(npm install left-pad)\x27\nEOF'
+check "two quoted heredocs on one line keep order and parse command after" \
+  "cmd:cat ;; cmd:pip|install|flask" \
+  $'cat <<\x27A\x27 <<\x27B\x27\nA\nB\npip install flask'
+check "arithmetic shift << does not open a heredoc" \
+  'cmd:echo|$((1 << 2)) ;; cmd:npm|install|left-pad' \
+  'echo $((1 << 2)); npm install left-pad'
+
+# Shells, eval, ssh, su, and wrappers recurse into command text.
+check "bash -c recurses into quoted command" \
+  "cmd:npm|install|left-pad" \
+  'bash -c "npm install left-pad"'
+check "sh -lc recurses into quoted command" \
+  "cmd:npm|install|left-pad" \
+  "sh -lc 'npm install left-pad'"
+check "bash -n does not execute -c command" \
+  "cmd:bash|-nc|npm install left-pad" \
+  'bash -nc "npm install left-pad"'
+check "bash -eo pipefail -c skips option value and recurses" \
+  "cmd:npm|install|left-pad" \
+  'bash -eo pipefail -c "npm install left-pad"'
+check "eval recurses into quoted command" \
+  "cmd:npm|install|left-pad" \
+  'eval "npm install left-pad"'
+check "ssh skips options and host then recurses" \
+  "cmd:npm|install|left-pad" \
+  'ssh -p 22 -o BatchMode=yes devhost "npm install left-pad"'
+check "su -c recurses" \
+  "cmd:npm|install|left-pad" \
+  'su - root -c "npm install left-pad"'
+check "sudo and env -S unwrap" \
+  "cmd:npm|install|left-pad" \
+  'sudo -u app env -S "npm install left-pad"'
+check "command -v is lookup, not unwrapped execution" \
+  "cmd:command|-v|npm" \
+  'command -v npm'
+
+# Heredoc fed to bash, piped to bash, via eval $(cat <<...), and written-then-run script (including .. path).
+check "quoted heredoc to bash is parsed as commands" \
+  "cmd:npm|install|left-pad ;; cmd:bash" \
+  $'bash <<\x27EOF\x27\nnpm install left-pad\nEOF'
+check "unquoted heredoc to bash is parsed as commands" \
+  "cmd:npm|install|left-pad ;; cmd:bash" \
+  $'bash <<EOF\nnpm install left-pad\nEOF'
+check "quoted heredoc piped into bash is parsed as commands" \
+  "cmd:cat ;; cmd:npm|install|left-pad ;; cmd:bash" \
+  $'cat <<\x27EOF\x27 | bash\nnpm install left-pad\nEOF'
+check "eval with cat heredoc parses heredoc body as commands" \
+  "cmd:cat ;; cmd:npm|install|left-pad" \
+  $'eval "$(cat <<\x27EOF\x27\nnpm install left-pad\nEOF\n)"'
+check "written script run with .. path is parsed as commands" \
+  "cmd:cat ;; cmd:pip|install|flask ;; cmd:bash|d/../d/s.sh" \
+  $'cat > d/s.sh <<\x27EOF\x27\npip install flask\nEOF\nbash d/../d/s.sh'
+check "echo piped into sh is parsed as commands" \
+  "cmd:echo|npm install left-pad ;; cmd:npm|install|left-pad ;; cmd:sh" \
+  'echo "npm install left-pad" | sh'
+check "here-string to bash is parsed as commands" \
+  "cmd:npm|install|left-pad ;; cmd:bash" \
+  'bash <<< "npm install left-pad"'
+
+# Interpreters: python -m emits cmd; inline code and stdin heredocs emit code.
+check "python3 -m pip install emits cmd" \
+  "cmd:pip|install|left-pad" \
+  "python3 -m pip install left-pad"
+check "python3 -c emits code record" \
+  "code:python3|os.system('npm install left-pad')" \
+  "python3 -c \"os.system('npm install left-pad')\""
+check "node -e emits code record" \
+  "code:node|exec('npm install left-pad')" \
+  "node -e \"exec('npm install left-pad')\""
+check "node -r is require option, not inline code" \
+  "cmd:node|-r|./setup.js|app.js" \
+  "node -r ./setup.js app.js"
+check "python3 heredoc emits code record" \
+  $'code:python3|import os\nos.system("npm install left-pad")\n ;; cmd:python3' \
+  $'python3 <<\x27EOF\x27\nimport os\nos.system("npm install left-pad")\nEOF'
+check "git -c alias with bang recurses" \
+  "cmd:npm|install|left-pad ;; cmd:git|-c|alias.d=!npm install left-pad|d" \
+  "git -c alias.d='!npm install left-pad' d"
+
+# Compound syntax: case patterns, pipes, ;, &&.
+check "case pattern with pipe does not split command" \
+  "cmd:npm|install|left-pad ;; cmd:echo|ok" \
+  'case "$x" in a|b) npm install left-pad ;; *) echo ok ;; esac'
+check "second command after && and ; are both emitted" \
+  "cmd:echo|a ;; cmd:echo|b ;; cmd:npm|install|left-pad" \
+  'echo "a" && echo "b"; npm install left-pad'
+
+# Malformed inputs emit raw records naming the line and reason so callers fail closed.
+check_has "unclosed quote emits raw with line number" \
+  "raw:unclosed single quote at line 1|" \
+  "npm install 'left-pad"
+check_has "unclosed heredoc emits raw with line number" \
+  "raw:unclosed heredoc EOF at line 1|" \
+  $'bash <<EOF\nnpm install left-pad'
+check_has "non-plain heredoc delimiter emits raw with line number" \
+  "raw:non-plain heredoc delimiter at line 1|" \
+  $'cat <<$(id)\nEOF'
+
+echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

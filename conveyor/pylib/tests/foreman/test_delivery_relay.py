@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Codex relay wake delivery and waiter pin refresh."""
+"""Waiter and Codex relay wake delivery and pin refresh."""
 import json
 import os
 import select
+import socket
 import subprocess
 import unittest
 from pathlib import Path
@@ -16,6 +17,31 @@ class DeliveryRelay(Interactive):
         super().setUp()
         self.pending = Path(common.PENDING)
 
+    def pane(self):
+        hooks = Path(common.FHERE).parents[1] / "hooks"
+        sock = self.t + "/tmux.sock"
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(sock)
+        os.environ.update(TMUX=sock + ",1,0", TMUX_PANE="%1", CONVEYOR_TERM_SOCKET=sock,
+                          CONVEYOR_TERM_TMUX_BIN=str(hooks / "term-state-tmux.helpers.sh"),
+                          TERM_STATE_TEST_OPTS=self.t, TERM_STATE_TEST_LOG=self.t + "/tmux.log")
+        return hooks
+
+    def test_waiter_restores_working_after_stop(self):
+        """A Claude wake without UserPromptSubmit used to leave the pane idle until a tool ran."""
+        self.interactive_engine()
+        hooks = self.pane()
+        payload = json.dumps({"session_id": "ses_one", "stop_hook_active": False})
+        state = Path(self.t, "@conveyor_agent_state")
+        subprocess.run(["bash", hooks / "term-state.sh", "claude", "Stop"], input=payload, text=True, check=True)
+        self.assertEqual(state.read_text().strip(), "idle")
+        self.assertTrue(common.pending_put("wake up\n"))
+        Path(common.MARK).write_text("ses_one\n")
+        wake = subprocess.run(["bash", Path(common.FHERE, "waiter.sh")], input=payload,
+                              text=True, capture_output=True, timeout=10, check=False)
+        self.assertEqual((wake.returncode, wake.stdout, wake.stderr), (2, "", "wake up\n"))
+        self.assertEqual(state.read_text().strip(), "working")
+
     def relay(self, fail=False):
         self.interactive_engine()
         self.assertTrue(common.pending_put("wake up\n"))
@@ -23,7 +49,7 @@ class DeliveryRelay(Interactive):
         name = "codex-relay"
         relay = Path(common.FD, name + ".pid")
         relay.write_text(f"{os.getpid()} ses_one {os.getpid()}\n")
-        bridge = Path(common.FHERE).parents[1] / "hooks/codex-hook.sh"
+        bridge = self.pane() / "codex-hook.sh"
         payload = json.dumps({"session_id": "ses_one", "cwd": common.CONVEYOR_MAIN, "session_pid": os.getpid(),
                               "stop_hook_active": False})
         cli = Path(self.t, "codex")
@@ -73,6 +99,9 @@ fi
                                           input=payload, text=True, timeout=10)
             self.assertEqual(out, "{}\n")
         self.assertTrue(select.select([fd], [], [], 15)[0])
+        # Two PostToolUse hooks, then one working write only if queue accepted the wake.
+        writes = Path(self.t, "tmux.log").read_text().splitlines()
+        self.assertEqual(writes.count("ARG:working"), 2 if fail else 3)
         # A takeover before restart must not replay a delivered wake or duplicate a requeue.
         delivery.transfer()
         self.assertEqual(len(list(self.pending.glob("*.wake"))), 1 if fail else 0)

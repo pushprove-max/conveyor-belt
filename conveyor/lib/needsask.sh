@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The engine's needs-you items as open decisions in the owner's decision ledger (.claude/scripts/decision.sh), and the
 # step an answer names, sourced by the loop (commands/run.sh). Four kinds: a card blocked with its work kept (needsask()),
 # a card that waits on the owner's answer to its decision (askcards(), which needsask() runs), a card held for the
@@ -367,7 +368,7 @@ NEEDSMAIN_GONE='Closed: the issue is no longer held and open'
 MAINASKS='def asks: [.[] | select(.id | type == "string" and startswith("mainred-"))] | group_by(.id)
   | map(reduce .[] as $r ({k: 0, a: []}; .k += (if $r.answeredAt == null then 1 else 0 end) | .a += [$r + {_k: .k}]) | .a); '
 # mainstate <issue>: GitHub's state of the issue, OPEN or CLOSED; nothing for an issue it cannot read.
-mainstate() { timeout 20 gh issue view "$1" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null; }
+mainstate() { gh_run --timeout 20 issue view "$1" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null; }
 # mainclose <id> <asked> <answer> <text>: a decision with no answer is answered <text>; one with <answer> has it replaced by <text>.
 mainclose() { local dec=$HERE/../.claude/scripts/decision.sh
   if [ -n "$3" ]; then CONVEYOR_MAIN=$MAIN bash "$dec" answer "$1" "$4" --correct >/dev/null 2>&1

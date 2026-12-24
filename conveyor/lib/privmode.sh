@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # Whether the privacy check runs: the repository's visibility on GitHub (privmode()), the one reader of it. The pack's
 # privacy.mode is not read: a pack that still has it is no error. Sourced by lib/issues.sh.
 . "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghpackhost(), ghurlhost(), ghslug(): privrepo() and privhere()
@@ -102,7 +103,7 @@ privmodeheld() { # <remaining seconds> [fresh]: privmode(), under its lock
       else "bad" end' "$PRIVVIS" 2>/dev/null) || k=bad
   [ -e "$PRIVVIS" ] || k=none; fi
   [ "${k%% *}" != fresh ] || { printf '%s\n' "${k#* }"; return 0; }
-  v=''; [ -z "$r" ] || [ "$rem" -le 0 ] || v=$(timeout "$rem" gh repo view "$r" --json visibility 2>/dev/null < /dev/null | jq -r '.visibility | strings' 2>/dev/null)
+  v=''; [ -z "$r" ] || [ "$rem" -le 0 ] || v=$(gh_run --timeout "$rem" repo view "$r" --json visibility 2>/dev/null < /dev/null | jq -r '.visibility | strings' 2>/dev/null)
   case $v in PUBLIC) v=public ;; PRIVATE | INTERNAL) v=private ;; *) v='' ;; esac
   if [ -n "$v" ]; then
     jq -cn --arg r "$r" --arg v "$v" '{repo: $r, visibility: $v, at: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | floor | todate)}' \

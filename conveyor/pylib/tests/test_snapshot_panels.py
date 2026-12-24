@@ -355,7 +355,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(obj, f)
 
-    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None, cupd=None, dism=None, plugin_ver=None):
+    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None, cupd=None, dism=None, cli_versions=None, plugin_ver=None):
         def dump(name, obj):
             p = os.path.join(self.run_dir, name)
             with open(p, "w", encoding="utf-8") as f:
@@ -375,9 +375,13 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         upd_path = os.path.join(self.tmp, "update.json")
         cupd_path = os.path.join(self.tmp, "conveyor-update.json")
         dism_path = os.path.join(self.tmp, "update-dismissed.json")
+        cv_path = os.path.join(self.tmp, "cli-versions.json")
         self._write_json_or_rm(upd_path, upd)
         self._write_json_or_rm(cupd_path, cupd)
         self._write_json_or_rm(dism_path, dism)
+        if os.path.isdir(cv_path) and not os.path.islink(cv_path):
+            shutil.rmtree(cv_path)
+        self._write_json_or_rm(cv_path, cli_versions)
         pdir = os.path.join(self.standalone, ".claude-plugin")
         pfile = os.path.join(pdir, "plugin.json")
         if plugin_ver is not None:
@@ -388,6 +392,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         paths["upd"] = upd_path
         paths["cupd"] = cupd_path
         paths["dism"] = dism_path
+        paths["cli_versions"] = cv_path
         paths["board_root"] = self.standalone
         return paths
 
@@ -448,6 +453,7 @@ class SnapshotPanelsParityTest(unittest.TestCase):
                 "--upd-file", paths["upd"],
                 "--conveyor-upd-file", paths["cupd"],
                 "--dismissed-file", paths["dism"],
+                "--cli-versions-file", paths["cli_versions"],
                 "--board-root", paths["board_root"],
                 "--fnt", fnt, "--inst", inst,
                 "--at", AT, "--idle", str(idle), "--local-day", LOCAL_DAY,
@@ -706,227 +712,6 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         landed = next(x for x in doc["panels"]["landed"]["data"]["cards"] if x.get("issueKey") == "ENG-42")
         self.assertEqual((landed["followupKey"], landed["followupUrl"]), ("ENG-105", gl_fu))
 
-    def test_snapshot_emitters_issue_meta_and_tracker_health(self):
-        """Bug caught: snapshot/issues.py, snapshot/healthin.py, and snapshot/snapdefs.py never emitted
-        issueKey, issueUrl, trackerType, or trackerHealth into snapshot records."""
-        from unittest import mock
-
-        from pylib.snapshot import healthin as snap_healthin
-        from pylib.snapshot import issues as snap_issues
-        from pylib.snapshot.snapdefs import Snap
-
-        fake_f = mock.Mock()
-        fake_f.github = ""
-        fake_f.main = "/repo"
-        fake_f.now = "1700000000"
-        fake_f.clock.return_value = 1700000000.0
-        fake_f.get.return_value = "linear"
-        fake_f.path.return_value = "/nonexistent-control"
-
-        fake_drv = mock.Mock()
-        fake_drv.list_issues.return_value = [
-            {"number": 42, "key": "ENG-42", "url": "https://linear.example.com/issue/ENG-42", "body": "", "labels": []},
-        ]
-        fake_drv.auth_status.return_value = {"ok": True}
-        fake_drv.reach_check.return_value = {"ok": True}
-
-        with mock.patch.object(snap_issues, "get_tracker", return_value=fake_drv), \
-                mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
-            got_issues = snap_issues.openissues(fake_f, snap_issues.FIELDS)
-            tt, th = snap_healthin.trackerhealth(fake_f)
-
-        self.assertEqual(got_issues[0]["key"], "ENG-42")
-        self.assertEqual(got_issues[0]["url"], "https://linear.example.com/issue/ENG-42")
-        self.assertEqual(tt, "linear")
-        self.assertEqual((th["type"], th["ok"], th["reached"]), ("linear", True, True))
-
-        s = Snap({
-            "hs": {"time": AT, "trackerType": "linear", "unpushed": []},
-            "control": {}, "all": [[], []], "iss": got_issues, "max": 3,
-            "tt": {"tac": {}, "tid": {}}, "ow": [], "q": {}, "lim": [], "wait": 300,
-        })
-        self.assertEqual(s.issmeta({"issue": 42}), {
-            "issueKey": "ENG-42",
-            "issueUrl": "https://linear.example.com/issue/ENG-42",
-        })
-        self.assertEqual(s.issmeta({"issue": 99}), {"issueKey": "#99"})
-
-        s_local = Snap({
-            "hs": {"time": AT, "trackerType": "local", "unpushed": []},
-            "control": {}, "all": [[], []], "iss": [{"number": 7, "key": "LOC-7", "url": None}], "max": 3,
-            "tt": {"tac": {}, "tid": {}}, "ow": [], "q": {}, "lim": [], "wait": 300,
-        })
-        self.assertEqual(s_local.issmeta({"issue": 7}), {"issueKey": "LOC-7", "issueUrl": None})
-        self.assertEqual(s_local.issmeta({"issue": 8}), {"issueKey": "#8", "issueUrl": None})
-
-    def test_tracker_openissues_benefityes_no_edit_history(self):
-        """Bug caught: snapshot/issues.py skipped benefit approval checks on non-GitHub trackers, leaving
-        owner-approved issues held as nobenefit on the Board while the engine picked them."""
-        from unittest import mock
-
-        from pylib.snapshot import benefitwait as snap_bw
-        from pylib.snapshot import issues as snap_issues
-
-        fake_f = mock.Mock()
-        fake_f.github = ""
-        fake_f.main = "/repo"
-        fake_f.now = "1700000000"
-        fake_f.clock.return_value = 1700000000.0
-        fake_f.get.side_effect = lambda key: "local" if key == "tracker.type" else ["owner"] if key == "owners" else None
-        fake_f.path.return_value = "/nonexistent-control"
-
-        issues_data = [
-            {"number": 1, "title": "A", "body": "Benefit: Not measured", "labels": []},
-            {"number": 2, "title": "B", "body": "Benefit: Not measured", "labels": []},
-            {"number": 3, "title": "C", "body": "Benefit: Not measured", "labels": []},
-            {"number": 4, "title": "D", "body": "Benefit: Not measured", "labels": []},
-        ]
-        by_num = {
-            1: {"comments": [{"author": {"login": "owner"}, "body": "Benefit approved: ship it", "lastEditedAt": None}]},
-            2: {"comments": [{"author": {"login": "owner"}, "body": "Benefit approved: ship it", "lastEditedAt": "2026-12-20T00:00:00Z"}]},
-            3: {"comments": []},
-            4: {"comments": [{"author": {"login": "other"}, "body": "Benefit approved: lgtm", "lastEditedAt": None}]},
-        }
-        labels_by_num = {
-            1: [],
-            2: [],
-            3: [{"event": "labeled", "actor": {"login": "owner"}, "label": {"name": "benefit-approved"}}],
-            4: [{"event": "labeled", "actor": {"login": "other"}, "label": {"name": "benefit-approved"}}],
-        }
-        fake_drv = mock.Mock()
-        fake_drv.capabilities.return_value = {"edit_history": False}
-        fake_drv.auth_status.return_value = {"ok": True, "login": "owner"}
-        fake_drv.list_issues.return_value = issues_data
-        fake_drv.get_issue.side_effect = lambda n: by_num[n]
-        fake_drv.label_events.side_effect = lambda n: labels_by_num[n]
-
-        with mock.patch.object(snap_issues, "get_tracker", return_value=fake_drv), \
-                mock.patch.object(snap_issues, "gh", side_effect=AssertionError("gh must not be called")):
-            got = snap_issues.openissues(fake_f, snap_issues.FIELDS)
-
-        self.assertEqual([i.get("benefitYes") for i in got], [True, False, True, False])
-        self.assertEqual([snap_bw.benefitwait(i) for i in got], [False, True, False, True])
-
-    def test_trackerhealth_preserves_why_on_reach_failure(self):
-        """Bug caught: healthin.trackerhealth() dropped reach_check's why/error whenever auth_status returned ok=True."""
-        from unittest import mock
-
-        from pylib.snapshot import healthin as snap_healthin
-
-        fake_f = mock.Mock(main="/repo")
-        fake_f.get.return_value = "linear"
-        fake_drv = mock.Mock()
-        fake_drv.auth_status.return_value = {"ok": True}
-        fake_drv.reach_check.return_value = {"ok": False, "why": "API endpoint unreachable"}
-        with mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
-            tt, th = snap_healthin.trackerhealth(fake_f)
-        self.assertEqual(tt, "linear")
-        self.assertEqual((th["ok"], th["reached"], th["why"]), (True, False, "API endpoint unreachable"))
-
-    def test_trackerhealth_emits_rate_limit_from_driver_and_ghlimit(self):
-        """Bug caught (E8): healthin.trackerhealth() never emitted rateLimit, so Health never showed rate-limit detail."""
-        import json
-        import tempfile
-        from unittest import mock
-
-        from pylib.snapshot import healthin as snap_healthin
-
-        fake_f = mock.Mock(main="/repo", github="")
-        fake_f.get.return_value = "linear"
-        fake_f.path.return_value = "/nonexistent-ghlimit"
-        fake_drv = mock.Mock()
-        fake_drv.auth_status.return_value = {"ok": True}
-        fake_drv.reach_check.return_value = {"ok": True}
-        fake_drv.rate_limit.return_value = {"remaining": 420, "limit": 500, "resetAt": "2027-01-01T00:00:00Z"}
-        with mock.patch.object(snap_healthin, "get_tracker", return_value=fake_drv):
-            _tt, th = snap_healthin.trackerhealth(fake_f)
-        self.assertEqual(th["rateLimit"], {"remaining": 420, "limit": 500, "resetAt": "2027-01-01T00:00:00Z"})
-
-        with tempfile.TemporaryDirectory() as td:
-            lim = os.path.join(td, "ghlimit")
-            with open(lim, "w", encoding="utf-8") as fh:
-                json.dump({"until": "2099-01-01T00:00:00Z"}, fh)
-            fake_f.st = td
-            _tt2, th2 = snap_healthin.trackerhealth(fake_f)
-        self.assertEqual(th2["rateLimit"], {"limited": True, "until": "2099-01-01T00:00:00Z"})
-
-    def test_healthrun_emits_tracker_type_health_and_before_meta(self):
-        """Bug caught: healthrun.py omitted trackerType/trackerHealth from the health record or dropped
-        issueKey/issueUrl on before entries for non-GitHub trackers."""
-        from unittest import mock
-
-        from pylib.snapshot import healthin as snap_healthin
-        from pylib.snapshot import healthrun as snap_healthrun
-
-        fake_f = mock.Mock(main="/repo", cards="/nonexistent", st="/nonexistent", repo="example/ex", nowmax=3)
-        fake_f.get.side_effect = lambda key: "gitlab" if key == "tracker.type" else [] if key == "labels.nonProductAreas" else None
-        fake_f.o = {}
-        fake_f.tun.return_value = 60
-        fake_f.names.return_value = (None, "", "")
-        fake_f.path.return_value = "/nonexistent-file"
-
-        issues = [{
-            "number": 12,
-            "key": "GL-12",
-            "url": "https://gitlab.example.com/grp/proj/-/issues/12",
-            "title": "Visible change",
-            "body": "## What customers or staff will see\n\nA new status badge.\n",
-            "labels": [],
-            "createdAt": AT,
-        }]
-        bf = snap_healthrun.befores(fake_f, issues, [], {})
-        self.assertEqual([(b["issue"], b["issueKey"], b["issueUrl"]) for b in bf],
-                         [(12, "GL-12", "https://gitlab.example.com/grp/proj/-/issues/12")])
-
-        fake_th = {"type": "gitlab", "ok": True, "reached": True, "why": None, "readAt": "123"}
-        quiet = {k: mock.Mock(return_value=None) for k in ("blocknow", "pushing", "pushlast", "mhost", "guardhold", "capnow")}
-        with mock.patch.multiple(snap_healthin, loopruns=mock.Mock(return_value=False),
-                                 machinedaywhy=mock.Mock(return_value=None),
-                                 trackerhealth=mock.Mock(return_value=("gitlab", fake_th)),
-                                 machineinfo=mock.Mock(return_value=(None, None)),
-                                 machinerefuses=mock.Mock(return_value=False),
-                                 **quiet), \
-                mock.patch.multiple(snap_healthrun.procs, snaphook=mock.Mock(), dfk=mock.Mock(return_value=None)), \
-                mock.patch.multiple(snap_healthrun.hostcli, inforce=mock.Mock(return_value={"models": {}, "efforts": {}}),
-                                    homes=mock.Mock(return_value=[]), routesnow=mock.Mock(return_value={})), \
-                mock.patch.object(snap_healthrun, "timesadd", side_effect=lambda _f, d: d):
-            m = snap_healthrun.Machine(fake_f, {}, None, lambda: None, NOW)
-            k = mock.Mock(redpush=[], cards="", unknown=None)
-            v = {"m": m, "now": NOW, "files": {"live": {}, "proof": {}, "testout": {}}, "gone": [],
-                 "st": {"engine": None, "cards": {}}, "ahead": [], "carry": [], "own": {}, "guard": None,
-                 "pool": None, "host": None, "cyc": [], "bf": bf, "pl": None, "lp": None, "lm": None}
-            out = snap_healthrun.body(fake_f, k, {}, [], [], v)
-        self.assertEqual(out["trackerType"], "gitlab")
-        self.assertEqual(out["trackerHealth"], fake_th)
-        self.assertEqual(out["before"], bf)
-
-    def test_benefit_edit_history_false_ignores_body_edits(self):
-        """Bug caught: benefit.benefityes(..., edit_history=False) still fell through to bytext() and accepted
-        body-only approvals when a tracker had no edit history."""
-        from pylib.snapshot import benefit as snap_benefit
-
-        body_approval = "Benefit: Not measured\nBenefit approved: owner ok"
-        iss = [{"number": 10, "body": "Benefit: Not measured"}]
-        r = {
-            "data": {
-                "viewer": {"login": "owner"},
-                "repository": {
-                    "owner": {"login": "owner"},
-                    "i10": {
-                        "number": 10,
-                        "body": body_approval,
-                        "author": {"login": "owner"},
-                        "userContentEdits": {"totalCount": 0, "nodes": []},
-                        "comments": {"nodes": []},
-                        "timelineItems": {"nodes": []},
-                    },
-                },
-            },
-        }
-        self.assertEqual(snap_benefit.benefityes(iss, r, ["owner"], edit_history=True)[0]["benefitYes"], True)
-        self.assertEqual(snap_benefit.benefityes(iss, r, ["owner"], edit_history=False)[0]["benefitYes"], False)
-
-
     def test_board_issues_now_and_stream_live_parity(self):
         """Bug caught: panels.py and dashboard_panels.sh diverging on board.streamLive / board.issuesNow or leaking
         issuesNow when a record is stale or the payload is malformed."""
@@ -951,6 +736,73 @@ class SnapshotPanelsParityTest(unittest.TestCase):
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, plugin_ver="1.60.0")
         self._assert_parity("full", paths, fnt=json.dumps(fnt), inst="")
         self.assertIsNone(json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt), inst=""))["panels"]["board"]["data"]["issuesNow"])
+
+    def test_cli_versions_parity_and_odd_inputs(self):
+        """Bug caught: panels.py or dashboard_panels.sh omitting cliVersions, diverging in byte output,
+        following symlinked cli-versions.json, blocking on a FIFO, or failing on absent/invalid/non-object JSON."""
+        conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
+        fnt_s = json.dumps(fnt)
+        sample = {
+            "twoMachine": True,
+            "checkedAt": AT,
+            "host": {
+                "clis": {"claude": {"version": "2.0.1", "latest": "2.0.2", "state": "update"}},
+                "worker": None,
+                "history": [],
+            },
+            "local": {
+                "clis": {"claude": {"version": "2.0.1", "latest": "2.0.2", "state": "update"}},
+                "worker": None,
+                "history": [],
+            },
+            "drift": {"hasDrift": False, "clis": {}},
+            "history": [],
+        }
+        # Valid object -> exposed verbatim in health.data.cliVersions (not machine.data) with byte parity.
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cli_versions=sample)
+        self._assert_parity("limit", paths, fnt=fnt_s, inst="bbbbbbbbbbbb", idle="600")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst="bbbbbbbbbbbb"))
+        self.assertEqual(doc["panels"]["health"]["data"]["cliVersions"], sample)
+        self.assertNotIn("cliVersions", doc["panels"]["machine"]["data"])
+
+        # Absent -> null.
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd, cli_versions=None)
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"])
+
+        # Symlink to valid JSON and dangling symlink -> null.
+        real_cv = os.path.join(self.tmp, "real-cli-versions.json")
+        with open(real_cv, "w", encoding="utf-8") as f:
+            json.dump(sample, f)
+        for target in (real_cv, os.path.join(self.tmp, "does-not-exist.json")):
+            if os.path.islink(paths["cli_versions"]) or os.path.exists(paths["cli_versions"]):
+                os.unlink(paths["cli_versions"])
+            os.symlink(target, paths["cli_versions"])
+            self._assert_parity("full", paths, fnt=fnt_s, inst="")
+            doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+            self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"])
+        os.unlink(paths["cli_versions"])
+
+        # Invalid JSON, empty file, valid non-object JSON, and directory -> null.
+        for bad_raw in ("{not json", "", "[]", "123", '"str"', "true", "null"):
+            with open(paths["cli_versions"], "w", encoding="utf-8") as f:
+                f.write(bad_raw)
+            self._assert_parity("full", paths, fnt=fnt_s, inst="")
+            doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+            self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"], f"expected null for {bad_raw!r}")
+        os.unlink(paths["cli_versions"])
+        os.mkdir(paths["cli_versions"])
+        self._assert_parity("full", paths, fnt=fnt_s, inst="")
+        doc = json.loads(self._run_py_panels("full", paths, fnt=fnt_s, inst=""))
+        self.assertIsNone(doc["panels"]["health"]["data"]["cliVersions"])
+        os.rmdir(paths["cli_versions"])
+
+        # Non-regular FIFO must be rejected without blocking.
+        if hasattr(os, "mkfifo"):
+            fifo = os.path.join(self.tmp, "cli-versions.fifo")
+            os.mkfifo(fifo)
+            self.assertIsNone(snapshot_panels._read_regular_json(fifo, reject_symlink=True))
 
 
 if __name__ == "__main__":

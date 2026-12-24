@@ -203,7 +203,7 @@ expect_state Stop-active-idle idle
 
 out=$(run_state_case Stop "{\"cwd\":\"$tmp\",\"session_id\":\"one\",\"stop_hook_active\":false}" 'pts/1 codex' 'pending wake')
 jq -e '.decision == "block" and .reason == "pending wake"' <<<"$out" >/dev/null || { echo "Stop block reply: $out" >&2; exit 1; }
-expect_state Stop-block ''
+expect_state Stop-block working
 
 # Bug caught (#4015 D1): subagent, other-session, and nested codex exec hooks must leave the parent's
 # recorded state and @conveyor_agent_session unchanged across every state-writing event.

@@ -267,8 +267,8 @@ PROBLEMS_BODY = r'''
     # Signed out, with why (health ghWhy): a candidate, as ghreach is; record() reports it on its third poll in a row,
     # as one read can fail while gh holds its token (#490).
     (select(.gh | not) | ["gh", "gh signed out", "", "gh is signed out\((.ghWhy | strings | select(. != "") | ": " + one) // "")"]),
-    # Signed in, but gh auth status did not answer (health ghReached): a candidate here, as idle is; record() reports it on its third poll in a row.
-    (select(.gh and .ghReached == false) | ["ghreach", "GitHub not reached", "", "GitHub not reached: gh is signed in, but gh auth status failed or timed out"]),
+    # Local credentials passed, but the live check failed. Health does not say which command ran.
+    (select(.gh and .ghReached == false) | ["ghreach", "GitHub check failed", "", "GitHub check failed: Conveyor found credentials but could not verify them with GitHub"]),
     (select(.state == "control record unreadable") | ["control", "picks nothing", "", "the loop picks nothing: \(.reason // "the control record does not read" | one)"]), (.blockPause | strings | ["blockpause:\(.)", "picks paused", "", "the loop picks no card: \(one); conveyor.sh control resume clears the count"]),
     (.cycles | arrays | .[] | arrays | map(tostring) | ["cycle:\(join("-"))", "dependency cycle", (map("#" + .) | join(" ")),
       "issues \(map("#" + .) | join(", ")) depend on each other: none of them will be picked"]),

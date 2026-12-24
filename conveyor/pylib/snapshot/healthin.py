@@ -18,9 +18,9 @@ from .. import views
 from ..control.checks import quietok, utc
 from ..tracker import get_tracker
 from ..tracker.base import TrackerError
-from . import procs, records
+from . import issues, procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
-from .issues import trackertype
+from .issues import _gh_auth, trackertype
 from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -454,6 +454,18 @@ def ghok(f):
         w = (readtext(os.path.join(f.github, "ghwhy")) or "")[:300].rstrip("\n")
         return False, w or "the GitHub folder says signed out, with no reason", rd
     rd = str(int(time.time() * 1e6))
+    host, auth_ref = _gh_auth(f)
+    if auth_ref is not None:
+        from ..forge import github as forge_github
+
+        try:
+            target_host = forge_github.resolve_host(host or None, os.environ)
+        except (TypeError, ValueError) as e:
+            return False, str(e).replace("\n", " ")[:300], rd
+        ok, detail = forge_github.auth_check_local(host=target_host, auth_ref=auth_ref, repo_root=f.main, timeout=20)
+        if ok:
+            return True, "", rd
+        return False, detail.replace("\n", " ")[:300], rd
     try:
         r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20,
                            cwd=f.main, check=False)
@@ -473,6 +485,14 @@ def ghok(f):
 def ghreach(f):
     if f.github:
         return (readtext(os.path.join(f.github, "ghreach")) or "").rstrip("\n") == "true"
+    host, auth_ref = _gh_auth(f)
+    if auth_ref is not None:
+        from ..tracker.github import GitHubTracker
+
+        try:
+            return bool(GitHubTracker(host=host, auth_ref=auth_ref, repo_root=f.main, timeout=20).auth_status().get("ok"))
+        except (TrackerError, OSError, ValueError, TypeError):
+            return False
     r = _run(["gh", "auth", "status"], 20, cwd=f.main)
     return r is not None and r.returncode == 0
 
@@ -715,11 +735,12 @@ def prstate(f, n, fn):
 
 
 def _ghjson(f, args, timeout):
-    r = _run(["gh", *args], timeout, cwd=f.main)
-    if r is None or r.returncode != 0:
+    try:
+        out = issues.gh(f, args, timeout=timeout)
+    except issues.GhFailed:
         return None
     try:
-        return loads(r.stdout)
+        return loads(out)
     except ValueError:
         return None
 

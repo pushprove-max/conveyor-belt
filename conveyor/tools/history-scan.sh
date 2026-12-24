@@ -14,6 +14,7 @@
 # Exit 0 with no hit, 1 with any, 2 when the repository, the terms file or the issues cannot be read or gitleaks fails.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+declare -F gh_run >/dev/null 2>&1 || . "$HERE/lib/tracker.sh" || exit 2
 usage() { echo "usage: history-scan.sh [--terms <file>] [<repository folder>]" >&2; exit 2; }
 die() { echo "history-scan: $*" >&2; exit 2; }
 terms=''
@@ -79,7 +80,7 @@ fi
 # number; a gh failure stops the scan, as an unread issue is not a clean one.
 mkdir "$W/iss"
 api() { # <endpoint> <jq filter to [number, text]>
-  (cd "$repo" && gh api --paginate "repos/{owner}/{repo}/$1") > "$W/api" 2>"$W/err" \
+  (cd "$repo" && gh_run api --paginate "repos/{owner}/{repo}/$1") > "$W/api" 2>"$W/err" \
     || die "the issues cannot be read (gh api $1): $(head -c 300 "$W/err")"
   jq -c ".[] | $2" "$W/api" >> "$W/iss.jsonl" || die "the issues cannot be read (gh api $1 gave no list)"
 }

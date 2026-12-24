@@ -307,11 +307,11 @@ class PatternScan(unittest.TestCase):
             os.makedirs(scripts)
             os.makedirs(panels)
             for name in os.listdir(dh.SCRIPTS):
-                if (name.startswith('dashboard_server') and name.endswith('.py')) or name == 'dashboard_hostcache.py':
+                if (name.startswith('dashboard_server') and name.endswith('.py')) or name in ('dashboard_hostcache.py', 'dashboard_clis.py'):
                     shutil.copy(os.path.join(dh.SCRIPTS, name), scripts)
             shutil.copy(os.path.join(dh.VIEW, 'panels', 'tests.js'), panels)
             with mock.patch.dict(sys.modules), mock.patch.object(sys, 'path', [scripts, *sys.path]):
-                for mod_name in [n for n in list(sys.modules) if n.startswith('dashboard_server') or n == 'dashboard_hostcache']:
+                for mod_name in [n for n in list(sys.modules) if n.startswith('dashboard_server') or n in ('dashboard_hostcache', 'dashboard_clis')]:
                     del sys.modules[mod_name]
                 spec = importlib.util.spec_from_file_location('dashboard_server_release_missing', os.path.join(scripts, 'dashboard_server.py'))
                 rel_missing = importlib.util.module_from_spec(spec)
@@ -321,7 +321,7 @@ class PatternScan(unittest.TestCase):
                 self.assertIn(os.path.join(d, 'conveyor', 'lib', 'efforts.json'), str(e.exception))
                 eff = os.path.join(d, 'conveyor', 'lib', 'efforts.json')
                 dh.write(eff, '{"claude":["high"],"codex":["minimal"]}\n')
-                for mod_name in [n for n in list(sys.modules) if n.startswith('dashboard_server') or n == 'dashboard_hostcache']:
+                for mod_name in [n for n in list(sys.modules) if n.startswith('dashboard_server') or n in ('dashboard_hostcache', 'dashboard_clis')]:
                     del sys.modules[mod_name]
                 spec = importlib.util.spec_from_file_location('dashboard_server_release', os.path.join(scripts, 'dashboard_server.py'))
                 rel = importlib.util.module_from_spec(spec)

@@ -40,6 +40,7 @@ check() (
     [[ $(ps -ww -o args= -p "$pid" 2>/dev/null) == *"/hooks/$relay "* ]]; then return 0; fi
   # The relay inherits claim.lock until its PID is visible to the next hook.
   trap - EXIT
+  codex_state_allowed || unset TMUX_PANE
   p_execsid bash "$script" "$sid" </dev/null >/dev/null 2>&1 &
 )
 filing_hook() { bash "$here/filing-hook.sh" "$1" <<<"$hook"; }
@@ -51,7 +52,7 @@ emit_state() {
     args+=(--start)
   fi
   [ -z "${sid:-}" ] || args=(--session "$sid" "${args[@]}")
-  command bash "${here:?}/../../hooks/term-state.sh" set "${args[@]}" "$@" >/dev/null 2>&1 || true
+  timeout -k 1 2 bash "${here:?}/../../hooks/term-state.sh" set "${args[@]}" "$@" >/dev/null 2>&1 || true
 }
 
 # Run shared PreToolUse guards from hooks/hooks.json matching <tool_name> (excluding filing-hook.sh and term-state.sh) via guard.sh.

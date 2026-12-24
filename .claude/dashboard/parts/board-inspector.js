@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const NARROW_PX = 960;
-  let S, num, issues, PART, elOf, hold, release, shift, button, draw,
+  let S, num, issues, PART, elOf, hold, release, shift, button, draw, revealCard,
     unshaped, rows, projectOf, seats, seatSummary, chipsOf, splitChip, splitHold, sliceList, heldWhy,
     depList, depForm, startable, startNow, changeView, rulesLink, waitingChip, movesOf, metaChip,
     heldChip, queueStatusTags, statusNotices, slicesOf;
@@ -84,9 +84,14 @@
     return kind === 'split' || (kind === 'you' && r.split) || (kind === 'card' && label === splitHold(item));
   }
 
-  function youGuidance(r, label) {
-    if (r.changed || r.outside) return `${label}.`;
-    return r.new === true ? 'New, not released. Release hold to move it to Up Next.' : 'Held by you. Release hold to move it to Up Next.';
+  function releaseWarning(reasons, text) {
+    const other = text.filter((_, i) => reasons[i]?.kind !== 'you');
+    return other.length ? `Release hold. It stays held: ${other.join(', ')}` : '';
+  }
+
+  function youGuidance(r, label, warning) {
+    if (!warning && (r.changed || r.outside)) return `${label}.`;
+    return `${label}. ${warning || 'Release hold to move it to Up Next.'}`;
   }
 
   // Plain-English hold guidance line(s) for each reason of a held issue.
@@ -109,10 +114,10 @@
         p.append(waitingChip(issues(r.waitsFor), item.url, item.waitsOn, false), '. Picks automatically once the blocker closes.');
         box.append(p);
       } else if (kind === 'you') {
-        p.append(h('strong', null, youGuidance(r, text[i])));
+        p.append(h('strong', null, youGuidance(r, text[i], releaseWarning(rs, text))));
         box.append(p);
       } else if (kind === 'label') {
-        p.append(h('strong', null, `Held by a label: ${r.label}. `), 'Remove the label below to move it to Up Next.');
+        p.append(h('strong', null, `${text[i]}. `), 'Remove the label below.');
         box.append(p);
       } else if (kind === 'standing' && R.isNamedRule(r, S.ctx.text.ruleName)) {
         p.append(h('strong', null, text[i]), ' Conveyor\'s own rule prevents queuing from the Board.');
@@ -190,7 +195,10 @@
   function actsBar(col, item) {
     const h = S.ctx.h, bar = h('div', 'board-insp-acts'), t = `#${item.issue}`;
     const { mine, ordered, heldWait } = movesOf(item, col);
-    if (mine) bar.append(button('Release hold', 'btn-quiet', 'release', `Release hold on ${t} and move it to Up Next`, () => release(item)));
+    if (mine) {
+      const label = releaseWarning(item.reasons, chipsOf(item)) || `Release hold on ${t} and move it to Up Next`;
+      bar.append(button('Release hold', 'btn-quiet', 'release', label, () => release(item)));
+    }
     if (col === 'queue' || heldWait) bar.append(button('Hold', 'btn-quiet', 'hold', `Hold ${t}`, () => hold(item)));
     if (ordered) {
       bar.append(button('Move up', 'btn-quiet', 'up', `Move ${t} up`, () => shift(item, -1)),
@@ -313,6 +321,7 @@
     S.selected = entry.item.issue;
     const el = elOf(PART);
     draw(PART);
+    if (!from && el) from = revealCard(S.selected, entry.col);
     if (window.CT_OVERLAYS && el && isNarrow(el)) {
       const d = ensureDrawer();
       const title = d.querySelector('.sheet-head h2');
@@ -331,7 +340,7 @@
   }
 
   window.DASH_APP.part('board-inspector', function (shared) {
-    ({ S, num, issues, PART, elOf, hold, release, shift, button, draw,
+    ({ S, num, issues, PART, elOf, hold, release, shift, button, draw, revealCard,
       unshaped, rows, projectOf, seats, seatSummary, chipsOf, splitChip, splitHold, sliceList, heldWhy,
       depList, depForm, startable, startNow, changeView, rulesLink, waitingChip, movesOf, metaChip,
       heldChip, queueStatusTags, statusNotices, slicesOf } = shared);

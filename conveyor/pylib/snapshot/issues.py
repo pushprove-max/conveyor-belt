@@ -29,11 +29,48 @@ class GhFailed(Exception):
     """gh failed, or its answer did not read."""
 
 
+def _gh_auth(f):
+    """Return (host, auth_ref) when f configures a GitHub authRef, else (None, None)."""
+    try:
+        tt = f.get("tracker.type")
+        if tt and tt != "github":
+            return None, None
+        ref = f.get("tracker.authRef")
+        if not isinstance(ref, str) or not ref:
+            return None, None
+        host = f.get("tracker.host")
+    except PackError:
+        return None, None
+    return (host if isinstance(host, str) and host else None), ref
+
+
 def gh(f, args, timeout=None, failed_out=False, stdin=None):
     """gh's stdout (text), run in main's checkout; GhFailed when it fails. stderr is given with the failure. With
     failed_out, the stdout of a gh that ran and failed is given too, as `a=$(gh ...)` keeps it: gh api graphql exits 1
     on an answer with errors (an issue it cannot give) and still prints the rest. stdin: the text gh reads (a field
     given as `-F <name>=@-`), else none."""
+    host, auth_ref = _gh_auth(f)
+    if auth_ref is not None:
+        from ..forge import github as forge_github
+        from ..forge.base import ForgeError
+
+        try:
+            r = forge_github.exec_gh(
+                args,
+                host=forge_github.resolve_host(host),
+                auth_ref=auth_ref,
+                repo_root=f.main,
+                timeout=timeout,
+                stdin=stdin,
+            )
+        except (ForgeError, ValueError, TypeError) as e:
+            raise GhFailed(str(e)) from None
+        if r.returncode != 0 and not failed_out:
+            detail = (r.stderr or r.stdout or f"exit {r.returncode}").strip()
+            if f"authRef {auth_ref!r}" not in detail:
+                detail = f"{detail} (authRef {auth_ref!r})"
+            raise GhFailed(detail)
+        return r.stdout
     try:
         r = subprocess.run(["gh", *args], cwd=f.main, capture_output=True, text=True, timeout=timeout, check=False,
                            **({"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}))

@@ -61,8 +61,8 @@ record's own:
   (nothing on the belt and nothing to pick, in a snapshot made after the last change to the card records and to the control record: idle.py;
   or paused with released cards that wait on the pause alone, a key of its own with their count) on two
   polls in a row (with two records or more, its snapshot asked for again just before its own wake: reidle()), and,
-  each on three polls in a row, gh signed out (no token: `gh auth token`; the wake gives health's ghWhy) and GitHub
-  not reached (gh signed in, but `gh auth status` failed or timed out)
+  each on three polls in a row, gh signed out (local check failed, with health's ghWhy) and GitHub check failed
+  (the live check failed or timed out after the local check passed)
 Every wake names every item. Its first line lists every issue number by kind, per project:
   Conveyor: shop: needs the owner's yes: #12 #15; blocked: #7 | site: needs the owner's yes: #19
 then one line per item, each cut alone if it must be; the wake as a whole is never cut.
@@ -271,7 +271,7 @@ class Poll:
         has it timed now, at the poll's end and before a wake put during the poll: a failed poll with the longer read,
         of that record or of any other read after it, takes over 3 minutes, so a gap timed from an earlier point made
         the next poll start a new outage, woken again; and a waiter that relays a wake put during the poll stops the
-        watcher there. The same holds for each record whose GitHub not reached or signed out run this poll counted
+        watcher there. The same holds for each record whose failed GitHub check or signed out run this poll counted
         ($ghreach, $ghout: record() saved the poll's start there too), or the run began again at every poll and never
         woke (#1675)."""
         for p in self.failed:
@@ -291,7 +291,7 @@ class Poll:
         read, or before the last outage's unreachable key was dropped). It is left as it is, so the next failed read
         starts the new outage, whose unreachable wake comes once that outage has failed polls enough, and its old
         reported key is not kept: timed now, the old outage would go on and keep its key, and the new one never woke.
-        Each GitHub not reached or signed out run file ($ghreach, $ghout) is timed the same way, by the same rule."""
+        Each failed GitHub check or signed out run file ($ghreach, $ghout) is timed the same way, by the same rule."""
         kill_live()
         for repo, _ in R.RECS:
             for p in self.files(repo):

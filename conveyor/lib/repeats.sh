@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # Repeat issues (README.md, Repeat issues): a block reason that recurs on REPEAT_CARDS different cards within
 # REPEAT_DAYS days gets one held issue that names each card, so its cause is fixed once, not once a card. block()
 # (lib/push.sh) calls repeatfile() in the background once the blocked line is written. The count is read from the card
@@ -55,7 +56,7 @@ REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub(
 repeatsig() { jq -nr --arg r "${1%%$'\n'*}" "$REPEATSIG"' $r | sig'; } # <reason>
 repeatsput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }; } # <file> <the record>
 # The state of an issue and when it closed: "<OPEN|CLOSED>\t<closedAt>", or "" when GitHub did not say.
-repeatstate() { timeout 20 gh issue view "$1" --json state,closedAt 2>/dev/null </dev/null | jq -r 'select(.state | IN("OPEN", "CLOSED")) | "\(.state)\t\(.closedAt // "")"' 2>/dev/null; } # <issue>
+repeatstate() { gh_run --timeout 20 issue view "$1" --json state,closedAt 2>/dev/null </dev/null | jq -r 'select(.state | IN("OPEN", "CLOSED")) | "\(.state)\t\(.closedAt // "")"' 2>/dev/null; } # <issue>
 # The project is the plugin's own repository: main's origin and the plugin's (manifestrepo(), lib/install.sh), each read
 # as <host>\t<owner>/<name> by ghparse() (lib/ghremote.sh), are one, with no regard to case. Fails when they differ or
 # either cannot be read.

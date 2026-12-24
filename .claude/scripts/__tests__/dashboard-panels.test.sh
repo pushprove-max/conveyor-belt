@@ -151,6 +151,15 @@ echo '{"checkedAt": "2026-12-09T11:00:00Z", "head": null, "error": null, "ahead"
 q '.panels.health.data.update.install' '"bbbbbbbbbbbb"' "a record of this Board's install shows"
 unset PP_MAIN BOARD
 
+# Bug it catches: dashboard_panels.sh omitting or mis-wiring --cli-versions-file on the Python branch of panels(),
+# leaving panels.health.data.cliVersions null on normal installs while direct snapshot_panels.main() tests pass.
+panels_use_py || fail "expected dashboard-panels.test.sh to exercise the Python branch of panels()"
+CLI_VER='{"checkedAt":"2026-12-09T11:00:00Z","host":{"clis":{"claude":{"version":"2.0.1","latest":"2.0.2","state":"update"}}}}'
+printf '%s\n' "$CLI_VER" > "$OUT/cli-versions.json"
+q '.panels.health.data.cliVersions' "$CLI_VER" "the Python branch of panels() passes cli-versions.json through to Health"
+rm -f "$OUT/cli-versions.json"
+q '.panels.health.data.cliVersions' 'null' "the Python branch of panels() returns null when cli-versions.json is absent"
+
 # Bug it catches (#3554): --history built all 15 panels and discarded 11, or drifted from full-build parity on Landed,
 # Metrics, Cost, or Declined across multiple projects, limit projections, and error states.
 H_LIM=$(jq -cn --arg reset "$(iso $((NOW + 7200)))" --arg at "$(iso $((NOW - 1800)))" \

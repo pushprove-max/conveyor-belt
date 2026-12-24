@@ -19,7 +19,7 @@ check() {
   local rc=0; N=$((N + 1))
   jq -cn --arg c "$4" --arg d "$T/p" --arg s "s$N" '{tool_input: {command: $c}, cwd: $d, session_id: $s}' \
     | (cd "$T/p" && CONVEYOR_DEADLINE='' CONVEYOR_TESTSTEPONLY=$1 CONVEYOR_CARD=$2 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > /dev/null 2> "$T/err" || rc=$?
-  if [ "$rc" = "$3" ] && { [ "$3" = 0 ] || grep -qF 'the Test step runs the tests' "$T/err"; }; then echo "ok   rule=$1 card=${2:-none} $4"
+  if [ "$rc" = "$3" ] && { [ "$3" = 0 ] || grep -qF "${6:-the Test step runs the tests}" "$T/err"; }; then echo "ok   rule=$1 card=${2:-none} $4"
   else echo "FAIL rule=$1 card=${2:-none} $4 (exit $rc, wanted $3): $5"; sed 's/^/     /' "$T/err"; FAIL=1; fi
 }
 check 1 c1 2 'bash conveyor/conveyor.test.sh rerun' 'a named engine case is still a test run'
@@ -31,6 +31,10 @@ check 1 c1 2 'node --max-old-space-size=4096 --test tests/one.test.mjs' 'a named
 check 1 c1 2 'bash .conveyor/test-changed.sh --file conveyor/tests/control.test.sh' 'a file through the hand-over is still a test run'
 check 1 c1 2 'cd conveyor && bash ../.conveyor/test-changed.sh' 'the hand-over with no argument runs the whole suite'
 check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --checks runs the checks, no test file'
+check 1 c1 0 'bash -n tests/a.test.sh' 'a syntax check does not run the test script'
+check 1 c1 2 'bash -in tests/a.test.sh' 'interactive bash ignores the syntax-only flag'
+check 1 c1 0 'pytest --version' 'a runner version query runs no tests'
+check 1 c1 2 'pytest --version && pytest' 'a version query must not excuse the next test run'
 check 1 c1 0 'git status && ls conveyor' 'a command that runs no test is not this rule'
 # Test commands the rule let run: a package test script, a Python test file, the unittest runner (as a pylib test
 # file's header gives it: the guard read `unittest` after -S -m as no test), and the pack's test.full.
@@ -45,4 +49,12 @@ check 0 c1 0 'bash conveyor/conveyor.test.sh rerun' 'with the rule off a named c
 check 0 c1 0 'bash .conveyor/test-file.sh conveyor/tests/control.test.sh' 'with the rule off a file runs through the one-file runner'
 check 0 c1 0 'node --max-old-space-size=4096 --test tests/one.test.mjs' 'with the rule off a named test file runs'
 check 1 '' 0 'bash conveyor/conveyor.test.sh rerun' 'outside a card session (the owner, the Foreman) tests are not this rule'
+# The pack loop used to refuse the same checks-only call a second time.
+echo '{"test":{"changed":".conveyor/test-changed.sh"}}' > "$T/p/.conveyor/project.json"
+check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'pack membership must not turn checks into tests'
+check 1 c1 2 'bash .conveyor/test-changed.sh --file tests/a.test.sh' 'the listed runner still runs a file'
+for cmd in 'pytest tests/a.py; pytest --version' 'bash conveyor/tests/control.test.sh && bash .conveyor/test-changed.sh --checks'; do
+  echo 4000 > "$T/state/c1-s$((N + 1))_.testsec"
+  check 0 c1 2 "$cmd" 'a trailing non-test must not erase an earlier test from the budget' 'over its test budget'
+done
 exit $FAIL

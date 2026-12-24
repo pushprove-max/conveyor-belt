@@ -70,6 +70,7 @@ FS_UNREAD = ("Not run: the body file was not read (%s), so its sections could no
              "<path>.")
 # BODY_MAX: the largest body file body_read reads, in bytes.
 BODY_MAX = 262144
+CLAUDE_PARENTS = ("/private/tmp", "/tmp")
 # The blanks of bash's [[:space:]], in the C locale.
 SP = " \t\n\v\f\r"
 # FILING_TI: a `testissue` word after `ask <project>` or a conveyor.sh word, in a command's card_text (its quote marks
@@ -341,6 +342,15 @@ def _safe(allowed):
         os.close(start)
 
 
+def _scratch(path):
+    for parent in CLAUDE_PARENTS:
+        if path.startswith(parent + "/"):
+            folder, slash, _ = path[len(parent) + 1:].partition("/")
+            if slash and re.fullmatch(r"claude-[0-9]+", folder):
+                return parent + "/" + folder
+    return ""
+
+
 def _at(d, name, allowed):
     """(rc, device and inode of <name> in <d> or None, its path (the folder it is in, and its name there), the folder
     _safe refused): a <name> that is a link is followed, a folder at a time, up to 40 links. The folder is resolved and
@@ -364,7 +374,9 @@ def _at(d, name, allowed):
         path = os.getcwd().rstrip("/") + "/" + name
         # Checked before the inode is read: once each folder up to the allowed one is the user's alone, no other user
         # can move it or put a file in it, so the file read by name is one the user put in the allowed folder.
-        rc, bad = _safe(allowed)
+        # Check the scratch folder itself, even when it is TMPDIR.
+        scratch = _scratch(path)
+        rc, bad = _safe([os.path.dirname(scratch)] if scratch else allowed)
         if rc == 1:
             return 1, None, "", None
         return rc, _devino_at(name), path, bad
@@ -391,8 +403,8 @@ def body_read(p, root):
     """The issue body in the file p (a CRLF line end read as LF, its NULs and last line breaks out, as bash reads it),
     or raises Unread, whose text, why it read none, starts with p as given. The file is opened first, and each check is
     of the file it opened: after the open, its folder is resolved from inside it (_at), and a path, or a link, that ends
-    outside $TMPDIR (/tmp when it is not set) and outside root (the repository; with root empty, the temp folder
-    alone) is refused, and so is a file in a folder below them that is another user's or writable by another user
+    outside $TMPDIR (/tmp when unset), root (the repository) and the user's Claude scratch folder is refused,
+    and so is a file in a folder below them that is another user's or writable by another user
     (_safe), a file whose device and inode are not those of the file open, as named in that folder (a link changed
     between the open and the check) or, after the read, as the path names it then (a link changed during the check: gh
     opens the path again), a file that is no readable regular file, and one over BODY_MAX bytes, counted in the one
@@ -423,13 +435,19 @@ def _body_open(p, root, fd):
     rc, ino, path, bad = _at(d, name, [tmp] + ([root] if root else []))
     if rc == 1:
         raise Unread(f"{p}: the path cannot be resolved")
-    # A body file is one the Foreman wrote: in the temp folder or in the repository, never one a link points out of
-    # them to.
-    if rc == 2 or not (path.startswith(tmp + "/") or (root and path.startswith(root + "/"))):
+    given = _scratch(os.path.abspath(p))
+    scratch = _scratch(path)
+    if given or scratch:
+        own = f"claude-{os.geteuid()}"
+        # On macOS /tmp names /private/tmp. Resolve only the parent so a linked scratch folder cannot escape.
+        parent, folder = os.path.split(given)
+        if os.path.basename(scratch) != own or (given and scratch != _dirpath(parent) + "/" + folder):
+            raise Unread(f"{p}: refused: use a file inside your Claude scratch folder ({own})")
+    if rc == 2 or not (scratch or path.startswith(tmp + "/") or (root and path.startswith(root + "/"))):
         raise Unread(f"{p}: refused: the file resolves to {path}, which is outside the temp folder {tmp}"
-                     + (f" and the repository {root}" if root else ""))
+                     + (f" and the repository {root}" if root else "") + " and your Claude scratch folder")
     if rc == 3:
-        raise Unread(f"{p}: refused: the folder {bad}, on the way from the file to the temp folder or the repository, is "
+        raise Unread(f"{p}: refused: the folder {bad}, on the way from the file to an allowed folder, is "
                      "another user's or writable by another user, who could move it or put a file in it")
     changed = f"{p}: refused: the file changed while it was read (the path no longer names the file opened)"
     st = os.fstat(fd)
@@ -633,7 +651,7 @@ def filing_read(raw):
     """The Filing of the hook input raw; None when its command files no issue (files(), and no FILING_TI) and orders no
     card (FILING_CARD, outside a search's quoted pattern: _card_read). A relative
     body file is read from the hook input's cwd (this one's folder when it gives none). The repository body_read allows
-    is CONVEYOR_MAIN, the main checkout, as in check_issue (the temp folder alone when it is not set), never the
+    is CONVEYOR_MAIN, the main checkout, as in check_issue (only temp and Claude scratch when unset), never the
     checkout or folder the command runs in: a linked worktree, or a folder outside git, is not the project's
     repository."""
     got = hook_command(raw)

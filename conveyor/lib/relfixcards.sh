@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # `conveyor.sh release-run fixcards <version>` (commands/release-prep.sh): the fix cards of the red test files of a
 # failed release run, bundled by area. Sourced by commands/release-prep.sh.
 # The failure line of a file the run's record has no line for.
@@ -25,7 +26,7 @@ relfixopen() { # <version> <the run's record> <relfixkept()'s list>
   local v=$1 s tc is n i rc cs ce
   s=$(jq -r '.since // .ended' <<<"$2") || return 1
   tc='[]'; [ ! -e "$TESTACTS/cards.json" ] || tc=$(jq -ce '.cards | arrays' "$TESTACTS/cards.json" 2>/dev/null) || return 1
-  is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) || return 1
+  is=$(gh_run --timeout 60 issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) || return 1
   for n in $(jq -r --slurpfile is <(printf '%s' "$is") '($is[0] | map(.number)) as $h | .[] | select(IN($h[]) | not)' <<<"$3"); do
     i=$(relissue "$n"); rc=$?
     [ $rc = 2 ] && continue

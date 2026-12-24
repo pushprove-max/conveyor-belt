@@ -20,6 +20,28 @@ run() { jq -cn --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}' | bash
 # names <text>: yes when the text names the command conveyor.sh machine-restart, with its dot as written.
 names() { grep -qF 'conveyor.sh machine-restart' <<<"$1" && echo yes || echo no; }
 
+# Bug: a note that named the restart was read as a command. Only the shell runs the same input.
+restart='systemctl --user restart conveyor-machine.service'
+# A launcher hid the quoted command from the guard.
+for launcher in 'systemd-run --user bash -c' 'flock /tmp/l bash -c' 'sshpass -p x ssh devhost' 'su -lc'; do
+  check "$launcher runs the restart" rc=2 "$(run "$launcher '$restart'" | tail -n 1)"
+done
+# With no command argument the login shell reads its commands from stdin.
+for shell in 'sudo -i' 'sudo -s' 'su -'; do
+  check "$shell runs the restart on stdin" rc=2 "$(run "$shell <<'END'
+$restart
+END" | tail -n 1)"
+done
+# Interpreter searches and output were mistaken for process calls.
+check "perl searches for the restart" rc=0 "$(run "perl -ne 'print if /$restart/' README.md")"
+check "python prints the restart" rc=0 "$(run "python3 -c 'print(\"$restart\")'")"
+check "python runs the restart" rc=2 "$(run "python3 -c 'import os; os.system(\"$restart\")'" | tail -n 1)"
+check "writing a restart to a file passes" rc=0 "$(run "cat >note <<'END'
+$restart
+END")"
+check "a restart fed to bash is refused" rc=2 "$(run "bash <<'END'
+$restart
+END" | tail -n 1)"
 # Bug: a restart sent to another machine over ssh was let through, and ended that machine's card sessions.
 out=$(run "ssh devhost 'systemctl --user restart conveyor-machine.service'")
 check "a restart over ssh is refused" rc=2 "$(tail -n 1 <<<"$out")"
@@ -119,8 +141,11 @@ check "a restart in a here-document after a comment that ends in <\\ is refused"
 # and the joined text made `<<<EOF`, though bash keeps the comment's line and joins the opener's two lines.
 check "a restart in a here-document whose split opener follows a comment that ends in <\\ is refused" rc=2 \
   "$(run "# <\\"$'\n'"<\\"$'\n'"<EOF cat"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
-check "a restart in a case inside \$( ) in a here-document is refused" rc=2 \
-  "$(run "cat <<EOF"$'\n'"'\$(case x in x) systemctl --user restart conveyor-machine;; esac)'"$'\n'"EOF" | tail -n 1)"
+# Indentation before case hid the pattern and its ) ended the substitution early.
+for indent in '' ' ' $'\n  '; do
+  check "a restart in a case inside \$( ) in a here-document is refused" rc=2 \
+    "$(run "cat <<EOF"$'\n'"'\$(${indent}case x in x) systemctl --user restart conveyor-machine;; esac)'"$'\n'"EOF" | tail -n 1)"
+done
 check "a restart with the verb in \$'...' escapes inside \$( ) in a here-document is refused" rc=2 \
   "$(run "cat <<EOF"$'\n'"'\$(systemctl --user \$'\\x72estart' conveyor-machine)'"$'\n'"EOF" | tail -n 1)"
 check "is-active inside \$( ) in a here-document passes" rc=0 \

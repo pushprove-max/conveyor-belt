@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 
+import dashboard_clis as _clis_payload
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
@@ -91,84 +92,6 @@ def _validate_clis_update(body):
     if not isinstance(force, bool):
         return None, 'force must be a boolean'
     return {'cli': cli, 'machine': machine, 'force': force}, None
-
-
-def _strip_tail(obj):
-    if isinstance(obj, dict) and 'outputTail' in obj:
-        return {k: v for k, v in obj.items() if k != 'outputTail'}
-    return dict(obj) if isinstance(obj, dict) else obj
-
-
-def _sanitize_machine(raw, include_tail, label):
-    """Validate a `clis status --json` object and copy it, stripping outputTail unless include_tail is True."""
-    clis = raw.get('clis')
-    if not isinstance(clis, dict):
-        return None, f'{label} gave an unexpected JSON shape: clis must be an object'
-    worker = raw.get('worker')
-    if worker is not None and not isinstance(worker, dict):
-        return None, f'{label} gave an unexpected JSON shape: worker must be an object or null'
-    history = raw.get('history')
-    if history is None:
-        history = []
-    elif not isinstance(history, list) or not all(isinstance(item, dict) for item in history):
-        return None, f'{label} gave an unexpected JSON shape: history must be a list of objects'
-    out = dict(raw)
-    out['worker'] = (dict(worker) if include_tail else _strip_tail(worker)) if isinstance(worker, dict) else None
-    out['history'] = [dict(item) if include_tail else _strip_tail(item) for item in history]
-    return out, None
-
-
-def _merge_history(host_obj, local_obj):
-    """Merge host and local history entries, tagging each with machine, sorted newest-first by ts."""
-    merged = []
-    for name, obj in (('host', host_obj), ('local', local_obj)):
-        if not isinstance(obj, dict):
-            continue
-        for item in obj.get('history') or ():
-            entry = dict(item)
-            entry['machine'] = name
-            merged.append(entry)
-    merged.sort(key=lambda e: e.get('ts') if isinstance(e.get('ts'), str) else '', reverse=True)
-    return merged
-
-
-def _compute_drift(host_obj, local_obj, local_err=None):
-    """Compare installed CLI versions between host and local machines."""
-    if local_obj is None:
-        return {'hasDrift': False, 'clis': {}}
-    if local_err is not None:
-        return {'hasDrift': False, 'clis': {}, 'error': local_err[1]}
-    host_clis = host_obj.get('clis') if isinstance(host_obj.get('clis'), dict) else {}
-    local_clis = local_obj.get('clis') if isinstance(local_obj.get('clis'), dict) else {}
-    diffs = {}
-    for cli in sorted(set(host_clis) | set(local_clis)):
-        h_info = host_clis.get(cli)
-        l_info = local_clis.get(cli)
-        hv = h_info.get('version') if isinstance(h_info, dict) else None
-        lv = l_info.get('version') if isinstance(l_info, dict) else None
-        if hv != lv:
-            diffs[cli] = {'host': hv, 'local': lv}
-    return {'hasDrift': bool(diffs), 'clis': diffs}
-
-
-def _newest_checked_at(host_obj, local_obj):
-    stamps = [
-        obj.get('checkedAt')
-        for obj in (host_obj, local_obj)
-        if isinstance(obj, dict) and isinstance(obj.get('checkedAt'), str) and obj['checkedAt']
-    ]
-    return max(stamps) if stamps else None
-
-
-def _build_payload(two_machine, host_obj, local_obj, local_err=None):
-    return {
-        'twoMachine': two_machine,
-        'checkedAt': _newest_checked_at(host_obj, local_obj),
-        'host': host_obj,
-        'local': local_obj,
-        'drift': _compute_drift(host_obj, local_obj, local_err),
-        'history': _merge_history(host_obj, local_obj),
-    }
 
 
 def _has_completed_worker(obj):
@@ -303,14 +226,14 @@ class Clis:
 
     def _shape_pair(self, host_raw, local_raw, local_err, two_machine, host_label, include_tail):
         """Validate and shape (host, local) payloads for one role (admin includes outputTail; non-admin strips it)."""
-        host_obj, err = _sanitize_machine(host_raw, include_tail, host_label)
+        host_obj, err = _clis_payload.sanitize_machine(host_raw, include_tail, host_label)
         if err:
             return None, None, err
         if not two_machine:
             return host_obj, None, None
         if local_err is not None:
             return host_obj, {'error': local_err[1], 'clis': {}, 'worker': None, 'history': []}, None
-        local_obj, err = _sanitize_machine(local_raw, include_tail, 'local')
+        local_obj, err = _clis_payload.sanitize_machine(local_raw, include_tail, 'local')
         if err:
             return None, None, err
         return host_obj, local_obj, None
@@ -332,13 +255,13 @@ class Clis:
         host_san, local_san, shape_err = self._shape_pair(host_raw, local_raw, local_err, two_machine, host, False)
         if shape_err:
             return self.reply(502, shape_err)
-        sanitized = _build_payload(two_machine, host_san, local_san, local_err)
+        sanitized = _clis_payload.build_payload(two_machine, host_san, local_san, local_err)
         if local_err is None:
             self._maybe_publish_versions(sanitized)
         if not is_admin:
             return self.json_reply(200, sanitized, {'Cache-Control': 'no-store'})
         host_adm, local_adm, _ = self._shape_pair(host_raw, local_raw, local_err, two_machine, host, True)
-        return self.json_reply(200, _build_payload(two_machine, host_adm, local_adm, local_err), {'Cache-Control': 'no-store'})
+        return self.json_reply(200, _clis_payload.build_payload(two_machine, host_adm, local_adm, local_err), {'Cache-Control': 'no-store'})
 
     def clis_check_post(self):
         """POST /api/clis/check: admin-only upstream CLI version refresh across host (and local in parallel)."""
@@ -365,11 +288,11 @@ class Clis:
         host_san, local_san, shape_err = self._shape_pair(host_raw, local_raw, local_err, two_machine, host, False)
         if shape_err:
             return self.reply(502, shape_err)
-        sanitized = _build_payload(two_machine, host_san, local_san, local_err)
+        sanitized = _clis_payload.build_payload(two_machine, host_san, local_san, local_err)
         if local_err is None:
             self._publish_versions(sanitized, force=True)
         host_adm, local_adm, _ = self._shape_pair(host_raw, local_raw, local_err, two_machine, host, True)
-        return self.json_reply(200, _build_payload(two_machine, host_adm, local_adm, local_err), {'Cache-Control': 'no-store'})
+        return self.json_reply(200, _clis_payload.build_payload(two_machine, host_adm, local_adm, local_err), {'Cache-Control': 'no-store'})
 
     def clis_update_post(self):
         """POST /api/clis/update: admin-only log-first detached CLI updater launch returning HTTP 202."""

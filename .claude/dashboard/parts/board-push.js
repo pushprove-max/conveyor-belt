@@ -876,8 +876,23 @@
     const st = partState(`#${n}`, open && !open.some((x) => x && x.issue === n) ? [`#${n}`] : [], raw, issues(u && u.built));
     return { state: st.state === 'waiting' && st.col === 'held' && !waitsOnly(st.card) ? 'held' : st.state, step: st.step };
   }
-  // A link to the part's card on the Board: it brings the card into view and gives it the focus. A card the filter or
-  // its column's page hides is shown first: the filter is cleared, then the column shows all its cards.
+  // Search and umbrella links both need the live row after filters and paging change.
+  function revealCard(n, col) {
+    const column = elOf(PART).querySelector(`.board-col[data-col="${col}"]`);
+    const find = () => column.querySelector(`.bcard[data-issue="${n}"]`);
+    if (!find() && pressed()) pickCount(null);
+    if (!find() && filtering()) clearFilters();
+    if (!find()) column.querySelector('.show-more [data-act="list-all"]')?.click();
+    const c = find();
+    if (!c) return;
+    if (!column.classList.contains('open')) column.querySelector(':scope > .board-head .board-fold')?.click();
+    const g = c.closest('details');
+    if (g && !g.open) g.open = true;
+    if (typeof c.scrollIntoView === 'function') c.scrollIntoView({ block: 'nearest' });
+    if (c.tabIndex < 0) c.tabIndex = -1;
+    S.ctx.focusQuiet(c);
+    return c;
+  }
   function cardLink(n, col) {
     const a = S.ctx.h('a', 'board-part-card', 'Show its card');
     a.href = `#board-card-${n}`;
@@ -885,19 +900,7 @@
     a.dataset.col = col;  // a part whose card moved to the other column has a new link (rows() keeps one drawn the same)
     a.addEventListener('click', (e) => {
       e.preventDefault();
-      const find = () => elOf(PART).querySelector(`.board-col[data-col="${col}"] .bcard[data-issue="${n}"]`);
-      if (!find() && filtering()) clearFilters();
-      if (!find()) { const all = elOf(PART).querySelector(`.board-col[data-col="${col}"] .show-more [data-act="list-all"]`); if (all) all.click(); }
-      const c = find();
-      if (!c) return;
-      // On a phone (ct-floor.css) Held is folded until its button opens it: open the column first.
-      const fold = c.closest('.board-col:not(.open)')?.querySelector(':scope > .board-head .board-fold');
-      if (fold) fold.click();
-      const g = c.closest('details');
-      if (g && !g.open) g.open = true;
-      if (typeof c.scrollIntoView === 'function') c.scrollIntoView({ block: 'nearest' });
-      if (c.tabIndex < 0) c.tabIndex = -1;
-      S.ctx.focusQuiet(c);
+      revealCard(n, col);
     });
     return a;
   }
@@ -956,6 +959,6 @@
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
     return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
-      slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
+      revealCard, slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

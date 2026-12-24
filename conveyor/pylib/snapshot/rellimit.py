@@ -6,7 +6,6 @@ import fcntl
 import hashlib
 import os
 import re
-import subprocess
 import sys
 
 from . import procs, records
@@ -99,12 +98,12 @@ def fixtexts(f, issues, ctl):
 
 
 def ask(f, n):
+    from .issues import GhFailed, gh
+
     q = f"query {{ repository(owner: \"{f.o.get('owner', '')}\", name: \"{f.repo}\") {{ issue(number: {n}) {{ authorAssociation author {{ login }} }} }} }}"
     try:
-        r = subprocess.run(["gh", "api", "graphql", "-f", f"query={q}"], capture_output=True, text=True, timeout=60, cwd=f.main,
-                           stdin=subprocess.DEVNULL, check=False)
-        v = loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+        v = loads(gh(f, ["api", "graphql", "-f", f"query={q}"], timeout=60))
+    except (GhFailed, ValueError):
         return None
     i = (((v or {}).get("data") or {}).get("repository") or {}).get("issue") if isinstance(v, dict) else None
     return {"authorAssociation": i.get("authorAssociation"), "author": i.get("author")} if isinstance(i, dict) else None

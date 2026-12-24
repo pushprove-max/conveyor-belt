@@ -217,11 +217,11 @@ restart() {
 # engine JSON files the page server reads once. Every other file is read afresh by each cycle or request, so a change
 # to it needs no restart.
 RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh .claude/scripts/dashboard_panels_history.sh .claude/scripts/dashboard_service.sh .claude/scripts/dashboard_ssh.sh
-  .claude/scripts/dashboard_hostcache.py
+  .claude/scripts/dashboard_hostcache.py .claude/scripts/dashboard_clis.py
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_notes.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py
-  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_plans_mockup.py .claude/scripts/dashboard_server_projects.py .claude/scripts/dashboard_server_projects_pending.py .claude/scripts/dashboard_server_testsreset.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_clis.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/foreman/filed-note.ere conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
+  .claude/scripts/dashboard_server_plans.py .claude/scripts/dashboard_server_plans_mockup.py .claude/scripts/dashboard_server_projects.py .claude/scripts/dashboard_server_projects_pending.py .claude/scripts/dashboard_server_testsreset.py .claude/scripts/dashboard_server_update.py .claude/scripts/dashboard_server_clis.py .claude/scripts/dashboard_server_tracker.py .claude/scripts/dashboard_server_tracker_local.py .claude/scripts/dashboard_server_term_grants.py .claude/scripts/dashboard_server_term_policy.py .claude/scripts/dashboard_server_term.py .claude/scripts/dashboard_server_term_foreman.py .claude/scripts/dashboard_server_term_lane.py .claude/scripts/dashboard_server_term_create.py .claude/scripts/dashboard_server_term_host.py .claude/scripts/dashboard_server_term_image.py .claude/scripts/dashboard_server_term_upload.py .claude/scripts/dashboard_server_term_file.py .claude/scripts/dashboard_server_term_ws_attach.py .claude/scripts/dashboard_server_term_ws_proto.py .claude/scripts/dashboard_server_term_ws.py .claude/scripts/dashboard_stream.py .claude/scripts/dashboard_stream_units.py conveyor/foreman/filed-note.ere conveyor/host.json conveyor/lib/efforts.json conveyor/lib/mockup-max.json conveyor/lib/control-defaults.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
 # by a fast-forward only, and restarts the service when one of RESTART_FILES differs between $OUT/started-commit
 # (written once by dashboard.sh --loop before starting the server and live feed) and HEAD, whoever moved the checkout.
@@ -278,17 +278,19 @@ read_update_dismissed() {
     end
   ' "$f"
 }
-# write_conveyor_update <json> -- writes $OUT/conveyor-update.json atomically via same-directory mktemp + mv -f.
-write_conveyor_update() {
-  local tmp=''
+# _write_out_json <name> <json> -- writes $OUT/<name> atomically (mode 644) via same-directory mktemp + mv -f.
+_write_out_json() {
+  local name=$1 json=$2 tmp=''
   mkdir -p "$OUT" || return 1
-  tmp=$(mktemp "$OUT/.conveyor-update.json.XXXXXX") || return 1
-  if printf '%s\n' "$1" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$OUT/conveyor-update.json"; then
+  tmp=$(mktemp "$OUT/.$name.XXXXXX") || return 1
+  if printf '%s\n' "$json" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$OUT/$name"; then
     return 0
   fi
   rm -f "$tmp"
   return 1
 }
+# write_conveyor_update <json> -- writes $OUT/conveyor-update.json atomically via _write_out_json.
+write_conveyor_update() { _write_out_json conveyor-update.json "$1"; }
 # _update_plugin_src -- prints the plugin repository URL using install.sh's releaserepo().
 _update_plugin_src() {
   local root=${BOARD:+${BOARD%/*}}
@@ -347,10 +349,22 @@ _read_json_obj() {
   local f=$1
   [ -f "$f" ] && [ ! -L "$f" ] && jq -ces 'select(length == 1) | .[0] | objects' "$f" 2>/dev/null || echo null
 }
-# _upd_fail_stamp <now> -- records failed auto-check epoch in $CACHE/conveyor-update-failed-at and prints backoffUntil.
+# _fail_stamp_active <path> <now> -- prints the stamp epoch and returns 0 when within UPDATE_FAIL_BACKOFF s (not future).
+_fail_stamp_active() {
+  local f=$1 now=$2 at=''
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  at=$(cat "$f" 2>/dev/null) || return 1
+  [[ $at =~ ^[0-9]+$ ]] && [ "$at" -le "$now" ] && [ $((now - at)) -lt "$UPDATE_FAIL_BACKOFF" ] || return 1
+  printf '%s\n' "$at"
+}
+# _upd_fail_stamp <now> [<name>] -- records failed check epoch in $CACHE/<name> (default conveyor-update-failed-at) and prints backoffUntil.
 _upd_fail_stamp() {
-  mkdir -p "$CACHE" && printf '%s\n' "$1" > "$CACHE/conveyor-update-failed-at" || :
-  iso $(($1 + UPDATE_FAIL_BACKOFF))
+  local now=$1 name=${2:-conveyor-update-failed-at} f tmp=''
+  f=$CACHE/$name
+  if [ ! -L "$f" ] && mkdir -p "$CACHE"; then
+    tmp=$(mktemp "$CACHE/.$name.XXXXXX") && printf '%s\n' "$now" > "$tmp" && mv -f "$tmp" "$f" || rm -f "${tmp:-}"
+  fi
+  iso $((now + UPDATE_FAIL_BACKOFF))
 }
 # _conveyor_update_payload <now> <inst> <sjson> <cjson> <err_txt> <auto_applied> <skip_reason> <backoff_until>
 # Reads active worker progress and writes $OUT/conveyor-update.json atomically via write_conveyor_update.
@@ -391,8 +405,7 @@ update_installed() {
   local errf s_out='' s_rc=0 s_ok=0 sjson='{}' c_out='' c_rc=0 c_ok=0 cjson='null' c_err='' prev_check='null'
   local tver='' tcommit='' skipped='' d_ok=1 h_ok=1 hist_skip='' skip_reason='' auto_applied=false apply_out='' apply_rc=0 errs=() err_txt='' _e=''
   now=$(date +%s)
-  fail_at=$(cat "$CACHE/conveyor-update-failed-at" 2>/dev/null) || fail_at=''
-  if [[ $fail_at =~ ^[0-9]+$ ]] && [ "$fail_at" -le "$now" ] && [ $((now - fail_at)) -lt "$UPDATE_FAIL_BACKOFF" ]; then
+  if fail_at=$(_fail_stamp_active "$CACHE/conveyor-update-failed-at" "$now"); then
     in_backoff=1; backoff_until=$(iso $((fail_at + UPDATE_FAIL_BACKOFF)))
   fi
   [ -f "$OUT/conveyor-update.json" ] && [ ! -L "$OUT/conveyor-update.json" ] \
@@ -495,14 +508,102 @@ read_started_commit() {
   git -C "$1" cat-file -e "$c^{commit}" 2>/dev/null || return 1
   printf '%s\n' "$c"
 }
+# _cli_check_cmd <main> <engine> <remote:0|1> -- builds `conveyor.sh clis check --json` (with portable.sh + p_path on SSH).
+_cli_check_cmd() {
+  local main=$1 engine=$2 remote=$3 q_main q_conv q_port prefix=''
+  { IFS= read -r -d '' q_main; IFS= read -r -d '' q_conv; IFS= read -r -d '' q_port; } < <(
+    jq -nj --arg m "$main" --arg c "$engine/conveyor/conveyor.sh" --arg p "$engine/conveyor/lib/portable.sh" \
+      '($m | @sh), "\u0000", ($c | @sh), "\u0000", ($p | @sh), "\u0000"'
+  ) || return 1
+  [ "$remote" != 1 ] || prefix=". $q_port && p_path || exit 1; "
+  printf '%sCONVEYOR_MAIN=%s bash %s clis check --json\n' "$prefix" "$q_main" "$q_conv"
+}
+# cli_versions_collect -- refreshes $OUT/cli-versions.json via `conveyor.sh clis check --json` (no --force or --cached)
+# on Host and (on two-machine SSH) Local. Lets `clis check` own the 6-hour upstream TTL; honors only the 3600 s failure
+# backoff in $CACHE/cli-versions-failed-at, shapes/strips outputTail via dashboard_clis.py, refuses symlinks, and writes
+# atomically.
+cli_versions_collect() {
+  local now stamp=$CACHE/cli-versions-failed-at out_f=$OUT/cli-versions.json
+  # shellcheck disable=SC2034 # main/recs/remote are assigned by hostof()
+  local host main engine target recs why remote cmd td='' two=false run_main remote_flag=0 rc=0 payload=''
+  local -a inputs=()
+  now=$(date +%s)
+  ! _fail_stamp_active "$stamp" "$now" >/dev/null || return 0
+  if [ -L "$out_f" ]; then
+    echo "dashboard: refusing symlink $out_f" >&2
+    return 1
+  fi
+  if [ -e "$out_f" ] && [ ! -f "$out_f" ]; then
+    echo "dashboard: refusing non-regular $out_f" >&2
+    return 1
+  fi
+  if ! hostof; then
+    echo "dashboard: cli versions skipped: $why" >&2
+    return 1
+  fi
+  mkdir -p "$OUT" || return 1
+  RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
+  td=$RUN
+  if [ -n "$target" ]; then
+    two=true; run_main=$engine; remote_flag=1
+  else
+    run_main=$PP_MAIN
+  fi
+  if ! cmd=$(_cli_check_cmd "$run_main" "$engine" "$remote_flag"); then
+    echo "dashboard: cli versions check could not build host command" >&2
+    rm -rf "$td"; RUN=''; return 1
+  fi
+  onhost "$cmd" > "$td/host" 2>"$td/err" || {
+    rc=$?
+    echo "dashboard: cli versions check failed on $host: $(hostwhy "$td/err" "$rc")" >&2
+    rm -rf "$td"; RUN=''
+    _upd_fail_stamp "$now" cli-versions-failed-at >/dev/null
+    return 1
+  }
+  inputs=("$td/host")
+  if [ "$two" = true ]; then
+    python3 "$HERE/dashboard_clis.py" check "$host" "$td/host" 2>"$td/err" || {
+      echo "dashboard: cli versions check failed: $(hostwhy "$td/err" 1)" >&2
+      rm -rf "$td"; RUN=''
+      _upd_fail_stamp "$now" cli-versions-failed-at >/dev/null
+      return 1
+    }
+    if ! cmd=$(_cli_check_cmd "$PP_MAIN" "${HERE%/*/*}" 0); then
+      echo "dashboard: cli versions check could not build local command" >&2
+      rm -rf "$td"; RUN=''; return 1
+    fi
+    target='' onhost "$cmd" > "$td/local" 2>"$td/err" || {
+      rc=$?
+      echo "dashboard: cli versions check failed on local: $(hostwhy "$td/err" "$rc")" >&2
+      rm -rf "$td"; RUN=''
+      _upd_fail_stamp "$now" cli-versions-failed-at >/dev/null
+      return 1
+    }
+    inputs+=("$td/local")
+  fi
+  if ! payload=$(python3 "$HERE/dashboard_clis.py" combine "$host" "${inputs[@]}" 2>"$td/err"); then
+    echo "dashboard: cli versions payload build failed: $(hostwhy "$td/err" 1)" >&2
+    rm -rf "$td"; RUN=''
+    _upd_fail_stamp "$now" cli-versions-failed-at >/dev/null
+    return 1
+  fi
+  rm -rf "$td"; RUN=''
+  if [ -L "$out_f" ] || { [ -e "$out_f" ] && [ ! -f "$out_f" ]; }; then
+    echo "dashboard: refusing non-regular or symlink $out_f" >&2
+    return 1
+  fi
+  _write_out_json cli-versions.json "$payload" || return 1
+  rm -f "$stamp"
+}
 update() {
-  local m=$PP_MAIN br out err='' ahead=null moved from='' to='' n restart=false inst
+  local m=$PP_MAIN br out err='' ahead=null moved from='' to='' n restart=false inst rc=0
   local on_main_clean=0 moved_self=0 started='' head='' diff_base='' code_changed=0
   inst=$(board_install)
   if [ -n "$inst" ]; then
     write_update '' null null "$inst" || return 1
-    update_installed "$inst"
-    return
+    update_installed "$inst" || rc=$?
+    cli_versions_collect || :
+    return "$rc"
   fi
   moved=$(jq -ce '.moved | objects' "$OUT/update.json" 2>/dev/null) || moved=null
   # A restart that failed is still owed, through any later move too.
@@ -548,6 +649,7 @@ update() {
     fi
   fi
   write_update "$err" "$moved" "$ahead" || return 1
+  cli_versions_collect || :
   [ $restart = true ] || return 0
   restart && return 0
   write_update "the checkout moved to new code, but the restart failed; the dashboard still runs the old code" "$(jq -c '.restartFailed = true' <<<"$moved")"

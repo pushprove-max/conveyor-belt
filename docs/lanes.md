@@ -98,6 +98,9 @@ If it cannot tell where a `cd` or `git -C` leads, it treats the folder as a poss
 Interactive Claude Code, Codex, OpenCode and Antigravity sessions run the same shared Bash and file-edit guards from
 `hooks/hooks.json` in Conveyor projects. These guards block destructive Git commands, forbidden shell writes,
 machine-service restarts, unreviewed deploys, unapproved dependency additions and unlogged ruling citations.
+After a `cd`, the shell guard checks relative paths from the new folder. This includes writes from Python and
+Node scripts in here-documents. A `cd` in a subshell changes the folder only inside that subshell.
+If a command before `&&` can fail and skip a `cd`, the guard checks both possible folders after the list ends.
 Read-only tools skip these guards.
 
 ## When a lane moves to main

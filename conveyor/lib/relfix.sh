@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The release limit's readers of the issues the owner released (sourced by lib/pick.sh): the fix list reads each one
 # with the text the owner said yes to, and relyes() adds the approval lines the owner wrote since the release; ovlrel() gives the pick the text of a release made during the same-file check.
 # relissue <n>: issue <n> of this repository with who opened it, as GitHub gives it to a graphql read (outside
@@ -21,7 +22,7 @@ relissue() {
       | {number, body: (.body // ""), createdAt, state, authorAssociation: (.authorAssociation // "NONE"), author: {login: ((.author.login? | strings) // null)}}' <<<"$r" 2>/dev/null || return 1
     return 0
   fi
-  r=$(timeout 60 gh api graphql -F owner='{owner}' -F repo='{repo}' -F n="$1" -f query='query relIssue($owner: String!, $repo: String!, $n: Int!) {
+  r=$(gh_run --timeout 60 api graphql -F owner='{owner}' -F repo='{repo}' -F n="$1" -f query='query relIssue($owner: String!, $repo: String!, $n: Int!) {
     repository(owner: $owner, name: $repo) { nameWithOwner issue(number: $n) { number body createdAt state authorAssociation author { login } } } }' < /dev/null) || :
   j=$(jq -ce --argjson n "$1" 'if (.errors // []) == [] then .data.repository.issue | objects
       | select(.number == $n and (.createdAt | strings) and (.state | strings) and (.authorAssociation | strings))
@@ -194,7 +195,7 @@ relyes() { # <issue> <the issue json>
 # when gh fails or gives no viewer.
 relhist() { # <issue>
   local q
-  q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
+  q=$(gh_run api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
     repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body createdAt author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
     && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" && printf '%s\n' "$q"
 }

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # Every reader reads only whole records of a known step, exactly as line() writes them: nothing half-understood is
 # trusted. A line that is not one is set aside before anything reads it (check(), quarantine()), so one bad line
 # never stops the loop or the snapshot; one refused only for a name this engine does not know stays (check()). A push line (result fail) is not a
@@ -257,7 +258,7 @@ cards() {
   models=$(inforce)
   url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) && url=$(ghparse "$url") && url="https://${url%%$'\t'*}/${url#*$'\t'}" || url=''
   for n in $(jq -r '.cards[] | select(.result == "" and .title == "") | .issue' <<<"$out"); do
-    t=$(timeout 5 gh issue view "$n" --json title 2>/dev/null | jq -r '.title // "" | .[0:200]' 2>/dev/null) && [ -n "$t" ] || continue
+    t=$(gh_run --timeout 5 issue view "$n" --json title 2>/dev/null | jq -r '.title // "" | .[0:200]' 2>/dev/null) && [ -n "$t" ] || continue
     titles=$(jq -c --arg n "$n" --arg t "$t" '.[$n] = $t' <<<"$titles")
   done
   jq -c --argjson m "$models" --arg u "$url" --argjson t "$titles" --argjson red "$(redtitles)" '. + {models: $m.models, repoUrl: (if $u == "" then null else $u end)}

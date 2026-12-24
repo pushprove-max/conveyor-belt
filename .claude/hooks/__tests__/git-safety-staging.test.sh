@@ -17,8 +17,9 @@ check() {
   local rc=0 out
   out=$(jq -cn --arg c "$2" --arg cwd "$cwd" --arg s "$sid" \
     '{cwd:$cwd,session_id:$s,tool_input:{command:$c}}' | bash "$HOOK" 2>&1 >/dev/null) || rc=$?
-  if [[ $rc != "$1" || ($rc == 2 && $out != *'git add -- <file1> <file2>'*) ]]; then
-    echo "FAIL $sid in $cwd: $2 expected $1, got $rc $out"
+  local reason=${3-'git add -- <file1> <file2>'}
+  if [[ $rc != "$1" || ($rc == 2 && $out != *"$reason"*) ]]; then
+    echo "FAIL $sid in $cwd: $2 expected $1 ${3-}, got $rc $out"
     exit 1
   fi
   PASS=$((PASS+1))
@@ -38,6 +39,7 @@ scope() {
 }
 sid=marked cwd=$T/main
 scope git
+check 2 'cd "$dir" && git add -A' 'cannot tell which folder'
 # Clusters and quoted tree paths can hide the same sweep, even after a separator.
 for args in 'stage --update' 'add --no-ignore-removal' 'add -fA' 'add -Au' 'add -- ./' \
   "stage -- ':(top)'" "add '*'" 'commit --all' 'commit -av' 'commit -sa'; do
@@ -60,9 +62,22 @@ sid=other
 check 0 'git add -A'
 scope "git -C $T/lane"
 scope "cd $T/main/../lane && git"
-check 2 'git -C "$LANE" add . | cat'
+# An unknown folder alone used to put ordinary sessions under the lane staging rule.
+check 0 'git -C "$LANE" add . | cat'
+check 0 'mkdir -p d && cd d && git init && git add -A'
+check 0 'cd "$dir" && git add -A'
+# PWD is known, but a push from an unknown folder or a possible lane stays blocked.
+check 0 'git -C "$PWD" push'
+check 2 'git -C "$dir" push' 'folder the hook cannot tell'
+check 2 "cd $T/lane && git -C \"\$PWD\" push" 'never pushes'
 cwd=$T/lane
 scope git
+check 2 'git -C "$dir" add -A' 'cannot tell which folder'
+# A plain -C can exist only after the cd or clone, not under the original lane.
+mkdir "$T/main/sub"
+check 0 "cd $T/main && git -C sub push"
+check 0 "cd $T/main && git -C sub add -A"
+check 0 "git clone $T/main $T/new && git -C $T/new push"
 # A card keeps its own staging rights even with a matching mark, only outside the lane.
 export CONVEYOR_CARD=test
 sid=marked cwd=$T/main

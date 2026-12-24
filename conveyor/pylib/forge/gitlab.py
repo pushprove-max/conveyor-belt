@@ -17,8 +17,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .. import local_checkout
-from ..tracker import auth as tracker_auth
-from .base import ForgeBase, ForgeError
+from .base import ForgeBase, ForgeError, check_token, load_auth_entry
 from .github import (
     normalize_visibility,
     parse_json,
@@ -128,15 +127,6 @@ def detect_repo(
     return validate_repo(parsed.slug)
 
 
-def _check_token(raw: object, source: str) -> str:
-    # Never include the token value in exception messages.
-    if not isinstance(raw, str) or not raw:
-        raise ForgeError(f"{source} is empty")
-    if local_checkout._has_control(raw) or any(c.isspace() for c in raw):
-        raise ForgeError(f"{source} contains invalid whitespace or control characters")
-    return raw
-
-
 def glab_token(
     host: str,
     *,
@@ -163,32 +153,7 @@ def glab_token(
     tok = proc.stdout.strip()
     if not tok:
         return None
-    return _check_token(tok, "glab token")
-
-
-def _load_auth_entry(auth_ref: str, *, host: str, env: Mapping[str, str]) -> tuple[str, dict[str, Any]]:
-    try:
-        clean_ref = tracker_auth._validate_ref(auth_ref)
-        entry = tracker_auth.get_ref(clean_ref, path=tracker_auth.auth_path(env))
-    except tracker_auth.AuthError as err:
-        msg = str(err)
-        if "not found in tracker-auth.json" in msg:
-            raise ForgeError(
-                f"authRef {auth_ref!r} not found in tracker-auth.json; "
-                f"run conveyor.sh tracker auth set {auth_ref} --type gitlab --method <cli|env|token>"
-            ) from None
-        raise ForgeError(msg) from None
-
-    if entry["type"] != "gitlab":
-        raise ForgeError(f"authRef {clean_ref!r} is for type {entry['type']!r}, expected 'gitlab'")
-    if "host" in entry:
-        try:
-            entry_host = validate_host(entry["host"])
-        except (TypeError, ValueError) as err:
-            raise ForgeError(f"authRef {clean_ref!r} has invalid host: {err}") from None
-        if entry_host != host:
-            raise ForgeError(f"authRef {clean_ref!r} is configured for host {entry_host!r}, not {host!r}")
-    return clean_ref, entry
+    return check_token(tok, "glab token")
 
 
 def _resolve_auth_ref(
@@ -198,16 +163,22 @@ def _resolve_auth_ref(
     env: Mapping[str, str],
     timeout: float | None,
 ) -> tuple[str, str]:
-    clean_ref, entry = _load_auth_entry(auth_ref, host=host, env=env)
+    clean_ref, entry = load_auth_entry(
+        auth_ref,
+        expected_type="gitlab",
+        host=host,
+        env=env,
+        validate_host=validate_host,
+    )
     method = entry["method"]
     if method == "token":
-        return _check_token(entry["token"], f"authRef {clean_ref!r} token"), "token"
+        return check_token(entry["token"], f"authRef {clean_ref!r} token"), "token"
     if method == "env":
         env_var = entry["envVar"]
         val = env.get(env_var)
         if not val:
             raise ForgeError(f"env var {env_var} is not set for authRef {clean_ref!r}")
-        return _check_token(val, f"env var {env_var}"), "env"
+        return check_token(val, f"env var {env_var}"), "env"
     tok = glab_token(host, env=env, timeout=timeout)
     if not tok:
         raise ForgeError(
@@ -230,7 +201,7 @@ def resolve_auth(
         return _resolve_auth_ref(auth_ref, host=clean_host, env=environ, timeout=timeout)
     env_tok = environ.get("GITLAB_TOKEN")
     if env_tok:
-        return _check_token(env_tok, "GITLAB_TOKEN"), "env"
+        return check_token(env_tok, "GITLAB_TOKEN"), "env"
     tok = glab_token(clean_host, env=environ, timeout=timeout)
     if tok:
         return tok, "cli"
@@ -345,7 +316,7 @@ def api_request(
 ) -> tuple[dict[str, str], Any]:
     """Perform an HTTPS GitLab API request (redirects refused) and return `(headers, json_data)`."""
     url = _build_api_url(method, path, host=host, params=params, base_path=base_path)
-    clean_token = _check_token(token, "GitLab token")
+    clean_token = check_token(token, "GitLab token")
     headers = {
         "Authorization": f"Bearer {clean_token}",
         "Accept": "application/json",

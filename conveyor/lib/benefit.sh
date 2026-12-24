@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The benefit hold of the pick (BENEFIT, jq: benefitwait; its rule NOBENEFIT and its place in the pick, lib/pick.sh),
 # the owner's yes that releases it (benefityes(), which lib/issues.sh runs for openissues()) and the fences the hold
 # reads (benefitmarked(), which lib/pick.sh runs for upread()). Each reads fixed shapes only: no wording, no typo fix
@@ -77,7 +78,7 @@ benefityes() { # <open issues json>
       qs+=" ... on LabeledEvent { actor { login } label { name } } ... on UnlabeledEvent { actor { login } label { name } } } } }"
     done
     # An issue deleted between the two reads makes gh fail with the others' answers: it gets no yes.
-    r=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F query=@- <<<"query(\$owner: String!, \$repo: String!) { viewer { login }
+    r=$(gh_run api graphql -F owner='{owner}' -F repo='{repo}' -F query=@- <<<"query(\$owner: String!, \$repo: String!) { viewer { login }
       repository(owner: \$owner, name: \$repo) { owner { login }$qs } }") || jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"${r:-null}" \
       || { echo "conveyor: the benefit approvals of the open issues could not be read (gh api graphql)" >&2; return 1; }
   fi

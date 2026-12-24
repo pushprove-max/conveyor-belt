@@ -19,6 +19,7 @@ from unittest import mock
 from pylib.forge import github as forge_github
 from pylib.forge.base import ForgeError
 from pylib.tracker import __main__ as tracker_main
+from pylib.tracker import auth as tracker_auth
 from pylib.tracker import cli, get_forge, get_tracker, resolve_tracker_config
 from pylib.tracker.base import CAPABILITY_KEYS, TrackerError
 from pylib.tracker.github import GitHubTracker
@@ -443,6 +444,322 @@ class GitHubForgeAndBridgeTests(unittest.TestCase):
                 self.assertEqual(seen_repo_args[0][3], "corp/real")
             finally:
                 os.chdir(orig)
+
+
+class GitHubAuthRefTests(unittest.TestCase):
+    def _init_project(self, tmp: str, tracker: dict[str, object], *, remote_url: str = "https://github.com/acme/app.git") -> tuple[str, str]:
+        repo = os.path.join(tmp, "repo")
+        xdg = os.path.join(tmp, "xdg")
+        os.makedirs(os.path.join(repo, ".conveyor"), exist_ok=True)
+        os.makedirs(xdg, exist_ok=True)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "remote", "add", "origin", remote_url], check=True)
+        with open(os.path.join(repo, ".conveyor", "project.json"), "w", encoding="utf-8") as fh:
+            json.dump({"tracker": tracker}, fh)
+        return repo, xdg
+
+    def _fake_gh_recorder(self, recorded: list[tuple[list[str], dict[str, str]]]):
+        real_run = subprocess.run
+
+        def fake_run(cmd, *args, **kw):
+            if cmd[0] != "gh":
+                return real_run(cmd, *args, **kw)
+            recorded.append((list(cmd), dict(kw.get("env") or {})))
+            if cmd[1:3] == ["api", "user"]:
+                return _completed(stdout="bot-account\n")
+            if cmd[1:3] == ["repo", "view"]:
+                return _completed(stdout=json.dumps({"nameWithOwner": "acme/app", "visibility": "PRIVATE"}))
+            if cmd[1:3] == ["label", "list"]:
+                return _completed(stdout=json.dumps([{"name": "P1"}]))
+            if cmd[1:3] == ["issue", "list"]:
+                return _completed(stdout=json.dumps([{"number": 7, "title": "One", "body": "b", "labels": []}]))
+            if cmd[1:3] == ["pr", "list"]:
+                return _completed(stdout=json.dumps([{"number": 12, "title": "PR", "state": "OPEN"}]))
+            return _completed(returncode=1, stderr=f"unexpected {cmd}")
+
+        return fake_run
+
+    def test_saved_token_auth_ref_used_by_tracker_forge_and_cli_test(self):
+        # Bug caught: get_tracker/get_forge dropped tracker.authRef so GitHub calls used the machine gh login.
+        saved_tok = "ghp_saved_profile_secret_1111"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, xdg = self._init_project(tmp, {"type": "github", "repo": "acme/app", "authRef": "gh-saved"})
+            tracker_auth.set_ref(
+                "gh-saved", tracker_type="github", method="token", token=saved_tok, path=tracker_auth.auth_path({"XDG_CONFIG_HOME": xdg})
+            )
+            recorded: list[tuple[list[str], dict[str, str]]] = []
+            base_env = {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", ""), "GH_ENTERPRISE_TOKEN": "ambient-ent"}
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=self._fake_gh_recorder(recorded)):
+                tr = get_tracker(repo_root=repo, env=base_env)
+                fg = get_forge(repo_root=repo, env=base_env)
+                self.assertIsInstance(tr, GitHubTracker)
+                self.assertIsInstance(fg, forge_github.GitHubForge)
+                assert isinstance(tr, GitHubTracker) and isinstance(fg, forge_github.GitHubForge)
+                self.assertEqual(tr.list_issues(state="open", include_metadata=False)[0]["key"], "#7")
+                self.assertEqual(fg.pr_list(state="open")[0]["number"], 12)
+                for cmd, env in recorded:
+                    self.assertNotIn(saved_tok, " ".join(cmd))
+                    self.assertEqual(env.get("GH_TOKEN"), saved_tok)
+                    self.assertNotIn("GH_ENTERPRISE_TOKEN", env)
+
+                orig = os.getcwd()
+                os.chdir(repo)
+                try:
+                    out, err = io.StringIO(), io.StringIO()
+                    with (
+                        mock.patch.dict(os.environ, base_env, clear=True),
+                        contextlib.redirect_stdout(out),
+                        contextlib.redirect_stderr(err),
+                    ):
+                        rc = cli.main(["test", "--json"])
+                finally:
+                    os.chdir(orig)
+                self.assertEqual(rc, 0, err.getvalue())
+                self.assertNotIn(saved_tok, out.getvalue() + err.getvalue())
+                data = json.loads(out.getvalue())
+                self.assertTrue(data["ok"])
+                auth_c = next(c for c in data["checks"] if c["name"] == "auth")
+                self.assertEqual(auth_c["login"], "bot-account")
+                self.assertTrue(any(c[1:3] == ["api", "user"] for c, _e in recorded))
+
+    def test_ghes_token_and_env_auth_ref_scope_token_vars(self):
+        # Bug caught: GHES authRef used GH_TOKEN instead of GH_ENTERPRISE_TOKEN, or env authRef ignored envVar.
+        ghes_tok = "ghp_ghes_profile_secret_2222"
+        env_tok = "ghp_env_profile_secret_3333"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, xdg = self._init_project(tmp, {"type": "github", "repo": "acme/app"})
+            store = tracker_auth.auth_path({"XDG_CONFIG_HOME": xdg})
+            tracker_auth.set_ref("gh-ghes", tracker_type="github", method="token", host="git.corp.example.com", token=ghes_tok, path=store)
+            tracker_auth.set_ref("gh-env", tracker_type="github", method="env", env_var="MY_GH_TOK", path=store)
+            recorded: list[tuple[list[str], dict[str, str]]] = []
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=self._fake_gh_recorder(recorded)):
+                ghes_env = {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", ""), "GH_TOKEN": "ambient-com"}
+                ghes_tr = get_tracker({"type": "github", "host": "git.corp.example.com", "repo": "acme/app", "authRef": "gh-ghes"}, repo_root=repo, env=ghes_env)
+                self.assertEqual(ghes_tr.auth_status()["login"], "bot-account")
+                self.assertEqual(recorded[0][1].get("GH_ENTERPRISE_TOKEN"), ghes_tok)
+                self.assertNotIn("GH_TOKEN", recorded[0][1])
+
+                recorded.clear()
+                env_env = {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", ""), "MY_GH_TOK": env_tok}
+                env_fg = get_forge({"type": "github", "repo": "acme/app", "authRef": "gh-env"}, repo_root=repo, env=env_env)
+                self.assertIsInstance(env_fg, forge_github.GitHubForge)
+                assert isinstance(env_fg, forge_github.GitHubForge)
+                self.assertEqual(env_fg.pr_list(state="open")[0]["number"], 12)
+                self.assertEqual(recorded[0][1].get("GH_TOKEN"), env_tok)
+
+    def test_invalid_missing_mismatched_and_refused_auth_ref_fails_without_fallback(self):
+        # Bug caught: missing/mismatched/refused authRef silently fell back to gh login, hid profile name, or leaked token.
+        bad_tok = "ghp_bad_secret_token_9876"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, xdg = self._init_project(tmp, {"type": "github", "repo": "acme/app", "authRef": "gh-missing"})
+            store = tracker_auth.auth_path({"XDG_CONFIG_HOME": xdg})
+            tracker_auth.set_ref("gh-bad", tracker_type="github", method="token", token=bad_tok, path=store)
+            tracker_auth.set_ref("gh-gl", tracker_type="gitlab", method="token", token="gl-tok", path=store)
+            tracker_auth.set_ref("gh-other-host", tracker_type="github", method="token", host="ghe.example.com", token="x", path=store)
+            tracker_auth.set_ref("gh-unset-env", tracker_type="github", method="env", env_var="NO_SUCH_GH_VAR", path=store)
+            calls: list[tuple[list[str], dict[str, str]]] = []
+            real_run = subprocess.run
+
+            def fake_run(cmd, *args, **kw):
+                if cmd[0] != "gh":
+                    return real_run(cmd, *args, **kw)
+                calls.append((list(cmd), dict(kw.get("env") or {})))
+                return _completed(returncode=1, stderr=f"HTTP 401 Bad credentials for {bad_tok}")
+
+            base_env = {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", "")}
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_run):
+                for ref in ("gh-missing", "gh-gl", "gh-other-host", "gh-unset-env"):
+                    with self.subTest(ref=ref):
+                        tr = get_tracker({"type": "github", "repo": "acme/app", "authRef": ref}, repo_root=repo, env=base_env)
+                        self.assertIsInstance(tr, GitHubTracker)
+                        assert isinstance(tr, GitHubTracker)
+                        with self.assertRaises(TrackerError) as ctx:
+                            tr.list_issues(state="open", include_metadata=False)
+                        self.assertIn(ref, str(ctx.exception))
+                        st = tr.auth_status()
+                        self.assertFalse(st["ok"])
+                        self.assertIn(ref, st["detail"])
+                        self.assertEqual(calls, [])
+
+                # Refused token calls gh once with bad_tok, fails naming profile, redacts token, and never falls back.
+                bad_tr = get_tracker({"type": "github", "repo": "acme/app", "authRef": "gh-bad"}, repo_root=repo, env=base_env)
+                st = bad_tr.auth_status()
+                self.assertFalse(st["ok"])
+                self.assertEqual(st["authRef"], "gh-bad")
+                self.assertIn("gh-bad", st["detail"])
+                self.assertNotIn(bad_tok, json.dumps(st))
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][1].get("GH_TOKEN"), bad_tok)
+
+                bad_fg = get_forge({"type": "github", "repo": "acme/app", "authRef": "gh-bad"}, repo_root=repo, env=base_env)
+                self.assertIsInstance(bad_fg, forge_github.GitHubForge)
+                assert isinstance(bad_fg, forge_github.GitHubForge)
+                with self.assertRaises(ForgeError) as fctx:
+                    bad_fg.pr_list()
+                self.assertIn("gh-bad", str(fctx.exception))
+                self.assertNotIn(bad_tok, str(fctx.exception))
+
+    def test_no_auth_ref_and_cli_method_keep_existing_behavior(self):
+        # Bug caught: authRef changes altered calls for projects with no authRef or broke method=cli live check.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, xdg = self._init_project(tmp, {"type": "github", "repo": "acme/app"})
+            tracker_auth.set_ref("gh-cli", tracker_type="github", method="cli", path=tracker_auth.auth_path({"XDG_CONFIG_HOME": xdg}))
+            calls: list[tuple[list[str], dict[str, str]]] = []
+            real_run = subprocess.run
+
+            def fake_run(cmd, *args, **kw):
+                if cmd[0] != "gh":
+                    return real_run(cmd, *args, **kw)
+                calls.append((list(cmd), dict(kw.get("env") or {})))
+                if cmd[1:3] == ["auth", "token"]:
+                    return _completed(stdout="gho_cli_tok\n")
+                if cmd[1:3] == ["api", "user"]:
+                    return _completed(stdout="cli-user\n")
+                if cmd[1:3] == ["repo", "view"]:
+                    return _completed(stdout=json.dumps({"nameWithOwner": "acme/app", "visibility": "PRIVATE"}))
+                if cmd[1:3] == ["label", "list"]:
+                    return _completed(stdout=json.dumps([]))
+                return _completed(returncode=1, stderr="unexpected")
+
+            base_env = {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", "")}
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_run):
+                res = get_tracker(repo_root=repo, env=base_env).reach_check()
+                self.assertTrue(res["ok"])
+                self.assertEqual([c[1:3] for c, _e in calls], [["auth", "token"], ["repo", "view"], ["label", "list"]])
+                for _c, env in calls:
+                    self.assertNotIn("GH_TOKEN", env)
+                    self.assertNotIn("GH_ENTERPRISE_TOKEN", env)
+
+                calls.clear()
+                res_cli = get_tracker({"type": "github", "repo": "acme/app", "authRef": "gh-cli"}, repo_root=repo, env=base_env).reach_check()
+                self.assertTrue(res_cli["ok"])
+                self.assertEqual([c[1:3] for c, _e in calls], [["api", "user"], ["repo", "view"], ["label", "list"]])
+
+
+    def test_snapshot_gh_uses_auth_ref_when_configured(self):
+        # Bug caught: snapshot/issues.py and snapshot/healthin.py bypassed tracker.authRef on direct gh calls.
+        from pylib.snapshot import healthin as snap_healthin
+        from pylib.snapshot import issues as snap_issues
+
+        tok = "ghp_snap_secret_4444"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, xdg = self._init_project(tmp, {"type": "github", "repo": "acme/app", "authRef": "gh-snap"})
+            tracker_auth.set_ref("gh-snap", tracker_type="github", method="token", token=tok, path=tracker_auth.auth_path({"XDG_CONFIG_HOME": xdg}))
+            seen: list[tuple[list[str], dict[str, str]]] = []
+            real_run = subprocess.run
+
+            def fake_run(cmd, *args, **kw):
+                if cmd[0] != "gh":
+                    return real_run(cmd, *args, **kw)
+                seen.append((list(cmd), dict(kw.get("env") or {})))
+                if cmd[1:3] == ["api", "user"]:
+                    return _completed(stdout="snap-bot\n")
+                return _completed(stdout="[]")
+
+            class FakeFacts:
+                main = repo
+                github = ""
+
+                def get(self, key):
+                    return {"tracker.type": "github", "tracker.authRef": "gh-snap", "tracker.host": ""}.get(key)
+
+            with (
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", "")}, clear=True),
+                mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_run),
+            ):
+                self.assertEqual(snap_issues.gh(FakeFacts(), ["issue", "list", "--json", "number"]), "[]")
+                self.assertEqual(snap_healthin._ghjson(FakeFacts(), ["pr", "view", "12", "--json", "state"], 20), [])
+                # Bug caught: ghok() ran a live network call for authRef, so a slow/down GitHub read as signed out.
+                ok, why, _rd = snap_healthin.ghok(FakeFacts())
+                self.assertTrue(ok, why)
+                self.assertTrue(snap_healthin.ghreach(FakeFacts()))
+            self.assertEqual(len(seen), 3)
+            for _cmd, env in seen:
+                self.assertEqual(env.get("GH_TOKEN"), tok)
+
+            # With network down (gh fails), saved-token ghok() stays True while ghreach() returns False.
+            def fail_run(cmd, *args, **kw):
+                return _completed(returncode=1, stderr="network unreachable")
+
+            with (
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", "")}, clear=True),
+                mock.patch("pylib.forge.github.subprocess.run", side_effect=fail_run),
+            ):
+                ok, why, _rd = snap_healthin.ghok(FakeFacts())
+                self.assertTrue(ok, why)
+                self.assertFalse(snap_healthin.ghreach(FakeFacts()))
+
+            # Missing authRef fails ghok() locally naming the profile without calling gh.
+            class MissingFacts(FakeFacts):
+                def get(self, key):
+                    return {"tracker.type": "github", "tracker.authRef": "gh-missing", "tracker.host": ""}.get(key)
+
+            called = []
+            with (
+                mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", "")}, clear=True),
+                mock.patch("pylib.forge.github.subprocess.run", side_effect=lambda *a, **kw: called.append(a)),
+            ):
+                ok, why, _rd = snap_healthin.ghok(MissingFacts())
+                self.assertFalse(ok)
+                self.assertIn("gh-missing", why)
+                self.assertEqual(called, [])
+
+            # method=cli checks `gh auth token` locally with GH_HOST and no network call.
+            tracker_auth.set_ref("gh-cli-loc", tracker_type="github", method="cli", path=tracker_auth.auth_path({"XDG_CONFIG_HOME": xdg}))
+            cli_seen: list[list[str]] = []
+
+            def cli_run(cmd, *args, **kw):
+                cli_seen.append(list(cmd))
+                return _completed(stdout="gho_local_tok\n")
+
+            with mock.patch("pylib.forge.github.subprocess.run", side_effect=cli_run):
+                ok, why = forge_github.auth_check_local(host="github.com", auth_ref="gh-cli-loc", env={"XDG_CONFIG_HOME": xdg})
+                self.assertTrue(ok, why)
+                self.assertEqual(cli_seen, [["gh", "auth", "token"]])
+
+    def test_error_names_profile_when_name_appears_in_url(self):
+        # Bug caught: substring check skipped (authRef 'github') when stderr already contained 'github' in a URL.
+        from pylib.snapshot import issues as snap_issues
+
+        tok = "ghp_sub_secret_7777"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, xdg = self._init_project(tmp, {"type": "github", "repo": "acme/app", "authRef": "github"})
+            tracker_auth.set_ref(
+                "github", tracker_type="github", method="token", token=tok, path=tracker_auth.auth_path({"XDG_CONFIG_HOME": xdg})
+            )
+            base_env = {"XDG_CONFIG_HOME": xdg, "PATH": os.environ.get("PATH", "")}
+            gh_err = "HTTP 401: Bad credentials (https://api.github.com/graphql)"
+
+            def fake_run(cmd, *args, **kw):
+                return _completed(returncode=1, stderr=gh_err)
+
+            class FakeFacts:
+                main = repo
+                github = ""
+
+                def get(self, key):
+                    return {"tracker.type": "github", "tracker.authRef": "github", "tracker.host": ""}.get(key)
+
+            with (
+                mock.patch.dict(os.environ, base_env, clear=True),
+                mock.patch("pylib.forge.github.subprocess.run", side_effect=fake_run),
+            ):
+                tr = get_tracker({"type": "github", "repo": "acme/app", "authRef": "github"}, repo_root=repo, env=base_env)
+                assert isinstance(tr, GitHubTracker)
+                st = tr.auth_status()
+                self.assertFalse(st["ok"])
+                self.assertIn("authRef 'github'", st["detail"])
+                with self.assertRaises(ForgeError) as fctx:
+                    forge_github.GitHubForge(host="github.com", repo="acme/app", auth_ref="github", env=base_env).pr_list()
+                self.assertIn("authRef 'github'", str(fctx.exception))
+                with self.assertRaises(snap_issues.GhFailed) as sctx:
+                    snap_issues.gh(FakeFacts(), ["issue", "list", "--json", "number"])
+                self.assertIn("authRef 'github'", str(sctx.exception))
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    rc = forge_github.main(["exec", "--auth-ref", "github", "--", "issue", "list"])
+                self.assertEqual(rc, 1)
+                self.assertIn("authRef 'github'", err_buf.getvalue())
 
 
 if __name__ == "__main__":

@@ -190,6 +190,10 @@ local and remote sessions, the rail header shows each label separated by a comma
 - Pasting a PNG, JPEG, GIF or WebP image (with the keyboard or the touch **Paste** button) saves it with mode `0600`
   under `conveyor-term-images/<session id>/` in the server's temporary folder and pastes its path plus a space into a
   local session; each upload removes files older than 24 hours, and remote build-host shells show a notice instead.
+- To send a file to a build-host shell, use `POST /api/terms/<id>/upload` with the full `host-` session ID.
+  Send up to 25 MiB as `application/octet-stream` and put the file name in `X-File-Name`. The reply gives the
+  private path on the build host under `/tmp/conveyor-term-uploads/`. If the request times out, check that
+  folder before you send the file again.
 - Programs inside the terminal can display inline images with SIXEL or iTerm2's inline image protocol (IIP: PNG, JPEG
   and GIF). Kitty graphics protocol is not supported. Each pane loads `@xterm/addon-image` with bounded memory and size
   limits (`storageLimit` 64 MiB, `pixelLimit` 4096 × 4096, `sixelSizeLimit` and `iipSizeLimit` 16 MiB, and
@@ -207,6 +211,10 @@ local and remote sessions, the rail header shows each label separated by a comma
   are ignored.
 - `Shift+Enter` sends a modified Enter sequence using legacy, `modifyOtherKeys` or Kitty keyboard protocol encoding
   based on the mode the active program enables.
+- When touch is the main way you point, the browser draws terminal text without WebGL. If a mouse is the main
+  pointer, the terminal uses WebGL when available, even on a laptop with a touch screen.
+- When you turn your phone, the terminal stays above the keyboard. It fits the screen 150 ms after the
+  last size change.
 - On touch screens, drag up or down with one finger on the terminal to scroll it. In tmux or another program with mouse
   reporting on, the drag sends mouse wheel events; otherwise it scrolls the terminal buffer. Press and hold on a word
   to select it (wrapped rows count as one word) and show two drag handles and a **Copy** button above or below the
@@ -227,6 +235,8 @@ local and remote sessions, the rail header shows each label separated by a comma
   `question` or `auth` kind when reported) and an optional plain-text label (up to 40 characters). The status bar
   still shows **Connected**. Disconnecting, an error or a session exit clears the program status so only the
   connection status or **exited** badge shows.
+- When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
+  even if you used another CLI in that pane.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
 - On phones (700 pixels wide or less) and touch screens (coarse pointer), a touch bar above the status line provides
   **Keyboard**, **Esc**, **Ctrl**, **Tab**, arrow keys, **Enter**, **Copy** and **Paste**. **Paste** pastes the text
@@ -1061,8 +1071,10 @@ On the right of the strip:
   number, or a name such as **Main is red** for a card with no issue) or its title across **On the Belt**, **Needs
   you**, **Queue**, **Held** and **Landed Today**. Queries like `#42` or `42` put matching cards ahead of other
   labels. Select a **Needs you** card to open the Action Dock and focus it, a **Queue** or **Held** issue to open
-  **Queue › Held & Queued** and focus it (filtering the column if it is hidden), or a **Landed Today** card to open
-  **Live Floor › Landed Today** and its Card Inspector. You can also run quick actions: pause or resume the steered
+  **Queue › Held & Queued** and its Issue Inspector, or a **Landed Today** card to open
+  **Live Floor › Landed Today** and its Card Inspector. Search includes issues held by labels and rules.
+  If a card landed today and its issue is still held, search shows both results.
+  Queue clears filters and opens closed groups as needed to show the issue. You can also run quick actions: pause or resume the steered
   project (or all projects) with an **Undo** toast, jump to **Push landed** on **Push & Checks** with focus on its
   confirm button (no push runs on one press), switch project scope, open a Foreman, Fast lane or Research lane
   terminal when terminals are enabled, open **Pulse** in a new tab, toggle the theme or density, or open **Account**.
@@ -2975,6 +2987,9 @@ the change**) to close them. Read
 the new text, then
 use **Release hold** in the **Issue Inspector** to release the issue again.
 
+If an issue will stay in **Held Back** after you release your hold, the **Issue Inspector** says
+“Release hold. It stays held:” and lists the remaining reasons, such as **Held by a label: hold**.
+
 **All open issues** on **Queue** (**All Open Issues**) has an **Opened by** column, a filter (**Opened by anyone**, **Outside**,
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
@@ -3056,10 +3071,16 @@ bar says "50 is the most in one selection".
 
 **Start now**, **Release hold**, **Hold** and **Depends on…** run the same action as the **Issue Inspector** for each
 checked row. **Close issue** is on the bulk bar only. Each action runs on the checked rows one after the other, in
-the project shown when you pressed it. **Start now** acts on the first press. **Depends on…** opens a field: type the
+the project shown when you pressed it.
+
+Press **Start now** twice. The first press shows "Click again to start <n> issues". The count includes only checked
+rows that can start. If you change the selection or switch projects, press **Start now** twice again.
+
+**Depends on…** opens a field: type the
 issue numbers, then press **Add**. **Close issue** closes each checked GitHub issue with the comment "Closed from the
 Board by the owner.", and first stops the card of the issue if one waits or runs. It needs a second press: the first
-press changes it to "Click again to close <n> issues". That armed state ends after 6 seconds, or when you press
+press changes it to "Click again to close <n> issues". For both **Start now** and **Close issue**, the first press
+expires after 6 seconds or when you press
 anything else. **Clear** unchecks all rows and hides the bar. An action that does not apply to a row skips it:
 
 - **Start now** skips the umbrella of a split and an issue that waits on another issue.

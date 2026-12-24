@@ -41,6 +41,8 @@ async function setup(ctx) {
   const topLevel = new Set()
   const initialID = ctx.session?.id ?? ctx.sessionID ?? ctx.session_id
   const initialParent = ctx.session?.parentID ?? ctx.parentID ?? ctx.info?.parentID
+  // With --continue the first prompt can be the only source of the session ID.
+  let resumeChildren = !initialID && !initialParent ? new Set() : null
   let stateQueue = null
 
   function exec(action, session_id, fields, waiter) {
@@ -56,10 +58,15 @@ async function setup(ctx) {
   }
 
   function emitState(id, state, detail = '', parentID, isStart = false) {
-    if (!id) return
+    if (typeof id !== 'string' || !id || /[\t\r\n]/.test(id)) return
     if (parentID) {
+      resumeChildren?.add(id)
       topLevel.delete(id)
       return
+    }
+    if (isStart) {
+      resumeChildren = null
+      topLevel.add(id)
     }
     if (!topLevel.has(id) || !process.env.TMUX || !process.env.TMUX_PANE) return
     const fields = isStart ? { state, detail, start: true } : { state, detail }
@@ -71,10 +78,7 @@ async function setup(ctx) {
     stateQueue = p
   }
 
-  if (typeof initialID === 'string' && initialID !== '' && !initialParent) {
-    topLevel.add(initialID)
-    emitState(initialID, 'idle', '', initialParent, true)
-  }
+  emitState(initialID, 'idle', '', initialParent, true)
 
   async function run(action, id, prompt) {
     if (!ctx.signal?.aborted && !waiters.has(id)) {
@@ -118,6 +122,7 @@ async function setup(ctx) {
           if (attempt < 3) await pause(5000).catch(() => {})
         }
       }
+      if (sent) emitState(id, 'working')
       const result = sent ? await exec('ack', id) : await exec('requeue', id, { wake: text })
       if (result.error) throw result.error
       if (!sent && !result.stdout) throw new Error('Could not requeue OpenCode wake')
@@ -141,7 +146,8 @@ async function setup(ctx) {
   }
 
   await ctx.session.hook('prompt', async payload => {
-    emitState(payload.sessionID, 'working', '', payload.parentID ?? payload.info?.parentID)
+    const id = payload.sessionID
+    emitState(id, 'working', '', payload.parentID ?? payload.info?.parentID, resumeChildren?.has(id) === false)
     const text = payload.prompt?.text ?? payload.text ?? payload.prompt
     const reply = run('prompt', payload.sessionID, text)
     enqueue(payload.sessionID, reply)
@@ -260,12 +266,8 @@ async function setup(ctx) {
       const parentID = props.parentID ?? info.parentID
       switch (event.type) {
         case 'session.created':
-          if (parentID) topLevel.delete(id)
-          else {
-            topLevel.add(id)
-            emitState(id, 'idle', '', parentID, true)
-            enqueue(id, run('start', id))
-          }
+          emitState(id, 'idle', '', parentID, true)
+          if (!parentID) enqueue(id, run('start', id))
           break
         case 'session.next.tool.called':
         case 'session.next.step.started':

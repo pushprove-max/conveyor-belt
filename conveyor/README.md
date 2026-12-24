@@ -119,7 +119,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `teststeponly`: the rule Only the Test step runs tests, off by default. On, the card rules of each session leave out
   each paragraph that starts with the line `Your own test runs, in a build or fix session:`. In their place, the rules
   say that the Test step runs the tests and that a session reads the last Test step's result. The card's command
-  guard also refuses each test command of a session, a named case or test file too. Off, the card rules are the text
+  guard also refuses each test command of a session, a named case or test file too. You can still check a script
+  with `bash -n`, run `pytest --version` or run `bash .conveyor/test-changed.sh --checks`. Off, the card rules are the text
   of their files.
 - `testskip`: the rule Skip the Test step, off by default. On, a card runs no test in its Test step: not the run
   before its first review (it writes no test line), not the step's run, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
@@ -2602,11 +2603,13 @@ string `tool_name`, an object `tool_input`, a string `command` and `file_path` (
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only
 outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a card session does not name them.
-Quoted text in a command is ignored when every command on the line is a plain text sender (`gh`, `git commit|tag|notes|status|log|diff|show|add`,
-`echo`, `printf`, `cat`, `tee`, `rg`, `grep`, or a verified standalone `decision.sh` call) with no command substitution
-and only quoted here-document end words. A quoted-end here-document given directly to a sender is also ignored when the
-line's other commands are safe helpers (`mkdir`, `cd`, `ls`, `wc`, `head`, `tail`, `exit`, `true`) or named-package
-installs (whose own package names are still checked). Any other line is read whole.
+The guard checks the program and its arguments. A search for `"pip install x"` passes. A here-document that
+writes a note also passes. The guard checks commands in substitutions and input that a shell or an interpreter
+runs. This includes commands sent through `eval` or `ssh`, piped to a shell or written to a script and run in
+the same call.
+
+`machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
+in a here-document. It refuses the restart if you send that command to a shell or through `ssh`.
 
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
@@ -2656,6 +2659,9 @@ An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, 
 `.agents/hooks.json`. It gives `continuationActive` to `lintstop.sh` as `stop_hook_active`. When `lintstop.sh` exits
 2, it prints `{"decision": "continue", "reason": <the findings>}` and the session goes on. Otherwise it prints `{}`
 and the session ends. An `agy` review, judge call, test action or ask has no `Stop` hook.
+
+In an Antigravity card session, the guard blocks paths into the worktree's `.agents/` folder, including links.
+You can search for `config.agents` or use `list.agents` in a commit message.
 
 ## Flaky tests
 
@@ -3976,7 +3982,10 @@ When this machine has no `loop.json`, the loop does not run here, and `recordsNo
 `conveyor.sh foreman status` takes its building count from `recordsNow` when the snapshot
 has it. When `recordsNewer` is true, `conveyor.sh foreman status`, and the Board's Needs you and On the belt, say "as
 of <time>, the belt has changed since" and take their blocked and waiting cards from `recordsNow`, and the Board takes
-its building count from it too. When only `loop.json` changed, the Board shows the building count of the snapshot.
+its building count from it too. On the belt shows a card that landed in Push while it waits for a push or
+for its issue to close. A card that blocks or closes leaves the belt. These changes show before the next
+snapshot finishes. The Landed list, costs and test times wait for that snapshot.
+When only `loop.json` changed, the Board shows the building count of the snapshot.
 When no loop runs, the Board counts no card building. The snapshot's `health.loop` tells you if the loop runs at the
 time it is printed: it is true while the process that `loop.json` names runs. So a loop that starts or stops shows in
 /pulse and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
@@ -4211,7 +4220,8 @@ For `git commit`, it blocks `-a` and `--all`, including combinations such as `-a
 Card sessions outside the Fast lane keep their usual staging commands. The engine stages its own files outside the hook.
 
 The hook reads the submitted command. It does not expand aliases, run scripts or check which files a pattern matches.
-If a `cd` or `git -C` leaves the folder unknown, the hook treats it as a possible Fast lane.
+The hook reads `$PWD` as the session folder. If a `cd` or `git -C` leaves the folder unknown, the hook blocks
+pushes. It blocks the staging commands above in that case only in a marked Foreman session or a Fast lane.
 
 The Foreman's commands and hooks run `conveyor/foreman/foreman.sh`, which is Python: the script runs
 `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit status. The other Foreman scripts in

@@ -111,7 +111,7 @@ out=$(run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,tran
 eq "$out" '{"decision":""}' "Stop non-NO_TOOL_CALL reply"
 expect_state Stop-other idle ''
 
-# Bug caught: Stop returning decision:"continue" must NOT overwrite working state with idle;
+# A continuing Stop must restore working before the next tool call.
 # Stop returning empty decision from a foreman session must emit idle.
 printf 's1\n' > "$T/fd/session"
 stop_with_native() (
@@ -129,7 +129,7 @@ stop_with_native() (
 reset_log
 out=$(stop_with_native 're-arm wait')
 jq -e '.decision == "continue" and .reason == "re-arm wait"' <<<"$out" >/dev/null || fail "Stop continue reply: $out"
-expect_state Stop-continue '' ''
+expect_state Stop-continue working ''
 
 reset_log
 out=$(stop_with_native '')

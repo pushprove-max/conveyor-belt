@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { cssAt, read, full, next, tick, cases, panel, iso, settle, deliver, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
+import { cssAt, read, full, withOpen, next, tick, cases, panel, iso, settle, deliver, makeFakeVisualViewport, TA } from './dashboard-view.helpers.mjs';
 import { v2, live, two, showAt, coreOf, key, $, V2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -615,6 +615,26 @@ test('command palette navigates for Queued, Held, Blocked (Needs you), and Lande
   assert.equal(w.document.documentElement.dataset.ctDest, 'live');
   assert.equal(w.document.documentElement.dataset.ctSub, 'landed');
   assert.equal($(w, '#card-inspect')?.hidden, false, 'Card Inspector opens for landed card');
+});
+
+test('command palette finds an open.held-only issue and reveals it behind a filter and closed group', async () => {
+  const w = v2({ width: 1381, query: '?tab=overview&view=board&dock=closed' });
+  deliver(w, withOpen());
+  await settle();
+  const row = () => $(w, '.board-col[data-col="held"] .bcard[data-issue="40"]');
+  const group = row().closest('details');
+  group.open = false;
+  group.dispatchEvent(new w.Event('toggle'));
+  const priority = $(w, 'select[data-act="bprio"]');
+  priority.value = 'P1';
+  priority.dispatchEvent(new w.Event('change'));
+  assert.equal(row(), null, 'the priority filter hides the P3 issue');
+
+  pickCmdk(w, '#40', 'Backlog thing');
+  assert.equal(w.document.documentElement.dataset.ctDest, 'queue');
+  assert.equal($(w, '.board-inspector-pane .board-inspector').dataset.issue, '40');
+  assert.equal(row().closest('details').open, true);
+  assert.equal(w.document.activeElement, row());
 });
 
 // Bug it catches (#3876): Pause/Resume from Cmd+K bypassed /control or /machine with Undo toast, Switch scope did not

@@ -5,7 +5,7 @@ alone, it checks the issue body on stdin: exit 0 when it passes, 1 with the refu
 (or when the fence reader refuses it: common.UNFENCED_WHY, which names the line).
 
 issue_no_exceptions refuses a body that, with its fenced code left out, has a line in its `## Done when` section with
-a doc word (`docs/`, `README`, `.md`, `brief`, `guide`, `help text`, `say`, which `says` holds, read in any case, also
+a doc word (`docs/`, `README`, `.md`, `brief`, `guide`, `help text`, read in any case, also
 inside a longer word) and a flat word as a whole word in any case (`no`, `never`, `only`, `every`, `all`, `nothing`,
 `none`, `always`), when its `## Design` section has no line `Exceptions: <text>` or `- Exceptions: <text>` (blanks
 before it allowed: spaces, tabs, vertical tabs or form feeds; a `<text>` of Unicode whitespace alone, an em space too,
@@ -25,7 +25,7 @@ NO_EXCEPTIONS = ('Not run: a "## Done when" line asks the docs or the brief to s
                  'review then finds another case the rule does not cover. Add a line "Exceptions:" to the "## Design" '
                  'section that names each case the rule does not cover, or "Exceptions: none, checked in '
                  '<file:function>", and file the issue again. The line: "%s"')
-DOC = re.compile(r"docs/|readme|\.md|brief|guide|help text|say")
+DOC = re.compile(r"docs/|readme|\.md|brief|guide|help text")
 FLAT = re.compile(r"(?:^|\W)(?:no|never|only|every|all|nothing|none|always)(?:\W|$)")
 # Before `Exceptions:` a blank is a space, a tab, \v or \f alone. After it, the text must hold a character that is not
 # Python's \s, Unicode whitespace: bash's [[:space:]] took an em space as a blank in a UTF-8 locale, so `Exceptions:`

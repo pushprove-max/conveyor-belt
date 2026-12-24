@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 . "${BASH_SOURCE[0]%/*}/lanenote.sh" || return 1 # lanenote(), shared with lanes/research.sh
 . "${BASH_SOURCE[0]%/*}/../foreman/lanefast.sh" || return 1 # lanefastmain(), shared with foreman/filing-hook.sh
 # What stands in for the issue of a branch that names none: its first commit's subject as the title, and its commit
@@ -167,7 +168,7 @@ landbranch() { # <branch> [heals-fix | lint-yes]
     || ! jq -e --arg s "$br" 'any(.cards[]?; . as $e | ($e.label // "" | startswith("Split part of #")) and ($s | IN($e.id, $e.card, ($e.was // [])[])))' "$TACARDS" > /dev/null 2>&1 \
     || s=$br
   if [ "$n" = 0 ]; then title=$(git log --reverse --format=%s "refs/heads/$BRANCH..$tip" | head -n 1)
-  else title=$(timeout 60 gh issue view "$n" --json title | jq -er .title) \
+  else title=$(gh_run --timeout 60 issue view "$n" --json title | jq -er .title) \
     || { echo "conveyor: branch $br lands as issue #$n, which cannot be read; nothing recorded" >&2; return 1; }
   fi
   c=$(codexready) || { echo "conveyor: $c; nothing recorded" >&2; return 1; }

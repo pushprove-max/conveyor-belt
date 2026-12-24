@@ -6,7 +6,7 @@
 // and parts/board-followups.js, the pinned card ids of panels/board.js). Pressing the checkbox checks or clears the row;
 // pressing a GitHub issue row body opens the Issue Inspector (cards with no GitHub issue and pinned card rows do not). Each group heading (and Up Next) has "Select all <n>": the group's
 // rows in view. While one row or more is checked, a sticky bar at the foot shows the count, Start now, Release hold,
-// Hold, Depends on…, Close issue (on a second press, within ARM_MS) and Clear. Each action but Close issue sends, for
+// Hold, Depends on…, Close issue and Clear. Start now and Close issue need two presses. Each action but Close issue sends, for
 // each selected row in turn, what the row's own button sends (send(), the one POST control); Close issue, which no row
 // has, sends the server's close-issue for each selected issue: an action that does not apply to a row skips it. The
 // panel's line then says what was done, what was skipped and why, and what failed with the build machine's reason. The
@@ -21,11 +21,11 @@
   let S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, DEPENDS_MAX, later;
   const MAX = 50;
   // keys: the selected rows (keyOf); running: projects with a bar action out; dep: the bar's Depends on… field is open,
-  // with its text; heard: the page's press listener is set (selDrawn). Close issue's armed state is the Board's own
+  // with its text; heard: the page's press listener is set (selDrawn). Start now and Close issue use the Board's own state
   // (S.armed, set by guarded(): bar()).
   const B = { keys: new Set(), running: new Set(), dep: false, depText: '', heard: false };
   const running = () => (S.d ? B.running.has(S.d.repo) : B.running.size > 0);
-  // How long the first press of Close issue waits for the second.
+  // How long Start now and Close issue wait for the second press.
   const ARM_MS = 6000;
   // A row's key: the project and its issue number, or its card id for a card with no GitHub issue.
   const keyOf = (x) => `${S.d.repo}:${typeof x.card === 'string' && x.card && num(x.issue) === null ? x.card : x.issue}`;
@@ -165,38 +165,41 @@
     if (ns.length > DEPENDS_MAX) { say(`At most ${DEPENDS_MAX} issues at once.`); return; }
     run('depends', ns);
   }
-  // Close issue is the Board's two-press button (guarded(), parts/board-push.js), with its key and a wait of ARM_MS:
-  // the first press arms it, the second sends the server's close-issue for each selected issue.
-  const CLOSE = 'sel-close';
+  const NOW = 'sel-now', CLOSE = 'sel-close';
   // The armed state holds only while no other input comes: each key pressed (a shortcut, Tab, Escape: any keydown),
   // each press of a pointer (pointerdown, of any button: a right press before its menu opens, a middle press), a click
-  // and a menu key (contextmenu) end it, but a new main-button press, Enter or Space of Close issue itself. In the
-  // capture phase, so it sees a press that a part stops (a row's box, a link, a shortcut). Enter held down on Close
-  // issue repeats its keydown, and each one would press the button: a repeat is stopped, so a second press is a new one.
+  // and a menu key (contextmenu) end it, except a new main-button press, Enter or Space on the same button.
+  // Capture sees presses that a part stops. Holding Enter must not count as a second press.
   function otherPress(e) {
-    const key = e.type === 'keydown', onIt = !!(e.target && e.target.closest && e.target.closest(`[data-act="${CLOSE}"]`));
+    if (S.armed !== NOW && S.armed !== CLOSE) return;
+    const key = e.type === 'keydown', onIt = e.target.closest?.(`[data-act="${S.armed}"]`);
     const press = onIt && (key ? e.key === 'Enter' || e.key === ' ' : e.type !== 'contextmenu' && !e.button);
     if (press && key && e.repeat) { e.preventDefault(); e.stopPropagation(); return; }
-    if (press || S.armed !== CLOSE) return;
+    if (press) return;
     S.armed = false; draw();
   }
   // The selected rows that are GitHub issues: the ones Close issue can close.
   const issueKeys = () => Array.from(B.keys).filter((k) => /^#/.test(nameOfKey(k))).length;
   // The bar at the foot: the count, the actions and Clear; the Depends on… field when open; the limit at MAX.
-  function bar() {
+  function bar(m) {
     const h = S.ctx.h, n = B.keys.size, bar = h('div', 'board-selbar'), off = S.busy || running();
     bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Act on the selected issues');
     // Each button has a class of its own (its key): a part drawn again is found by its tag and class (ctx.renew).
     const act = (text, cls, key, fn) => { const b = button(text, `${cls} ${key}`, key, `${text} for the ${plural(n)} selected`, fn); b.disabled = off; return b; };
     const dep = act('Depends on…', 'btn-quiet', 'sel-depends', () => { B.dep = !B.dep; draw(); });
     dep.setAttribute('aria-expanded', String(B.dep));
+    const starts = Array.from(B.keys).filter((k) => m.has(k) && later.startable(m.get(k).x)).length;
+    const now = later.guarded(NOW, 'spend', 'Start now', `Click again to start ${plural(starts)}`,
+      NOW, `Start now for the ${plural(n)} selected`, () => run('now'), ARM_MS);
+    now.classList.add(NOW, 'btn-primary');
+    now.disabled = off;
     // Close issue, a button that cannot be undone ('final'). Armed, guarded() gives it the ask as its words and label,
     // aria-pressed and data-armed (the page then does not reload for a new version: app-feed.js busy()).
     const issuesIn = issueKeys(), close = later.guarded(CLOSE, 'final', 'Close issue', `Click again to close ${plural(issuesIn)}`,
       CLOSE, `Close issue for the ${plural(n)} selected`, () => run('close-issue'), ARM_MS);
     close.classList.add(CLOSE);
     close.disabled = off || !issuesIn;
-    bar.append(h('span', 'sel-count', `${n} selected`), act('Start now', 'btn-primary', 'sel-now', () => run('now')),
+    bar.append(h('span', 'sel-count', `${n} selected`), now,
       act('Release hold', 'btn-quiet', 'sel-release', () => run('release')), act('Hold', 'btn-quiet', 'sel-hold', () => run('hold')), dep, close,
       act('Clear', 'btn-quiet', 'sel-clear', () => { B.keys.clear(); B.dep = false; draw(); }));
     if (n >= MAX) bar.append(h('p', 'sel-max', `${MAX} is the most in one selection`));
@@ -235,15 +238,17 @@
   function selDrawn(el) {
     const board = el.querySelector('.board'), { m, whole } = listed(), mine = `${S.d.repo}:`;
     if (!board.selHeard) { board.selHeard = true; listen(board); }  // not a data-sel attribute: that marks a row
-    // Once a page: a press anywhere on it (the bar is outside .board) ends an armed Close issue.
+    // Listen on the page because the bar is outside .board.
     if (!B.heard) { B.heard = true; ['pointerdown', 'click', 'contextmenu', 'keydown'].forEach((t) => document.addEventListener(t, otherPress, true)); }
     // Another project's rows, and each row no list has now: an issue only while GitHub listed the issues.
+    const before = B.keys.size;
     Array.from(B.keys).forEach((k) => { if (!k.startsWith(mine) || (!m.has(k) && (whole || !/^#/.test(nameOfKey(k))))) B.keys.delete(k); });
+    if (S.armed === NOW && B.keys.size !== before) S.armed = false;
     // The bar's box is the sticky part (ct-board.css), in the panel after the lists: it stays at the foot of the screen
     // while the panel is in view. The bar on its own would stick only inside its box, which is as tall as the bar.
     let box = el.querySelector(':scope > .board-selbox');
     if (!box) { box = S.ctx.h('div', 'board-selbox'); board.after(box); }
-    later.rows(box, B.keys.size ? [bar()] : []);
+    later.rows(box, B.keys.size ? [bar(m)] : []);
   }
   window.DASH_APP.part('board-select', function (shared) {
     ({ S, num, issues, kinds, waitsOf, waitsOnly, button, say, draw, send, DEPENDS_MAX } = shared);

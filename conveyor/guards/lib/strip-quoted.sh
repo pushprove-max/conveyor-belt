@@ -35,30 +35,13 @@
 # strip_quoted <command> <mark> ends also prints, on stderr, each here-document
 # operator whose end word is not one plain word, bare, in one pair of quotes or
 # after one backslash (bash-guardrails.sh refuses those for every hook).
-#
-# strip_quoted <command> <mark> <ends> <names> prints, instead, the command as
-# written less the body and end line of each here-document that is only data:
-# its end word is quoted (bash expands nothing in it), it is outside every
-# bracket and substitution, and the command it is given to starts with a name
-# the Perl regex <names> matches. The caller checks what else on the line
-# could run that text (a pipe to a shell, a script it writes and runs). A
-# here-document with no end word line (the last line may end the text) is not
-# one bash and this reader agree on, so then the command is printed whole.
 _STRIP_PLAIN_W='[A-Za-z0-9_][A-Za-z0-9_.-]*'
 _STRIP_PLAIN_END="^<<-?[[:blank:]]*('$_STRIP_PLAIN_W'|\"$_STRIP_PLAIN_W\"|\\\\?$_STRIP_PLAIN_W)([[:space:];|&<>()]|\$)"
 # Single-pass byte-mode Perl scanner: keeps every mode O(N) via index() and \G without copying suffixes,
 # including recursive unquoted heredoc bodies in-process.
-_STRIP_QUOTED_PL='
-use bytes;
-binmode STDIN; binmode STDOUT; binmode STDERR;
-my ($mark, $ends, $names, $body_flag) = @ARGV;
-$_ = defined $_ ? $_ : "" for ($mark, $ends, $names, $body_flag);
-local $/;
-my $text = <STDIN>;
-$text = "" unless defined $text;
+_SHELL_LEX_PL='
 my $plain_w = q{[A-Za-z0-9_][A-Za-z0-9_.-]*};
 my $plain_end_re = qr/^<<-?[[:blank:]]*(\x27$plain_w\x27|"$plain_w"|\\?$plain_w)([[:space:];|&<>()]|\z)/;
-my $names_re = $names ne "" ? qr/^[[:space:]]*($names)([[:space:]]|\z)/ : undef;
 my %arith_prev = map { $_ => 1 } ("\$", "", " ", "\t", "\n", ";", "&", "|");
 my %comment_prev = map { $_ => 1 } ("", " ", "\t", "\n", ";", "&", "|", "(");
 
@@ -78,22 +61,20 @@ sub arith_end {
   }
   return undef;
 }
-
-sub seg_tail {
-  my ($s) = @_;
-  my $p = -1;
-  for my $d (";", "&", "|", "(", ")", "\n") {
-    my $r = rindex($s, $d);
-    $p = $r if $r > $p;
-  }
-  return substr($s, $p + 1);
-}
-
+'
+_STRIP_QUOTED_PL='
+use bytes;
+binmode STDIN; binmode STDOUT; binmode STDERR;
+my ($mark, $ends, $body_flag) = @ARGV;
+$_ = defined $_ ? $_ : "" for ($mark, $ends, $body_flag);
+local $/;
+my $text = <STDIN>;
+$text = "" unless defined $text;
 sub strip_run {
-  my ($t, $mark, $ends, $names, $body) = @_;
+  my ($t, $mark, $ends, $body) = @_;
   my $len = length($t);
   my ($span, $out, $mode, $prev, $depth, $tag, $dash, $line, $aend) = ("", "", ($body ? "dq" : "code"), "", 0, "", 0, "", 0);
-  my ($raw, $keep, $tq, $hb, $bq, $glue) = ("", 0, 0, "", 0, 0);
+  my ($tq, $hb, $bq, $glue) = (0, "", 0, 0);
   my (@stack, @bstack, @qt, @qd, @qq);
   my $keep_span = sub {
     if ($ends eq "commands" && ($bq || @stack)) {
@@ -106,7 +87,7 @@ sub strip_run {
   };
   my $body_runs = sub {
     if (!$tq && (index($hb, "\$(") >= 0 || index($hb, "`") >= 0)) {
-      my $r = strip_run($hb, $mark, $ends, "", 1);
+      my $r = strip_run($hb, $mark, $ends, 1);
       $r =~ s/\n+\z//;
       $out .= "$r\n";
     }
@@ -133,15 +114,10 @@ sub strip_run {
     if ($ht eq "") { }
     elsif ($tag eq "") { $tag = $ht; $dash = $hd; $tq = $hq; $hb = "" }
     else { push @qt, $ht; push @qd, $hd; push @qq, $hq }
-    if (!($ht ne "" && $hq && $depth == 0 && !@stack && defined $names_re && seg_tail($out) =~ $names_re)) {
-      $keep = 1;
-    }
     $out .= "<<";
     return $i + 1;
   };
   for (my $i = 0; $i < $len; $i++) {
-    my $s = $i;
-    my $was = $mode;
     if ($mode eq "sq") {
       my $p = index($t, "\x27", $i);
       my $run = $p >= 0 ? substr($t, $i, $p - $i) : substr($t, $i);
@@ -163,9 +139,7 @@ sub strip_run {
         $out .= $run;
         $prev = substr($run, -1);
         $i += length($run);
-        $raw .= $run if $names ne "";
         if ($i >= $len) { last }
-        $s = $i;
       }
     }
     my $ch = $i < $len ? substr($t, $i, 1) : "";
@@ -229,27 +203,13 @@ sub strip_run {
       } else { $out .= $ch }
     }
     $prev = $ch;
-    if ($names ne "") {
-      if ($was ne "heredoc" || $keep) { $raw .= substr($t, $s, $i - $s + 1) }
-      elsif ($mode eq "code") { $raw .= "\n" }
-    }
-    $keep = 0 if $was eq "heredoc" && $mode eq "code";
   }
   if ($mode eq "heredoc") { $hb .= $line; $body_runs->() }
-  if ($names eq "") { return $out }
-  if ($mode eq "heredoc") {
-    my $closed = 0;
-    if (!@qt) {
-      if ($line eq $tag) { $closed = 1 }
-      elsif ($dash) { (my $st = $line) =~ s/^\t+//; $closed = 1 if $st eq $tag }
-    }
-    return $t unless $closed;
-  }
-  return $raw;
+  return $out;
 }
 
-print strip_run($text, $mark, $ends, $names, $body_flag ne "");
+print strip_run($text, $mark, $ends, $body_flag ne "");
 '
 strip_quoted() {
-  printf '%s' "$1" | perl -e "$_STRIP_QUOTED_PL" -- "${2-}" "${3-}" "${4-}" "${_STRIP_BODY-}"
+  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_STRIP_QUOTED_PL}" -- "${2-}" "${3-}" "${_STRIP_BODY-}"
 }

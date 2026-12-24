@@ -23,8 +23,9 @@
 #
 # Deliberately allowed: bare `npm install` / `npm ci` (lockfile-driven),
 # version bumps of EXISTING deps in package.json.
-# Accepted over-match class: substring matching of command text can block
-# prose that looks like an install command -- loud and cheap, reword it.
+# Reads executed programs and arguments through lib/cmd-reader.sh: quoted
+# arguments and non-shell here-documents with quoted end words are data, while
+# input to shells, eval, ssh, and interpreters is still read as commands.
 #
 # THREAT MODEL (charter): this is a TRIPWIRE against sloppiness -- forgetting
 # to ask before reaching for a package -- not a security boundary against a
@@ -84,78 +85,6 @@ cmd_approved() {
   for p in $pkgs; do owner_approved "$p" || return 1; done
 }
 
-# ran <command> -- the text bash runs, for the matchers below. A quoted
-# span is skipped only on a line where EVERY command is a sender, below: there
-# it is a message body, a commit message, an issue body; and so is a note given
-# to a sender on a line whose other commands are each a NOTE_OK or a
-# NOTE_INSTALL (ran, below). Any other line is read whole (whole, below), so a form nobody listed is judged as an install:
-# the worst case is a false block, never a missed install. Past a false block:
-# put the text in a file (--body-file, -F).
-# A line is a senders' line when each command on it, between `;`, `&&`, `||`,
-# `|`, `&`, brackets and line ends, starts with a sender's bare name, no
-# backtick and no `$(` runs in it, and every here-document on it has a quoted end word
-# (bash expands nothing in those; their bodies are dropped). strip_quoted reads
-# the spans (the reader git-safety.sh uses): a one-word
-# span stays the word it is, a span of several words becomes $QUOTED.
-# Commands that only carry text; none runs a quoted word given to it.
-SENDERS='gh|git[[:space:]]+(commit|tag|notes|status|log|diff|show|add)|echo|printf|cat|tee|rg|grep'
-# decision.sh carries text too, but a script path names any file: one the call, or an earlier call, wrote under that
-# name could run an install. So a run of it counts as a sender only when the file it names, read from the payload's
-# cwd, has the bytes of this plugin's own decision.sh, and the line runs nothing else and writes no file (no `>`):
-# another command could write the file, or a `cd` could change where it is read from. A path it cannot read (a
-# variable) is no sender: the line is read whole, a false block at worst.
-DECISION_RUN='^[[:space:]]*(bash[[:space:]]+)?([^[:space:]]*decision\.sh)([[:space:]]|$)'
-real_decision() { # <path as written> -- true when it names a file with the bytes of this plugin's decision.sh
-  local f=$1 d
-  case "$f" in \~/*) f=$HOME${f#\~} ;; *'$'*|*'`'*|\~*) return 1 ;; esac
-  d=$(echo "$INPUT" | jq -r '.cwd // empty'); d=${d:-${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}}
-  [[ $f == /* ]] || f=$d/$f
-  [ -f "$f" ] && cmp -s "$f" "${BASH_SOURCE[0]%/*}/../../.claude/scripts/decision.sh"
-}
-# Commands that may stand beside a note (ran, below): none runs a file or reads its input as commands.
-NOTE_OK='mkdir|cd|ls|wc|head|tail|exit|true'
-# An install of named packages may stand beside a note too: it stays in the text read, so the matchers below judge
-# its own names and not the note's. A word with `/` or `$`, or one that starts with `.`, can name a folder or a file
-# the call wrote (a quoted word reads as $QUOTED), so an install with one makes the line read whole; a scoped package
-# (@types/node, @openai/codex@1) is the one `/` allowed: its `@`, then one `/` between two words not led by `.`.
-NOTE_INSTALL='(npm|yarn|pnpm|pip3?|uv)[[:space:]]+(install|i|add)([[:space:]]+([^./$[:space:]][^/$[:space:]]*|@[^./$[:space:]][^/$[:space:]]*/[^./$[:space:]][^/$[:space:]]*))*[[:space:]]*'
-. "${BASH_SOURCE[0]%/*}/lib/strip-quoted.sh" 2>/dev/null || true
-ran() {
-  local M=$'\x01' CODE SEG NOTES="" DEC="" OTHER=""
-  # Whether anything can run a word is asked of the reader's own output, never
-  # of the raw text: it alone knows which `<<` opens a here-document, so one
-  # named in a comment or a quoted string hides no line after it. What
-  # it prints holds every backtick and `$(` that runs, and each quoted end word
-  # as a mark after its `<<`; a here-document with any other end word expands
-  # its body, which the reader drops, so the whole command is read instead.
-  # An end word is plain here: bash-guardrails.sh refuses every other one.
-  # A line whose other commands are each one of NOTE_OK, which run no file and
-  # read no text as commands, or a NOTE_INSTALL, is read whole less the body of
-  # each here-document with a quoted end word given straight to a sender (a note
-  # written to a file), so its prose is not read as an install. Any other command
-  # (a shell, an install of a path, a script the line writes and then runs) makes
-  # the line read whole, the notes too.
-  declare -F strip_quoted >/dev/null && CODE=$(strip_quoted "$1" "$M") || { whole "$1"; return; }
-  if [[ $CODE != *'`'* && $CODE != *'$('* ]] && ! grep -qE "<<-?[[:space:]]*[^[:space:]$M<-]" <<<"${CODE//<<</ }"; then
-    CODE=$(sed -E "s/$M([^[:space:]$M])/\1/g; s/$M/ \$QUOTED /g" <<<"$CODE")
-    while IFS= read -r SEG; do
-      [[ $SEG =~ ^[[:space:]]*$ ]] && continue
-      if [[ $SEG =~ $DECISION_RUN ]]; then
-        real_decision "${BASH_REMATCH[2]}" || { whole "$1"; return; }
-        DEC=1; continue
-      fi
-      OTHER=1
-      [[ $SEG =~ ^[[:space:]]*($SENDERS)([[:space:]]|$) ]] && continue
-      [[ $SEG =~ ^[[:space:]]*($NOTE_OK)([[:space:]]|$) || $SEG =~ ^[[:space:]]*($NOTE_INSTALL)$ ]] || { whole "$1"; return; }
-      NOTES=1
-    done < <(sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&&|\|\||[;|&()]/\n/g' <<<"$CODE")
-    # A `>` that is not a copy to a numbered stream (`>&2`) writes a file, `>&file` too.
-    [ -z "$DEC" ] || { [ -z "$OTHER" ] && ! grep -qE '>([^&]|&[^0-9-]|$)' <<<"$CODE"; } || { whole "$1"; return; }
-    [ -n "$NOTES" ] || { printf '%s' "$CODE"; return; }
-    whole "$(strip_quoted "$1" "$M" "" "$SENDERS")"; return
-  fi
-  whole "$1"
-}
 # The whole line as code: a quote mark is a word break, so `bash -c 'npm ci'`
 # reads as npm ci. A quoted folder with a space becomes $QUOTED, which blocks
 # as a folder the guard cannot read, instead of its first word.
@@ -164,78 +93,250 @@ whole() {
     | tr "\"'\`" '   ' | sed 's/<<</ /g'
 }
 
+strip_pkg_ver() {
+  local s=$1 head=${1:0:1} tail=${1:1}
+  tail=${tail%%@*}
+  s=$head$tail
+  printf '%s' "${s%%[]=<>!~;[ ]*}"
+}
+
+folders() { # <dir as written> -- every folder it could name, one per line; fails when it cannot be read
+  local d=$1 b
+  d=${d#[\"\']}; d=${d%[\"\']}
+  case "$d" in "~"|\~/*) d=$HOME${d#\~} ;; esac
+  case "$d" in
+    # Not a folder name it can look up: a variable, a substitution, another user's home, a
+    # pattern, an option, or `-`/`+N`, which go where an earlier command left the shell.
+    ""|*'$'*|*'`'*|"~"*|-*|+*|*[*?[\{]*) return 1 ;;
+    /*) printf '%s\n' "$d" ;;
+    *) for b in "${NPM_DIRS[@]}"; do printf '%s\n' "$b/$d"; done ;;
+  esac
+}
+
+check_npm_ci_dirs() { # <ci_dirs>
+  local ci_dir
+  while IFS= read -r ci_dir; do
+    [ -L "$ci_dir/node_modules" ] || continue
+    echo "BLOCKED: npm ci in $ci_dir would replace node_modules, a symlink to the shared copy at $(readlink "$ci_dir/node_modules"); every worktree using it would lose its modules." >&2
+    echo "A worker never reinstalls the shared copy. If package-lock.json changed, main installs in the main checkout; local-checks reuses a link whose lockhash matches." >&2
+    [ "$ci_dir" = "$NPM_CWD" ] || [ "${#NPM_DIRS[@]}" = 1 ] \
+      || echo "This line could run it in more than one folder ($(printf '%s, ' "${NPM_DIRS[@]}" | sed 's/, $//')), and the guard does not follow which move took effect." >&2
+    echo "For an install meant for another folder: $WAY_OUT" >&2
+    exit 2
+  done <<<"$1"
+}
+
+check_npm_cmd() { # <ci_only> <argv...>
+  local ci_only=$1 prog=${2##*/} i d to ci_dirs prefix='' sub=''
+  shift 2
+  case "$prog" in
+    cd|pushd)
+      for i in "$@"; do
+        case "$i" in --|-L|-P|-e|-n) continue ;; *) d=$i; break ;; esac
+      done
+      if [ -z "${d+x}" ]; then
+        [ "$prog" = cd ] && NPM_DIRS+=("$HOME")
+      elif to=$(folders "$d"); then
+        while IFS= read -r d; do [ ! -d "$d" ] || NPM_DIRS+=("$d"); done <<<"$to"
+      else
+        UNREAD=$d
+      fi
+      return 0 ;;
+    popd)
+      UNREAD=popd
+      return 0 ;;
+    npm) ;;
+    *) return 0 ;;
+  esac
+  for ((i = 1; i <= $#; i++)); do
+    local a=${!i}
+    case "$a" in
+      --prefix|-C) i=$((i + 1)); prefix=${!i-}; continue ;;
+      --prefix=*|-C=*) prefix=${a#*=}; continue ;;
+      --workspace|-w|--registry|--loglevel|--cache|--userconfig|--omit|--include|--tag|--location|--install-strategy|--access|--globalconfig|--script-shell|--before|--os|--cpu|--libc)
+        i=$((i + 1)); continue ;;
+      --) i=$((i + 1)); [ $i -le $# ] && sub=${!i}; break ;;
+      -*) continue ;;
+      *) sub=$a; break ;;
+    esac
+  done
+  if [ "$ci_only" = 0 ]; then
+    case "$sub" in
+      install|i|add) collect_pkg_args npm "${@:$((i + 1))}" ;;
+      pkg)
+        i=$((i + 1))
+        [ "$i" -le $# ] && [ "${!i}" = set ] || return 0
+        for ((i = i + 1; i <= $#; i++)); do
+          [[ ${!i} == *[Dd]ependencies* ]] && block "via package-manager command"
+        done ;;
+    esac
+  fi
+  [ "$sub" = ci ] || return 0
+  [ -z "$UNREAD" ] || { echo "BLOCKED: npm ci after a move to $UNREAD, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. $WAY_OUT" >&2; exit 2; }
+  ci_dirs=$(printf '%s\n' "${NPM_DIRS[@]}")
+  if [ -n "$prefix" ]; then
+    ci_dirs=$(folders "$prefix") \
+      || { echo "BLOCKED: npm ci into $prefix, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. Name the folder in full." >&2; exit 2; }
+  fi
+  check_npm_ci_dirs "$ci_dirs"
+}
+
+check_pkgs_approved() { # <pkg...>
+  local a
+  for a in "$@"; do
+    owner_approved "$(strip_pkg_ver "$a")" || block "via package-manager command"
+  done
+}
+
+collect_pkg_args() { # <kind: npm|pip|plain> <args...>
+  local kind=$1 i=2 a eof=0 pkgs=()
+  while [ "$i" -le $# ]; do
+    a=${!i}
+    if [ "$eof" = 0 ]; then
+      case "$a" in
+        --) eof=1; i=$((i + 1)); continue ;;
+        -r|--requirement)
+          if [ "$kind" = pip ]; then i=$((i + 2)); continue; fi ;;
+        -r=*|--requirement=*|-r?*)
+          if [ "$kind" = pip ]; then i=$((i + 1)); continue; fi ;;
+        --prefix|--workspace|-w|-C|--registry|--loglevel|--cache|--userconfig|--omit|--include)
+          if [ "$kind" = npm ]; then i=$((i + 2)); continue; fi ;;
+        -*) i=$((i + 1)); continue ;;
+      esac
+    fi
+    pkgs+=("$a"); i=$((i + 1))
+  done
+  check_pkgs_approved "${pkgs[@]}"
+}
+
+check_install_cmd() { # <argv...>
+  local prog=${1##*/} i=1 a
+  shift
+  case "$prog" in
+    yarn|pnpm)
+      while [ "$i" -le $# ]; do
+        a=${!i}
+        [ "$a" = -- ] && return 0
+        [ "$a" = add ] && { collect_pkg_args plain "${@:$((i + 1))}"; return 0; }
+        i=$((i + 1))
+      done ;;
+    pip|pip3)
+      while [ "$i" -le $# ]; do
+        a=${!i}
+        [ "$a" = -- ] && return 0
+        [ "$a" = install ] && { collect_pkg_args pip "${@:$((i + 1))}"; return 0; }
+        i=$((i + 1))
+      done ;;
+    uv)
+      while [ "$i" -le $# ]; do
+        a=${!i}
+        case "$a" in
+          --) return 0 ;;
+          --directory|--project|--config-file|--cache-dir|--python|-p|--color|--index|--default-index|--index-url|--extra-index-url)
+            i=$((i + 2)) ;;
+          -*) i=$((i + 1)) ;;
+          add) collect_pkg_args plain "${@:$((i + 1))}"; return 0 ;;
+          pip)
+            for ((i = i + 1; i <= $#; i++)); do
+              a=${!i}
+              [ "$a" = -- ] && return 0
+              [ "$a" = install ] && { collect_pkg_args pip "${@:$((i + 1))}"; return 0; }
+            done
+            return 0 ;;
+          *) return 0 ;;
+        esac
+      done ;;
+  esac
+}
+
+# Fallback conservative regex check for unparseable input or non-shell interpreter code.
+check_raw_text() {
+  local raw cmd npm_cmd py_cmd seg to d ci_dirs
+  local word="\"[^\"]*\"|'[^']*'|[^[:space:]]+"
+  local trail='([[:space:]]+-{1,2}\S*)*'
+  local tight_flags='([[:space:]]+-{1,2}[^-[:space:]]\S*)*'
+  local pkg='[[:space:]]+[^-;&|)[:space:]]'
+  local npm_ci='(^|[;&|([:space:]])(\S*/)?npm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+ci([[:space:];&|)]|$)'
+  local npm_tight='(\S*/)?npm'"$tight_flags"'[[:space:]]+(install|i|add)'"$trail$pkg"
+  local npm_loose='(\S*/)?npm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(install|add)'"$trail$pkg"
+  local yarn_loose='(\S*/)?yarn([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add'"$trail$pkg"
+  local pnpm_loose='(\S*/)?pnpm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add'"$trail$pkg"
+  local npmpkg='(\S*/)?npm[[:space:]]+pkg[[:space:]]+set[[:space:]]+\S*[Dd]ependencies'
+  local py_add='(\S*/)?(pip3?([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+install|uv([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add)'"$trail"'[[:space:]]+[^-;&|[:space:]]'
+  raw=$(whole "$1")
+  if grep -qE "$npm_ci" <<<"$raw"; then
+    while IFS= read -r seg || [ -n "$seg" ]; do
+      if [[ $seg =~ (^|[[:space:]])(cd|pushd)[[:space:]]+($word) ]]; then
+        if to=$(folders "${BASH_REMATCH[3]}"); then
+          while IFS= read -r d; do [ ! -d "$d" ] || NPM_DIRS+=("$d"); done <<<"$to"
+        else
+          UNREAD=${BASH_REMATCH[3]}
+        fi
+      elif [[ $seg =~ (^|[[:space:]])cd[[:space:]]*$ ]]; then
+        NPM_DIRS+=("$HOME")
+      elif [[ $seg =~ (^|[[:space:]])popd([[:space:]]|$) ]]; then
+        UNREAD=popd
+      fi
+      grep -qE "$npm_ci" <<<"$seg" || continue
+      [ -z "$UNREAD" ] || { echo "BLOCKED: npm ci after a move to $UNREAD, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. $WAY_OUT" >&2; exit 2; }
+      ci_dirs=$(printf '%s\n' "${NPM_DIRS[@]}")
+      if [[ $seg =~ (--prefix|-C)[=[:space:]]+($word) ]]; then
+        ci_dirs=$(folders "${BASH_REMATCH[2]}") \
+          || { echo "BLOCKED: npm ci into ${BASH_REMATCH[2]}, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. Name the folder in full." >&2; exit 2; }
+      fi
+      check_npm_ci_dirs "$ci_dirs"
+    done < <(printf '%s' "$raw" | tr '\n' ';' | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>/>/g; s/(&&|\|\||[;|&()])/\n\1\n/g')
+  fi
+  [ "${2:-0}" = 1 ] && return 0
+  cmd=$(sed -E 's/[[:space:]]*[0-9]*(>>?|<)&?[[:space:]]*[^;&|<>[:space:]]+//g' <<<"$raw")
+  npm_cmd=$(sed -E 's/[[:space:]](--prefix|--workspace|-w|-C|--registry|--loglevel|--cache|--userconfig)([[:space:]]+|=)[^;&|[:space:]]+//g' <<<"$cmd")
+  if grep -qE "(^|[;&|([:space:]])($npm_tight|$npm_loose)" <<<"$npm_cmd" \
+    || grep -qE "(^|[;&|([:space:]])($yarn_loose|$pnpm_loose)" <<<"$cmd"; then
+    cmd_approved "$cmd" || block "via package-manager command"
+  fi
+  if grep -qE "(^|[;&|([:space:]])$npmpkg" <<<"$cmd"; then
+    block "via package-manager command"
+  fi
+  py_cmd=$(sed -E 's/[[:space:]](-r|--requirement)([[:space:]]+|=)[^;&|[:space:]]+//g' <<<"$cmd")
+  if grep -qE "(^|[;&|[:space:]])$py_add" <<<"$py_cmd"; then
+    cmd_approved "$py_cmd" || block "via package-manager command"
+  fi
+}
+
+scan_cmd_records() { # <cmd_text> <ci_only:0|1>
+  local ci_only=${2:-0} kind argc ri word
+  local -a argv
+  if ! declare -F cmd_read >/dev/null; then
+    check_raw_text "$1" "$ci_only"
+    return 0
+  fi
+  while IFS= read -r -d '' kind && IFS= read -r -d '' argc; do
+    argv=()
+    for ((ri = 0; ri < argc; ri++)); do
+      IFS= read -r -d '' word || break
+      argv+=("$word")
+    done
+    case "$kind" in
+      cmd)
+        [ ${#argv[@]} -gt 0 ] || continue
+        check_npm_cmd "$ci_only" "${argv[@]}"
+        [ "$ci_only" = 1 ] || check_install_cmd "${argv[@]}" ;;
+      code|raw)
+        [ ${#argv[@]} -ge 2 ] && check_raw_text "${argv[1]}" "$ci_only" ;;
+    esac
+  done < <(cmd_read "$1")
+}
+
 . "${BASH_SOURCE[0]%/*}/lib/fast-screen.sh" 2>/dev/null
+. "${BASH_SOURCE[0]%/*}/lib/cmd-reader.sh" 2>/dev/null || true
 if [ "$TOOL" = "Bash" ]; then
   CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty')
   [ -z "$CMD" ] && exit 0
   if type fast_dep >/dev/null 2>&1; then fast_dep Bash "$CMD" "" && exit 0; fi
-  # ran reads the text as written (in a quoted here-document a line ending in
-  # `\` is body, and joining it to the next line hid the end word and the
-  # install after it), and joins backslash-newline continuations in what it
-  # prints, so a split command matches the same as its single-line form.
-  RAN=$(ran "$CMD")
-  CMD=$(printf '%s' "$CMD" | sed -z 's/\\\n/ /g')
-  # npm ci replaces node_modules. In a worker worktree that is a symlink to the
-  # main checkout's shared copy, and npm ci there wiped it for every worktree.
-  # Checked before the approval shortcut: no approval covers it. The guard does
-  # not follow the shell's folder moves: which `cd` took effect depends on `&&`,
-  # `||`, `;`, subshells and exit codes. EVERY npm ci on the line is
-  # judged in every folder the line could be in by then -- the payload's cwd and
-  # each `cd`/`pushd` target that exists -- or, with `--prefix <dir>`, in that
-  # folder under each of them, and passes only when none holds a link. A folder
-  # may be quoted. One this cannot read (`$VAR`, a command substitution,
-  # `cd -`, `popd`, a pattern, an option) blocks: it could be the linked one.
-  # Ceiling: CDPATH is not read, so a relative `cd` it sends elsewhere is missed.
-  # It reads the text bash runs (ran, above).
-  NPM_CI='(^|[;&|([:space:]])(\S*/)?npm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+ci([[:space:];&|)]|$)'
-  if grep -qE "$NPM_CI" <<<"$RAN"; then
-    NPM_CWD=$(echo "$INPUT" | jq -r '.cwd // empty'); NPM_CWD=${NPM_CWD:-${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}}
-    WORD="\"[^\"]*\"|'[^']*'|[^[:space:]]+"
-    WAY_OUT="Run it from the folder itself, or name the folder: npm --prefix <folder> ci"
-    NPM_DIRS=("$NPM_CWD"); UNREAD=""
-    folders() { # <dir as written> -- every folder it could name, one per line; fails when it cannot be read
-      local d=$1 b
-      d=${d#[\"\']}; d=${d%[\"\']}
-      case "$d" in "~"|\~/*) d=$HOME${d#\~} ;; esac
-      case "$d" in
-        # Not a folder name it can look up: a variable, a substitution, another user's home, a
-        # pattern, an option, or `-`/`+N`, which go where an earlier command left the shell.
-        ""|*'$'*|*'`'*|"~"*|-*|+*|*[*?[\{]*) return 1 ;;
-        /*) printf '%s\n' "$d" ;;
-        *) for b in "${NPM_DIRS[@]}"; do printf '%s\n' "$b/$d"; done ;;
-      esac
-    }
-    while IFS= read -r SEG || [ -n "$SEG" ]; do
-      if [[ $SEG =~ (^|[[:space:]])(cd|pushd)[[:space:]]+($WORD) ]]; then
-        if TO=$(folders "${BASH_REMATCH[3]}"); then
-          while IFS= read -r D; do [ ! -d "$D" ] || NPM_DIRS+=("$D"); done <<<"$TO"
-        else
-          UNREAD=${BASH_REMATCH[3]}
-        fi
-      elif [[ $SEG =~ (^|[[:space:]])cd[[:space:]]*$ ]]; then
-        NPM_DIRS+=("$HOME")
-      elif [[ $SEG =~ (^|[[:space:]])popd([[:space:]]|$) ]]; then
-        UNREAD=popd
-      fi
-      grep -qE "$NPM_CI" <<<"$SEG" || continue
-      [ -z "$UNREAD" ] || { echo "BLOCKED: npm ci after a move to $UNREAD, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. $WAY_OUT" >&2; exit 2; }
-      CI_DIRS=$(printf '%s\n' "${NPM_DIRS[@]}")
-      if [[ $SEG =~ (--prefix|-C)[=[:space:]]+($WORD) ]]; then
-        CI_DIRS=$(folders "${BASH_REMATCH[2]}") \
-          || { echo "BLOCKED: npm ci into ${BASH_REMATCH[2]}, a folder this guard cannot read, so it cannot tell whether node_modules there is the shared copy. Name the folder in full." >&2; exit 2; }
-      fi
-      while IFS= read -r CI_DIR; do
-        [ -L "$CI_DIR/node_modules" ] || continue
-        echo "BLOCKED: npm ci in $CI_DIR would replace node_modules, a symlink to the shared copy at $(readlink "$CI_DIR/node_modules"); every worktree using it would lose its modules." >&2
-        echo "A worker never reinstalls the shared copy. If package-lock.json changed, main installs in the main checkout; local-checks reuses a link whose lockhash matches." >&2
-        [ "$CI_DIR" = "$NPM_CWD" ] || [ "${#NPM_DIRS[@]}" = 1 ] \
-          || echo "This line could run it in more than one folder ($(printf '%s, ' "${NPM_DIRS[@]}" | sed 's/, $//')), and the guard does not follow which move took effect." >&2
-        echo "For an install meant for another folder: $WAY_OUT" >&2
-        exit 2
-      done <<<"$CI_DIRS"
-    # A redirection's `&` (2>&1, &>) is not a separator.
-    done < <(printf '%s' "$RAN" | tr '\n' ';' | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>/>/g; s/(&&|\|\||[;|&()])/\n\1\n/g')
-  fi
+  NPM_CWD=$(echo "$INPUT" | jq -r '.cwd // empty')
+  NPM_CWD=${NPM_CWD:-${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}}}
+  WAY_OUT="Run it from the folder itself, or name the folder: npm --prefix <folder> ci"
+  NPM_DIRS=("$NPM_CWD"); UNREAD=""
   # Anchored: approval must be the documented prefix of THE command, exactly
   # =1 -- `=10`, a token quoted mid-command, or a second command chained after
   # an approved one must NOT inherit approval. Approval covers ONE simple
@@ -243,57 +344,20 @@ if [ "$TOOL" = "Bash" ]; then
   # and the REMAINDER re-enters matching, so `APPROVED=1 npm install ok &&
   # npm install sneaky` still blocks on sneaky. A card session (CONVEYOR_CARD) gets no prefix approval: the prefix is
   # the owner's, and a card that wrote it would approve its own package. A line end is a separator too, and the lines
-  # are kept as they are, so a here-document after the approved command still has its end line for ran.
-  if [ -z "${CONVEYOR_CARD:-}" ] && echo "$CMD" | grep -qE '^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]]'; then
-    case "$CMD" in
+  # are kept as they are, so a here-document after the approved command still has its end line for cmd_read.
+  # npm ci is checked before the approval shortcut: no approval covers it.
+  CMD_NORM=$(printf '%s' "$CMD" | sed -z 's/\\\n/ /g')
+  if [ -z "${CONVEYOR_CARD:-}" ] && echo "$CMD_NORM" | grep -qE '^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]]'; then
+    scan_cmd_records "$CMD" 1
+    case "$CMD_NORM" in
       *';'*|*'&'*|*'|'*|*$'\n'*)
         CMD=$(printf '%s' "$CMD" | sed -E '1s/^[[:space:]]*CONVEYOR_DEP_APPROVED=1[[:space:]][^;&|]*//')
-        RAN=$(ran "$CMD")
+        NPM_DIRS=("$NPM_CWD"); UNREAD=""
         ;;
       *) exit 0 ;;
     esac
   fi
-  # Two matcher tiers, both fail-closed:
-  # TIGHT: manager + optional flags + subcommand (incl. `i`) + flags + pkg.
-  # LOOSE: manager + ANY tokens (catches valued flags like --prefix web /
-  #        --cwd web / workspace X) + install/add + flags (incl. bare --) + pkg.
-  #        `i` is excluded from LOOSE -- too short to survive arbitrary tokens.
-  # A redirection is not a package, and neither is what follows a separator:
-  # the package position stops at `;`, `&`, `|` and `)`.
-  CMD=$RAN
-  CMD=$(sed -E 's/[[:space:]]*[0-9]*(>>?|<)&?[[:space:]]*[^;&|<>[:space:]]+//g' <<<"$CMD")
-  # npm's flags that take a value: dropped with the value, so `npm install
-  # --prefix web` is a bare install and `npm --prefix web i lodash` is not
-  # one. Read for npm only: `-w` is a switch in pnpm.
-  NPM_CMD=$(sed -E 's/[[:space:]](--prefix|--workspace|-w|-C|--registry|--loglevel|--cache|--userconfig)([[:space:]]+|=)[^;&|[:space:]]+//g' <<<"$CMD")
-  TRAIL='([[:space:]]+-{1,2}\S*)*'
-  TIGHT_FLAGS='([[:space:]]+-{1,2}[^-[:space:]]\S*)*'
-  PKG='[[:space:]]+[^-;&|)[:space:]]'
-  NPM_TIGHT='(\S*/)?npm'"$TIGHT_FLAGS"'[[:space:]]+(install|i|add)'"$TRAIL$PKG"
-  # LOOSE token runs must NOT cross command separators: with plain \S+ they
-  # consumed `&&` and whole commands, so `npm ci && git add .` false-blocked
-  # (the `add` belongs to git) -- round-4 regression, one class per tier.
-  NPM_LOOSE='(\S*/)?npm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+(install|add)'"$TRAIL$PKG"
-  YARN_LOOSE='(\S*/)?yarn([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add'"$TRAIL$PKG"
-  PNPM_LOOSE='(\S*/)?pnpm([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add'"$TRAIL$PKG"
-  NPMPKG='(\S*/)?npm[[:space:]]+pkg[[:space:]]+set[[:space:]]+\S*[Dd]ependencies'
-  # An install the owner approved by picker passes when every package it names is approved; `npm pkg set` names no
-  # package and always blocks.
-  if grep -qE "(^|[;&|([:space:]])($NPM_TIGHT|$NPM_LOOSE)" <<<"$NPM_CMD" \
-    || grep -qE "(^|[;&|([:space:]])($YARN_LOOSE|$PNPM_LOOSE)" <<<"$CMD"; then
-    cmd_approved "$CMD" || block "via package-manager command"
-  fi
-  if grep -qE "(^|[;&|([:space:]])$NPMPKG" <<<"$CMD"; then
-    block "via package-manager command"
-  fi
-  # Python installers. `-r <file>` installs what a requirements file
-  # already pins, pip's lockfile-driven form, so it is dropped before matching;
-  # a package named beside it still blocks.
-  PY_CMD=$(sed -E 's/[[:space:]](-r|--requirement)([[:space:]]+|=)[^;&|[:space:]]+//g' <<<"$CMD")
-  PY_ADD='(\S*/)?(pip3?([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+install|uv([[:space:]]+[^;&|[:space:]]+)*[[:space:]]+add)'"$TRAIL"'[[:space:]]+[^-;&|[:space:]]'
-  if grep -qE "(^|[;&|[:space:]])$PY_ADD" <<<"$PY_CMD"; then
-    cmd_approved "$PY_CMD" || block "via package-manager command"
-  fi
+  scan_cmd_records "$CMD" 0
   exit 0
 fi
 

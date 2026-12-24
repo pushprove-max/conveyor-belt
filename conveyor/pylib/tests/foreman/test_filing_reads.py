@@ -107,6 +107,14 @@ class Verdict(unittest.TestCase):
             rc, out = self.run_main(hook(cmd))
             self.assertTrue(rc == 0 and out, f"{cmd}: {(rc, out)}")
 
+    def test_say_and_says_do_not_turn_card_behaviour_into_a_docs_rule(self):
+        for line in ("- The card page says the reason when no log exists",
+                     "- The cards say when no log exists"):
+            self.assertEqual(self.body(GOOD + "\n" + line), (0, ""), line)
+        rule = "- A page in docs/ must always name a rule"
+        self.assertEqual(self.body(GOOD + "\n" + rule),
+                         (0, filing_exceptions.NO_EXCEPTIONS % rule + "\n"), rule)
+
     def test_indented_heading_in_done_when_ends_no_section(self):
         # Bug caught: an indented `## Done when` heading inside the real section ended it for the Exceptions check, so
         # DONEWHEN's flat docs item after it went unchecked and the issue was filed with no Exceptions line.

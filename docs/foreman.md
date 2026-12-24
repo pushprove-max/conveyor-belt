@@ -580,8 +580,10 @@ seconds again:
   "Review follow-up of #7 (card <id>)". While the card stays blocked, the next wake comes one hour later, and then each hour. If one of
   your open questions names the card's issue (`#N`), there is no wake. A card that is retried, unblocked, shut or
   landed gives no more of these wakes.
-- gh is signed out, GitHub does not answer, or the project gives no snapshot: the wake comes only when three polls in
-  a row find it. One or two such polls give no wake. A gap of more than three polls since the last such poll (for
+- If gh is signed out, the GitHub check fails or the project gives no snapshot, the wake comes only when three polls in
+  a row find the same problem. `GitHub check failed` means Conveyor found credentials but could not verify them.
+  GitHub may have refused the saved token or the request may have timed out.
+  A gap of more than three polls since the last such poll (for
   example, a machine that was asleep) starts the count again at one.
 - No loop runs: the wake is `no loop is running`. It comes only when two polls in a row find no loop and a new
   `conveyor.sh health` read does not report `"loop": true`. If `health` fails to read or leaves out a boolean `loop`,
@@ -729,11 +731,14 @@ refused too, and the refusal names the line: a `#` or `##` line in it before a b
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section with at least 20 real characters when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
 body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls, and,
-when the body has a `Mockup lines:` line or a `## Controls` section, the `## Data` section (see below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
-repository, also when a symlink points out of them, and a file larger than 262,144 bytes. It also refuses a file in a
-folder below the temporary folder or the repository that is not yours, or that your group can write to, also when it
-is your own group (`id -g`): another user can be in it. It also refuses the file when its path names a different file
-after the check than the one it read.
+when the body has a `Mockup lines:` line or a `## Controls` section, the `## Data` section (see below).
+Put the file in the temporary folder (`$TMPDIR`), the repository or your Claude scratch folder
+(`/private/tmp/claude-<uid>` or `/tmp/claude-<uid>`, where `id -u` gives your uid).
+The Foreman refuses a symlink in the temporary folder or the repository that points outside all three locations.
+The Foreman refuses a file in another user's scratch folder or a link that leaves your scratch folder.
+You must own the scratch folder and each folder below any of these locations on the way to the file.
+Only you may write to those folders. Even your own group can have other members.
+The Foreman refuses a file larger than 262,144 bytes or a path that names a different file after the check.
 
 The filing check reads a filing command only in one of two forms, each one plain command with nothing before or
 after it:
@@ -775,7 +780,7 @@ text says "for example" or "A or B". A fix issue with neither `## Cause` nor `##
 first.
 
 A `## Done when` line that asks a doc, a guide, a README or the brief to state a flat rule (it names a doc, such as
-`docs/`, `README`, `.md`, `brief`, `guide`, `help text` or `says`, and has a word such as `no`, `never`, `only`, `every`,
+`docs/`, `README`, `.md`, `brief`, `guide` or `help text`, and has a word such as `no`, `never`, `only`, `every`,
 `all`, `nothing`, `none` or `always`) needs a line `Exceptions:` in the `## Design` section. That line names each case
 the rule does not cover, or says `none, checked in <file:function>`. If the line is missing, the filing command does
 not run, and the Foreman is told which `## Done when` line needs it. A line with such a word and no doc, such as "no

@@ -101,6 +101,7 @@ test('startup, checks and pending wakes share one OpenCode wait', async t => {
 })
 
 async function nativeSession(t, prompt, pending = '') {
+  withTmux(t)
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const children = [], actions = []
   t.mock.method(childProcess, 'execFile', (_, [action], options, done) => {
@@ -110,7 +111,8 @@ async function nativeSession(t, prompt, pending = '') {
       stdin: {
         on() {},
         end(input) {
-          actions.push([action, JSON.parse(input).wake])
+          const { wake, state } = JSON.parse(input)
+          actions.push([action, state ?? wake])
           if (action === 'wait') children.push(child)
           else done(null, action === 'requeue' ? pending : '')
         },
@@ -124,7 +126,7 @@ async function nativeSession(t, prompt, pending = '') {
   async function* subscribe() {
     while (true) yield await new Promise(resolve => { next = resolve })
   }
-  await plugin.setup({ session: { hook() {}, prompt }, event: { subscribe }, signal: controller.signal })
+  await plugin.setup({ session: { id: 'one', hook() {}, prompt }, event: { subscribe }, signal: controller.signal })
   const event = async (type, sessionID = 'one') => {
     next({ type, sessionID })
     await setImmediate()
@@ -141,11 +143,14 @@ test('an idle session receives later wakes once and deletion stops only its own 
   const prompt = t.mock.fn()
   const { event, tick, children, actions, controller } = await nativeSession(t, prompt)
   await event('session.tool.called')
+  await event('session.idle')
+  assert.deepEqual(actions.at(-1), ['state', 'idle'])
   assert.equal(children.length, 1)
   children[0].exit(2, 'wake\n')
   await setImmediate()
   assert.deepEqual(prompt.mock.calls[0].arguments, [{ sessionID: 'one', text: 'wake' }])
-  assert.equal(actions.at(-1)[0], 'ack')
+  // A wake has no prompt hook to restore working before the next tool call.
+  assert.deepEqual(actions.slice(-2), [['state', 'working'], ['ack', undefined]])
   assert.equal(children.length, 1)
   await tick(2000)
   await event('session.created', 'two')
@@ -172,6 +177,7 @@ test('three refusals requeue the wake and prevent another wait until drained', a
   }
   assert.equal(prompt.mock.callCount(), 3)
   assert.deepEqual(actions.at(-1), ['requeue', 'still pending'])
+  assert.ok(!actions.some(([action, state]) => action === 'state' && state === 'working'))
   await tick(2000)
   assert.equal(children.length, 1)
   rmSync(pending, { recursive: true })
@@ -823,5 +829,21 @@ test('opencode-foreman blocks nested opencode run and claims pane on resumed int
   await resumedHooks.prompt({ sessionID: 'ses_resumed', text: 'continue' })
   await drainState()
   assert.equal(opt('@conveyor_agent_session'), 'ses_resumed')
+  assert.equal(opt('@conveyor_agent_state'), 'working')
+
+  // --continue can expose only the session API and never send session.created.
+  writeFileSync(join(optsDir, '@conveyor_agent_state'), 'idle\n')
+  const hooks = {}
+  await plugin.setup({
+    session: { hook(name, fn) { hooks[name] = fn }, prompt() {} },
+    event: { async *subscribe() {} },
+  })
+  // A child can omit its parent on later prompts. Neither prompt may take the pending claim.
+  await hooks.prompt({ sessionID: 'child', parentID: 'ses_continue', text: 'child' })
+  await hooks.prompt({ sessionID: 'child', text: 'again' })
+  await hooks.prompt({ sessionID: 'ses_continue', text: 'continue' })
+  await hooks.prompt({ sessionID: 'unrelated', text: 'other' })
+  await drainState()
+  assert.equal(opt('@conveyor_agent_session'), 'ses_continue')
   assert.equal(opt('@conveyor_agent_state'), 'working')
 })

@@ -66,6 +66,21 @@ test('Stages: Escape gives the focus back to Inspect after the card moved to ano
   assert.ok(go.isConnected, 'the Inspect button left the page');
 });
 
+test('Stages moves a landed card out of Test and Land on the next refresh', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
+  Object.assign(c, { step: 'landing', landed: false, track: null });
+  deliver(w, d);
+  shown(w, 'belt').querySelector('[data-belt-view="stages"]').click();
+  const stage = (name) => shown(w, 'belt').querySelector(`.stage-col[data-stage="${name}"] .pcard[data-key="${c.repo}:${c.card}"]`);
+  assert.ok(stage('Land'));
+  const landed = full();
+  Object.assign(landed.panels.belt.data.cards[0], { step: 'push', landed: true, track: null });
+  next(w, landed);
+  assert.equal(stage('Test'), null);
+  assert.equal(stage('Land'), null);
+  assert.equal(shown(w, 'belt').querySelector('.stage-col[data-stage="Land"] .stage-n').textContent, '0');
+});
+
 // Belt 3D with its floor stubbed: no WebGL in jsdom, so the scene is a stub that hands the page its pick().
 const SCENE = `HTMLCanvasElement.prototype.getContext = function (k) { return /webgl/.test(k) ? {} : null; };
   window.DASH_BELT3D_SCENE = { createScene(o) { window.b3pick = o.pick; return { frame() { return true; }, resize() {} }; } };`;

@@ -28,13 +28,16 @@ codex_interactive_session() {
   esac
   return 0
 }
-emit_state_top() {
-  [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 0
-  codex_interactive_session || return 0
+codex_state_allowed() {
+  [ -n "${TMUX:-}" ] && [ -n "${TMUX_PANE:-}" ] || return 1
+  codex_interactive_session || return 1
   jq -e '
     def non_empty: if . == null or . == false or . == "" then false else (tostring | length > 0) end;
     type == "object" and ((.agent_id | non_empty) | not) and ((.parent_session_id | non_empty) | not)
-  ' <<<"$hook" >/dev/null 2>&1 || return 0
+  ' <<<"$hook" >/dev/null 2>&1
+}
+emit_state_top() {
+  codex_state_allowed || return 0
   emit_state "$@"
 }
 pass() {
@@ -222,7 +225,7 @@ case $event in
     check
     jq -e '.stop_hook_active == false' <<<"$hook" >/dev/null || { emit_state_top idle; pass; }
     drain_out=$(drain | jq -cRs 'rtrimstr("\n") | if length > 0 then {decision:"block",reason:.} else {} end') || { emit_state_top idle; pass; }
-    [ "$drain_out" != '{}' ] || emit_state_top idle
+    if [ "$drain_out" = '{}' ]; then emit_state_top idle; else emit_state_top working; fi
     printf '%s\n' "$drain_out"
     ;;
   *) pass ;;

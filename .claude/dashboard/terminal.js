@@ -258,7 +258,10 @@
     if (!dims || !dims.cols || !dims.rows) return;
     entry.cols = dims.cols;
     entry.rows = dims.rows;
-    window.DASH_TERM_WS.sendWsJson(entry, { type: 'resize', cols: entry.cols, rows: entry.rows });
+    if (!entry.lastResize || entry.lastResize.cols !== entry.cols || entry.lastResize.rows !== entry.rows) {
+      const resize = { type: 'resize', cols: entry.cols, rows: entry.rows };
+      if (window.DASH_TERM_WS.sendWsJson(entry, resize)) entry.lastResize = resize;
+    }
     updatePaneHead(entry);
     if (entry.id === state.activeId) termChrome.renderStatusBar();
   }
@@ -348,6 +351,7 @@
       let dims;
       try {
         dims = await adapter.mount(entry.canvas, {
+          webgl: !window.DASH_TERM_UI.isCoarsePointer(window),
           terminalOptions: termChrome.mountOptions(entry),
           inputMode: termUi.desiredInputMode(entry.id),
         });
@@ -415,6 +419,7 @@
   function attachWsEvents(entry, ws) {
     ws.addEventListener('open', () => {
       if (entry.ws !== ws) return;
+      entry.lastResize = null;
       window.DASH_TERM_WS.clearReconnectTimer(entry);
       setEntryStatus(entry, 'connected');
       clearExternalNotice(entry.id);

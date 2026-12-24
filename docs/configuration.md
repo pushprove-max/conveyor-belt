@@ -85,7 +85,10 @@ Some pack settings that this site names:
     provider field names that hold Markdown text (default `["System.Description"]` for `azure-devops`, which enables
     `multilineFieldsFormat: "Markdown"` on create and edit and `format=markdown` on comments).
   - GitHub credentials: without `authRef`, Conveyor uses the signed-in `gh` CLI for `tracker.host` (default
-    `github.com`). With a `cli` `authRef`, `tracker test` checks that `gh` is on `PATH` and checks repo and label access.
+    `github.com`). With an `authRef`, Conveyor uses that profile for `tracker test` and the project's GitHub calls,
+    passing `GH_TOKEN` (`GH_ENTERPRISE_TOKEN` for another host than `github.com`) only to each `gh` call and never
+    falling back to the `gh` login. For every `authRef` method (`cli`, `env` and `token`), `tracker test` runs
+    `gh api user` and then checks repo and label access.
   - GitLab credentials: without `authRef`, Conveyor reads `GITLAB_TOKEN` or runs `glab config get token --host <host>`.
     With an `authRef`, Conveyor validates that entry before calling the GitLab API.
   - Azure DevOps credentials: `AZDO_PAT` (Basic auth) and the `az account get-access-token` fallback (Entra bearer
@@ -2089,8 +2092,9 @@ on the terminal page. The remote build host must run its own `conveyor-term` ser
 `@xterm/xterm` 6.0.0, `@xterm/addon-fit` 0.11.0, `@xterm/addon-web-links` 0.12.0, `@xterm/addon-unicode11` 0.9.0,
 `@xterm/addon-webgl` 0.19.0, `@xterm/addon-search` 0.16.0, `@xterm/addon-image` 0.9.0, `@xterm/addon-progress` 0.2.0,
 `@xterm/addon-program-status` 0.1.0 and `@xterm/addon-ligatures` 0.11.0-beta.334 are vendored under
-`.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. The page uses WebGL2 when available and falls back to
-the built-in DOM renderer on errors or context loss. Ligatures stay off by default; set `{"ligatures":true}` in
+`.claude/dashboard/vendor/xterm/` and loaded only on `/terminal`. When touch is the main way you point, the terminal
+uses the built-in DOM renderer from the start. Otherwise it uses WebGL2 when available and falls back to the DOM
+renderer on errors or context loss. Ligatures stay off by default; set `{"ligatures":true}` in
 `localStorage` under `conveyor-terminal-prefs-1` to turn them on with locally installed fonts. `/terminal` does not set
 a `<meta http-equiv="Content-Security-Policy">` tag, so it does not restrict WebAssembly decoders, inline images or
 fonts. The server still sends `Content-Security-Policy: frame-ancestors 'self'` on `/terminal` routes so only the Board

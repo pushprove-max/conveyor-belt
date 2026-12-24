@@ -476,11 +476,23 @@ t_agyhookslink() {
   local upper='{"decision":"auto_approve"}'
   [ -e "$w/.AGENTS" ] && upper='{"decision":"deny","reason":"conveyor: this call names .agents/'
   # Each row is a mode, a call and the start of its answer; all of them are answered by one Node run below.
+  # A substring check blocked search and commit text, yet missed a redirect through a link to the hooks folder.
+  # Literal path checks missed shell expansions, loop values and commands inside interpreter strings.
   local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
     rows+=("$mode	{\"toolCall\": $c}"); wants+=("$want")
   done <<EOF
+builder	{"name": "run_command", "args": {"CommandLine": "grep -n \"config.agents\" src/a.py"}}	{"decision":"auto_approve"}
+builder	{"name": "run_command", "args": {"CommandLine": "git commit -m 'update list.agents'"}}	{"decision":"auto_approve"}
+builder	{"name": "run_command", "args": {"CommandLine": "echo x > .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "run_command", "args": {"CommandLine": "echo '{}' > \"\$(git rev-parse --show-toplevel)/.agents/hooks.json\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "run_command", "args": {"CommandLine": "for f in .agents/hooks.json; do echo '{}' > \"\$f\"; done"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "run_command", "args": {"CommandLine": "rm -rf .agents*"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "run_command", "args": {"CommandLine": "python3 -c \"import os; os.system('rm .agents/hooks.json')\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "run_command", "args": {"CommandLine": "echo x > ag/new.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "run_command", "args": {"CommandLine": "touch .agents/hooks.json", "Cwd": "$w/sub"}}	{"decision":"auto_approve"}
+builder	{"name": "run_command", "args": {"CommandLine": "python -c \"open('.agents/hooks.json','w')\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name": "read_file", "args": {"Path": "h2.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name": "read_file", "args": {"Path": "hl.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name": "edit_file", "args": {"Path": "hl.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/

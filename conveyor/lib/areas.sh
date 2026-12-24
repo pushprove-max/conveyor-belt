@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The area of a file, from the pack's path-to-area map (labels.areaPaths): the area of an entry of the self-heals list
 # or the docs list (areapick(), healsadd(), lib/followups.sh), the area label of what the engine files (filearea():
 # follow-ups, an entry moved up to harm, flaky tests, main red, the whole test on main, release fixes, batch cards,
@@ -97,7 +98,7 @@ healsareas() {
       printf '%s\n' "$n" ) 9>> "$f.lock") || { echo "conveyor: $f could not be given its areas" >&2; return 1; }
     echo "conveyor: $k entries of $f given the area of their finding's file"
   done
-  have=$(timeout 60 gh label list --limit 10000 --json name --jq '.[].name') || { echo "conveyor: the repo's labels could not be read; no issue labelled" >&2; return 1; }
+  have=$(gh_run --timeout 60 label list --limit 10000 --json name --jq '.[].name') || { echo "conveyor: the repo's labels could not be read; no issue labelled" >&2; return 1; }
   while IFS= read -r l; do
     grep -qixF -- "$l" <<<"$have" || gh_write label create -- "$l" > /dev/null || { echo "conveyor: the label $l could not be made; no issue labelled" >&2; return 1; }
   done < <(jq -r '[(.paths // {})[], .other] | unique[]' <<<"$m")

@@ -28,6 +28,75 @@ _tracker_py() {
   fi
 }
 
+# Populate _GH_AUTH_HAS, _GH_AUTH_REF, and _GH_AUTH_HOST from the active project's pack when tracker.type is unset or
+# "github" and tracker.authRef is present (even if empty/invalid, so gh_run fails closed). Always returns 0.
+_gh_auth_read() {
+  local tt='' ref='' host='' has_ref=0 pack='' top=''
+  _GH_AUTH_HAS=0 _GH_AUTH_REF='' _GH_AUTH_HOST=''
+  if declare -F packget >/dev/null 2>&1 \
+      && packget tracker.type tt tracker.authRef ref tracker.host host 2>/dev/null; then
+    [ -z "$ref" ] || has_ref=1
+  else
+    if [ -n "${MAIN:-}" ]; then
+      pack=$MAIN/.conveyor/project.json
+    else
+      top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+      pack=$top/.conveyor/project.json
+    fi
+    [ -r "$pack" ] || return 0
+    IFS=$'\037' read -r tt has_ref ref host < <(
+      jq -r '[(.tracker.type // ""), (if (.tracker | objects | has("authRef")) and .tracker.authRef != null then "1" else "0" end), ((.tracker.authRef // "") | tostring), (.tracker.host // "")] | join("\u001f")' "$pack" 2>/dev/null
+    ) || return 0
+  fi
+  [ -z "$tt" ] || [ "$tt" = github ] || return 0
+  [ "$has_ref" = 1 ] || return 0
+  _GH_AUTH_HAS=1
+  _GH_AUTH_REF=$ref
+  _GH_AUTH_HOST=$host
+}
+
+_gh_load_pymod() {
+  local root
+  root=$(_tracker_root) || return 1
+  if [ -z "${PYMOD:-}" ]; then
+    eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$root/lib/records.sh")" && [ -n "${PYMOD:-}" ] \
+      || { echo "conveyor: $1: no PYMOD in lib/records.sh" >&2; return 1; }
+  fi
+  command -v python3 >/dev/null 2>&1 || { echo "conveyor: python3 is required for GitHub authRef '$_GH_AUTH_REF'" >&2; return 1; }
+  _GH_PYROOT=$root
+}
+
+# Check a project's GitHub authRef locally without network calls (token/env checked in store/env; cli runs gh auth token).
+gh_auth_local() {
+  local _GH_AUTH_HAS=0 _GH_AUTH_REF='' _GH_AUTH_HOST='' _GH_PYROOT='' PYMOD=${PYMOD:-} pyargs=()
+  _gh_auth_read
+  [ "$_GH_AUTH_HAS" = 1 ] || return 0
+  _gh_load_pymod gh_auth_local || return 1
+  pyargs=(auth-local --auth-ref "$_GH_AUTH_REF" --timeout 20)
+  [ -z "$_GH_AUTH_HOST" ] || pyargs+=(--host "$_GH_AUTH_HOST")
+  PYTHONPATH="$_GH_PYROOT" python3 -S -c "$PYMOD" pylib.forge.github "${pyargs[@]}"
+}
+
+# Run `gh` with the project's configured GitHub authRef (GH_TOKEN for github.com, GH_ENTERPRISE_TOKEN for GHES)
+# scoped to this single child process only. Optional leading `--timeout <sec>`. With no authRef, runs `gh` directly.
+gh_run() { # [--timeout <sec>] <gh args...>
+  local sec='' _GH_AUTH_HAS=0 _GH_AUTH_REF='' _GH_AUTH_HOST='' _GH_PYROOT='' PYMOD=${PYMOD:-} pyargs=()
+  if [ "${1:-}" = --timeout ]; then
+    [ $# -ge 2 ] || { echo "usage: gh_run [--timeout <sec>] <gh args...>" >&2; return 2; }
+    sec=$2; shift 2
+  fi
+  _gh_auth_read
+  if [ "$_GH_AUTH_HAS" != 1 ]; then
+    if [ -n "$sec" ]; then timeout "$sec" gh "$@"; else gh "$@"; fi
+    return
+  fi
+  _gh_load_pymod gh_run || return 1
+  pyargs=(exec --auth-ref "$_GH_AUTH_REF")
+  [ -z "$_GH_AUTH_HOST" ] || pyargs+=(--host "$_GH_AUTH_HOST")
+  [ -z "$sec" ] || pyargs+=(--timeout "$sec")
+  PYTHONPATH="$_GH_PYROOT" python3 -S -c "$PYMOD" pylib.forge.github "${pyargs[@]}" -- "$@"
+}
+
 # Call an allowlisted normalized operation on the active tracker (or `forge.<op>` on the active forge).
 # Optional second argument is a JSON object string (or `-` to read it from stdin).
 tracker_call() { # <op> [<json-args> | -]
@@ -188,7 +257,7 @@ tracker_write() {
   fi
   [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }
   if [ "$op" = gh ]; then
-    if [ -n "$GHGATEFD" ]; then timeout 60 gh "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else timeout 60 gh "${args[@]}"; rc=$?; fi
+    if [ -n "$GHGATEFD" ]; then gh_run --timeout 60 "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else gh_run --timeout 60 "${args[@]}"; rc=$?; fi
   else
     if [ -n "$GHGATEFD" ]; then tracker_call "$op" - < "${args[0]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else tracker_call "$op" - < "${args[0]}"; rc=$?; fi
   fi

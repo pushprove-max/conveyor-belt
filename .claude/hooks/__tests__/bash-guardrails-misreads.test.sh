@@ -81,6 +81,11 @@ echo '{"guards":{"awsProfileFence":"true"}}' > "$pack"
 check 2 'aws --profile dev sts get-caller-identity' 'a mistyped switch must fail even with a profile'
 echo '{"guards":{"awsProfileFence":true}}' > "$pack"
 check 2 "$aws" 'the enabled fence must refuse the default profile'
+check 0 'aws configure list-profiles' 'listing profiles must work before choosing one'
+check 0 'aws configure list' 'reading configuration needs no named profile'
+check 0 'aws sso login' 'SSO login needs no named profile'
+check 2 'aws configure set region us-east-1' 'listing configuration must not exempt writes'
+check 2 'aws sso login && aws sso logout' 'login must not exempt another SSO command'
 check 0 'aws --profile dev sts get-caller-identity' 'the fence must allow a named profile'
 check 2 "$split" 'env -S must not bypass the enabled fence'
 check 0 'AWS_PROFILE=dev env -C /tmp aws sts get-caller-identity' 'a literal directory keeps the named profile'
@@ -226,6 +231,24 @@ check_4046 "$T/p" "$T/p" 2 'cd /tmp || true; echo a > conveyor/a.sh' 'cd || true
 check_4046 "$T/p" "$T/p" 2 'cd /tmp && ls & echo a > conveyor/a.sh' 'backgrounded && list must not move CD_BASE' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'V=$(true; cd /tmp; ls); echo a > conveyor/a.sh' 'cmdsub cd must not leak past )' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'echo $(true; cd /tmp; ls) > conveyor/a.sh' 'cmdsub cd must not hide outer redirect on closing segment' 'an in-place write to'
+LC_ALL=C.UTF-8 check_4046 "$T/p" "$T/p" 2 'V="éééééééééé" W=$(true; cd /tmp; ls); echo a > conveyor/a.sh' 'UTF-8 prefix hid opening substitution' 'an in-place write to'
+LC_ALL=C.UTF-8 check_4046 "$T/p" "$T/p" 0 'out=$(echo "é"); cd /tmp && echo a > conveyor/a.sh' 'UTF-8 argument hid closing parenthesis'
+check_4046 "$T/p" "$T/p" 2 '(cd conveyor && echo a > a.sh)' 'subshell cd into tracked folder was ignored' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 0 '(cd /tmp && echo a > conveyor/a.sh)' 'subshell scratch write was judged at root'
+check_4046 "$T/p" "$T/p" 2 'cd conveyor && ls; echo a > a.sh' 'foreground cd was lost at semicolon' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 0 'cd /tmp && mkdir -p conveyor; echo a > conveyor/a.sh' 'foreground scratch cd was lost after &&'
+check_4046 "$T/p" "$T/p" 2 "cd conveyor && python3 - <<'EOF'
+open('a.sh','w')
+EOF" 'Python heredoc missed cd into tracked folder' 'an in-place write to'
+check_4046 "$T/p" "$T/p" 0 "cd /tmp && python3 - <<'EOF'
+open('conveyor/a.sh','w').write('x')
+EOF" 'Python heredoc ignored scratch cd'
+check_4046 "$T/p" "$T/p" 0 "cd /tmp && python3 - <<'EOF'
+open('conveyor/a.sh', 'w')
+EOF" 'opening a scratch file alone was refused after cd'
+check_4046 "$T/p" "$T/p" 2 "cd conveyor && cat <<'EOF' | node
+fs.writeFileSync('a.sh','x')
+EOF" 'piped Node heredoc missed the runner directory' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'V="$(echo "a"; cd /tmp; ls)"; echo a > conveyor/a.sh' 'quoted cmdsub with inner quotes must not leak cd' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'V=`true; cd /tmp; ls`; echo a > conveyor/a.sh' 'backtick cd must not leak past closing backtick' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'cat <(true; cd /tmp; ls); echo a > conveyor/a.sh' 'process substitution <( cd must not leak' 'an in-place write to'

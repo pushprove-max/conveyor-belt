@@ -152,7 +152,10 @@ IFS= read -r _ < ${p_rel@Q} || :
 exit 0
 HOOK
   chmod +x "$S/.git/hooks/pre-push"
-  jq -n '{setupArgs:["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"], tracker:{type:"local",storage:"state",forge:"none"}, preset:"factory-default"}' > "$ans"
+  local sha
+  sha=$(git -C "$S" rev-parse HEAD) || fail "E5: could not read the commit to approve"
+  jq -n --arg sha "$sha" '{setupArgs:["--owner","Dana","--product","src/","--test","t","--fast-lane","no","--research-lane","no","--spine","no","--survey","no","--pin"],
+    tracker:{type:"local",storage:"state",forge:"none"}, preset:"factory-default", reviewed:{commit:$sha, commands:true}}' > "$ans" || fail "E5: could not write answers"
   id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || { rm -f "$p_enter" "$p_rel"; p_rel=''; fail "E5: job did not start: rc=$rc id=$id"; }
   [ "$(timeout "$(loadlimit 30)" cat "$p_enter" 2>/dev/null || :)" = entered ] || { rm -f "$p_enter" "$p_rel"; p_rel=''; fail "E5: pre-push hook did not run"; }
@@ -179,6 +182,8 @@ t_projectadddeadworker() {
   [ -z "$gh_pid" ] || gh_pgid=$(ps -o pgid= -p "$gh_pid" 2>/dev/null | tr -d ' ' || :)
   wpid=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json | jq -r '.workerPid')
   [[ $wpid =~ ^[0-9]+$ ]] && [ "$wpid" -gt 1 ] || fail "E6: missing workerPid"
+  # Only killing the worker here prevents the parent from saving setup's generated command.
+  jq -e '.test.command == "t"' "$S/.conveyor/project.json" >/dev/null || fail "setup stopped before writing the pack"
   kill -9 "$wpid" 2>/dev/null || :
   WAIT_CEILING=10 wait_until '! kill -0 "$wpid" 2>/dev/null' || fail "E6: worker still alive"
   PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json)
@@ -192,6 +197,12 @@ t_projectadddeadworker() {
   [ -z "$gh_pid" ] || kill -KILL "$gh_pid" 2>/dev/null || :
   [ -z "$gh_pid" ] || WAIT_CEILING=10 wait_until '! kill -0 "$gh_pid" 2>/dev/null' || fail "E14: orphaned gh barrier child still alive"
   rm -f "$enter" "$release" "$pid_file"
+  wpid='' gh_pid='' gh_pgid=''
+  # Retry must recognize setup's own pack even when the user supplied no reviewed commit.
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "interrupted setup retry did not start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && git -C "$S" show HEAD:.conveyor/project.json | jq -e '.test.command == "t"' >/dev/null \
+    || fail "retry after worker stopped did not commit the generated pack: $PA_ST"
 }
 
 # Bug caught: E12 default GitHub check before clone refused a URL whose committed pack uses a non-GitHub tracker.

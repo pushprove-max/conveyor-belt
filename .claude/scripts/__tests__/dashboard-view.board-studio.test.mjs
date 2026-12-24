@@ -357,10 +357,32 @@ test('Issue Inspector: Hold and Release hold send control actions and move issue
 
   bcard(w, 77).click();
   w.reply = record({ held: [20] }, T0 + 2000);
+  assert.match(insp(w).textContent, /Release hold to move it to Up Next\./);
+  assert.equal(insp(w).querySelector('[data-act="release"]').getAttribute('aria-label'), 'Release hold on #77 and move it to Up Next');
   insp(w).querySelector('[data-act="release"]').click();
   await settle(); await settle();
   assert.deepEqual(w.posts[1].body, { action: 'release', args: ['77'], repo: 'sample' });
   assert.ok(inCol(w, 'queue').includes(77), '#77 moved into Up Next');
+});
+
+test('Issue Inspector: Release hold names the remaining label instead of promising Up Next', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d = studioData();
+  d.panels.board.data.control.held.push(78);
+  next(w, d);
+  bcard(w, 78).click();
+  const release = insp(w).querySelector('[data-act="release"]');
+  const warning = 'Release hold. It stays held: Held by a label: hold';
+  assert.ok(insp(w).textContent.includes(warning));
+  assert.equal(release.getAttribute('aria-label'), warning);
+  assert.doesNotMatch(insp(w).textContent, /Up Next/);
+  w.reply = record({ held: [77] }, T0 + 1000);
+  release.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts[0].body, { action: 'release', args: ['78'], repo: 'sample' });
+  assert.equal(insp(w).dataset.col, 'held');
+  assert.match(insp(w).textContent, /Held by a label: hold/);
+  assert.doesNotMatch(insp(w).textContent, /Up Next|Held by you/);
 });
 
 // D17: Start now arms on first click and sends POST control now on second click.
@@ -840,6 +862,54 @@ test('Queue Studio bulk select: always-on checkboxes without Select toggle and g
   assert.equal(bcard(w, 78).querySelector('.sel-box').getAttribute('aria-checked'), 'true');
   assert.equal(bcard(w, 76).querySelector('.sel-box').getAttribute('aria-checked'), 'false');
   assert.equal(board.querySelector('.board-selbar .sel-count').textContent, '2 selected');
+});
+
+test('Queue Studio bulk select: Start now cannot start on one click or reuse confirmation after selection changes', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const d = studioData();
+  next(w, d);
+  const start = () => shown(w, 'board').querySelector('.board-selbar [data-act="sel-now"]');
+  const check = (id) => bcard(w, id).querySelector('.sel-box').click();
+  // An all-skipped selection must still explain why nothing started.
+  check(76);
+  start().click();
+  start().click();
+  await settle();
+  assert.match(shown(w, 'board').querySelector('.board-note').textContent, /Skipped 1: not built itself \(#76\)/);
+  assert.equal(w.posts.length, 0);
+  check(76);
+
+  check(20);
+  check(21);
+  assert.ok(start().classList.contains('btn-primary'), 'the guard must keep Start now as the primary action');
+  start().click();
+  await settle();
+  assert.equal(w.posts.length, 0);
+  assert.equal(start().textContent, 'Click again to start 2 issues');
+
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('ok') };
+  start().click();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [
+    { action: 'now', args: ['20'], repo: 'sample' },
+    { action: 'now', args: ['21'], repo: 'sample' },
+  ]);
+
+  check(22);
+  start().click();
+  check(76); // A split umbrella changes the selection but cannot start.
+  assert.equal(start().textContent, 'Start now');
+  start().click();
+  await settle();
+  assert.equal(w.posts.length, 2);
+  assert.equal(start().textContent, 'Click again to start 1 issue');
+
+  const refresh = clone(d);
+  const b = refresh.panels.board.data;
+  b.held = b.open.held = b.held.filter((x) => x.issue !== 76);
+  b.open.issues = b.open.issues.filter((x) => x.issue !== 76);
+  next(w, refresh);
+  assert.equal(start().textContent, 'Start now', 'a refresh removed a checked row');
 });
 
 // Bug it catches (D18): Close issue in the bulk bar skipped the two-click arming guard or failed to POST

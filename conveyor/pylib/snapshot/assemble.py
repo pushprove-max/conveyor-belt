@@ -391,6 +391,11 @@ def keptruns(f, k, pc, ht, every, yes, cst, models, lv, aways, offcaps, redtitle
     return runskept.cardruns(f, pc, ht, k.samples, every, yes, lineage=k.lineage, link=k.link, env=env, live_ids=live_ids)
 
 
+def closewait(f):
+    wait = f.tun("closeWait")
+    return wait + 300 if isnum(wait) else None
+
+
 def inputs(f, err):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
     page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
@@ -435,7 +440,7 @@ def inputs(f, err):
     np_, pnm = parts.noprice(f)
     folder, pn = writenotes(f, pnm)
     ww = f.text("foreman.waitWake")
-    every, wait = f.tun("sample"), f.tun("closeWait")
+    every, wait = f.tun("sample"), closewait(f)
     if not isnum(every) or not isnum(wait):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
         return None
@@ -461,7 +466,7 @@ def inputs(f, err):
             "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs, c, rem), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
             "tr": parts.testrulesburst(f), "np": np_, "built": bl, "smp": k.samples, "pu": k.pushes + apushes, "every": every,
             "t0d": t0d, "t0w": t0w, "t0p": t0p, "priced": pricedok, "m": models, "ow": parts.pk(f, "owners", []),
-            "wait": wait + 300, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
+            "wait": wait, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
             "accts": cards.accounts(f.host), "ga": hostcli.guardaccts(host), "pla": f.text("push.landAs"),
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "sd": parts.suitedefaults(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,

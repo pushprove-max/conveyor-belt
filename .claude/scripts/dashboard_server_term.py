@@ -23,6 +23,7 @@ import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
 import dashboard_server_term_policy as _term_policy
+import dashboard_server_term_upload as _term_upload
 import dashboard_server_term_ws as _term_ws
 import dashboard_server_term_ws_proto as _term_ws_proto
 
@@ -667,17 +668,24 @@ class Terms:
                          alternateOn=res['alternateOn'])
         return self.json_reply(200, res, {'Cache-Control': 'no-store'})
 
-    def terms_post(self, path):
-        """POST /api/terms[/{kill,unlock,lock,ticket,policy,research/setup}] and /api/terms/<id>/image: requires
-        own_page() (own_origin() for raw image uploads) and authed(); audits every action and refusal."""
+    def _term_post_target(self, path):
         image_sid = _term_subpath_session_id(path, '/image')
         if image_sid is not None:
-            action, ok_origin, origin_reason = 'term-image', self.own_origin(), 'own-origin'
-            route = None
-        else:
-            route = _TERM_POST_ROUTES.get(path)
-            action = route[0] if route else 'term-post'
-            ok_origin, origin_reason = self.own_page(), 'own-page'
+            return ('term-image', self.own_origin(), 'own-origin',
+                    lambda user, store: _term_image.term_image_handle(self, user, store, image_sid))
+        route = _TERM_POST_ROUTES.get(path)
+        action = route[0] if route else 'term-post'
+        run_fn = (lambda user, store: route[1](self, user, store)) if route else None
+        return (action, self.own_page(), 'own-page', run_fn)
+
+    def terms_post(self, path):
+        """POST /api/terms[/{kill,unlock,lock,ticket,policy,research/setup}] and /api/terms/<id>/{image,upload}:
+        requires own_page() (own_origin() for raw image/file uploads) and authed(); audits every action and
+        refusal."""
+        upload_sid = _term_subpath_session_id(path, '/upload')
+        if upload_sid is not None:
+            return _term_upload.term_upload_post(self, upload_sid)
+        action, ok_origin, origin_reason, run_fn = self._term_post_target(path)
         if not ok_origin:
             self._term_audit(action, '-', result='refused', status=403, reason=origin_reason)
             return self.send_error(403)
@@ -686,12 +694,10 @@ class Terms:
         if not user:
             self._term_audit(action, '-', result='refused', status=401, reason='unauthenticated')
             return self.reply(401, 'log in to use terminals')
-        if image_sid is not None:
-            return _term_image.term_image_handle(self, user, store, image_sid)
-        if route is None:
+        if run_fn is None:
             self._term_audit(action, user, result='refused', status=404, reason='not-found')
             return self.send_error(404)
-        return route[1](self, user, store)
+        return run_fn(user, store)
 
     def terms_create(self, user, store):
         """POST /api/terms {kind: 'shell-local'|'shell-host', repo} or {kind: 'foreman'|'lane-fast'|'lane-research', repo, cli, mode?, model?, effort?}."""
