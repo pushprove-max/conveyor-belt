@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # True when a Bash hook input's command files an issue (foreman.sh files says how it is read); run with jq -e.
 # foreman.sh files and the plugin's filing and filed hook lines (filing-hook.sh) both read it.
-# With --arg strict 1 (foreman.sh filed, for an output that links no issue) it keeps only what shows a filing: a quoted text
+# With --arg strict 1 (foreman.sh filed, for an output that links no issue), output_words first opens quoted scripts
+# for bash -c, eval and output piped to a possible command runner. In the remaining command a quoted text
 # with a space in it is read as one word, its spaces turned to _ and its other characters kept (a search for 'gh issue' or a
 # title that says -X PATCH is no command, and a mutation in quotes still shows createIssue), except a command substitution
 # ($(...) or backticks, at any depth and with parentheses in its own quotes) inside double quotes, which runs and is read
@@ -341,15 +342,43 @@ def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+ap
 def globbed: qcmds | map(sh_parts | map(if .k == "u" then .v else "_" end) | join("")) | join(";") | unedits | cmds
   | any(test("\\bgh(-write)?\(flags)\\s+api(?!\\S)") and test("[*?\\[]|\\{\\S*(,|\\.\\.)"));
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
-# textdoc: a whole command that is `cat`, redirections (redir) and one here-document whose word is quoted ('EOF' or "EOF"), its body
-# up to its word's line or the end, and nothing after: bash expands nothing in that body and runs none of it, so it
-# files nothing (an example of a filing shown to the owner). The strict read reads it as no filing: scan reads each
-# line of a here-document as a command, as bash or a $(...) can run it.
-def textdoc: split("\n") as $l
-  | any($l[0] | capture("^\\s*cat(?>\(redir))*\\s+<<(?<t>-?)\\s*(?<q>['\"])(?<w>[\\w.-]+)\\k<q>(?>\(redir))*\\s*$");
-    . as $h | $l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w]) as $i
-    | $i == null or ($l[$i + 2:] | all(. == "")));
 def strip_quotes: gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "");
+# Match shell words even after env, a path or a pipe, but not a script name like foreman.sh.
+def shell_word: "(?<![\\w.-])(((ba|da|a|k|mk|z|tc|c|fi|s)?sh|eval|busybox|source|xargs)\\b|\\.(?=\\s))";
+# A variable in a file name changes where the text goes, not which command reads it.
+def doc_args: "(?>[ \\t]+\(redir_target)|[ \\t]*\(redir_op)[ \\t]*((\(lch)|\(dvar))+|\"([^\"$\\\\\u0060]|\(dvar))+\"|\(redir_target)))*";
+# Only a simple filter ends the search for a runner safely. A loop or group can run input after a separator.
+def text_filter: "[ \\t]*(cat|tee|head|tail|wc|sort|uniq|tr|cut|grep|rg|jq|sed|awk)\(doc_args)[ \\t]*";
+def text_pipe: "([ \\t]*\\|\(text_filter))*[ \\t]*";
+# Keep the command, delimiter and later commands. An unquoted body can run substitutions or join lines.
+def textdoc: split("\n") as $l
+  | (first(range(0; $l | length) | select($l[.] | contains("<<"))) // null) as $n
+  | if $n == null then . else
+    ($l[$n] | qtokens | until(length == 0 or (.[0].c | contains("<<")); .[1:]) | map(.c + .s) | join("")) as $line
+    | ($line | capture("^[ \\t]*\(lch)+\(doc_args)[ \\t]*<<(?<t>-?)[ \\t]*(?<q>['\"]?)(?<w>[\\w.-]+)\\k<q>\(doc_args)\(text_pipe)$") // null) as $h
+    | if $h == null or ($line | strip_quotes | test(shell_word)) then . else
+      ($l[$n+1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w]) // ($l | length)) as $i
+      | if $h.q == "" and ($l[$n+1:($n+$i+1)] | any(test("\\$\\(|\u0060|\\\\$"))) then .
+        else ($l[:$n+1] + $l[$n+$i+1:]) | join("\n") end
+      end
+    end;
+# Keep curl's config for cfgok. For a shell script, strict must see spaces inside the quoted command too.
+def output_words:
+  qtokens | reverse | reduce .[] as $t ({out: [], runs: false, curl: false};
+    (($t.s | test("^\\|&?\\n*$")) and .runs) as $runs
+    | ($t.s == "|" and .curl) as $config
+    | .curl = ($t.c | test("^\\s*curl\\s"))
+    | .runs = ($runs or ($t.c | test("\\A\(text_filter)\\z") | not))
+    | ($t.c | test("\\A[ \\t]*(echo|printf)[ \\t]")) as $print
+    | .out += [($t.c |
+        if $print and $config then .
+        elif ($print and $runs)
+          or ((($print | not) or args_unsafe) and test("(\\A|\\$\\()[ \\t]*(\\S*/)?(eval|\(shell_word)[ \\t]+-[a-zA-Z]*c[a-zA-Z]*)[ \\t]"))
+        then if strict then sh_parts | map(if .k == "s" or .k == "d" then .v[1:-1] | scan else .v end) | join("") else . end
+        elif $print and (args_unsafe | not)
+        then sh_parts | map(if .k | is_quote then "_" else .v end) | join("")
+        else . end) + $t.s])
+  | .out | reverse | join("");
 def issue_var_re: "\\bissue\(flags)\\s+\(vword)";
 def gh_filing_re: "\\b(issue\(flags)\\s+(create|new)\\b|gh(-write)?\(flags)\\s+issue\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+(?!-)\\S*[$`]|gh(-write)?\(flags)\\s+api\\s[^;&|\\n]*(\\bissues(?![/\\w-])|createIssue|=@|--input\\b|[$`]))";
 def filing_re: "(\(gh_filing_re)|\(issue_var_re))";
@@ -420,7 +449,10 @@ def checkissue_ok: checkissue_plain or checkissue_dq;
 # `issue create` calls in that text, so a quoted body that shows one is no call.
 # With --arg why 1 it prints JSON describing why the command stayed a possible filing: {"kind":"gh"} for a gh filing
 # or globbed command, {"kind":"other","part":<command>,"why":<reason>} for a non-gh command, or null.
-.tool_input.command // "" | if strict and textdoc then "" else masked end | if ($ARGS.named.text // "") != "" then decode_sep else
+.tool_input.command // ""
+| if contains("<<") then textdoc else . end
+| if test("\\b(echo|printf)\\b") or (strict and test(shell_word)) then output_words else . end
+| masked | if ($ARGS.named.text // "") != "" then decode_sep else
 # globbed reads the commands before kept_tokens drops any: a read's bare endpoint or flag value can hold a brace list
 # that bash makes into a post (`gh api {repos/o/n/issues,-f,title=x}`).
 globbed as $g
