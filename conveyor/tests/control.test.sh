@@ -33,8 +33,8 @@ t_control() {
   controlsetup "[$(issue 5 2026-01-01 P2),$(issue 6 2026-02-01 P1 area:billing),$(issue 8 2026-03-01 P2),$(issue 9 2026-04-01 P0)]"
   # The actions. No file: the record the engine reads (ctlread) is the defaults, the plugin project's own settings
   # (#593; bug: a new project started on one card at once, no guard, no judge and no seat set, or pushed every landing
-  # with nobody asked: push is off). A record with no seat or effort has the seed: the first model of the
-  # catalogue in force for the seat, at medium. Bugs (issue 1894): a word other than on or off set the rule Docs
+  # with nobody asked: push is off). A record with no seat or effort has the seed: the first of the
+  # models its CLI reports (clireport(), lib.sh), at medium. Bugs (issue 1894): a word other than on or off set the rule Docs
   # sweeps or Harm batches, or the refusal did not name it; a record written before the rule existed read as on, so the
   # loop filed cards nobody turned on.
   local w
@@ -45,7 +45,7 @@ t_control() {
     [schema]='.homes | [.["tunables.poll"], .["checks"], .["rulings.log"]]')
   local want=('no record does not read as the plugin project'\''s settings, or the read wrote it' 'none: ["run",6,98,[],[],{"model":"claude-opus-5-6","effort":"medium"},{"model":"gpt-6.1-sol","effort":"medium"},{"model":"claude-opus-5-6","effort":"medium"},true,[],{"P0":true,"P1":true,"P2":true,"P3":true,"followups":true,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"batchsize":10,"followupdepth":3,"blockrun":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"healbatch":false,"nightly":false,"p2followups":"queue","mutwhen":"off","mutmin":70,"quiet":null,"serena":[],"never":[]},true,"queue"] kept'
     'no record does not have the seed'\''s seats and the defaults'\'' cap, or health does not name the control record as the seat'\''s home' 'seed: [{"claude":"claude-opus-5-6","codex":"gpt-6.1-sol"},{"claude":"medium","codex":"medium"},6,[6,["claude-opus-5-6","control record"]]]'
-    'a record with no seat or effort does not have the catalogue default' 'cap3: [{"claude":"claude-opus-5-6","codex":"x2"},{"claude":"medium","codex":"medium"},3]'
+    'a record with no seat or effort does not have the catalogue default' 'cap3: [{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"},3]'
     'the record {"rules": {"P1": false}}, with no docsweeps, harmbatch or healbatch, does not read as all false' 'p1: [false,false,false,false]')
   # Shell-only seat/action refusals plus representative rule-family smoke refusals (pure Python rule-boundary
   # repetitions are covered in conveyor/pylib/tests/test_control_core.py).
@@ -86,7 +86,7 @@ t_control() {
   settings() { loop snapshot --fresh | jq -c '.modelSettings | [(.builder, .reviewer) | [.model, .effort, .modelFrom, .effortFrom, (.choices | length > 0), (.efforts | length)]]'; }
   [ "$(settings)" = '[["m2","high","control","control",true,5],["x2","medium","control","control",true,5]]' ] || fail "snapshot model settings set by the record: $(settings)"
   # Health: the models in force, each value in force and its home (plan section 6), a schema default as the home of a
-  # pack field left out; a seat the record names no model for has the catalogue default.
+  # pack field left out; a seat the record names no model for has the first model its CLI reports.
   fx_in 'h() { whole && health | jq -c "$1"; }
     echo "force: $(h "[.models, .efforts, .builderCap]")"; echo "homes: $(h "${q[homes]}")"; echo "schema: $(tuned "del(.tunables.poll) | del(.checks) | del(.rulings)" h "${q[schema]}")"
     jq -c ".model = {cli: \"claude\", model: \"gone\", effort: \"high\"}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 3; echo "gone: $(h "[.models.claude, .efforts.claude]")"
@@ -94,9 +94,9 @@ t_control() {
   want=('health does not name the models in force' 'force: [{"claude":"m2","codex":"x2"},{"claude":"high","codex":"medium"},5]'
     'health does not name each value'\''s home' 'homes: [{"value":30,"home":"pack"},{"value":0,"home":"pack"},"pack","pack",{"value":5,"home":"control record"},["m2","control record"]]'
     'health does not name a schema default as the home' 'schema: [{"value":30,"home":"schema default"},{"value":[],"home":"schema default"},{"value":null,"home":"none"}]'
-    'a model with its CLI named is not kept in force' 'gone: ["gone","high"]' 'a seat with no model does not have the catalogue default' 'nomodel: [{"claude":"claude-opus-5-6","codex":"x2"},{"claude":"medium","codex":"medium"}]')
+    'a model with its CLI named is not kept in force' 'gone: ["gone","high"]' 'a seat with no model does not have the catalogue default' 'nomodel: [{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"}]')
   [ "$RC" = 0 ] || fail "the health reads did not run whole (exit $RC): $(cat "$T/$CASE/run.out")"; wants
-  [ "$(settings)" = '[["claude-opus-5-6","medium","seed","seed",true,5],["x2","medium","control","control",true,5]]' ] || fail "snapshot model settings with no builder model: $(settings)"
+  [ "$(settings)" = '[["m","medium","seed","seed",true,5],["x2","medium","control","control",true,5]]' ] || fail "snapshot model settings with no builder model: $(settings)"
   # A record that does not read: nothing is picked, and health says so. A real run, as only a run shows its own exit.
   echo '{"mode":"sideways"}' > "$C"; loop run >/dev/null 2>&1 && fail "a run went on over a control record that does not read" # loop: the run's exit over the record
   [ -z "$(picks)" ] && [ "$(loop health | jq -r .state)" = "control record unreadable" ] || fail "an unreadable record: $(picks) $(loop health)"
