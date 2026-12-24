@@ -50,7 +50,7 @@ def ps_file_body(cards):
 
 PS_MAX_CARDS = lib_max(_control.PLUGIN_ROOT, 'patternscan.sh', 'PSMAXCARDS')
 PS_FILE_BODY = ps_file_body(PS_MAX_CARDS)
-SSOT_FILE_BODY = PS_FILE_BODY
+AUDIT_FILE_BODY = ps_file_body(40)  # ssotaudit.MAX_GROUPS per wave. Release Boards ship without conveyor/tools.
 RS_SHA = re.compile(r'[0-9a-f]{40,64}')  # the commit a diff scan read (release-scan's --sha), as the Board draws it
 RS_TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+')  # the tag it read from (release-scan's --base), a vX.Y.Z as release-prep's lasttag()
 PS_PATH = re.compile(r'[A-Za-z0-9_./-]{1,200}')  # --area: a path of the project, 1 to 200 characters (ps_area_ok())
@@ -59,7 +59,12 @@ PS_SIDE = re.compile(r'(?!-)[A-Za-z0-9_./^~:-]+')  # one side of --diff: a commi
 # are taken by ps_since_ok().
 PS_SINCE = re.compile(r'(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_./-]{0,119}')
 PS_PATTERN = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a pattern's id, as psdismiss() takes it
-SSOT_PAIR_ID = re.compile(r'(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}')  # CA_PAIRRX, lib/codeaudit.sh
+# Detector IDs from the three conveyor/tools/*audit_scan.py scanners.
+CODE_AUDITS = {
+    'ssot': ('ssot-audit', re.compile(r'(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}')),
+    'fallback': ('fallback-audit', re.compile(r'(swallowed-error|default-fallback|error-coerced|silent-degrade):[0-9a-f]{16}')),
+    'guard': ('guard-audit', re.compile(r'(guard-blocks-feature|guard-contradiction|guard-false-positive|guard-breaks-recovery):[0-9a-f]{16}')),
+}
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it
 
@@ -139,8 +144,8 @@ def ps_since_ok(x):
 
 
 PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--source': PS_SOURCES.__contains__, '--model': pattern_scan_model_ok}
-SSOT_PATH = re.compile(r'[A-Za-z0-9_./[\]-]{1,200}')
-SSOT_FLAGS = {'--area': lambda x: ps_area_ok(x, SSOT_PATH), '--model': pattern_scan_model_ok}
+AUDIT_PATH = re.compile(r'[A-Za-z0-9_./[\]-]{1,200}')
+AUDIT_FLAGS = {'--area': lambda x: ps_area_ok(x, AUDIT_PATH), '--model': pattern_scan_model_ok}
 # What each flag takes, as the checks above read it (PS_PATH, PS_SIDE, PS_SINCE and the ps_*_ok() checks): the 400
 # of a value they refuse says it (ps_fault()).
 PS_TAKES = {'--since': 'all, <N>d with N from 1 to 3650, or a commit or tag of 1 to 120 letters, digits and _ . / -, from a letter or digit, with no ..',
@@ -161,20 +166,38 @@ def _flags_fault(v, flags):
         if k in seen:
             return f'{k} goes once; nothing ran'
         if not flags[k](x):
-            extra = ' (brackets are also allowed)' if flags is SSOT_FLAGS and k == '--area' else ''
+            extra = ' (brackets are also allowed)' if flags is AUDIT_FLAGS and k == '--area' else ''
             return f'{k} takes {PS_TAKES[k]}{extra}; nothing ran'
         seen.add(k)
     return '--since and --diff do not go together; nothing ran' if {'--since', '--diff'} <= seen else None
 
 
+def is_audit_action(a):
+    if not isinstance(a, str):
+        return False
+    family, _, verb = a.partition('-')
+    return family in CODE_AUDITS and verb in ('audit', 'audit-stop', 'dismiss', 'restore', 'file')
+
+
+def is_audit_file_action(a):
+    return is_audit_action(a) and a.endswith('-file')
+
+
+def is_audit_stop_action(a):
+    return is_audit_action(a) and a.endswith('-audit-stop')
+
+
+def audit_cli(a):
+    return CODE_AUDITS[a.partition('-')[0]][0]
+
+
 def ps_fault(a, v):
-    """Why the args v of a pattern-scan, ssot-audit, pattern-scan-dismiss or ssot-dismiss (a) are refused: None when
-    they pass; else the 400's text, the flag at fault and what it takes, never the value sent; '' for a shape with no
-    flag to name. pattern_scan_ok() reads it too."""
-    if a in ('pattern-scan', 'ssot-audit'):
-        return _flags_fault(v, PS_FLAGS if a == 'pattern-scan' else SSOT_FLAGS)
-    if a == 'ssot-dismiss':
-        if not (len(v) == 3 and SSOT_PAIR_ID.fullmatch(v[0]) and v[1] == '--why'):
+    """Flag or reason error for a scan or dismissal. Empty text for a malformed request, None on success."""
+    if a == 'pattern-scan' or a.endswith('-audit'):
+        return _flags_fault(v, PS_FLAGS if a == 'pattern-scan' else AUDIT_FLAGS)
+    if is_audit_action(a):
+        _, pair_id = CODE_AUDITS[a.partition('-')[0]]
+        if not (len(v) == 3 and pair_id.fullmatch(v[0]) and v[1] == '--why'):
             return ''
         return None if _base.said_ok(v[2]) else f'--why takes one line of 1 to {_base.MAX_SAID} printable characters, with no space at its start or end; nothing changed'
     if not (len(v) == 4 and _base.RUN_ID.fullmatch(v[0]) and PS_PATTERN.fullmatch(v[1]) and v[2] == '--why'):
@@ -183,15 +206,14 @@ def ps_fault(a, v):
 
 
 def pattern_scan_why(a, v):
-    """The 400's text of the pattern-scan, pattern-scan-dismiss, ssot-audit or ssot-dismiss args v that
-    pattern_scan_ok() refuses (ps_fault()). None for any other action or shape, which gets the plain 400."""
-    return (ps_fault(a, v) or None) if a in ('pattern-scan', 'pattern-scan-dismiss', 'ssot-audit', 'ssot-dismiss') else None
+    """Only scans and dismissals have a specific refusal text."""
+    if a in ('pattern-scan', 'pattern-scan-dismiss') or is_audit_action(a) and a.endswith(('-audit', '-dismiss')):
+        return ps_fault(a, v) or None
+    return None
 
 
 def pattern_scan_ok(a, v):
-    """Whether the args are one pattern scan action's (a: pattern-scan, pattern-scan-file or pattern-scan-dismiss),
-    one of the Diff Scan's (release-scan-dismiss, release-scan-keep or release-scan-file), or one of the SSOT audit's
-    (ssot-audit, ssot-audit-stop, ssot-dismiss, ssot-restore or ssot-file)."""
+    """Check a pattern scan, Diff Scan or code audit request."""
     if a in ('release-scan-dismiss', 'release-scan-keep'):  # <pattern id> <file> <line>, then --why <reason> of 200 characters at most for a dismiss, then --sha <the scan's commit> --base <its tag>
         return (len(v) == (9 if a == 'release-scan-dismiss' else 7) and PS_PATTERN.fullmatch(v[0]) is not None and _control.TEST_FILE.fullmatch(v[1]) is not None
                 and _base.ISSUE.fullmatch(v[2]) is not None and (len(v) == 7 or (v[3] == '--why' and _base.said_ok(v[4]) and len(v[4]) <= 200))
@@ -203,36 +225,38 @@ def pattern_scan_ok(a, v):
         if len(v) == 2 and v[0] == 'stop':
             return _base.RUN_ID.fullmatch(v[1]) is not None
         return ps_fault(a, v) is None
-    if a == 'pattern-scan-file':
-        return len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None and _base.suite_file_rest_ok(v[1:])
-    if a == 'ssot-audit-stop':
+    if a == 'pattern-scan-file' or is_audit_file_action(a):
+        return len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None and _base.suite_file_rest_ok(v[1:], ssot=is_audit_file_action(a))
+    if is_audit_stop_action(a):
         return len(v) == 1 and _base.RUN_ID.fullmatch(v[0]) is not None
-    if a == 'ssot-restore':
-        return len(v) == 1 and SSOT_PAIR_ID.fullmatch(v[0]) is not None
-    if a == 'ssot-file':
-        return len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None and _base.suite_file_rest_ok(v[1:], ssot=True)
-    return a in ('pattern-scan-dismiss', 'ssot-audit', 'ssot-dismiss') and ps_fault(a, v) is None
+    if is_audit_action(a) and a.endswith('-restore'):
+        _, pair_id = CODE_AUDITS[a.partition('-')[0]]
+        return len(v) == 1 and pair_id.fullmatch(v[0]) is not None
+    return (a == 'pattern-scan-dismiss' or is_audit_action(a)) and ps_fault(a, v) is None
 
 
 def file_stdin(action, args):
-    """The stdin of the host's command of a filing (suite-plan-file, pattern-scan-file or ssot-file, suite_plan_script()):
+    """The stdin of the host's command of a filing (suite-plan-file, pattern-scan-file or a code audit filing, suite_plan_script()):
     its arguments, each ended by a NUL, which no checked value holds. They never go in the command, which bash -c and ssh
     take as one argument of at most 128 KiB on Linux, less than a filing's texts may be once quoted. None for any other action."""
-    return ''.join(x + '\0' for x in args) if action in ('suite-plan-file', 'pattern-scan-file', 'ssot-file') else None
+    return ''.join(x + '\0' for x in args) if action in ('suite-plan-file', 'pattern-scan-file') or is_audit_file_action(action) else None
 
 
 def pattern_scan_script(action, args, conv, home, main):
-    """The command of one checked pattern scan, Diff Scan or SSOT audit action; a filing's is suite-plan-file's
+    """The command of one checked pattern scan, Diff Scan or code audit action; a filing's is suite-plan-file's
     (suite_plan_script(), the base part's)."""
-    if action in ('pattern-scan-file', 'ssot-file'):
+    if action == 'pattern-scan-file' or is_audit_file_action(action):
         return _base.suite_plan_script(action, args, conv, home, main)
     words = ' '.join(shlex.quote(x) for x in args)
-    if action in ('pattern-scan', 'ssot-audit'):
-        return f'{conv} testaction {action} {words}'.rstrip()
-    if action == 'ssot-audit-stop':
-        return f'{conv} testaction ssot-audit stop {words}'
-    if action in ('ssot-dismiss', 'ssot-restore'):
-        return f'{conv} ssot-audit {action.removeprefix("ssot-")} {words}'
+    if action == 'pattern-scan':
+        return f'{conv} testaction pattern-scan {words}'.rstrip()
+    if is_audit_action(action):
+        cli = audit_cli(action)
+        if is_audit_stop_action(action):
+            return f'{conv} testaction {cli} stop {words}'
+        if action == cli:
+            return f'{conv} testaction {cli} {words}'.rstrip()
+        return f'{conv} {cli} {action.partition("-")[2]} {words}'
     if action.startswith('release-scan-'):  # the Diff Scan's Dismiss, Keep and File a fix card
         return f'{conv} release-scan {action.removeprefix("release-scan-")} {words}'
     return f'{conv} pattern-scan dismiss {words}'

@@ -751,7 +751,8 @@ Tests:
 - `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
   Later scans do not propose it again (`conveyor/README.md`, Test actions).
 - `ssot-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]` files the cards of an SSOT audit that
-  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. With `--batch` and two or more
+  ended done and sets each filed finding to `Filed` in `testactions/ssot/findings.json`. On the Board, an admin can
+  file all 40 cards of a wave in one request, including edits to each title and body. With `--batch` and two or more
   unfiled cards, it validates every selected card first, groups them by area (`labels.areaPaths`), splits each area
   group by the `rules.batchsize` rule (and further if a combined body would pass the body limit), files one combined
   card per chunk, records the shared ref on every bundled card and finding, and prints `Batch <k> (cards <n1,n2,...>): <ref or url>`.

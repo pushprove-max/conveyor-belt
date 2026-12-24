@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""selfheals.ssot snapshot serialization and POST /control routing, validation, stop enforcement and auth,
-moved verbatim from dashboard-server-heals.test.py to keep that file under the 1000-line limit."""
+"""SSOT snapshots and POST /control routing and authorization for code audits."""
 import importlib
 import json
 import os
@@ -127,26 +126,50 @@ class SsotAuditControls(unittest.TestCase):
             with self.subTest(body=b):
                 fresh_control()
                 self.assertEqual((self.ctl(b), calls()), (400, ''), f'{b} -> {self.out!r}')
-        # Payload over SSOT_FILE_BODY (each edit within title/body char limits) refused with 413.
-        edits = [x for i in range(1, 18) for x in ('--edit', str(i), '€' * 200, '€' * 2500)]
-        over = act('ssot-file', self.RUN, *edits)
-        self.assertGreater(len(json.dumps(over, separators=(',', ':'), ensure_ascii=False).encode()), dh.ds.SSOT_FILE_BODY)
+
+    def test_full_audit_wave_survives_both_request_limits(self):
+        # The pattern scan and file-list limits both cut off valid edits for one full audit wave.
+        with mock.patch.object(sys, 'path', [os.path.join(dh.ROOT, 'conveyor', 'tools'), *sys.path]):
+            import ssotaudit
+        edit = ('€' * dh.ds.TEST_ISSUE_TITLE, '€' * dh.ds.TEST_ISSUE_BODY)
+        edits = [x for i in range(1, ssotaudit.MAX_GROUPS + 1) for x in ('--edit', str(i), *edit)]
+        wave = act('ssot-file', self.RUN, *edits)
+        self.assertLessEqual(len(json.dumps(wave, separators=(',', ':'), ensure_ascii=False).encode()), dh.ds.AUDIT_FILE_BODY)
         fresh_control()
-        self.assertEqual((self.ctl(over), calls()), (413, ''), self.out)
+        self.assertEqual(self.ctl(wave), 200, self.out)
+        self.assertEqual(self.ran(), ['ssot-audit', 'file', self.RUN, *edits])
+        fresh_control()
+        self.assertEqual((self.ctl(act('ssot-file', self.RUN, *edits, '--edit', '41', *edit, '--edit', '42', *edit)), calls()), (413, ''))
 
     def test_ssot_auth_enforcement(self):
-        # Bug it catches (#3671): unauthenticated (401), non-admin member (403), or cross-origin (403) callers running
-        # any ssot-* control action.
+        # A missing admin check on even one audit operation lets a member change the host.
         self.assertIsNone(dh.cli_add('quinn', PW))
         member = dh.login(trust=True, label='ssot-member', user='quinn')[1]
-        bodies = (act('ssot-audit'), act('ssot-audit-stop', self.RUN), act('ssot-dismiss', self.PID, '--why', 'ok'),
-                  act('ssot-restore', self.PID), act('ssot-file', self.RUN))
-        for b in bodies:
-            with self.subTest(body=b):
-                fresh_control()
-                self.assertEqual((dh.post('/control', b, None).status, calls()), (401, ''), b)
-                self.assertEqual((self.ctl(b, member), calls()), (403, ''), b)
-                self.assertIn('only an admin', self.out.text)
+        for family, pid in (('ssot', self.PID), ('fallback', 'swallowed-error:0123456789abcdef'), ('guard', 'guard-contradiction:0123456789abcdef')):
+            cli = family + '-audit'
+            for verb, args, command in (
+                ('audit', [], ['testaction', cli]),
+                ('audit-stop', [self.RUN], ['testaction', cli, 'stop']),
+                ('dismiss', [pid, '--why', 'ok'], [cli, 'dismiss']),
+                ('restore', [pid], [cli, 'restore']),
+                ('file', [self.RUN], [cli, 'file']),
+            ):
+                action = f'{family}-{verb}'
+                b = act(action, *args)
+                with self.subTest(action=action):
+                    fresh_control()
+                    self.assertEqual((dh.post('/control', b, None).status, calls()), (401, ''))
+                    self.assertEqual((self.ctl(b, member), calls()), (403, ''))
+                    self.assertIn('only an admin', self.out.text)
+                    if family != 'ssot':  # SSOT routing has its own cases above.
+                        self.assertEqual(self.ctl(b), 200, self.out)
+                        self.assertEqual(self.ran(), command + args)
+                    if verb in ('audit', 'audit-stop', 'file'):
+                        self.assertEqual(dh.ds.control_timeout(action), dh.ds.LOCK_WAIT + (600 if verb == 'file' else 60))
+            fresh_control()
+            self.assertEqual((self.ctl(act(family + '-unknown'), member), calls()), (400, ''))
+            if family != 'ssot':
+                self.assertEqual((self.ctl(act(family + '-restore', self.PID)), calls()), (400, ''))
         fresh_control()
         self.assertEqual((self.ctl(act('ssot-audit'), origin='https://evil.example'), calls()), (403, ''))
 
