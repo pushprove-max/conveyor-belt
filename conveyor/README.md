@@ -3544,7 +3544,7 @@ line, or when the scan has no such pattern. When the store cannot be written, it
 `conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` queues one bounded read-only SSOT
 audit on the Tests seat (or `--model`). The background runner writes its PID to `<id>.json` before running
 `tools/ssotaudit.py`, so the pre-scanner never holds the queue lock. It passes already handled pair ids (`Dismissed`,
-`Filed`, `Landed` and `Verified`) via `--exclude-file` and partitions remaining open candidate groups into bounded
+`Filed` and `Landed`) via `--exclude-file` and partitions remaining open candidate groups into bounded
 batches under `--batches-dir`. When 0 open candidate groups remain, the run ends `done` with `modelSkipped: true` and 0
 model calls. Otherwise it opens one read-only worktree at the pinned commit and runs sequential judge waves (updating
 `batch` and `batches` on `<id>.json` when more than one wave runs) that classify `kind` (`Helper`, `Fact`,
@@ -3568,7 +3568,9 @@ findings: `Diverged` -> `P1`, `Bypass` -> `P2`, `Exact copy` -> `P3`), records t
 `conveyor.sh ssot-audit dismiss <pair id> --why <reason>` sets a finding to
 `Dismissed` with its one-line reason; `conveyor.sh ssot-audit restore <pair id>` returns a `Dismissed` finding to
 `Open`. `conveyor.sh ssot-audit verify [<pair id>]` advances landed filed findings to `Landed` and verifies each landed
-finding on the default branch as `Verified`, `Still present` or `Could not verify`.
+finding on the default branch as `Verified`, `Still present` or `Could not verify`. Without a pair id, it also retries
+`Still present` and `Could not verify` findings. A `Verified` pair returns to `Open` if an audit finds it again
+on a descendant of the commit that passed verification.
 
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's

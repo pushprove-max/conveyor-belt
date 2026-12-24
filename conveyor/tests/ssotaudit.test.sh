@@ -151,14 +151,8 @@ t_ssotdismissrestore() {
     || fail "restore did not return finding to Open: $(cat "$ta/ssot/findings.json")"
 }
 
-ssot_consolidate_helper() {
-  # Keep make_slug above the detector's size cutoff after consolidation.
-  printf 'from src.a import normalize_slug\n\ndef make_slug(value, limit):\n    if limit < 1:\n        raise ValueError(limit)\n    if not value:\n        return ""\n    return normalize_slug(value, limit)\n' > "$R/src/b.py"
-  git -C "$R" add src/b.py && git -C "$R" commit -qm 'consolidate helper' || fail "commit fix"
-}
-
 # Bug it catches: ssot-audit file not reusing card filing/recording Filed, or ssot-audit verify misclassifying
-# Still present, Could not verify (parse error), or Verified after a card lands.
+# landed findings, skipping unresolved rows on bulk retry, or keeping a recurring pair Verified.
 t_ssotfileverify() {
   tasetup; : > "$STUB/ta-go"
   seedclis # Keep model discovery diagnostics out of the scan ID.
@@ -179,20 +173,32 @@ t_ssotfileverify() {
   # Record landing at HEAD while duplicate is still present -> Still present.
   sha1=$(git -C "$R" rev-parse HEAD)
   jq -cn --arg c "$card" --arg s "$sha1" '{card: $c, issue: 0, step: "landed", time: "2026-12-17T12:00:00Z", result: "ok", sha: $s, reason: "", repo: "r"}' >> "$ST/cards.jsonl"
-  out=$(loop ssot-audit verify "$pid" 2>&1) || fail "verify Still present failed: $out"
+  out=$(loop ssot-audit verify 2>&1) || fail "verify Still present failed: $out"
   jq -e --arg p "$pid" --arg s "$sha1" 'any(.findings[]; .pairId == $p and .status == "Still present" and .landedSha == $s)' "$ta/ssot/findings.json" > /dev/null \
     || fail "verify did not mark Still present: $out / $(cat "$ta/ssot/findings.json")"
+  # wait_until: hold the old judge across verification so its stale hit must not reopen the fixed pair.
+  rm -f "$STUB/ta-go" "$STUB/ta-args"
+  id=$(loop testaction ssot-audit --model claude:m:low 2>&1) || fail "start delayed scan: $id"
+  wait_until "[ -s '$STUB/ta-args' ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "old judge did not start"
   # Introduce a syntax error in src/b.py -> Could not verify (parse error hides drift).
   printf 'def broken(:\n' > "$R/src/b.py"
   git -C "$R" add src/b.py && git -C "$R" commit -qm 'syntax error in copy' || fail "commit syntax error"
-  out=$(loop ssot-audit verify "$pid" 2>&1) || fail "verify Could not verify failed: $out"
+  out=$(loop ssot-audit verify 2>&1) || fail "verify Could not verify failed: $out"
   jq -e --arg p "$pid" 'any(.findings[]; .pairId == $p and .status == "Could not verify")' "$ta/ssot/findings.json" > /dev/null \
     || fail "verify did not mark Could not verify on parse error: $out / $(cat "$ta/ssot/findings.json")"
   ssot_consolidate_helper
   sha2=$(git -C "$R" rev-parse HEAD)
-  out=$(loop ssot-audit verify "$pid" 2>&1) || fail "verify Verified failed: $out"
+  out=$(loop ssot-audit verify 2>&1) || fail "verify Verified failed: $out"
+  : > "$STUB/ta-go"
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "delayed scan not done"
   jq -e --arg p "$pid" --arg s "$sha2" 'any(.findings[]; .pairId == $p and .status == "Verified" and .verifiedSha == $s)' "$ta/ssot/findings.json" > /dev/null \
     || fail "verify did not mark Verified after fix: $out / $(cat "$ta/ssot/findings.json")"
+  [ "$(ssot_seed_dup)" = "$pid" ] || fail "duplicate did not recur"
+  id=$(loop testaction ssot-audit --model claude:m:low 2>&1) || fail "rescan: $id"
+  # wait_until: only the completed background audit has stored the recurring pair.
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "rescan not done"
+  jq -e --arg p "$pid" --arg id "$id" '[.findings[] | select(.pairId == $p) | [.status, .scanId, .filedIssue, .filedIssues, .landedSha, .verifiedSha]]
+    == [["Open", $id, null, [], null, null]]' "$ta/ssot/findings.json" > /dev/null || fail "recurring pair did not reopen cleanly"
 }
 
 # Bug it catches: generic `testaction stop` stopping ssot-audit (must require `testaction ssot-audit stop`), or a

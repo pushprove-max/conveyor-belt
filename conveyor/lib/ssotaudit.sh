@@ -16,11 +16,11 @@ SSOTSTORE=ssot/findings.json
 SSOTLOCK=ssot/findings.lock
 SSOTBATCHBODYMAX=60000
 SSOTPAIRRX='^(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}$'
-SSOTHELD='IN("Dismissed", "Filed", "Landed", "Verified")'
+SSOTHELD='IN("Dismissed", "Filed", "Landed")'
 SSOTDOSSIERPIDS='[objects | .candidates | arrays // [] | .[] | objects | .pairIds | arrays // [] | .[] | strings] | unique'
 SSOTSTOREOK='if length == 1 then .[0] else null end | objects | select(.findings | type == "array") | select(.findings | all(.[]; type == "object" and (.pairId | type) == "string"))'
 SSOTEMPTY='{"version": 1, "watermarkSha": null, "lastScanId": null, "lastScanAt": null, "lastCoverage": null, "findings": []}'
-SSOTASK="You judge deterministic SSOT drift candidates for this project at the pinned commit below. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Skip intentional parallels, false positives, and any pairId already dismissed, filed, landed, or verified. For each genuine SSOT finding that touches at least one production file, output one FINDING block and one CARD block.
+SSOTASK="You judge deterministic SSOT drift candidates for this project at the pinned commit below. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Skip intentional parallels, false positives, and any pairId already dismissed, filed or landed. For each genuine SSOT finding that touches at least one production file, output one FINDING block and one CARD block.
 
 FINDING: <pairId from dossier>
 KIND: <Helper | Fact | State contract | Wrapper | UI primitive>
@@ -235,20 +235,20 @@ ssotrun() { # <the record> <worktree>
   ssotwaves "$r" "$wt" "$cov" "$bdir" "${bfiles[@]}"
 }
 
-# JSON array of all handled pairIds (Dismissed, Filed, Landed or Verified) in $TESTACTS/ssot/findings.json
+# JSON array of pairIds excluded from scans (Dismissed, Filed or Landed) in $TESTACTS/ssot/findings.json
 # (`[]` when no store exists). Fails on unreadable store.
 ssothandled() {
   [ -e "$TESTACTS/$SSOTSTORE" ] || { echo '[]'; return 0; }
   jq -cse "$SSOTSTOREOK"' | [.findings[] | select(.status | '"$SSOTHELD"') | .pairId] | unique' "$TESTACTS/$SSOTSTORE" 2>/dev/null
 }
 
-# Held statuses ({<pairId>: <status>}) for the given pairIds JSON array (Dismissed, Filed, Landed or Verified) from
+# Held statuses ({<pairId>: <status>}) for the given pairIds JSON array (Verified blocks only filing) from
 # $TESTACTS/ssot/findings.json ({} when no store exists). Scoping to active pairIds keeps prompts and argv bounded.
 # Fails on unreadable store.
-ssotgone() { # <pairIds json array>
+ssotgone() { # <pairIds json array> [file]
   [ -e "$TESTACTS/$SSOTSTORE" ] || { echo '{}'; return 0; }
-  jq -cse --argjson ids "$1" "$SSOTSTOREOK"' | ($ids | arrays // [] | map(strings | {key: ., value: true}) | from_entries) as $want
-    | [.findings[] | select($want[.pairId] and (.status | '"$SSOTHELD"'))
+  jq -cse --argjson ids "$1" --arg mode "${2:-scan}" "$SSOTSTOREOK"' | ($ids | arrays // [] | map(strings | {key: ., value: true}) | from_entries) as $want
+    | [.findings[] | select($want[.pairId] and (.status | '"$SSOTHELD"' or ($mode == "file" and . == "Verified")))
       | {key: .pairId, value: .status}] | from_entries' "$TESTACTS/$SSOTSTORE" 2>/dev/null
 }
 
@@ -316,10 +316,10 @@ ssotend() { # <text file> <the record> <state>
 }
 
 # Persist verified findings into $TESTACTS/ssot/findings.json under $TESTACTS/ssot/findings.lock. Holds watermarkSha on
-# truncated runs and --area runs. Never auto-closes omitted findings and never overwrites non-Open lifecycle states.
+# truncated runs and --area runs. Refresh Open findings and reopen Verified ones without the old landing references.
 # Sets caller's ssotwh to true when watermarkSha was held, false when advanced. Returns 3 if stopped before write.
 ssotstore() { # <the record> <proposals json> <coverage json>
-  local id sha area trunc old adv='' now lock f=$TESTACTS/$SSOTSTORE cur new rc=1
+  local id sha area trunc old adv='' now lock f=$TESTACTS/$SSOTSTORE cur new rc=1 verified prior reopen=''
   ssotwh=true
   id=$(jq -r '.id | strings' <<<"$1") && sha=$(jq -r '.commit | strings' <<<"$1") || return 1
   area=$(jq -r '.area | strings' <<<"$1" 2>/dev/null) || area=''
@@ -336,7 +336,21 @@ ssotstore() { # <the record> <proposals json> <coverage json>
         adv=$sha ssotwh=false
       fi
     fi
-    if new=$(jq -c --slurpfile p <(printf '%s' "$2") --arg id "$id" --arg sha "$sha" --arg t "$now" --arg w "$adv" --arg a "$area" --argjson cov "${3:-null}" '
+    # A judge pinned before verification can finish after it. Only descendants can show a recurrence.
+    verified=$(jq -r --slurpfile p <(printf '%s' "$2") '
+      INDEX($p[0].findings[]; .pairId) as $hits
+      | [.findings[] | select(.status == "Verified" and $hits[.pairId]) | .verifiedSha] | unique[]
+      | if test("^[0-9a-f]{40,64}$") then . else error("invalid verifiedSha") end' <<<"$cur") || { exec {lock}>&-; return 1; }
+    while IFS= read -r prior; do
+      [ -n "$prior" ] && [ "$prior" != "$sha" ] || continue
+      if git -C "$MAIN" merge-base --is-ancestor "$prior" "$sha"; then
+        reopen+="$prior "
+      elif [ "$?" != 1 ]; then
+        exec {lock}>&-
+        return 1
+      fi
+    done <<<"$verified"
+    if new=$(jq -c --arg reopen "$reopen" --slurpfile p <(printf '%s' "$2") --arg id "$id" --arg sha "$sha" --arg t "$now" --arg w "$adv" --arg a "$area" --argjson cov "${3:-null}" '
       $p[0] as $prop
       | .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov
       | (if $w != "" then .watermarkSha = $w else . end)
@@ -344,10 +358,10 @@ ssotstore() { # <the record> <proposals json> <coverage json>
       | reduce ($prop.findings | arrays // [])[] as $n (.;
           ($n + {area: (if $a == "" then null else $a end), scanId: $id, scanSha: $sha, card: ($cs[$n.pairId] // null), writtenAt: $t}) as $base
           | (.findings | map(.pairId) | index($n.pairId)) as $i
-          | if $i == null then
-              .findings += [$base + {status: "Open", dismissReason: null, dismissedAt: null, restoredAt: null,
+          | if $i == null or (.findings[$i] | .status == "Verified" and (.verifiedSha | IN($reopen | split(" ")[]))) then
+              .findings[$i // (.findings | length)] = ($base + {status: "Open", dismissReason: null, dismissedAt: null, restoredAt: null,
                 filedIssue: null, filedIssues: [], landedSha: null, landedAt: null,
-                verifiedSha: null, verifiedAt: null, verifyReason: null}]
+                verifiedSha: null, verifiedAt: null, verifyReason: null})
             elif .findings[$i].status == "Open" then
               .findings[$i] |= (. + $base)
             else . end)' <<<"$cur"); then
@@ -370,7 +384,7 @@ ssotstopok() { # <id>
 ssotheld() { # <cards json>
   local pids g
   pids=$(jq -c '[.[] | (.pairId | tostring)] | unique' <<<"$1" 2>/dev/null) || return 1
-  g=$(ssotgone "$pids") && [ -n "$g" ] || return 1
+  g=$(ssotgone "$pids" file) && [ -n "$g" ] || return 1
   jq -r --argjson g "$g" '[.[] | (.pairId | tostring) as $p | $g[$p] as $s | select($s != null)
     | if $s == "Dismissed" then "card \(.n) is for finding \($p), which the owner dismissed"
       else "card \(.n) is for finding \($p), which is already \($s)" end] | join("; ")' <<<"$1"
@@ -626,7 +640,7 @@ ssotverify() { # verify [<pairId>]
       || { echo "conveyor: SSOT finding $target is $(jq -r .status <<<"$item"), not Landed; nothing verified" >&2; return 2; }
     items=("$item")
   else
-    mapfile -t items < <(jq -c '.findings[] | select(.status == "Landed")' <<<"$cur")
+    mapfile -t items < <(jq -c '.findings[] | select(.status | IN("Landed", "Still present", "Could not verify"))' <<<"$cur")
     [ ${#items[@]} -gt 0 ] || { echo "No landed SSOT findings to verify."; return 0; }
   fi
   head=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || head=''

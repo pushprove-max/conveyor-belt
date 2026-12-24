@@ -717,9 +717,11 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
   `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]` runs the SSOT drift pre-scanner off the
-  queue lock, drops candidate groups whose pairs are already dismissed, filed, landed or verified before batching, and
+  queue lock, drops candidate groups whose pairs are already dismissed, filed or landed before batching, and
   judges remaining open candidate groups across sequential bounded waves under one read-only run. At 0 open candidates
-  it finishes with no model call. Verified findings pass pinned-commit quote, non-overlap, production-file, `## Done
+  it finishes with no model call. A `Verified` pair returns to `Open` if an audit finds it again on a descendant
+  of the commit that passed verification.
+  Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
   `testactions/ssot/findings.json`. Truncated, stopped or failed runs hold the watermark and do not store partial
   waves. Unreviewed findings never go into card build prompts.
@@ -756,7 +758,8 @@ Tests:
 - `ssot-audit verify [<pair id>]` checks landed SSOT findings on the default branch and marks each one `Verified`,
   `Still present` or `Could not verify`. For `Verified`, the detector must check both original symbols in their files
   and find no match. If a symbol moves, the area disappears or a scan limit prevents the check, the finding shows
-  `Could not verify` and the reason. Omitted findings are never closed automatically.
+  `Could not verify` and the reason. Without a pair id, the command checks `Landed` findings and retries those marked
+  `Still present` or `Could not verify`. Omitted findings are never closed automatically.
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
   `suiteAtOnce` (`conveyor/README.md`, Test actions).
