@@ -55,6 +55,24 @@ t_reviewcachefirst() {
     || fail "judge first requests: $(st 'select(.step == "judge")')"
 }
 
+# A review lost its sign-in after spending tokens, but the last error never reached the pause or resume record.
+t_reviewrefresh() {
+  setup '[]'
+  : > "$STUB/codex-answer"
+  echo 1 > "$STUB/codex-rc"
+  printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":7}}' \
+    '{"type":"turn.failed","error":{"message":"Your access token could not be refreshed. Please sign in again."}}' > "$STUB/codex-usage"
+  fx_in 'w=$CARDS/c7-7
+    git -C "$MAIN" worktree add -q --detach "$w" || exit 1
+    rc=0
+    REVIEW_TIMEOUT=60 codexreview "$w" brief instructions cx-1 low || rc=$?
+    [ "$rc" = 2 ]'
+  [ "$RC" = 0 ] && grep -q '^the Codex sign-in was refused' "$T/$CASE/run.out" \
+    && jq -e '.start.signin and .start.seat == "reviewer"' "$T/$CASE/cards/c7-7.spent" >/dev/null \
+    && jq -e '.mode == "pause" and .signin != null' "$ST/control.json" >/dev/null \
+    || fail "Codex review did not pause for sign-in: $(cat "$T/$CASE/run.out")"
+}
+
 # A recovered disconnect blocked a completed build. Only a later completion clears a reconnect.
 t_codexreadreconnect() {
   local reconnect='{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion)"}'

@@ -564,8 +564,9 @@ the API with your key. It shows each route that it checked. A route that fails i
 offered. Each role is offered only the routes of its own CLI. When a role has more than its CLI's own login, setup
 asks which route it uses, the builder (`--builder-route`) and the reviewer (`--reviewer-route`):
 
-- `fallback`: the role's sessions run on the CLI's own login. When that login fails before the session starts its
-  work, the same step runs again at once on the second route. When a CLI has both a proxy and the API, setup also
+- `fallback`: the role's sessions run on the CLI's own login first. If that login fails before work starts,
+  Conveyor runs the step again at once on the second route. It also retries a Codex build, fix or review if
+  Codex loses its sign-in during the work. When a CLI has both a proxy and the API, setup also
   asks which of the two is the second route (`--fallback-route proxy` or `--fallback-route api`).
 - `proxy`: the role's sessions always run through the proxy. When more than one proxy works for the CLI, setup asks
   which one (`--claude-proxy`, `--codex-proxy`, with the proxy's base URL as setup shows it).

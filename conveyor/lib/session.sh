@@ -489,7 +489,7 @@ stopped() { # <card> <issue>
 # "API Error: 429" in plain words, and that is an error as an event is. Only Codex's words name a status after the
 # word "status": a Claude session's result is the card's own words too, and "expected status 500, got 200" is a failed test, not an outage. An OpenCode session's or review's (codex false) are its last error event, {type: "error", error: {type, message, status}} (status the provider's HTTP status): its message (else its type), after "API Error: Connection error: " when its type is provider.transport (the connection was lost, timed out or never made, as in "Connection lost while reading the response", whatever status it names: one lost after a 200 came names that 200), else after "API Error: <status>" when the event names a status as a number, so a 429, a 5xx or a lost connection is read as Claude's is, and an overloaded or connection-reset message as Claude's words are; the status is the event's own field, never the model's words. An agy session's or review's (codex false) are its last result event's, {event: "result", result: {status, error}}, read as a Claude result, an error one when its status is ERROR: its error (a text, or the message of an object). That error is agy's own words, never the model's answer, so a 429 or a 5xx it names (a number code, status or statusCode of an object, else a word of the text) comes after "API Error: <status>", as an OpenCode status does.
 APISAID='([inputs | select(test("\\S")) | (fromjson? // {type: "plain", message: .}) | objects | if .event == "result" and (.result | type) == "object" then .result.error as $x | ((if ($x | type) == "object" then $x.message else $x end | strings) // "") as $t | ((if ($x | type) == "object" then [$x.code, $x.status, $x.statusCode] | map(numbers | tostring) | first else null end) // ($t | capture("\\b(?<c>429|5[0-9][0-9])\\b") | .c) // null) as $c | {type: "result", is_error: (.result.status == "ERROR"), result: (if $c != null and ($c | test("^(429|5[0-9][0-9])$")) then "API Error: " + (if $t | startswith($c) then $t else "\($c) \($t)" end) else $t end)} else . end
-    | select(.type | if $codex then IN("error", "turn.failed", "plain") else IN("result", "error") end)] | last) as $r
+    | select(.type | if $codex then IN("error", "turn.failed") or (. == "plain" and ($ARGS.named.eventsOnly | not)) else IN("result", "error") end)] | last) as $r
   | if $r == null then (if $codex then empty else $e end) elif $r.type == "result" then $r | select(.is_error == true) | .result
     elif $r.type == "turn.failed" then $r.error.message elif $r.type == "plain" then $r.message else $r.message // ($r.error | objects | (.message // .type | strings) as $m | ([.status] | map(numbers) | first) as $c | if .type == "provider.transport" then "API Error: Connection error: \($m)" elif $c != null then "API Error: \($c) \($m)" else $m end) end | strings'
 APISTATUS='def apistatus($codex): if test("API Error\\W{1,3}403\\b") then (if test("cloudflare|attention required"; "i") then "403 Cloudflare" else empty end)
@@ -497,6 +497,13 @@ APISTATUS='def apistatus($codex): if test("API Error\\W{1,3}403\\b") then (if te
       // (if test("overloaded"; "i") then "overloaded" elif test("ECONNRESET|connection (reset|error)|socket hang up"; "i") then "connection reset"
         elif test("(^|\\n)You.ve hit your\\b[^\\n]{0,40}\\blimit\\b") then "429" else empty end)) end;'
 APIERROR=$APISTATUS$APISAID' | apistatus($codex)' # apistatus: the API error one such text names (APIERROR's; each refusal's in perf_streamread, lib/perf.sh)
+
+# Only an error event belongs on the reason's first line. Plain output and stderr can name an API status alone.
+sessionerror() { # <cli> <output file>
+  local codex=false
+  [ "$1" != codex ] || codex=true
+  jq -rRn --argjson codex "$codex" --argjson eventsOnly true --arg e '' "$APISAID"' | gsub("[[:cntrl:]]+"; " ")' "$2"
+}
 APIERR=${STATE%/*}/apierror
 # A usage limit's reset (limitreset()), the time until which no try starts, is kept twice: as APIERR's second line,
 # which the engine before APIRESET reads and keeps (a card on it, turnrestart() adopts such cards, marks and reads its
@@ -832,53 +839,31 @@ session1() {
   [ -z "$ue" ] || { [ "$agent" != claude ] || routedone 1; echo "its build ended with exit 0, no reply and no change: not resumed, as its tries spent all that its dollar limit left"; return 1; }
   # An exit the shell lost (wl) is the shell's 127, not the CLI's: no cause of a CLI that never began is read from it.
   # Bug: a session that did work and reported no usage or turns was blocked as "not installed", with no shell message.
-  if [ -z "$nout" ] && [ -z "$wl" ] && nostart "$rc" "$f" "$1.out" "$1.err" "$agent" "$model" "$role" "$([ "$agent" != claude ] || printf '%s' "$ACCT")" "$1"; then
+  local event=''
+  [ "$rc" = 0 ] || event=$(sessionerror "$agent" "$1.out") || { echo "could not read the $agent error event ($(exitsaid "$rc" "$BUILD_TIMEOUT"))"; return 1; }
+  if [ -z "$nout" ] && [ -z "$wl" ] && nostart "$rc" "$f" "$1.out" "$1.err" "$agent" "$model" "$role" "$([ "$agent" != claude ] || printf '%s' "$ACCT")" "$1" "$event"; then
     jq -c --argjson s "$NOSTART_START" '. + {start: $s}' "$1.spent" > "$1.spent.new" && mv -f "$1.spent.new" "$1.spent"; [ -z "$cs" ] || NOSTART_WHY=${NOSTART_WHY%%$'\n'*}$cs$'\n'${NOSTART_WHY#*$'\n'} # cs on its first line, the reason
     [ "$agent" != claude ] || routedone 0
     # Its subscription login failed and the proxy is its role's fallback: the same step at once through the proxy.
     if proxyfallback "$agent"; then
-      s=$NOSTART_WHY; f=$(PROXY_NOW=1 session1 "$@") && { printf '%s\n' "$f"; return 0; }
-      bothsaid "$s" "$f"; return 1
+      retryspent "$(<"$1.spent")" "$NOSTART_WHY" session1 "$@"
+      return
     fi
     signinstop "${3:-build}"; printf '%s\n' "$NOSTART_WHY"; return 1
   fi
   [ "$agent" != claude ] || routedone 1
-  [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)%s\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")" "$cs"; fi; [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; cliwords "$(tail -n 60 "$1.err")"; return 1; } # ws: watch()'s own wait, whose words reach no .err, on every CLI
+  [ $rc = 0 ] || { event=$(cliwords "$event")
+    if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1" "$event"; else printf 'session failed (%s)%s%s\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")" "${event:+: $event}" "$cs"; fi
+    [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; cliwords "$(tail -n 60 "$1.err")"; return 1; } # ws: watch()'s own wait, whose words reach no .err, on every CLI
   [ -z "$nout" ] || { : > "$1.out.noout"; printf 'the model call returned no output (%s, %s, 0 output tokens, no reply)\n' "$agent" "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; return 1; }; jq -er '.cause | strings | "session did not end clean: \(.)"' <<<"$f" 2>/dev/null || echo "session ended with an error result, or with no result"; return 1 # nout: above; cause: why SESSIONREAD's ok is false, with the event; a reader that gives none (Codex, OpenCode) keeps the general text
 }
 # The exit of a session or review as its reason says it: the timeout is named only when the exit is the timeout's (124).
 exitsaid() { if [ "$1" = 124 ]; then echo "exit 124, the ${2}s timeout"; else echo "exit $1"; fi; } # <exit> <timeout in seconds>
-# The routes of a session (proxyroute()): a step's fields with the route it
-# took (subscription or proxy) when a proxy is set for its CLI; as they are when none is.
-routed() { jq -c --arg r "$(proxyroute "${2:-claude}")" 'if $r == "" then . else . + {route: $r} end' <<<"$1"; } # <the step's fields> [cli]
-# The state of each route as the last Claude session or review on it found it, for the Board's Health (health()):
-# {subscription: {state, at}, proxy: {state, at}}, state works, expired, not set (its login failed: nostart()'s
-# NOSTART_LOGIN) or fails (the proxy's), in ROUTES (control.sh). Written whole beside its place and moved in.
-routeset() { # <subscription|proxy> <state>
-  local t=$ROUTES.$BASHPID
-  { cat "$ROUTES" 2>/dev/null || echo null; } | jq -c --arg r "$1" --arg s "$2" 'if type == "object" then . else {} end | .[$r] = {state: $s, at: (now | todate)}' > "$t" 2>/dev/null \
-    && mv -f "$t" "$ROUTES" || rm -f "$t"
-}
-# After a Claude session or review: <0> when nostart() named why it never began its work, else <1>. The route it took
-# works, or it failed: through the proxy, for any cause (a proxy that is stopped refuses the connection, which is no
-# login cause); on the subscription, only when its login failed (NOSTART_LOGIN), as another cause says nothing of it.
-routedone() { # <0|1>
-  local r; r=$(proxyroute); r=${r:-subscription}
-  if [ "$1" != 0 ]; then routeset "$r" works
-  elif [ "$r" = proxy ]; then routeset proxy fails
-  elif [ -n "$NOSTART_LOGIN" ]; then routeset subscription "$NOSTART_LOGIN"; fi
-}
-# Whether a session or review whose start failed (nostart()) runs again at once through the proxy: its
+. "$HERE/lib/sessionroutes.sh" || exit 1
+# Whether a session or review whose login failed (nostart()) runs again at once through the proxy: its
 # login failed on the subscription, and the proxy set for its CLI is its role's fallback (proxyrole()).
 proxyfallback() { # [cli]
   [ -n "$NOSTART_LOGIN" ] && [ -z "${PROXY_NOW:-}" ] && [ "$(proxyrole "${1:-claude}")" = fallback ]
-}
-# The reason of a step that failed on its subscription login and again through the fallback proxy: both causes on its
-# first line, then each one's words below it.
-bothsaid() { # <the subscription try's reason> <the proxy try's reason>
-  printf 'on the subscription login, %s; through the proxy, %s\n' "${1%%$'\n'*}" "${2%%$'\n'*}"
-  [[ $1 != *$'\n'* ]] || printf '%s\n' "${1#*$'\n'}"
-  [[ $2 != *$'\n'* ]] || printf '%s\n' "${2#*$'\n'}"
 }
 # A failed session's or review's own error words, whatever its CLI: its error results (Claude: the error's code, such
 # as authentication_failed, and its text; agy: the error of a result whose status is ERROR, its text or its message), its error and turn.failed events (Codex, OpenCode) and the lines that are no
@@ -921,9 +906,9 @@ cliwords() { # <text>
   else printf '%s\n' "$words" | H=$hits awk 'BEGIN { n = split(ENVIRON["H"], l, "\n"); for (i = 1; i <= n; i++) if (split(l[i], p, ": ") >= 2) { sub(/^-:/, "", p[1]); bad[p[1] + 0] = p[2] } }
     { if (NR in bad) print "[a line left out: " bad[NR] "]"; else print }'; fi
 }
-# A session or review that failed (its exit not 0 and not the timeout's 124) with no turn past its first and no token
-# never began its work: its CLI stopped before it (not logged in, a model this account does not have, a settings
-# error, a kill). Sets NOSTART_WHY to its reason: the cause, named from its exit (137 or 143: a signal ended it, on any
+# A failed session or review (exit other than 0 or 124) with no turn past its first and no token stopped before work.
+# A Codex sign-in refusal in the last error event also counts after work began. A hardware key request stays blocked.
+# Sets NOSTART_WHY to its reason: the cause, named from its exit (137 or 143: a signal ended it, on any
 # route) or else from the CLI's own words (a session through a proxy or the
 # API: that route at its base URL, never a sign-in to it), its exit and what to do; under it those words (NOSTARTSAID,
 # then the last lines of its stderr) as cliwords() keeps them. Sets NOSTART_START to the seat (builder or reviewer),
@@ -934,11 +919,18 @@ cliwords() { # <text>
 # run, for the pause (signinstop()); NOSTART_START then has signin: true, so a resume puts the card back
 # (signinback(); a check session, startagain(), puts back a card of issue 0 blocked for any other cause; a Tests page
 # card stays blocked, as startonce() refuses it). Else empty.
-nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <model> <builder|reviewer|fix|testFix> <account, "" for the default login> <worktree>
-  local raw words cause todo n p px c=${9##*/}
+nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <model> <builder|reviewer|fix|testFix> <account, "" for the default login> <worktree> [last session error]
+  local raw words cause todo n p px c=${9##*/} refused='' last=${10:-}
   NOSTART_LOGIN='' NOSTART_SIGNIN=''
   [ "$1" != 0 ] && [ "$1" != 124 ] && [ ! -e "$9.stalled" ] || return 1
-  jq -e '([.tokens // {} | .[] | numbers] | add // 0) == 0 and (.stats.turns // 0) <= 1' <<<"$2" >/dev/null 2>&1 || return 1
+  # Codex can lose its login after work starts. A hardware key challenge must stay blocked even on the first turn.
+  if [ "$5" = codex ]; then
+    case ${last,,} in
+      *"hardware key"*) return 1 ;;
+      *"access token could not be refreshed"*|*"please sign in again"*) refused=1 ;;
+    esac
+  fi
+  [ -n "$refused" ] || jq -e '([.tokens // {} | .[] | numbers] | add // 0) == 0 and (.stats.turns // 0) <= 1' <<<"$2" >/dev/null 2>&1 || return 1
   raw=$( { jq -rRn "$NOSTARTSAID" "$3" 2>/dev/null; tail -n 20 "$4" 2>/dev/null; } | tr -d '\000')
   words=$(cliwords "$raw")
   # Name the proxy or API by CLI for Antigravity and OpenCode, by base URL for Claude and Codex.
@@ -960,9 +952,10 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
   elif [ "$1" = 127 ] || grep -Eqi "(^|[^a-z])$5: (command )?not found" <<<"$raw"; then
     cause="the $5 CLI is not installed"; todo="install it, or set the $7 to a CLI this host has (conveyor.sh control, or Rules on the Board)"
   elif [ "$5" = opencode ] && grep -qF 'Variant unavailable' <<<"$raw"; then cause="OpenCode has no effort of the $7's for the model $6 (Variant unavailable)"; todo="set the $7 to another effort, or Default effort (conveyor.sh control, or Rules on the Board)" # OpenCode's provider.no-route error: the model has no variant of the seat's effort (its words below name it); not tried at another effort
-  elif grep -Eqi "$LOGINSAID" <<<"$raw"; then
+  elif [ -n "$refused" ] || grep -Eqi "$LOGINSAID" <<<"$raw"; then
     NOSTART_LOGIN='not set'; ! grep -Eqi 'expired|refresh|revoked|refused' <<<"$raw" || NOSTART_LOGIN=expired
-    if grep -Eqi 'expired|refresh' <<<"$raw"; then cause=expired
+    if [ -n "$refused" ]; then cause='was refused'
+    elif grep -Eqi 'expired|refresh' <<<"$raw"; then cause=expired
     elif grep -Eqi 'revoked|refused|invalid|unauthori[sz]ed|denied' <<<"$raw"; then cause='was refused'; else cause='is missing'; fi
     if [ -n "$px" ]; then
       # Through a proxy or the API: their refusal, never a sign-in to the route, which has none.
