@@ -149,7 +149,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         env_prefix = shlex.join(lane_env_args(os.path.realpath(api)))
         for cli, expect_cmd in (
             ('claude', 'claude --permission-mode auto'),
-            ('codex', 'codex --approve-for-me'),
+            ('codex', 'codex --approve-for-me -c sandbox_workspace_write.network_access=true'),
             ('opencode', 'opencode --auto'),
             ('antigravity', 'agy --mode auto'),
             ('shell-local', shlex.join(['sh', '-c', 'exec "${SHELL:-/bin/sh}" -l'])),
@@ -439,7 +439,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
 
         for cli, model, effort, want_cmd in (
             ('claude', 'claude-opus-5-5', 'high', 'claude --model claude-opus-5-5 --effort high --permission-mode auto'),
-            ('codex', 'cx-build', 'high', "codex -m cx-build -c 'model_reasoning_effort=\"high\"' --approve-for-me"),
+            ('codex', 'cx-build', 'high', "codex -m cx-build -c 'model_reasoning_effort=\"high\"' --approve-for-me -c sandbox_workspace_write.network_access=true"),
             ('opencode', 'opencode:p/m', 'low', "opencode -m 'p/m#low' --auto"),
             ('antigravity', 'gemini-4-neon', 'high', 'agy --model gemini-4-neon-high --mode auto'),
             ('antigravity', 'gemini-plain', 'max', 'agy --model gemini-plain --effort max --mode auto'),
@@ -781,7 +781,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         fast_cases = (
             ('claude', 'auto', 'claude --permission-mode auto'),
             ('claude', 'yolo', 'claude --permission-mode bypassPermissions'),
-            ('codex', 'auto', 'codex --approve-for-me'),
+            ('codex', 'auto', 'codex --approve-for-me -c sandbox_workspace_write.network_access=true'),
             ('codex', 'yolo', 'codex --dangerously-bypass-approvals-and-sandbox'),
             ('opencode', 'auto', 'opencode --auto'),
             ('opencode', 'yolo', 'opencode --auto'),

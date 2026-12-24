@@ -21,8 +21,7 @@ lanefetch() { # <worktree> <main checkout>
   git -C "$2" remote get-url "$r" >/dev/null 2>&1 || { lanestay "$w" "the pack's remote $r is no remote of this repository"; return 1; }
   # The reason goes to a file, not a pipe: a child the fetch leaves (ssh) cannot hold the start up after the limit.
   e=$(mktemp) || { lanestay "$w" "no temp file could be made"; return 1; }
-  # In the main checkout, which shares the lane's objects and remote branches: the fast lane's own config refuses
-  # every transport (lib/lane.sh laneseal), and that refusal stays.
+  # Fetch in the main checkout so even a local remote works. Both worktrees share objects and remote branches.
   GIT_TERMINAL_PROMPT=0 timeout 20 git -C "$2" fetch -q --no-tags "$r" "+refs/heads/$b:refs/remotes/$r/$b" < /dev/null > /dev/null 2> "$e"; rc=$?
   if [ "$rc" = 124 ]; then lanestay "$w" "the fetch from $r took over 20 s"
   elif [ "$rc" != 0 ]; then why=$(sed -n '/[^[:space:]]/{p;q;}' "$e" 2>/dev/null); lanestay "$w" "${why:-git fetch from $r exited $rc}"

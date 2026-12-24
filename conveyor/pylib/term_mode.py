@@ -10,6 +10,8 @@ _MODE_SET: frozenset[str] = frozenset(TERM_MODES)
 # or --bare; Conveyor's guard hooks stay active in both modes.
 # - claude (2.1.353): --permission-mode auto | bypassPermissions (keeps --settings and hooks active).
 # - codex (0.179.0): --approve-for-me (auto, fast lane) or --dangerously-bypass-approvals-and-sandbox (yolo).
+#   --approve-for-me runs commands in the workspace-write sandbox, which has no network unless it is turned on: the
+#   fast lane has the web (the owner, 2026-12-23), so auto turns it on.
 #   In the research lane (--sandbox danger-full-access is already set for research-bash, and codex rejects
 #   --approve-for-me together with --sandbox), auto uses -c approvals_reviewer="auto_review" (lib/control.sh).
 # - opencode (v2.6.4): --auto is the only interactive permission flag; it preserves explicit denies and guard plugins.
@@ -17,7 +19,7 @@ _MODE_SET: frozenset[str] = frozenset(TERM_MODES)
 _CLI_MODE_ARGS: dict[tuple[str, str], tuple[str, ...]] = {
     ("claude", "auto"): ("--permission-mode", "auto"),
     ("claude", "yolo"): ("--permission-mode", "bypassPermissions"),
-    ("codex", "auto"): ("--approve-for-me",),
+    ("codex", "auto"): ("--approve-for-me", "-c", "sandbox_workspace_write.network_access=true"),
     ("codex", "yolo"): ("--dangerously-bypass-approvals-and-sandbox",),
     ("opencode", "auto"): ("--auto",),
     ("opencode", "yolo"): ("--auto",),

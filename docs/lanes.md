@@ -6,8 +6,9 @@ A lane is a worktree of the project for work outside the belt.
 lane later with its `create` command, below. A lane that is already there stays as it is. A lane runs on the project's
 engine and reads the main checkout's `.conveyor/project.json`, whatever commit the lane is at.
 
-- **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it. The fast
-  lane never pushes. `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
+- **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it.
+  Git can read from remotes over HTTPS, SSH and `git://`. The lane never pushes. Codex can use the network in Auto mode.
+  `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
   card, reviewed and tested as any card is. `lane fast reset` sets the lane to main once that card has landed. Only the
   owner can land and reset: both refuse in a Foreman session and inside a card.
 - **Research lane**, read-only. `conveyor.sh lane research create` makes the worktree and prints the command to
