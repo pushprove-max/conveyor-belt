@@ -10,6 +10,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart(), cxwarm(), cxhooks()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # occlis() keeps model discovery diagnostics out of the refusal's first line.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
 
 # Bugs: a Codex builder model is run on Claude Code, or Codex is not given the card's prompt or the guard hook of the
@@ -238,6 +239,7 @@ t_codexapi() {
 # went into the reason's first line.
 t_codexapiwords() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  occlis null
   # shellcheck disable=SC2016 # expanded in the codex stub
   printf '%s\n' 'echo x >> "$STUB/cx-tries"; echo "{\"type\":\"thread.started\",\"thread_id\":\"th-7\"}"' \
     'echo "{\"type\":\"error\",\"message\":\"exceeded retry limit, last status: 429 Too Many Requests at https://demo:pw123@example.com/\"}"' \
@@ -271,6 +273,7 @@ t_codexapiproxy() {
 # of the fifth refusal names the status alone.
 t_codexapiswitch() {
   cxsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; seatset model m claude
+  occlis null
   # shellcheck disable=SC2016 # expanded in the claude stub
   echo 'echo x >> "$STUB/cl-tries"; echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 529 Overloaded\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}"; exit 1' > "$STUB/build"
   # shellcheck disable=SC2016 # expanded in the codex stub
