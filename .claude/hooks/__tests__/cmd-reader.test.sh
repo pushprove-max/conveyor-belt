@@ -86,6 +86,18 @@ check "arithmetic shift << does not open a heredoc" \
   'echo $((1 << 2)); npm install left-pad'
 
 # Shells, eval, ssh, su, and wrappers recurse into command text.
+check "an unfamiliar launcher must pass stdin to bash" \
+  "cmd:taskset|-c|0|bash ;; cmd:npm|install|left-pad ;; cmd:bash" \
+  "taskset -c 0 bash <<'END'
+npm install left-pad
+END"
+for script in 'bash retry.sh' 'python3 retry.py'; do
+  check "$script must pass stdin to ssh" \
+    "cmd:systemctl|--user|restart|conveyor-machine.service ;; cmd:${script/ /|}|ssh|devhost" \
+    "$script ssh devhost <<'END'
+systemctl --user restart conveyor-machine.service
+END"
+done
 check "bash -c recurses into quoted command" \
   "cmd:npm|install|left-pad" \
   'bash -c "npm install left-pad"'

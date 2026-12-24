@@ -26,6 +26,12 @@ run() { jq -cn --arg c "$1" --arg d "$T" '{tool_name:"Bash", tool_input:{command
 Q="'"
 NOTE="setup${Q}s pip install into the virtualenv"
 
+# A label or search term was mistaken for the program reading the note.
+for reader in 'gh issue create --title note --label ssh --body-file -' 'grep -c bash'; do
+  check "$reader reads a note" rc=0 "$(run "$reader <<'END'
+npm install left-pad
+END")"
+done
 # Bug: a tab between `<<` and the quoted end word read no end word, so the note was read as code and blocked.
 check "a note opened with a tab before its quoted end word passes" rc=0 "$(run "mkdir -p d && cat > d/n.md <<	${Q}EOF${Q}
 $NOTE

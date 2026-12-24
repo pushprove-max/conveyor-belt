@@ -34,6 +34,7 @@ my $MAX_DEPTH = 16;
 my %SHELLS = map { $_ => 1 } qw(bash sh dash zsh ksh ash csh tcsh fish);
 my %INTERPS = map { $_ => 1 } qw(python python2 python3 node nodejs perl ruby php osascript);
 my %KEYWORDS = map { $_ => 1 } qw(if then else elif fi do done while until !);
+my $keyword = join "|", keys %KEYWORDS;
 
 sub is_interp {
   return $INTERPS{$_[0]} || $_[0] =~ /^python[23]\.\d+$/;
@@ -211,7 +212,7 @@ sub find_matching_paren {
       } elsif ($c eq "\n" && @hd) {
         $i = $read_hd->($i + 1) - 1;
       } elsif ($c eq "c" && substr($t, $i, 5) =~ /^case\s/
-               && substr($t, $start, $i - $start) =~ /(?:^|[\n;|&(])[ \t]*\z/) {
+               && substr($t, $start, $i - $start) =~ /(?:^|[\n;|&(])[ \t]*(?:(?:$keyword|\{)[ \t]+)*\z/) {
         push @cases, $depth;
       } elsif (@cases && $c eq "e" && $prev =~ /[\s;]/ && substr($t, $i, 5) =~ /^esac\b/) {
         pop @cases;

@@ -2609,7 +2609,8 @@ runs. This includes commands sent through `eval` or `ssh`, piped to a shell or w
 the same call.
 
 `machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
-in a here-document. It refuses the restart if you send that command to a shell or through `ssh`.
+in a here-document or print it with Python. It refuses the restart if you send that command to a shell
+or through `ssh`, even when you pass the `ssh` command to a script.
 
 When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a

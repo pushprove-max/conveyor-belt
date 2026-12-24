@@ -23,11 +23,12 @@ names() { grep -qF 'conveyor.sh machine-restart' <<<"$1" && echo yes || echo no;
 # Bug: a note that named the restart was read as a command. Only the shell runs the same input.
 restart='systemctl --user restart conveyor-machine.service'
 # A launcher hid the quoted command from the guard.
-for launcher in 'systemd-run --user bash -c' 'flock /tmp/l bash -c' 'sshpass -p x ssh devhost' 'su -lc'; do
+for launcher in 'systemd-run --user bash -c' 'flock /tmp/l bash -c' 'sshpass -p x ssh devhost' 'su -lc' \
+  'bash retry.sh ssh devhost' 'python3 retry.py ssh devhost'; do
   check "$launcher runs the restart" rc=2 "$(run "$launcher '$restart'" | tail -n 1)"
 done
 # With no command argument the login shell reads its commands from stdin.
-for shell in 'sudo -i' 'sudo -s' 'su -'; do
+for shell in 'sudo -i' 'sudo -s' 'sudo -iu deploy' 'sudo -su deploy' 'su -' 'flock /tmp/l bash'; do
   check "$shell runs the restart on stdin" rc=2 "$(run "$shell <<'END'
 $restart
 END" | tail -n 1)"
@@ -35,7 +36,16 @@ done
 # Interpreter searches and output were mistaken for process calls.
 check "perl searches for the restart" rc=0 "$(run "perl -ne 'print if /$restart/' README.md")"
 check "python prints the restart" rc=0 "$(run "python3 -c 'print(\"$restart\")'")"
+check "run in printed advice is data" rc=0 "$(run "python3 -c 'print(\"Do not run $restart\")'")"
+check "printed Markdown backticks are data" rc=0 "$(run "python3 -c 'print(\"\`$restart\`\")'")"
+check "Perl backticks execute the restart" rc=2 "$(run "perl -e '\`$restart\`'" | tail -n 1)"
 check "python runs the restart" rc=2 "$(run "python3 -c 'import os; os.system(\"$restart\")'" | tail -n 1)"
+# A label or search term was mistaken for the program reading the note.
+for reader in 'gh issue create --title note --label ssh --body-file -' 'grep -c bash'; do
+  check "$reader reads a note" rc=0 "$(run "$reader <<'END'
+$restart
+END")"
+done
 check "writing a restart to a file passes" rc=0 "$(run "cat >note <<'END'
 $restart
 END")"
@@ -141,6 +151,10 @@ check "a restart in a here-document after a comment that ends in <\\ is refused"
 # and the joined text made `<<<EOF`, though bash keeps the comment's line and joins the opener's two lines.
 check "a restart in a here-document whose split opener follows a comment that ends in <\\ is refused" rc=2 \
   "$(run "# <\\"$'\n'"<\\"$'\n'"<EOF cat"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+check "case after do must not close the substitution at the pattern" rc=2 \
+  "$(run 'cat <<END
+$(for i in 1; do case x in x) systemctl --user restart conveyor-machine;; esac; done)
+END' | tail -n 1)"
 # Indentation before case hid the pattern and its ) ended the substitution early.
 for indent in '' ' ' $'\n  '; do
   check "a restart in a case inside \$( ) in a here-document is refused" rc=2 \

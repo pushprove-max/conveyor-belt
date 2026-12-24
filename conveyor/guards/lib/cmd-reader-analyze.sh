@@ -162,6 +162,17 @@ sub analyze_cmd {
   return @cmd_outs;
 }
 
+# A script or unfamiliar launcher can pass quoted commands to a shell or ssh.
+sub analyze_launcher {
+  my ($args, $subs, $start, $depth, $stdin) = @_;
+  for my $i ($start .. $#$args) {
+    my $prog = basename_of($args->[$i]);
+    next unless $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
+    analyze_argv([@$args[$i..$#$args]], [@$subs[$i..$#$args]], $depth, $stdin);
+    last;
+  }
+}
+
 sub analyze_argv {
   my ($argv_ref, $subs_ref, $depth, $stdin) = @_;
   $stdin //= [];
@@ -209,7 +220,7 @@ sub analyze_argv {
   }
 
   my %WRAP_VAL = (
-    sudo     => qr/^(-[ughpCDRTUrt]|--(?:user|group|host|prompt|close-from|chdir|chroot|command-timeout|other-user))$/,
+    sudo     => qr/^(-[AbEHikKnPSsv]*[ughpCDRTUrt]|--(?:user|group|host|prompt|close-from|chdir|chroot|command-timeout|other-user))$/,
     exec     => qr/^-a$/,
     nice     => qr/^(-n|--adjustment)$/,
     timeout  => qr/^(-[sk]|--(?:signal|kill-after))$/,
@@ -388,6 +399,7 @@ sub analyze_argv {
     }
     if (!$has_s && $i < @rest && $rest[$i] ne "-" && $rest[$i] ne "/dev/stdin") {
       run_script_if_written($rest[$i], "shell", $depth);
+      analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
     } else {
       run_text($_, $depth + 1, 1) for @$stdin;
     }
@@ -428,6 +440,7 @@ sub analyze_argv {
     }
     if ($i < @rest && $rest[$i] ne "-" && $rest[$i] ne "/dev/stdin") {
       run_script_if_written($rest[$i], $head, $depth);
+      analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
     } else {
       emit("code", $head, $_) for @$stdin;
     }
@@ -452,14 +465,18 @@ sub analyze_argv {
   run_script_if_written($argv[0], "shell", $depth);
   emit("cmd", @argv);
 
-  # An unfamiliar launcher can still pass a command to a shell or ssh.
-  return if $DATA_PRODUCERS{$head};
-  for my $i (0 .. $#rest) {
-    my $prog = basename_of($rest[$i]);
-    next unless $SHELLS{$prog} || $prog =~ /^(?:ssh|su|eval)$/;
-    analyze_argv([@rest[$i..$#rest]], [@rsubs[$i..$#rest]], $depth, $stdin);
-    last;
+  # Search terms, file names and issue labels are data. Unknown launchers may forward stdin.
+  return if $DATA_PRODUCERS{$head} || $head =~ /^(?:[ef]?grep|rg|cat|tee)$/;
+  if ($head eq "gh") {
+    my $i = 0;
+    while ($i < @rest) {
+      if ($rest[$i] =~ /\A(?:-R|--repo)\z/) { $i += 2 }
+      elsif ($rest[$i] =~ /\A(?:-R|--repo=).+/) { $i++ }
+      else { last }
+    }
+    return if $i < @rest && $rest[$i] =~ /\A(?:issue|pr)\z/;
   }
+  analyze_launcher(\@rest, \@rsubs, 0, $depth, $stdin);
 }
 
 sub written_inputs {
