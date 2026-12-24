@@ -212,26 +212,14 @@ def seatsof(c, n="", cat=CATALOG, pick="", picks=""):
 
 
 class SeatsInForce(unittest.TestCase):
-    def test_catalog_merges_reported_then_builtin_and_never_mixes_clis(self):
-        """Bug caught: catalog() dropped reported or built-in models, duplicated entries, included uninstalled CLIs,
-        or failed to fall back to MODELS0 when a CLI report was null/stale."""
-        m0 = json.dumps({"claude": ["claude-opus-5-6", "claude-haiku-5-5"], "codex": ["gpt-6.2-sol", "gpt-6.1-sol"],
-                         "antigravity": ["gemini-4-neon-high"]})
-        rep = json.dumps({"claude": None, "codex": ["gpt-new", "gpt-6.1-sol"], "opencode": ["prov/m", "bad"],
+    def test_catalog_only_offers_models_the_cli_reported(self):
+        """Bug caught: a dropped Codex model or an unreported Claude model returned from the built-in list."""
+        rep = json.dumps({"claude": None, "codex": ["gpt-new", "gpt-new"], "opencode": ["prov/m", "bad"],
                           "antigravity": ["gem-1", "bad slug"]})
-        got = json.loads(seats.catalog(rep, m0))
-        self.assertEqual(got, {
-            "claude": ["claude-opus-5-6", "claude-haiku-5-5"],
-            "codex": ["gpt-new", "gpt-6.1-sol", "gpt-6.2-sol"],
-            "opencode": ["opencode:prov/m"],
-            "antigravity": ["gem-1", "gemini-4-neon-high"],
+        self.assertEqual(json.loads(seats.catalog(rep)), {
+            "claude": [], "codex": ["gpt-new"], "opencode": ["opencode:prov/m"], "antigravity": ["gem-1"],
         })
-        # Stale/missing report falls back to MODELS0; uninstalled CLI is omitted.
-        got2 = json.loads(seats.catalog('{"claude": null, "codex": null}', m0))
-        self.assertEqual(got2, {"claude": ["claude-opus-5-6", "claude-haiku-5-5"], "codex": ["gpt-6.2-sol", "gpt-6.1-sol"]})
-        # Empty report (container mode) returns MODELS0 directly.
-        self.assertEqual(json.loads(seats.catalog("", m0)), json.loads(m0))
-        self.assertEqual(seats.catalog("[]", m0), "")
+        self.assertEqual(seats.catalog("[]"), "")
 
     def test_resolve_cli_uses_explicit_then_catalog_then_prefix(self):
         """Bug caught: resolve_cli() ignored explicit cli, catalogue membership, or prefix fallback."""
@@ -322,6 +310,16 @@ class SeatsInForce(unittest.TestCase):
         with self.assertRaisesRegex(seats.Refused, r"testFix names sol.*name its CLI"):
             seatsof({"testFix": {"model": "sol"}})
 
+    def test_another_effort_does_not_hide_a_dropped_antigravity_model(self):
+        """A surviving base name hid the loss of an effort, both in a slug and in a separate field."""
+        cat = json.dumps({**CATALOG, "antigravity": ["gemini-4-neon-low", "gemini-4-neon-high"]})
+        e = json.dumps({**EFFORTS, "antigravity": ["low", "high", "xhigh"]})
+        for model, effort in (("gemini-4-neon-xhigh", ""), ("gemini-4-neon", "xhigh"), ("gemini-4-neon", "high")):
+            c = {"model": {"cli": "antigravity", "model": model, "effort": effort}}
+            seat = json.loads(seats.settings(cat, json.dumps(c), e, cat))["builder"]
+            self.assertEqual((seat["model"], seat["effort"]), (model, effort))
+            self.assertEqual(seat.get("notReported"), None if effort == "high" else "not reported by antigravity")
+
     def test_an_antigravity_model_takes_the_efforts_agy_lists_it_with(self):
         """Bug caught: modelEfforts offered efforts agy does not list for an Antigravity model."""
         e = {**EFFORTS, "antigravity": ["low", "high", "xhigh", "max"]}
@@ -394,7 +392,7 @@ HARNESS = r'''
 R=$1 S=$2
 HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds HOST=$S/host.json
 eval "$(sed -n "/^PYMOD='/,/^import runpy/p" "$R/lib/records.sh")"
-for v in CAP0 CLINAMES MODELCAT MISSING MODELS0; do eval "$(awk -v v="$v" 'index($0, v "=") == 1 { on = 1 } on { print } on && (/^CAP0=/ || /'"'"'$/) { exit }' "$R/lib/paths.sh")"; done
+for v in CAP0 CLINAMES MODELCAT MISSING; do eval "$(awk -v v="$v" 'index($0, v "=") == 1 { on = 1 } on { print } on && (/^CAP0=/ || /'"'"'$/) { exit }' "$R/lib/paths.sh")"; done
 EFFORTS=$(jq -ce . "$R/lib/efforts.json") || exit 99
 eval "$(awk '/^acctdir\(\) \{/ { on = 1 } /^acctnames\(\)/ { on = 0 } /^acctenv\(\) \{/ { on = 1 } /^# <folder from acctenv>/ { on = 0 } on' "$R/lib/paths.sh")"
 . "$R/lib/control.sh" || exit 99
@@ -492,20 +490,10 @@ class Parity(Base):
         self.assertEqual([x[0] for x in got if x[1] != "0"], ["acctenv nobody", "presetget nope", "presetapply mine --version 1"])
 
     def test_default_seats_and_models_seed_use_claude_5_6(self):
-        """Bug caught: a new control record or MODELS0's Claude catalogue starts on
-        Claude 5.5 instead of 5.6, or drops 5.5 from the catalogue."""
+        """Bug caught: new control records started on Claude 5.5 instead of 5.6."""
         core = importlib.import_module("pylib.control.core")
         rec, _ = core.read(os.path.join(self.dir, "missing.json"), core.defaults(DEFAULTS), FACTS)
         self.assertEqual((rec["model"]["model"], rec["judge"]["model"]), ("claude-opus-5-6", "claude-opus-5-6"))
-        with open(os.path.join(CONVEYOR, "lib", "paths.sh"), encoding="utf-8") as f:
-            line = next(x.strip() for x in f if x.startswith("MODELS0='"))
-        models0 = line[len("MODELS0='"):-1]
-        seeded = json.loads(seats.catalog("", models0))
-        lst = seeded["claude"]
-        self.assertEqual(lst[0], "claude-opus-5-6", "MODELS0 claude seed")
-        self.assertIn("claude-opus-5-5", lst, "MODELS0 claude must keep opus 5.5")
-        self.assertLess(lst.index("claude-sonnet-5-6"), lst.index("claude-sonnet-5-5"),
-                        "MODELS0 claude sonnet order")
 
 
 if __name__ == "__main__":

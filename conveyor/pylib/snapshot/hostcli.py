@@ -7,18 +7,19 @@ import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
 import time
-import urllib.request
+from types import SimpleNamespace
 
+from .. import locks
 from ..control import routes, seats
 from ..control.core import Refused
 from ..control.jq import Fails
 from ..views import enc
 from . import healthin, records
 from .facts import PackError, readjson, readtext, writeatomic
-from .jqv import fromdate_or, isnum, loads, todate, unique
-
-ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}")
+from .jqv import fromdate_or, isnum, loads, todate
 
 
 class Host:
@@ -28,6 +29,8 @@ class Host:
     def __init__(self, f, control, seatcard=""):
         self.f, self.control, self.seatcard = f, control, seatcard
         self.report = None
+        self.faults = {}
+        self.read = {}
         self.catalog = None
         self._seats = None
 
@@ -38,22 +41,72 @@ class Host:
         return [c for c in self.f.clinames.split() if self.f.which(self.f.clibin.get(c, c))]
 
 
-def _run(f, args, timeout):
-    """args run with the caller's PATH (f.binpath, as installed() looks a CLI up): its stdout, None when it fails."""
+def _run(f, args, *, request=None, cwd=None, account=""):
+    env = {**os.environ, "PATH": f.binpath, "HOME": f.home}
+    if request:
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        if account:
+            folder = routes.folder(f.host, account, f.home)
+            if not folder:
+                raise ValueError(f"account {account} has no configDir in the host file")
+            env["CLAUDE_CONFIG_DIR"] = folder
     try:
-        r = subprocess.run(args, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout, check=False,
-                           env={**os.environ, "PATH": f.binpath})
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return r.stdout
+        r = subprocess.run(args, capture_output=True, input=request or b"", cwd=cwd, timeout=20, env=env, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("timed out after 20 seconds") from exc
+    if r.returncode:
+        raise ValueError(f"{args[0]} exited with status {r.returncode}")
+    return r.stdout.decode()
 
 
-def _slugs(v):
-    if not isinstance(v, dict) or not isinstance(v.get("models"), list):
-        return None
-    out = [m.get("slug") for m in v["models"] if isinstance(m, dict) and (m.get("visibility") or "list") == "list"]
-    out = [s for s in out if isinstance(s, str)]
-    return out or None
+def _claude(f, account):
+    request = b'{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}\n'
+    with tempfile.TemporaryDirectory() as scratch:
+        stream = _run(f, ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                          "--verbose", "--setting-sources", "", "--strict-mcp-config", "--settings",
+                          '{"disableAllHooks":true}'], request=request, cwd=scratch, account=account)
+    for line in stream.splitlines():
+        event = json.loads(line)
+        if not isinstance(event, dict) or event.get("type") != "control_response":
+            continue
+        reply = event.get("response")
+        if not isinstance(reply, dict) or reply.get("request_id") != "1":
+            continue
+        if reply.get("subtype") == "error":
+            raise ValueError("initialize returned an error")
+        body = reply.get("response")
+        models = body.get("models") if isinstance(body, dict) else None
+        if isinstance(models, list):
+            return [m.get("resolvedModel") if isinstance(m, dict) else None for m in models]
+        raise ValueError("initialize returned no model list")
+    raise ValueError("no initialize response")
+
+
+def climodels(f, c, account=""):
+    """Only models from this CLI, in response order. A failed probe never supplies a partial list."""
+    if c == "claude":
+        out = _claude(f, account)
+    elif c == "codex":
+        path = os.path.join(f.o.get("codexhome") or os.path.join(f.home, ".codex"), "models_cache.json")
+        try:
+            with open(path, encoding="utf-8") as cache:
+                data = json.load(cache)
+        except FileNotFoundError:
+            data = json.loads(_run(f, ["codex", "debug", "models"]))
+        models = data.get("models") if isinstance(data, dict) else None
+        if not isinstance(models, list) or not all(isinstance(m, dict) for m in models):
+            raise ValueError("unreadable Codex model list")
+        out = [m.get("slug") for m in models if m.get("visibility", "list") == "list"]
+    elif c == "opencode":
+        out = [x for x in _run(f, ["opencode", "models"]).splitlines() if re.fullmatch(r"[^/\s]+/\S+", x)]
+    elif c == "antigravity":
+        lines = _run(f, [f.clibin[c], "models"]).splitlines()
+        out = [x.split()[0] for x in lines if x.strip()]
+    else:
+        raise ValueError(f"unknown CLI {c}")
+    if not out or not all(isinstance(m, str) and m and not re.search(r"\s", m) and seats._norm_one(c, m) for m in out):
+        raise ValueError("empty or unreadable model list")
+    return list(dict.fromkeys(out))
 
 
 def proxyset(f, cli):
@@ -68,142 +121,103 @@ def proxyset(f, cli):
     return loads(t) if t else None
 
 
-def pxon(f):
-    """pxon(): Codex's builder and reviewer both run through a proxy of a kind other than api."""
-    p = proxyset(f, "codex")
-    if p is None or p.get("kind") == "api":
-        return False
-    return all(routes.role(json.dumps(p), r) == "proxy" for r in ("builder", "reviewer"))
-
-
-def pxmodels(f):
-    """codexpxmodels(): the models the Codex proxy lists, None when it lists none or cannot be asked."""
-    p = proxyset(f, "codex") if pxon(f) else None
-    b = p.get("baseUrl") if isinstance(p, dict) else None
-    if not isinstance(b, str) or not b:
-        return None
-    k, _, var = routes.routekey(json.dumps(p), f.o.get("claudesettings") or os.path.join(f.home, ".claude", "settings.json"),
-                                "", os.getcwd())
-    k = k or (os.environ.get(var, "") if var else "") or "no-key"
-
-    class Stay(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-    try:
-        rq = urllib.request.Request(b.rstrip("/") + "/models", headers={"Authorization": "Bearer " + k})
-        with urllib.request.build_opener(Stay).open(rq, timeout=8) as r:
-            d = json.load(r)
-    except (OSError, ValueError):
-        return None
-    ids = [x.get("id") for x in (d.get("data") if isinstance(d, dict) else None) or [] if isinstance(x, dict)]
-    return [m for m in ids if isinstance(m, str) and ID.fullmatch(m)] or None
-
-
-def climodels(f, c):
-    """climodels(): (the models of the CLI c, whether the proxy's are among them); (None, False) when none read."""
-    if c == "codex":
-        own = _slugs(readjson(os.path.join(f.o.get("codexhome") or os.path.join(f.home, ".codex"), "models_cache.json")))
-        if own is None:
-            t = _run(f, ["codex", "debug", "models"], 20)
-            try:
-                own = _slugs(loads(t)) if t else None
-            except ValueError:
-                own = None
-        px = pxmodels(f)
-        if own is None and px is None:
-            return None, False
-        return unique_order((own or []) + (px or [])), px is not None
-    if c == "opencode":
-        t = _run(f, ["opencode", "models"], 20) or ""
-        out = [x for x in t.split("\n") if re.fullmatch(r"[^/\s]+/\S+", x)]
-    elif c == "antigravity":
-        t = _run(f, [f.clibin.get(c, "agy"), "models"], 20) or ""
-        out = [m[1] for m in (re.match(r"([A-Za-z0-9][A-Za-z0-9._:-]*)(\s|$)", x) for x in t.split("\n")) if m]
-    else:
-        return None, False
-    return out or None, False
-
-
-def unique_order(xs):
-    out = []
-    for x in xs:
-        if x not in out:
-            out.append(x)
-    return out
-
-
 def _clisread(path):
-    t = readtext(path)
     try:
-        o = loads(t) if t is not None else None
-    except ValueError:
-        o = None
-    return o if isinstance(o, dict) else {}
+        with open(path, encoding="utf-8") as src:
+            report = json.load(src)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(report, dict) or any(not isinstance(report.get(k, {}), dict) for k in ("clis", "faults", "read")):
+        raise ValueError(f"invalid CLI report in {path}")
+    return report
+
+
+def _refresh(f, path, installed, account, one):
+    # Probe outside the lock. Merge into the latest report so a failure cannot erase a concurrent success.
+    old = _clisread(path)
+    fresh = one == "fresh" or (one == "due" and old.get("at", 0) + int(f.clittl) <= time.time())
+    if fresh:
+        targets = installed
+    elif one == "due":
+        targets = [c for c in installed if c in old.get("faults", {})]
+        if not targets:
+            return old
+    else:
+        targets = [one]
+    answers, errors = {}, {}
+    for c in targets:
+        if c in installed:
+            try:
+                answers[c] = (climodels(f, c, account), todate(time.time()))
+            except (ValueError, OSError) as exc:
+                errors[c] = f"{c} did not give its models: {exc}"
+    return _publish(path, installed, targets, fresh, answers, errors)
+
+
+def _publish(path, installed, targets, fresh, answers, errors):
+    with locks.held(path + ".lock"):
+        report = _clisread(path)
+        clis = report.setdefault("clis", {})
+        faults = report.setdefault("faults", {})
+        times = report.setdefault("read", {})
+        seen = set(report.get("seen", []))
+        seen.update(c for c, models in clis.items() if models is not None)
+        report["seen"] = sorted(seen.union(installed))
+        if fresh:
+            report["at"] = int(time.time())
+        for c in set(clis).difference(installed) if fresh else set(targets).difference(installed):
+            # seatwait still needs the ambiguous null from engines that predate seen.
+            if c != "claude" or clis.get(c) is not None:
+                clis.pop(c, None)
+            faults.pop(c, None)
+            times.pop(c, None)
+        for c, (models, stamp) in answers.items():
+            clis[c] = models
+            times[c] = stamp
+            faults.pop(c, None)
+        for c, fault in errors.items():
+            clis.setdefault(c, None)
+            faults[c] = fault
+        if not faults:
+            del report["faults"]
+        if not writeatomic(path, enc(report) + "\n", mode=0o600):
+            raise OSError(f"could not write {path}")
+        return report
 
 
 def hostclis(h, due=False):
-    """hostclis [due]: the host's report {<cli>: its models}; with due, read anew and written to CLIS when it is
-    CLI_TTL old (or a proxy's models are listed while Codex's route is off)."""
-    f, k = h.f, h.installed()
-    o = _clisread(h.clisfile())
-    at = o.get("at")
-    at = int(at // 1) if isnum(at) else 0
-    clis = o.get("clis") if isinstance(o.get("clis"), dict) else {}
-    r = {c: clis.get(c) for c in k}
-    pxf = o["px"] if isinstance(o.get("px"), bool) else isinstance(clis.get("codex"), list)
-    one = ""
-    if due and at + int(f.clittl) <= time.time():
-        one = "fresh"
-    if not one and pxf and "codex" in k and not pxon(f):
-        one = "codex"
-    if one:
-        r = _readnow(h, k, one, o, r)
-    h.report = r
-    return r
+    """Read the report once per snapshot, including each CLI's fault and last good time."""
+    path, installed = h.clisfile(), h.installed()
+    account = (h.control or {}).get("account")
+    report = _refresh(h.f, path, installed, account, "due") if due else _clisread(path)
+    h.report = {c: report.get("clis", {}).get(c) for c in installed}
+    h.faults = report.get("faults", {})
+    h.read = report.get("read", {})
+    return h.report
 
 
-def _codex(f):
-    """Codex's models, read until its route is on as the read ends, or no proxy's model was in its list; and px."""
-    while True:
-        px = pxon(f)
-        ms, p = climodels(f, "codex")
-        px = px or p
-        if pxon(f):
-            return ms, True
-        if not px:
-            return ms, px
-
-
-def _readnow(h, k, one, o, old):
-    f, found, px = h.f, {}, False
-    for c in k:
-        if c == "codex":
-            found[c], px = _codex(f)
-        elif one in ("fresh", c):
-            found[c] = climodels(f, c)[0]
-        else:
-            found[c] = old.get(c)
-    clis = o.get("clis") if isinstance(o.get("clis"), dict) else {}
-    seen = [x for x in (o.get("seen") if isinstance(o.get("seen"), list) else []) if isinstance(x, str)]
-    seen = unique(seen + [c for c, v in clis.items() if v is not None] + list(found))
-    kept = dict(found)
-    if "claude" not in kept and ("claude" in clis and clis["claude"] is None):
-        kept["claude"] = None
-    if one == "fresh":
-        new = {"at": int(time.time()), "clis": kept, "px": px, "seen": seen}
-    else:
-        new = {**o, "seen": seen}
-        new["clis"] = {**clis}
-        if one in kept:
-            new["clis"][one] = kept[one]
-        else:
-            new["clis"].pop(one, None)
-        new["px"] = px
+if __name__ == "__main__":
+    host, account, path, ttl, agy, action, *args = sys.argv[1:]
+    facts = SimpleNamespace(host=host, clittl=ttl, clibin={"antigravity": agy}, home=os.environ["HOME"],
+                            binpath=os.environ["PATH"], o={"codexhome": os.environ.get("CODEX_HOME")})
     try:
-        writeatomic(h.clisfile(), enc(new) + "\n")
-    except OSError:
-        pass
-    return found
+        if args:
+            count = args == ["count"]
+            installed = [action] if count else args[0].split()
+            report = _refresh(facts, path, installed, account, action)
+            if count:
+                if action in report.get("faults", {}):
+                    sys.exit(report["faults"][action])
+                print(len(report["clis"][action]))
+                sys.exit(0)
+            for cli in installed:
+                if cli in report.get("faults", {}):
+                    print(report["faults"][cli], file=sys.stderr)
+            print(enc({c: report["clis"].get(c) for c in installed}))
+        else:
+            print(enc(climodels(facts, action, account)))
+    except (OSError, ValueError) as error:
+        sys.exit(f"conveyor: {error}")
 
 
 def modelcatalog(h):
@@ -211,7 +225,7 @@ def modelcatalog(h):
     if h.catalog is None:
         r = h.report if h.report is not None else hostclis(h)
         try:
-            h.catalog = seats.catalog(enc(r) if r is not None else "", h.f.models0)
+            h.catalog = seats.catalog(enc(r))
         except (Fails, ValueError):
             h.catalog = ""
     return h.catalog
@@ -236,7 +250,7 @@ def modelsettings(h):
     if not a:
         return None
     try:
-        t = seats.settings(a, enc(h.control), enc(h.f.efforts), enc(h.report if h.report is not None else hostclis(h)))
+        t = seats.settings(a, enc(h.control), enc(h.f.efforts), enc(h.report), h.faults, h.read)
     except (Fails, ValueError):
         return None
     return loads(t) if t else None

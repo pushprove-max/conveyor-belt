@@ -189,7 +189,8 @@
 # control: the whole control record as it stands, start (where new issues start) among it (null when it does
 #   not read); forecast: below, at forecast.
 # modelSettings: the build and review models and efforts in force, where each comes from and the choices: the CLIs
-#   installed on this host with the models each has registered, and why a seat cannot start (modelsettings()).
+#   installed on this host, their lists, any fault and last read time, a selected model no longer reported
+#   (notReported), and why a seat cannot start (modelsettings()).
 # researchReports: the research lane's reports, for the Board's Start plan: each .md file under reports/ of the lane's
 #   worktree but its index, reports/INDEX.md, newest first, every one, as {path, title, found: what it found,
 #   from its index line, only with one} (parts.reports(), pylib/snapshot/parts.py); null with no
@@ -281,7 +282,7 @@
 #   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
 #   when it is no number)}; stepModels, the model each Self-heals step runs on when the control record's heals sets
 #   none ({check.first, check.second, fix.fixer, fix.judge, fix.second}: a fix step's pack heals.fix.<step>, else
-#   the resolved defaults of control-defaults.json in the fact healsdefault; null when it is not given).
+#   the defaults of control-defaults.json in the fact healsdefault; null when it is not given).
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;
@@ -329,7 +330,7 @@
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
 #   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and models (the
-#   model catalogue by CLI, as modelSettings gives it, that the Board offers for a CLI that lists none;
+#   model catalogue by CLI, as modelSettings gives it, empty for a CLI that has never answered;
 #   null when it cannot be read), and debug (the limits of a debug run, lib/testdebug.sh: max, the debuggers of
 #   one ask, TADEBUGMAX; limit, the seconds each may run, TADEBUGLIMIT; places, the test actions that run at once,
 #   TAMAX; each null in a shell that has not sourced its file).
@@ -523,13 +524,8 @@ blockwhy() {
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
-  local k cb bw rv a hd m
-  modelcatalog a 2>/dev/null || a='{}'
+  local k cb bw rv hd
   hd=$(jq -ce '.heals' <<<"$MODELDEFAULTS") || return 1
-  for k in $(jq -r 'keys[]' <<<"$hd"); do
-    m=$(healsdefault "$k" "$a" 2>/dev/null) || return 1
-    hd=$(jq -c --arg k "$k" --arg m "$m" '.[$k] = $m' <<<"$hd") || return 1
-  done
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
   rv=$(reviewrules 2>/dev/null) || rv=$MAX_REVIEWS # the reviewsmax in force, as a review reads it (reviewsnow(), lib/control.sh)
@@ -539,7 +535,7 @@ snapfacts() {
     "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=${rv%% *}"
     "efforts=$EFFORTS" "snapkeep=$SNAPKEEP" "pushkeep=$PUSHKEEP" "flakydays=$FLAKY_DAYS" "locklimit=$LOCKLIMIT"
     "tamax=$TAMAX" "tadebugmax=$TADEBUGMAX" "tadebuglimit=$TADEBUGLIMIT" "nodeps=$NODEPS" "lanekinds=$LANEKINDS"
-    "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "models0=$MODELS0" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
+    "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
     "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"

@@ -479,7 +479,7 @@ else
     || { echo "conveyor: the efforts list $CODE/lib/efforts.json is missing or invalid" >&2; exit 1; }
 fi
 # The model catalogue by CLI, the same for every project and every seat: the models each installed CLI reports
-# (hostclis()), then the built-in models of MODELS0 for that CLI, each once. A model with no CLI set runs on the CLI
+# (hostclis()), each once. A model with no CLI set runs on the CLI
 # whose catalogue lists it, else by prefix (claude- -> claude, gpt- -> codex, opencode: -> opencode, gemini- ->
 # antigravity); any other name requires its CLI to be named.
 # priced($pr), on a model name, is its row in the price table $pr ({<model>: {input, output}}, pickcall()'s): the
@@ -508,22 +508,18 @@ MODELCAT='def catorder($s): if $s == "builder" then ["claude", "opencode", "code
   def agyhas($e; $h): . as $m | agybase($e) as $s | agylist($h) as $l | ($l | index([$m]) != null) or ($l | index([$s]) != null) or (agyeffs($e; $h) | length > 0);
   def modeleffs($g; $e; $h): if $g != "antigravity" then $e[$g]
     else agyeffs($e; $h) | if . == [] then $e.antigravity else . end end;'
-# The built-in models for each CLI, appended after what each installed CLI reports (modelcatalog()): Claude's are this
-# list, as Claude Code reports no list of models; Codex's and Antigravity's follow what each CLI reports, and stand in
-# when a CLI's report is stale or missing.
-# shellcheck disable=SC2034 # read by lib/control.sh and lib/snapshot.sh
+# The list still read by askmodel and the Research and terminal commands.
+# shellcheck disable=SC2034 # read by lib/askmodel.sh and lanes/research-model.sh
 MODELS0='{"claude":["claude-opus-5-6","claude-opus-5-5","claude-fable-5-2","claude-sonnet-5-6","claude-sonnet-5-5","claude-haiku-5-5"],"codex":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6.1-sol","gpt-6-astra","gpt-6-sol","gpt-6-luna","gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna","gpt-daybreak-blue-latest"],"antigravity":["gemini-4-neon-low","gemini-4-neon-medium","gemini-4-neon-high","gemini-4-neon-xhigh"]}'
-# The CLIs a seat can run, and how each lists the models it has registered on this host (climodels()); a CLI that
-# offers no list (Claude Code's --model takes an alias or a full name, and nothing lists them) has null for its models.
+# Each installed CLI reports its own models. A CLI with no successful read has null for its models.
 # CLIBIN: the command of a CLI whose name is not its command (antigravity runs as agy, lib/agy.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 CLINAMES='claude codex opencode antigravity'
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 declare -gA CLIBIN=([antigravity]=agy)
-# The host's report (hostclis()): {at: when it was read, clis: {<cli>: its models, or null}, seen: [<cli>...], px},
-# one key of clis for each CLI that was installed then; seen, each CLI a report of this host has listed (seatwait());
-# px, true when Codex's list was read with the Codex proxy on (pxon()), so it is read again once a role leaves the proxy. Read again once it is CLI_TTL seconds old by `watch`'s slower timer (github()), by a
-# snapshot with no `watch` feed (hostclis(), pylib/snapshot/hostcli.py) and before a seat starts (seatready()), by `conveyor.sh clis`, and for one CLI by `control` when a seat is set to it.
+# clis.json holds the installed CLIs and their models, read times, faults and the history seatwait uses.
+# A due read refreshes after CLI_TTL seconds or retries a fault. clis requests a fresh read.
+# control can refresh one CLI when a seat is set to it.
 CLIS=${STATE%/*}/clis.json
 CLI_TTL=600
 # Why a seat {model, agent} cannot start on this host, from the host's report $h ({<cli>: models or null}, the CLIs

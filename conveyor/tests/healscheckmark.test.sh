@@ -147,8 +147,18 @@ t_healscheckdocsfail() {
     || fail "the failed check's counts do not say it marked h-1: $(jq -c .counts "$ST/healscheck.json")"
 }
 
-# Bug it catches: healsdefault() returns claude-sonnet-5-5 or claude-opus-5-5 when control-defaults.json or default
-# MODELS0 falls back to 5.5 instead of 5.6.
+# The engine replaced saved defaults with the first reported model while the Board kept the saved names.
+t_cliskeepseats() {
+  setup '[]'
+  echo '{"clis":{"claude":["claude-new"],"codex":["gpt-new"]}}' > "$ST/clis.json"
+  fx_in '. "$HERE/lib/healscheck.sh" || exit 9
+    seat builder "$CTL0" && seat reviewer "$CTL0" && seat judge "$CTL0" && healsmodel check.second'
+  [ "$RC" = 0 ] && jq -se --slurpfile d "$SRC/lib/control-defaults.json" 'map(.model) ==
+    ($d[0] | [.model.model, .reviewer.model, .judge.model, .defaults.heals["check.second"]])' "$T/$CASE/run.out" >/dev/null \
+    || fail "a reported model replaced a saved seat: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the second readers used Claude 5.5 instead of 5.6.
 t_healscheckdefaults() {
   setup '[]'
   fx_in 'printf "%s,%s\n" "$(healsdefault check.second)" "$(healsdefault fix.second)"'

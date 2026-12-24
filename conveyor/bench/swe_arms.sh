@@ -224,14 +224,14 @@ swe_login() { # <claude | codex>
 # The logins an arm's container is given: the arm's own, and for a conveyor arm the CLI of each seat `run 1` uses
 # there (the sandbox's control record, swe_ctl, as swe_pack writes it: the builder, the reviewer, the judge only when
 # it is on, and the fix and testFix seats; the Tests seat serves `testaction`, which the run does not start), so a
-# Conveyor arm on Claude seats needs no Codex login. Use the container's models plus a host arm's seats. Read the
+# Conveyor arm on Claude seats needs no Codex login. Use the host's models plus the arm's seats. Read the
 # pack and control record from the run's copy for the arm in use (swe_root, swe_freeze).
 swe_logins() { # <arm json>
   local c a x='' o PACK=$PACK
   if [ "$(jq -r .kind <<<"$1")" = conveyor ]; then
     swe_root
     c=$(swe_ctl "$1" 2>/dev/null | jq -c .) && [ -n "$c" ] || c=null
-    modelcatalog a container || return 1
+    modelcatalog a || return 1
     x=$(jq -r --argjson c "$c" --argjson s "$(jq -c 'if has("revision") then {} else .seats // {} end' <<<"$1")" "$SEATNOW$JUDGENOW$FIXSEAT"'
         reduce ($s[] | objects | select(.cli != null)) as $x (.; .[$x.cli] = ((.[$x.cli] // []) + [$x.model] | unique))
         | ([try seatnow("builder"; $c)] | first) as $b | ([try seatnow("reviewer"; $c)] | first) as $r

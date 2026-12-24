@@ -1460,6 +1460,8 @@ Setup and the engine:
   CLI processes use that CLI, or when process inspection fails, unless you pass `--force`. It exits 4 if another CLI
   update holds the host lock. After the update, it checks that the same resolved path reports the new version, runs
   `clis --smoke <cli>`, refreshes the CLI model list, and keeps up to 50 sanitized history entries (newest first).
+  If the CLI cannot give its models after the update, `clis status --json` shows the fault in `worker.error`.
+  The model count (`worker.modelsCount`) is `null`. The menu keeps the last list the CLI gave and its read time.
 
 Reading the belt:
 
