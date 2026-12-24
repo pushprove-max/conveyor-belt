@@ -1053,15 +1053,14 @@ The host file holds the machine's settings. Each is unset by default:
   cache keeps as passed that the full test suite runs anyway, chosen at random. When one of them fails, the run gives
   a cache-integrity warning and runs each file again with no cache. Any other value turns the cache off, and the
   run gives the value ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
-- `testTmpWaitSec`: 300 when unset. When the temp space has no room for a share and no other test file holds one, a
-  card's test step waits this many seconds for room. The wait does not count in a test file's own time limit. For a
-  test file that has its own time limit, a wait for the shares of other test files uses half of the time that is left
-  at most. If there is still no room, the file does not run and is not a failed file: main does not become red, and the test step gives no
-  result. In a full test suite run or a release, such a file shows as `-- notrun <file>`, not as failed, and the run
-  does not pass. The reason gives the free space and the space that the share needs. If Conveyor cannot
-  write those numbers to its temp folder, the reason says only that its temp folder, output file or pipe could not be
-  made. When your quota on
-  the space is the problem, the reason also gives your biggest folders there, so you can see what to clear.
+- `testTmpWaitSec`: 300 when unset. This setting limits the wait in seconds only when the runner has no folder
+  for test shares. Set it to 0 to skip that wait. With a shares folder, a card waits while another test file
+  holds a share on the same disk. The card shows how much room is free and how much it needs. The file's
+  time limit excludes the wait. The Test step's clock keeps running while another file in the same run works.
+  If no file holds a share and there is still too little room, the Test step stops. **Needs you** shows the
+  machine problem, the free and required space and the five largest entries in the temp folder. Check those
+  entries and free space before you retry the card. A full suite or release lists a file it could not start
+  as `-- notrun <file>`. The run does not pass.
 - `testTmpfs`: `"auto"` when unset. The folder where test runs write their temp files, when `TMPDIR` is not set. With
   `"auto"` on Linux, test runs use `/dev/shm` (a RAM disk) when you can write to it and it has at least 2 x
   the number of test slots x `testTmpMB` free. Otherwise, and on macOS, they use `/tmp`. Set `false` to always use `/tmp`, or

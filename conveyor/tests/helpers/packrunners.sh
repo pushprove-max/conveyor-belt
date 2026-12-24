@@ -5,4 +5,13 @@
 packcopy() { # <path>...
   local p
   for p in "$@"; do mkdir -p "$R/${p%/*}" && cp "$SRC/../$p" "$R/$p" && git -C "$R" add -f "$p" || fail "$p could not be copied into main"; done
+
+}
+
+# Stub df and python3 in $T/$CASE/bin: python3 fails (no host quota, share_quota), df shows room when <room test> holds.
+roomstubs() { # <room test>
+  local b=$T/$CASE/bin
+  mkdir -p "$b" && printf '%s\n' '#!/usr/bin/env bash' "a=0; { $1; } && a=99999999" \
+    "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3"
 }

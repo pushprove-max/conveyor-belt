@@ -1574,11 +1574,10 @@ passed and runs that file whole, also when only its `fail` line puts it on the l
 run with no result goes to main, to `mainred.json`, to a wait for main or to a fix session. The step's `test` line has
 the reason `no result: <why>`, and the test step runs again. This is also true for a card that a restarted loop adopted. After the third such run in a
 row, the card is blocked with the reason "the changed tests gave no result 3 times in a row". A run that gives a
-result starts the count again. A run in which a test file could not start because of a problem of the host, such as no
-room in the temp folder, is not counted when the runner waited for room for that file (the host file's
-`testTmpWaitSec`, `docs/setup.md`): the test step runs again until the room comes back. A run in which the runner could
-not make a temp file or folder at all, such as when the temp folder has no free inodes, has no such wait and is
-counted. Any other failed run is a run with a result. This is also true when a file's filter
+result starts the count again. When the runner reports too little temp space and lists the largest entries, the
+card goes to Needs you at once. A runner that cannot make a temp file or folder at all, such as when the temp
+folder has no free inodes, gives no result and counts toward the three runs. Any other failed run is a run
+with a result. This is also true when a file's filter
 ran no case. That file is not kept as passed, and its cases run again. The run's other failures go on to main and the
 fix session as usual.
 
@@ -1809,7 +1808,8 @@ Make it run alone and the speed-up cards, the mutation check and `testaction run
 time limit, its `# timeout: <seconds>` line, if it has one. When the file runs past it, Conveyor stops the file
 and every process it started, and the file fails. The limit counts only the time that the file's cases run: not the
 time that they wait for a free test slot, and not the time that the file's runner waits for room in the temp folder
-before they start (`share_take` in `.conveyor/test-share.sh`, up to the host file's `testTmpWaitSec`). Each file's
+before they start (`share_take` in `.conveyor/test-share.sh`). The runner waits while another test holds a share.
+Only a runner without a shares folder uses the host file's `testTmpWaitSec` to limit this wait. Each file's
 command gets the path of a wait file in `CONVEYOR_TEST_SLOTWAIT`, and its runner writes its waits there, so another
 project's runner can write its own waits the same way. The file holds one line: `<seconds>`, the seconds waited so
 far, or, while a wait goes on, `<seconds> <epoch second the wait began>`, for example `12 1796659200`; Conveyor adds the

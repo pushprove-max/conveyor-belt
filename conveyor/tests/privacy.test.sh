@@ -176,6 +176,15 @@ t_privkept() {
     || fail "the pull request body does not carry the kept Done-when line: $body"
   "$SRC/privacy/check.sh" --terms "$STUB/terms" <<<"$body" || fail "the pull request body made from the kept lines fails the privacy check: $body"
 }
+# The machine fault belongs in the issue comment, but other runs' temp paths would leak there.
+t_privtemproom() {
+  privsetup
+  fx_in 'reason="The build machine has too little temp space. 0 MB free; largest entries in the temp folder: private-run"
+    shown="" patch="" blockcomment c1 7 "$T/$CASE/wt" "$reason"'
+  [ "$RC" = 0 ] && grep -qF "0 MB free" "$T/$CASE/run.out" && ! grep -qF private-run "$T/$CASE/run.out" ||
+    fail "the public comment lost the machine fault or showed a local path: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#1988): a blocked card's issue comment (blockcomment(), lib/push.sh) showed the card's reason and last reply as
 # the session wrote them, so a reply that named a term made gh_write refuse the comment. Each term, also one written as
 # a JSON escape, is now [private] in it, as in a kept reply.

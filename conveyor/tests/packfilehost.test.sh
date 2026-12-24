@@ -104,17 +104,19 @@ t_packpartialhistory() {
 # failed for #3187), which writes $T/$CASE/ran and which its run list names as failed. Then the engine's tests() of
 # that list, as a card's test step runs it, with <path> leading PATH: its exit in RC, voidrun() of it in
 # $T/$CASE/void, and the run's logs (testlogs()) in $T/$CASE/log.
-hostrun() { # <host json> <path>
+hostrun() { # <host json> <path> [shares folder]
   setup '[]'
   # The fixture's main ignores conveyor/ (its state folder): these are added with -f, as the engine's files are tracked.
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  [ -z "${3:-}" ] || packcopy conveyor/lib/slots.sh conveyor/lib/portable.sh
   tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
   mkdir -p "$R/conveyor/tests" "$XDG_CONFIG_HOME/conveyor" && printf '%s\n' "$1" > "$XDG_CONFIG_HOME/conveyor/host.json" \
-    && printf "touch '%s'\n" "$T/$CASE/ran" > "$R/conveyor/tests/s.test.sh" && git -C "$R" add -f conveyor/tests/s.test.sh \
+    && printf "# timeout: 4\ntouch '%s'\n" "$T/$CASE/ran" > "$R/conveyor/tests/s.test.sh" && git -C "$R" add -f conveyor/tests/s.test.sh \
     || fail "the host file or the case file could not be written"
   fx_wt :
   printf 'fail\tconveyor/tests/s.test.sh\n' > "$FXWT.rerun"
-  fx_in "export PATH=\"$2:\$PATH\"; tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\"; cat \$(testlogs \"$FXWT\") > \"$T/$CASE/log\""
+  mkdir -p "$T/$CASE/tmp"
+  fx_in "LIVE=0.2 TEST_TIMEOUT=4; export TMPDIR='$T/$CASE/tmp' CONVEYOR_TEST_SHARES='${3:-}' PATH=\"$2:\$PATH\"; tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\"; cat \$(testlogs \"$FXWT\") > \"$T/$CASE/log\""
   RC=$(cat "$T/$CASE/rc" 2>/dev/null)
 }
 
@@ -126,10 +128,7 @@ hostrun() { # <host json> <path>
 # quota of the host is read (share_quota).
 t_hostwaitlog() {
   local b=$T/$CASE/bin
-  mkdir -p "$b" && printf '%s\n' '#!/usr/bin/env bash' \
-      "a=0; grep -qs \$'^TESTRUN wait\\tconveyor/tests/s.test.sh\$' \"\$CONVEYOR_TEST_LOG/test-file.log\" && a=99999999" \
-      "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
-    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3" || fail "the stubs could not be made"
+  roomstubs "grep -qs \$'^TESTRUN wait\\tconveyor/tests/s.test.sh\$' \"\$CONVEYOR_TEST_LOG/test-file.log\"" || fail "the stubs could not be made"
   hostrun '{"testTmpMB": 1, "testTmpWaitSec": 10}' "$b"
   [ -e "$T/$CASE/ran" ] || fail "a file that waited for room logged no wait line for hostwaited(), so it never had room: exit $RC, $(cat "$T/$CASE/void" "$T/$CASE/log" 2>&1)"
 }
@@ -151,46 +150,83 @@ t_hostnostart() {
     || fail "the reason the file did not start is not printed once in the run's output: $(cat "$FXWT.test" 2>&1)"
 }
 
-# Bug it catches (hfa26d924ec6a): share_room() checked testTmpWaitSec only when o == 0, so with another file holding a
-# share and 7,800 MB free (< 8,192 MB needed before other shares), it ignored testTmpWaitSec 0 and kept sleeping even
-# though releasing that share could not make enough room. Also verifies it still waits when releasing the share WOULD
-# leave enough room (9,000 MB free).
+# A file's cleanup can free more than its reservation. The runner used to fail before either clock expired.
 t_hostsharewait() {
-  local b=$T/$CASE/bin sd=$T/$CASE/shares hold=''
+  local d=$T/$CASE sd=$T/$CASE/shares hold
+  mkdir -p "$sd" && mkfifo "$sd/ready" "$sd/done" || fail "the share folder or pipes could not be made"
+  # Only the runner knows its deadline. Release the share after both limits, once the card shows the wait.
+  roomstubs "[ -e '$sd/sent' ] || { [ \"\$EPOCHSECONDS\" -gt \"\$CONVEYOR_TEST_END\" ] &&
+    grep -qF 'waits for room in the temp folder: 0 MB free, 3 MB needed' '$d/cards/c7.live' &&
+    touch '$sd/sent' && echo go > '$sd/done'; }" || fail "the free space stub could not be made"
+  ( exec 9>"$sd/r.other" && flock 9 && printf '1024\t/stub\t/other/f\n' >&9 && echo ok > "$sd/ready" && read -r _ < "$sd/done" ) & hold=$!
+  read -r _ < "$sd/ready"
+  hostrun '{"testTmpMB": 1, "testTmpWaitSec": 0}' "$d/bin" "$sd"
+  [ -e "$sd/sent" ] || echo go > "$sd/done"
+  wait "$hold" || fail "the other file could not release its share"
+  [ "$RC" = 0 ] && [ -e "$sd/sent" ] && [ -e "$d/ran" ] && grep -q '^TESTRUN start' "$d/log" ||
+    fail "the wait was hidden, timed out or failed (exit $RC): $(cat "$d/void" "$d/log" "$FXWT.test" "$d/run.out" 2>&1)"
+}
+
+# Counting one second per slow poll charged part of the room wait to the run.
+t_hostroomclock() {
+  setup '[]'
+  # shellcheck disable=SC2016 # evaluated by fx_in
+  fx_in '(
+    unset SECONDS
+    SECONDS=0
+    mark=$R.testlog/room/$BASHPID
+    mkdir -p "$R.testlog/room" || exit 1
+    sleep() {
+      case $SECONDS in
+        0) SECONDS=2 ;;
+        2) SECONDS=12; echo waiting > "$mark" ;;
+        12) SECONDS=13; rm "$mark" ;;
+        13) SECONDS=14 ;;
+        *) return 1 ;;
+      esac
+    }
+    kill() {
+      if [ "$1" = -ALRM ]; then echo "$SECONDS" > "$R.alarm"; else builtin kill "$@"; fi
+    }
+    testclock "$BASHPID" "$R.turnwait" 4
+  )'
+  grep -qx 14 "$R.alarm" || fail "the 4 s limit must exclude exactly the 10 s room wait: $(cat "$R.alarm" "$T/$CASE/run.out" 2>&1)"
+}
+
+# A waiting file froze testTimeout for the file holding its share. Only the parallel runner exercises both clocks.
+t_hostroomhung() {
+  local d=$T/$CASE f
   setup '[]'
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh conveyor/lib/slots.sh conveyor/lib/portable.sh
-  tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
-  mkdir -p "$b" "$sd" "$R/conveyor/tests" "$XDG_CONFIG_HOME/conveyor" \
-    && printf '%s\n' '{"testTmpMB": 4096, "testTmpWaitSec": 0}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
-    && printf '#!/usr/bin/env bash\n# timeout: 4\ntouch %q\n' "$T/$CASE/ran" > "$R/conveyor/tests/s.test.sh" \
-    && git -C "$R" add -f conveyor/tests/s.test.sh \
-    && printf '%s\n' '#!/usr/bin/env bash' 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\nstub 99999999 0 7987200 0%% /stub\n"' > "$b/df" \
-    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3" \
-    && mkfifo "$sd/ready" "$sd/done" || fail "fixture or fifos could not be made"
-  fx_wt :
-  ( exec 9>"$sd/r.other" && flock 9 && printf '4194304\t/stub\t/other/f\n' >&9 && echo ok > "$sd/ready" && read -r _ < "$sd/done" ) & hold=$!
-  read -r _ < "$sd/ready"
-  # 7,800 MB free < 8,192 MB needed before other shares; testTmpWaitSec 0 must fail at once with no wait logged.
-  printf 'fail\tconveyor/tests/s.test.sh\n' > "$FXWT.rerun"
-  fx_in "export PATH=\"$b:\$PATH\" CONVEYOR_TEST_SHARES=\"$sd\"; tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\"; cat \$(testlogs \"$FXWT\") > \"$T/$CASE/log\""
-  echo go > "$sd/done"; wait "$hold" 2>/dev/null || true
-  RC=$(cat "$T/$CASE/rc" 2>/dev/null)
-  [ "${RC:-0}" != 0 ] && [ ! -e "$T/$CASE/ran" ] && ! grep -q '^TESTRUN wait' "$T/$CASE/log" \
-    && grep -q 'a problem of the host, not of a test' "$T/$CASE/void" && ! grep -q 'it waited' "$T/$CASE/void" \
-    || fail "with 7,800 MB free (< 8,192 MB before other shares) and testTmpWaitSec 0, share_room waited on the other share: exit $RC, void=$(cat "$T/$CASE/void" 2>&1), log=$(cat "$T/$CASE/log" 2>&1)"
-  # Positive check: with 9,000 MB free (>= 8,192 MB once the other 4,096 MB share releases) and testTmpWaitSec 0,
-  # share_room still waits for the other share to release rather than failing at once.
-  rm -f "$sd/r.other" "$sd/ready" "$sd/done" && mkfifo "$sd/ready" "$sd/done" || fail "fifos 2 could not be made"
-  ( exec 9>"$sd/r.other" && flock 9 && printf '4194304\t/stub\t/other/f\n' >&9 && echo ok > "$sd/ready" && read -r _ < "$sd/done" ) & hold=$!
-  read -r _ < "$sd/ready"
-  printf '%s\n' '#!/usr/bin/env bash' \
-      "! grep -qs \$'^TESTRUN wait\\tconveyor/tests/s.test.sh\$' \"\$CONVEYOR_TEST_LOG/test-file.log\" || { [ -e '$sd/sent' ] || { : > '$sd/sent'; echo go > '$sd/done'; }; }" \
-      'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\nstub 99999999 0 9216000 0%% /stub\n"' > "$b/df" && chmod +x "$b/df"
-  printf 'fail\tconveyor/tests/s.test.sh\n' > "$FXWT.rerun"
-  fx_in "export PATH=\"$b:\$PATH\" CONVEYOR_TEST_SHARES=\"$sd\"; tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\""
-  [ -e "$sd/sent" ] || echo go > "$sd/done"
-  wait "$hold" 2>/dev/null || true
-  [ -e "$T/$CASE/ran" ] || fail "with 9,000 MB free (enough once the other share ends), testTmpWaitSec 0 did not wait for the other share: exit $(cat "$T/$CASE/rc" 2>/dev/null), void=$(cat "$T/$CASE/void" 2>&1)"
+  mkdir -p "$R.testlog" "$d/tmp" && mkfifo "$d/hang" &&
+    roomstubs "! compgen -G '$d/shares/r.*' >/dev/null" || fail "could not set up room for just one file"
+  for f in a.test.sh b.test.sh; do
+    printf 'touch %q; read -r -t 12 _ <> %q\n' "$d/ran" "$d/hang" > "$R/$f" || fail "could not write $f"
+  done
+  fx_in "export CONVEYOR_TEST_POOL='2:$d/pool' CONVEYOR_TEST_SHARES='$d/shares' TMPDIR='$d/tmp' PATH='$d/bin':\$PATH
+    unset CONVEYOR_TEST_SLOT
+    cmd=\$(filecmd 'bash .conveyor/test-file.sh' files) && TEST_FILES=\$'a.test.sh\nb.test.sh' &&
+      TEST_TIMEOUT=3 testonce '$R' \"\$cmd\""
+  [ "$RC" = 124 ] && [ -e "$d/ran" ] && grep -q '^TESTRUN wait' "$R.testlog/test-file.log" &&
+    ! grep -q '^TESTRUN start' "$R.testlog/test-file.log" ||
+    fail "the run did not time out with one file running and one waiting (exit $RC): $(cat "$R.test" "$R.testlog/files" "$R.testlog/test-file.log" "$d/run.out" 2>&1)"
+}
+
+# With no live share the card retried instead of showing the machine fault and the five largest entries.
+t_hostroomblocked() {
+  local d=$T/$CASE i
+  mkdir -p "$d/tmp/.six" && roomstubs false || fail "the full temp folder could not be made"
+  for i in 1 2 3 4 5 .six/6; do
+    dd if=/dev/zero of="$d/tmp/$i" bs=65536 count="${i##*/}" 2>/dev/null || fail "temp entry $i"
+  done
+  hostrun '{"testTmpMB": 1}' "$d/bin" "$d/shares"
+  [ "${RC:-0}" != 0 ] && [ ! -e "$d/ran" ] && ! grep -q '^TESTRUN wait' "$d/log" || fail "an idle machine ran or waited: $(cat "$d/log")"
+  # shellcheck disable=SC2016 # evaluated by fx_in
+  fx_in 'block() { echo "$4" > "$T/$CASE/blocked"; }
+    c=c7 n=7 wt=$FXWT rc=$(cat "$T/$CASE/rc") sec=1 tfix=0 own="" voids=0 repaired="" tmain="" issue="{}" cardfailed'
+  grep -q 'a problem of the host, not of a test: 0 MB is free.*needs 2 MB' "$d/blocked" &&
+    grep -Fq "largest entries in the temp folder: $d/tmp/.six, $d/tmp/5, $d/tmp/4, $d/tmp/3, $d/tmp/2" "$d/blocked" &&
+    ! grep -Fq "$d/tmp/1" "$d/blocked" || fail "wrong Needs you reason: $(cat "$d/blocked" "$d/void" "$d/run.out" 2>&1)"
 }
 
 # Bug it catches (#3592): .conveyor/test-file.sh fell through to *.sh for sourced helpers under
