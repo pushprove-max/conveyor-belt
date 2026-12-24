@@ -135,8 +135,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    share. The other files run on. The files that a test file writes in the checkout, outside its temp folder, also
    count to its share. The suite checks them when the test file ends. The test file fails when they and its temp
    folder hold its share, or when one of them is as large as the share. A test file that ran while another test
-   file wrote them also fails, because the suite cannot tell which file wrote them. Before a file starts, that space
-   must hold a share for each file that runs, one for the new file and one for Conveyor. This count includes the
+   file wrote them also fails, because the suite cannot tell which file wrote them. Before a file starts, the space
+   must hold the reservations for running files and the new file, plus one full share for Conveyor.
+   Conveyor reserves twice the largest temp folder size it saw in the last 10 runs of the whole file, at least 128 MB and
+   at most `testTmpMB`. It reserves a full share for a file with no measurements or a group that shares one folder.
+   This count includes the
    files of the other suites and card test steps that run on the machine at the same time, when they use the same
    folder of test slots. When files run at the same time, the file waits until a file that runs
    ends. When no file runs and the space is still too small, the file fails and does not run, and its output gives

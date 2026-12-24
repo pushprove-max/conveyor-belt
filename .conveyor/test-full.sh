@@ -240,16 +240,24 @@ runone() { # <test file> <n>
       # The suite counts one mark per Node file. Keep the reporter's per-case marks off.
       local NODE_OPTIONS=${NODE_OPTIONS:-} CONVEYOR_TEST_LOG=''
       nodereport
-      mapfile -t c < <(nodecases "$t"); c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
+      mapfile -t c < <(nodecases "$t")
+      [ ${#c[@]} = 0 ] || share_partial
+      c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
     *.py)
       mapfile -t c < <(pycases "$t")
+      [ ${#c[@]} = 0 ] || share_partial
       if share_pyunit "$t"; then
         share_pyunit_cmd "$t" "${c[@]}"
         c=("${SHARE_PYUNIT_CMD[@]}")
       else
         c=(python3 "$t" "${c[@]}")
       fi ;;
-    conveyor/conveyor.test.sh) c=(bash "$t"); [ ${#again[@]} = 0 ] || c=(env "CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${again[*]}")" bash "$t") ;;
+    conveyor/conveyor.test.sh)
+      c=(bash "$t")
+      if [ ${#again[@]} != 0 ]; then
+        share_partial
+        c=(env "CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${again[*]}")" bash "$t")
+      fi ;;
     *) c=(bash "$t") ;;
   esac
   # An engine case file run alone: the runner writes its time to the file CONVEYOR_TEST_TIMES names (case_times(),
@@ -451,9 +459,13 @@ yielded() {
 }
 # True while a file this run started (parallel mode's job, below) has not ended.
 filesrun() { local p; for p in "${!job[@]}"; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+planfile() {
+  if [ "$1" = "$PFRT" ]; then share_plan ''; else share_plan "$1"; fi
+}
 if [ "$MODE" = serial ]; then
   poolrun; [ -n "$DEPSDIR$YIELD" ] || batch
   i=0; for t in "${files[@]}"; do i=$((i + 1)); giveway
+    planfile "$t" || exit 2
     if [ "$t" = "$PFRT" ]; then runpfr "$i" || rc=1; cat "$tmp/$i.runlog" >> "$RUNLOG"; continue; fi
     runlog "== $t"; runone "$t" "$i"; case $? in 0) runlog "-- ok $t" ;; 2) rc=1; runlog "-- notrun $t" ;; *) rc=1; runlog "-- FAIL $t" ;; esac; done
   ended
@@ -468,7 +480,8 @@ fi
 # another file names meanwhile is then never taken for one of this file's (runone's marks check).
 [ "$AT" -le "$SLOT_N" ] || AT=$SLOT_N
 OUTKB=$LIMKB
-declare -A job=()
+declare -A job=() reserved=()
+runningkb=0
 # Longest first (above): an order the record cannot give (no jq, or a count that is not the files') keeps the suite's.
 # jq's sort is stable, so ties keep the suite's order.
 if [ ${#files[@]} -gt 0 ] && [ -r "$RECORD" ] && o=$(jq -rRn -L "${BASH_SOURCE[0]%/*}/../conveyor/jq" \
@@ -509,6 +522,8 @@ reap() { # one file that ended: its output printed, its result counted
     wait "$p"; st=$?
   fi
   t=${files[${job[$p]} - 1]}
+  runningkb=$((runningkb - reserved[$p]))
+  unset "reserved[$p]"
   cat "$tmp/${job[$p]}.out"; [ "$st" = 0 ] || rc=1
   # The engine's case files (runpfr): their lines in the run's log, each failed when the worker ended before it wrote
   # them (slot_mine, below).
@@ -528,10 +543,11 @@ reap() { # one file that ended: its output printed, its result counted
 poolrun; [ -n "$DEPSDIR$YIELD" ] || batch
 i=0
 for t in "${files[@]}"; do
+  planfile "$t" || exit 2
   # A file waits for one that runs to end while the space cannot hold its share (share_noroom); with none running, it
   # starts, and runone waits while files of other runs hold their shares, then gives it as not run (`-- notrun`) with
   # the reason when there is still no room.
-  while [ ${#job[@]} -ge "$AT" ] || { [ ${#job[@]} -gt 0 ] && share_noroom "$tmp" ${#job[@]} > /dev/null; }; do reap; done
+  while [ ${#job[@]} -ge "$AT" ] || { [ ${#job[@]} -gt 0 ] && share_noroom "$tmp" "$runningkb" > /dev/null; }; do reap; done
   giveway; i=$((i + 1)); own=''
   case $t in conveyor/conveyor.test.sh | "$PFRT" | conveyor/tests/*.test.sh) own=1 ;; *.sh) ! grep -q '^\. .*slot_pool' "$t" || own=1 ;; esac
   [ -n "$own" ] || slot_take
@@ -543,6 +559,8 @@ for t in "${files[@]}"; do
     [ -z "$LOG" ] || casecopy "$LOG" "$all" || st=1
     exit $st )> "$tmp/$i.out" 2>&1 < /dev/null &
   job[$!]=$i
+  reserved[$!]=$RESERVEKB
+  runningkb=$((runningkb + RESERVEKB))
   [ -n "$own" ] || slot_free
 done
 while [ ${#job[@]} -gt 0 ]; do reap; done

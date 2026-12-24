@@ -29,7 +29,7 @@ FNFILES=(a.test.sh conveyor/tests/b.test.sh p/c.test.sh)
 fnfx() {
   local d=$T/$CASE p
   setup '[]'
-  packcopy .conveyor/test-full.sh .conveyor/test-share.sh
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh conveyor/lib/portable.sh
   mkdir -p "$R/p" "$R/conveyor/tests" "$d/log" "$XDG_CONFIG_HOME/conveyor" \
     && printf '{"testTmpMB": 9999999, "testTmpWaitSec": 0}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     && for p in "${FNFILES[@]}"; do printf ':\n' > "$R/$p" || exit 1; done && git -C "$R" add -f "${FNFILES[@]}" \

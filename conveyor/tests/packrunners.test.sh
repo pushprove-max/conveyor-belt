@@ -430,7 +430,7 @@ t_packpfrrecord() {
 t_packfullgiveback() {
   local d=$T/$CASE
   setup '[]'
-  packcopy .conveyor/test-full.sh .conveyor/test-share.sh
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh conveyor/lib/portable.sh
   mkdir -p "$d/bin" "$d/slots" && : > "$d/ask.A" && printf 'a.test.sh\n' > "$d/files" \
     && printf '%s\n' "slot_pool() { SLOT_DIR='$d/slots' SLOT_HOME_K=1 SLOT_TAG=''; exec {SLOT_HOME}>>\"\$SLOT_DIR/1\" && flock -w 5 \"\$SLOT_HOME\"; }" \
       "slot_askwaits() { compgen -G '$d/ask.*' > /dev/null; }" > "$d/slots.sh" \
@@ -470,7 +470,7 @@ EOF
 t_packfullreapended() {
   local d=$T/$CASE rc lim
   setup '[]'; lim=$(loadlimit 20)
-  packcopy .conveyor/test-full.sh .conveyor/test-share.sh
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh conveyor/lib/portable.sh
   mkdir -p "$d/slots" "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpMB": 1}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     && mkfifo "$d/go" && printf '%s\n' a.test.sh b.test.sh c.test.sh > "$d/files" \
     && printf '%s\n' "slot_pool() { SLOT_DIR='$d/slots' SLOT_N=4 SLOT_HOME='' SLOT_TAG=''; }" 'slot_held() { return 1; }' 'slot_free() { :; }' \
