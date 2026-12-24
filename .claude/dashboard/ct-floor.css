@@ -569,12 +569,12 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-ssot-trunc-text { flex: 1 1 260px; min-width: 0; }
 .sh-ssot-work { display: flex; flex-direction: column; gap: var(--sp-2); }
 .sh-ssot-split { grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.3fr); }
-.sh-ssot-cond-all .sh-dot { background: var(--muted); }
-.sh-ssot-cond-diverged .sh-dot { background: var(--bad); }
-.sh-ssot-cond-bypass .sh-dot { background: var(--warn); }
-.sh-ssot-cond-exact .sh-dot { background: var(--quiet); }
-.sh-ssot-quotes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
-.sh-ssot-quote-pane { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; }
+.sh-ssot-cond-all .sh-dot, .sh-audit-dot-all { background: var(--muted); }
+.sh-ssot-cond-diverged .sh-dot, .sh-audit-dot-bad { background: var(--bad); }
+.sh-ssot-cond-bypass .sh-dot, .sh-audit-dot-warn { background: var(--warn); }
+.sh-ssot-cond-exact .sh-dot, .sh-audit-dot-quiet { background: var(--quiet); }
+.sh-ssot-quotes, .sh-audit-callouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+.sh-ssot-quote-pane, .sh-audit-callout { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; }
 .sh-ssot-quote-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) var(--sp-2);
   border-bottom: 1px solid var(--border); background: var(--surface); font-size: var(--fs-xs); }
 .sh-ssot-code { margin: 0; padding: var(--sp-1) 0; list-style: none; font-family: var(--mono); font-size: var(--fs-xs); overflow-x: auto; }
@@ -593,5 +593,5 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-ssot-group { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .sh-ssot-group > .sh-section-head { margin-top: 0; }
 @media (max-width: 900px) {
-  .sh-ssot-split, .sh-ssot-quotes { grid-template-columns: minmax(0, 1fr); }
+  .sh-ssot-split, .sh-ssot-quotes, .sh-audit-callouts { grid-template-columns: minmax(0, 1fr); }
 }

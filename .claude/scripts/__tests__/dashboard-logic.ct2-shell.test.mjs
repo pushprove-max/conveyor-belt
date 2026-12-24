@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_BENCH_PAGES: [] }, URL };  // the Benchmarks views come from panels/index.js, loaded before it
-vm.runInNewContext(src, ctx);
+for (const file of ['ct-shell-heals.js', 'ct-shell-rules.js']) {
+  vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx);
+}
 const CT = ctx.window.CT_SHELL;
 test('safe controls exclude stale retries, malformed recommendations and truthy safe strings', () => {
   const row = (card, safe, args) => ({ repo: 'sample', card, triage: { safe, recommended: { action: 'retry', args } } });
@@ -295,6 +296,17 @@ test('navOverflow reports left and right hidden edges accurately', () => {
   assert.deepEqual(plain(CT.navOverflow(360, 320, 680)), { left: true, right: false });
   assert.deepEqual(plain(CT.navOverflow(0, 0, 680)), { left: false, right: false });
   assert.deepEqual(plain(CT.navOverflow(NaN, 320, 680)), { left: false, right: false });
+});
+
+test('subFigures rejects invalid input and surfaces reader failures instead of hiding badges', () => {
+  assert.throws(() => CT.subFigures('selfheals', null), /figure context/);
+  const failure = new Error('declined read failed');
+  assert.throws(() => CT.subFigures('selfheals', { read() { throw failure; }, count: () => null }), failure);
+});
+
+test('a queued audit overrides the open count before it starts running', () => {
+  const read = () => ({ heals: [{ ssot: { run: { state: 'queued' }, open: [] } }] });
+  assert.equal(CT.subFigures('selfheals', { read, count: () => null }).ssot, 'LIVE');
 });
 
 // Bug it catches (#3667): Self-heals lacked SUBS.selfheals, dropped ?list=docs compatibility, or miscounted ribbon

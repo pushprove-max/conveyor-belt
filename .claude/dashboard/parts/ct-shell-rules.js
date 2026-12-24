@@ -219,10 +219,8 @@
   // Benchmarks' Live Run says LIVE or Idle; Rules' Lanes, the cards at once in force. Push & Checks counts the commits landed and not pushed of the project in
   // view; Lanes, the lanes set up (Fast and Research) of each project, or of the one the page is filtered to.
   const lanesOf = (r) => (obj(r.fast) ? 1 : 0) + (obj(r.research) ? 1 : 0);
-  const healsLists = (x) => {
-    const d = obj(x.read('declined'));
-    return d && Array.isArray(d.heals) ? d.heals.filter((r) => obj(r) && (!x.one || r.repo === x.one)) : null;
-  };
+  // The demo's address rules and tests for Plan, Rules presets, the project wizard and safeControls omit ct-shell-heals.js.
+  const heals = window.CT_SHELL_HEALS?.(obj);
   const FIGURES = {
     live: {
       active: (x) => x.count('belt'), landed: (x) => x.count('landed'), declined: (x) => x.count('declined'),
@@ -245,41 +243,7 @@
       explorer: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.files) ? t.files.filter(activeTestFile).length : null; },
       history: (x) => { const t = obj(obj(x.read('tests')) && x.read('tests').tests); return t && Array.isArray(t.edits) ? t.edits.length : null; },
     },
-    selfheals: {
-      areas: (x) => {
-        const ls = healsLists(x);
-        if (!ls) return null;
-        const seen = new Set();
-        ls.forEach((r) => (Array.isArray(r.entries) ? r.entries : []).forEach((e) => { if (obj(e)) seen.add(`${r.repo}|${e.area || ''}`); }));
-        return seen.size;
-      },
-      entries: (x) => {
-        const c = x.count('selfheals');
-        if (c !== null) return c;
-        const ls = healsLists(x);
-        return ls ? ls.reduce((n, r) => n + (Array.isArray(r.entries) ? r.entries.filter(obj).length : 0), 0) : null;
-      },
-      docs: (x) => {
-        const ls = healsLists(x);
-        return ls ? ls.reduce((n, r) => n + (obj(r.docs) && Array.isArray(r.docs.entries) ? r.docs.entries.filter(obj).length : 0), 0) : null;
-      },
-      ssot: (x) => {
-        const ls = healsLists(x);
-        if (!ls) return null;
-        const ssots = ls.map((r) => obj(r.ssot)).filter(Boolean);
-        if (!ssots.length) return null;
-        if (ssots.some((s) => obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'))) return 'LIVE';
-        return ssots.reduce((n, s) => n + (Array.isArray(s.open) ? s.open.filter(obj).length : 0), 0);
-      },
-      tools: (x) => {
-        const ls = healsLists(x);
-        return ls && ls.some((r) => (obj(r.check) && r.check.state === 'running') || (obj(r.fix) && r.fix.state === 'running')) ? 'LIVE' : null;
-      },
-      dropped: (x) => {
-        const ls = healsLists(x);
-        return ls ? ls.reduce((n, r) => n + droppedCount(r), 0) : null;
-      },
-    },
+    get selfheals() { return heals.figures; },
     benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
     telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), projects: (x) => x.count('machine') },
     rules: {
@@ -289,16 +253,11 @@
       lanes: (x) => { const n = x.rules('lanes'); return n === null ? null : `${n} ${n === '1' ? 'card' : 'cards'}`; },
     },
   };
-  // Exact dropped count of one selfheals list entry: uses droppedTotal when it is a non-negative integer, else falls
-  // back to counting dropped entries with a dropped object (older snapshots).
-  const droppedCount = (r) => (obj(r) && Number.isInteger(r.droppedTotal) && r.droppedTotal >= 0
-    ? r.droppedTotal
-    : (obj(r) && Array.isArray(r.dropped) ? r.dropped.filter((e) => obj(e) && e.dropped).length : 0));
   function subFigures(dest, x) {
+    if (!obj(x) || Array.isArray(x)) throw new TypeError('subFigures expects a figure context');
     const out = {};
     Object.entries(FIGURES[dest] || {}).forEach(([k, fn]) => {
-      let v;
-      try { v = fn(x); } catch { v = null; }
+      const v = fn(x);
       if (v !== null && v !== undefined && v !== '') out[k] = String(v);
     });
     return out;
@@ -991,7 +950,7 @@
     }
     return { left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 };
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount, weekly, projectAct, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount: heals?.droppedCount, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };

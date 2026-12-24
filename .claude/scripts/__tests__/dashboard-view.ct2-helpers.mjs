@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's page in jsdom, shared by the dashboard-view.ct2-*.test.mjs files: index.html's body, its scripts
 // left out (boot() runs app.js, head.js and the panel files as the page loads them), then the files index.html loads
-// after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-notify-rules.js,
+// after panels/index.js and before boot.js starts the page, in its order: ct-shell-heals.js, ct-shell-rules.js, ct-notify-rules.js,
 // ct-overlays.js, ct-account.js, ct-top.js, terminal-viewport.js, ct-shell-term.js, ct-notify.js and ct-shell.js. jsdom here runs no canvas.
 import assert from 'node:assert/strict';
 import { read, html, boot, mediaMatches, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, pending, refresh, iso, T0 } from './dashboard-view.helpers.mjs';
 
 // The Board's page, index.html, as dashboard-view.helpers.mjs reads it.
 export const V2 = html;
-export const RULES = read('parts/ct-shell-rules.js');
+export const RULES = read('parts/ct-shell-heals.js') + '\n' + read('parts/ct-shell-rules.js');
 const NOTIFY_RULES = read('parts/ct-notify-rules.js');
 const UPDATE_RULES = read('parts/update-rules.js');
 const UPDATE_SCOPE = read('parts/update-scope.js');
