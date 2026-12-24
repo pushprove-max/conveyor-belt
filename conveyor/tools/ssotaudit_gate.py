@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Allowlist judge-output parser, pinned-SHA proof gates, and post-landing verifier for ssot-audit.
 
-Reuses conveyor/tools/ssotaudit.py (pinned-SHA Git blob reads, production-path filters, deterministic
-pre-scanner) and conveyor/pylib/fences.py (Markdown code-fence reader) so no path filter, blob reader,
-or fence parser is duplicated."""
+auditcommon reads the pinned blobs and parses the judge's text. ssotaudit supplies the detectors."""
 import json
 import os
 import re
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,349 +13,38 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
+import auditcommon
 import commitaudit as ca
 import ssotaudit as sa
 import ssotaudit_scan as scan
-from pylib import fences
+from auditcommon import _load_pinned_blobs, _valid_repo_path, _verify_quote
+
+LOC_RE = auditcommon.LOC_RE
+LEAD_RE = auditcommon.LEAD_RE
+TRAIL_RE = auditcommon.TRAIL_RE
+_tag = auditcommon._tag
+_unquote_val = auditcommon._unquote_val
+_parse_loc = auditcommon._parse_loc
+_trim_body = auditcommon._trim_body
 
 KINDS = frozenset({'Helper', 'Fact', 'State contract', 'Wrapper', 'UI primitive'})
 CONDITIONS = frozenset({'Diverged', 'Bypass', 'Exact copy'})
 FIX_RE = re.compile(r'^(CONSOLIDATE|EXTRACT)(?:\s*,\s*(LINT-GUARD))?$')
 PAIR_ID_RE = re.compile(r'^(?:duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}$')
-LOC_RE = re.compile(r'^([^|\r\n]+?):([1-9][0-9]{0,7})(?:-([1-9][0-9]{0,7}))?\s*\|\s*(\S.*)$')
-LEAD_RE = re.compile(r'^[\s*`_>#-]+')
-TRAIL_RE = re.compile(r'[\s*`_]+$')
-STRAY_TAG_RE = re.compile(
-    r'^(KIND|CONDITION|FIX|SUMMARY|CANONICAL|CANONICAL QUOTE|COPY|COPY QUOTE|FOR):'
-    r'|^(END QUOTE|END FINDING|END CARD)$',
-    re.IGNORECASE,
+SPEC = auditcommon.AuditSpec(
+    name='SSOT', pair_id_re=PAIR_ID_RE, kinds=KINDS, conditions=CONDITIONS, fix_re=FIX_RE,
+    fix_description='CONSOLIDATE or EXTRACT (with optional ", LINT-GUARD")',
+    primary='CANONICAL', secondary='COPY',
 )
-
-
-def _tag(raw):
-    return TRAIL_RE.sub('', LEAD_RE.sub('', raw))
-
-
-def _unquote_val(s):
-    return s.strip().strip('`').strip()
-
-
-def _valid_repo_path(path):
-    if not path or path.startswith('/') or path.endswith('/') or '//' in path:
-        return False
-    if any(ch in path for ch in ('\n', '\r', '\t', '\0')):
-        return False
-    return all(part not in ('', '.', '..') for part in path.split('/'))
-
-
-def _parse_loc(val):
-    m = LOC_RE.match(val.replace('`', '').strip())
-    if not m:
-        return None
-    path = m.group(1).strip()
-    start = int(m.group(2))
-    end = int(m.group(3)) if m.group(3) else start
-    symbol = m.group(4).strip()
-    if not _valid_repo_path(path) or start > end or not symbol:
-        return None
-    return {'path': path, 'startLine': start, 'endLine': end, 'symbol': symbol}
-
-
-def _next_mask_state(state, raw, s):
-    if state == 'quote':
-        return ('finding', raw) if raw.strip() == 'END QUOTE' else ('quote', '')
-    if state == 'finding':
-        if s in ('CANONICAL QUOTE:', 'COPY QUOTE:'):
-            return 'quote', raw
-        if s == 'END FINDING':
-            return None, raw
-        if s.startswith(('FINDING:', 'CARD:')):
-            return ('finding' if s.startswith('FINDING:') else 'card'), raw
-        return 'finding', raw
-    if state == 'card':
-        return (None if s.upper() == 'END CARD' else 'card'), raw
-    if s.startswith('FINDING:'):
-        return 'finding', raw
-    if s.startswith('CARD:'):
-        return 'card', raw
-    return None, raw
+STRAY_TAG_RE = SPEC.stray_tag_re
 
 
 def _fence_map(lines):
-    masked, state = [], None
-    for raw in lines:
-        state, out = _next_mask_state(state, raw, _tag(raw))
-        masked.append(out)
-    try:
-        marked = fences.unfenced('\n'.join(masked), mark=True)
-    except fences.Unparsed as e:
-        return [False] * len(lines), str(e)
-    mlines = marked.split('\n')
-    if mlines and mlines[-1] == '' and len(mlines) == len(lines) + 1:
-        mlines.pop()
-    pad = [False] * max(0, len(lines) - len(mlines))
-    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + pad, None
-
-
-def _trim_body(body_lines):
-    lo, hi = 0, len(body_lines)
-    while lo < hi and not body_lines[lo].strip():
-        lo += 1
-    while hi > lo and not body_lines[hi - 1].strip():
-        hi -= 1
-    return '\n'.join(body_lines[lo:hi])
-
-
-def _finalize_finding(cur, findings, skipped):
-    ln = cur['line']
-    if cur['bad'] is not None:
-        skipped.append({'line': cur['bad'][0], 'why': f'FINDING: {cur["bad"][1]}'})
-        return
-    if not PAIR_ID_RE.match(cur['pairId']):
-        skipped.append({'line': ln, 'why': f'FINDING id "{cur["pairId"]}" is not a valid SSOT pairId'})
-        return
-    req = ('kind', 'condition', 'fix', 'summary', 'canonical', 'canonicalQuote', 'copy', 'copyQuote')
-    missing = [k for k in req if cur[k] is None]
-    if missing:
-        skipped.append({'line': ln, 'why': f'FINDING {cur["pairId"]} is missing required field(s): {", ".join(missing)}'})
-        return
-    findings.append({
-        'line': ln, 'pairId': cur['pairId'], 'kind': cur['kind'], 'condition': cur['condition'],
-        'fix': cur['fix'], 'lintGuard': cur['lintGuard'], 'summary': cur['summary'],
-        'canonical': {**cur['canonical'], 'quote': '\n'.join(cur['canonicalQuote'])},
-        'copy': {**cur['copy'], 'quote': '\n'.join(cur['copyQuote'])},
-    })
-
-
-def _finalize_card(cur, cards, skipped, fence_err):
-    ln, n = cur['line'], cur['n']
-    if fence_err:
-        skipped.append({'line': ln, 'why': f'CARD {n}: the fence reader cannot read the text of the scan ({fence_err})'})
-        return
-    if cur['bad'] is not None:
-        skipped.append({'line': cur['bad'][0], 'why': f'CARD {n}: {cur["bad"][1]}'})
-        return
-    if not cur['title']:
-        skipped.append({'line': ln, 'why': f'CARD {n} has no title'})
-        return
-    if cur['for'] is None:
-        skipped.append({'line': ln, 'why': f'CARD {n} has no FOR line'})
-        return
-    body = _trim_body(cur['body'])
-    if not body:
-        skipped.append({'line': ln, 'why': f'CARD {n} has no text'})
-        return
-    cards.append({'n': n, 'line': ln, 'title': cur['title'], 'pairId': cur['for'], 'body': body})
-
-
-def _set_bad(cur, ln, why):
-    if cur['bad'] is None:
-        cur['bad'] = (ln, why)
-
-
-def _set_once(cur, key, val, ln, label):
-    if cur[key] is not None:
-        _set_bad(cur, ln, f'a second {label} line')
-        return False
-    cur[key] = val
-    return True
-
-
-def _parse_finding_field(cur, ln, s):
-    if s.startswith('KIND:'):
-        val = _unquote_val(s[5:])
-        if val not in KINDS:
-            _set_bad(cur, ln, f'KIND "{val}" is not one of {", ".join(sorted(KINDS))}')
-        else:
-            _set_once(cur, 'kind', val, ln, 'KIND')
-        return True
-    if s.startswith('CONDITION:'):
-        val = _unquote_val(s[10:])
-        if val not in CONDITIONS:
-            _set_bad(cur, ln, f'CONDITION "{val}" is not one of {", ".join(sorted(CONDITIONS))}')
-        else:
-            _set_once(cur, 'condition', val, ln, 'CONDITION')
-        return True
-    if s.startswith('FIX:'):
-        val = _unquote_val(s[4:])
-        m = FIX_RE.match(val)
-        if not m:
-            _set_bad(cur, ln, f'FIX "{val}" is not CONSOLIDATE or EXTRACT (with optional ", LINT-GUARD")')
-        elif _set_once(cur, 'fix', m.group(1), ln, 'FIX'):
-            cur['lintGuard'] = bool(m.group(2))
-        return True
-    if s.startswith('SUMMARY:'):
-        val = s[8:].strip()
-        if not val or len(val) > 300:
-            _set_bad(cur, ln, 'SUMMARY must be 1 to 300 characters')
-        else:
-            _set_once(cur, 'summary', val, ln, 'SUMMARY')
-        return True
-    return False
-
-
-def _handle_finding_line(cur, ln, raw, s):
-    if not raw.strip():
-        return None
-    if _parse_finding_field(cur, ln, s):
-        return None
-    for prefix, key, label in (('CANONICAL:', 'canonical', 'CANONICAL'), ('COPY:', 'copy', 'COPY')):
-        if s.startswith(prefix):
-            loc = _parse_loc(s[len(prefix):])
-            if loc is None:
-                _set_bad(cur, ln, f'{label} does not read as <path>:<start>[-<end>] | <symbol>')
-            else:
-                _set_once(cur, key, loc, ln, label)
-            return None
-    for tag, key in (('CANONICAL QUOTE:', 'canonicalQuote'), ('COPY QUOTE:', 'copyQuote')):
-        if s == tag:
-            if cur[key] is not None:
-                _set_bad(cur, ln, f'a second {tag[:-1]} block')
-                return 'discard_quote'
-            cur[key] = []
-            return key
-    _set_bad(cur, ln, f'unrecognized line in FINDING block: {s[:120]}')
-    return None
-
-
-def _new_finding(ln, pair_id):
-    return {
-        'line': ln, 'pairId': _unquote_val(pair_id), 'kind': None, 'condition': None,
-        'fix': None, 'lintGuard': False, 'summary': None, 'canonical': None,
-        'canonicalQuote': None, 'copy': None, 'copyQuote': None, 'bad': None,
-    }
-
-
-def _handle_card_line(cur, ln, raw, s):
-    if s.startswith('FOR:'):
-        pid = _unquote_val(s[4:])
-        if not PAIR_ID_RE.match(pid):
-            _set_bad(cur, ln, f'FOR "{pid}" is not a valid SSOT pairId')
-        else:
-            _set_once(cur, 'for', pid, ln, 'FOR')
-    else:
-        cur['body'].append(raw)
-
-
-def _step_finding(ctx, ln, raw, s):
-    if s == 'END FINDING':
-        _finalize_finding(ctx['cur'], ctx['findings'], ctx['skipped'])
-        ctx['state'], ctx['cur'] = None, None
-        return True
-    if s.startswith(('FINDING:', 'CARD:')):
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': 'FINDING has no END FINDING line'})
-        ctx['state'], ctx['cur'] = None, None
-        return False
-    qt = _handle_finding_line(ctx['cur'], ln, raw, s)
-    if qt:
-        ctx['state'], ctx['qtarget'] = 'quote', qt
-    return True
-
-
-def _step_card(ctx, ln, raw, s, fenced):
-    if fenced:
-        ctx['cur']['body'].append(raw)
-        return True
-    if s.upper() == 'END CARD':
-        _finalize_card(ctx['cur'], ctx['cards'], ctx['skipped'], ctx['fence_err'])
-        ctx['state'], ctx['cur'] = None, None
-        return True
-    if s.startswith(('FINDING:', 'CARD:')):
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line'})
-        ctx['state'], ctx['cur'] = None, None
-        return False
-    _handle_card_line(ctx['cur'], ln, raw, s)
-    return True
-
-
-def _step_open_block(ctx, ln, raw, s, fenced):
-    """Process a line while inside quote, finding, or card; return True if consumed."""
-    st = ctx['state']
-    if st == 'quote':
-        if raw.strip() == 'END QUOTE':
-            ctx['state'], ctx['qtarget'] = 'finding', None
-        elif ctx['qtarget'] != 'discard_quote':
-            ctx['cur'][ctx['qtarget']].append(raw)
-        return True
-    if st == 'finding':
-        return _step_finding(ctx, ln, raw, s)
-    if st == 'card':
-        return _step_card(ctx, ln, raw, s, fenced)
-    return False
+    return auditcommon._fence_map(lines, SPEC)
 
 
 def _parse_blocks(lines):
-    in_fence, fence_err = _fence_map(lines)
-    ctx = {'state': None, 'cur': None, 'qtarget': None, 'card_n': 0,
-           'findings': [], 'cards': [], 'skipped': [], 'fence_err': fence_err}
-    for idx, raw in enumerate(lines):
-        ln, fenced, s = idx + 1, in_fence[idx], _tag(raw)
-        if ctx['state'] and _step_open_block(ctx, ln, raw, s, fenced):
-            continue
-        if fenced:
-            continue
-        if s.startswith('FINDING:'):
-            ctx['cur'], ctx['state'] = _new_finding(ln, s[8:]), 'finding'
-        elif s.startswith('CARD:'):
-            ctx['card_n'] += 1
-            ctx['cur'] = {'n': ctx['card_n'], 'line': ln, 'title': s[5:].strip(), 'for': None, 'body': [], 'bad': None}
-            ctx['state'] = 'card'
-        elif STRAY_TAG_RE.match(s):
-            ctx['skipped'].append({'line': ln, 'why': f'{s.split(":", 1)[0]} is outside a FINDING or CARD block'})
-    if ctx['state'] == 'quote':
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': 'FINDING has an unclosed QUOTE block'})
-    elif ctx['state'] == 'finding':
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': 'FINDING has no END FINDING line'})
-    elif ctx['state'] == 'card':
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line'})
-    return ctx['findings'], ctx['cards'], ctx['skipped']
-
-
-def _load_pinned_blobs(root, sha, paths):
-    """Read tree entries and blob bytes for specific paths at pinned SHA (never working tree)."""
-    if not paths:
-        return {}, {}
-    cmd = ['git', '-C', root, '-c', 'core.quotePath=false', 'ls-tree', '-l', '-z', sha, '--', *sorted(paths)]
-    r = subprocess.run(cmd, capture_output=True, env=ca.ENV, check=False)
-    if r.returncode:
-        raise ValueError(f'git ls-tree failed: {r.stderr.decode("utf-8", "replace").strip()}')
-    entries, oids = {}, []
-    for rec in r.stdout.decode('utf-8', 'surrogateescape').split('\0'):
-        if not rec or '\t' not in rec:
-            continue
-        meta, path = rec.split('\t', 1)
-        fields = meta.split()
-        if len(fields) >= 4:
-            mode, typ, oid = fields[0], fields[1], fields[2]
-            entries[path] = (mode, typ, oid)
-            if mode in ('100644', '100755') and typ == 'blob':
-                oids.append(oid)
-    return entries, sa.batch_read_blobs(root, list(dict.fromkeys(oids)))
-
-
-def _verify_quote(side_name, loc, entries, blobs):
-    path, start, end, quote = loc['path'], loc['startLine'], loc['endLine'], loc['quote']
-    entry = entries.get(path)
-    if entry is None:
-        return f'{side_name} path "{path}" does not exist at pinned commit', False
-    mode, typ, oid = entry
-    if mode not in ('100644', '100755') or typ != 'blob':
-        return f'{side_name} path "{path}" is not a regular blob at pinned commit (mode {mode})', False
-    raw = blobs.get(oid)
-    if raw is None:
-        return f'{side_name} blob "{path}" exceeds max blob size', False
-    if sa.is_binary_bytes(raw):
-        return f'{side_name} blob "{path}" is binary', False
-    raw_lines = raw[:-1].split(b'\n') if raw.endswith(b'\n') else (raw.split(b'\n') if raw else [])
-    if end > len(raw_lines):
-        return f'{side_name} span {path}:{start}-{end} exceeds file length ({len(raw_lines)} lines)', False
-    expected = b'\n'.join(raw_lines[start - 1:end])
-    if not expected.strip():
-        return f'{side_name} quote at {path}:{start}-{end} is blank', False
-    if quote.encode('utf-8') != expected:
-        return f'{side_name} quote does not match pinned-SHA blob {path}:{start}-{end} byte-for-byte', False
-    is_prod = (not sa.is_non_prod_path(path)) and (sa.skip_reason_path(path, mode) is None)
-    return None, is_prod
+    return auditcommon._parse_blocks(lines, SPEC)
 
 
 def _load_dossier_pairs(dossier_path, sha):
