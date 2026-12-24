@@ -339,23 +339,35 @@ def cardruns(cs, now, smp, every, yes):
     return [c for c, _, _ in each], [w for _, w1, _ in each for w in w1] + [w for _, _, w2 in each for w in w2]
 
 
-def runs(cs, now, smp, every, yes):
+def runs(cs, now, smp, every, yes, inputs):
     """CARDRUNS a card at a time: [(the card with its metrics and its runs' sums, its stretches of the first kind,
     those of the second)], in the order of cs (runskept.py): cardruns_each()."""
-    return cardruns_each(cs, now, smp, every, yes)
+    return cardruns_each(cs, now, smp, every, yes, inputs)
 
 
-def cardruns_each(cs, now, smp, every, yes):
-    """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close). A
-    card's figures read only the cards of its issue (and those of its name), the samples of its issue's time before its
-    pick (Samples), now, every and yes (runskept.cardruns() makes them again by issue)."""
+def run_inputs(cs):
+    """Include picks and blocks even from cards whose figures the snapshot reuses."""
     blocks = []
     for c in cs:
         if g(c, "x", "blockedAt") is not None:
             blocks.append({"issue": c.get("issue"), "end": c["x"]["blockedAt"], "to": c["x"].get("endAt")})
         elif c.get("step") == "blocked":
             blocks.append({"issue": c.get("issue"), "end": g(c, "x", "endAt"), "to": g(c, "x", "retriedAt")})
-    picks = [{"card": c.get("card"), "issue": c.get("issue"), "at": fromdate(c.get("startedAt"))} for c in cs]
+    picks = sorted((fromdate(c.get("startedAt")), i, c) for i, c in enumerate(cs))
+    return picks, blocks
+
+
+def next_pick(c, picks, e):
+    for i in range(bisect.bisect_left(picks, (e,)), len(picks)):
+        at, _, other = picks[i]
+        if other.get("issue") == c.get("issue") and other.get("card") != c.get("card"):
+            return at
+    return None
+
+
+def cardruns_each(cs, now, smp, every, yes, inputs=None):
+    """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close)."""
+    picks, blocks = run_inputs(cs) if inputs is None else inputs
     sm = Samples(smp, every)
     al = [{**c, "metrics": cardm(c, now, blocks, sm, yes)} for c in cs]
     ro = runsof(al)
@@ -366,7 +378,7 @@ def cardruns_each(cs, now, smp, every, yes):
         out.append((c, w1, w2))
         if c.get("step") == "blocked":
             e = fromdate(g(c, "x", "endAt"))
-            nx = jmin([p["at"] for p in picks if p["issue"] == c.get("issue") and p["card"] != c.get("card") and p["at"] >= e])
+            nx = next_pick(c, picks, e)
             if g(c, "x", "retriedAt") is not None:
                 w1.append({"from": e, "to": fromdate(c["x"]["retriedAt"])})
             elif nx is not None:
