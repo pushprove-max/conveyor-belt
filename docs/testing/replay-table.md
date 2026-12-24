@@ -116,8 +116,8 @@ These code changes of `590073a54` are not regressions, so the table has no row f
 
 | # | Commit | What broke | Test file on main | Case | Layer | Replay | On main |
 |---|---|---|---|---|---|---|---|
-| 1 | `0d7bb3649` | The review gate still trusts a mark the card session can write | `conveyor/tests/lint.test.sh` | `lintstopforged` | Card Spine | fails without the fix, passes with it | passes, 10 s |
-| 2 | `429038f92` | `release` can push unchecked saved notes after the repository becomes public during the suite | `conveyor/tests/releaseprivate.test.sh` | `relturnspublic` | Card Spine | fails without the fix, passes with it | passes, 4 s |
+| 1 | `0d7bb3649` | The review gate still trusts a mark the card session can write | `conveyor/tests/lint.test.sh` | `lintstopforged` | Release Tier | fails without the fix, passes with it | passes, 10 s |
+| 2 | `429038f92` | `release` can push unchecked saved notes after the repository becomes public during the suite | `conveyor/tests/releaseprivate.test.sh` | `relturnspublic` | Release Tier | fails without the fix, passes with it | passes, 4 s |
 |  | `429038f92` | (same commit) | `conveyor/tests/privacy.test.sh` | `privmodefresh` | Card Spine | fails without the fix, passes with it | passes, 39 s |
 | 3 | `36e59535e` | The authenticator QR request still uses the current cookie instead of the account that started setup | `.claude/scripts/__tests__/dashboard-handlers-users.test.py` | `test_the_qr_for_another_user_than_the_login_is_refused` | Card Spine | fails without the fix, passes with it | passes, 4 s |
 | 4 | `8dad41510` | Account checks the last displayed user, not the user who made the request | `.claude/scripts/__tests__/dashboard-handlers-users.test.py` | `test_a_write_for_another_user_than_the_login_is_refused` | Card Spine | fails without the fix, passes with it | passes, 4 s |
@@ -128,8 +128,8 @@ These code changes of `590073a54` are not regressions, so the table has no row f
 | 9 | `d8932e51f` | A retried slice can still read unapproved edits from a collaborator’s closed umbrella if an earlier pick already deleted the saved release text | `conveyor/tests/parentbrief.test.sh` | `parentcollab` | Card Spine | fails without the fix, passes with it | passes, 9 s |
 | 10 | `1cf18b8e4` | The pytest pool still shares its result stream with project code | `conveyor/tools/reporters/conveyor_pytest_worker.test.py` | `test_conftest_cannot_forge_end_line` | Card Spine | fails without the fix, passes with it | passes, 1 s |
 | 11 | `109b7233d` | F2 still lets `gh` submit a body the hook did not check | none | none | No fault | no code to put back: the commit adds only a comment, which records that the owner left this gap open (see "Commits with no fault to catch") | none |
-| 12 | `8960573d7` | A retried split part can still get an outside author’s unapproved title | `conveyor/tests/slicesrelbody.test.sh` | `slicesrelbodysplit` | Card Spine | fails without the fix, passes with it | passes, 5 s |
-|  | `8960573d7` | (same commit) | `conveyor/tests/splitrevive.test.sh` | `splitreviverelkept` | Card Spine | fails without the fix, passes with it | passes, 12 s |
+| 12 | `8960573d7` | A retried split part can still get an outside author’s unapproved title | `conveyor/tests/slicesrelbody.test.sh` | `slicesrelbodysplit` | Release Tier | fails without the fix, passes with it | passes, 5 s |
+|  | `8960573d7` | (same commit) | `conveyor/tests/splitrevive.test.sh` | `splitreviverelkept` | Release Tier | fails without the fix, passes with it | passes, 12 s |
 | 13 | `1e19e0658` | A collaborator can still get an unmeasured issue released when the owner only fixes a typo | `conveyor/tests/benefit.test.sh` | `benefitowner` | Card Spine | fails when the fix is taken out on main, passes with it. The commit's word rule and its case are gone from main (`7ee36eb0d`). On main, `benefitadded()` in `conveyor/lib/benefit.sh` gives an owner's edit as a new line only when it keeps each line of the version before. With that condition taken out, `benefitowner` fails on its issue where the owner fixes a typo in the word Benefit of a collaborator's line | passes, 18 s |
 | 14 | `c7338d21d` | The newline fix can still scan the wrong directory | `conveyor/tests/antigravity-opt.test.sh` | `agyserenano` | Release Tier | fails without the fix, passes with it | passes, 20 s |
 | 15 | `5811f9bbf` | Serena can still follow a symbolic link outside the read-only session’s folders | `conveyor/tests/antigravity-opt.test.sh` | `agyserenano` | Release Tier | fails without the fix, passes with it | passes, 20 s |
@@ -227,7 +227,8 @@ The pilot list of issue #3000 also names `conveyor/tests/readyfirst.test.sh`, `c
 `conveyor/tests/control.test.sh`, `conveyor/tests/snapshot.test.sh` and `conveyor/tests/guardhold.test.sh`. No row of
 this replay names them, so they are not in the candidate list. The pack's `test.cardSpine` now keeps
 `conveyor/tests/landturn.test.sh`, `conveyor/tests/snapshot.test.sh`, `conveyor/tests/guardhold.test.sh`,
-`conveyor/tests/corestate.test.sh` and 16 of the 23 candidate files. The other nine files (the two remaining pilot
+`conveyor/tests/corestate.test.sh` and 12 of the 23 candidate files. The four files in rows 1, 2 and 12 of the
+`[P0]` table are in the Release Tier. Nine other files (the two remaining pilot
 files `conveyor/tests/readyfirst.test.sh` and `conveyor/tests/control.test.sh`, plus
 `conveyor/tests/antigravity-opt.test.sh`, `conveyor/tests/cardlanes.test.sh`, `conveyor/tests/pickplan.test.sh`,
 `conveyor/tests/releaselimit.test.sh` and the three `dashboard-view.ct2-*.test.mjs` candidate files) moved from
