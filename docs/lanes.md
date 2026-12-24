@@ -55,6 +55,16 @@ and register the lane at the new folder in the host file. Choose any `cli` insta
 well-formed `model` for it, and an `effort` that the CLI takes. `lanes.research.cli` is the default CLI and the initial
 selection.
 
+On `create` and each terminal start, including on the Board, Conveyor checks the worktree with the selected CLI's
+settings and guard. Each step has 15 seconds. If a step fails or times out, Conveyor names the step, shows the
+reason and stops before the session starts.
+
+1. The shell lists a folder, searches text and reads the Git log.
+2. It writes, reads and deletes a test report, then checks network access. If the host is offline, Conveyor tells
+   you and continues.
+3. The guard must refuse a request to write to a tracked file.
+4. The filer and `research-ask` must answer. The check files no issue and calls no model.
+
 All four CLIs keep tracked files in the worktree read-only on disk. Shell commands can reach the network.
 The lane saves reports in `reports/research/` and adds each one to `reports/research/INDEX.md`.
 If Git tracks a file in that folder, the lane names the file and stops before it opens.

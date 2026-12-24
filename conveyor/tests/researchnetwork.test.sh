@@ -1,10 +1,71 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Engine cases: research shell network access.
-[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE="researchnetwork researchpipelines" \
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE="researchselfcheck researchnetwork researchpipelines" \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/research.sh"
+
+# A failed guard, shell, network or broker used to leave a working launch command and start a broken session.
+t_researchselfcheck() {
+  local pin=2234567890123456789012345678901234567890 ver out step reason cmd
+  setup '[]'
+  local -x XDG_DATA_HOME=$STUB/data TMPDIR=$STUB
+  ver=$XDG_DATA_HOME/conveyor/versions/$pin
+  researchver "$ver"
+  researchexec_stubs
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
+  local -x CLAUDE_PROJECT_DIR=$STUB
+  # DNS can time out on the host too. Only a sandbox-only timeout must stop launch.
+  printf '#!/bin/sh\nexit 28\n' > "$STUB/curl"
+  chmod +x "$STUB/curl"
+  local -x PATH=$STUB:$STUB/sandbox:$PATH
+  out=$(loop lane research create 2>&1) || fail "offline host stopped create: $out"
+  [[ $out == *"host offline"* ]] || fail "offline host not reported: $out"
+  cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
+  for step in shell report tracked broker timeout; do
+    case $step in
+      shell)
+        reason='list failed'
+        printf '#!/bin/sh\necho "list failed" >&2\nexit 1\n' > "$STUB/ls"
+        chmod +x "$STUB/ls" ;;
+      report)
+        unlink "$STUB/ls"
+        reason='curl exit 28'
+        printf '%s\n' '#!/bin/sh' 'if [ -p /dev/fd/7 ]; then exit 28; fi' > "$STUB/curl" ;;
+      tracked)
+        printf '#!/bin/sh\nexit 0\n' > "$STUB/curl"
+        reason='guard did not refuse'
+        mv "$ver/shim.sh" "$ver/real.sh"
+        printf '%s\n' '#!/bin/bash' 'event=$(cat)' 'if [[ $(jq -r .tool_name <<<"$event") != Write ]]; then exec "$(dirname "$0")/real.sh" "$@" <<<"$event"; fi' > "$ver/shim.sh"
+        chmod +x "$ver/shim.sh" ;;
+      broker)
+        mv "$ver/real.sh" "$ver/shim.sh"
+        reason='ask broker gave no valid answer'
+        printf '#!/bin/sh\nexit 1\n' > "$ver/conveyor/lanes/research-ask"
+        # Earlier printed commands chained Claude directly after refresh, bypassing exec.
+        out=$(cd "$R-research" && CLAUDE_PROJECT_DIR=$PWD CONVEYOR_LANE=research CONVEYOR_MAIN=$R \
+          "$ver/shim.sh" conveyor/lanes/research.sh refresh 2>&1 && claude) && fail "saved refresh ignored broken broker"
+        [[ $out == *"self-check broker"*"$reason"* && ! -e $STUB/exec-claude.json ]] ||
+          fail "saved refresh started Claude or lost the broker failure: $out" ;;
+      timeout)
+        reason='timed out'
+        # Shorten only the real self-check timer so this case does not wait 15 seconds.
+        printf '%s\n' '#!/bin/bash' 'if [[ $* == *research-check.py* ]]; then set -- "${@:1:2}" 0.001 "${@:4}"; fi' \
+          "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
+        chmod +x "$STUB/timeout"
+        step=shell
+        out=$(bash -c "$cmd" 2>&1) && fail "saved launch bypassed timeout: $out"
+        [[ $out == *"self-check shell timed out"* ]] || fail "saved launch: $out" ;;
+    esac
+    local action
+    for action in create 'exec --cli claude'; do
+      out=$(loop lane research $action 2>&1) && fail "$action ignored $step failure: $out"
+      [[ $out == *"self-check $step"*"$reason"* && $out != *"start the research lane with:"* &&
+        ! -e $STUB/exec-claude.json ]] || fail "$action started a CLI or lost $step ($reason): $out"
+    done
+  done
+}
 
 # The network block stopped HTTP clones. Opening HTTP must not expose host sockets or tracked files.
 t_researchnetwork() {
@@ -41,7 +102,7 @@ t_researchnetwork() {
   unlink "$w/.claude/settings.local.json" &&
     jq '.env.CLAUDE_CODE_SHELL = "/bin/false"' "$w/.claude/original" > "$w/.claude/settings.local.json" &&
     chmod a-w "$w/.claude" || fail "set stale research shell"
-  PATH=$STUB:$PATH bash -c "$cmd" </dev/null || fail "printed research command failed: $cmd"
+  PATH=$STUB/sandbox:$PATH bash -c "$cmd" </dev/null || fail "printed research command failed: $cmd"
   researchnetworkweb "$w"
 }
 

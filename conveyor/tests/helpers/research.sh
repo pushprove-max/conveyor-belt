@@ -1,6 +1,71 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 
+# Install recording stubs for claude, codex, opencode, and agy so exec captures cwd, argv, and guard env.
+researchexec_stubs() {
+  # stub: record exact exec'd cwd, argv, and guard/isolation env vars instead of calling real CLIs.
+  cat > "$STUB/record-cli" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+name=${1:?}; shift
+if [ "$name" = claude ] && [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
+if [ "$name" = codex ] && [ "${1:-}" = --version ]; then echo 'codex-cli 0.200.0'; exit 0; fi
+if [ "$name" = codex ] && [ "$*" = 'exec --help' ]; then echo '  --dangerously-bypass-hook-trust'; exit 0; fi
+if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi
+if [ "$name" = opencode ] && [ "$*" = 'run --help' ]; then printf '%s\n' '  --standalone' '  --archived'; exit 0; fi
+# Interactive OpenCode rejects the model flag that works with run.
+if [ "$name" = opencode ] && [ "${1:-}" != run ]; then
+  for arg in "$@"; do
+    [[ $arg != --model && $arg != --model=* ]] || { echo "Unrecognized flag: --model" >&2; exit 1; }
+  done
+fi
+python3 -I -c '
+import json, os, sys
+keys = [
+  "CLAUDE_CODE_TMPDIR",
+  "CONVEYOR_CODEX_RESEARCH_GUARD",
+  "XDG_CONFIG_HOME",
+  "OPENCODE_CONFIG",
+  "OPENCODE_CONFIG_DIR",
+  "OPENCODE_CONFIG_CONTENT",
+  "OPENCODE_CLI_CONFIG_CONTENT",
+  "OPENCODE_PERMISSION",
+  "OPENCODE_DISABLE_PROJECT_CONFIG",
+  "OPENCODE_DISABLE_CLAUDE_CODE",
+  "CONVEYOR_GUARD_SETTINGS",
+  "CONVEYOR_PROJECT_DIR",
+  "CONVEYOR_RESEARCH_CLI",
+  "CONVEYOR_RESEARCH_REPORTS",
+  "CONVEYOR_RESEARCH_DIR",
+]
+out = {
+  "cwd": os.getcwd(),
+  "args": sys.argv[3:],
+  "env": {k: os.environ.get(k) for k in keys},
+}
+if sys.argv[2] == "opencode":
+  with open(os.environ["OPENCODE_CONFIG"], encoding="utf-8") as config:
+    out["model"] = json.load(config)["model"]
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+  json.dump(out, f)
+' "$STUB/exec-$name.json" "$name" "$@"
+EOF
+  chmod +x "$STUB/record-cli"
+  local c
+  for c in claude codex opencode agy; do
+    # stub: wrapper invokes record-cli so each CLI's exec contract is captured without network calls.
+    printf '#!/usr/bin/env bash\nexec "%s/record-cli" %s "$@"\n' "$STUB" "$c" > "$STUB/$c"
+    chmod +x "$STUB/$c"
+  done
+}
+
+# Inspect the actual CLI arguments, since create now prints a checked exec command.
+researchlaunch() {
+  local cmd
+  cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$2")
+  [ -n "$cmd" ] && bash -c "$cmd" </dev/null >&2 && cat "$STUB/exec-$1.json"
+}
+
 # Real OS sandbox check when bwrap/sandbox-exec can run on this host: proves wrapped Bash commands cannot overwrite
 # research.settings, tracked files, or main checkout while reports/research/ writes and research-file --tell succeed via fd 7/6.
 checkrealsandbox() { # <worktree> <lane dir> <config dir>
@@ -49,6 +114,7 @@ researchver() { # <version dir>
   local G=$STUB/sandbox
   mkdir -p "$G"
   sandboxstubs
+  ln -s "$(type -P true)" "$G/curl"
 }
 
 checkwrapped() { # <label> <wrapped command> <jail path> <reports dir> <lane dir> <orig command>
@@ -86,8 +152,7 @@ checkclaudeweb() {
     fail "direct Claude start failed"
   CLAUDE_CODE_SHELL=$(jq -er '.env.CLAUDE_CODE_SHELL' "$file") || fail "read restarted Claude shell"
   [ "$CLAUDE_CODE_SHELL" -ef "$ver/conveyor/lanes/research-bash" ] || fail "direct start left the stale shell in place"
-  # guard.sh reads shell commands, while Claude receives a command and its arguments separately.
-  jq '.hooks.PreToolUse[].hooks[] |= (.command = ([.command, .args[]] | @sh) | .onFailure = "block")' \
+  jq -f "$ver/conveyor/lanes/research-hooks.jq" \
     "$w/.claude/settings.local.json" > "$settings" || fail "cannot read Claude hooks"
   local calls=('{"tool_name":"WebSearch","tool_input":{"query":"example"}}'
     '{"tool_name":"WebFetch","tool_input":{"url":"https://example.com"}}')

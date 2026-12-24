@@ -7,62 +7,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# Install recording stubs for claude, codex, opencode, and agy so exec captures cwd, argv, and guard env.
-researchexec_stubs() {
-  # stub: record exact exec'd cwd, argv, and guard/isolation env vars instead of calling real CLIs.
-  cat > "$STUB/record-cli" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-name=${1:?}; shift
-if [ "$name" = claude ] && [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
-if [ "$name" = codex ] && [ "${1:-}" = --version ]; then echo 'codex-cli 0.200.0'; exit 0; fi
-if [ "$name" = codex ] && [ "$*" = 'exec --help' ]; then echo '  --dangerously-bypass-hook-trust'; exit 0; fi
-if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi
-if [ "$name" = opencode ] && [ "$*" = 'run --help' ]; then printf '%s\n' '  --standalone' '  --archived'; exit 0; fi
-# Interactive OpenCode rejects the model flag that works with run.
-if [ "$name" = opencode ] && [ "${1:-}" != run ]; then
-  for arg in "$@"; do
-    [[ $arg != --model && $arg != --model=* ]] || { echo "Unrecognized flag: --model" >&2; exit 1; }
-  done
-fi
-python3 -I -c '
-import json, os, sys
-keys = [
-  "CONVEYOR_CODEX_RESEARCH_GUARD",
-  "XDG_CONFIG_HOME",
-  "OPENCODE_CONFIG",
-  "OPENCODE_CONFIG_DIR",
-  "OPENCODE_CONFIG_CONTENT",
-  "OPENCODE_CLI_CONFIG_CONTENT",
-  "OPENCODE_PERMISSION",
-  "OPENCODE_DISABLE_PROJECT_CONFIG",
-  "OPENCODE_DISABLE_CLAUDE_CODE",
-  "CONVEYOR_GUARD_SETTINGS",
-  "CONVEYOR_PROJECT_DIR",
-  "CONVEYOR_RESEARCH_CLI",
-  "CONVEYOR_RESEARCH_REPORTS",
-  "CONVEYOR_RESEARCH_DIR",
-]
-out = {
-  "cwd": os.getcwd(),
-  "args": sys.argv[3:],
-  "env": {k: os.environ.get(k) for k in keys},
-}
-if sys.argv[2] == "opencode":
-  with open(os.environ["OPENCODE_CONFIG"], encoding="utf-8") as config:
-    out["model"] = json.load(config)["model"]
-with open(sys.argv[1], "w", encoding="utf-8") as f:
-  json.dump(out, f)
-' "$STUB/exec-$name.json" "$name" "$@"
-EOF
-  chmod +x "$STUB/record-cli"
-  local c
-  for c in claude codex opencode agy; do
-    # stub: wrapper invokes record-cli so each CLI's exec contract is captured without network calls.
-    printf '#!/usr/bin/env bash\nexec "%s/record-cli" %s "$@"\n' "$STUB" "$c" > "$STUB/$c"
-    chmod +x "$STUB/$c"
-  done
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/research.sh"
 
 # Verify guarded Claude research lane exec refuses Claude < 2.1.329, then restore the recording wrapper.
 researchexec_oldclaude() { # <worktree>
@@ -146,9 +91,8 @@ t_researchexec() {
   ld=$ST/lanes/research
   cfg=$ST/lanes/research-config
   mkdir -p "$engine/lanes" "$CODEX_HOME"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
-  ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   researchexec_stubs
 
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
@@ -242,8 +186,8 @@ t_researchexecrefuse() {
   local -x XDG_DATA_HOME="$STUB/data home"
   engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
   mkdir -p "$engine/lanes"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
   for bad in \
@@ -293,9 +237,8 @@ t_researchexecoverride() {
   ld=$ST/lanes/research
   cfg=$ST/lanes/research-config
   mkdir -p "$engine/lanes" "$CODEX_HOME"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
-  ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   researchexec_stubs
 
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}
@@ -371,7 +314,8 @@ t_researchclaudeabsent() {
   engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
   w=$R-research
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   echo '{"records":[]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
   # 1. create with claude absent skips cleanly with zero side effects.
@@ -408,8 +352,8 @@ t_researchdetach() {
   engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
   w=$R-research
   mkdir -p "$engine/lanes"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   researchexec_stubs
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"claude", model:"m", effort:"high"}'
 
@@ -457,9 +401,8 @@ t_researchhostflags() {
   host=$XDG_CONFIG_HOME/conveyor/host.json
   w=$R-research
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
-  ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   researchexec_stubs
   tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
@@ -506,7 +449,7 @@ t_researchhostflags() {
 
   # 5. Re-running create with no flags uses and preserves the host choice; exec also reads host choice.
   out=$(loop lane research create 2>&1) || fail "re-run create failed: $out"
-  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "re-run create lost host choice: $out"
+  [[ $out == *"--model gpt-6.2-sol --effort high"* ]] || fail "re-run create lost host choice: $out"
   jq -e --arg w "$w" '.records[0].lanes.research == {worktree:$w,cli:"codex",model:"gpt-6.2-sol",effort:"high"}' "$host" >/dev/null \
     || fail "re-run create cleared host choice: $(cat "$host")"
   loop lane research exec --cli codex > "$STUB/hf-exec.out" 2>&1 || fail "host-only exec failed: $(cat "$STUB/hf-exec.out")"
@@ -516,7 +459,7 @@ t_researchhostflags() {
   # 6. Host choice takes precedence over pack lanes.research; suffixed Antigravity slug clears stale effort.
   tune '.lanes.research = {cli:"claude", model:"pack-model", effort:"low"}'
   out=$(loop lane research create 2>&1) || fail "create with host+pack failed: $out"
-  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "pack beat host choice: $out"
+  [[ $out == *"--model gpt-6.2-sol --effort high"* ]] || fail "pack beat host choice: $out"
   out=$(loop lane research create --cli antigravity --model gemini-4-neon-high 2>&1) || fail "agy slug create failed: $out"
   jq -e --arg w "$w" '.records[0].lanes.research == {worktree:$w,cli:"antigravity",model:"gemini-4-neon-high"}' "$host" >/dev/null \
     || fail "agy slug create kept stale effort or wrong choice: $(cat "$host")"
@@ -530,7 +473,7 @@ t_researchhostflags() {
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
   tune '.lanes.research = {cli:"codex", model:"custom-pack-model", effort:"low"}'
   out=$(loop lane research create 2>&1) || fail "pack-only create failed: $out"
-  [[ $out == *"--model custom-pack-model -c model_reasoning_effort=low"* ]] || fail "pack-only create wrong model/effort: $out"
+  [[ $out == *"--model custom-pack-model --effort low"* ]] || fail "pack-only create wrong model/effort: $out"
 
   # 9. Bug caught (#4011 slice 1 E3): --effort alone must still check the model list and model's supported efforts.
   out=$(loop lane research create --effort high 2>&1) && fail "create --effort saved unlisted pack model: $out"
@@ -559,8 +502,8 @@ t_researchhostremote() {
   host=$XDG_CONFIG_HOME/conveyor/host.json
   sb=$T/$CASE/sshbin; w=$R-research
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor" "$sb"
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
-  ln -s "$SRC/codex" "$engine/"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   researchexec_stubs
   git -C "$R" remote add origin 'git@github.com:org/app.git' 2>/dev/null \
     || git -C "$R" remote set-url origin 'git@github.com:org/app.git'
@@ -579,7 +522,7 @@ t_researchhostremote() {
   # With worktree registered, re-run create and exec read host choice locally even when SSH fails, and beat pack.
   tune '.lanes.research = {cli:"claude", model:"pack-model", effort:"low"}'
   out=$(PATH=$sb:$PATH SSH_TEST_MODE=fail loop lane research create 2>&1) || fail "remote re-run create failed: $out"
-  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "remote create lost host choice: $out"
+  [[ $out == *"--model gpt-6.2-sol --effort high"* ]] || fail "remote create lost host choice: $out"
   PATH=$sb:$PATH SSH_TEST_MODE=fail loop lane research exec --cli codex > "$STUB/rh-exec.out" 2>&1 \
     || fail "remote exec failed: $(cat "$STUB/rh-exec.out")"
   jq -e '.args | (index("--model") as $i | $i != null and .[$i + 1] == "gpt-6.2-sol") and any(. == "model_reasoning_effort=high")' \
@@ -593,7 +536,7 @@ t_researchhostremote() {
   before=$(jq -c --arg w "$w" '.records[0].lanes.research.worktree = $w' "$host")
   printf '%s\n' "$before" > "$host"
   out=$(PATH=$sb:$PATH SSH_TEST_MODE=ok loop lane research create 2>&1) || fail "remote SSH fallback create failed: $out"
-  [[ $out == *"--model gpt-6.2-sol -c model_reasoning_effort=high"* ]] || fail "remote SSH fallback lost host choice: $out"
+  [[ $out == *"--model gpt-6.2-sol --effort high"* ]] || fail "remote SSH fallback lost host choice: $out"
   [ -d "$w" ] && [ ! -e "$R-research" ] && [ "$(jq -c . "$host")" = "$before" ] || fail "remote create replaced $w: $out"
   out=$(PATH=$sb:$PATH loop lane research exec --cli codex 2>&1) || fail "remote custom exec failed: $out"
   jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w' "$STUB/exec-codex.json" >/dev/null || fail "exec ignored $w"

@@ -28,13 +28,14 @@ t_researchmcp() {
   engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
   w=$R-research
   mkdir -p "$engine/lanes" "$CODEX_HOME"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
-  ln -s "$SRC/agy" "$SRC/codex" "$SRC/opencode" "$engine/"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}
     | .models = (.models // {})'
+  researchexec_stubs
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"&& env CLAUDE_CODE_TMPDIR="*" claude --strict-mcp-config --mcp-config $(printf %q '{"mcpServers":{}}') --permission-mode auto" ]] &&
+  researchlaunch claude "$out" | jq -e '.env.CLAUDE_CODE_TMPDIR != null and
+    .args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' >/dev/null &&
     jq -e '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}' "$w/.claude/settings.local.json" >/dev/null ||
     fail "default Claude launch inherits MCP: $out"
 
@@ -43,13 +44,16 @@ t_researchmcp() {
   chmod u+w "$w" && mkdir "$w/.codex"
   printf '%s\n' '[mcp_servers.drive]' 'command="drive"' > "$w/.codex/config.toml"
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"CONVEYOR_CODEX_RESEARCH_GUARD=1 codex --sandbox danger-full-access --model x -c model_reasoning_effort=high --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c hooks.PreToolUse="* ]] \
-    && [[ $out == *"-c mcp_servers.drive.enabled=false"*"-c mcp_servers.mail.enabled=false"* ]] ||
+  checkcodexlaunch "$out" && jq -e '(.args | index("mcp_servers.drive.enabled=false")) != null and
+    (.args | index("mcp_servers.mail.enabled=false")) != null' "$STUB/exec-codex.json" >/dev/null ||
     fail "Codex misses guard hook or inherits project or home MCP: $out"
 
   tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"XDG_CONFIG_HOME=$ST/lanes/research-config/research.ochome OPENCODE_CONFIG=$ST/lanes/research-config/research.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1"*"CONVEYOR_GUARD_SETTINGS=$ST/lanes/research-config/research.settings"*"CONVEYOR_RESEARCH_CLI=opencode"*'opencode --auto' ]] &&
+  researchlaunch opencode "$out" | jq -e --arg cfg "$ST/lanes/research-config" '
+    .env.XDG_CONFIG_HOME == ($cfg + "/research.ochome") and .env.OPENCODE_CONFIG == ($cfg + "/research.opencode.json")
+    and .env.OPENCODE_DISABLE_PROJECT_CONFIG == "1" and .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings")
+    and .env.CONVEYOR_RESEARCH_CLI == "opencode" and .args == ["--auto"]' >/dev/null &&
     jq -e --arg p "file://$engine/opencode/v2" '.model == "p/model#high" and .mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' "$ST/lanes/research-config/research.opencode.json" >/dev/null ||
     fail "OpenCode inherits project or global MCP or misses v2 guard plugin: $out"
 
@@ -60,7 +64,8 @@ t_researchmcp() {
   [[ $out == *"cannot replace"* ]] && grep -q mail "$CODEX_HOME/config.toml" || fail "unsafe MCP write: $out"
   rm "$w/.agents/mcp_config.json"
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"agy --model gem-1 --effort high --mode auto" ]] && jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null ||
+  researchlaunch agy "$out" | jq -e '.args == ["--model","gem-1","--effort","high","--mode","auto"]' >/dev/null &&
+    jq -e '.mcpServers == {}' "$w/.agents/mcp_config.json" >/dev/null ||
     fail "agy inherits workspace MCP: $out"
   hook=$(jq -er '.[].PreToolUse[] | select(.matcher == "*") | .hooks[].command' "$w/.agents/hooks.json") || fail "missing agy guard"
   bash -c "$hook" <<<'{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"mail","ToolName":"send"}}}' |
@@ -76,11 +81,8 @@ t_researchopencodestart() {
   local -x XDG_DATA_HOME="$STUB/data home"
   ver=$XDG_DATA_HOME/conveyor/versions/$pin
   mkdir -p "$ver/conveyor/lanes" "$XDG_CONFIG_HOME/conveyor" "$XDG_CONFIG_HOME/opencode/plugins"
-  ln -s "$SRC/../hooks" "$ver/hooks"
-  local p
-  for p in "$SRC"/*; do [ "${p##*/}" = lanes ] || ln -s "$p" "$ver/conveyor/"; done
-  for p in "$SRC"/lanes/*; do [ "${p##*/}" = research-bash ] || ln -s "$p" "$ver/conveyor/lanes/"; done
-  ln -s "$(type -P true)" "$ver/conveyor/lanes/research-bash"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "$ver"
   printf '{"mcp":{"ambient":{"type":"local","command":["false"]}}}\n' > "$XDG_CONFIG_HOME/opencode/opencode.json"
   printf 'export default { id: "user-other", async setup() {} }\n' > "$XDG_CONFIG_HOME/opencode/plugins/user-other.js"
   jq -n --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
@@ -170,9 +172,11 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
   rm -f "$STUB/opencode-help"
   [[ $out == *"lists no --standalone"* ]] || fail "opencode create without --standalone did not refuse via ocmajor(): $out"
   out=$(loop lane research create 2>&1) || fail "opencode create failed: $out"
-  [[ $out == *"CONVEYOR_GUARD_SETTINGS=$cfg/research.settings"* ]] && [[ $out == *"CONVEYOR_PROJECT_DIR=$w"* ]] \
-    && [[ $out == *"CONVEYOR_RESEARCH_CLI=opencode"* ]] && [[ $out == *"CONVEYOR_RESEARCH_REPORTS=$w/reports/research"* ]] \
-    && [[ $out == *"CONVEYOR_RESEARCH_DIR=$ld"* ]] || fail "opencode launch missing guard env: $out"
+  researchexec_stubs
+  researchlaunch opencode "$out" | jq -e --arg w "$w" --arg cfg "$cfg" --arg ld "$ld" '
+    .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings") and .env.CONVEYOR_PROJECT_DIR == $w
+    and .env.CONVEYOR_RESEARCH_CLI == "opencode" and .env.CONVEYOR_RESEARCH_REPORTS == ($w + "/reports/research")
+    and .env.CONVEYOR_RESEARCH_DIR == $ld' >/dev/null || fail "opencode launch missing guard env: $out"
   out=$(REPORT_CMD=$REPORT_COMMAND CONVEYOR_GUARD_SETTINGS=$cfg/research.settings CONVEYOR_PROJECT_DIR=$w \
     CONVEYOR_RESEARCH_CLI=opencode CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     node --input-type=module -e '
@@ -216,6 +220,13 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
   [[ $out == *OPENCODE_OK* ]] || fail "opencode v2 guard unexpected output: $out"
 }
 
+checkcodexlaunch() {
+  researchlaunch codex "$1" | jq -e '.env.CONVEYOR_CODEX_RESEARCH_GUARD == "1" and
+    .args[:11] == ["--sandbox","danger-full-access","--model","x","-c","model_reasoning_effort=high",
+      "--enable","hooks","--dangerously-bypass-hook-trust","--disable","unified_exec_tty"]
+    and .args[11] == "-c" and (.args[12] | startswith("hooks.PreToolUse="))' >/dev/null
+}
+
 checkcodexparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted research-file>
   local ver=$1 w=$2 ld=$3 cfg=$4 rfq=$5 jail=$1/conveyor/lanes/research-bash out bad cmd hook rc
   tune '.lanes.research = {cli:"codex", model:"x", effort:"high"}'
@@ -223,14 +234,11 @@ checkcodexparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted 
   # CODEX_HOME/hooks.json from foreman setup instead of passing -c hooks.PreToolUse=codex/guard.mjs directly.
   rm -f "$CODEX_HOME/hooks.json"
   out=$(loop lane research create 2>&1) || fail "codex create failed without foreman setup: $out"
-  [[ $out == *"CONVEYOR_CODEX_RESEARCH_GUARD=1 codex --sandbox danger-full-access --model x -c model_reasoning_effort=high --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c hooks.PreToolUse="* ]] \
-    || fail "codex launch missing direct guard hook or sandbox config: $out"
+  checkcodexlaunch "$out" || fail "codex launch missing direct guard hook or sandbox config: $out"
   [ ! -w "$w/a.txt" ] || fail "tracked file a.txt became writable under codex create"
-  # Extract the exact hooks.PreToolUse command from the printed launch and run it directly as Codex does.
-  hook=$(python3 -I -c 'import shlex, sys, tomllib
-toks = shlex.split(sys.argv[1].split(" && ", 1)[1])
-cfg = next(toks[i + 1] for i, t in enumerate(toks) if t == "-c" and toks[i + 1].startswith("hooks.PreToolUse="))
-print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"])' "$out") || fail "could not parse codex hook from launch: $out"
+  hook=$(python3 -I -c 'import json, sys, tomllib
+cfg = json.load(sys.stdin)["args"][12]
+print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"])' < "$STUB/exec-codex.json") || fail "could not parse codex hook from launch: $out"
   for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}'; do
     out=$(CONVEYOR_CODEX_RESEARCH_GUARD=1 bash -c "$hook" <<<"$cmd" 2>&1) || fail "codex refused $cmd: $out"
   done
@@ -433,7 +441,8 @@ t_lanenote() {
   local -x XDG_DATA_HOME="$STUB/data home"
   engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
   # 1. Single shared helper: lib/lanenote.sh defines lanenote, lib/lane.sh loads it from there, and no second copy exists.
@@ -518,8 +527,8 @@ t_researchrecordwt() {
   engine=$XDG_DATA_HOME/conveyor/versions/$pin/conveyor
   host=$XDG_CONFIG_HOME/conveyor/host.json
   mkdir -p "$engine/lanes" "$XDG_CONFIG_HOME/conveyor"
-  # The probe needs a working shell even on hosts without a sandbox.
-  ln -s "$(type -P true)" "$engine/lanes/research-bash"
+  local -x PATH=$STUB/sandbox:$PATH TMPDIR=$STUB
+  researchver "${engine%/conveyor}"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}'
 
   other=$T/$CASE/other; mkdir -p "$other"

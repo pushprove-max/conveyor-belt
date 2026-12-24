@@ -222,6 +222,10 @@ execute_ask() { # <cli> <want_model> <want_effort> <prompt file> <out file> <err
 serve_one() {
   local req bad cli model effort td pf outf errf rc=0 ok=false
   IFS= read -r req || { reply false 2 "" "research-ask: empty broker request"$'\n'; return 0; }
+  if [ "$req" = '{"ask":{"check":true}}' ]; then
+    reply true 0 "research-ask ready" ""
+    return
+  fi
   bad=$(jq -er '
     if type != "object" then "request must be a JSON object"
     elif (keys - ["ask"]) | length > 0 then "unexpected top-level field: " + ((keys - ["ask"]) | join(", "))
