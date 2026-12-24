@@ -1203,6 +1203,7 @@ checks out that commit with no branch, and makes them read-only again by the rul
 says where the lane's code is. When the fetch fails or takes over 20 seconds, the lane stays where it was, and the
 start text gives its commit, its date and the reason. The fast lane gets the same at its session start, but it moves
 only when it holds none of the owner's work ([Lanes](../docs/lanes.md)).
+In the Fast lane, Git can read from remotes over HTTPS, SSH and `git://`. The lane blocks pushes even with `--no-verify`.
 
 ## Test slots
 

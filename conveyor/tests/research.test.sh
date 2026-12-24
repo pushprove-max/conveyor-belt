@@ -584,6 +584,8 @@ t_researchclienv() {
     s_mode=bad
     [[ $s_out == *"Shell commands can reach the network"* && $s_out != *"Bash has no network"* ]] ||
       fail "CLI env ($r, $i): start misstates shell network access: $s_out"
+    [[ $s_out == *"git clone"*"under reports/"* ]] ||
+      fail "CLI env ($r, $i): start omits a writable clone destination: $s_out"
     [[ $s_out == *"Tracked files in this worktree are read-only"* && $s_out != *"Bash runs in a sandbox"* ]] && s_mode=nonclaude
     [[ $s_out == *"Bash runs in a sandbox"* ]] && s_mode=claude
     g_mode=bad

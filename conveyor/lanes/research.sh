@@ -512,7 +512,7 @@ start() {
   echo '# Reports: write each to reports/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to reports/INDEX.md: "<date> <path> <what it found, in one line>".'
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).
   f=$(printf %q "$HERE/research-file")
-  echo "# Shell commands can reach the network."
+  echo "# Shell commands can reach the network. Put each git clone in a new folder under reports/."
   echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes."
   echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
   echo "# Edit an issue in this project: $f --edit <issue> [--title <title>] < <body file> (bodies up to 65,536 characters)."

@@ -55,6 +55,7 @@ well-formed `model` for it, and an `effort` that the CLI takes. `lanes.research.
 selection.
 
 All four CLIs keep tracked files in the worktree read-only on disk. Shell commands can reach the network.
+The shell blocks connections to Unix sockets except for the macOS name service.
 You can search the web and read pages with the CLI's tools or run `curl` and `gh api` in the shell.
 Run `git clone` in the lane's folder, `reports/` or the temp folder. The shell can write only there.
 For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone and options that run
