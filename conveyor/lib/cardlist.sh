@@ -462,11 +462,11 @@ listreasons() { # <worktree>
     --rawfile ch <(printf '%s\n' "$ch") --rawfile ct <(testpaths <<<"$ch") --rawfile rd <(printf '%s\n' "${READADD[@]}") --rawfile al <(printf '%s\n' "${ALSOFILES[@]}") \
     --rawfile lk <(linksto "$1" '' key <<<"$ch"; [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM" key) \
     --rawfile tc <(printf '%s' "${READFROM:-}") --rawfile rr <(printf '%s' "${RERUNWHY:-}") --rawfile cw <(printf '%s' "${COVWHY:-}") --rawfile sp <(printf '%s' "${TEST_SPINE:-}") \
-    'def ls: split("\n") | map(select(. != "")); $tm[0] as $tm | ($ch | ls) as $ch | ($ct | ls | INDEX(.)) as $ct | ($own | ls | INDEX(.)) as $own
+    "$CASENAME"'def ls: split("\n") | map(select(. != "")); $tm[0] as $tm | ($ch | ls) as $ch | ($ct | ls | INDEX(.)) as $ct | ($own | ls | INDEX(.)) as $own
     | ($rd | ls | INDEX(.)) as $rd | ($al | ls | INDEX(.)) as $al | ($sp | ls | INDEX(.)) as $sp
     | (reduce ($lk | ls[] | split("\t")) as $l ({}; .[$l[0] | split("#")[0]] //= "link:" + $l[1])) as $lk
     | (reduce ($tc | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $tc
-    | (reduce ($rr | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $rr
+    | (reduce ($rr | ls[] | split("\t")) as $r ({}; .[$r[0]] = ($r[1] | casename))) as $rr
     | (reduce ($cw | ls[] | split("\t")) as $r ({}; .[$r[0]] //= $r[1])) as $cw
     | [$fs | ls[] | . as $f | {key: $f, value: (if $own[$f] then "own" elif $sp[$f] then "spine" elif $rr[$f] then $rr[$f] elif $lk[$f] then $lk[$f]
         elif $rd[$f] then "reader:" + ($tc[$f] // $ch[0])

@@ -385,6 +385,16 @@ def since(f, last=None, head="h1", text=OLD):
 
 
 class Rerun(unittest.TestCase):
+    def test_case_delimiters_do_not_split_rows_or_turn_literal_escapes_into_controls(self):
+        cases = ["a\tb", "a\nb", "a\rb", r"a\tb", "end\\"]
+        old = rr.Rerun({"change": "id"}, [[k, "f", c] for k in ("ok", "fail", "off") for c in cases])
+        self.assertEqual(rr.read(rr.write(old), ".rerun"), old)
+
+    def test_broken_case_row_still_refused(self):
+        for case in ("a\tb", "a\nb", "a\\", r"a\q"):
+            with self.subTest(case=case), self.assertRaisesRegex(rd.Refused, r".rerun line [23]:"):
+                rr.read(f"change\tid\nok\tf\t{case}\n", ".rerun")
+
     def test_a_fix_to_one_case_runs_that_case_and_the_failed_ones_alone(self):
         # Bug caught (#2140): a fix to 1 failing case of a file of many cases ran each of its passed cases again.
         rc, new, _, _ = since(facts())

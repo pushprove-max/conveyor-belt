@@ -21,7 +21,8 @@ share_tmpbase() {
 # casepat <case>: the pattern of node's --test-name-pattern or --test-skip-pattern that matches the case name <case>
 # whole, its special characters escaped; the full suite (.conveyor/test-full.sh) and the one-file runner
 # (.conveyor/test-file.sh) both use it.
-casepat() { printf '^%s$' "$(sed 's/[][\\.*+?^${}()|/]/\\&/g' <<<"$1")"; }
+# The four @tsv escapes already match their original characters in a Node regular expression.
+casepat() { printf '^%s$' "$(sed 's#[][*.+?^${}()|/]#\\&#g' <<<"$1")"; }
 
 # share_casefile <file>: whether <file> is an engine case file, whose runner, run on it alone, writes its time to the
 # file CONVEYOR_TEST_TIMES names (case_times(), conveyor/tests/lib.sh). Both runners above time such a file so.

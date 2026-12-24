@@ -465,7 +465,7 @@ fullalone() { # <worktree> <testfails() of the run> <unit> [field]
   # The unit goes in a file, not an argument: a case of a long name can pass Linux's 128 KiB limit of one argument.
   jq -r --slurpfile u <(printf '%s' "$3") '[$u[0]] as $us
     | ([.passed[]?, .files[]?.file, .okcases[]?.file, .passcases[]?.file, (.timeout.file // empty)] | unique - [$us[].file] | .[] | "pass\t\(.)"),
-    ($us[] | if .case != null then "fail\t\(.file)\t\(.case)" elif .file != null then "fail\t\(.file)" else empty end)' <<<"$2" > "$1.rerun" || return 1
+    ($us[] | if .case != null then "fail\t\(.file)\t\([.case] | @tsv)" elif .file != null then "fail\t\(.file)" else empty end)' <<<"$2" > "$1.rerun" || return 1
   # A box's suite runs it there (lib/suitehost.sh hosttests()); each run keeps the Git directory's files (lib/gitkeep.sh).
   if [ "${SH_KIND:-local}" != local ]; then hosttests "$1" "${4:-test.full}" alone; else fullgitrun "$1" tests "$1" "${4:-test.full}" alone; fi; rc=$?
   case $rc in 0) echo passed ;; 124) echo timeout ;; *) if [ "$rc" -gt 128 ]; then echo killed; else echo failed; fi ;; esac

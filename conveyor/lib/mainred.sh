@@ -175,7 +175,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
       ctl=$(jq -cn --slurpfile h <(printf '%s' "$hits") --slurpfile u <(printf '%s' "$3") --slurpfile c <(printf '%s' "$p") "$pick" 2>/dev/null) || ctl='[]'; } \
     && jq -rn --slurpfile u <(printf '%s' "$3") --slurpfile um <(printf '%s' "$ur") --slurpfile ctl <(printf '%s' "$ctl") --slurpfile o <(printf '%s' "$4") \
       '$u[0] as $u | $um[0] as $um | $ctl[0] as $ctl | ($o[0] - [$u[].file] - $ctl | .[] | "pass\t\(.)"),
-      ($um[] | if .case == null then "fail\t\(.file)" else "fail\t\(.file)\t\(.case)" end), ($ctl[] | "fail\t\(.)")' > "$mwt.rerun"; then
+      ($um[] | if .case == null then "fail\t\(.file)" else "fail\t\(.file)\t\([.case] | @tsv)" end), ($ctl[] | "fail\t\(.)")' > "$mwt.rerun"; then
     # Its limit (issue 420): the card's own (testTimeout), never none, kept by timeout itself (TEST_HARD), as a
     # runner waiting for a whole-suite turn stops the run's clock. Each failing file runs alone through
     # test.fileCommand, as the card's own run does, once however many of its cases failed. With none set, it runs
@@ -451,8 +451,8 @@ redrun() { # <worktree> <cases json>
   # its own files.
   names > /dev/null 2>&1 || :
   jq -r --arg rn "${SUITERUNNERS:-}" '($rn | split("\n")) as $rn | .[] | [.files[]? | select(IN($rn[]; .) | not)] as $own
-    | if .case == "" then "fail\t\(.file)" elif IN($rn[]; .file) and $own != [] then (.case as $c | $own[] | "fail\t\(.)\t\($c)")
-      else "fail\t\(.file)\t\(.case)" end' <<<"$2" > "$1.rerun"
+    | if .case == "" then "fail\t\(.file)" elif IN($rn[]; .file) and $own != [] then ([.case] | @tsv) as $c | $own[] | "fail\t\(.)\t\($c)"
+      else "fail\t\(.file)\t\([.case] | @tsv)" end' <<<"$2" > "$1.rerun"
   # With no test.fileCommand, the way the pack's test command runs a file, as verdicts() runs it (#1275); when that
   # cannot be given one file, nothing runs (<worktree>.stop), and the run names no case: none.
   rm -f "$1.test"

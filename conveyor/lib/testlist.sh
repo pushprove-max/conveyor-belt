@@ -398,18 +398,18 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
     $r[0] as $r | ($ran | split("\n") | map(select(. != ""))) as $ran
     | ($sel | split("\n") | map(select(. != "") | split("\t"))) as $sel
     | inputs | split("\t") | select(.[0] == "pass" or .[0] == "ok") | . as [$k, $f, $c]
-    | [$r.files[]? | select(.file == $f)] as $fl | [$fl[].cases[].name] as $n
+    | [$r.files[]? | select(.file == $f)] as $fl | [$fl[].cases[].name | [.] | @tsv] as $n
     | [$sel[] | select(.[0] == $f) | .[1]] as $s
     | if IN($ran[]; $f) | not then join("\t")
       elif IN($r.passed[]?; $f) then empty
       elif $fl != [] and $n != [] then select($k == "pass" or (IN($n[]; $c) | not)) | join("\t")
       elif $s == [] then select($k == "ok" and $ch == "") | join("\t")
       elif $k == "ok" then select(IN($s[]; $c) | not) | join("\t")
-      else join("\t"), ($s - [$r.okcases[]? | select(.file == $f) | .cases[]] | unique | .[] | "fail\t\($f)\t\(.)") end' "$1.rerun" 2>/dev/null)
+      else join("\t"), ($s - [$r.okcases[]? | select(.file == $f) | .cases[] | [.] | @tsv] | unique | .[] | "fail\t\($f)\t\(.)") end' "$1.rerun" 2>/dev/null)
   { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "${4:-}" "${5:-}"
     { sed -n 's/^pass\t//p' <<<"$old"; jq -r '.passed[]?' <<<"$3"; } | sort -u | sed 's/^/pass\t/'
-    { sed -n 's/^ok\t//p' <<<"$old"; jq -r '.okcases[]? | .file as $f | .cases[] | "\($f)\t\(.)"' <<<"$3"; } | sort -u | sed 's/^/ok\t/'
-    { { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\(.name)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++'; jq -r '.files[] | select((.cases // []) == []) | .file' <<<"$3"; } | awk -F'\t' 'NF > 1 { f[$1] = 1; print; next } !($1 in f) && !s[$1]++' | sed 's/^/fail\t/'
+    { sed -n 's/^ok\t//p' <<<"$old"; jq -r '.okcases[]? | .file as $f | .cases[] | "\($f)\t\([.] | @tsv)"' <<<"$3"; } | sort -u | sed 's/^/ok\t/'
+    { { jq -r '.files[] | .file as $f | .cases[] | "\($f)\t\([.name] | @tsv)"' <<<"$3"; sed -n 's/^fail\t//p' <<<"$old"; } | awk '!s[$0]++'; jq -r '.files[] | select((.cases // []) == []) | .file' <<<"$3"; } | awk -F'\t' 'NF > 1 { f[$1] = 1; print; next } !($1 in f) && !s[$1]++' | sed 's/^/fail\t/'
   } > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun"
 }
 # What a card's run that passed passed (tests()), kept on its <worktree>.ready (tested(), lib/claim.sh): <worktree>.passed,
@@ -425,7 +425,7 @@ passlist() { # <worktree>
   if [ -n "$(testlogs "$1")" ]; then f=$(testfails "$1.test" 0) || return 1
   else packget test.command cmd && f=$(jq -cn --arg c "$cmd" '{passed: [$c], passcases: [], okcases: []}') || return 1; fi
   { awk -F'\t' '$1 == "pass" {print $2} $1 == "ok" {print $2 "\t" $3}' "$1.rerun" 2>/dev/null
-    jq -r '((.passcases + .okcases)[] | .file as $f | .cases[] | "\($f)\t\(.)"), (.passed - [.passcases[].file])[]' <<<"$f"
+    jq -r '((.passcases + .okcases)[] | .file as $f | .cases[] | "\($f)\t\([.] | @tsv)"), (.passed - [.passcases[].file])[]' <<<"$f"
   } | jq -cRn --slurpfile x <(testrec "$1" 0 0) --slurpfile k <(jq -c objects "$1.keptat" 2>/dev/null) '$x[0] as $x | [inputs | select(. != "")] | unique as $u | [$u[] | select(contains("\t") | not)] as $w
     | {units: [$u[] | select((contains("\t") | not) or (split("\t")[0] | IN($w[]) | not))],
        cases: (if $x.selected.cases == null and $x.selected.kept == null then null else ($x.selected.cases // 0) + ($x.selected.kept // 0) end),
@@ -454,7 +454,7 @@ keptadd() { # <worktree> <the run's exit> <the HEAD it ran on>
     | reduce ($x.ran // [])[] as $r ($o[0] // {};
         ($h != "" and (IN($f.passed[]?; $r) or any($f.okcases[]?; .file == $r))) as $p
         | if $x.ranCases[$r] == null
-          or (if IN($pass[]; $r) then IN($x.ranWhole[]?; $r) else ([$ok[] | select(.[0] == $r) | .[1]] - $x.ranCases[$r]) == [] end)
+          or (if IN($pass[]; $r) then IN($x.ranWhole[]?; $r) else ([$ok[] | select(.[0] == $r) | .[1]] - ($x.ranCases[$r] | map([.] | @tsv))) == [] end)
         then (if $p then .[$r] = $at else del(.[$r]) end)
           elif $p then .[$r] = ((.[$r] // []) + $at | unique) else . end)
     + ($x.why // {} | map_values(map(select(startswith("kept from the run at ")))) | with_entries(select(.value != [])))' > "$1.keptat.new" \

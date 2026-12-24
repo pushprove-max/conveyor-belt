@@ -69,7 +69,11 @@ near() { # <name>...
 # fnclash: allow whole: filerun.sh runs only as its own script (bash filerun.sh), never sourced beside views.sh's whole()
 whole() { # <case>...
   local c s='' x
-  for c; do x=$(printf '%s' "$c" | sed 's/[][\\.*^$+?(){}|]/\\&/g'); s+=${s:+|}$x; done
+  for c; do
+    # Keep trailing newlines in the name through command substitution.
+    x=$(printf '%s_' "$c" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
+    s+=${s:+|}${x%_}
+  done
   printf '^(%s)$' "$s"
 }
 # The path of <name>, a runner's wrapper script, as the nearest folder that holds it gives it, from any folder.
@@ -81,6 +85,12 @@ wrapper() { # <name>
 cs=()
 if [ -s "${CONVEYOR_TEST_RERUN:-}" ] && ! awk -F'\t' -v f="$f" '$1 == "fail" && $2 == f && $3 == "" { e = 1 } END { exit !e }' "$CONVEYOR_TEST_RERUN"; then
   mapfile -t cs < <(awk -F'\t' -v f="$f" '$1 == "fail" && $2 == f && $3 != "" && !s[$3]++ { print $3 }' "$CONVEYOR_TEST_RERUN")
+  # Only jq @tsv escapes may reach printf %b. Decode after splitting rows.
+  escapes='^([^\\]|\\[\\tnr])*$'
+  for i in "${!cs[@]}"; do
+    [[ ${cs[i]} =~ $escapes ]] || none "invalid case escape in $CONVEYOR_TEST_RERUN"
+    printf -v 'cs[i]' '%b' "${cs[i]}"
+  done
 fi
 b=() t=()
 case $f in

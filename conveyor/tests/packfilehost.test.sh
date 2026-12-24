@@ -4,6 +4,19 @@
 # Engine cases (#3187): the one-file runner, .conveyor/test-file.sh (test.fileCommand: testrun.sh tests()), when the
 # host's temp space keeps a file from starting, or makes it wait: the lines it logs for the engine's voidrun() and
 # hostwaited(), which keep such a run from being read as a failed test or counted toward the card's block.
+# Doubling TSV escapes in the Node pattern matches the printed escapes and skips the failed case.
+t_packnodeescape() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  fx_wt : x.test.mjs 'import test from "node:test";
+    import { writeFileSync } from "node:fs";
+    test("a\tb\nc\rd\\t", () => writeFileSync("ran", "yes"));
+    test("other", () => { throw Error("wrong filter"); });'
+  printf 'fail\tx.test.mjs\t%s\n' 'a\tb\nc\rd\\t' > "$FXWT.rerun"
+  # Only Node can confirm which case its pattern selects from the runner's arguments.
+  (cd "$FXWT" && CONVEYOR_TEST_RERUN=$FXWT.rerun bash .conveyor/test-file.sh x.test.mjs) &&
+    [ -s "$FXWT/ran" ] || fail "the Node rerun filter missed the escaped name or ran another case"
+}
 # Bug it catches: Optimize got no CPU seconds when the host's file command logged no times.
 t_filecpuabsent() {
   setup '[]'

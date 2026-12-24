@@ -1764,6 +1764,8 @@ a line `change<TAB><id>` (the staged change it holds for), `base<TAB><commit>` a
 run compares), then `pass<TAB><file>` for each file whose log says it
 ended ok (`-- ok <file>`, below), `ok<TAB><file><TAB><case>` for each case of a file that did not end ok whose output
 line `ok <case>` says it passed (a file killed part-way), and `fail<TAB><file><TAB><case>` for each case that failed.
+In the rerun list and in `TESTRUN case` lines, write a tab as `\t`, a line feed as `\n`, a carriage return as
+`\r` and a backslash as `\\` in each case name. Read these escapes once before you filter the tests.
 A command that reads it runs no file it lists as passed; of a file it names passed cases of, the rest of its cases;
 of a file it names only failed cases of, only those cases; a file it does not name (one that failed naming no case, never finished or never
 began) runs whole. After a session changed the staged change, the file also has a line `changed<TAB><file>` for each

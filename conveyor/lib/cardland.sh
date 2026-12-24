@@ -432,7 +432,7 @@ tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
 # fail line puts it on the list (failsleft(), lib/testlist.sh).
 # Rewrites <worktree>.rerun before logging so a failed write does not claim the file runs whole.
 dropfilter() { # <card> <worktree> <exit>
-  local z zf zcs ch b t off='' f tmp
+  local z ch b t off='' f tmp
   [ "$3" -le 128 ] && [ -s "$2.noresult" ] && [ -s "$2.rerun" ] || return 0
   z=$(nocases "$2" | grep $'\t') || return 0
   ch=$(sed -n '1s/^change\t//p' "$2.rerun")
@@ -450,10 +450,7 @@ dropfilter() { # <card> <worktree> <exit>
       ($1 == "ok" || $1 == "fail" || $1 == "pass") && ($2 in f) { next } 1' \
       <(printf '%s\n' "$z") "$2.rerun"
     awk -F'\t' '$1 != "" && !s[$1]++ { print "fail\t" $1 }' <<<"$z"; } > "$tmp" && mv -f "$tmp" "$2.rerun"; then
-    while IFS=$'\t' read -r zf zcs; do
-      [ -n "$zf" ] && [ -n "$zcs" ] || continue
-      echo "conveyor: card $1: its filter (${zcs//$'\t'/, }) ran no case, so $zf runs whole"
-    done <<<"$z"
+    jq -Rr --arg card "$1" "$CASENAME$FILTERWHY"'split("\t") | "conveyor: card \($card): \(filterwhy), so \(.[0]) runs whole"' <<<"$z"
   else
     rm -f "$tmp"
     echo "conveyor: card $1: could not update $2.rerun to drop empty filters" >&2
