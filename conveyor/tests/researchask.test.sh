@@ -148,6 +148,7 @@ t_researchaskrefuse() {
 t_researchaskclis() {
   local w out err rc
   setup '[]'
+  rm -f "$ST/clis.json" || fail "the setup report of the CLIs could not be removed"
   researchask_stubs
   tune '.lanes.research = {cli:"claude", model:"m", effort:"high"}
     | .models = (.models // {})'

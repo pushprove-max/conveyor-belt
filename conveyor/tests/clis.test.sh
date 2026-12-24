@@ -19,6 +19,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 clisetup() { # <issues json>
   local d np=''
   setup "$1"; CLIDIR=$T/$CASE/cli
+  rm -f "$ST/clis.json" || fail "the setup report of the CLIs could not be removed" # these cases are about the report itself: the engine makes it
   mkdir -p "$CLIDIR/claude" "$CLIDIR/codex" "$CLIDIR/opencode"; mv "$STUB/claude" "$CLIDIR/claude/claude"; mv "$STUB/codex" "$STUB/codex-review"; rm "$STUB/opencode"
   echo '{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"},{"slug":"gpt-b","visibility":"list"}]}' > "$STUB/codex-models"
   # Each stub names the case's STUB itself: with test.shellAccel the snapshot daemon runs it, and the daemon has not
