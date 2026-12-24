@@ -37,7 +37,11 @@ for AWS_SEG in "${COMMAND_SEGS[@]}"; do
   unwrap aws "${WORDS[@]}"
   [ "${WRAP[0]##*/}" = aws ] || continue
   set -- "${WRAP[@]:1}"
-  case "${1-}" in --version|help) continue ;; esac
+  case "${1-}" in
+    --version|help) continue ;;
+    configure) [[ ${2-} == list-profiles || ${2-} == list ]] && continue ;;
+    sso) [[ ${2-} == login ]] && continue ;;
+  esac
   PROFILE=''
   if [ "${PREFIX[keep]}" = 1 ]; then
     if [[ -v PREFIX[profile] ]]; then PROFILE=${PREFIX[profile]}; else inherited_profile; fi

@@ -432,7 +432,8 @@ no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
 To require a named profile for AWS CLI commands, set `guards.awsProfileFence` to `true` in
 `.conveyor/project.json`. For example, use `aws --profile dev sts get-caller-identity` or set
-`AWS_PROFILE`. Conveyor skips this check by default.
+`AWS_PROFILE`. Conveyor skips this check by default. With the check on, you can still run
+`aws configure list-profiles`, `aws configure list` and `aws sso login` without a named profile.
 
 The Edit and Write guard `plan-before-edit.sh` is on in the build session of any code card, any medium or large card,
 any card whose issue names a path in `pipelineFiles`, and any retried card. The size and kind come from the groups in

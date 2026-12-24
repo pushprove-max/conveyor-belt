@@ -572,6 +572,8 @@ unwrap() {
     while [[ ${WRAP[0]-} == -?* ]]; do
       o=${WRAP[0]}; WRAP=("${WRAP[@]:1}")
       [ "$o" = -- ] && break
+      # Interactive shells ignore -n.
+      [[ $w == bash || $w == sh ]] && [[ $o != --* && ${o%%[oO]*} == *i* ]] && PREFIX[interactive]=1
       if [[ $o == --* ]]; then
         [[ $w == bash || $w == sh ]] && [ "$o" = --noexec ] && PREFIX[noexec]=1
         [[ $o == *=* ]] && continue

@@ -81,6 +81,11 @@ echo '{"guards":{"awsProfileFence":"true"}}' > "$pack"
 check 2 'aws --profile dev sts get-caller-identity' 'a mistyped switch must fail even with a profile'
 echo '{"guards":{"awsProfileFence":true}}' > "$pack"
 check 2 "$aws" 'the enabled fence must refuse the default profile'
+check 0 'aws configure list-profiles' 'listing profiles must work before choosing one'
+check 0 'aws configure list' 'reading configuration needs no named profile'
+check 0 'aws sso login' 'SSO login needs no named profile'
+check 2 'aws configure set region us-east-1' 'listing configuration must not exempt writes'
+check 2 'aws sso login && aws sso logout' 'login must not exempt another SSO command'
 check 0 'aws --profile dev sts get-caller-identity' 'the fence must allow a named profile'
 check 2 "$split" 'env -S must not bypass the enabled fence'
 check 0 'AWS_PROFILE=dev env -C /tmp aws sts get-caller-identity' 'a literal directory keeps the named profile'

@@ -119,7 +119,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `teststeponly`: the rule Only the Test step runs tests, off by default. On, the card rules of each session leave out
   each paragraph that starts with the line `Your own test runs, in a build or fix session:`. In their place, the rules
   say that the Test step runs the tests and that a session reads the last Test step's result. The card's command
-  guard also refuses each test command of a session, a named case or test file too. Off, the card rules are the text
+  guard also refuses each test command of a session, a named case or test file too. You can still check a script
+  with `bash -n`, run `pytest --version` or run `bash .conveyor/test-changed.sh --checks`. Off, the card rules are the text
   of their files.
 - `testskip`: the rule Skip the Test step, off by default. On, a card runs no test in its Test step: not the run
   before its first review (it writes no test line), not the step's run, and not the cases that prove a fix on main's code (the bug-card check, a main-red fix card's cases).
