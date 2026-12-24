@@ -258,6 +258,60 @@ class SnapshotRows(unittest.TestCase):
         if warm != cold:
             self.fail(self.asm.snapshot_diff(warm, cold))
 
+    def feed(self, clock, issues):
+        path = os.path.join(os.path.dirname(self.st), "github", "issues")
+        self.asm.write(path, json.dumps([{**x, "readAt": f"2026-11-10T{clock}Z"} for x in issues]))
+
+    def test_picks_reuse_then_reject_changed_hold_and_damaged_list(self):
+        assemble = self.asm.assemble
+        path = os.path.join(self.st, "snapparts", "picks.json")
+        # A GitHub refresh with unchanged issues used to discard both kept parts.
+        with mock.patch.object(assemble, "upnext", wraps=assemble.upnext) as picks, \
+                mock.patch.object(assemble.tests, "testspart", wraps=assemble.tests.testspart) as tests:
+            self.feed("06:00:00", self.asm.ISSUES)
+            first = self.build()
+            self.feed("06:01:00", self.asm.ISSUES)
+            warm = self.build()
+            self.assertEqual((picks.call_count, tests.call_count), (1, 1))
+            self.assertEqual(json.loads(first)["tests"], json.loads(warm)["tests"])
+            self.assertEqual(json.loads(first)["queue"], json.loads(warm)["queue"])
+            self.asm.write(os.path.join(self.st, "control.json"), '{"held":[11]}')
+            changed = self.build()
+            self.assertEqual(picks.call_count, 2)
+            self.assertNotEqual(json.loads(changed)["queue"], json.loads(warm)["queue"])
+            self.asm.write(path, "[]\n")
+            repaired = self.build()
+            self.assertEqual(picks.call_count, 3)
+            self.assertEqual(changed, repaired)
+            os.unlink(path)
+            os.unlink(self.kept)
+            cold = self.build()
+            self.assertEqual(picks.call_count, 4)
+            if changed != cold:
+                self.fail(self.asm.snapshot_diff(changed, cold))
+
+    def test_fresh_read_clears_filed_and_resumed_waits_in_kept_picks(self):
+        line = self.asm.line
+        split = {"mode": "on", "hash": "h", "why": "", "verdict": "split", "resumed": "c20261110T030000-ex-7",
+                 "size": {"areas": 1, "chars": 100, "doneWhen": 2, "files": 2}, "filed": [10, 11],
+                 "slices": [{"title": "A", "doneWhen": ["a"], "covers": [1], "dependsOn": []},
+                            {"title": "B", "doneWhen": ["b"], "covers": [2], "dependsOn": [1]}]}
+        rows = [line(self.asm.LANDED, 4, "filed", "05:00:00", followups=[9]),
+                line("c20261110T040000-ex-7", 7, "split", "06:00:00", result="split", split=split)]
+        self.asm.write(self.path, "\n".join(self.asm.CARDS + rows) + "\n")
+        issues = self.asm.ISSUES + [{**self.asm.ISSUES[0], "number": 12, "body": "Depends on: #4"}]
+        for clock, ready in (("05:00:00", []), ("06:00:00", [12]), ("06:00:01", [11, 12])):
+            self.feed(clock, issues)
+            self.assertCountEqual([x["issue"] for x in json.loads(self.build())["queue"]["order"]], ready, clock)
+
+    def test_history_reuses_ended_card_checksum_ranges(self):
+        before = json.loads(self.build())
+        tail = self.asm.assemble.snaptail
+        with mock.patch.object(tail, "_nowait", wraps=tail._nowait) as strip:
+            after = json.loads(self.build())
+        self.assertEqual(after["historySum"], before["historySum"])
+        self.assertFalse(any(isinstance(call.args[0], views.PrintedRow) for call in strip.call_args_list))
+
     def test_benchmark_reads_session_price_from_snapshot_without_old_price_file(self):
         with open(self.path, "a") as fh:
             fh.write(self.asm.line(self.asm.OPEN, 5, "build", "03:30:00", model="claude-sonnet-4-5",

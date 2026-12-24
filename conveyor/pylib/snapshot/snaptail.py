@@ -261,10 +261,6 @@ def full(f, r, dec, rr, sh, pr, mv, tp=None, sp=None):
 def _nowait(v):
     """del(.. | objects | .waitMaxSec, .runSec) of v."""
     if isinstance(v, views.PrintedRow):
-        # cardm and thisRun put these numeric fields between other fields. Nested data can have other shapes.
-        raw = re.sub(r',"(?:waitMaxSec|runSec)":(?:null|[-+0-9.eE]+)(?=,)', '', v.raw)
-        if '"waitMaxSec":' not in raw and '"runSec":' not in raw:
-            return views.PrintedRow(raw, {})
         v = views.parse(v.raw, "kept metrics")
     if isinstance(v, dict):
         return {k: _nowait(x) for k, x in v.items() if k not in ("waitMaxSec", "runSec")}
@@ -286,13 +282,18 @@ def history(f, r, err):
              "cost": {"cards": g(r, "cost", "cards"), "unpriced": g(r, "cost", "unpriced")}, "declinedRest": r.get("declinedRest"),
              "pushedCards": r.get("pushedCards")}
         s = {**h, "metrics": dict(h["metrics"])}
-        if s["metrics"]["cards"] is not None:
-            s["metrics"]["cards"] = [dict(c) if isinstance(c, dict) else c for c in each(s["metrics"]["cards"])]
+        rows = []
         for c in each(s["metrics"]["cards"], True):
-            if isinstance(c, dict) and "metrics" in c:
-                c["metrics"] = _nowait(c["metrics"])
+            if isinstance(c, views.PrintedRow) and c.history is not None:
+                spans = iter(c.history)
+                c = views.PrintedRow("".join(c.raw[a:b] for a, b in zip(spans, spans)), {})
+            elif isinstance(c, dict) and "metrics" in c:
+                c = {**c, "metrics": _nowait(c["metrics"])}
             elif c is not None and not isinstance(c, dict):
                 raise JqError("a card of metrics.cards is no object")
+            rows.append(c)
+        if s["metrics"]["cards"] is not None:
+            s["metrics"]["cards"] = rows
         del s["metrics"]["origins"], s["day"]
         fd, tmp = tempfile.mkstemp(prefix=os.path.basename(p) + ".", dir=os.path.dirname(p))
         try:

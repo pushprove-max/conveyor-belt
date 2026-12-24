@@ -17,9 +17,8 @@ when it is not there): written again, even to the same size in the same second, 
   index, not the diff), which give the tracked test files, their text and the test-speed survey; of the pack (left
   out of main's diff), only its test and tests objects, which the parts read, so a change to another key keeps the
   parts; the engine's code and the pack schema; and the tools on PATH that neverwhy() looks for (node, python3).
-- tests: <since> and TZ with /etc/localtime (its 7 days are local days); the test history's start and the rule Skip
-  the Test step (the control record's testsFrom and rules.testskip: its other fields are not read); the sum of the
-  test lines the part reads (lines(): a line the part does not read, such as a card's start, leaves the key as it was); the flaky entries inside the flaky days of
+- tests: <since> and TZ with /etc/localtime (its 7 days are local days); open issues without readAt and control including rules;
+  the end offset and sum of the test lines (a card's start leaves the key as it was); the flaky entries inside the flaky days of
   now (flakyAgain counts them from the clock, so an entry that ages out changes the part with no file written); and
   the files flaky.json, slow.json, suiteruns.jsonl, testrules.json and .jsonl, and the test actions' and mutation
   checks' records. testactions/neverloads is not keyed: it holds parse results by each file's content, which main's
@@ -35,7 +34,7 @@ import os
 
 from .facts import PackError, readtext
 from .jqv import enc, fromdate_or, loads
-from .linesum import TESTS, linesum
+from .linesum import TESTS, linesum, sha
 from .parts import git
 from .testmap import maplang, maptool
 
@@ -65,11 +64,12 @@ def files(d, pattern):
 
 
 def lines(f, k):
-    """testlines(): the retried lines, the ended list's, then the copy's card records, each as TESTLINE keeps it, from
+    """testlines(): JSON text, parsed only on a miss. The retried lines, the ended list's, then the copy's records from
     their running summaries (linesum.py: retried.jsonl.tests.copy, archive/ended.jsonl.tests.copy, <state>.tests.copy)."""
     ended = [x for x in (k.ended or "").split("\n") if x]
-    return (linesum(f.path("RETRIED") + ".tests", k.retried, TESTS) + linesum(os.path.join(f.st, "archive", "ended.jsonl.tests"), ended, TESTS)
-            + linesum(f.state + ".tests", k.cards, TESTS, k.lineage, k.link))
+    return (linesum(f.path("RETRIED") + ".tests", k.retried, TESTS, raw=True)
+            + linesum(os.path.join(f.st, "archive", "ended.jsonl.tests"), ended, TESTS, raw=True)
+            + linesum(f.state + ".tests", k.cards, TESTS, k.lineage, k.link, raw=True))
 
 
 def flakynow(f):
@@ -92,7 +92,7 @@ def engine(f):
             *files(os.path.join(c, "pylib"), "*.py"), *files(os.path.join(c, "pylib", "snapshot"), "*.py")]
 
 
-def keys(f, k, ctl, since):
+def keys(f, k, ctl, since, iss):
     """The Keys of this build's Tests parts, read before any part reads its inputs; ctl the control record (the
     build's copy), since the first of the tests part's 7 days."""
     try:
@@ -105,11 +105,11 @@ def keys(f, k, ctl, since):
     h = hashlib.sha256("\0".join([diff, "tracked", ls, "pack", tv, tsv, "engine", stats(engine(f))]).encode("utf-8", "surrogateescape"))
     m = f"head {(git(f, 'rev-parse', '-q', '--verify', 'HEAD') or '').strip()}\nmain {h.hexdigest()}\nnode {f.which('node')}\npython3 {f.which('python3')}\n"
     ls_ = lines(f, k)
+    data = "".join(x + "\n" for x in ls_).encode("utf-8", "surrogateescape")
     a = os.path.join(f.st, "testactions")
-    rl = ctl.get("rules") if isinstance(ctl, dict) else None
-    tests = (f"{m}since {since}\ntz {os.environ.get('TZ', 'unset')}\nfrom {(ctl.get('testsFrom') if isinstance(ctl, dict) else None) or ''}\n"
-             f"skip {(rl.get('testskip') if isinstance(rl, dict) else None) is True}\n"
-             f"lines {hashlib.sha256(enc(ls_).encode('utf-8', 'surrogateescape')).hexdigest()}\nflaky {flakynow(f)}\n"
+    tests = (f"{m}since {since}\ntz {os.environ.get('TZ', 'unset')}\n"
+             f"inputs {sha(enc([iss, ctl]).encode('utf-8', 'surrogateescape'))}\n"
+             f"lines {len(data)} {sha(data)}\nflaky {flakynow(f)}\n"
              + stats(["/etc/localtime", *(os.path.join(f.st, n) for n in ("flaky.json", "slow.json", "suiteruns.jsonl", "testrules.json", "testrules.jsonl")),
                       os.path.join(a, "filed.jsonl"), os.path.join(a, "cards.json"), *files(a, "*.json"),
                       *files(os.path.join(a, "mutations"), "*.json"), os.path.join(a, "mutations", "asked")]))

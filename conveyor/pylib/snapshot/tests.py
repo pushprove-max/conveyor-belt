@@ -407,7 +407,7 @@ def parts(f, ks, ctl, since, defs, refs):
     kept. The build's pause point tests (procs.snaphook()) is just after the tests part read its inputs, before it is
     kept. tests.reset (testsreset.py) is read on each build, after the kept part: it is in no key."""
     def made():
-        t = testspart(f, ks.lines, ctl, since, defs, refs)
+        t = testspart(f, [loads(line) for line in ks.lines], ctl, since, defs, refs)
         procs.snaphook(f, "tests")
         return t
     t = keyed(f, "tests", ks.tests, made)
