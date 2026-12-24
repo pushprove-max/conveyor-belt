@@ -286,12 +286,21 @@ testonly() {
 # an entry is not a test file of the worktree's index and folder: a Spine that lost a file in silence would let a card
 # land with that file never run. Bug it stops: a misspelt or deleted Spine file left the card's run with no core test.
 spinelist() { # <worktree>
-  local sj ps=() SPINEBAD SPINEWHY
+  local sj ps=() SPINEBAD SPINEWHY tracked removed
   TEST_SPINE=''
   packget test.cardSpine sj || return 1
   [ -n "$sj" ] || return 0
   mapfile -t ps < <(jq -r '.[]' <<<"$sj") || return 1
   if ! spinebad "$1" "${ps[@]}"; then
+    if ! tracked=$(git -C "$MAIN" -c core.quotePath=false ls-files -- ":(literal)$SPINEBAD"); then
+      SPINEWHY="git could not check whether main tracks it"
+    elif [ "$tracked" = "$SPINEBAD" ]; then
+      if ! removed=$(git -C "$1" -c core.quotePath=false diff --name-only --no-renames --diff-filter=D HEAD -- ":(literal)$SPINEBAD"); then
+        SPINEWHY="git could not check whether the card removed it"
+      elif [ "$removed" = "$SPINEBAD" ]; then
+        SPINEWHY="the card removed it from that path. Put the file back at $SPINEBAD with any new content"
+      fi
+    fi
     narrowstop "the list of the card's tests could not be made: test.cardSpine in .conveyor/project.json names $SPINEBAD, and $SPINEWHY" bare > "$1.stop"
     return 1
   fi

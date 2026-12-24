@@ -747,6 +747,9 @@ The setting `test.cardSpine` in `.conveyor/project.json` splits your tests in tw
 of test files in the setting: the tests of your core state and the faults you must never ship. The Release Tier is
 every other test file in the repository. Keep the Card Tier small, so that a card's Test step stays fast.
 
+The Test step reads `test.cardSpine` from main. A card can change the contents of a file on that list, but it
+cannot rename, move or delete the file.
+
 Use `conveyor.sh tests spine` to see and change the list:
 
 - `conveyor.sh tests spine` shows the list, the median run time of each file, the total time and whether cards run

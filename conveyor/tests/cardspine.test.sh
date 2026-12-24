@@ -89,6 +89,15 @@ t_cardspineempty() {
   spinelistrun 'FAILSLEFT=1'
   [ "$RC" = 0 ] && grep -qx a.test.sh "$T/$CASE/files" || fail "with an empty Spine the linked a.test.sh was not listed: $(cat "$T/$CASE/files" "$T/$CASE/run.out")"
 }
+# A rename used to look like a typo in main's list, with no way to fix the card.
+t_cardspinerename() {
+  spinefx '["s1.test.sh", "s2.test.sh"]'
+  git -C "$FXWT" mv s2.test.sh renamed.test.sh || fail "could not rename the Spine file"
+  spinelistrun ''
+  [ "$RC" != 0 ] && grep -qF "names s2.test.sh, and the card removed it from that path. Put the file back at s2.test.sh" "$FXWT.stop" \
+    || fail "the Test step did not say where to restore the renamed Spine file: $(cat "$FXWT.stop" "$T/$CASE/run.out" 2>&1)"
+}
+
 # Bug it catches: a Spine entry that is missing, not tracked or no test file was skipped in silence, so the card ran
 # without it. Each stops the list, and the reason names the path.
 t_cardspinebad() {
