@@ -111,11 +111,12 @@
       active.textContent = reload ? 'Loading…' : 'Saving…';
       active.setAttribute('aria-busy', 'true');
       error.replaceChildren();
+      let saved = false;
       try {
         if (reload) show(await latestDraft(api, deps));
         else {
           await saveDraft(ctx, api, edit);
-          close();
+          saved = true;
         }
       } catch (e) {
         deps.fill(ctx, error, e.message);
@@ -127,7 +128,8 @@
         dr.busy = false;
         api.paint();
       }
-      if (copyBtn.isConnected) ctx.focusQuiet(copyBtn);
+      if (saved) close(true);
+      else if (copyBtn.isConnected) ctx.focusQuiet(copyBtn);
     }
     return foot;
   }
@@ -148,7 +150,13 @@
     if (box.showModal) box.showModal();
     else box.open = true;
   }
+  function restoreEditorFocus(ctx, issueTarget) {
+    const target = issueTarget && document.getElementById(issueTarget);
+    if (target) ctx.focusInto(target);
+    else ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-query'));
+  }
   async function editor(h, ctx, api, n, deps, issue) {
+    const opener = document.activeElement.id;
     const { fill, canEdit, fetchSource } = deps;
     const { dr, plan: p, button } = api;
     const box = h('dialog', 'modal-card plan-confirm plan-edit-modal'), head = h('div', 'plan-start-foot');
@@ -157,10 +165,10 @@
     heading.id = 'plan-edit-heading';
     box.setAttribute('aria-labelledby', heading.id);
     error.setAttribute('role', 'alert');
-    function close() {
+    function close(saved = false) {
       document.removeEventListener('keydown', dismiss, true);
       box.remove();
-      ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-query'));
+      restoreEditorFocus(ctx, issue && (saved ? 'plan-preflight' : opener));
     }
     function dismiss(e) {
       // Repeated Escape can trigger a native cancel event that cannot be prevented.

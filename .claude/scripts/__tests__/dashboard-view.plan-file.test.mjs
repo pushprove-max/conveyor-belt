@@ -437,6 +437,7 @@ test('a frozen draft stays readable without reopening the editor or allowing rev
   assert.equal($(w, '#plan-document-view .plan-md').textContent, 'Saved');
   assert.equal($(w, '#plan-revise-input, #plan-revise-send'), null);
   assert.equal($(w, '#plan-edit'), null);
+  assert.equal($(w, '.plan-file-issue [id^="plan-edit-issue-"]'), null, 'frozen cards cannot offer dead edits');
 });
 
 test('a refused draft shows the refusal without claiming there is no draft', async () => {
@@ -573,6 +574,33 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
     { url: `api/plans/${ID}/preflight`, body: { repo: 'sample', rev: 4 } },
     { url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 4 } },
   ]);
+});
+
+test('a privacy refusal opens the named issue and lets the user retry before paying for another draft', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  w.editReply = { status: 409, text: 'conveyor: privacy: issue 2: the check flags a path in its title or body' };
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  const step = $(w, '#plan-file-preview');
+  const actions = [...step.querySelectorAll('button')].filter((b) => /^(Edit Issue |Run preflight|Draft again)/.test(b.textContent));
+  assert.deepEqual(actions.map((b) => b.id), ['plan-fix-2', 'plan-preflight', 'plan-file-draft']);
+  assert.equal(actions[0].textContent, 'Edit Issue 2');
+  actions[0].click();
+  await settle();
+  assert.equal(w.document.activeElement.id, 'plan-edit-body-1');
+  setEdit(w, 'body-1', B2('Revised wording'));
+  w.editReply = null;
+  $(w, '#plan-save-draft').click();
+  await settle(); await settle();
+  assert.equal(w.document.activeElement.id, 'plan-preflight', 'saving returns focus to retry');
+  $(w, '#plan-preflight').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map(({ url }) => url.split('/').pop()), ['preflight', 'edit', 'preflight']);
+  assert.equal($(w, '#plan-fix-2'), null);
+  assert.match($(w, '#plan-preflight').textContent, /Preflight passed/);
+  $(w, '.plan-file-issue[data-at="3"] #plan-edit-issue-3').click();
+  await settle();
+  assert.equal(w.document.activeElement.id, 'plan-edit-body-2');
 });
 
 test('File shows a preflight refusal and retries before offering confirmation without a review', async () => {

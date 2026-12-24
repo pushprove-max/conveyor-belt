@@ -1048,6 +1048,21 @@ test('plan file issueChipOf and hasDepRefs: omits @k jargon on single-issue and 
   assert.equal(PF.hasDepRefs(null), false);
 });
 
+test('preflight targets the refused issue, never copied text or an issue outside the batch', () => {
+  const b = { list: [{ at: 1 }, { at: 2 }, { at: 3 }] };
+  const target = (text) => PF.preflightSummary({}, b, { ok: false, text }, {}).issue;
+  assert.equal(target('conveyor: issue 2: missing ## Cause'), 2);
+  assert.equal(target('Issue 1: missing section'), 1);
+  assert.equal(target('conveyor: issue @2 of the batch is over the limit'), 2);
+  assert.equal(target('conveyor: planissues: issue 2: invalid mockup range'), 2);
+  assert.equal(target('conveyor: mockup line 3: "Issue 2 button" is the label of no "## Controls" bullet of issue 3'), 3);
+  assert.equal(target('conveyor: plan abc: @1, the umbrella, has a "Mockup lines:" line'), 1);
+  assert.equal(target('conveyor: issue 4 has no Benefit line'), undefined);
+  assert.equal(target('The line "Issue 1" is invalid'), undefined);
+  assert.equal(target('conveyor: plan line 12: approving Issue 1 focuses the next approval'), undefined);
+  assert.equal(target('the P0 finding F1 of review round 1 is open: Issue 2 has no rollback'), undefined);
+});
+
 // Bug it catches (#3607): passed preflight showed only "Ready. All issues will stay held." without a check breakdown,
 // or treated stale/superseded preflight results as passed.
 test('plan file currentPreflight and preflightSummary: summarizes passed checks and rejects stale or superseded results', () => {

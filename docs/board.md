@@ -1540,7 +1540,10 @@ It shows the preflight result, **Run preflight**, the filing buttons and why a b
 Conveyor runs preflight unless the current plan and review have already passed.
 While preflight runs, the button shows **Running preflight…**.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.
-If preflight refuses the batch, fix the problem it reports. If a visible change needs your approval,
+If you can edit the draft, click **Edit issue** on an issue card to open the draft at that issue.
+If preflight names an issue you can edit, click **Edit Issue N** in the bar. Save your changes and click **Run preflight**.
+Neither step costs money. **Draft again** runs the planner and costs money.
+If a visible change needs your approval,
 click **Approve wording** for each change you agree with. Then click the filing button again.
 Check the project and the issue count before you confirm filing. To check the batch alone, click **Run preflight**.
 **File N held issues** keeps the issues on hold until you release them in Queue; **File and queue N issues** releases each eligible issue after filing. If filing stops, check the receipts and click **Continue filing**.
