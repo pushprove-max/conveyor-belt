@@ -326,6 +326,8 @@ create() { # [--cli <cli>] [--model <model>] [--effort <effort>] [--new-folder]
   printf 'conveyor: start the research lane with: cd %q &&' "$w"
   if [ "$cli" = claude ]; then
     printf ' CONVEYOR_LANE=research CONVEYOR_MAIN=%q %q conveyor/lanes/research.sh refresh &&' "$main" "$shim"
+    # The saved command can run with a different TMPDIR.
+    printf ' env CLAUDE_CODE_TMPDIR="${TMPDIR:-/tmp}"'
   fi
   printf ' %q' "${launch[@]}"
   printf '\n'
@@ -338,6 +340,9 @@ execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--ef
   parse_lane_flags exec "$usage" "$@" || return 2
   prepare exec "$want_cli" "$want_model" "$want_effort" || return $?
   cd "$w" || return 1
+  if [ "$cli" = claude ]; then
+    export CLAUDE_CODE_TMPDIR=${TMPDIR:-/tmp}
+  fi
   exec "${launch[@]}"
 }
 
@@ -378,7 +383,7 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
         "XDG_CONFIG_HOME=$cfg/research.ochome" "OPENCODE_CONFIG=$cfg/research.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
         "CONVEYOR_GUARD_SETTINGS=$cfg/research.settings" "CONVEYOR_PROJECT_DIR=$w"
         CONVEYOR_RESEARCH_CLI=opencode "CONVEYOR_RESEARCH_REPORTS=$w/reports" "CONVEYOR_RESEARCH_DIR=$ld"
-        opencode --model "$(ocmodel "$model" "$effort")" "${mode_args[@]}") ;;
+        opencode "${mode_args[@]}") ;;
     antigravity)
       researchsettings antigravity || return 1
       [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
@@ -419,7 +424,8 @@ opencodesettings() {
     || { echo "conveyor: XDG_CONFIG_HOME ($u) is the research lane's own OpenCode config folder; unset it and run create again" >&2; return 1; }
   researchsettings opencode || return 1
   err=$(OC_PLUGIN=${jail%/lanes/*}/opencode/v2 ocready "$cfg/research") || { echo "conveyor: $err" >&2; return 1; }
-  (umask 077; jq '. + {mcp: {}}' "$cfg/research.opencode.json" > "$cfg/research.opencode.json.new") \
+  (umask 077; jq --arg model "$(ocmodel "$model" "$effort")" '. + {model: $model, mcp: {}}' \
+    "$cfg/research.opencode.json" > "$cfg/research.opencode.json.new") \
     && mv "$cfg/research.opencode.json.new" "$cfg/research.opencode.json" \
     || { rm -f "$cfg/research.opencode.json.new"; return 1; }
   python3 -IS -c '

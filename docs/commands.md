@@ -1393,7 +1393,9 @@ Lanes and the Foreman:
   `conveyor.sh control release <n>...` releases held issues in the project record and refuses another project's record.
   For research, set `cli`, `model` and `effort` under `lanes.research` in
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
-  that `create` prints to keep the session from calling your MCP servers. If an existing research lane worktree
+  that `create` prints to keep the session from calling your MCP servers. OpenCode reads the model and effort
+  from `research.opencode.json`. Claude Code saves the working folder after each command in a file under
+  `$TMPDIR` (or `/tmp` if unset). If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
   branch. In a research lane, `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,

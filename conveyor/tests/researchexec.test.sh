@@ -19,6 +19,12 @@ if [ "$name" = codex ] && [ "${1:-}" = --version ]; then echo 'codex-cli 0.200.0
 if [ "$name" = codex ] && [ "$*" = 'exec --help' ]; then echo '  --dangerously-bypass-hook-trust'; exit 0; fi
 if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi
 if [ "$name" = opencode ] && [ "$*" = 'run --help' ]; then printf '%s\n' '  --standalone' '  --archived'; exit 0; fi
+# Interactive OpenCode rejects the model flag that works with run.
+if [ "$name" = opencode ] && [ "${1:-}" != run ]; then
+  for arg in "$@"; do
+    [[ $arg != --model && $arg != --model=* ]] || { echo "Unrecognized flag: --model" >&2; exit 1; }
+  done
+fi
 python3 -I -c '
 import json, os, sys
 keys = [
@@ -42,6 +48,9 @@ out = {
   "args": sys.argv[3:],
   "env": {k: os.environ.get(k) for k in keys},
 }
+if sys.argv[2] == "opencode":
+  with open(os.environ["OPENCODE_CONFIG"], encoding="utf-8") as config:
+    out["model"] = json.load(config)["model"]
 with open(sys.argv[1], "w", encoding="utf-8") as f:
   json.dump(out, f)
 ' "$STUB/exec-$name.json" "$name" "$@"
@@ -87,7 +96,7 @@ researchexec_check_yolo() {
      and (.args | index("--sandbox") != null and index("danger-full-access") != null)
      and (.args | any(startswith("hooks.PreToolUse=")))'
   tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
-  researchexec_yolo opencode '.args == ["--model", "p/model#high", "--auto"] and .env.OPENCODE_PERMISSION == null'
+  researchexec_yolo opencode '.args == ["--auto"] and .model == "p/model#high" and .env.OPENCODE_PERMISSION == null'
   tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
   researchexec_yolo antigravity '.args == ["--model", "gem-1", "--effort", "high", "--dangerously-skip-permissions"]'
 }
@@ -192,7 +201,7 @@ t_researchexec() {
     || fail "opencode exec failed: $(cat "$STUB/exec-opencode.out")"
   rec=$STUB/exec-opencode.json
   jq -e --arg w "$(cd "$w" && pwd -P)" --arg cfg "$cfg" --arg ld "$ld" \
-    '.cwd == $w and .args == ["--model", "p/model#high", "--auto"]
+    '.cwd == $w and .args == ["--auto"] and .model == "p/model#high"
      and .env.OPENCODE_CONFIG_DIR == null and .env.OPENCODE_CONFIG_CONTENT == null
      and .env.OPENCODE_CLI_CONFIG_CONTENT == null and .env.OPENCODE_PERMISSION == null
      and .env.XDG_CONFIG_HOME == ($cfg + "/research.ochome")
@@ -333,7 +342,7 @@ t_researchexecoverride() {
   OPENCODE_CONFIG_DIR=/bad/dir OPENCODE_PERMISSION=allow \
     loop lane research exec --cli opencode --model opencode:p/model --mode yolo > "$STUB/exec-oc-ov.out" 2>&1 \
     || fail "opencode override exec failed: $(cat "$STUB/exec-oc-ov.out")"
-  jq -e --arg cfg "$cfg" '.args == ["--model", "p/model#high", "--auto"]
+  jq -e --arg cfg "$cfg" '.args == ["--auto"] and .model == "p/model#high"
     and .env.OPENCODE_CONFIG_DIR == null and .env.OPENCODE_PERMISSION == null
     and .env.CONVEYOR_GUARD_SETTINGS == ($cfg + "/research.settings")
     and .env.CONVEYOR_RESEARCH_CLI == "opencode"' "$STUB/exec-opencode.json" >/dev/null \

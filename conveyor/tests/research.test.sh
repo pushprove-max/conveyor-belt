@@ -34,7 +34,7 @@ t_researchmcp() {
   tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {model:"m", effort:"high"}
     | .models = (.models // {})'
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"&& claude --strict-mcp-config --mcp-config $(printf %q '{"mcpServers":{}}') --permission-mode auto" ]] &&
+  [[ $out == *"&& env CLAUDE_CODE_TMPDIR="*" claude --strict-mcp-config --mcp-config $(printf %q '{"mcpServers":{}}') --permission-mode auto" ]] &&
     jq -e '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers == false and .mcpServers == {}' "$w/.claude/settings.local.json" >/dev/null ||
     fail "default Claude launch inherits MCP: $out"
 
@@ -49,8 +49,8 @@ t_researchmcp() {
 
   tune '.lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
   out=$(loop lane research create 2>&1) || fail "$out"
-  [[ $out == *"XDG_CONFIG_HOME=$ST/lanes/research-config/research.ochome OPENCODE_CONFIG=$ST/lanes/research-config/research.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1"*"CONVEYOR_GUARD_SETTINGS=$ST/lanes/research-config/research.settings"*"CONVEYOR_RESEARCH_CLI=opencode"*'opencode --model p/model#high --auto' ]] &&
-    jq -e --arg p "file://$engine/opencode/v2" '.mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' "$ST/lanes/research-config/research.opencode.json" >/dev/null ||
+  [[ $out == *"XDG_CONFIG_HOME=$ST/lanes/research-config/research.ochome OPENCODE_CONFIG=$ST/lanes/research-config/research.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1"*"CONVEYOR_GUARD_SETTINGS=$ST/lanes/research-config/research.settings"*"CONVEYOR_RESEARCH_CLI=opencode"*'opencode --auto' ]] &&
+    jq -e --arg p "file://$engine/opencode/v2" '.model == "p/model#high" and .mcp == {} and .plugin == [$p] and .permission == {skill: "deny"}' "$ST/lanes/research-config/research.opencode.json" >/dev/null ||
     fail "OpenCode inherits project or global MCP or misses v2 guard plugin: $out"
 
   tune '.lanes.research = {cli:"antigravity", model:"gem-1", effort:"high"}'
