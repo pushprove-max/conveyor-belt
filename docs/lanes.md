@@ -101,6 +101,7 @@ machine-service restarts, unreviewed deploys, unapproved dependency additions an
 After a `cd`, the shell guard checks relative paths from the new folder. This includes writes from Python and
 Node scripts in here-documents. A `cd` in a subshell changes the folder only inside that subshell.
 If a command before `&&` can fail and skip a `cd`, the guard checks both possible folders after the list ends.
+If `cd lib` fails in one of those folders, the guard keeps that folder when the shell skips the next `&& cd`.
 Read-only tools skip these guards.
 
 ## When a lane moves to main

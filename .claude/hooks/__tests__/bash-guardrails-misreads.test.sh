@@ -214,6 +214,11 @@ check_4046 "$SRC_ROOT" "$SRC_ROOT" 2 "echo a > $SRC_ROOT/conveyor/a.sh" 'absolut
 check_4046 "$T/p" "$T/p" 2 'cd /tmp | echo a > conveyor/a.sh' 'cd in pipe must not hide write in original dir' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'cd /tmp & echo a > conveyor/a.sh' 'background cd must not hide write in original dir' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'false && cd /tmp; echo a > conveyor/a.sh' 'conditional cd must not leak past ;' 'an in-place write to'
+# E8: cd lib succeeds only under /usr. The checkout skips the next cd and still receives the write.
+for dest in /tmp ..; do
+  check_4046 "$T/p" "$T/p" 2 "ls missing && cd /usr; cd lib && cd $dest; echo a > conveyor/a.sh" 'partial cd lost the checkout after &&' 'an in-place write to'
+done
+check_4046 "$T/p" "$T/p" 2 'ls missing && cd /usr; ls missing && cd /tmp; cd conveyor; echo a > a.sh' 'partial cd discarded a nested tracked folder' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 '(cd /tmp && echo a > /tmp/x); echo a > conveyor/a.sh' 'subshell cd must not leak past )' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'cd "$UNKNOWN_DIR" && echo a > conveyor/a.sh' 'unreadable cd falls back to hook cwd' 'an in-place write to'
 check_4046 "$T/p" "$T/p" 2 'cd /tmp && cd - && echo a > conveyor/a.sh' 'cd - falls back to hook cwd' 'an in-place write to'
