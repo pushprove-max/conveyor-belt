@@ -75,7 +75,7 @@ def out(i):
          "cost": cost(s), "metrics": metrics(s), "cols": cols(s)}
     r.update(alt(i["cr"], {}))
     # land-branch leaves earlier cards blocked in history, even while their replacement runs.
-    replaced = {old for entry in g(i, "tt", "queued") or [] if isinstance(entry.get("card"), str) and entry["card"]
+    replaced = {old for entry in (g(i, "tt", "queued") or []) + i.get("reds", []) if isinstance(entry.get("card"), str) and entry["card"]
                 for old in entry.get("was") or [] if isinstance(old, str) and old != entry["card"]}
     if replaced:
         for panel in (r["needsYou"], r["health"]):

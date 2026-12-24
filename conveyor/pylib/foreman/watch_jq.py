@@ -283,7 +283,7 @@ PROBLEMS_BODY = r'''
           | if $b then "\($r) (at \($b.step), last action: \($b.live.action // "none"))"
             elif $x then "\($r) (blocked: \($x.reason))" else "\($r) (\($h.state // "gone"))" end; def red: .name | strings | startswith("Main is red (");
       def stopped($h): ([$snap.belt | arrays | .[] | objects | select(.card == $h.card)] | first) as $b | any($hb[]; .card == $h.card) or $b == null or (([$b.live | objects | .at, (select((.action | strings) // "" | test("^(waiting |queued for the next batch: )") | not) | .lastOutputAt) | strings | fromdate?] | max) as $la | $la != null and ($now - $la) / 60 >= $wake);
-      ([$snap.belt | arrays | .[] | objects | select(red and (.landed | not)) | about(.)] + [$hb[] | select(red) | about(.)]
+      ([$snap.belt | arrays | .[] | objects | select(red and (.landed | not)) | about(.name = who)] + [$hb[] | select(red) | about(.name = who)]
         | if . == [] then [] else ["main-red fix card " + join(", ")] end) as $reds
       | ((.waitingOnCard | arrays | .[] | objects | (.waitsOn | objects) as $w | select(stopped($w)) | {c: ., since, on: "", tail: about($w)}),
          ($snap.belt | arrays | .[] | objects | select(.live.action | strings | startswith("waiting for main to change")) | (.live.action | ltrimstr("waiting for main to change: ")) as $a

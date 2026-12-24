@@ -582,7 +582,8 @@ spindoctor() {
 # health does not check it again. REDPUSH, when set, is the file of the main-red record's push entries that
 # redheld() wrote with that copy (whole(), snapcopy()); with none, health reads the record as it is now.
 health() {
-  local tc=/dev/null
+  local tc=/dev/null mr=/dev/null
+  [ ! -e "$MAINRED" ] || mr=$MAINRED
   [ ! -e "$TESTACTS/cards.json" ] || tc=$TESTACTS/cards.json
   local wt stopped en e t n loop=true gh=false ghr=null ghwhy='' free a not=() lv c r=null cap bw bp cyc=null pu=null pl=null pm pn bf=null st why='' said gs gone cm ol rm mc tr sp so co hd rc ps carry rp sf
   { [ -n "${READCHECKED:-}" ] || check; } && lv=${LIVEJSON:-$(live)} || return 1
@@ -721,7 +722,7 @@ health() {
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
   jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --argjson spinning "$sf" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson only "$ol" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" \
-    --slurpfile tc "$tc" \
+    --slurpfile tc "$tc" --slurpfile mr "$mr" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
     --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd "$rp" --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ans <(answeredmarks) --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN$ROWDEFS"'
@@ -754,7 +755,7 @@ health() {
     # reviewRetried: the card came after review-retry gave its issue back (reviewretried(), above),
     # so review-retry gives it back no more (pylib/foreman/common_wake.py retryable()).
     | retrylines($old) as $all
-    | ($tc[0] | replaced) as $replaced
+    | ($tc[0] + $mr[0] | replaced) as $replaced
     | ($c | map(select(.end.step == "blocked" and $replaced[.card] == null) | {card, issue, reason: .end.reason, since: .end.time}
         + (if (.issue | numbers) > 0 and reviewretried(.issue; $all) != null then {reviewRetried: true} else {} end))) as $b
     # The card a card waits on, its issue and where it is: its step on the belt (of its stage: a fit line, say, is not

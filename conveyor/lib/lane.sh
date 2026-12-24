@@ -26,8 +26,8 @@ branchissue() { # <branch> <tip> [no area] [base]
 # (entry), as testpick()'s does: the pick (upnext.jq) counts the entry done once this card lands. Bug: with none, an
 # issue whose `Depends on:` line named a card the slice had before (given back by `retry --fresh`) waited with no end.
 # With <tip>, the line names the branch's commit the card lands (tip), which branchkepttip() reads.
-pickbranch() { # <branch> <issue> <title> <main's commit> [<slice: its card id>] [<tip>]
-  local card l lock='' rc=0 ent=''
+pickbranch() ( # <branch> <issue> <title> <main's commit> [<slice: its card id>] [<tip>]
+  local card l lock='' rc=0 ent='' redlock reds red='' got
   check || return 1
   [ "$2" = 0 ] || ! stdb ask issue cards "$2" | jq -es --argjson n "$2" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null \
     || { echo "conveyor: issue #$2 has a card that is still open; nothing recorded" >&2; return 1; }
@@ -40,16 +40,29 @@ pickbranch() { # <branch> <issue> <title> <main's commit> [<slice: its card id>]
     # with no GitHub issue holds either (tcfree()): a queued entry may hold a later second (tcadd()), and a slice's entry
     # is found by its ids. The record's lock is held from that id to the line or the entry that keeps it, so tcadd()
     # (tcfree() under the same lock) gives no new entry the same id.
+    # Match redpick's lock order. A branch named for the current blocked repair takes its entry.
+    if [ -z "${5:-}" ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-"$CTAG"-0$ ]] && [ -e "$MAINRED" ]; then
+      { exec {redlock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$redlock" \
+        || { echo "conveyor: the main-is-red record could not be locked; nothing recorded" >&2; return 1; }
+      reds=$(jq -ce '.reds | arrays' "$MAINRED") && red=$(jq -r --arg c "$1" 'first(.[] | select(.card == $c) | .sha) // ""' <<<"$reds") \
+        || { echo "conveyor: the main-is-red record could not be read; nothing recorded" >&2; return 1; }
+      if [ -n "$red" ]; then
+        got=$(cardall "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing recorded" >&2; return 1; }
+        jq -es 'any(.step == "blocked") and (any(.step | IN("landed", "closed")) | not)' <<<"$got" >/dev/null || red=''
+      fi
+    fi
     mkdir -p "${TACARDS%/*}" 2>/dev/null
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
       || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing recorded" >&2; return 1; }
     card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") && { [ -z "${5:-}" ] || { slicetake "$5" "$card" && ent=$SLICEENT; }; } || rc=1
     [ "$rc" = 0 ] || { exec {lock}>&-; return 1; }
   fi
-  l=$(line "$card" "$2" picked ok "$(jq -cn --arg t "${3:0:200}" --arg b "$1" --arg m "$4" --arg p "${6:-}" --arg e "$ent" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'{title:$t,branch:$b,base:$m} | .origin = cardorigin($fu) | . + (if $p == "" then {} else {tip:$p} end) + (if $e == "" then {} else {entry:$e} end)')") && pickedput "$l" "$2" "$card" || rc=1
+  [ -z "$red" ] || redassign "$red" "$card" "$reds" "$card" \
+    || { echo "conveyor: the repair of main at $red could not be assigned to $card" >&2; return 1; }
+  l=$(line "$card" "$2" picked ok "$(jq -cn --arg t "${3:0:200}" --arg b "$1" --arg m "$4" --arg p "${6:-}" --arg e "$ent" --arg r "$red" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'{title:$t,branch:$b,base:$m} | .origin = cardorigin($fu) | . + (if $p == "" then {} else {tip:$p} end) + (if $e == "" then {} else {entry:$e} end) + (if $r == "" then {} else {mainRed:$r} end)')") && pickedput "$l" "$2" "$card" || rc=1
   [ -z "$lock" ] || exec {lock}>&-
   [ "$rc" = 0 ] && echo "$card"
-}
+)
 # Of the landed commits on stdin (one a line; a line that is no whole commit id is left out), those that main
 # (<main's commit>) does not hold: those git does not have, and those one rev-list finds off main (it prints whole ids,
 # as a landed line holds). umbrellas() (lib/slices.sh) and the snapshot's slice cards (lib/snapshot.sh) count a card
@@ -236,6 +249,8 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
     # shellcheck disable=SC2034 # BACKKEPT: retry()'s, read by its MOVETAG (lib/issues.sh)
     BACKKEPT=$k; made=1
   fi
+  # redpick owns this retry and its approval. Keep the patch above without queuing a second card.
+  if jq -se 'any(.step == "picked" and .mainRed != null)' <<<"$2" >/dev/null; then return 0; fi
   # A card with an entry already (its yes given, or given back before) whose patch is made again from the branch's tip
   # now (--fresh, or no kept patch) gets that tip's body, so a `Depends on:` the new patch carries holds its next card,
   # and that tip's area label, not the one of the patch it drops.

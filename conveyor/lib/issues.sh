@@ -17,7 +17,7 @@ strays() {
 # or a blocked card's process is still alive. The records are
 # rewritten in place, never replaced: the lock is held on the file itself, and a writer waiting for it must find the same file when its turn comes.
 # A main-red fix card (issue 0, mainred.sh redpick()) is given back by its card id: its lines move out the same way, and the loop
-# picks its main commit's entry again, a new card built from nothing. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
+# picks its main commit's entry again, resuming kept work only after a hand landing. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
 # lib/testaction.sh): the loop picks its action again, a new card that starts from its kept work (resumeplan()). So is a land-branch card of issue 0 (branchback(), lib/lane.sh). A card of no issue with no lines that its entry of TACARDS still names was given back already (by retry, or by testpick()'s own retry): it is refused, and the refusal says so and how to hold or shut it (#1863), but with fresh its kept work (and that of the cards given back before it) moves out as below, so its next card builds from nothing, or, of a land-branch card, from its branch's tip (branchback() reads the card's lines in the retried file, and is told the card was given back, so it adds no entry: a shut that took the entry off meanwhile stays done); a held one stays held. Named by its entry's id after a later pick gave the entry a new card, the retry is of that card. The ended list's lines (endedrecs(), lib/records.sh) count as the card's: an archived card that landed is refused, and one shut is given back, its lines moving from the list (moveout()).
 # RETRYWHY, when set, is why the loop retried the card itself (speedretry()): its blocked line keeps it as retriedWhy. RETRYBY, who gave it back (commands/retry.sh), as retriedBy (reviewretried(), lib/views.sh), or RETRYREC when set (yes for the owner's answer to a wait for their yes), which the Board does not show. HELDSTAYS, when set: the issue is held and this retry leaves it held (retryagain(), commands/retry.sh), so it is said to be given back, not picked again (bug: both were said). OWNHOLD, when set: the issue's hold is the caller's own, put on just before and taken off again when the retry is refused (commands/unblock.sh), so a refusal does not say the issue is held.
 # What retry()'s refusal of <card>, given back already, says --fresh would do, from <its lines>. --fresh is named only
@@ -116,7 +116,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # under the state folder, not deleted. Done after branchback()'s refusals, before the lines move out (a failed move leaves
   # it blocked). A card with a branch had its own kept folder moved by branchback(), which put the branch's patch in its place.
   if [ -n "${2:-}" ]; then
-    ends=$({ printf '%s\n' "$l"; stdb ask lines retried; } | jq -r --arg n "$n" --arg was "$([ "$k" = '.issue == $n' ] || testcardwas "$n")" \
+    ends=$({ printf '%s\n' "$l"; stdb ask lines retried; } | jq -r --arg n "$n" --arg was "$([ "$k" = '.issue == $n' ] || resumewas "$n")" \
       'select(.step == "blocked" and ((.issue | tostring) == $n or .card == $n or (.card | IN($was | split("\n")[])))) | .card' | sort -u) || { [ -z "$BACKID" ] || branchdrop "$BACKID"; return 1; }
     for c in $ends; do
       for f in "$ST/kept/$c" "$CARDS/$c.review"; do
@@ -306,14 +306,19 @@ moveout() { # <jq test> <jq arguments>...
   rm -f "$STATE.moved" "$STATE.rest"
 }
 
+# A hand landing supersedes earlier repair attempts. Resume only work from that branch onward.
+resumewas() { # <card>
+  [ ! -e "$TACARDS" ] || testcardwas "$1" || return 1
+  [ ! -e "$MAINRED" ] || jq -r --arg c "$1" '.reds[] | select(.card == $c and .branchCard != null)
+    | .branchCard as $b | .was | index($b) as $i | select($i != null) | .[$i:][]' "$MAINRED"
+}
 # The kept work of the issue's blocked cards that `retry` gave back, as {card, kept, reason, by, review}: the last card
 # that holds a kept patch (card is "" when none does), who gave it back (its retriedBy; "" when a later card was given back since), and the last kept review, which may be a later card's.
 # Nothing when there is neither. Not simply the last blocked card: a retry that blocks before it takes up the kept
 # work (its worktree could not be made, its dependencies not linked) keeps nothing, and the work is still there.
 # A review that block() could not move into the kept folder is still beside the card's worktree, whether or not the
 # line names a folder: it is read there, before the kept folder, since it is there only when the move failed.
-# Of issue 0 (no issue), only the cards named count, those given back of a card with no GitHub issue (testcardwas(),
-# lib/testaction.sh); with none named, there is nothing.
+# Of issue 0 (no issue), only the cards named count. With none named, there is nothing.
 prior() { # <issue> [cards of issue 0, one a line]
   local l k c patch='' rev='' last=''
   [ "$1" != 0 ] || [ -n "${2:-}" ] || return 0

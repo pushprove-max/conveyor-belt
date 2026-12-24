@@ -663,6 +663,16 @@ redopen() { # <card id, or "">
   [ -n "$1" ] || return 0
   cardall "$1" 2>/dev/null | jq -se 'any(.step | IN("landed", "closed")) | not' >/dev/null
 }
+# Under MAINRED.lock, keep the previous owners for both a normal pick and a hand landing.
+redassign() { # <commit> <card> <reds array> [first card of a hand landing]
+  local w
+  w=$(pickretried | jq -sc --arg s "$1" 'map(select(.step == "picked" and .mainRed == $s) | .card | strings | select(. != ""))') &&
+    jq -c --arg s "$1" --arg c "$2" --argjson w "$w" --arg branch "${4:-}" '{reds: map(if .sha == $s then
+      .was = ((.was // []) + $w + [.card | strings | select(. != "")] | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end))
+      | (if .was == [] then del(.was) else . end)
+      | (if $branch != "" then .branchCard = $branch else . end)
+      | .card = $c else . end)}' <<<"$3" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED"
+}
 # Under the lock (pick()), ahead of the queue: the fix card of the oldest red main commit whose card is not picked yet
 # or was given back by `retry` (mainred()); with REDONLY set (a commit: run.sh redfix(), issue 1688), that commit's
 # card or none. Its picked line is titled as REDTITLE gives it ("Main is red: <cases>", or a push block's
@@ -671,7 +681,7 @@ redopen() { # <card id, or "">
 # record names the card; with the lanes (LANEOF, pick()), the line names its kind, red, and lane. Prints "<card> 0 false", `wait` when the machine holds it back, nothing when
 # no commit waits for a card; asked to look only (REDPROBE, lanequeue(), lib/cardlanes.sh), red when it would pick one, picking none.
 redpick() {
-  local lock tl rec s c l p w card='' o=() seen
+  local lock tl rec s c l p card='' o=() seen
   [ -s "$MAINRED" ] || return 0
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
   flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
@@ -705,7 +715,7 @@ redpick() {
       || { exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue could not be locked; the fix card of main's commit $s waits" >&2; return 1; }
     card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") \
       || { exec {tl}>&- {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be given an id" >&2; return 1; }
-    w=$(pickretried | jq -sc --arg s "$s" 'map(select(.step == "picked" and .mainRed == $s) | .card | strings | select(. != ""))') && jq -c --arg s "$s" --arg c "$card" --argjson w "$w" '{reds: map(if .sha == $s then .was = ((.was // []) + $w + [.card | strings | select(. != "")] | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)) | (if .was == [] then del(.was) else . end) | .card = $c else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
+    redassign "$s" "$card" "$rec" \
       && l=$(line "$card" 0 picked ok "$(jq -c --arg s "$s" --arg b "${BEYOND:-}" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$REDTITLE$CARDKIND"'.[] | select(.sha == $s) | ({title: redtitle, mainRed: $s} | .origin = cardorigin($fu))
         + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: "red"} + ($of.red // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
       && append "$(lockstamp "$l")" || { exec {tl}>&- {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }

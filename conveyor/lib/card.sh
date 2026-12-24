@@ -747,8 +747,8 @@ cardfix() {
   fi
   go=''
 }
-# The resume of a retried card (card()). A retried issue, or a card with no GitHub issue given back (testcardwas(), lib/testaction.sh; not
-# a branch, nor a main-red fix card, which `retry` gives back built from nothing): the last kept review of its blocked cards comes along (its findings go in the brief,
+# The resume of a retried issue or a card given back with kept work (resumewas(), lib/issues.sh).
+# The last kept review of its blocked cards comes along (its findings go in the brief,
 # and stay kept if this card blocks before a review of its own), and the last kept patch is applied when it still
 # applies. No build and no review only when that review is the review of that patch: both kept by the same card
 # (in its kept folder, or beside its worktree when it could not be moved there). A legacy review-land retry (rland)
@@ -762,7 +762,7 @@ cardfix() {
 # reason in err, when the card must block: a kept patch it could not take out again, or retried lines it could not read (cardtree() has checked the new worktree holds no staged change).
 resumeplan() {
   local prev d t rev='' kw='' crev='[]' yk='' m3='' tried='' mg='' kv # m3: the kept patch was merged three ways onto main (keptmerge()); tried: that merge was tried for a card that would go on to a session; mg: merged for a card that would land with no review or whose loop had finished, kv: its kept review's verdict; yk: the kept patch that no longer applies is one yeskept() holds for; rev: the kept review prior() found; kw: keptway()'s answer for a kept patch; crev: the review lines of the kept-patch chain this card carries (pro and rounds are read from them)
-  if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") && [ -n "$prev" ]; then
+  if [ -z "$br" ] && prev=$(prior "$n" "$([ "$n" != 0 ] || resumewas "$c")") && [ -n "$prev" ]; then
     from=$(jq -r .card <<<"$prev"); fromk=$(jq -r .kept <<<"$prev"); was=$(jq -r .reason <<<"$prev"); rev=$(jq -r .review <<<"$prev")
     [ -z "$rev" ] || cp "$rev" "$wt.review"
     rland=''; [ "$(jq -r '.by // ""' <<<"$prev")" != review-land ] || ! { [ "$rev" = "$fromk/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } || [ "$(verdict "$wt.review")" = none ] || rland=1
@@ -886,7 +886,7 @@ visplan() {
   elif [ "$seen" != change ]; then
     return 0
   fi
-  if [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge "$minimum" ] && { [ -n "${br:-}" ] || ! p=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") || [ -z "$p" ] || { from=$(jq -r .card <<<"$p"); fromk=$(jq -r .kept <<<"$p"); }; } \
+  if [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge "$minimum" ] && { [ -n "${br:-}" ] || ! p=$(prior "$n" "$([ "$n" != 0 ] || resumewas "$c")") || [ -z "$p" ] || { from=$(jq -r .card <<<"$p"); fromk=$(jq -r .kept <<<"$p"); }; } \
     && v=$(visyes "$(lintkept)" "$issue") && [ "${v:-$nyes}" -ge "$minimum" ]; then
     ybase=$(yesbase "$n")
     if [[ $ybase =~ ^[0-9]{1,3}$ ]]; then yfile=1; else ybase=''; fi

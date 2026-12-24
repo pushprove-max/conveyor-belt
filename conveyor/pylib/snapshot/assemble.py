@@ -424,7 +424,8 @@ def inputs(f, err):
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
     with procs.stage("archive"):
         allrows, apushes, ajudged = rowsio.archrows(k.archat, cst, k.cards, rows)
-    aways, offcaps, redtitles = livefiles.aways(f.cards), livefiles.offcaps(f.cards), livefiles.redtitles(f.path("MAINRED"))
+    aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
+    redtitles, reds = livefiles.redtitles(f.path("MAINRED"))
     movedout = f.o.get("movedout") or ""
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     with procs.stage("pricing"):
@@ -473,7 +474,7 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "sd": parts.suitedefaults(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
-            "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
+            "reds": reds, "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
             "shots": parts.yesshots(f, k.yes), "onm": onm})
     return i, k, pr, ajudged, tp, {**suite.parts(f, k, c, pool), **bench.parts(f, host)}

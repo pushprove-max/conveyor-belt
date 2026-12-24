@@ -20,7 +20,7 @@
 def filingfail: .step == "blocked" and (.filing == true or (.filing == null and (.reason | type) == "string"
   and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review"))));
 # Cards replaced by land-branch still have their blocked lines. Read by health and recordsnow.
-def replaced: INDEX(.cards[]? | .card as $cur | select($cur | strings | length > 0)
+def replaced: INDEX((.cards[]?, .reds[]?) | .card as $cur | select($cur | strings | length > 0)
   | (.was // [])[] | strings | select(. != $cur); .);
 # notstage: a line that leaves the card at its stage (fold's .l below; rowsview.py NOTL): a closing line, a call beside
 # the review, a refused landing, a fit, a loopend or the parent's whole-feature review (wrrec(), lib/whole.sh), written

@@ -9,6 +9,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh"
 
 # A closed fix left new cases on the same commit without a card, even at the next pick.
 t_redafterclose() {
@@ -34,12 +36,76 @@ $s Main is red: b.test: two" ] \
     || fail "new case after closure did not get exactly one fix card: $(cat "$T/$CASE/run.out") $(cat "$ST/mainred.json")"
 
   # Both fixes have the same wake name. Only the replacement may supply it at either wake.
-  loop snapshot --fresh | PYTHONPATH="$SRC" python3 -S -c '
+  redwake "$c" "$s"
+}
+
+# A hand landing left the blocked repair in the wait notice and waited for its own failure to go green.
+t_redbranch() {
+  local old c s
+  branchsetup
+  mkdir -p "$T/$CASE/cards"
+  fx_in 'cd "$R" || exit 8
+    s=$(git rev-parse HEAD)
+    mainred c7 "a.test: one" a.test "$s" && first=$(locked redpick) && [ -n "$first" ] || exit 8
+    append "$(line "${first%% *}" 0 blocked fail "{\"reason\":\"its fix rounds were used\"}")" &&
+    append "$(line c7 7 picked ok)" && append "$(line c7 7 start ok "{\"of\":\"test\"}")" &&
+    mainwaitsay "$CARDS/c7" 2026-12-01T00:00:00Z "a.test: one" "$s" "a.test: one"'
+  old=$(jq -r '.reds[0].card' "$ST/mainred.json")
+  [ "$RC" = 0 ] && lane "$old" s.txt ess || fail "blocked repair: $(cat "$T/$CASE/run.out")"
+  # Stop at the first fix or wait. A real wait could only end when this same branch lands.
+  fx_in 'cd "$R" || exit 8
+    # A case filed just before the handoff gets the lock was lost if it read the entry before locking.
+    flock() {
+      if [ "$1" = "${redlock:-}" ]; then
+        (unset -f flock; mainred c8 "b.test: two" b.test "$(git rev-parse HEAD)") || return 1
+      fi
+      command flock "$@"
+    }
+    card() {
+      local c=$1 n=$2 br=$3 wt=$R rc=1 sec=1 own="" tmain="" tfix=0 TESTFIXES=1
+      depsmissing() { :; }; voidrun() { return 1; }; testfails() { echo "{}"; }; failline() { echo "{}"; }; testrulespass() { :; }
+      verdicts() { echo "{\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"}]}"; }
+      mainwaited() { exit 8; }
+      began() { record "$1" "$2" start ok "{\"of\":\"$3\"}" || exit 8; exit 0; }
+      cardfailed
+    }
+    landbranch '"$old"
+  c=$(newest)
+  s=$(git -C "$R" rev-parse HEAD)
+  [ "$RC" = 0 ] && [ "$c" != "$old" ] && [ "$(st 'select(.step == "start") | .of' | tail -1)" = fix ] &&
+    jq -e --arg c "$c" --arg old "$old" '.reds[0] | .card == $c and .was == [$old] and ([.cases[].case] == ["a.test: one", "b.test: two"])' "$ST/mainred.json" >/dev/null \
+    || fail "land-branch $old did not take the repair to a fix round: $(cat "$T/$CASE/run.out")"
+  redwake "$c" "$s" "$old"
+  # Approve and retry used to split the approval and patch between two picks.
+  fx_in 'cd "$R" || exit 8
+    . "$SRC/tests/helpers/branchretry.sh"
+    . "$SRC/lib/testcardact.sh"
+    prev='"$c"'
+    yes="Visible change approved: repair"
+    append "$(line "$prev" 0 blocked fail "$(jq -cn --arg why "${YES}repair" "{reason:\$why}")")" &&
+      cardyes "$prev" "$yes" && brretry_in "$prev" && brnext_in || exit 8
+    [ "$from" = "$prev" ] && [ "$(git -C "$wt" show :s.txt)" = ess ] &&
+      [[ $issue == *"$yes"* ]] && jq -e --arg c "$c" ".reds[0].card == \$c" "$MAINRED" &&
+      [ -z "$(locked testpick "[]")" ]'
+  [ "$RC" = 0 ] || fail "retry $c did not resume the approved patch as a single repair: $(cat "$T/$CASE/run.out")"
+}
+
+redwake() { # <replacement> <commit> [<blocked card>]
+  local snap health=''
+  snap=$(loop snapshot --fresh) || fail "could not read the wait on main"
+  if [ -n "${3:-}" ]; then
+    # A new block makes Foreman replace the saved list with live health at the next wake.
+    keptline c9 9 picked "$(utcat "$EPOCHSECONDS")"
+    keptline c9 9 blocked "$(utcat "$EPOCHSECONDS")" '{"reason":"build failed"}'
+    keptread | jq -e '[.recordsNow.blocked[].card] == ["c9"]' >/dev/null || fail "recordsNow kept the replaced repair $3"
+    health=$(loop health) || fail "could not refresh the blocked list"
+  fi
+  PYTHONPATH="$SRC" python3 -S -c '
 import json, sys
 from datetime import datetime
-from pylib.foreman import watch_jq, watch_record
+from pylib.foreman import common_wake, watch_jq, watch_record
 
-card, sha, kinds = sys.argv[1:]
+card, sha, kinds, old, health = sys.argv[1:]
 text = sys.stdin.read()
 belt = json.loads(text)["belt"]
 name = f"Main is red ({sha[:12]})"
@@ -48,11 +114,16 @@ at = next(b["live"]["at"] for b in belt if b["card"] == "c7")
 since = int(datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp())
 watch_record.PROBLEMS = watch_jq.problems()
 for minutes in (10, 20):
+    if old and minutes == 20:
+        common_wake.ask = lambda *a, **kw: (0, health)
+        text = common_wake.recheck("r", "", text, None, refresh=True)
+        assert [b["card"] for b in json.loads(text)["health"]["blocked"]] == ["c9"]
     rc, rows = watch_record.problems(text, "--argjson", "now", str(since + minutes * 60),
         "--argjson", "push", "600", "--argjson", "poll", "60", "--argjson", "await", "[]",
         "--argjson", "hist", "[null]", "--slurpfile", "kinds", kinds)
-    assert rc == 0 and any(row.startswith("wait:c7:") and f"main-red fix card {name}" in row for row in rows), (minutes, rows)
-' "$c" "$s" "$SRC/../.claude/scripts/dashboard_needs.json" || fail "the wait on main did not name the new fix at both wakes"
+    assert rc == 0 and any(row.startswith("wait:c7:") and f"main-red fix card {name}" in row
+        and (not old or (card in row and old not in row and "blocked:" not in row)) for row in rows), (minutes, rows)
+' "$1" "$2" "$SRC/../.claude/scripts/dashboard_needs.json" "${3:-}" "$health" <<<"$snap" || fail "the wait on main did not name the new fix at both wakes"
 }
 
 # Issue 612. Bug it catches: a main-red fix card was picked only below the cap, so with every slot held by cards that

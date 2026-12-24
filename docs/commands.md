@@ -460,7 +460,11 @@ Cards:
   (`c<time>-<project>-0`) lands as that part: when its card lands, the part counts as landed, and the umbrella closes
   when each part is landed. This is how to land a part by hand after its card blocked or was shut. The review holds the
   branch to the part's own Done-when items. While the part's own card is open, or after the part has landed,
-  `land-branch` refuses the branch. Other branches land as issue 0, also when the name has a
+  `land-branch` refuses the branch. A branch named after the current blocked fix card for a red main takes over
+  that repair. If a case on its list still fails on main and on the branch, the new card gets a fix round or
+  blocks if it has none left. The wait notice names the new card. If it blocks, `retry <card id>` gives the repair
+  back with its patch and any approval you gave it. The next card works from the list of failures on main.
+  Other branches land as issue 0, also when the name has a
   number in it. Such a card shows as "Branch: <branch>". A blocked card of issue 0 is closed with `shut <card id>`. Its
   kept patch stays, and its branch is not changed. `retry <card id>` gives it back: the loop picks it again, and its
   next card starts from its kept patch. Its text has the commit messages up to the tip that `land-branch` landed, so a
