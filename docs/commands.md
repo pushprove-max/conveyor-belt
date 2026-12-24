@@ -50,10 +50,10 @@
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
   including cards outside `now`. When all slots are full, the `now` card takes a slot beyond the cap, and the
   Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
-  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked, or when a list of open
-  issues that the loop reads after the issue's latest `control now` no longer shows it (this cleanup runs even when all
-  3 extra slots are full). A
-  paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
+  most 3 of their cards run beyond the cap. An issue leaves `now` when the loop picks a card for it. The loop also
+  removes it if an open issue list read after the latest `control now` omits it but includes a higher issue number.
+  This check runs even when all 3 extra slots are full. A paused loop or project, and the daily dollar limit,
+  still stop the pick. `control now` refuses the umbrella of a
   split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for

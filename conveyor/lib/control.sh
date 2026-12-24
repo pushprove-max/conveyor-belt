@@ -2878,7 +2878,7 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 # card takes its place in the order from it (testpick()); it goes once the card is picked (fuparents()). So does the pin
 # of an issue whose card still files its follow-ups (filingissues()): until they are filed, no entry names it. A card id stays
 # until `control order` or `unpin` takes it out. An issue of now (`control now`) leaves it when a list of open issues
-# read after its latest `control now` does not list it, and only then: its nowAt (the nowAsked that ask gave it,
+# omits it but lists a higher number (the issue may be newer than the list), and only if its nowAt (the nowAsked that ask gave it,
 # control()) is at most the nowAsked of <seen>, the control record read before the list was asked for (the loop's
 # turn's: pick() and nowclosed()). One asked after that read stays, whether it joined now then or was in now already
 # (reopened since the list was read), and whatever other issue was asked: the owner may have put it there after the
@@ -2910,7 +2910,7 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
       then (.held, .startSeen) |= map(select(IN($open[]) or . > $top)) else . end
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or (if $s != null then (IN(($s.order // [])[]) | not) else . > $top end)) and (IN($landed[]) | not)))) else . end
-    | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or ($at[tostring] // 0) > $cut))
+    | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or . > $top or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
     | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"
 }
@@ -3034,7 +3034,7 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
 # nowroom()): while <the control record> the turn read lists an issue or a card id in now (nowof()), the open issues are read with
 # no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s; the list is
 # kept in NOWISSUES so umbrellas() and the background sample() reuse it without a second open-issues read), and adopted under the lock with that record as seen (adopted()), so an issue of its
-# now list they do not list leaves now, unless `control now` asked for it since, as does a card id no entry of TACARDS names. Only a pick did that, so an issue closed while
+# now list missing below the highest open number leaves now unless asked for since. A card id no entry of TACARDS names also leaves. Only a pick did that, so an issue closed while
 # the now slots were full kept its now priority if it was opened again. A read or adopt that fails changes nothing, and
 # stderr says so.
 nowclosed() { # <control record>
@@ -3060,8 +3060,9 @@ nowjoined() { # <control record>
 }
 # Under the lock: a picked line appended, and its issue out of the record's now list. Each writer of a picked line of an
 # issue calls it (pick(), lib/pick.sh; pickbranch(), lib/lane.sh), so an issue leaves now, and its key leaves nowAt,
-# once a card of it is picked, by the now pick or any other. A closed one leaves it at the next pick, or at the next turn that picks nothing
-# (adopted(); nowclosed()). The issue leaves now first, and the line, with the seconds the pick held the lock
+# once a card of it is picked, by the now pick or any other. adopted() also removes a closed issue when a list read
+# after its latest control now includes a higher issue number, even on a turn with no pick (nowclosed()).
+# The picked issue leaves now first, and the line, with the seconds the pick held the lock
 # (lockstamp(), lib/records.sh), is the last write before the lock is free. Fails only when the line is not appended:
 # the issue is then put back in now, with its nowAt. A now list it cannot write is said on stderr.
 pickedput() { # <picked line> <issue> <card>

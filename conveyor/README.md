@@ -271,7 +271,10 @@ a card on the belt waits on and a main-red fix card that a free lane starts, the
 list and the queue, with no lane and no same-file check. When no slot under the cap is free, the card takes a slot
 beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
 of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
-It also leaves when a list of open issues that the loop reads after the issue's latest `control now` does not show it (including when all three extra `now` slots beyond the cap are full; a fresh `control now` made while the list is being read keeps it in `now`).
+The loop also removes it if a list of open issues read after the latest `control now` for that issue
+omits it but includes a higher issue number.
+The loop checks this even when all three extra slots are full. If you run `control now` for the issue while the
+loop reads the list, the issue stays in `now` until the next check or pick.
 When `control now` adds an issue while the loop's pick is under way, that pick starts no other issue, and the next turn takes the issue of `now` first.
 A paused loop, a paused project and the daily dollar limit still stop the pick. `control now` refuses (exit 2), and
 changes nothing, when the issue is the umbrella of a split or when the queue would not pick it once released. The
