@@ -59,7 +59,7 @@ PS_SIDE = re.compile(r'(?!-)[A-Za-z0-9_./^~:-]+')  # one side of --diff: a commi
 # are taken by ps_since_ok().
 PS_SINCE = re.compile(r'(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_./-]{0,119}')
 PS_PATTERN = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a pattern's id, as psdismiss() takes it
-SSOT_PAIR_ID = re.compile(r'(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}')  # SSOTPAIRRX, lib/ssotaudit.sh
+SSOT_PAIR_ID = re.compile(r'(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}')  # CA_PAIRRX, lib/codeaudit.sh
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it
 

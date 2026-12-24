@@ -8,6 +8,15 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ssot.sh"
 
+# A suffix match must not let an unregistered audit use the SSOT store.
+t_auditregistry() {
+  (
+    . "$SRC/lib/codeaudit.sh" || exit 1
+    ca_is_audit ssot-audit && ca_spec ssot-audit || exit 1
+    ! ca_is_audit unknown-audit && ! ca_spec unknown-audit
+  ) || fail "audit registry rejected SSOT or accepted unknown-audit"
+}
+
 # Bug it catches: wake lines produced by watch_jq.py PROBLEMS (noloop, blocked, waiting) and watch_record.py
 # stillblocked() drifted from foreman/lib.sh pending_fresh()'s regexes, so cleared wakes were relayed stale or active
 # wakes were silently dropped against live health JSON.
