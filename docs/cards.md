@@ -1526,7 +1526,9 @@ pre-scanner checks tracked source files first, drops candidate groups whose pair
 or verified before batching, and skips the model call when 0 open candidates remain. When open candidates do not fit in
 one dossier, the audit splits them into sequential bounded waves under one run and merges their findings and cards once
 all waves finish. Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
-checks. While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its
+checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
+The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.
+While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its
 progress, and previous results stay visible below. When open candidates exceed the wave cap or a single group exceeds
 the dossier byte limit, a truncated-coverage banner states how many candidate groups were judged out of the total,
 notes that groups beyond the limit were not reviewed yet, and lists skipped file counts.

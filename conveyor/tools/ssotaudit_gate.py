@@ -47,6 +47,24 @@ def _parse_blocks(lines):
     return auditcommon._parse_blocks(lines, SPEC)
 
 
+def _candidate_locations(cand):
+    locations = cand.get('locations')
+    if not isinstance(locations, list) or not locations:
+        raise ValueError(f'dossier candidate {cand.get("id")} needs locations')
+    for i, loc in enumerate(locations, 1):
+        if isinstance(loc, dict):
+            path, symbol = loc.get('path'), loc.get('symbol')
+            start = loc.get('line')
+            # Facts and wrapper calls occupy a single line.
+            end = loc.get('endLine', start)
+            if (isinstance(path, str) and _valid_repo_path(path)
+                    and isinstance(symbol, str) and symbol.strip()
+                    and type(start) is int and type(end) is int and 1 <= start <= end):
+                yield {'path': path, 'startLine': start, 'endLine': end, 'symbol': symbol}
+                continue
+        raise ValueError(f'dossier candidate {cand.get("id")} has invalid location {i}: {loc!r}')
+
+
 def _load_dossier_pairs(dossier_path, sha):
     with open(dossier_path, encoding='utf-8') as fh:
         dossier = json.load(fh)
@@ -57,12 +75,19 @@ def _load_dossier_pairs(dossier_path, sha):
         raise ValueError(f'pinned sha {sha} does not match dossier sha {dossier_sha}')
     pair_meta = {}
     for cand in dossier['candidates']:
-        if not isinstance(cand, dict):
-            continue
-        for pid in cand.get('pairIds') or []:
-            if isinstance(pid, str) and pid not in pair_meta:
-                pair_meta[pid] = {'groupId': cand.get('id'), 'detectorKind': cand.get('kind'), 'key': cand.get('key')}
+        if not isinstance(cand, dict) or not isinstance(cand.get('pairIds'), list):
+            raise TypeError(f'invalid dossier candidate: {cand!r}')
+        meta = {'groupId': cand.get('id'), 'detectorKind': cand.get('kind'), 'key': cand.get('key'),
+                'locations': list(_candidate_locations(cand))}
+        for pid in cand['pairIds']:
+            if not isinstance(pid, str) or not PAIR_ID_RE.fullmatch(pid):
+                raise ValueError(f'invalid dossier pairId: {pid!r}')
+            pair_meta.setdefault(pid, meta)
     return pair_meta
+
+
+def _overlaps(a, b):
+    return a['path'] == b['path'] and a['startLine'] <= b['endLine'] and b['startLine'] <= a['endLine']
 
 
 def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs):
@@ -74,7 +99,7 @@ def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs):
     if pid in seen:
         return f'a second FINDING for {pid}'
     cn, cp = f['canonical'], f['copy']
-    if cn['path'] == cp['path'] and cn['startLine'] <= cp['endLine'] and cp['startLine'] <= cn['endLine']:
+    if _overlaps(cn, cp):
         return (f'FINDING {pid} has overlapping spans in {cn["path"]}: '
                 f'{cn["startLine"]}-{cn["endLine"]} overlaps {cp["startLine"]}-{cp["endLine"]}')
     err_c, prod_c = _verify_quote('canonical', cn, entries, blobs)
@@ -85,6 +110,12 @@ def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs):
         return f'FINDING {pid}: {err_k}'
     if not (prod_c or prod_k):
         return f'FINDING {pid}: neither canonical nor copy is a production file'
+    locations = pair_meta[pid]['locations']
+    if not any(_overlaps(cn, loc) for loc in locations):
+        return f'FINDING {pid}: canonical quote does not overlap a candidate location'
+    if not any(_overlaps(cp, loc) or re.search(rf'(?<!\w){re.escape(loc["symbol"])}(?!\w)', cp['quote'])
+               for loc in locations):
+        return f'FINDING {pid}: copy quote must overlap a candidate location or name a candidate symbol'
     return None
 
 
@@ -139,6 +170,7 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='')
             skipped.append({'line': f['line'], 'why': why})
             continue
         enriched = {**f, **pair_meta[f['pairId']]}
+        del enriched['locations']
         kept_by_pair[f['pairId']] = enriched
         kept_findings.append(enriched)
     final_findings, kept_cards = _link_cards(kept_findings, kept_by_pair, raw_cards, skipped)

@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import ssotaudit as sa
+import ssotaudit_gate as gate
 
 GIT_ENV = {
     **os.environ,
@@ -95,6 +96,37 @@ def slugify_other(text_in):
 
 
 class SsotAuditTests(unittest.TestCase):
+    def test_pinned_quotes_cannot_borrow_an_unrelated_candidate_pair(self):
+        with tempfile.TemporaryDirectory() as repo:
+            init_repo(repo)
+            files = {'src/a.py': HELPER_A, 'src/b.py': HELPER_B_DIVERGED,
+                     'src/use.py': 'normalize_slug(value)\nnormalize_slug_extra(value)\n'}
+            write_files(repo, files)
+            sha = commit_all(repo)
+            dossier = os.path.join(repo, 'dossier.json')
+            write_files(repo, {'dossier.json': sa.scan_repo(repo, sha, project='sample-app')})
+            pairs = gate._load_dossier_pairs(dossier, sha)
+            pid = next(p for p in pairs if p.startswith('duplicate-helper:'))
+            entries, blobs = gate._load_pinned_blobs(repo, sha, files)
+
+            def quote(path, start, end):
+                # Even a correct judge-supplied symbol label cannot vouch for unrelated text.
+                return {'path': path, 'startLine': start, 'endLine': end, 'symbol': 'normalize_slug',
+                        'quote': '\n'.join(files[path].splitlines()[start - 1:end])}
+
+            def check(primary, secondary):
+                finding = {'pairId': pid, 'canonical': primary, 'copy': secondary}
+                return gate._gate_finding(finding, pairs, set(), {}, entries, blobs)
+
+            canonical = quote('src/a.py', 1, 4)
+            copy = quote('src/b.py', 10, 10)
+            caller = quote('src/use.py', 1, 1)
+            self.assertIsNone(check(canonical, copy))
+            self.assertIsNone(check(canonical, caller))
+            self.assertIn('canonical quote', check(caller, copy))
+            self.assertIn('canonical quote', check(quote('src/a.py', 1, 1), copy))
+            self.assertIn('copy quote', check(canonical, quote('src/use.py', 2, 2)))
+
     # Bug it catches: nondeterministic JSON output across runs, or reading dirty working-tree/untracked files
     # instead of strictly reading tracked Git blobs at the pinned --sha.
     def test_deterministic_output_and_ignores_working_tree(self):

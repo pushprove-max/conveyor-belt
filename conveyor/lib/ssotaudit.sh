@@ -42,6 +42,7 @@ FOR: <pairId>
 <issue body with ## Cause, ## Design, and ## Done when section with at least one bullet>
 END CARD
 
+The canonical quote must overlap a location listed for this candidate. The copy quote must overlap a location for the same candidate or name one of its symbols in the quoted code.
 Canonical and copy spans must not overlap, and both quotes must match the pinned commit byte-for-byte. Name no person, email address, link, handle, or home path."
 
 # `conveyor.sh testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>]`: validates flags, pins $BRANCH
