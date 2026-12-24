@@ -1329,7 +1329,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Send reply**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -1383,7 +1383,12 @@ If your session expires, the Board opens the login page.
 The Board follows the log of the open plan. You can open another plan and send it a turn while the first
 planner runs. When you return, the Board reads the log from where it stopped.
 
-In **2. Decisions**, click a question to open it. A check mark means you picked an option.
+In **2. Decisions**, **Planner's reply** shows the latest written answer, even when the planner has no decisions for you.
+Open **Earlier conversation** to read previous turns. Type in **Reply to the planner** and click **Send reply**
+or press Cmd+Enter or Ctrl+Enter. Click **Confirm and run** to start the paid turn.
+If the host refuses the reply or the request fails, your text stays in the box.
+
+Click a question to open it. A check mark means you picked an option.
 If the planner gives a category, its label appears below the question. Technical, visual,
 information architecture and interaction decisions each have their own color.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.

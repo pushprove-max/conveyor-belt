@@ -25,6 +25,30 @@ async function page(plan) {
   $(w, '.saved-card .btn-primary').click();
   return w;
 }
+test('run end refreshes the reply before the list changes without replacing the preview or losing typing', async () => {
+  const w = await page({ ...PLAN, state: 'running', decisionNames: ['d1'],
+    live: { kind: 'talk', run: PLAN.run, startedAt: new Date(T0).toISOString(), alive: true },
+    decisions: [{ id: 'D1', title: 'Store', options: [{ id: 'A', name: 'File', visualHtml: '<b>File</b>' }, { id: 'B', name: 'Table' }] }] });
+  await settle();
+  const frame = $(w, '.opt-preview iframe'), field = $(w, '#plan-reply');
+  assert.ok(frame);
+  assert.equal(field.disabled, false);
+  field.focus();
+  field.value = 'Keep typing';
+  field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  field.setSelectionRange(2, 4);
+  assert.equal($(w, '#plan-send-reply').disabled, true);
+  w.talkReply = () => ({ messages: [{ role: 'assistant', text: 'Another question?' }] });
+  w.logReply = { events: [{ run: PLAN.run, kind: 'end', state: 'done' }], cursor: 1, more: false };
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.match($(w, '.plan-talk').textContent, /Another question/);
+  assert.equal($(w, '.opt-preview iframe'), frame);
+  const current = $(w, '#plan-reply');
+  assert.equal(w.document.activeElement, current);
+  assert.deepEqual([current.value, current.selectionStart, current.selectionEnd], ['Keep typing', 2, 4]);
+});
+
 test('a live mockup must count up without a refresh and block conflicting actions only until it ends', async () => {
   const idle = { ...PLAN, decisions: [{ id: 'D1', title: 'Store', options: [{ id: 'A', name: 'File' }, { id: 'B', name: 'Table' }] }] };
   const live = { run: 2, kind: 'mockup', startedAt: new Date(T0 - 62000).toISOString(),

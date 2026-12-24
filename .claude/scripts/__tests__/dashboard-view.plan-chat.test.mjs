@@ -54,6 +54,64 @@ async function page(plans = [PLAN], talk = undefined, d = full()) {
   return w;
 }
 const barText = (w) => $(w, '#plan-bar').textContent;
+
+test('a failed talk refresh labels the previous conversation and retries on an unchanged idle poll', async () => {
+  const w = await page([PLAN], [{ role: 'user', text: 'First question' }, { role: 'assistant', text: 'First answer' }]);
+  assert.match($(w, '.plan-talk').textContent, /First answer/);
+  w.talkReply = () => Promise.reject(new Error('Host offline'));
+  w.plansReply = chosen('B');
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.match($(w, '.plan-talk').textContent, /could not read the saved talk.*Host offline/);
+  assert.match($(w, '.plan-talk').textContent, /Showing the last conversation.*First answer/s);
+  assert.match($(w, '.plan-talk details').textContent, /First question/);
+  w.talkReply = () => ({ messages: [{ role: 'assistant', text: 'New answer' }] });
+  advance(w, 30000);
+  await settle(); await settle();
+  assert.match($(w, '.plan-talk').textContent, /New answer/);
+  assert.doesNotMatch($(w, '.plan-talk').textContent, /Host offline|First answer/);
+});
+
+test('zero decisions still show a safe planner question and keep the exact reply until a confirmed step succeeds', async () => {
+  const w = await page([{ ...PLAN, decisions: [], decisionNames: [] }], [
+    { role: 'user', text: 'Plan the store.' },
+    { role: 'assistant', text: 'Earlier answer.\n```decision\n{"id":"private"}\n```' },
+    { role: 'user', mode: 'draft', text: 'Revise the drafted plan and its issues with these changes from the owner:\n\n' +
+      'Split issue 2.\n\nWrite the plan and its issues from the decisions as chosen and the newest mockup.\n\n' +
+      '# The form of a plan and its issues\nInternal rules' },
+    { role: 'assistant', text: '````plan\nInternal plan\n````\n```issues\n[{"title":"internal"}]\n```' },
+    { role: 'user', mode: 'mockup', text: 'Move the search box.' },
+    { role: 'assistant', text: '<!DOCTYPE html>\n<html>Internal mockup</html>' },
+    { role: 'assistant', text: 'Which **store**? <img src=x>' },
+  ]);
+  const card = $(w, '.plan-reply');
+  assert.equal(card.querySelector('h2').textContent, "Planner's reply");
+  assert.equal(card.querySelector('.plan-md strong').textContent, 'store');
+  assert.equal(card.querySelector('img'), null);
+  // Draft and mockup runs must keep the owner's requests without the engine wrappers.
+  assert.match(card.querySelector('details').textContent, /Plan the store.*Earlier answer.*Split issue 2.*Move the search box/s);
+  assert.doesNotMatch(card.textContent, /private|internal|form of a plan|Revise the drafted|Write the plan|html|```/i);
+  const field = () => $(w, '#plan-reply'), text = '  Files\nfor now.  ';
+  assert.equal(field().labels[0].textContent, 'Reply to the planner');
+  assert.ok($(w, '#plan-send-reply .chip.chip-warn.cost-hint'));
+  field().value = text;
+  field().dispatchEvent(new w.Event('input', { bubbles: true }));
+  key(w, 'Enter', field(), { ctrlKey: true });
+  assert.equal(w.planPosts.length, 0);
+  w.stepAnswer = [409, 'Plan changed'];
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(field().value, text);
+  assert.match(barText(w), /Plan changed/);
+  delete w.stepAnswer;
+  key(w, 'Enter', field(), { metaKey: true });
+  assert.equal(w.planPosts.length, 1);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.map(({ url, body }) => [url, body.message, body.rev]),
+    Array(2).fill([`api/plans/${PLAN.id}/step`, text, PLAN.planRev]));
+  assert.equal(field().value, '');
+});
 const pressed = (w) => Array.from(w.document.querySelectorAll('.opt-card button[aria-pressed="true"]'), (b) => b.dataset.opt);
 const chosenCol = (w) => Array.from(w.document.querySelectorAll('.cmp-table .chosen-cell'), (c) => c.textContent);
 const alt = (w, n, target = w.document.body) => key(w, '¡', target, { altKey: true, code: `Digit${n}` });  // key: what a layout types; code: the place

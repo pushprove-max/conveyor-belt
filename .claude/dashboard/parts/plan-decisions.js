@@ -460,9 +460,54 @@ ${bodyCss}
     footer.append(btns, sendBox);
     return footer;
   }
+  function showTalk(ctx, box, talk) {
+    const { h } = ctx, turns = window.PLAN_MD.proseTurns(talk?.messages);
+    const latest = turns.findLast((t) => t.role === 'assistant');
+    const history = box.querySelector('details');
+    const earlier = turns.filter((t) => t !== latest);
+    history.hidden = !earlier.length;
+    history.lastChild.replaceChildren();
+    for (const t of earlier) {
+      history.lastChild.append(h('strong', null, t.role === 'user' ? 'You' : 'Planner'), window.PLAN_MD.el(h, t.text));
+    }
+    const answer = box.firstChild;
+    answer.replaceChildren();
+    if (talk?.failed) ctx.text.fill(answer, talk.failed, '', new Set(), 'why');
+    if (talk?.failed && turns.length) answer.append(h('p', 'board-from', 'Showing the last conversation the Board could read.'));
+    if (latest) answer.append(window.PLAN_MD.el(h, latest.text));
+  }
+  function replyEl(h, ctx, api, st) {
+    const card = h('section', 'why-block plan-stage plan-reply'), box = h('div', 'plan-talk');
+    const history = h('details');
+    history.open = Boolean(st.historyOpen);
+    history.ontoggle = () => { st.historyOpen = history.open; };
+    history.append(h('summary', null, 'Earlier conversation'), h('div'));
+    box.append(h('div'), history);
+    showTalk(ctx, box, api.dr.talk[api.plan.id]);
+    const row = h('div', 'plan-revise'), label = h('label', null, 'Reply to the planner');
+    const field = h('textarea', 'field');
+    label.htmlFor = field.id = 'plan-reply';
+    field.value = st.reply || '';
+    const send = api.button(h, 'Send reply', 'btn btn-cost', 'plan-send-reply', api.busy || !field.value.trim(),
+      () => api.turn(field.value, 'Send reply', undefined, true));
+    send.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
+    field.oninput = () => {
+      st.reply = field.value;
+      send.disabled = api.busy || !field.value.trim();
+    };
+    field.onkeydown = (e) => {
+      if (!window.PLAN_STATE.isSubmitKey(e)) return;
+      e.preventDefault();
+      send.click();
+    };
+    row.append(field, send, window.PLAN_STATE.submitHint(h, 'send reply'));
+    card.append(h('h2', null, "Planner's reply"), box, label, row);
+    return card;
+  }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
     sec.dataset.stage = '2';
+    sec.append(replyEl(h, ctx, api, st));
     if (!list.length) sec.append(h('h2', null, 'Decisions'));
     if (bad) sec.append(h('p', 'board-from', `${bad} decision${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
     const d = activeOf(st, list);
@@ -501,5 +546,5 @@ ${bodyCss}
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, reviewSeatUsd, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, decisionKeyAction, previewTheme, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pickOf, staleKind, staleNotice, unsentCustom, nextAction, nextClass, custom, choices, revisitOf, reviewSeatUsd, moreUsd, moreText, decidedOf, prevOf, nextOf, recommendedPicks, shouldSkipCardClick, sendChoicesHelp, decisionKeyAction, previewTheme, showTalk, el };
 })();

@@ -318,6 +318,30 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-md.js', impo
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
 
+test('planner prose keeps code examples and questions after markup or raw payloads in both roles', () => {
+  const example = 'Which layout?\n```text\nsrc/a.js\nsrc/b.js\n```\nReply 1 or 2.';
+  const details = '<details>\n<summary>Costs</summary>\nA is cheap.\n</details>\nWhich one?';
+  const user = '{path} goes here.\n```json\n{"path":"src"}\n```';
+  const turns = pfCtx.window.PLAN_MD.proseTurns([
+    { role: 'user', text: user },
+    { role: 'assistant', text: example + '\n<html>mockup</html>\n{\n"issues":[{"title":"}"}]\n}\n' + details },
+  ]);
+  assert.deepEqual(plain(turns), [{ role: 'user', text: user }, { role: 'assistant', text: example + '\n' + details }]);
+});
+
+test('planner prose keeps Markdown paragraphs around fences and excludes saved form instructions and raw payloads', () => {
+  const turns = pfCtx.window.PLAN_MD.proseTurns([
+    { role: 'note', text: 'decision block not saved' },
+    // Older draft turns have no mode. Their prompt must not appear as the owner's words.
+    { role: 'user', text: 'Write the plan and its issues from the decisions as chosen and the newest mockup. ' +
+      'Answer with one fenced block.\n\n# The form of a plan and its issues\nFiling rules' },
+    { role: 'user', text: 'Use tabs.\n\n# The form of a plan and its issues\nFiling rules' },
+    { role: 'assistant', text: 'First.\n\n~~~html\n<div>mockup</div>\n~~~\n**Second.**\n[mockup v1 saved]' },
+    { role: 'assistant', text: '[\n{"title":"issue"}\n]' },
+  ]);
+  assert.deepEqual(plain(turns), [{ role: 'user', text: 'Use tabs.' }, { role: 'assistant', text: 'First.\n\n**Second.**' }]);
+});
+
 test('a stale read, legacy batch, live run or frozen filing cannot seed an editable draft', () => {
   const p = { planRev: 3, batchFresh: true, batch: [{ batchMockup: null }, { batchMockup: null }] };
   const source = { rev: 3, markdown: '# Plan', mockup: null, issues: [1, 2].map((i) => ({ title: String(i), body: 'raw' })) };

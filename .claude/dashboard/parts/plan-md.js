@@ -418,5 +418,64 @@
     }
     return out;
   }
-  window.PLAN_MD = { el, inline, mockupTurn, unfencedLines };
+  function planPayload(value) {
+    if (Array.isArray(value)) return value.some((issue) => typeof issue?.title === 'string');
+    return value && typeof value === 'object' && ('issues' in value || 'plan' in value ||
+      'decisions' in value || ('id' in value && 'options' in value) || ('title' in value && 'body' in value));
+  }
+  // A raw draft or decision can span lines. Ignore brackets inside JSON strings.
+  function payloadEnd(lines, start) {
+    let depth = 0;
+    for (let i = start; i < lines.length; i++) {
+      for (const c of lines[i].replace(/"(?:\\.|[^"\\])*"/g, '')) {
+        if (c === '{' || c === '[') depth++;
+        if (c === '}' || c === ']') depth--;
+      }
+      if (depth <= 0) return planPayload(json(lines.slice(start, i + 1).join('\n'))) ? i : -1;
+    }
+    return -1;
+  }
+  const MOCKUP_PAGE = /^\s*(?:<!doctype html\b|<html\b|<!-- From:)/i;
+  function engineFence(lang, body) {
+    return /^(decision|plan|issues|draft|mockup|html)$/i.test(lang) || MOCKUP_PAGE.test(body) || planPayload(json(body));
+  }
+  // planrun.sh wraps an optional revision before PLANDRAFT, even in saved turns without a mode.
+  function ownerLines(source) {
+    const form = source.indexOf('# The form of a plan and its issues');
+    if (form < 2 || !source[form - 2].startsWith('Write the plan and its issues from the decisions as chosen')) return source;
+    const revision = source[0] === 'Revise the drafted plan and its issues with these changes from the owner:';
+    return source.slice(revision ? 1 : 0, form - 2);
+  }
+  function proseTurns(messages) {
+    const turns = [];
+    for (const m of messages || []) {
+      if (!['assistant', 'user'].includes(m?.role) || typeof m.text !== 'string') continue;
+      const raw = m.text.replace(/\r\n?/g, '\n').split('\n'), lines = [];
+      const source = m.role === 'user' ? ownerLines(raw) : raw;
+      for (let i = 0; i < source.length; i++) {
+        const line = source[i], s = line.trim(), fence = FENCE.exec(line);
+        if (s === '# The form of a plan and its issues') break;
+        if (fence) {
+          const [end] = fenceEnd(source, i), lang = line.slice(fence[0].length).trim();
+          const body = source.slice(i + 1, end).join('\n');
+          if (!engineFence(lang, body)) lines.push(source.slice(i, end + 1).join('\n'));
+          i = end;
+          continue;
+        }
+        if (MOCKUP_PAGE.test(s)) {
+          while (i < source.length && !/<\/html>/i.test(source[i])) i++;
+          continue;
+        }
+        if (/^(?:\{\s*(?:"|$)|\[\s*(?:\{|$))/.test(s)) {
+          const end = payloadEnd(source, i);
+          if (end >= i) { i = end; continue; }
+        }
+        if (!mockupTurn(s)) lines.push(line);
+      }
+      const text = lines.join('\n').trim();
+      if (text) turns.push({ role: m.role, text });
+    }
+    return turns;
+  }
+  window.PLAN_MD = { el, inline, mockupTurn, unfencedLines, proseTurns };
 })();

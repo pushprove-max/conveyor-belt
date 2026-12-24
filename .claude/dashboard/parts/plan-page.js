@@ -350,6 +350,7 @@
     } else if (a.act === 'step') {
       if (dec?.stale === 'note' && a.sentCustom && Object.keys(a.sentCustom).length) dec.stale = true;
       clearSentCustom(dec?.custom, a.sentCustom);
+      if (a.reply && dec?.reply === a.body.message) delete dec.reply;
     }
   }
   // The plan the workspace opens after the server took act, from its answer j (null when not JSON).
@@ -377,7 +378,7 @@
     armOn('step', p, `Ask the planner for 4 more visual options of ${d.id}`,
       { message: `Give 4 more visual options for decision ${d.id}, up to 8 total. Keep the existing options and update the comparison rows.` });
   }
-  function turn(text, title, sentCustom) {
+  function turn(text, title, sentCustom, reply = false) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
     const s = dr.reseat[p.id], body = { rev: p.planRev, message: text };
@@ -389,7 +390,7 @@
       if (got.error) { say(repo, 'error', got.error); return paint(); }
       body.seat = got.seat;
     }
-    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, title, reseat: s, sentCustom });
+    armNewest('step', body, `Send on ${seatWords(s || p)}?`, { choices: true, title, reseat: s, sentCustom, reply });
   }
   function revise(text) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo);
@@ -858,6 +859,11 @@
     const problem = d ? window.PLAN_START.startProblem(dr, repo, r, view) : why || `Reading rules for ${repo}…`;
     return { repo, d, r, problem, running: plansIn(r).some(inFlight) };
   }
+  function retryTalk(dr, plan) {
+    if (plan && dr.talk[plan.id]?.failed && view.el.querySelector('.plan-talk')) {
+      window.PLAN_LIVE.readTalk(liveApi(), view.repo, plan);
+    }
+  }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
     const { el, ctx, repo } = view, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo), patch = window.PLAN_PATCH;
@@ -873,6 +879,7 @@
     view.drawnLocalPicker = view.localPicker;
     const selected = selectedOf(dr, r, plan), now = Date.now();
     if (shows(el, repo) && view.renderSig === JSON.stringify(partsOf(repo, dr, r, plan, selected, now))) {
+      retryTalk(dr, plan);
       patch.patchLive(view, dr, r, plan, selected, { button, armOn, stop: stopFor(dr, r), toggleNotify });
       scrollBar(dr);
       return;

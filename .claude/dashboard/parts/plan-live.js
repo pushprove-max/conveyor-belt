@@ -59,9 +59,10 @@
       window.PLAN_ACTIONS.dropLive(dr, live);
       if (text) api.say(repo, 'error', text, live.id);
       else if (dr.note?.forRun?.id === live.id && dr.note.forRun.run === live.run) dr.note = null;
-      api.redraw(repo);
       // The last answer can reach the log before the list shows a new revision.
       if (dr.talk[live.id]) dr.talk[live.id].at = null;
+      readTalk(api, repo, api.planOf(repo));
+      api.redraw(repo);
       api.reread(repo);
     };
     if (missing()) return clear();
@@ -98,7 +99,7 @@
       });
   }
 
-  // Saved turns supply the estimate for More options on older plans.
+  // Update the conversation and estimate without replacing the composer or previews.
   function readTalk(api, repo, plan) {
     const dr = draftOf(repo), at = plan ? `${plan.planRev}|${plan.state}` : '';
     if (!plan || api.missingHost(repo) || (dr.talk[plan.id] && dr.talk[plan.id].at === at) || typeof window.fetch !== 'function') return;
@@ -106,17 +107,19 @@
     dr.talk[id] = token;
     get(`api/plans/${encodeURIComponent(id)}/talk?repo=${encodeURIComponent(repo)}`)
       .then((j) => {
-        if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
-        dr.talk[id] = { at, messages: j.messages, failed: false };
-        const view = api.view();
-        const p = view && view.repo === repo ? api.planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
-        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, j.messages, p, dr.reseat[p.id] || p);
+        return { at, messages: j.messages, failed: false };
       })
-      .catch((e) => {
+      .catch((e) => ({ at: null, messages: was.messages, failed: `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}` }))
+      .then((talk) => {
         if (dr.talk[id] !== token) return;
-        dr.talk[id] = { at: null, messages: token.messages, failed: true };
-        if (!token.failed) api.say(repo, 'error', `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}`, id);
+        dr.talk[id] = talk;
+        const view = api.view();
+        const p = view && view.repo === repo ? api.planOf(repo) : null;
+        if (p?.id !== id) return;
+        const box = view.el.querySelector('.plan-talk'), more = view.el.querySelector('#plan-more');
+        if (box) window.PLAN_DEC.showTalk(view.ctx, box, talk);
+        if (more) more.title = window.PLAN_DEC.moreText(view.ctx, talk.messages, p, dr.reseat[p.id] || p);
       });
   }
 
