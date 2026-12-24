@@ -476,3 +476,24 @@ will verify in Conveyor Test (page.test.sh:4)
 GOOD'
   [ "$RC" = 0 ] || fail "done-when placeholder evidence check failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Passing the test list as one jq argument blocked code changes above 128 KiB.
+t_dwlargepaths() {
+  setup '[]'
+  local i path
+  for ((i=1; i<=650; i++)); do
+    printf -v path '%0210d.test.sh' "$i"
+    : > "$R/$path"
+  done
+  git -C "$R" add -- '*.test.sh' || fail "stage the large test list"
+  fx_wt 'echo new > app.sh' app.sh old
+  # The test runner's jq builtin has no argument limit.
+  fx_in 'if [ "$(type -t jq)" = builtin ]; then enable -n jq || exit 1; fi
+    [ "$(testtracked -z "$FXWT" | wc -c)" -gt 131072 ] || exit 2
+    issue="{\"body\":\"## Done when\\n- Change the code\\n- Check the result\"}"
+    reply=$(printf "## Done when\nD1 met: app.sh:1 changed\nD2 met: %0210d.test.sh passed\n" 650)
+    donewhen "$FXWT" "$issue" "$reply"'
+  [ "$RC" = 0 ] && jq -e '.met == 2 and .failed == []' "$T/$CASE/run.out" >/dev/null &&
+    [ "$(grep '^Note:' "$FXWT.donewhen")" = 'Note: D1 cites no test file.' ] ||
+    fail "large test list blocked Done-when or changed citation notes (exit $RC): $(cat "$T/$CASE/run.out")"
+}
