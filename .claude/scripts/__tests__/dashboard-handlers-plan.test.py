@@ -28,7 +28,7 @@ PLAN_STUB = r'''#!/usr/bin/env bash
 printf '%s %s\n' "CONVEYOR_MAIN=$CONVEYOR_MAIN" "$*" >> "F/conveyor-calls"
 [ "$1" != state-dir ] || { echo "F/state"; exit 0; }
 case $2 in
-  start|step|draft|resume)
+  start|step|draft|resume|resend)
     if [[ $2 = start && ${!#} != - ]]; then
       cat "${!#}" > "F/plan-stdin"
       ( while [[ $1 != --shot ]]; do shift || exit 1; done
@@ -443,6 +443,18 @@ class PlanRoutes(PlanLimits):
         r = dh.get(path, self.adm)
         self.assertEqual((r.status, r.headers.get('Cache-Control')), (200, 'no-store'))
         self.assertEqual(r.json()['markdown'], '# Plan')
+
+    def test_draft_fixes_keep_the_revision_and_only_resend_starts_a_run(self):
+        path = f'/api/plans/{ID}/'
+        body = {'repo': 'sample', 'rev': 3}
+        for choice in (True, 0, 'leave now'):
+            self.assertEqual(dh.post(path + 'choice', dict(body, line=7, choice=choice), self.adm).status, 400)
+        self.assert_nothing_ran('invalid choice')
+        for act, fields, command in [('choice', {'line': 7, 'choice': 2}, f'edit {ID} --rev 3 7 2'),
+                                     ('recover', {}, f'recover {ID} --rev 3'), ('resend', {}, f'resend {ID} --rev 3')]:
+            r = dh.post(path + act, dict(body, **fields), self.adm)
+            self.assertEqual(r.status, 202 if act == 'resend' else 200)
+            self.assertIn(f'CONVEYOR_MAIN={HM} plan {command}', calls().splitlines())
 
     def test_edit_accepts_one_standalone_issue_but_refuses_an_empty_batch(self):
         path = f'/api/plans/{ID}/edit'

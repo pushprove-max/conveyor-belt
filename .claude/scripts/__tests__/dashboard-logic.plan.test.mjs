@@ -317,6 +317,22 @@ const pfCtx = { window: { CT_SHELL: CT, DOMParser: new JSDOM('').window.DOMParse
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-md.js', import.meta.url), 'utf8'), pfCtx);
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file-edit.js', import.meta.url), 'utf8'), pfCtx);
+
+test('unmatched bullets offer note or removal and issue choices keep paths out of titles', () => {
+  const { pointView } = pfCtx.window.PLAN_FILE_EDIT;
+  const list = [{ at: 1, title: '**Read** `check` /tmp/input' }];
+  assert.deepEqual(plain(pointView({ kind: 'notFiled' }, list).choices), [['remove', 'Remove the bullet'], ['note', 'Keep it as a note']]);
+  assert.deepEqual(plain(pointView({ kind: 'planItem' }, list).choices[0]), [1, 'Add to 1 · Read']);
+});
+
+test('point text and choices preserve slash pairs and quoted labels in issue titles', () => {
+  const { pointView } = pfCtx.window.PLAN_FILE_EDIT;
+  const list = [{ at: 1, title: 'Add read/write mode' }, { at: 2, title: 'Hide `Retry` on saved drafts src/view.js' }];
+  assert.match(pointView({ kind: 'cause', issue: 2 }, list).text, /^Hide Retry on saved drafts · /);
+  assert.deepEqual(plain(pointView({ kind: 'planItem' }, list).choices.slice(0, 2)),
+    [[1, 'Add to 1 · Add read/write mode'], [2, 'Add to 2 · Hide Retry on saved drafts']]);
+});
 
 test('planner prose keeps code examples and questions after markup or raw payloads in both roles', () => {
   const example = 'Which layout?\n```text\nsrc/a.js\nsrc/b.js\n```\nReply 1 or 2.';

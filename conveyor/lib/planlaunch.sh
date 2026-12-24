@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 PLANFILINGFAIL='the draft fails a check of its filing:'
+planlastline() {
+  [ ! -f "$PLANS/$1/messages.jsonl" ] || tail -n 1 "$PLANS/$1/messages.jsonl"
+}
+planlastanswer() {
+  jq -enc 'last(inputs | select(.role == "assistant" and .formatError != null))
+    | select(.draftFrom.of and (.text | type == "string"))' "$PLANS/$1/messages.jsonl"
+}
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a well-formed model name (OpenCode: opencode:<provider>/<model>, Antigravity: agy slug
 # shape); the effort one that model takes (modeleffs(): an Antigravity model's are those the host's report lists it
@@ -71,8 +78,8 @@ plango() {
     planfinish "$id" "$n" failed "its runner ended before the run did" || return 1
   fi
   # Publication can fail after the user line is saved. Only older lines need the published run's mode.
-  local line='' msg=$2
-  [ ! -f "$d/messages.jsonl" ] || line=$(tail -n 1 "$d/messages.jsonl") || return 1
+  local line msg=$2
+  line=$(planlastline "$id") || return 1
   last=$(jq -r '.role // empty' <<<"$line") || return 1
   if [[ -z $msg && ( -z $mk || $mk = resend ) ]]; then
     mk=$(planresumemode "$r" "$line" "$mk") || return 1
@@ -82,8 +89,7 @@ plango() {
   local answer=''
   if [ "$mk" = resend ]; then
     if [[ ${3:-} = resend || $last = assistant ]]; then msg="Send the draft again with its format corrected."; fi
-    answer=$(jq -enc 'last(inputs | select(.role == "assistant" and .formatError != null))
-      | select(.draftFrom.of and (.text | type == "string"))' "$d/messages.jsonl") ||
+    answer=$(planlastanswer "$id") ||
       { plandie "Cannot read the saved draft answer in messages.jsonl for plan $id." 1; return; }
   elif [ "$mk" = draft ]; then
     s=$(plandecticked "$id") || return 1

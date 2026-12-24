@@ -267,7 +267,7 @@
       redraw(repo);
     });
   }
-  const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
+  const SAID = { start: 'Started', resume: 'Resumed', resend: 'Asked for the answer again for', step: 'Sent a turn to', draft: 'Started the draft of the issues of' };
   const WORD = { stop: 'stopped', file: 'filed', step: 'sent', 'update-issue': 'updated' };
   function tagReview(note, a) {
     if (a.act !== 'review') return;
@@ -295,7 +295,7 @@
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
-        if ((a.act === 'start' || a.act === 'step') && (!run || !j.plan || (a.id && j.plan !== a.id))) {
+        if ((a.act === 'start' || a.act === 'step' || a.act === 'resend') && (!run || !j.plan || (a.id && j.plan !== a.id))) {
           tell('unknown', 'bad', 'Check Saved plans before you retry. The reply did not identify the run.');
           return;
         }
@@ -329,7 +329,7 @@
       followLive(postRepo, j);
       targetDr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
         forRun: { id: j.plan, run: j.run } };
-    } else {
+    } else if (a.act !== 'choice' && a.act !== 'recover') {
       tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
       tagReview(dr.note, a);
     }
@@ -611,6 +611,7 @@
     const { repo } = view;
     const api = { plan, seat, dr, busy, button, reread, repo, workspace: view.el, paint: () => redraw(repo), draft: armDraft };
     const file = window.PLAN_FILE.el(h, ctx, { ...api, read: r, d: view.d, noRelease: Boolean(r.noRelease), revise, preflight, approve: approveVisible, stop,
+      fix: (act, fields) => send(repo, { act, id: plan.id, body: { rev: plan.planRev, ...fields } }),
       openDecision: (id) => {
         window.PLAN_DEC.stateOf(dr, plan.id).active = id;
         screen('work', plan.id, 2);
