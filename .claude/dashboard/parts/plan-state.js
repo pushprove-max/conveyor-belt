@@ -12,6 +12,13 @@
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
   const discardDraft = (dr) => Object.assign(dr, blank, { shots: [], shotError: '', discardConfirm: false });
+  const targetRepoOf = (dr, view) => view.steering
+    ? (view.repos.includes(dr.startRepo) ? dr.startRepo : '') : view.repo;
+  function syncTarget(dr, repo) {
+    if (dr.targetRepo === repo) return;
+    if (dr.source === 'issue') dr.brief = '';
+    Object.assign(dr, { targetRepo: repo, planner: null, issues: null, record: '', issueQuery: '' });
+  }
   // 1. Brief keeps an explicit selection (active or archived) without opening a workspace; fallback selects only active plans.
   function selected(dr, list) {
     const live = (Array.isArray(list) ? list : []).filter((p) => p && !p.deletedAt);
@@ -92,5 +99,5 @@
     el.append(h('kbd', null, '⌘Enter'), ' / ', h('kbd', null, 'Ctrl+Enter'), ' ', label);
     return el;
   }
-  window.PLAN_STATE = { selected, subbar, draftOf, readOf, discardDraft, isSubmitKey, submitHint };
+  window.PLAN_STATE = { selected, subbar, draftOf, readOf, discardDraft, targetRepoOf, syncTarget, isSubmitKey, submitHint };
 })();

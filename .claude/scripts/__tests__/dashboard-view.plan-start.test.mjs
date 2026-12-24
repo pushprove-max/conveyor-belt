@@ -147,6 +147,8 @@ test('on the live feed Plan asks only for Rules and loads issues for the steered
   w.fetch = (url, opt) => url === 'api/plans/issues?repo=b'
     ? Promise.resolve(reply({ issues: [{ number: 7, title: 'Only in b' }] })()) : fetch(url, opt);
   $(w, '#plan-src-issue').click();
+  assert.match($(w, '#composer-issue-pane').textContent, /Select a project to load its GitHub issues/);
+  choose(w, '#plan-start-project', 'b');
   await settle();
   assert.equal($(w, '#gh-list').textContent, '#7 Only in b');
   assert.deepEqual((w.partAsks || []).filter((u) => /[?&]repo=b&/.test(u)), ['part?repo=b&tab=rules'], 'no Overview part is asked for');
@@ -205,12 +207,38 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
 
 // Issue 3237 (C8). Bug it catches: the answer of a start the server took cleared the brief, so text typed in it while
 // the start was in flight was lost with no word. The start's answer is held on a promise until the text is typed.
-test('a brief edited while Start plan is in flight keeps the edit when the start is taken', async () => {
-  const w = await page('?tab=plan', { sample: [FAILED] }), post = w.fetch;
-  $(w, '#plan-back').click();
+function holdStart(w) {
+  const post = w.fetch;
   let go;
   const held = new Promise((r) => { go = r; });
   w.fetch = (url, opt) => (opt && url === 'api/plans' ? held.then(() => post(url, opt)) : post(url, opt));
+  return go;
+}
+
+test('All projects keeps the issue and notes edited while Refine is in flight', async () => {
+  const w = await page('?tab=plan', {}, twoProjects());
+  w.issues = [{ number: 7, title: 'Add filters' }];
+  const go = holdStart(w);
+  $(w, '#plan-src-issue').click();
+  choose(w, '#plan-start-project', 'sample');
+  await settle();
+  $(w, '#gh-7').click();
+  $(w, '#plan-start').click();
+  await settle();
+  type(w, '#gh-refine-note', 'Keep the date filter');
+  go();
+  await settle(); await settle();
+  assert.equal(w.planPosts[0].body.issue, 7);
+  $(w, '#plan-back').click();
+  assert.equal($(w, '#plan-start-project').value, 'sample');
+  assert.equal($(w, '#gh-sel-num').textContent, 'sample#7');
+  assert.equal($(w, '#gh-refine-note').value, 'Keep the date filter');
+});
+
+test('a brief edited while Start plan is in flight keeps the edit when the start is taken', async () => {
+  const w = await page('?tab=plan', { sample: [FAILED] });
+  $(w, '#plan-back').click();
+  const go = holdStart(w);
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
   await settle();
@@ -435,7 +463,7 @@ test('Refine posts the reselected issue number after refresh, switching issues a
   click(first);
   assert.equal($(w, '#gh-sel-body').textContent, ISSUES[0].body);
   click('#3334 area:board area:engine Self-heals: show grouped batch preview before queueing');
-  assert.equal($(w, '#gh-sel-num').textContent, '#3334');
+  assert.equal($(w, '#gh-sel-num').textContent, 'sample#3334');
   assert.equal($(w, '#gh-sel-title').textContent, ISSUES[1].title);
   click('Clear');
   assert.equal($(w, '#gh-loaded-box'), null);
@@ -1218,6 +1246,60 @@ function twoProjects() {
   return d;
 }
 
+test('All projects cannot carry issue 7 or its notes across projects or replace the new selection with a late refresh', async () => {
+  const d = twoProjects();
+  d.panels.rules.data.others.widgetshop.modelSettings.builder.effort = 'medium';
+  const w = await page('?tab=plan', {}, d), fetch = w.fetch;
+  const asks = [];
+  let finish;
+  w.fetch = (url, opt) => {
+    if (!url.startsWith('api/plans/issues?')) return fetch(url, opt);
+    const repo = new URLSearchParams(url.split('?')[1]).get('repo');
+    asks.push(repo);
+    const result = reply({ issues: [{ number: 7, title: repo + ' title' }] })();
+    if (asks.length === 3) return new Promise((resolve) => { finish = () => resolve(result); });
+    return Promise.resolve(result);
+  };
+  $(w, '#plan-src-issue').click();
+  assert.deepEqual(asks, []);
+  choose(w, '#plan-start-project', 'sample');
+  await settle();
+  $(w, '#gh-7').click();
+  type(w, '#gh-refine-note', 'Only for sample');
+  choose(w, '#plan-start-project', 'widgetshop');
+  await settle();
+  assert.equal($(w, '#gh-loaded-box'), null);
+  assert.equal($(w, '#plan-start').disabled, true);
+  assert.equal($(w, '#gh-list').textContent, '#7 widgetshop title');
+  $(w, '#gh-7').click();
+  assert.equal($(w, '#gh-refine-note').value, '');
+  choose(w, '#plan-start-project', 'sample');
+  choose(w, '#plan-start-project', 'widgetshop');
+  await settle();
+  $(w, '#gh-7').click();
+  assert.deepEqual(asks, ['sample', 'widgetshop', 'sample', 'widgetshop']);
+  finish();
+  await settle();
+  assert.equal($(w, '#gh-list').textContent, '#7 widgetshop title');
+  assert.equal($(w, '#gh-sel-title').textContent, 'widgetshop title');
+  assert.equal($(w, '#gh-sel-num').textContent, 'widgetshop#7');
+  $(w, '#plan-start').click();
+  await settle();
+  assert.equal(w.planPosts[0].body.repo, 'widgetshop');
+  assert.equal(w.planPosts[0].body.issue, 7);
+  assert.equal(w.planPosts[0].body.effort, 'medium');
+});
+
+test('a writable workspace cannot enable Start for a read-only target project', async () => {
+  const w = await page('?tab=plan', {}, twoProjects());
+  w.plansReply = () => ({ ...reply([])(), headers: new w.Headers({ 'X-Plan-Access': 'read' }) });
+  type(w, '#plan-brief', 'Add board filters');
+  choose(w, '#plan-start-project', 'widgetshop');
+  await settle();
+  assert.equal($(w, '#plan-start').disabled, true);
+  assert.match($(w, '.composer-card').textContent, /Read only.*widgetshop/);
+});
+
 // Bug it catches (#3891 D1): with All projects active, Start plan silently sent the new plan to the default project
 // instead of requiring a Project choice starting on "Choose a project" with no value.
 test('Start plan under All projects requires choosing a project before enabling Start and posts that project', async () => {
@@ -1236,6 +1318,7 @@ test('Start plan under All projects requires choosing a project before enabling 
   $(w, '#plan-start').click();
   assert.deepEqual(w.planPosts, [], 'no POST is sent without a chosen project');
   choose(w, '#plan-start-project', 'widgetshop');
+  await settle();
   assert.equal($(w, '#plan-start').disabled, false, 'Start enables once a project and brief are set');
   const post = w.fetch;
   w.fetch = (url, opt) => {

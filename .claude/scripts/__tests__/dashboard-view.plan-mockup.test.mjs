@@ -143,7 +143,7 @@ test('switching source tabs or picking another issue while a start error note sh
 
   // Picking issue #2 calls api.edited() -> rebar() then api.paint(): composer must switch to #2 and clear the note field.
   $(w, '#gh-2').click();
-  assert.equal($(w, '#gh-sel-num').textContent, '#2', 'issue selection repainted to #2');
+  assert.equal($(w, '#gh-sel-num').textContent, 'sample#2', 'issue selection repainted to sample#2');
   assert.equal($(w, '#gh-refine-note').value, '', 'refine note reset for newly picked issue');
   assert.equal($(w, '#plan-bar').hidden, true, 'bar note cleared');
 

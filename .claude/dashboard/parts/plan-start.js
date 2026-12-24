@@ -51,7 +51,7 @@
   }
   function loadedIssueBox(h, api, selected, brief, count, fill) {
     const box = h('div', 'gh-loaded-box'), head = h('div', 'gh-head'), name = h('div', 'gh-name');
-    const num = h('span', 'issue-pill', api.dr.record), title = fill(h('strong'), selected.title);
+    const num = h('span', 'issue-pill', api.dr.targetRepo + api.dr.record), title = fill(h('strong'), selected.title);
     const body = window.PLAN_MD.el(h, typeof selected.body === 'string' ? selected.body : '');
     box.id = 'gh-loaded-box';
     num.id = 'gh-sel-num';
@@ -66,6 +66,10 @@
     const { dr, button, loadIssues } = api, { rows = [], loading, error } = dr.issues || {};
     const pane = h('div', 'gh-panel'), row = h('div', 'gh-search-row'), search = h('input'), issueCount = h('p', 'board-from gh-count'), list = h('div', 'gh-list');
     pane.id = 'composer-issue-pane';
+    if (!dr.targetRepo) {
+      pane.append(h('p', 'board-from', 'Select a project to load its GitHub issues.'));
+      return pane;
+    }
     search.type = 'search';
     search.id = 'gh-search';
     search.placeholder = 'Filter open issues by number, title or label...';
@@ -222,8 +226,7 @@
         dr.briefTouched = false;
         dr.startError = '';
         api.edited();
-        if (key === 'issue' && !dr.issues?.rows) api.loadIssues();
-        else api.paint();
+        api.paint();
       });
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(active));
@@ -232,21 +235,18 @@
     head.append(h('div', 'composer-title', '+ Start New Plan'), tabs);
     return head;
   }
-  const startProjectOf = (dr, repos) => (Array.isArray(repos) && repos.includes(dr?.startRepo) ? dr.startRepo : '');
-  function projectField(h, dr, api, update) {
+  function projectField(h, dr, api) {
     const repos = api.projectRepos;
     if (!Array.isArray(repos) || !repos.length) return null;
     const wrap = h('div', 'composer-project'), label = h('label', 'composer-project-label', 'Project');
     label.htmlFor = 'plan-start-project';
     const field = api.select(h, 'plan-start-project', 'Project',
-      [['', 'Choose a project'], ...repos.map((v) => [v, v])], startProjectOf(dr, repos));
+      [['', 'Choose a project'], ...repos.map((v) => [v, v])], dr.targetRepo);
     field.required = true;
     field.addEventListener('change', () => {
       dr.startRepo = repos.includes(field.value) ? field.value : '';
-      dr.startError = '';
-      if (dr.startRepo) api.onProject?.(dr.startRepo);
-      update();
       api.edited();
+      api.paint();
     });
     wrap.append(label, field);
     return wrap;
@@ -319,13 +319,14 @@
     foot.append(summary, actions);
     return foot;
   }
+  const selectedIssue = (dr, repo) => dr.issues?.repo === repo && dr.issues?.rows?.find((x) => `#${x.number}` === dr.record);
   function el(h, ctx, api) {
     const { dr, src, seat } = api;
     const card = h('section', 'plan-stage plan-start composer-card');
     card.dataset.stage = '1';
     card.append(composerHead(h, api));
     const issue = src[0] === 'issue';
-    const selected = issue && dr.issues?.rows?.find((x) => `#${x.number}` === dr.record);
+    const selected = issue && selectedIssue(dr, dr.targetRepo);
     const action = selected ? `Refine ${dr.record}` : issue ? 'Load & Refine Issue' : 'Start Planning';
     const expect = h('p', 'composer-expect', `${action} reads the repo, proposes visual decisions, and drafts issues. Nothing writes to GitHub until you click File.`);
     expect.id = 'plan-composer-expect';
@@ -343,7 +344,7 @@
       count.hidden = !used || (issue && !dr.brief);
       count.textContent = `${used.toLocaleString('en-US')} / ${brief.maxLength.toLocaleString('en-US')} characters`;
       const needProject = Boolean(api.projectRepos?.length);
-      const project = needProject ? startProjectOf(dr, api.projectRepos) : '';
+      const project = dr.targetRepo;
       const gateOpts = { selected: Boolean(selected), blocked: api.blocked, running: api.running, needProject, project };
       const gate = CT().planStartGate(dr, gateOpts);
       startBtn.disabled = gate.disabled;
@@ -351,8 +352,9 @@
       applyBriefValidation(ctx, brief, startErr, issue, briefValidation(dr, gateOpts, gate));
       api.discard.disabled = Boolean(dr.busy || !CT().planDraftState(dr).hasDraft);
     };
-    const projectEl = projectField(h, dr, api, update);
+    const projectEl = projectField(h, dr, api);
     if (projectEl) card.append(projectEl);
+    if (api.problem) card.append(h('p', 'why-block', api.problem));
     if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
     else card.append(brief, count);
     card.append(screenshots(h, card, api));
@@ -388,17 +390,17 @@
   function costHintEl(h, ctx, plan, seat, kind) {
     return h('span', 'chip chip-warn cost-hint', paidActionHint(ctx, plan, seat, kind));
   }
-  // Validate project, brief/issue, and seat, load the target project's plan list when needed, and arm start.
-  function armStart({ repo, projectRepos, dr, role, readOf, reread, paint, redraw, confirm }) {
-    const targetRepo = Array.isArray(projectRepos) && projectRepos.length ? startProjectOf(dr, projectRepos) : repo;
-    if (!targetRepo) {
-      dr.armed = null;
-      dr.startError = CT().planStartGate({}, { needProject: true, project: '' }).title;
-      dr.note = { word: 'not started', tone: 'bad', text: dr.startError };
-      paint();
-      return;
-    }
-    const got = CT().planStartBody(dr, role);
+  function startProblem(dr, repo, r, view) {
+    if (!repo) return CT().planStartGate({}, { needProject: true, project: '' }).title;
+    if (window.PLAN_ACTIONS.hostMissing(repo, view.hostRepos)) return `${repo} is no longer on this host.`;
+    if (r.failed) return `Could not read plans for ${repo}. ${r.failed}`;
+    if (r.readOnly) return `Read only. An admin can start a plan in ${repo}.`;
+    if (!r.list) return `Reading plans for ${repo}…`;
+    if (dr.source === 'issue' && dr.record && !selectedIssue(dr, repo)) return `Pick an open issue from ${repo}.`;
+    return '';
+  }
+  function armStart({ targetRepo, dr, role, r, problem, paint, confirm }) {
+    const got = problem ? { error: problem } : CT().planStartBody(dr, role);
     if (got.error) {
       dr.armed = null;
       dr.startError = got.error;
@@ -410,24 +412,9 @@
     dr.startError = '';
     const b = got.body;
     if (dr.shots.length) b.shots = dr.shots.map(({ name, src }) => ({ name, data: src.split(',')[1] }));
-    const go = (list) => {
-      dr.armed = { act: 'start', id: null, repo: targetRepo, rev: CT().planRevOf(list, null),
-        label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
-      confirm();
-    };
-    const tr = readOf(targetRepo);
-    if (targetRepo !== repo && !tr.list) {
-      dr.busy = true; dr.note = null; paint();
-      reread(targetRepo).then(() => {
-        dr.busy = false;
-        const latest = readOf(targetRepo);
-        if (latest.failed) { dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans of ${targetRepo}, so it sent nothing: ${latest.failed}` }; return redraw(repo); }
-        if (latest.readOnly) { dr.note = { word: 'not sent', tone: 'bad', text: `Read only. An admin can start a plan in ${targetRepo}.` }; return redraw(repo); }
-        go(latest.list);
-      });
-      return;
-    }
-    go(tr.list);
+    dr.armed = { act: 'start', id: null, repo: targetRepo, rev: CT().planRevOf(r.list, null),
+      label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b };
+    confirm();
   }
-  window.PLAN_START = { el, armStart, startProjectOf, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation };
+  window.PLAN_START = { el, armStart, startProblem, plannerEl, thumbnails, formatPricePerMillion, paidActionHint, costHintEl, briefValidation };
 })();

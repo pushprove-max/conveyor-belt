@@ -1292,6 +1292,7 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions, **Plan spend** and **Edit limit**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs and how to raise it. Click **Edit limit** on an idle plan to change its cost limit. Use the dollar field or the **+$5**, **+$10** and **+$25** buttons, then click **Save limit**. Both **Edit limit** and **Raise limit & continue** stay disabled while a run, review or filing is active or when the Board is read-only.
 
 In **New Idea**, write a plan brief. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start Planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start Planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub Issue**.
+Under **All projects**, choose a **Project** to load its GitHub issues. Changing the project clears the selected issue and its notes.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
 **Refresh Issues** reads the open issues from GitHub again.
 Pick an issue to read its formatted Markdown body in a scrollable box. **Load & Refine Issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
@@ -1424,7 +1425,7 @@ The summary uses `Benefit:`, then the first prose line under `## Cause` or `## W
 In Plan Markdown, headings, blockquotes, strikethrough, task-list checkboxes and scrollable tables render as formatted text. `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code and fenced blocks render in upright monospace. Task summaries format bold, italic, strikethrough and inline code too.
 The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached Reference Screenshots** appears only if you attached images. Click a screenshot to enlarge it.
-If the plan has a linked issue, click **Update GitHub Issue**. Check the issue number, then click **Confirm action**
+If the plan has a linked issue, click **Update GitHub Issue**. Check the project and issue number, then click **Confirm action**
 to replace the issue body with the decisions and draft.
 
 **Review with Another Model** stays disabled with a tooltip until a current draft exists and no run is active, unless

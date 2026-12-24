@@ -4,15 +4,15 @@
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
   const FAST_MS = 2000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
-  const { draftOf, readOf, discardDraft } = window.PLAN_STATE;
+  const { draftOf, readOf, discardDraft, targetRepoOf, syncTarget } = window.PLAN_STATE;
   let view = null;
   const CT = () => window.CT_SHELL;
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the workspace shows
   const inFlight = (plan) => Boolean(plan?.live);
   const isDocStage = (stage) => stage === 'document' || stage === 'file';
   const seatWords = (s) => [s.cli, s.model, s.effort].filter((x) => typeof x === 'string' && x).join(' · ');  // a seat or plan's, in words
-  const roleOf = (key = 'builder') => {
-    const r = view?.d?.modelSettings?.[key];
+  const roleOf = (key = 'builder', data = view?.d) => {
+    const r = data?.modelSettings?.[key];
     return r && typeof r === 'object' ? r : null;
   };
   // Whether el shows the workspace of project repo now (not a wait, an error or another project's).
@@ -58,7 +58,7 @@
         (r.waits || []).splice(0).forEach((fn) => fn());
       }
       followLive(repo);
-      redraw(repo);
+      redraw(view?.target?.repo === repo ? view.repo : repo);
       if (!r.busy) tick();
     });
   }
@@ -276,7 +276,10 @@
       dr.busy = false;
       if (dr.armed !== a) return redraw(repo);
       if (r.failed) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not read the plans again, so it sent nothing: ${r.failed}` }; return redraw(repo); }
-      if (r.readOnly || view?.missingHost) { dr.armed = null; return redraw(repo); }
+      if (a.act === 'start') {
+        const problem = a.repo !== targetRepoOf(dr, view) ? 'The target project changed.' : window.PLAN_START.startProblem(dr, a.repo, r, view);
+        if (problem) { dr.armed = null; dr.note = { word: 'not sent', tone: 'bad', text: problem }; return redraw(repo); }
+      } else if (r.readOnly || view?.missingHost) { dr.armed = null; return redraw(repo); }
       if (a.act === 'file') dropStaleArm(dr, r);
       if (dr.armed !== a || !CT().planArmedLive(a, r.list)) return redraw(repo);
       dr.armed = null;
@@ -296,7 +299,7 @@
     const { ctx } = view, dr = draftOf(repo), postRepo = (a.act === 'start' && a.repo) || repo;
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
     const tell = (word, tone, text) => { dr.note = { word, tone, text }; };
-    const sent = { brief: dr.brief, record: dr.record };  // what a start sends: openTaken() clears only that
+    const sent = { brief: dr.brief, record: dr.record };
     dr.busy = true; dr.note = null;
     if (a.act === 'file') { dr.filingPending = true; tick(); }
     redraw(repo);
@@ -326,11 +329,13 @@
   function applyTaken(repo, postRepo, dr, a, { j, run, status, t, sent, tell }) {
     const sameRepo = postRepo === repo;
     const targetDr = sameRepo ? dr : draftOf(postRepo);
-    if (a.act === 'start' && !sameRepo) {
+    if (a.act === 'start' && dr.targetRepo === postRepo) {
       Object.assign(dr, CT().planStartLeft(dr, sent));
-      dr.shots = []; dr.shotError = ''; dr.startRepo = '';
+      dr.shots = []; dr.shotError = '';
+      // Resetting the project also clears any issue and notes edited during Start.
+      if (!dr.record) dr.startRepo = '';
     }
-    openTaken(targetDr, a, j, sameRepo ? sent : null, status);
+    openTaken(targetDr, a, j, status);
     if (a.act === 'start') {
       if (sameRepo) redraw(repo);
       else view.ctx.steer?.(postRepo);
@@ -365,9 +370,8 @@
       clearSentCustom(dec?.custom, a.sentCustom);
     }
   }
-  // The plan the workspace opens after the server took act, from its answer j (null when not JSON). A start clears the
-  // brief and record it sent (sent), and keeps them when they were changed since (CT_SHELL.planStartLeft).
-  function openTaken(dr, a, j, sent, status) {
+  // The plan the workspace opens after the server took act, from its answer j (null when not JSON).
+  function openTaken(dr, a, j, status) {
     clearTakenDraft(dr, a, status);
     const id = j && typeof j.plan === 'string' ? j.plan : null;
     // The workspace goes to the plan the start made, by the id the server returned: the list's newest can be another
@@ -375,7 +379,6 @@
     // Until a list read holds it (dr.wait), the workspace shows a starting state instead of the list's newest, an
     // older plan. The page then opens Decisions.
     if (a.act === 'start' && id) {
-      if (sent) { Object.assign(dr, CT().planStartLeft(dr, sent)); dr.shots = []; dr.shotError = ''; dr.startRepo = ''; }
       dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open;
       dr.waitBrief = typeof a.body?.message === 'string' ? a.body.message : '';
       dr.sections[id] = 2;
@@ -551,7 +554,7 @@
     view.ctx.focusQuiet(document.getElementById('plan-file'));
   }
   function plannerSeat(dr) {
-    const role = roleOf();
+    const role = roleOf('builder', view.target.d);
     if (role) dr.planner ??= CT().planSeatMove(role, CT().planSeatOf(role), {});
     return role && dr.planner;
   }
@@ -560,11 +563,9 @@
     return current ? dr.reseat[current.id] || current : plannerSeat(dr);
   };
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
-  async function loadIssues() {
-    const { repo } = view, dr = draftOf(repo);
-    const request = { loading: true };
+  async function loadIssues(dr, repo) {
+    const request = { repo, loading: true };
     dr.issues = request;
-    paint();
     try {
       const res = await window.fetch(`api/plans/issues?repo=${encodeURIComponent(repo)}`);
       if (!res.ok) throw new Error((await res.text()).trim() || `The server answered ${res.status}.`);
@@ -574,17 +575,18 @@
     } catch (e) {
       request.error = `Could not load issues. ${e.message}`;
     }
-    if (dr.issues !== request) return;
+    if (dr.issues !== request || dr.targetRepo !== repo) return;
     request.loading = false;
-    if (dr.source === 'issue') redraw(repo);
+    if (dr.source === 'issue' && view && draftOf(view.repo) === dr) redraw(view.repo);
   }
   function plannerEl(h, ctx, dr, seat, id) {
-    return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf(), view, select, paint });
+    const target = id ? view : view.target;
+    return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf('builder', target.d), view: target, select, paint });
   }
   // Start Planning runs the same revision check as confirmed actions.
   function start() {
-    const { repo, steering, repos } = view;
-    window.PLAN_START.armStart({ repo, projectRepos: steering ? repos : null, dr: draftOf(repo), role: roleOf(), readOf, reread, paint, redraw, confirm });
+    const dr = draftOf(view.repo), { repo, d, r, problem } = view.target;
+    window.PLAN_START.armStart({ targetRepo: repo, dr, role: roleOf('builder', d), r, problem, paint, confirm });
   }
   function screen(name, id = null, stage) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
@@ -631,7 +633,7 @@
         ctx.focusInto(document.getElementById('plan-question'));
       },
       review: () => { dr.armed = null; dr.note = null; dr.reviewOpen = true; paint(); },
-      update: () => armOn('update-issue', plan, `Replace the body of GitHub issue #${plan.issueNum} with the decisions and draft.`),
+      update: () => armOn('update-issue', plan, `Replace the body of GitHub issue ${repo}#${plan.issueNum} with the decisions and draft.`),
       resolve: (body, label) => {
         const wantsQueue = Boolean(plan.filing?.queue && !plan.filing?.queued);
         if (wantsQueue && readOf(repo).noRelease) return;
@@ -705,7 +707,7 @@
       else if (dr.armed.body?.queue === true && r.noRelease) drop(`File and queue is no longer armed: ${gate.queueWhy}`);
     }
   }
-  function listFormEl(h, ctx, repo, dr, r, seat) {
+  function listFormEl(h, ctx, repo, dr, seat) {
     const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
     header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or rename, duplicate, archive, and manage saved plans.'));
     if (view.localPicker) header.append(window.PLAN_LIST.picker(h, view, select));
@@ -723,10 +725,10 @@
       }
       runDiscard();
     });
-    const running = plansIn(r).some(inFlight);
-    form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), loadIssues, bindPaste,
-      select, projectRepos: view.steering ? view.repos : null, onProject: (name) => name && load(name),
-      blocked: !r.list || r.failed || r.readOnly, running, button, paint, edited, start, refresh: () => redraw(repo) }));
+    const { problem, running } = view.target;
+    form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), bindPaste,
+      select, projectRepos: view.steering ? view.repos : null, loadIssues: () => { loadIssues(dr, dr.targetRepo); paint(); },
+      problem, blocked: Boolean(problem), running, button, paint, edited, start, refresh: () => redraw(repo) }));
     if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
     if (running) window.PLAN_LIST.lockRun(form);
     return form;
@@ -759,7 +761,7 @@
     const stop = stopFor(dr, r);
     canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify }));
     if (dr.screen !== 'work') {
-      canvas.append(listFormEl(h, ctx, repo, dr, r, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
+      canvas.append(listFormEl(h, ctx, repo, dr, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
       canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
       if (dr.budgetDialog && plan && dr.budgetDialog.id === plan.id) canvas.append(window.PLAN_ACTIONS.budgetDialog(h, ctx, repo, plan, dr, api));
@@ -852,7 +854,9 @@
   function partsOf(repo, dr, r, plan, selected, now) {
     const mockup = dr.screen === 'work' && plan && isDocStage(dr.sections?.[plan.id])
       ? (window.PLAN_FILE?.docState?.(repo, plan) ?? null) : null;
-    return renderParts({ repo, repos: view.repos, hostRepos: view.hostRepos, localPicker: view.localPicker, d: view.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
+    const parts = renderParts({ repo, repos: view.repos, hostRepos: view.hostRepos, localPicker: view.localPicker, d: view.target.d, dr, r, plan, selected, mockup, now, theme: window.PLAN_DEC?.previewTheme?.() || '' });
+    if (dr.screen !== 'work') parts.target = [dr.targetRepo, view.target.problem, view.target.running];
+    return parts;
   }
   function holdDrawer(el) {
     const saved = el.querySelector('.plan-review.drawer')?.scrollTop || 0;
@@ -860,6 +864,19 @@
       const next = el.querySelector('.plan-review.drawer');
       if (next && saved > 0) next.scrollTop = saved;
     };
+  }
+  function composerTarget(dr) {
+    const repo = targetRepoOf(dr, view);
+    syncTarget(dr, repo);
+    if (!repo) return { repo, d: null };
+    const { d } = CT().planProject(view.data, repo);
+    const r = readOf(repo);
+    if (window.PLAN_ACTIONS.hostMissing(repo, view.hostRepos)) return { repo, d, r, problem: `${repo} is no longer on this host.` };
+    if (repo !== view.repo) load(repo);
+    if (dr.source === 'issue' && !dr.issues) loadIssues(dr, repo);
+    const why = !d && view.ctx.askRules(repo);
+    const problem = d ? window.PLAN_START.startProblem(dr, repo, r, view) : why || `Reading rules for ${repo}…`;
+    return { repo, d, r, problem, running: plansIn(r).some(inFlight) };
   }
   // The workspace drawn again from the draft and the plan list: the focus stays on the control it was on.
   function paint() {
@@ -871,6 +888,7 @@
       dr.open = null;
       dr.armed = null; dr.budgetDialog = null;
     }
+    view.target = dr.screen === 'work' ? { repo, d: view.d } : composerTarget(dr);
     view.drawnRepos = JSON.stringify([view.repos, view.hostRepos]);
     view.drawnLocalPicker = view.localPicker;
     const selected = selectedOf(dr, r, plan), now = Date.now();
@@ -921,7 +939,7 @@
     if (lostHost || (view && !same)) Object.assign(draftOf(prevRepo), { armed: null, discardConfirm: false, budgetDialog: null });
     const { drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote } = same
       ? view : { drawnRepos: null, drawnLocalPicker: null, renderSig: null, renderParts: null, liveSig: null, seenNote: null };
-    view = { el, ctx, ...next, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
+    view = { el, ctx, ...next, data, global, steering, machine, drawnRepos, drawnLocalPicker, renderSig, renderParts, liveSig, seenNote, choose: (name) => show(el, data, ctx, name) };
     if (prevRepo && prevRepo !== next.repo) window.DASH_APP.pruneStale?.();
     return true;
   }
@@ -947,10 +965,14 @@
       load(repo);
       if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
     }
-    if (!shows(el, repo) || JSON.stringify([view.repos, view.hostRepos]) !== drawn || view.localPicker !== drawnLocalPicker) paint();
+    if (draftOf(repo).screen !== 'work' || !shows(el, repo) || JSON.stringify([view.repos, view.hostRepos]) !== drawn || view.localPicker !== drawnLocalPicker) paint();
   }
   window.PLAN_PAGE = { renderKey };
-  window.DASH_APP.watchParts?.(() => (window.DASH_APP.tab === 'plan' && view && view.repo && !view.missingHost && view.el.isConnected ? [['rules', view.repo]] : []));
+  window.DASH_APP.watchParts?.(() => {
+    if (window.DASH_APP.tab !== 'plan' || !view?.repo || view.missingHost || !view.el.isConnected) return [];
+    const repo = view.target?.repo;
+    return repo && repo !== view.repo ? [['rules', view.repo], ['rules', repo]] : [['rules', view.repo]];
+  });
   window.DASH_APP.panel({
     id: 'plan',
     title: 'Plan',

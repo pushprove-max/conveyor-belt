@@ -341,7 +341,7 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   press('Update GitHub Issue #3334');
   await settle();
   assert.equal(w.planPosts.length, 1, 'one click must not overwrite the issue body');
-  assert.match($(w, '.plan-confirm').textContent, /Replace the body of GitHub issue #3334/);
+  assert.match($(w, '.plan-confirm').textContent, /Replace the body of GitHub issue sample#3334/);
   $(w, '#plan-confirm').click();
   await settle(); await settle();
   press('File 3 held issues');
