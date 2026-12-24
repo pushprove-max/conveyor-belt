@@ -34,6 +34,24 @@ t_prereviewlintparse() {
     || fail "a lint fix after the merge's parse check left a file that does not parse for the review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
 
+# A fix between the session check and the next test used to lose the first tree's recovery.
+t_checkretrytree() {
+  ckpt after_build
+  tune --arg c 'echo run >> "$STUB/runs"
+    [ -f changed ] || [ -f "$STUB/again" ] || { touch "$STUB/again"; echo "FAIL x: TimeoutExpired"; exit 1; }' '.test.checkCommand = $c' ||
+    fail "could not set the project check"
+  # PRETEST stubs the checks and the lock that appends the record. Keep both real.
+  fx_in 'real=$(declare -f treecheck locked); '"$PRETEST"'eval "$real"
+    docschecked() { :; }; warmon() { :; }; tests() { :; }
+    checkedrest "$c" "$n" "$wt" "$issue" "$sprompt" "{}" || exit 1
+    FIX="touch changed"; session "$wt" "$sprompt" fix
+    pretest'
+  allset
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/runs")" -eq 3 ] &&
+    jq -es 'any(.step == "test" and .result == "pass" and .reason == "The checks ran again: FAIL x: TimeoutExpired")' "$ST/cards.jsonl" >/dev/null ||
+    fail "the new tree lost the session check's retry: $(tail -1 "$ST/cards.jsonl"; tail "$T/$CASE/run.out")"
+}
+
 # Bug it catches: after a fit onto a moved main whose checks before a review passed (pretest(): again), the tests ran
 # again with go left empty by prereview(), so a block in them (tests() wrote .stop: a file the run did not expect)
 # ended pretest() with go empty, and cardreview() started the review of a blocked card.

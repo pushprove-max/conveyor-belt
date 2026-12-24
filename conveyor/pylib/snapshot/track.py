@@ -605,8 +605,8 @@ def lwhy(ln):
     if st == "blocked" or (st == "test" and r != "pass") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
             or (st in ("judge", "relnotes") and r == "failed") or st in ("worktree", "lint"):
         return ln.get("reason")
-    if st == "test" and ln.get("list") is not None:
-        return g(ln, "list", "why")
+    if st == "test":
+        return "\n".join(note for note in (ln.get("reason"), g(ln, "list", "why")) if note) or None
     gr = ln.get("grown") or {}
     if st == "grown" and r == "split" and g(gr, "mode") == "on" and g(gr, "filed") is None:
         return gr.get("why")

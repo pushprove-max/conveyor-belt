@@ -113,6 +113,7 @@ claimflag() { # <step> <field>
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
 cardlanding() {
+  local testline
   # Back from the landing rebuild with the same change outside documentation (docs) as on the test commit (docpass): it
   # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
   # in doubt (docsdoubt()) does not: tested() writes no pass on it.
@@ -160,10 +161,11 @@ cardlanding() {
     # a main-red fix card whose failures are other entries' (redelse()) says why it goes on.
     # With the rule Skip the Test step on (cardtest()) no test ran: the line's result is skipped, and its reason says so.
     # The rule is as cardtest() read it before the run (tskip), not as it is now: one changed during a run that passed is no skip. The owner's skip-tests land (TESTSKIPOWNER) adds skipped: "owner" and the seconds its run took (skiprec(), lib/skiptests.sh).
-    if [ -n "$tskip" ]; then record "$c" "$n" test skipped "$(skiprec "$tskip" "${sec:-0}" | hiddenmark)"
-    elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark | hiddenmark)"
-    elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(passrec "$wt" "$sec" "$own" | mutmark | hiddenmark)"
-    else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec" | mutmark | hiddenmark)"; fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)
+    if [ -n "$tskip" ]; then testline=$(skiprec "$tskip" "${sec:-0}" | hiddenmark)
+    elif [ -n "$repaired" ]; then testline=$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark | hiddenmark)
+    elif [ -n "$ran" ]; then testline=$(passrec "$wt" "$sec" "$own" | mutmark | hiddenmark)
+    else testline=$(reusedrec "$wt" "$sec" | mutmark | hiddenmark); fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)
+    recordtestpass "${tskip:+skipped}" "$testline" || return
     # The test rules read the line just recorded (lib/testrules.sh): with their switch off, they file nothing.
     [ -z "$ran" ] || testrulespass > /dev/null
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
@@ -335,6 +337,15 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
     | [$v[0].verdicts[] | select(.verdict == "main") | .case] | select(length > 0 and all(.[]; IN($held[]) and (IN($own[]) | not)))
     | "every case it still fails fails on main too, and each is a case of another entry, none a case it fixes (\(join(", "))): it does not wait for main; their own fix cards fix them"' "$MAINRED" 2>/dev/null || return 2
 }
+# Keep the checks' recoveries alongside the run's own reason, even after a fix changed the tree.
+recordtestpass() { # <pass or empty | skipped> <test fields>
+  local fields=$2
+  if [ -s "$wt.checks/retries" ]; then
+    fields=$(jq -ce --rawfile why "$wt.checks/retries" '.reason = (($why | rtrimstr("\n")) + (if (.reason // "") == "" then "" else "\n" + .reason end))' <<<"$fields") ||
+      { block "$c" "$n" "$wt" "the Test step could not add the checks' retries to its record"; return 1; }
+  fi
+  record "$c" "$n" test "${1:-pass}" "$fields"
+}
 # A passing test line's fields (cardlanding(), pretest()): the run's (testrec()), its first run's (firstrun()) and its files' times (slowrec()).
 # own: given and empty, the run was not its own (a run carried from a red run: cardlanding()), and the line carries no file times.
 passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun "$1" pass) --slurpfile s <([ -z "${3-1}" ] && echo '{}' || slowrec "$1") '$x[0] + $r[0] + $s[0]'; } # <worktree> <seconds> [own]
@@ -390,7 +401,7 @@ pretest() {
         *) return $sx ;;
       esac
     fi
-    record "$c" "$n" test pass "$(passrec "$wt" "$sec" | jq -c --arg why "$repaired" '. + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
+    recordtestpass pass "$(passrec "$wt" "$sec" | jq -c --arg why "$repaired" '. + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')" || return
     : > "$wt.timesrec"; pretold=$(pretestseen "$wt") # its times are on this line: the Test step that keeps this pass carries none of them (tests()); pretold: its counts and uncovered lines, for the review right after it alone (cardreview(), lib/card.sh)
     testrulespass > /dev/null
     tmain=''; go=''; return 0
