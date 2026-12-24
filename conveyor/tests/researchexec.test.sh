@@ -454,7 +454,7 @@ t_researchhostflags() {
   researchexec_stubs
   tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
   jq -cn --arg m "$R" '{records:[{repo:"alpha",main:$m}]}' > "$host"
-  jq -n '{clis:{codex:["gpt-6.2-sol","cx-alt"],antigravity:["gemini-4-neon-low","gemini-4-neon-high"]}}' > "$ST/clis.json"
+  jq -n '{at:now,clis:{codex:["gpt-6.2-sol","cx-alt"],antigravity:["gemini-4-neon-low","gemini-4-neon-high"]}}' > "$ST/clis.json"
   pack_before=$(cat "$R/.conveyor/project.json")
 
   # 1. Refused flags (unlisted model, unsupported effort, missing model/effort, conflicting agy effort) save nothing.
@@ -560,7 +560,7 @@ t_researchhostremote() {
   chmod +x "$sb/ssh"
   tune --arg pin "$pin" '.plugin = {commit:$pin} | del(.lanes)'
   jq -cn '{host:"buildbox",ssh:"buildbox",main:"/srv/app",records:[{repo:"app",main:"/srv/app"}]}' > "$host"
-  jq -n '{clis:{codex:["gpt-6.2-sol"]}}' > "$ST/clis.json"
+  jq -n '{at:now,clis:{codex:["gpt-6.2-sol"]}}' > "$ST/clis.json"
 
   out=$(PATH=$sb:$PATH loop lane research create --cli codex --model gpt-6.2-sol --effort high 2>&1) \
     || fail "remote flag create failed: $out"

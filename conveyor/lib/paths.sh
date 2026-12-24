@@ -508,8 +508,7 @@ MODELCAT='def catorder($s): if $s == "builder" then ["claude", "opencode", "code
   def agyhas($e; $h): . as $m | agybase($e) as $s | agylist($h) as $l | ($l | index([$m]) != null) or ($l | index([$s]) != null) or (agyeffs($e; $h) | length > 0);
   def modeleffs($g; $e; $h): if $g != "antigravity" then $e[$g]
     else agyeffs($e; $h) | if . == [] then $e.antigravity else . end end;'
-# The list still read by askmodel and the Research and terminal commands.
-# shellcheck disable=SC2034 # read by lib/askmodel.sh and lanes/research-model.sh
+# shellcheck disable=SC2034 # read by lib/askmodel.sh
 MODELS0='{"claude":["claude-opus-5-6","claude-opus-5-5","claude-fable-5-2","claude-sonnet-5-6","claude-sonnet-5-5","claude-haiku-5-5"],"codex":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra","gpt-6.1-sol","gpt-6-astra","gpt-6-sol","gpt-6-luna","gpt-5.6-sol","gpt-5.6-terra","gpt-5.6-luna","gpt-daybreak-blue-latest"],"antigravity":["gemini-4-neon-low","gemini-4-neon-medium","gemini-4-neon-high","gemini-4-neon-xhigh"]}'
 # Each installed CLI reports its own models. A CLI with no successful read has null for its models.
 # CLIBIN: the command of a CLI whose name is not its command (antigravity runs as agy, lib/agy.sh).

@@ -214,6 +214,7 @@ class ResearchHostConfigTests(unittest.TestCase):
         # Bug (#4011 slice 2): GET /api/terms must expose researchSetup states for setup (default & registered),
         # no-checkout (without probing remote main), invalid-pack, and invalid-host, omitting configured repos.
         api = _init_repo(os.path.join(dh.M, 'api'))
+        self._write_setup_models(api)
         reg = _init_repo(os.path.join(dh.M, 'reg'))
         reg_wt = os.path.join(dh.M, 'custom-reg-wt')
         bad_pack = _init_repo(os.path.join(dh.M, 'badp'), pack={'lanes': {'research': {'cli': 'nope'}}})
@@ -239,6 +240,9 @@ class ResearchHostConfigTests(unittest.TestCase):
         self.assertEqual(setup['reg']['status'], 'setup')
         self.assertEqual(setup['reg']['folder'], reg_wt)
         self.assertTrue(setup['reg']['registered'])
+        # With no report, setup cannot preselect a built-in model or its effort.
+        self.assertEqual(setup['reg']['defaultModel'], '')
+        self.assertEqual(setup['reg']['defaultEffort'], '')
         self.assertEqual(setup['badp']['status'], 'invalid-pack')
         self.assertIn('.conveyor/project.json', setup['badp']['error'])
         self.assertEqual(setup['badh']['status'], 'invalid-host')
@@ -254,6 +258,12 @@ class ResearchHostConfigTests(unittest.TestCase):
         self.assertEqual(rsetup['app']['status'], 'no-checkout')
         self.assertIn('no main checkout', rsetup['app']['error'])
 
+    def _write_setup_models(self, api):
+        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
+            'claude': ['claude-fable-5-2', 'claude-opus-5-5'],
+            'codex': ['cx-1'],
+        }}))
+
     def _setup_fixture(self):
         api = _init_repo(os.path.join(dh.M, 'api'))
         badp = _init_repo(os.path.join(dh.M, 'badp'), pack={'lanes': {'research': {'cli': 'nope'}}})
@@ -263,10 +273,7 @@ class ResearchHostConfigTests(unittest.TestCase):
             {'repo': 'badp', 'main': badp},
             {'repo': 'done', 'main': done},
         ])
-        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
-            'claude': ['claude-fable-5-2', 'claude-opus-5-5'],
-            'codex': ['cx-1'],
-        }}))
+        self._write_setup_models(api)
         return api, os.path.join(dh.M, 'conveyor', 'host.json'), self._enroll_and_unlock()
 
     def test_research_setup_auth_and_validation(self):

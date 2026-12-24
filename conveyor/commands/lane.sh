@@ -26,6 +26,9 @@
 . "$HERE/lib/install.sh" || exit 1
 case ${2:-}:${3:-}:$#:${4:-}:${6:-} in
   research:create:* | research:exec:*)
+    if [ "$3" = create ] && [ "$#" -gt 3 ]; then
+      hostclis due >/dev/null || exit 1
+    fi
     cat=''
     modelcatalog cat || { echo "conveyor: could not read the model catalogue for the research lane" >&2; exit 1; }
     CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research.sh" "$3" "$cat" "${@:4}" ;;

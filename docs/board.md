@@ -125,7 +125,7 @@ terminal** to open the **New terminal** dialog. Use **Session** to pick **Forema
 non-multiplexed SSH (`ControlMaster=no`, `ControlPath=none`). **Fast lane** and **Research lane** start the selected
 lane session. **Research lane** enables **Claude Code**, **Codex**, **OpenCode** and **Antigravity** in **CLI**, and
 selects `lanes.research.cli` first when the project configures `lanes.research`. Use **Model** under **CLI** to pick
-from every model the selected CLI offers on this host (`clis.json`, or the built-in defaults). OpenCode models keep
+from the models the selected CLI reported on this host (`clis.json`). OpenCode models keep
 their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
 **Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
 **Model** is **CLI default**. **Foreman** and **Fast lane** start on **CLI default** (no model flag). **Research lane**

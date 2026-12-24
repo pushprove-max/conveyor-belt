@@ -110,6 +110,21 @@ EOF
   [[ $out == *"FAIL antigravity guard"* ]] || fail "missed the finish denial: $out"
 }
 
+# Research used expired models and repeated the probe fault when a CLI had never answered.
+t_clisresearch() {
+  local out
+  clisetup '[]'
+  export PATH; PATH=$(on codex)
+  echo '{"at":0,"clis":{"codex":["old"]}}' > "$ST/clis.json"
+  out=$(loop lane research create --cli codex --model old --effort high 2>&1) && fail "accepted expired model"
+  [[ $out == *"Model old is not offered by codex"* ]] || fail "did not refresh Codex: $out"
+  rm "$ST/clis.json"
+  echo '{}' > "$STUB/codex-models"
+  out=$(loop lane research create --cli codex --model old --effort high 2>&1) && fail "accepted missing report"
+  [[ $out == *"codex did not give its models:"*"conveyor.sh clis"* && $out != *"codex did not give"*'codex did not give'* ]] \
+    || fail "missing or repeated Codex fault: $out"
+}
+
 # Bug: the Board added built-in models and kept CLIs off PATH. Check the menu and a refresh after CLI_TTL.
 t_clislist() {
   clisetup "[$(issue 7 2026-01-01)]"
@@ -129,6 +144,24 @@ t_clislist() {
   jq -c '.at = 0' "$ST/clis.json" > "$ST/clis.old" && mv "$ST/clis.old" "$ST/clis.json" || fail "the host's report was not aged"
   out=$(loop snapshot --fresh | jq -c .modelSettings.reviewer.clis.codex.models) || fail "snapshot exited non-zero"
   [ "$out" = '["gpt-c"]' ] || fail "a snapshot with a report CLI_TTL old did not read Codex's models again: $out"
+  # New sessions missed new Claude IDs and offered models absent from the refreshed Board report.
+  (
+    HERE=$SRC/lanes
+    export CONVEYOR_STATE_DIR=$ST
+    . "$HERE/research-model.sh"
+    research_host_models claude | jq -e '. == ["claude-new","claude-a"]' >/dev/null || fail "Research missed Claude models"
+    research_host_models codex | jq -e '. == ["gpt-c"]' >/dev/null || fail "Research kept dropped Codex models"
+    research_host_models antigravity 2>/dev/null && fail "Research offered unreported Antigravity models"
+    "$BOARDPY" -I - "$SRC" "$R" "$CONVEYOR_STATE_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/../.claude/scripts")
+from dashboard_server import _term_foreman
+models, _, _ = _term_foreman.term_cli_catalog(sys.argv[2], {"stateDir": sys.argv[3], "stateOwner": None})
+assert models["claude"] == ["claude-new", "claude-a"], models
+assert models["codex"] == ["gpt-c"], models
+assert models["antigravity"] == [], models
+PY
+  ) || fail "new session lists differ from the Board report"
   echo '{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"}]}' > "$STUB/codex-models"
   [ "$(loop clis)" = '{"claude":["claude-new","claude-a"],"codex":["gpt-a"],"opencode":["prov/m-1","other/vendor/m-2"]}' ] \
     || fail "the host's report is not each installed CLI with the models it lists, read afresh: $(loop clis)"

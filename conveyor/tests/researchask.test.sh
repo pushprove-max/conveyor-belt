@@ -15,6 +15,12 @@ researchask_stubs() {
 #!/usr/bin/env bash
 set -euo pipefail
 name=${1:?}; shift
+case "$name $*" in
+  "codex debug models") echo '{"models":[{"slug":"gpt-6.2-sol"}]}'; exit 0 ;;
+  "claude -p --input-format stream-json "*) echo '{"type":"control_response","response":{"request_id":"1","response":{"models":[{"resolvedModel":"m"}]}}}'; exit 0 ;;
+  "opencode models") echo p/model; exit 0 ;;
+  "agy models") echo gemini-4-neon-high; exit 0 ;;
+esac
 if [ "$name" = claude ] && [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
 if [ "$name" = claude ] && [ "${1:-}" = --help ]; then
   printf '%s\n' '--exclude-dynamic-system-prompt-sections' '--disable-slash-commands' '--no-chrome' '--permission-prompts' '--restricted'
@@ -165,7 +171,7 @@ t_researchaskclis() {
     and .prompt == "review claude"' "$STUB/ask-claude.json" >/dev/null \
     || fail "claude wrong read-only argv: $(cat "$STUB/ask-claude.json")"
 
-  # 2. Codex: accepts reviewer model (defaulting when --model omitted), runs with -s read-only and auto_review.
+  # 2. With no report or --model, ask must discover the Codex model before running read-only.
   out=$(cd "$w" && PATH=$STUB/ask-bin:$PATH ASK_REPLY='codex ok' ASK_STDERR='codex note' \
     bash "$SRC/lanes/research-ask" --cli codex <<<'review codex' 2>"$STUB/x.err") \
     || fail "codex ask failed: $(cat "$STUB/x.err")"

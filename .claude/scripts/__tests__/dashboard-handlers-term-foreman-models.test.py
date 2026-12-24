@@ -83,7 +83,7 @@ class TerminalForemanModels(unittest.TestCase):
             }},
         }))
         dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
-            'claude': None,
+            'claude': ['claude-opus-5-5'],
             'codex': ['cx-host', 'cx-allowed'],
             'opencode': ['p/host'],
             'antigravity': ['gemini-4-neon-low', 'gemini-4-neon-high', 'gemini-plain'],
@@ -130,7 +130,7 @@ class TerminalForemanModels(unittest.TestCase):
             self.assertNotIn('--effort', argv)
 
     def test_foreman_model_validation_and_flags(self):
-        # Bug (#3861): POST /api/terms restricted Foreman to a legacy pack list instead of clis.json/MODELS0, dropped
+        # Bug (#3861): POST /api/terms restricted Foreman to a legacy pack list instead of clis.json, dropped
         # effort, or did not pass -m / model_reasoning_effort / --effort / -m p/m#e through main.launch + driver argv().
         log, jar = self._setup_model_repo()
         from pylib.foreman import antigravity as fm_agy
@@ -238,10 +238,12 @@ class TerminalForemanModels(unittest.TestCase):
         cl_eq_mock.assert_called_once_with(['--model=claude-sonnet-5-5'], False)
 
     def test_unreadable_pack_still_serves_cli_models(self):
-        # Bug (#3861): terminal model listing must come from clis.json / MODELS0 without reading project.json
+        # Bug (#3861): terminal model listing must come from clis.json without reading project.json
         # legacy pack lists, so an unreadable project.json does not break New terminal models or Foreman launch.
         self._start_tmux_fixture()
         api = init_git_repo(os.path.join(dh.M, 'badpack-api'), 'git@github.com:org/badpack-api.git', with_conveyor=True)
+        dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'),
+                 json.dumps({'clis': {'claude': ['claude-opus-5-5']}}))
         pack = os.path.join(api, '.conveyor', 'project.json')
         target = os.path.join(api, '.conveyor', 'real.json')
         short_host = socket.gethostname().split('.')[0]
@@ -264,7 +266,7 @@ class TerminalForemanModels(unittest.TestCase):
                 self.assertIn('claude-opus-5-5', cap['models']['badpack-api']['claude'])
                 r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'badpack-api', 'cli': 'claude',
                                            'model': 'claude-opus-5-5'}, jar)
-                self.assertEqual(r.status, 201, f'{label} should allow MODELS0 model: {r.status} {r.body!r}')
+                self.assertEqual(r.status, 201, f'{label} should allow reported model: {r.status} {r.body!r}')
                 self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
 
         # Symlinked project.json is still refused by local_checkout's checkout verification.

@@ -105,9 +105,9 @@ pick_defaults_and_validate() { # <cli> <want_model> <want_effort> <pack> -> sets
   elif [ "$lane_cli" = "$cli" ] && [ -n "$lane_model" ]; then
     RUN_MODEL=$lane_model
   else
-    host_models=$(research_host_models "$cli") || host_models='[]'
-    RUN_MODEL=$(jq -r --arg cli "$cli" --argjson host "$host_models" '
-      ((.[$cli] // []) + $host) | first // ""' <<<"$models") || RUN_MODEL=''
+    hostclis due >/dev/null || return 1
+    host_models=$(research_host_models "$cli") || return 1
+    RUN_MODEL=$(jq -r 'first // ""' <<<"$host_models") || return 1
     [ -n "$RUN_MODEL" ] || { echo "research-ask: no model is configured for $cli" >&2; return 1; }
   fi
   if [ -n "$want_effort" ]; then

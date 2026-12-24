@@ -541,7 +541,7 @@ def term_research_setup():
 
 
 def term_repo_catalog():
-    """Return (models_by_repo, efforts_by_cli) from clis.json (else MODELS0) and efforts.json for owned checkouts."""
+    """Return (models_by_repo, efforts_by_cli) from clis.json and efforts.json for owned checkouts."""
     meta, checkouts = _term_local_repo_checkouts()
     if meta is None:
         return {}, {}

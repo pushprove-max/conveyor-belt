@@ -306,15 +306,11 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r_mismatch.json()['id']}, jar).status, 200)
 
     def _assert_research_model_catalog(self, api, pack_path, jar):
-        # Without clis.json, falls back to MODELS0 (folding Antigravity slugs into base model + slug efforts).
+        # A missing report must not advertise built-in models or their efforts.
         init_cap = dh.get('/api/terms', jar).json()
-        models0_got = init_cap['models']['api']
         self.assertEqual(init_cap['researchModels'], {})
-        self.assertIn('claude-opus-5-5', models0_got['claude'])
-        self.assertIn('gpt-6.2-sol', models0_got['codex'])
-        self.assertEqual(models0_got['opencode'], [])
-        self.assertEqual(models0_got['antigravity'], ['gemini-4-neon'])
-        self.assertEqual(init_cap['efforts']['antigravity']['gemini-4-neon'], ['low', 'medium', 'high', 'xhigh'])
+        self.assertEqual(init_cap['models']['api'], {'claude': [], 'codex': [], 'opencode': [], 'antigravity': []})
+        self.assertFalse(any(init_cap['efforts'].values()))
 
         # clis.json drives models and efforts even when project.json has a narrower legacy list.
         dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
@@ -329,6 +325,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         }))
         cap = dh.get('/api/terms', jar).json()
         self.assertEqual(cap['researchModels'], {'api': 'cl-1'})
+        self.assertEqual(cap['models']['api']['claude'], [])
         self.assertEqual(cap['models']['api']['codex'], ['cx-from-clis', 'cx-build'])
         self.assertEqual(cap['models']['api']['opencode'], ['opencode:p/m'])
         self.assertEqual(cap['models']['api']['antigravity'], ['gemini-4-neon', 'gemini-plain'])
@@ -336,7 +333,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(cap['efforts']['antigravity']['gemini-plain'], ['low', 'medium', 'high', 'xhigh', 'max'])
 
     def test_repo_models_and_research_lane_cli_model_override(self):
-        # Bug (#3861): GET /api/terms returned the legacy pack list instead of clis.json/MODELS0 with folded Antigravity
+        # Bug (#3861): GET /api/terms returned the legacy pack list instead of clis.json with folded Antigravity
         # models and per-model efforts, or POST /api/terms failed to resolve/validate effort flags for Research lane.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
@@ -422,13 +419,13 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         self.assertEqual(dh.get('/api/terms', jar).json()['researchModels'], {'api': 'gemini-4-neon'})
 
     def test_lane_fast_model_validation_and_flags(self):
-        # Bug (#3861): lane-fast used the legacy pack list instead of clis.json/MODELS0 and dropped effort flags.
+        # Bug (#3861): lane-fast used the legacy pack list instead of clis.json and dropped effort flags.
         log = self._start_tmux_fixture()
         api = init_main_repo(os.path.join(dh.M, 'api'))
         fast_wt = add_worktree(api, os.path.join(dh.M, 'fast-wt'), 'fast-lane')
         self._write_host([{'repo': 'api', 'main': api, 'lanes': {'fast': {'worktree': fast_wt}}}])
         dh.write(os.path.join(api, 'conveyor', 'state', 'clis.json'), json.dumps({'clis': {
-            'claude': None,
+            'claude': ['claude-opus-5-5'],
             'codex': ['cx-build'],
             'opencode': ['p/m'],
             'antigravity': ['gemini-4-neon-low', 'gemini-4-neon-high', 'gemini-plain'],
