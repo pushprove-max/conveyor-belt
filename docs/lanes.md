@@ -59,7 +59,8 @@ The shell blocks connections to Unix sockets except for the macOS name service.
 You can search the web and read pages with the CLI's tools or run `curl` and `gh api` in the shell.
 Run `git clone` in the lane's folder, `reports/` or the temp folder. The shell can write only there.
 For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone and options that run
-programs, such as `--template`, `--config` and `--upload-pack`.
+programs, such as `--template`, `--config` and `--upload-pack`. It also checks scripts you pipe or
+redirect into a shell, even in the command that makes the clone.
 Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
 `reports/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a

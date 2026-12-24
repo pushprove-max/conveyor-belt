@@ -597,6 +597,16 @@ QUOTED='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | 
       elif .q != null then .o += ($ch | held)
       else .o += $ch end) | .o'
 BACK='def back: explode | map(if . >= 57344 and . < 57472 then . - 57344 else . end) | implode;'
+# Keep groups and substitutions with their redirections. Only top-level list separators end a pipeline.
+PIPELINES='def pipelines:
+  gsub("\\|\\|"; ";") | gsub("\\|&?\\s*"; "|")
+  | reduce scan("[^;&\\n(){}]+|[;&\\n(){}]") as $part ({depth: 0, pipes: [""]};
+      if .depth == 0 and ($part | test("^[;&\\n]$")) then .pipes += [""]
+      else .pipes[-1] += $part
+        | if $part == "(" or $part == "{" then .depth += 1
+          elif $part == ")" or $part == "}" then .depth -= 1 else . end
+      end)
+  | .pipes[];'
 # writes <path> <dir>: 0 when the path (a relative one taken from dir), its symbolic links followed, is in a folder the
 # lane's shell may write (the reports folder, the lane's folder or the temp folder) and is no file git tracks nor in a
 # git folder. A .. past where the path is there cannot be resolved here, so such a path is in none.
@@ -711,10 +721,9 @@ guard() {
       [[ $t != */* ]] || ! writable "$t" "${dirs[@]}" || { deny "running $t, a program neither the lane nor the engine tracks"; return 0; }
     done <<<"$cmds"
     if grep -qxE "$RUNNERS" <<<"$cmds"; then
-      # Only the runner's pipeline can supply its input. A preceding clone's URL and destination are not scripts.
-      words=$(jq -rn --arg w "$w" --arg c "$c" --arg r "$RUNNERS" "$BACK"'
-        ($w, $c) | splits("[;&\\n]") | select(test("(^|[\\s|(`])(" + $r + ")([\\s|<>)`]|$)"))
-        | splits("[|]") | sub("^\\s*[^\\s<>()`]+"; "") | splits("[\\s<>=,:()`]+")
+      words=$(jq -rn --arg w "$w" --arg c "$c" --arg r "$RUNNERS" "$BACK $PIPELINES"'
+        ($w, $c) | pipelines | select(test("(^|[\\s;&|({`])(" + $r + ")([\\s;&|<>)`]|$)"))
+        | splits("[;&|\\n]") | sub("^\\s*(\\{\\s+)?[^\\s<>()`]+"; "") | splits("[\\s<>=,:()`]+")
         | select(length > 0 and (startswith("-") | not)) | back' | sort -u)
       while IFS= read -r t; do
         [ -n "$t" ] || continue
