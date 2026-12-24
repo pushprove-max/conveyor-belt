@@ -101,7 +101,7 @@ const lead = (base, p) => {
 // Use the guard reader for redirects, substitutions and commands handed to another shell.
 const reader = fileURLToPath(new URL("../guards/lib/cmd-reader.sh", import.meta.url))
 const commandPaths = (command) => {
-  const result = execFileSync("bash", ["-c", '. "$1" && cmd_read "$(cat)" paths', "agy", reader],
+  const result = execFileSync("bash", ["-c", '. "$1" && cmd_read "$(cat)" paths "$2"', "agy", reader, searchFlags],
     { input: command, encoding: "utf8", stdio: "pipe" })
   const records = result.split("\0")
   if (records.pop() !== "") no("conveyor: incomplete command path record: refused")
@@ -154,6 +154,9 @@ const SEARCHES = {
     lv: ["format", "pretty", "max-count", "since", "until", "author", "grep"], rev: true },
   "git grep": { s: "nlcvwFE", v: "eABC", long: ["cached", "line-number"], lv: [], pat: true, rev: true },
 }
+// Builders can use more search flags than read-only sessions. Keep their extra flags out of readcmd().
+const searchFlags = JSON.stringify(Object.fromEntries(Object.entries(SEARCHES).filter(([, f]) => f.pat)
+  .map(([name, f]) => [name, { ...f, s: f.s + "iohH", long: [...f.long, "ignore-case", "only-matching"] }])))
 // find's tests and their values (path: the value is a path); its paths come before the first test.
 const FIND = { "-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-type": 1, "-maxdepth": 1, "-mindepth": 1, "-size": 1,
   "-mtime": 1, "-mmin": 1, "-newer": "path", "-print": 0, "-empty": 0, "-not": 0, "-a": 0, "-and": 0 }
@@ -297,16 +300,15 @@ export const decide = (settings, dir, read) => { try {
     no(`conveyor: this ${tool} call names no file (Path or TargetFile), so no guard can screen it: refused`)
   // Check command paths and file tools against the same folder and hooks file, including links.
   const folder = id(abs(dir, ".agents")), hooks = new Set([folder, id(abs(dir, ".agents/hooks.json"))].filter((x) => x !== null))
-  // Path records can also hold programs (awk, sed). A regex's escaped dot is not a path boundary.
-  const inhooks = (p) => folder === null || through(cwd, p, hooks) !== false ||
-    (tool === "run_command" && /[$`*?\[{}]|(?:^|[:=])~/.test(p) &&
-      /(?:^|[^\w\\]|\$\w+)\.agents(?:$|[^\w.-])/.test(p))
+  const inhooks = (p) => folder === null || through(cwd, p, hooks) !== false
+  const namesHooks = /(?:^|[^\w]|\$\w+)\.agents(?:$|[^\w.-])/
   const blocked = tool === "run_command" ? commandPaths(input.command).some((record) => {
-    if (record.startsWith("path:")) return inhooks(record.slice(5))
-    if (record.startsWith("code:")) {
-      const code = record.slice(5)
-      return inhooks(code) || /(?:^|[^\w]|\$\w+)\.agents(?:$|[^\w.-])/.test(code)
-    }
+    const p = record.slice(record.indexOf(":") + 1)
+    if (record.startsWith("code:")) return inhooks(p) || namesHooks.test(p)
+    // Only a search pattern can treat an escaped dot as regex text. Paths include find, awk and sed arguments.
+    if (record.startsWith("pattern:")) return inhooks(p) || (/[$`*?\[{}]|(?:^|[:=])~/.test(p) &&
+      /(?:^|[^\w\\]|\$\w+)\.agents(?:$|[^\w.-])/.test(p))
+    if (record.startsWith("path:")) return inhooks(p) || (/[$`*?\[{}~]/.test(p) && namesHooks.test(p))
     no("conveyor: unknown command path record: refused")
   }) : [input.file_path, input.path, given.file_path, given.path].some((p) => typeof p === "string" && p !== "" && inhooks(p))
   if (blocked)

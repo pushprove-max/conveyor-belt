@@ -97,7 +97,7 @@ sub record_output {
   }
 }
 
-our $cmd_line;
+our ($cmd_line, %patterns);
 sub analyze_cmd {
   my ($cmd, $pipe_data, $depth) = @_;
   local $cmd_line = $cmd->{line};
@@ -132,14 +132,15 @@ sub analyze_cmd {
   my @hs_bodies = @{$cmd->{herestrings}};
 
   my @argv = @{$cmd->{argv}};
-  emit_paths(@argv, @{$cmd->{in_files}}, @{$cmd->{out_files}}) if $paths;
+  my $head = @argv ? basename_of($argv[0]) : "";
+  my $cwd = $CWD;
+  local %patterns;
   my @arg_subs = @{$cmd->{arg_subs}};
   for my $file (@{$cmd->{in_files}}) {
     push @hd_bodies, written_inputs($file, $cmd->{subs});
   }
 
   # Collect output text this command produces (heredocs, here-strings, echo/printf args).
-  my $head = @argv ? basename_of($argv[0]) : "";
   my $is_data_prod = $DATA_PRODUCERS{$head} ? 1 : 0;
   my @produced;
   my $stdin = [@hd_bodies, @hs_bodies, @$pipe_data];
@@ -180,6 +181,13 @@ sub analyze_cmd {
 
   # Unwrap and analyze the command invocation itself.
   analyze_argv(\@argv, \@arg_subs, $depth, $stdin) if @argv;
+  if ($paths) {
+    local $CWD = $cwd;
+    for my $i (0..$#argv) {
+      emit_paths($patterns{$arg_subs[$i]} ? "pattern" : "path", $argv[$i]);
+    }
+    emit_paths("path", @{$cmd->{in_files}}, @{$cmd->{out_files}});
+  }
   return @cmd_outs;
 }
 
@@ -192,6 +200,36 @@ sub analyze_launcher {
     analyze_argv([@$args[$i..$#$args]], [@$subs[$i..$#$args]], $depth, $stdin);
     last;
   }
+}
+
+# Each word keeps its own substitution list through wrapper removal, even when two words are identical.
+sub search_patterns {
+  my ($flags, $args, $subs, $i) = @_;
+  my (@explicit, $first);
+  my $ended = 0;
+  for (; $i < @$args; ++$i) {
+    my $a = $args->[$i];
+    if ($ended || $a !~ /^-./s) { $first //= $i; next }
+    if ($a eq "--") { $ended = 1; next }
+    if ($a =~ /^--([^=]+)(=.*)?\z/s) {
+      my ($key, $value) = ($1, $2);
+      next if !defined $value && grep { $_ eq $key } @{$flags->{long}};
+      return unless grep { $_ eq $key } @{$flags->{lv}};
+      return if !defined $value && ++$i >= @$args;
+      push @explicit, $i if $key eq "regexp";
+      next;
+    }
+    for my $j (1..length($a)-1) {
+      my $key = substr($a, $j, 1);
+      next if index($flags->{s}, $key) >= 0;
+      return if index($flags->{v}, $key) < 0;
+      return if $j == length($a)-1 && ++$i >= @$args;
+      push @explicit, $i if $key eq "e";
+      last;
+    }
+  }
+  push @explicit, $first if !@explicit && defined $first;
+  $patterns{$subs->[$_]} = 1 for @explicit;
 }
 
 sub analyze_argv {
@@ -209,6 +247,12 @@ sub analyze_argv {
   my $head = basename_of($argv[0]);
   my @rest = @argv[1..$#argv];
   my @rsubs = @asubs[1..$#asubs];
+
+  if ($paths) {
+    my $git = $head eq "git" && @rest && $rest[0] eq "grep";
+    my $name = $git ? "git grep" : $head =~ /^[ef]grep$/ ? "grep" : $head;
+    search_patterns($search_flags->{$name}, \@rest, \@rsubs, $git ? 1 : 0) if exists $search_flags->{$name};
+  }
 
   # Wrappers
   if ($head eq "env") {

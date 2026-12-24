@@ -2663,9 +2663,9 @@ An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, 
 and the session ends. An `agy` review, judge call, test action or ask has no `Stop` hook.
 
 In an Antigravity card session, the guard blocks paths into the worktree's `.agents/` folder, including links.
-If a shell expansion or an interpreter expression names `.agents`, the guard can refuse the command
+If a shell expansion, a `find` pattern or an interpreter expression names `.agents`, the guard can refuse the command
 even if the path would lead to another folder.
-You can search for `config.agents` or run `rg -n "\.agents/.*json" conveyor`.
+You can search for `config.agents` or run `rg -n "\.agents/.*json" conveyor` or `grep -rn "\.agents/.*json" conveyor`.
 You can use `list.agents` or `Guard .agents + links` in a commit message.
 
 ## Flaky tests

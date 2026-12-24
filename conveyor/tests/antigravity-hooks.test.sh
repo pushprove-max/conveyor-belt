@@ -36,11 +36,15 @@ t_agyhookslink() {
   # Apostrophes in interpreter messages were mistaken for unclosed shell quotes.
   # Regexes and commit prose were blocked, but formatting, concat and escaped shell quotes hid hook writes or removals.
   # Special parameters and JS identity escapes hid paths. Decoding data as shell syntax invented a backtick.
+  # Treating every argument as a search regex hid find deletes, awk writes and sed writes with a tilde address.
   local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
     rows+=("$mode	{\"toolCall\": $c}"); wants+=("$want")
   done <<EOF
+builder	{"name":"run_command","args":{"CommandLine":"find . -path '*\\\\.agents/hooks.json' -delete"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"awk 'BEGIN{print \\"{}\\" > \\"\\\\.agents/hooks.json\\"}'"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"sed -n '1~1w .agents/hooks.json' a.txt"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"git commit -m 'Guard ./.agents'"}}	{"decision":"auto_approve"}
 builder	{"name":"run_command","args":{"CommandLine":"touch \\"\$@.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"node -e \\"require('fs').writeFileSync('\\\\.agents/hooks.json','')\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/

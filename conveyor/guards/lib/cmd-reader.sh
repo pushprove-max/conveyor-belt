@@ -18,7 +18,7 @@
 # substitutions $(...), backticks, process substitutions <(...) / >(...), and
 # unquoted here-document substitutions are extracted and parsed as commands.
 # Arithmetic << inside $((...)), ((...)) or $[...] is a shift, not a heredoc.
-# cmd_read <command> paths prints NUL-separated path: and code: records, including redirects.
+# cmd_read <command> paths <search flags JSON> prints NUL-separated path:, pattern: and code: records, including redirects.
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
@@ -42,9 +42,14 @@ sub is_interp {
 my %DATA_PRODUCERS = map { $_ => 1 } qw(echo printf);
 
 my $paths = ($ARGV[0] // "") eq "paths";
+my $search_flags;
+if ($paths) {
+  require JSON::PP;
+  $search_flags = JSON::PP::decode_json($ARGV[1]);
+}
 my @RECORDS;
 my %WRITTEN;
-my $CWD = "";
+our $CWD = "";
 
 our $shell_depth;
 sub emit {
@@ -61,14 +66,14 @@ sub emit {
       $decoded =~ s{\\([./])}{$1}g
         if $args[0] =~ /^node(?:js)?$/ || ($quote eq "\"" && $args[0] =~ /^(?:perl|ruby)$/);
       for my $s ($raw, $decoded ne $raw ? ($decoded) : ()) {
-        emit_paths($s);
+        emit_paths("path", $s);
         next unless $s =~ /[\s<>;&|]/;
         # Any launcher can pass a command. An unmatched quote in an interpreter
         # string can also be prose, so check its words as data in that case.
         local $shell_depth = $shell_depth + 1;
         my ($pipes) = parse_shell($s, $shell_depth, 1, 1);
         if ($pipes) { analyze_pipelines($pipes, $shell_depth) }
-        else { emit_paths(split /[\s<>;&|]+/, $s) }
+        else { emit_paths("path", split /[\s<>;&|]+/, $s) }
       }
     }
     return;
@@ -77,14 +82,15 @@ sub emit {
 }
 
 sub emit_paths {
+  my $kind = shift;
   for my $word (@_) {
     next if $word eq "";
-    print "path:$word\0";
+    print "$kind:$word\0";
     my $p = $word;
     $p =~ s/^(?:--?[\w-]+|\w+)=//;
     $p =~ s{^\$(?:PWD|\{PWD\})/}{};
-    print "path:$p\0" if $p ne $word;
-    print "path:$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
+    print "$kind:$p\0" if $p ne $word;
+    print "$kind:$CWD/$p\0" if $CWD ne "" && $p !~ m{^/};
   }
 }
 
@@ -431,7 +437,7 @@ sub parse_shell {
       return;
     }
     if ($cur_cmd->{is_for_hdr}) {
-      emit_paths($w) if $paths;
+      emit_paths("path", $w) if $paths;
       return;
     }
 
@@ -885,5 +891,5 @@ sub read_heredocs {
 '
 
 cmd_read() {
-  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_ANALYZE_PL}" -- "${2-}"
+  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_ANALYZE_PL}" -- "${2-}" "${3-}"
 }
