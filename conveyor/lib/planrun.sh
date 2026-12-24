@@ -16,6 +16,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
 #                       mockup: the newest version, decisions or null}, at the start of that turn, before its prompt is
 #                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
+#                       draftPoints (filing faults at the last save of the draft, one per check or item),
 #                       draftRepair (the repair note when the saved draft's issues block was repaired, plandraftsave();
 #                       removed when another batch replaces it, prvput(), planeditfinish(), plandraftsave()),
 #                       and ground, the grounding state of its runs once one has started: running (set as a run

@@ -1091,7 +1091,7 @@ Plans:
   preview shows the footer and the issue numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
   is available. Once filing starts, you can read the frozen batch.
   Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
-  **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.
+  **Save draft** checks the plan and issues together. You can save a partial fix and return to the editor.
   A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
 - `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
   Keep the same 1 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
@@ -1119,16 +1119,22 @@ Plans:
   that mockup, or uses `null` if none of your choices has a preview. Before it saves the batch, `plan draft`
   checks that `plan file` can read it (1 to 40 issues). It also checks that each item of the plan is in a body,
   each control of the mockup is in a `Mockup lines:` range and on a `## Controls` bullet, and each body has the
-  required sections and lines. `plan draft` can save the batch even if a decision or mockup changed during the turn.
+  required sections and lines. When Conveyor can read both blocks, it saves the draft and the turn ends with
+  `done`. The plan record lists the filing problems in `draftPoints`. Each entry gives the kind of problem,
+  the issue number and line number where they apply, and the text of the check. Each save checks the draft
+  again, including when `plan artifact` replaces the batch, its plan or its mockup. If a check cannot run,
+  the list names the failed check. `plan preflight` and `plan file` run the checks again and file nothing
+  if any check fails.
+  `plan draft` can save the batch even if a decision or mockup changed during the turn.
   `plan preflight` and the first `plan file` check for these changes and check the review.
   The split settings apply when Conveyor starts a card.
   The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
   example of each. These rules come with the plugin. When the message of a draft does not end with the rules as they
   are now, for example a draft that started before an update, `plan resume` sends the message again with them. When they are missing, `plan draft` and a `plan resume` of a
-  draft start no turn, exit 2 and say so. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
-  `plan preflight`, and the plan keeps neither. A draft keeps
+  draft start no turn, exit 2 and say so. If Conveyor cannot read either block, the turn fails and gives the reason.
+  A stop, the cost limit or a CLI failure that ends the run keeps its reason and saves no new draft. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too. When the
-  last draft failed a format or filing check, the next `plan draft` or `plan resume` gives the planner that reason
+  last draft failed a format check, the next `plan draft` or `plan resume` gives the planner that reason
   before the draft's message: "Your last draft failed this check: <reason>. Write the plan and its issues again so
   that this check passes." The chat shows this message as the owner's message of the new turn.
 - `plan resume <id> [--cli <cli> --model <model> --effort <effort>] [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it

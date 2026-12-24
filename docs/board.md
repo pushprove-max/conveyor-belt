@@ -1284,6 +1284,8 @@ Click **3. Draft & Review** to read the saved draft, revise it or run an optiona
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
+Conveyor saves a readable draft even when it fails a filing check. You can fix it in **Edit draft** over
+several saves. Run **Preflight** to check the changes. You can file only when all the checks pass.
 When a plan is open or targeted, its short title appears beside the plan steps.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.

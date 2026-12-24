@@ -11,6 +11,22 @@
 # The case helpers: pf_setup and pf_bodies.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
+# A JSON parse error used to leave the new batch on disk with the old revision and review.
+t_planartifactbadbatch() {
+  local d rev bad='{"plan":"plan","issues":['
+  pf_setup
+  d=$ST/plans/$PFID
+  rev=$(jq .planRev "$d/plan.json")
+  loop plan artifact "$PFID" decision batch - <<<"$bad" &&
+    [ "$(<"$d/artifacts/decision/batch")" = "$bad" ] &&
+    jq -e --argjson rev "$rev" '.planRev == $rev + 1 and (.draftPoints | map(.kind)) == ["check"]' "$d/plan.json" >/dev/null &&
+    jq -e '.staleBy == "change" and .stale' "$d/reviews/1/round.json" >/dev/null ||
+    fail "malformed batch lost its revision, check point or stale review"
+  loop plan artifact "$PFID" decision plan - <<<"Revised plan" &&
+    jq -e --argjson rev "$rev" '.planRev == $rev + 2 and (.draftPoints | map(.kind)) == ["check"]' "$d/plan.json" >/dev/null ||
+    fail "malformed batch blocked the next decision"
+}
+
 # A changed pick must stop both commands before a journal or a GitHub write.
 t_planstalefiling() {
   local cmd out=$T/$CASE/out
@@ -32,10 +48,11 @@ t_planedit() {
   old=$(loop plan read-draft "$PFID") && rev=$(jq .rev <<<"$old") && input=$(jq -c '{markdown,issues}' <<<"$old") || fail "read draft"
   loop plan edit "$PFID" --rev "$rev" - <<<"$input" && loop plan preflight "$PFID" || fail "unchanged draft lost review"
   changed=$(jq -c '.markdown |= sub("# Plan";"# Revised") | .issues[1].title += " revised"' <<<"$input")
-  bad=$(jq -c '.issues[2].body |= sub("M1-5";"M1-2")' <<<"$changed")
-  ! loop plan edit "$PFID" --rev "$rev" - <<<"$bad" > "$T/$CASE/out" 2>&1 &&
-    grep -q 'mockup line 3: <button>Start</button>' "$T/$CASE/out" &&
-    [ "$(loop plan read-draft "$PFID")" = "$old" ] || fail "uncovered control saved or lost its reason: $(cat "$T/$CASE/out")"
+  bad=$(jq -c '.issues[2].body |= sub("M1-5";"M1-2")' <<<"$input")
+  loop plan edit "$PFID" --rev "$rev" - <<<"$bad" &&
+    jq -e 'any(.draftPoints[]; .kind == "uncovered" and .line == 3 and (.text | contains("<button>Start</button>")))' "$d/plan.json" >/dev/null ||
+    fail "edit lost the uncovered mockup control"
+  rev=$((rev + 1))
   # Two-byte characters can pass a character limit and still exceed the command argument limit.
   ! jq '.markdown = ("é" * 65536)' <<<"$changed" | loop plan edit "$PFID" --rev "$rev" - > "$T/$CASE/out" 2>&1 &&
     grep -q '131071 bytes' "$T/$CASE/out" || fail "oversized Markdown reached filing validation"
@@ -52,7 +69,8 @@ t_planedit() {
     fail "save did not stop between replacements: $RC $(cat "$T/$CASE/run.out")"
   got=$(loop plan read-draft "$PFID") && jq -e --slurpfile x "$d/input" --argjson rev "$rev" \
     '. == ($x[0] + {mockup:"ui", rev:($rev+1)})' <<<"$got" >/dev/null && [ ! -e "$d/.edit.pending" ] &&
-    jq -e .stale "$d/reviews/1/round.json" >/dev/null || fail "read exposed a partial draft or wrong revision: $got"
+    jq -e '.draftPoints == []' "$d/plan.json" >/dev/null && jq -e .stale "$d/reviews/1/round.json" >/dev/null ||
+    fail "read exposed a partial draft, stale points or wrong revision: $got"
   ! loop plan file "$PFID" --rev "$rev" || fail "old revision still usable"
   loop plan preflight "$PFID" || fail "recovered draft blocked despite no open P0"
   pf_nowrite "filing the old revision or checking the recovered draft"
@@ -95,6 +113,28 @@ t_planbatchsha() {
   loop plan artifact "$PFID" mockup ui "$T/$CASE/ui2.html" > /dev/null || fail "ui could not be saved again"
   x=$(loop plan list | jq -c --arg s "$s" '.[0] | [.frozen, (.mockups | map(.name, .sha256 == $s)), ([.batch[] | .batchMockup, .batchMockupSha == $s] | unique)]')
   [ "$x" = '[true,["ui",false],[true,"ui"]]' ] || fail "expected a frozen batch with the original digest apart from the newly saved ui: $x"
+}
+
+# Artifact replacements left the old points behind. A missing mockup also broke chmod on edit.
+t_planartifactpoints() {
+  local d rev
+  pf_setup
+  d=$ST/plans/$PFID
+  printf '%s\n' '- Another item.' > "$T/$CASE/other.md"
+  pf_put decision plan "$T/$CASE/other.md"
+  jq -e 'any(.draftPoints[]; .kind == "planItem" and .line == 1)' "$d/plan.json" >/dev/null ||
+    fail "changed plan did not flag its new item"
+  pf_batch_write "$PFB2" "$PFB3" '.mockup = "missing"'
+  pf_put decision plan "$T/$CASE/plan.md" decision batch "$T/$CASE/batch.json"
+  [ "$(jq -c '.draftPoints | map(.kind)' "$d/plan.json")" = '["mockup"]' ] || fail "replacement batch points are stale"
+  rev=$(jq .planRev "$d/plan.json")
+  jq --rawfile markdown "$T/$CASE/plan.md" '{$markdown,issues} | .issues[0].title += " revised"' "$d/artifacts/decision/batch" |
+    loop plan edit "$PFID" --rev "$rev" - &&
+    jq -e --argjson rev "$rev" '.planRev == $rev + 1 and (.draftPoints | map(.kind)) == ["mockup"]' "$d/plan.json" >/dev/null ||
+    fail "missing mockup prevented saving an edit"
+  ! loop plan preflight "$PFID" || fail "preflight accepted a missing mockup"
+  pf_put mockup missing "$T/$CASE/ui.html"
+  jq -e '.draftPoints == []' "$d/plan.json" >/dev/null || fail "stored mockup left a stale point"
 }
 
 # Self-heals entry h1a8e60964b20. Bug it catches (planlist(), lib/planlist.sh): when a draft batch names a mockup that

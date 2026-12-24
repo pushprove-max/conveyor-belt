@@ -102,7 +102,7 @@ pf_batch_write() {
 # and the engine's real prvartifact().
 pf_put() {
   # shellcheck disable=SC2016 # expanded in fx_in
-  local id=${PFID:-} cmd='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh"' q
+  local id=${PFID:-} cmd='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh"' q
   if [ "${1:-}" = --id ]; then
     [ $# -ge 2 ] || fail "pf_put takes [--id <id>] <kind> <name> <file>..."
     id=$2; shift 2

@@ -6,8 +6,7 @@
 # of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
 # not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
 # again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON,
-# pfbatch() refuses the batch, or a check of the filing refuses the plan and batch, with the reason a preflight gives
-# (pfdraftcheck(), commands/plan-file.sh). The caller holds the plan's lock.
+# or pfbatch() refuses the batch. Filing faults stay with the readable draft. The caller holds the plan's lock.
 plandraftsave() {
   local d=$PLANS/$1 m x v o b p why rc rep='' qn=0 cn=0 rn=''
   m=$(planmarked "$3") || return 1
@@ -41,9 +40,10 @@ plandraftsave() {
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
   p=$(jq -r .plan <<<"$x") || return 1
-  why=$(pfdraftcheck "$1" "$p" "$b") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
+  why=$(pfdraftcheck "$1" "$p" "$b") || return 1
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
-    && plansave "$1" '(. + {draftOf: $h}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' --arg h "$o" --arg rn "$rn" \
+    && plansave "$1" '(. + {draftOf: $h, draftPoints: $points[0]}) | if $rn == "" then del(.draftRepair) else .draftRepair = $rn end' \
+      --slurpfile points <(printf '%s' "$why") --arg h "$o" --arg rn "$rn" \
     && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl" \
     && { [ -z "$rn" ] || plandecnote "$1" "$2" "$rn" info; }
 }

@@ -84,24 +84,24 @@ pfuichildren() {
 # (@1) has a `Mockup lines:` line outside fenced blocks, or one that names no artifact of the plan. The artifacts are
 # the plan's (PLANS/<id>/artifacts) unless the third argument names others: a draft's, before they are saved (pfdraftcheck()).
 pffreeze() {
-  local a=${3:-$PLANS/$1/artifacts} b p mk ms='' ds
+  local a=${3:-$PLANS/$1/artifacts} b p mk ms='' ds collect=${3:+1}
   [ -f "$a/decision/batch" ] || { plandie "plan $1 has no batch: store it as its decision batch (plan artifact $1 decision batch <file>); nothing filed"; return; }
   b=$(pfbatch "$a/decision/batch")
   [ -n "$b" ] || { plandie "the decision batch of plan $1 is not $PFBATCHFORM; nothing filed"; return; }
   # The umbrella is not built and gets no mockup, so a range of its own would pass a control that no child builds.
   # A line in a fenced block is an example (mockuplined(), lib/issueform.sh).
   ! mockuplined "$(jq -r 'select(.issues | length > 1) | .issues[0].body' <<<"$b")" \
-    || { plandie "plan $1: @1, the umbrella, has a \"Mockup lines:\" line, but it is not built and gets no mockup: move the line to the child that builds those lines; nothing filed"; return; }
+    || draftpoint umbrella 1 null "conveyor: plan $1: @1, the umbrella, has a \"Mockup lines:\" line, but it is not built and gets no mockup: move the line to the child that builds those lines; nothing filed" || return
   p=$(jq -r .plan <<<"$b") && mk=$(jq -r '.mockup // empty' <<<"$b") || return 1
   [ -f "$a/decision/$p" ] || { plandie "plan $1 has no decision $p, which its batch names as the plan; nothing filed"; return; }
-  [ -z "$mk" ] || [ -f "$a/mockup/$mk" ] || { plandie "plan $1 has no mockup $mk, which its batch names; nothing filed"; return; }
+  [ -n "$collect" ] || [ -z "$mk" ] || [ -f "$a/mockup/$mk" ] || { plandie "plan $1 has no mockup $mk, which its batch names; nothing filed"; return; }
   mkdir -p "$2/plan" && cp "$a/decision/$p" "$2/plan/$p" || return 1
-  [ -z "$mk" ] || { cp "$a/mockup/$mk" "$2/mockup.html" && ms=$(p_sha256 < "$2/mockup.html"); } || return 1
+  [ -z "$mk" ] || [ ! -f "$a/mockup/$mk" ] || { cp "$a/mockup/$mk" "$2/mockup.html" && ms=$(p_sha256 < "$2/mockup.html"); } || return 1
   ds=$(jq -c '.issues[] | {title, body}' <<<"$b" | while IFS= read -r x; do p_sha256 <<<"$x" || exit 1; done | jq -Rsc 'split("\n")[:-1]') || return 1
   jq -c --arg ps "$(p_sha256 < "$2/plan/$p")" --arg ms "$ms" --argjson ds "$ds" '{plan: {name: .plan, sha256: $ps},
     mockup: (if .mockup == null then null else {name: .mockup, sha256: $ms} end),
     issues: [.issues | to_entries[] | {at: (.key + 1), title: .value.title, body: .value.body, digest: $ds[.key]}]}' <<<"$b" > "$2/batch.json" \
-    && chmod -R a-w "$2/batch.json" "$2/plan" && { [ -z "$mk" ] || chmod a-w "$2/mockup.html"; }
+    && chmod -R a-w "$2/batch.json" "$2/plan" && { [ -z "$ms" ] || chmod a-w "$2/mockup.html"; }
 }
 # <folder> [--filed <n>,<n>... | --check]: planissues run on the frozen batch in the folder (commands/parts.sh): with
 # --check it checks each issue and files nothing; else it files them held, those --filed names (the first ones, filed
@@ -109,10 +109,18 @@ pffreeze() {
 # whose title or body is over PFARGMAX bytes is refused first (exit 2), by its @k. Bug: Linux refused the exec, and the
 # preflight said "Argument list too long" in place of the issue to make smaller.
 pfplanissues() {
-  local d=$1 pa=() tb=() s
-  s=$(jq -r --argjson m "$PFARGMAX" 'first(.issues[] | select((.title | utf8bytelength) > $m or (.body | utf8bytelength) > $m) | .at) // empty' "$d/batch.json") || return 1
-  [ -z "$s" ] || { plandie "issue @$s of the batch is over $PFARGMAX bytes, the most one argument of a command may be on Linux: make it smaller; nothing filed"; return; }
+  local d=$1 pa=() tb=() s k collect=''
+  [ "${2:-}" != --points ] || collect=1
+  s=$(jq -r --argjson m "$PFARGMAX" '.issues[] | select((.title | utf8bytelength) > $m or (.body | utf8bytelength) > $m) | .at' "$d/batch.json") || return 1
+  for k in $s; do
+    draftpoint size "$k" null "conveyor: issue @$k of the batch is over $PFARGMAX bytes, the most one argument of a command may be on Linux: make it smaller; nothing filed" || return
+  done
   s=$(pfplanargs "$d") && mapfile -t pa <<<"$s" && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$d/batch.json") || return 1
+  # Source in a subshell so even an oversized issue can be checked without passing it through exec.
+  if [ -n "$collect" ]; then
+    ( . "$HERE/commands/parts.sh" draftissues "${pa[@]}" --check "${tb[@]}" ) < /dev/null
+    return
+  fi
   CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" planissues "${pa[@]}" "${@:2}" "${tb[@]}" < /dev/null
 }
 # <folder>: the arguments planissues takes first for the frozen batch in the folder, one a line: the plan file, then
@@ -137,25 +145,37 @@ pfready() {
   fi
   pfplanissues "$2" --check
 }
-# <id> <plan markdown> <batch json>: the checks of pfready() that a draft turn's plan and batch take before they are
-# saved (plandraftsave(), lib/plandraft.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
-# of the artifacts that holds the draft's plan and batch and the plan's mockup the batch names, then planissues
-# --check (pfplanissues()). Only filing and preflight check the review gate.
-# Exit 0 when each passes, exit 3 with the refusal on stdout, its lines joined
-# by "; " with each "conveyor: " taken off, cut to 4000 characters; exit 1 when the copy cannot be made.
+# <id> <folder> [<plan markdown> <batch json>]: freeze the stored artifacts or a proposed draft.
+pfdraftfreeze() {
+  local a=$PLANS/$1/artifacts mk
+  if [ "$#" = 4 ]; then
+    a=$2/a
+    mk=$(jq -r '.mockup // empty' <<<"$4") &&
+      mkdir -p "$a/decision" "$a/mockup" &&
+      printf '%s\n' "$3" > "$a/decision/$(jq -r .plan <<<"$4")" &&
+      printf '%s\n' "$4" > "$a/decision/batch" || return 1
+    # Leave a missing mockup for mockupfile to report alongside the other points.
+    [ -z "$mk" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$mk" ] || cp "$PLANS/$1/artifacts/mockup/$mk" "$a/mockup/$mk" || return 1
+  fi
+  pffreeze "$1" "$2" "$a"
+}
+# <id> [<plan markdown> <batch json>]: check a draft without the filing and preflight review gate.
+# Keep points already found if a later check cannot run. Filing runs the checks again and fails closed.
 pfdraftcheck() {
-  local t mk rc=0 out
-  t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-draftcheck.XXXXXX") || return 1
-  mk=$(jq -r '.mockup // empty' <<<"$3") || rc=1
-  # A mockup the plan no longer has is not copied: pffreeze() refuses the batch that names it, as a preflight does.
-  [ "$rc" != 0 ] || { mkdir -p "$t/a/decision" "$t/a/mockup" "$t/f" && printf '%s\n' "$2" > "$t/a/decision/$(jq -r .plan <<<"$3")" \
-    && printf '%s\n' "$3" > "$t/a/decision/batch" && { [ -z "$mk" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$mk" ] || cp "$PLANS/$1/artifacts/mockup/$mk" "$t/a/mockup/$mk"; }; } || rc=1
-  [ "$rc" != 0 ] || out=$({ pffreeze "$1" "$t/f" "$t/a" && pfplanissues "$t/f" --check > /dev/null; } 2>&1) || rc=3
-  chmod -R u+w "$t"; rm -rf "$t"
-  [ "$rc" = 3 ] || return "$rc"
-  out=$(sed 's/^conveyor: //' <<<"$out") && out=${out//$'\n'/; }
-  printf '%s\n' "${out:0:4000}"
-  return 3
+  local t why collect=1
+  {
+    if ! t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-draftcheck.XXXXXX"); then
+      draftpoint check null null "Could not create a folder for the filing checks."
+      return
+    fi
+    if ! why=$({ pfdraftfreeze "$1" "$t" "${@:2}" && pfplanissues "$t" --points; } 2>&1 > "$t/points"); then
+      draftpoint check null null "${why:-Could not run the filing checks.}"
+    elif [ -n "$why" ]; then
+      printf '%s\n' "$why" >&2
+    fi
+    [ ! -f "$t/points" ] || cat "$t/points"
+    chmod -R u+w "$t"; rm -rf "$t"
+  } | jq -sc .
 }
 # `plan preflight <id> [--rev <planRev>]`: pfready() on a copy of the batch frozen in a temporary folder, removed at the
 # end, then the read of the repository gh files in (pfghrepo()), as a filing makes both before its journal. With a rev,

@@ -85,9 +85,10 @@ prvartifact() {
   [[ $2 == decision || $2 == mockup ]] || { plandie "an artifact is a decision or a mockup, not $2; nothing changed"; return; }
   [[ $3 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { plandie "\"$3\" is no artifact name: letters, digits, dots, dashes and underscores, 64 at most; nothing changed"; return; }
   m=$(prvread "$4" "the artifact file") || return
-  planlocked "$1" prvput "$1" "$2" "$3" "$m"
+  planlocked "$1" prvput "$1" "$2" "$3" "$m" --check
 }
-# <id> <kind> <name> <text>: the artifact written, then one more planRev (and draftRepair cleared for decision/batch)
+# <id> <kind> <name> <text> [--check]: plan artifact checks the changed draft under the same lock.
+# Write the artifact, then one more planRev (and draftRepair cleared for decision/batch)
 # and the latest round stale, and for a decision
 # the record's ground complete when its live run has its worktree (plangrounded(), lib/planrun.sh); nothing when its
 # text is as it was. The caller holds the plan's lock. The text is written first to .<name>.<pid>, a name the readers
@@ -98,7 +99,16 @@ prvput() {
   if [ -f "$f" ] && [ "$(<"$f")" = "$4" ]; then echo "conveyor: plan $id: the $2 $3 is as it was; nothing changed"; return 0; fi
   mkdir -p "${f%/*}" && printf '%s\n' "$4" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
   [ "$2/$3" != decision/batch ] || filt='del(.draftRepair)'
-  plansave "$id" "$filt" && rev=$(jq -r .planRev "$PLANS/$id/plan.json") || return 1
+  local batch=$PLANS/$id/artifacts/decision/batch b points=''
+  if [ "${5:-}" = --check ] && [ -f "$batch" ]; then
+    if [ "$2/$3" = decision/batch ] || ! b=$(pfbatch "$batch") || [ -z "$b" ] ||
+      jq -e --arg path "$2/$3" '
+      $path == ("decision/" + .plan) or $path == ("mockup/" + .mockup)' <<<"$b" >/dev/null; then
+      points=$(pfdraftcheck "$id") || return 1
+      filt+=' | .draftPoints = $points[0]'
+    fi
+  fi
+  plansave "$id" "$filt" --slurpfile points <(printf '%s' "$points") && rev=$(jq -r .planRev "$PLANS/$id/plan.json") || return 1
   [ "$2" != decision ] || plangrounded "$id" || return 1
   prvstale "$id" "the $2 $3 changed: planRev $rev" || return 1
   echo "conveyor: plan $id: the $2 $3 stored; planRev $rev"
