@@ -295,9 +295,9 @@ export const decide = (settings, dir, read) => { try {
     no(`conveyor: this ${tool} call names no file (Path or TargetFile), so no guard can screen it: refused`)
   // Check command paths and file tools against the same folder and hooks file, including links.
   const folder = id(abs(dir, ".agents")), hooks = new Set([folder, id(abs(dir, ".agents/hooks.json"))].filter((x) => x !== null))
-  // An expansion can change which folder a literal .agents component reaches.
+  // Only plain paths can be resolved literally. Shell and interpreter expressions can build a different path.
   const inhooks = (p) => folder === null || through(cwd, p, hooks) !== false ||
-    (tool === "run_command" && /[$`*?\[]/.test(p) && /(?:^|[/}`)*?])\.agents(?:$|[/$`*?\[])/.test(p))
+    (tool === "run_command" && /[$`*?\[{}~+]/.test(p) && /(?:^|[^\w]|\$\w+)\.agents(?:$|[^\w.-])/.test(p))
   const paths = tool === "run_command" ? commandPaths(input.command)
     : [input.file_path, input.path, given.file_path, given.path]
   if (paths.some((p) => typeof p === "string" && p !== "" && inhooks(p)))

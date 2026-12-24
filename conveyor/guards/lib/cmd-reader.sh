@@ -49,11 +49,18 @@ our $shell_depth;
 sub emit {
   my ($kind, @args) = @_;
   if ($paths && $kind eq "code") {
-    # An interpreter string can be a filename or a command handed to the shell.
-    while ($args[1] =~ /(["\x27])([^\n]*?)\1/g) {
+    # Keep the expression intact too. A quoted path can be only a suffix of a computed filename.
+    emit_paths($args[1]);
+    while ($args[1] =~ /(["\x27])((?:\\[^\n]|(?!\1)[^\\\n])*)\1/g) {
       my $s = $2;
       emit_paths($s);
-      run_text($s, $shell_depth + 1, 1) if $s =~ /[\s<>;&|]/;
+      next unless $s =~ /[\s<>;&|]/;
+      # Any launcher can pass a command. An unmatched quote in an interpreter
+      # string can also be prose, so check its words as data in that case.
+      local $shell_depth = $shell_depth + 1;
+      my ($pipes) = parse_shell($s, $shell_depth, 1, 1);
+      if ($pipes) { analyze_pipelines($pipes, $shell_depth) }
+      else { emit_paths(split /[\s<>;&|]+/, $s) }
     }
     return;
   }
@@ -287,7 +294,7 @@ sub scan_heredoc_body {
 #                 herestrings => [...], subs => [...], arg_subs => [...] }, ... ] }
 # Each sub hash holds { text => ..., outputs => [...] }.
 sub parse_shell {
-  my ($text, $depth, $line_off) = @_;
+  my ($text, $depth, $line_off, $candidate) = @_;
   if ($depth > $MAX_DEPTH) {
     emit("raw", "command nesting exceeded limit $MAX_DEPTH at line $line_off", $text);
     return ([], []);
@@ -429,6 +436,7 @@ sub parse_shell {
     if ($mode eq "sq") {
       my $p = index($text, "\x27", $i);
       if ($p < 0) {
+        return if $candidate;
         emit("raw", "unclosed single quote at line $line_no", substr($text, $i));
         $have_word = 1;
         $word .= substr($text, $i);
@@ -790,6 +798,7 @@ sub parse_shell {
     emit("raw", "unclosed heredoc at line $line_no", $hd_queue[0]{tag});
   }
   if ($mode eq "dq") {
+    return if $candidate;
     emit("raw", "unclosed double quote at line $line_no", $word);
   }
   return (\@pipelines, []);
