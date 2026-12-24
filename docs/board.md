@@ -1284,7 +1284,7 @@ You can still change plans. If the next check also fails, you can only read plan
 If the Board cannot refresh the list after a change, it blocks further changes at once. Only admins can change plans.
 
 The top bar shows four plan steps: **1. Brief**, **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. **1. Brief** returns to the composer and saved plans list. **2. Decisions** shows how many choices you made and how many there are.
-Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **4. Preflight & File** once a draft exists to jump to preflight and filing. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Modify plan**.
+Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Open **Export** and click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Modify plan**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
 when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split Preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
@@ -1520,7 +1520,8 @@ A second **Draft source Markdown (differs from filed body)** disclosure appears 
 When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.
 **Mockup controls** shows the **Mockup control map** when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
-**Run preflight** sits beside the filing button at the top of the Plan document and stays in sync with the Issues section below.
+Click **4. Preflight & File** to move focus to **Issues**. The bar stays in view as you scroll through the issues.
+It shows the preflight result, **Run preflight**, the filing buttons and why a button is disabled.
 Conveyor runs preflight unless the current plan and review have already passed.
 While preflight runs, the button shows **Running preflight…**.
 When preflight passes, the button turns green as **✓ Preflight passed** and shows a short summary of the issue count, benefit check, visible-change approval state and held-on-create state.

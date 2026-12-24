@@ -804,7 +804,12 @@ dialog.plan-review-drawer { margin: 0 0 0 auto; padding: 0; max-width: 100%; max
 .task-row.highlighted { border-color: var(--warn); background: var(--warn-bg); }
 @media (max-width: 400px) { .drawer-selects { grid-template-columns: 1fr; } }
 .plan-file-preview { min-width: 0; }
-.plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-file-preview .plan-file-pre {
+  position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); z-index: 1; background: var(--surface);
+  padding: var(--sp-2) 0; border-bottom: 1px solid var(--border);
+}
+.plan-file-pre .plan-preflight-summary { margin: 0; }
+.plan-file-pre .plan-preflight-summary:empty { display: none; }
 .plan-preflight-btn.is-passed {
   background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok);
 }

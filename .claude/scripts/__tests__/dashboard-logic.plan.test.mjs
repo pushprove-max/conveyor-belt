@@ -1035,7 +1035,7 @@ test('plan file currentPreflight and preflightSummary: summarizes passed checks 
   assert.equal(idle.state, 'idle');
   assert.equal(idle.passed, false);
   assert.equal(idle.label, 'Run preflight');
-  assert.equal(idle.pill, '');
+  assert.equal(idle.pill, 'Not checked');
   const key = PF.preKey(single);
   assert.equal(PF.currentPreflight(single, { rev: 3, key: 'stale', ok: true }), null);
   assert.equal(PF.currentPreflight(single, { rev: 2, key: PF.preKey({ ...single, planRev: 2 }), ok: true }), null);
@@ -1059,7 +1059,8 @@ test('plan file currentPreflight and preflightSummary: summarizes passed checks 
   assert.equal(awaiting.summary, '3 issues valid · 1 benefit hold · 1 visible change awaiting approval · all held on create');
   const approved = plain(PF.preflightSummary(multi, multiBatch, mCur, { 2: 'Shows pill.' }));
   assert.equal(approved.summary, '3 issues valid · 1 benefit hold · visible wording approved · all held on create');
-  assert.equal(PF.preflightSummary({ ...single, filing: { state: 'done', issues: [] } }, singleBatch, curOk, {}).state, 'filed');
+  // A mismatched journal must never turn a passed preflight into a Filed chip.
+  assert.equal(PF.preflightSummary({ ...single, filing: { state: 'done', issues: [] } }, singleBatch, curOk, {}).state, 'error');
 });
 
 // Bug it catches (#3607, #3903): Plan spend ($X.XX / $5.00) tooltip must explain budget cap behavior and raising the limit to continue.
@@ -1667,8 +1668,16 @@ test('plan file queue fields: filingOf defaults/validates queue and queued, gate
     { at: 3, pos: '@3', role: 'Child', title: 'C2', body: 'B', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'hold' },
   ];
   const issues = [issue(1), issue(2), issue(3)];
+  // Progress must advance past filed issues and stop when the command ends.
+  const progress = { state: 'filing', reason: null, running: true, issues: [issues[0],
+    ...[2, 3].map((at) => issue(at, { state: 'pending', number: null, url: null, ready: false, attached: null }))] };
+  const status = () => PF.preflightSummary({ filing: progress }, { list: batch }, null, {}).pill;
+  assert.equal(status(), 'Filing 2 of 3');
+  progress.running = false;
+  assert.equal(status(), 'Filing stopped');
   const legacy = PF.filingOf({ filing: { state: 'done', reason: null, running: false, issues } }, 3);
   assert.equal(legacy.error, '');
+  assert.equal(PF.preflightSummary({ filing: legacy.filing }, { list: batch }, null, {}).state, 'filed');
   assert.equal(legacy.filing.queue, false);
   assert.equal(legacy.filing.queued, null);
 
