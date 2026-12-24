@@ -1180,7 +1180,8 @@ printed launch command, `hooks/codex-hook.sh` still enforces the guard. Keeping 
 `lanes/research-config/` (outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit
 tools.
 
-Across all four CLIs, the guard refuses commits, pushes, git commands that change tracked files, untracked scripts and
+Across all four CLIs, the guard allows web searches, page reads, `curl`, `gh api` and `git clone`.
+It refuses commits, pushes, git commands that change tracked files, untracked scripts and
 inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
 Reports go to the untracked `reports/<date>/`, each with a line in `reports/INDEX.md`.
 

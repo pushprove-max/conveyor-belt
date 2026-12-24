@@ -159,6 +159,11 @@ t_codexfastpath() {
       | (cd "$w" && PATH=$d/bin:$PATH node "$e/codex/guard.mjs" "$d/$1.json" "$w") > /dev/null 2> "$d/err"; rc=$?
     echo "$1 $2 $3 spawns $(($(wc -l < "$d/spawns") - n)) rc=$rc $(head -n 1 "$d/err")"
   }
+  # Research web access must not extend the card tool list.
+  for t in web_search web_fetch; do
+    out=$(call s "$t" '{}')
+    [[ $out == *"rc=2 conveyor: the tool $t is not one a card session may use"* ]] || fail "card accepted $t: $out"
+  done
   out=$(call s update_plan '{"plan":[{"step":"x","status":"pending"}]}'; call s view_image '{"path":"a.png"}'
     call s view_image '{"path":"sub/secret.txt"}'; call todo update_plan '{"plan":[]}'; call regex view_image '{"path":"a.png"}'
     for t in "${SERENAREAD[@]}"; do call s "mcp__serena__$t" '{"name_path":"f"}'; done; call todo mcp__serena__find_symbol '{"name_path":"f"}'

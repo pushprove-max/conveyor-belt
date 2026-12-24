@@ -33,8 +33,8 @@
 #   message for the project's Foreman goes by research-file --tell (foreman/tell.sh), and last where its code is.
 # guard (PreToolUse): refuses a git command that can change what git tracks (a commit, a push; git by any path; a
 #   subcommand made by an expansion cannot be read, so it is refused too), and, so that refusal is not run round, a
-#   program whose commands cannot be read: a program the session could have written (a file git does not track, run by
-#   its path or given to a shell or an interpreter; this engine's research-file and research-ask are allowed), any interpreter run for
+#   program whose commands cannot be read: a program the session could have written (including a clone's files), run by
+#   its path or given to a shell or an interpreter (this engine's research-file and research-ask are allowed), any interpreter run for
 #   more than its version or help (code inline, python -c, or on its input); for Claude (CONVEYOR_RESEARCH_CLI and
 #   CONVEYOR_INTERACTIVE_CLI unset or empty, or claude), any Bash call when the lane's shell is not the one Claude Code runs (Claude Code runs plain bash when
 #   CLAUDE_CODE_SHELL names no program); for Antigravity, Codex and OpenCode, any allowed Bash call is rewritten via
@@ -518,6 +518,18 @@ RUNNERS='bash|sh|zsh|dash|ksh|fish|source|\.|eval|exec|env|xargs|nohup|timeout|n
 # The git subcommands that change nothing git tracks.
 GITREAD='status|log|show|diff|blame|grep|ls-files|ls-tree|rev-parse|cat-file|describe|shortlog|reflog|rev-list|merge-base|for-each-ref|show-ref|fetch|remote|branch|tag|help|version'
 
+# Check clone arguments before restoring quoted separators. Git can also take hooks from the environment.
+cloneok() {
+  [[ ! $1 =~ GIT_[A-Z0-9_]+= ]] && jq -en --arg w "$2" "$BACK"'
+    def safe: test("^(-[qvnsl]|--(quiet|verbose|progress|no-progress|no-checkout|single-branch|no-single-branch|no-tags|bare|mirror|sparse|no-local|no-hardlinks|shallow-submodules|reject-shallow|depth|branch|filter|origin|shallow-since|shallow-exclude)|-[bo]|--)$")
+      or test("^(--(depth|branch|filter|origin|shallow-since|shallow-exclude)=|-[bo])[-a-zA-Z0-9_./:@%+~]+$")
+      or test("^(\\$TMPDIR/|\\$\\{TMPDIR\\}/|[a-zA-Z0-9_./:@%+~])[-a-zA-Z0-9_./:@%+~ ]*$");
+    [$w | splits("[;&|()\\n]") | gsub("[<>]+"; " ") | [splits("\\s+") | select(length > 0) | back]
+      | select(any(.[]; test("(^|/)git$")))
+      | select(index("clone") != null) | .[index("clone")+1:]] |
+    length > 0 and all(.[][]; safe)' >/dev/null
+}
+
 # tracked <path> <dir>...: 0 when the path (a relative one taken from each dir), or a file under it or matching it, is
 # one git tracks, or is in a git folder; a symbolic link is followed (a write goes where it points); a path or dir made
 # by an expansion cannot be read, so it counts as tracked.
@@ -539,17 +551,21 @@ tracked() {
   done
   return 1
 }
-# writable <path> <dir>...: 0 when the path (a relative one taken from each dir) is there and git does not track it, so
-# the session could have written it; a path made by an expansion cannot be read, so it counts as writable.
+# A clone's index says nothing about whether the session could have written a program.
+# A previous command can create the program. Require a trusted index even for a missing path.
 writable() {
   local p=$1 b e; shift
   [[ $p != *['$`']* ]] || return 0
   [[ $p != "~/"* ]] || p=$HOME/${p#"~/"}
   for b in "$@"; do
     if [[ $p == /* ]]; then e=$p; else [[ $b != *['$`']* ]] || return 0; e=$b/$p; fi
-    { [ -e "$e" ] || [ -L "$e" ]; } && ! tracked "$e" / \
-      && ! { [ -x "$HERE/research-file" ] && [ "$e" -ef "$HERE/research-file" ]; } \
-      && ! { [ -x "$HERE/research-ask" ] && [ "$e" -ef "$HERE/research-ask" ]; } && return 0
+    [ -x "$HERE/research-file" ] && [ "$e" -ef "$HERE/research-file" ] && continue
+    [ -x "$HERE/research-ask" ] && [ "$e" -ef "$HERE/research-ask" ] && continue
+    e=$(p_realpath "$e") || return 0
+    if [ -n "${CONVEYOR_RESEARCH_REPORTS:-}" ]; then
+      git -C "$CONVEYOR_RESEARCH_REPORTS/.." --literal-pathspecs ls-files --error-unmatch -- "$e" >/dev/null 2>&1 && continue
+    fi
+    git -C "$HERE" --literal-pathspecs ls-files --error-unmatch -- "$e" >/dev/null 2>&1 || return 0
   done
   return 1
 }
@@ -624,17 +640,24 @@ guard() {
     esac
     # Quotes and backslashes are dropped first, so `git 'commit'` is seen.
     c=$(jq -r '.tool_input.command // "" | gsub("\\$?[\"\u0027]|\\\\"; "")' <<<"$in")
+    w=$(jq -r ".tool_input.command // \"\" | $QUOTED" <<<"$in")
+    # A redirection to a file descriptor (2>&1, >&2) is no command, and &> writes as > does.
+    c=$(sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>/>/g' <<<"$c")
+    local GITREAD=$GITREAD reason="a git commit, push or other git command that can change what git tracks"
+    if [[ $c == *git*clone* ]]; then
+      if cloneok "$c" "$w"; then
+        GITREAD+="|clone"
+      else
+        reason="a git clone with an unrecognized argument or Git environment setting"
+      fi
+    fi
     # A git run by any path (/usr/bin/git) whose subcommand, past its options (with the values of those that take
     # one), is not one that changes nothing; one made by an expansion cannot be read, so it is refused too. So is an
     # option that can rename a subcommand or run a command (-c, with its value apart or attached, --config-env, --exec-path, git grep -O), and --output.
     jq -en --arg c "$c" --arg r "$GITREAD" '$c | test("(^|[\\s;&|(`{/])git(?>\\s+-C\\s+\\S+|\\s+--(git-dir|work-tree|namespace|super-prefix)\\s+\\S+|\\s+-(?!c|-(config-env|exec-path)\\b)\\S+)*\\s+((?!-)(?!(" + $r + ")(\\s|$))\\S+|-c|--(config-env|exec-path)\\b)|(^|[\\s;&|(`{/])git\\s[^;&|\\n]*\\s(--output|--open-files-in-pager|-O)")' >/dev/null 2>&1 \
-      && { deny "a git commit, push or other git command that can change what git tracks"; return 0; }
+      && { deny "$reason"; return 0; }
     # What follows keeps that refusal from being run round by a program whose commands cannot be read (it could run
     # git push): code given to an interpreter and a program the session wrote.
-    # The command with quotes kept, its fd redirections dropped.
-    w=$(jq -r ".tool_input.command // \"\" | $QUOTED" <<<"$in")
-    # A redirection to a file descriptor (2>&1, >&2) is no command, and &> writes as > does.
-    c=$(sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>/>/g' <<<"$c")
     # An interpreter's own code cannot be read: it can build a tracked path no word names (open("README"+".md")). So an
     # interpreter, run first in a part (past coproc and leading redirections) or by a shell or a command that runs one
     # (env, timeout, xargs), is refused unless it is only asked its version or help (--version, -V, -h; -v where it
@@ -664,24 +687,26 @@ guard() {
     dirs=("$d")
     while read -r t; do [[ $t == /* || $t == "~/"* ]] && dirs+=("$t") || dirs+=("$d/$t"); done \
       < <(grep -oE '(^|[[:space:];&|(){}`])(cd|pushd)[[:space:]]+[^[:space:];&|(){}`]+' <<<"$c" | awk '{ print $NF }')
-    # The commands are the first word of each part, past assignments and keywords; gh is named with its group, past
-    # its flags (gh issue). Every word that is no option is read with quotes dropped and with quotes kept.
-    cmds=$(tr ';&|(){}`' '\n' <<<"$c" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]*[<>]+$/) i++; else if ($i !~ /^[0-9]*[<>]/ && $i !~ /^[A-Za-z_][A-Za-z0-9_]*=/ && $i !~ /^(if|then|else|elif|do|while|until|!|time|coproc)$/) {
-      g = $i; if (g == "gh") for (j = i + 1; j <= NF; j++) { if ($j == "-R" || $j == "--repo") j++; else if ($j !~ /^-/) { g = "gh " $j; break } }
-      print g; break } }')
-    words=$({ tr -s "[:space:];&|(){}<>=,:\`" '\n' <<<"$c"
-      jq -rn --arg w "$w" "$BACK"'$w | splits("[\\s;&|(){}<>=,:`]+") | back'; } | grep -v '^-' | grep .)
-    # A program the session could have written: a command run by its path (reports/x.sh), or any file or folder
-    # there given to a shell or an interpreter (bash reports/x.sh, sh < reports/x.sh, cat reports/x.sh | sh).
-    while read -r t; do
-      [[ $t != */* ]] || ! writable "$t" "${dirs[@]}" || { deny "running $t, a program git does not track"; return 0; }
-    done < <(echo "$cmds"; jq -rn --arg w "$w" "$BACK"'$w | splits("[;&|(){}`\\n]") | [splits("\\s+") | select(length > 0)
+    # Keep quoted paths intact so a space in the engine folder does not create a missing program name.
+    cmds=$(jq -rn --arg w "$w" --arg c "$c" "$BACK"'
+      ($w, ($c | scan("(?:\\$\\(|`)[^)`]+"))) | splits("[;&|(){}`\\n]") | [splits("\\s+") | select(length > 0)
       | select(test("^[A-Za-z_][A-Za-z0-9_]*=|^(if|then|else|elif|do|while|until|!|time|coproc)$") | not)]
       | until(length == 0 or (.[0] | test("^[0-9]*[<>]") | not); if .[0] | test("^[0-9]*[<>]+$") then .[2:] else .[1:] end)
       | .[0] // empty | back')
+    # A program the session could have written: a command run by its path (reports/x.sh), or any file or folder
+    # there given to a shell or an interpreter (bash reports/x.sh, sh < reports/x.sh, cat reports/x.sh | sh).
+    while IFS= read -r t; do
+      [[ $t != */* ]] || ! writable "$t" "${dirs[@]}" || { deny "running $t, a program neither the lane nor the engine tracks"; return 0; }
+    done <<<"$cmds"
     if grep -qxE "$RUNNERS" <<<"$cmds"; then
-      while read -r t; do
-        ! writable "$t" "${dirs[@]}" || { deny "a shell or interpreter given $t, which git does not track"; return 0; }
+      # Only the runner's pipeline can supply its input. A preceding clone's URL and destination are not scripts.
+      words=$(jq -rn --arg w "$w" --arg c "$c" --arg r "$RUNNERS" "$BACK"'
+        ($w, $c) | splits("[;&\\n]") | select(test("(^|[\\s|(`])(" + $r + ")([\\s|<>)`]|$)"))
+        | splits("[|]") | sub("^\\s*[^\\s<>()`]+"; "") | splits("[\\s<>=,:()`]+")
+        | select(length > 0 and (startswith("-") | not)) | back' | sort -u)
+      while IFS= read -r t; do
+        [ -n "$t" ] || continue
+        ! writable "$t" "${dirs[@]}" || { deny "a shell or interpreter given $t, which neither the lane nor the engine tracks"; return 0; }
       done <<<"$words"
     fi
     case $cli in
@@ -702,6 +727,7 @@ case ${1:-} in
     . "$HERE/lib/portable.sh" && . "$HERE/lib/paths.sh" && . "$HERE/lib/control.sh" && . "$HERE/lib/session.sh" && . "$HERE/lib/lanenote.sh" || exit 1
     HERE=$HERE/lanes
     if [ "$1" = exec ]; then execlane "${@:2}"; else create "${@:2}"; fi ;;
-  start | guard) "$1" ;;
+  guard) . "$HERE/../lib/portable.sh" && guard ;;
+  start) start ;;
   *) echo "usage: research.sh create <models in force> [--cli <claude|codex|opencode|antigravity>] [--model <model>] [--effort <effort>] [--new-folder] | exec <models in force> --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] [--mode <auto|yolo>] | start | guard" >&2; exit 2 ;;
 esac

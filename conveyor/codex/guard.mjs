@@ -30,6 +30,10 @@ const TOOLS = {
   update_plan: ["TodoWrite", (a) => ({ todos: a.plan })],
   view_image: ["Read", (a, d) => ({ file_path: abs(d, a.path) })],
 }
+if (process.env.CONVEYOR_CODEX_RESEARCH_GUARD === "1") {
+  TOOLS.web_search = ["WebSearch", (a) => a]
+  TOOLS.web_fetch = ["WebFetch", (a) => a]
+}
 
 // The MCP tools a card session may call: mcp__serena__<tool> for each tool of SERENAREAD, Serena's search tools, read
 // from its shared validated JSON source ../data/serena-tools.json (shared with ../lib/serena.sh). Every other MCP tool

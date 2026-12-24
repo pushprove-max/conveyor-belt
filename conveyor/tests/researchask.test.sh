@@ -229,8 +229,9 @@ t_researchaskclis() {
 # Verify research.sh guard() allowlists $HERE/research-ask, denies reports/research-ask and mutating git, and start() documents it.
 researchask_check_guard() { # <worktree> <lane dir>
   local w=$1 ld=$2 ver raq out wrapped
-  ver=$T/$CASE/ver; mkdir -p "$ver/conveyor/lanes"
+  ver=$T/$CASE/ver; mkdir -p "$ver/conveyor/lanes" "$ver/conveyor/lib"
   cp -a "$SRC/lanes/." "$ver/conveyor/lanes/"
+  cp "$SRC/lib/portable.sh" "$ver/conveyor/lib/"
   raq=$(printf %q "$ver/conveyor/lanes/research-ask")
   printf '#!/bin/sh\necho fake\n' > "$w/reports/research-ask" && chmod +x "$w/reports/research-ask"
   out=$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports CONVEYOR_RESEARCH_DIR=$ld \
