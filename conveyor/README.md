@@ -2606,8 +2606,8 @@ outside a card session (when `CONVEYOR_CARD` is not set), and the refusal in a c
 The guard checks the program and its arguments. A search for `"pip install x"` passes. A here-document that
 writes a note also passes. The guard checks commands in substitutions and input that a shell or an interpreter
 runs. This includes commands sent through `eval` or `ssh`, piped to a shell or written to a script and run in
-the same call. A loop or a group of commands can send that input to the shell. The guard also checks
-installs run through Docker, Podman, Poetry or `flock`.
+the same call. A loop, an `if` or `case` branch or a group of commands can send that input through `cat`
+or straight to the shell. The guard also checks installs run through Docker, Podman, Poetry or `flock`.
 
 `machine-service-guard.sh` lets you write a note with `systemctl --user restart conveyor-machine.service`
 in a here-document or print it with Python. It refuses the restart if you send that command to a shell

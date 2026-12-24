@@ -79,6 +79,7 @@ sub analyze_pipelines {
   return @outputs;
 }
 
+my %written_lines;
 sub record_output {
   my ($file, @bodies) = @_;
   my $path = norm_path($file);
@@ -86,7 +87,12 @@ sub record_output {
   for my $body (@bodies) {
     # A variable cat path can copy the destination back into itself on every pass.
     next if $body =~ /\n\z/ && exists $WRITTEN{$path} && index("\n$WRITTEN{$path}", "\n$body") >= 0;
-    $body .= "\n" unless $body =~ /\n\z/;
+    unless ($body =~ /\n\z/) {
+      # Only suppress a repeated append to the running copy. Earlier lines can be quoted data.
+      next if $written_lines{$path}{$body} && $active{$WRITTEN{$path}};
+      $written_lines{$path}{$body} = 1;
+      $body .= "\n";
+    }
     $WRITTEN{$path} .= $body;
   }
 }
@@ -142,16 +148,17 @@ sub analyze_cmd {
   } else {
     push @produced, @hd_bodies, @hs_bodies;
   }
-  if ($head eq "cat") {
-    push @produced, written_inputs($argv[$_], $arg_subs[$_]) for grep { $argv[$_] !~ /^-/ } 1..$#argv;
-  }
-  if ($head eq "tee" || $head eq "cat") {
-    push @produced, @$pipe_data if @{$cmd->{out_files}} || $head eq "tee";
-  }
-  if ($head eq "tee") {
-    for my $a (@argv[1..$#argv]) {
-      next if $a =~ /^-/;
-      record_output($a, @produced) if @produced;
+  if ($head eq "cat" || $head eq "tee") {
+    my @files = grep { $argv[$_] !~ /^-/ } 1..$#argv;
+    if ($head eq "cat") {
+      push @produced, written_inputs($argv[$_], $arg_subs[$_]) for @files;
+    }
+    # Move the input so the pipeline does not accumulate a second copy at every cat.
+    if ($head eq "tee" || !@files || @{$cmd->{out_files}} || grep { $_ eq "-" } @argv) {
+      push @produced, splice @$pipe_data;
+    }
+    if ($head eq "tee" && @produced) {
+      record_output($argv[$_], @produced) for @files;
     }
   }
   if ($is_data_prod && @argv > 1) {
@@ -294,6 +301,14 @@ sub analyze_argv {
           --[^=]+=.*|-[euwvpfHhlm].+
         )$/x) {
         emit("raw", "unknown $head option $o at line $cmd_line", join(" ", @argv));
+        # The option obscures the command boundary. Check possible interpreter input too.
+        for my $arg (@argv) {
+          my $prog = basename_of($arg =~ s/^--entrypoint=//r);
+          next unless is_interp($prog);
+          emit("code", $prog, $_) for @$stdin;
+          last;
+        }
+        run_text($_, $depth + 1, 1) for @$stdin;
         return;
       }
       if ($o =~ /^-/) { shift @rest; shift @rsubs; next }

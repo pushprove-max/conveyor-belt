@@ -331,14 +331,20 @@ sub parse_shell {
     push @groups, [$end, scalar @pipelines, [@cur_pipe]];
     @cur_pipe = ();
   };
+  my $finish_cmd = sub {
+    if ($cur_cmd->{group} || @{$cur_cmd->{argv}} || @{$cur_cmd->{heredocs}} || @{$cur_cmd->{subs}} || @{$cur_cmd->{out_files}} || @{$cur_cmd->{herestrings}}) {
+      push @cur_pipe, $cur_cmd;
+    }
+    $cur_cmd = $new_cmd->();
+  };
   my $close_group = sub {
     my ($end) = @_;
     return unless @groups && $groups[-1][0] eq $end;
     my (undef, $start, $outer) = @{pop @groups};
     my @body = splice @pipelines, $start;
-    # Adjacent closing braces have no separator to flush the inner group.
-    push @body, { cmds => [@cur_pipe, $cur_cmd] } if $cur_cmd->{group};
-    $cur_cmd = $new_cmd->();
+    # An empty case arm can still have substitutions in the selector or pattern.
+    $finish_cmd->();
+    push @body, { cmds => [@cur_pipe] } if @cur_pipe;
     $cur_cmd->{group} = \@body;
     @cur_pipe = @$outer;
   };
@@ -385,11 +391,11 @@ sub parse_shell {
         $function_name = 1;
         return;
       }
-      if ($w eq "{" || $w eq "do") {
-        $open_group->($w eq "{" ? "}" : "done");
+      if ($w eq "{" || $w eq "do" || $w eq "if") {
+        $open_group->($w eq "{" ? "}" : $w eq "do" ? "done" : "fi");
         return;
       }
-      if ($w eq "}" || $w eq "done") {
+      if ($w eq "}" || $w eq "done" || $w eq "fi") {
         $close_group->($w);
         return;
       }
@@ -399,6 +405,7 @@ sub parse_shell {
         return;
       }
       if ($w eq "case") {
+        $open_group->("esac");
         $case_depth++;
         $expect_in = 1;
         $cur_cmd->{is_for_hdr} = 1;
@@ -406,6 +413,7 @@ sub parse_shell {
         return;
       }
       if ($w eq "esac") {
+        $close_group->("esac");
         $case_depth-- if $case_depth > 0;
         $in_case_pat = 0;
         return;
@@ -416,12 +424,14 @@ sub parse_shell {
     }
     $cur_cmd->{kw_lead} = 0;
 
+    if ($expect_in && !$quoted && $w eq "in") {
+      $expect_in = 0;
+      $in_case_pat = 1;
+      $cur_cmd->{kw_lead} = 1; # esac can immediately follow in.
+      return;
+    }
     if ($cur_cmd->{is_for_hdr}) {
       emit_paths($w) if $paths;
-      if ($expect_in && $w eq "in") {
-        $expect_in = 0;
-        $in_case_pat = 1 if $case_depth > 0;
-      }
       return;
     }
 
@@ -433,10 +443,7 @@ sub parse_shell {
   my $end_cmd = sub {
     my ($is_pipe) = @_;
     $flush_word->();
-    if ($cur_cmd->{group} || @{$cur_cmd->{argv}} || @{$cur_cmd->{heredocs}} || @{$cur_cmd->{subs}} || @{$cur_cmd->{out_files}} || @{$cur_cmd->{herestrings}}) {
-      push @cur_pipe, $cur_cmd;
-    }
-    $cur_cmd = $new_cmd->();
+    $finish_cmd->();
     if (!$is_pipe) {
       if (@cur_pipe) {
         push @pipelines, { cmds => [@cur_pipe] };

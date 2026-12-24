@@ -40,8 +40,7 @@ check() {
 
 check_has() {
   local label=$1 needle=$2 cmd=$3 got
-  got=$(cmd_read "$cmd" | format_records)
-  if [[ $got == *"$needle"* ]]; then
+  if got=$(set -o pipefail; "${4:-cmd_read}" "$cmd" | format_records) && [[ $got == *"$needle"* ]]; then
     PASS=$((PASS + 1)); echo "ok   $label"
   else
     FAIL=$((FAIL + 1)); echo "FAIL $label (expected substring [$needle], got [$got])$(said)"
@@ -139,6 +138,16 @@ check "variable stdin paths do not expand the running script exponentially" \
 set -euo pipefail
 cat "$A" | bash
 bash < "$B"
+EOF
+bash /tmp/t.sh' bounded_read
+check_has "appending to a recursive copy stays bounded and reads the appended command" \
+  'cmd:x' \
+  'cat > /tmp/t.sh <<'\''EOF'\''
+set -euo pipefail
+cat "$A" > "$B"
+echo x >> "$B"
+bash "$B"
+bash "$B"
 EOF
 bash /tmp/t.sh' bounded_read
 check "ssh stdin and eval do not reread the active script" \

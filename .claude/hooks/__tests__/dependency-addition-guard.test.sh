@@ -164,7 +164,15 @@ for cmd in \
   $'ssh devhost bash -s <<\\EOF\nnpm install left-pad\nEOF' \
   'echo "npm install left-pad" > s.sh && bash < s.sh' \
   'echo "npm install left-pad" > s.sh && cat s.sh | bash' \
+  'echo "cat <<END" > s; echo "npm install left-pad" >> s; echo END >> s; echo "npm install left-pad" >> s; bash s' \
   '{ echo "npm install left-pad"; } | bash' \
+  "{ cat; } <<'EOF' | bash
+npm install left-pad
+EOF" \
+  '{ cat; } <<< "npm install left-pad" > s.sh; bash s.sh' \
+  '{ echo "npm install left-pad" | cat; } | bash' \
+  'if true; then echo "npm install left-pad"; fi | bash' \
+  'case x in *) echo "npm install left-pad" ;; esac | bash' \
   '(echo "npm install left-pad") | bash' \
   'for i in 1; do echo "npm install left-pad"; done | bash' \
   'bash <(echo "npm install left-pad")' \
@@ -178,6 +186,11 @@ for cmd in \
   'docker run --rm -v "$PWD:/app" -w /app node:22 npm install left-pad' \
   'podman run -p 8080:80 --name web --network net --mount type=tmpfs,dst=/tmp --entrypoint npm node:22 install left-pad' \
   'docker compose exec app npm install left-pad' \
+  "docker run --restart no -i node:22 bash <<'EOF'
+npm install left-pad
+EOF" \
+  'echo "npm install left-pad" | docker run --ulimit nofile=1024 -i node:22 bash' \
+  'echo "npm install left-pad" > s.sh; docker compose exec --index 1 app bash < s.sh' \
   'poetry run pip install flask' \
   'flock /tmp/l npm install left-pad' \
   'time -p npm install left-pad' \
