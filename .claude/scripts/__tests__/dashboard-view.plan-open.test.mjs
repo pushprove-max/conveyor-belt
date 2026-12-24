@@ -24,7 +24,7 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   w.plansReply = reply([PLAN]);
   w.planPosts = [];
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     w.planPosts.push(url);
     w.plansReply = reply([PLAN, started]);  // the list as the host reads it after the start, the tie sorted against it
     return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${started.id}","run":1,"runId":"${started.id}.1"}`) });
@@ -65,7 +65,7 @@ async function page(d = full(), talk = null) {
   if (talk) w.talkReply = talk;  // the saved talk of a plan, by its read's address (the shared fake server's)
   w.planPosts = [];
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     w.planPosts.push(url);
     const id = /^api\/plans\/([0-9a-f]{12})\//.exec(url)[1];
     return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${id}","run":2,"runId":"${id}.2"}`) });
@@ -168,11 +168,14 @@ test('the end event of a run reads the plan list again, and stage 2 shows the de
   const w = await onPlan([RUNNING]);
   $(w, '#plan-stage-2').click();
   assert.doesNotMatch($(w, '.plan-decisions').textContent, /Pager/);
-  w.listNow = [{ ...RUNNING, state: 'done', planRev: 2, decisions: [...RUNNING.decisions, { id: 'D-02', title: 'Pager', options: [{ id: 'A', name: 'Pages' }, { id: 'B', name: 'Scroll' }] }] }];
-  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 4, more: false };
-  seen(w, false);  // Isolate the end event from the list timer, also due at 2 seconds.
-  const n = reads(w);
+  // Let the list timer finish with the run still active before delivering the end event.
+  let finish;
+  w.logReply = new Promise((resolve) => { finish = resolve; });
   advance(w, 2000);
+  await settle(); await settle();
+  w.listNow = [{ ...RUNNING, state: 'done', planRev: 2, decisions: [...RUNNING.decisions, { id: 'D-02', title: 'Pager', options: [{ id: 'A', name: 'Pages' }, { id: 'B', name: 'Scroll' }] }] }];
+  const n = reads(w);
+  finish({ events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 4, more: false });
   await settle(); await settle(); await settle();
   assert.equal(reads(w) - n, 1, 'the end event makes one more read of api/plans');
   $(w, '#plan-dec-2').click();
@@ -326,6 +329,55 @@ test('the plan list is read every 2 s while a plan runs, every 30 s once none do
   assert.equal(reads(w) - n, 0, 'hidden: 60 s make 0 reads');
   seen(w, true); await settle(); await settle();
   assert.equal(reads(w) - n, 1, 'visible again: one read at once');
+});
+
+test('hiding Plan aborts the log and a visible tab resumes until an empty poll sees the finished run', async () => {
+  const w = await onPlan([RUNNING]), fetch = w.fetch;
+  let signal;
+  w.fetch = (url, opt) => {
+    if (url.includes('/log?')) signal = opt.signal;
+    return fetch(url, opt);
+  };
+  w.logReply = { events: [{ run: 2, kind: 'start' }], cursor: 1 };
+  advance(w, 2000); await settle();
+  seen(w, false);
+  assert.equal(signal.aborted, true);
+  advance(w, 4000); await settle();
+  assert.equal(w.logAsks.length, 2);
+  w.logReply = { events: [], cursor: 1 };
+  seen(w, true); await settle();
+  assert.match(w.logAsks[2], /cursor=1$/);
+  w.listNow = [{ ...RUNNING, state: 'done' }];
+  for (let i = 0; i < 2; i++) { advance(w, 2000); await settle(); }
+  const count = w.logAsks.length;
+  advance(w, 4000); await settle();
+  assert.equal(w.logAsks.length, count, 'a missing end event must not keep polling alive');
+});
+
+test('a failed chat turn in the list does not cancel the log read carrying its reason', async () => {
+  const w = await onPlan([RUNNING]);
+  const reason = 'the model gave no answer';
+  let finish;
+  w.logReply = new Promise((resolve) => { finish = resolve; });
+  w.listNow = [{ ...RUNNING, state: 'failed', reason }];
+  advance(w, 2000);
+  await settle();
+  assert.equal($(w, '.run-banner'), null, 'the list already shows the turn ended');
+  finish({ events: [{ run: 2, kind: 'end', state: 'failed', reason }], cursor: 1 });
+  await settle();
+  assert.match($(w, '#plan-bar').textContent, /The run ended failed: the model gave no answer\./);
+});
+
+test('a mixed log page cannot move the cursor past the next run start', async () => {
+  const w = await onPlan([RUNNING]);
+  const start = { run: 3, kind: 'start', sharedAccount: true };
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }, start], cursor: 2 };
+  advance(w, 2000); await settle();
+  w.listNow = [{ ...RUNNING, run: 3 }];
+  advance(w, 2000); await settle();
+  assert.equal(w.logAsks.length, 3);
+  assert.match(w.logAsks[2], /cursor=0$/);
+  assert.ok($(w, '.plan-shared'), 'the new follower reads the shared account warning');
 });
 
 // Bug it catches: follow() was called from a send alone, so a page opened (or reloaded) on a plan that runs showed no
@@ -917,7 +969,7 @@ test('final decision Draft Plan confirms with reseated seat, budget and unsent n
   const posts = [], fetch = w.fetch;
   w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }], cursor: 1 };
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans\//.test(url)) return fetch(url, opt);
     posts.push({ url, body: JSON.parse(opt.body) });
     return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${base.id}","run":2,"runId":"${base.id}.2"}` });
   };
@@ -2047,6 +2099,22 @@ function hostSnap(repos) {
   return d;
 }
 
+test('steering away stops the previous project log even when both projects have the same plan ID', async () => {
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = reply([RUNNING]);
+  deliver(w, hostSnap(['Workshop', 'Studio']));
+  await settle();
+  $(w, `#plan-resume-${RUNNING.id}`).click();
+  await settle();
+  $(w, '#steer [data-project="Studio"]').click();
+  await settle();
+  advance(w, 4000); await settle();
+  assert.deepEqual(w.logAsks, [`api/plans/${RUNNING.id}/log?repo=Workshop&cursor=0`]);
+  $(w, `#plan-resume-${RUNNING.id}`).click();
+  await settle();
+  assert.match(w.logAsks[1], /repo=Studio&cursor=0$/);
+});
+
 async function openStudioRunning(plan) {
   const w = v2({ query: '?tab=plan&project=Workshop' });
   w.listNow = [plan];
@@ -2280,7 +2348,7 @@ test('Raise limit & continue validates above spend, posts /budget, refreshes, an
   const posts = [], fetch = w.fetch;
   w.logReply = { events: [{ run: 2, kind: 'end', state: 'done' }], cursor: 1 };
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans\//.test(url)) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     posts.push({ url, body });
     if (url.endsWith('/budget')) {

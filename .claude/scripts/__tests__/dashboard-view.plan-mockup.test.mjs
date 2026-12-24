@@ -13,7 +13,7 @@ async function page(plan) {
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
   w.fetch = (url, opt) => {
-    if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
+    if (opt?.method === 'POST' && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
       if (url.endsWith('/resume')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Its CLI still runs') });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });

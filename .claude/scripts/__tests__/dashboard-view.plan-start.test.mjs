@@ -23,7 +23,7 @@ async function page(query, plans = {}, d = full(), talk) {
   w.planPosts = [];
   w.fetch = (url, opt) => {
     if (url === 'api/plans/issues?repo=sample') return Promise.resolve(reply({ issues: w.issues ?? ISSUES })());
-    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve('{"plan":"fedcba987654","run":1,"runId":"fedcba987654.1"}') });
   };
@@ -1003,7 +1003,7 @@ test('#plan-bar styles notices by tone, adds Close dismiss when idle, and scroll
   const fetch = w.fetch;
   let postReply = null;
   w.fetch = (url, opt) => {
-    if (opt && /^api\/plans(\/|$)/.test(url) && postReply) return postReply(url, opt);
+    if (opt?.method === 'POST' && /^api\/plans(\/|$)/.test(url) && postReply) return postReply(url, opt);
     return fetch(url, opt);
   };
   let scrolls = 0;

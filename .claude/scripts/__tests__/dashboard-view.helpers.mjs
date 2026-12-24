@@ -537,7 +537,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     // A plan run's log after its cursor (GET api/plans/<id>/log?repo=…&cursor=…, a planner turn's answer in Plan's chat):
     // w.logReply is the server's JSON ({events, cursor, more}); with none, no event. w.logAsks lists the addresses asked.
     if (/^api\/plans\/[0-9a-f]{12}\/log\?/.test(url)) {
-      assert.equal(opt, undefined, 'a plan\'s log is read with a plain GET');
+      assert.ok(opt && Object.keys(opt).join() === 'signal' && opt.signal instanceof w.AbortSignal, `${url} is read with a plain GET and its abort signal`);
       (w.logAsks = w.logAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.logReply || { events: [], cursor: 0, more: false }) });
     }

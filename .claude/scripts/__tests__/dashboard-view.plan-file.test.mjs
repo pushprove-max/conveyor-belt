@@ -37,7 +37,7 @@ async function page(plan) {
     return { rev: plan.planRev, markdown: '# Saved\n', issues, mockup: 'v1' };
   };
   w.fetch = (url, opt) => {
-    if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans\//.test(url)) return fetch(url, opt);
     assert.equal(opt.method, 'POST', url);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     const a = w.editReply || { status: 200, text: 'OK' };

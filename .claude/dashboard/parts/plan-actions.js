@@ -388,6 +388,8 @@
   function dropLive(dr, live = dr?.live) {
     if (!dr || !live || dr.live !== live) return false;
     dr.live = null;
+    live.ac.abort();
+    if (live.timer != null) window.clearTimeout(live.timer);
     if (dr.note?.forLog === live) dr.note = null;
     return true;
   }

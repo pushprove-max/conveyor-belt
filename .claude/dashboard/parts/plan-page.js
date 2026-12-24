@@ -107,6 +107,7 @@
   // Plan left, or the document hidden: stop unless watchAway() keeps polling. Back in view or watching away again: read now so the timer restarts.
   function seenAgain() {
     bindPaste(paste);
+    if (view) followLive(view.repo);
     if (!inView() && !watchAway()) return halt();
     if (ticking) return;
     const r = readOf(view.repo);
@@ -343,17 +344,14 @@
       else view.ctx.steer?.(postRepo);
     }
     if (run) {
-      followTaken(postRepo, targetDr, a, j);
+      if (a.reseat && targetDr.reseat[a.id] === a.reseat) delete targetDr.reseat[a.id];
+      followLive(postRepo, j);
       targetDr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: `${SAID[a.act]} plan ${j.plan}, run ${j.run}.`,
         forRun: { id: j.plan, run: j.run } };
     } else {
       tell(WORD[a.act] || 'started', 'ok', t || 'Done.');
       tagReview(dr.note, a);
     }
-  }
-  function followTaken(repo, dr, a, j) {
-    if (a.reseat && dr.reseat[a.id] === a.reseat) delete dr.reseat[a.id];  // the plan keeps the seat now
-    follow(repo, j.plan, j.run);
   }
   function clearSentCustom(custom, sentCustom) {
     if (!custom || !sentCustom) return;
@@ -423,19 +421,17 @@
   }
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
-    : dr.live ? 'The planner is still writing its answer: wait for it, or stop it.' : null);
+    : dr.live?.id === p.id && !window.PLAN_LIVE.finished(p, dr.live) ? 'The planner is still writing its answer: wait for it, or stop it.' : null);
   const liveApi = () => ({
     planOf,
-    plansIn,
+    watching: () => inView() || watchAway(),
     redraw,
     say,
     reread,
     view: () => view,
     missingHost: (repo) => Boolean(view?.repo === repo && view.missingHost),
   });
-  const follow = (repo, id, n) => window.PLAN_LIVE.follow(liveApi(), repo, id, n);
-  const followLive = (repo) => window.PLAN_LIVE.followLive(liveApi(), repo);
-  const readTalk = (repo, plan) => window.PLAN_LIVE.readTalk(liveApi(), repo, plan);
+  const followLive = (repo, posted) => window.PLAN_LIVE.followLive(liveApi(), repo, posted);
   // ---- Decisions (parts/plan-decisions.js) ----
   // The decision id of the plan in view (of plan pid in the plan list, with pid), its state in the draft and the
   // decisions read: null with no plan.
@@ -596,7 +592,7 @@
     Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     window.PLAN_ACTIONS.dropArm(dr);
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
-    if (id) followLive(view.repo);
+    followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
     view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
@@ -669,7 +665,7 @@
     if (isDocStage(dr.sections[plan.id])) {
       body = docWork(h, ctx, plan, r, stop, seat, dr, busy);
     } else {
-      readTalk(view.repo, plan);
+      window.PLAN_LIVE.readTalk(liveApi(), view.repo, plan);
       body = [window.PLAN_DEC.el(h, ctx, { plan, seat, dr, button, busy, workspace: view.el, talk: dr.talk[plan.id]?.messages,
         document: (draft) => {
           screen('work', plan.id, 'document');
@@ -937,8 +933,8 @@
     const machine = host?.local ? 'local' : host?.name;
     const same = sameView(el, next.repo, global, machine, next.d);
     const lostHost = Boolean(view && next.missingHost && !view.missingHost);
-    if (lostHost) window.PLAN_ACTIONS.dropLive(draftOf(next.repo));
     if (lostHost || (view && !same)) {
+      window.PLAN_ACTIONS.dropLive(draftOf(prevRepo));
       const prev = Object.assign(draftOf(prevRepo), { discardConfirm: false, budgetDialog: null });
       window.PLAN_ACTIONS.dropArm(prev, null, draftOf(next.repo));
     }
@@ -968,6 +964,7 @@
       halt();
     } else {
       load(repo);
+      followLive(repo);
       if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
     }
     if (draftOf(repo).screen !== 'work' || !shows(el, repo) || JSON.stringify([view.repos, view.hostRepos]) !== drawn || view.localPicker !== drawnLocalPicker) paint();

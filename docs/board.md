@@ -1367,6 +1367,9 @@ plan, a review or a filing runs, and every 30 seconds when nothing runs. While a
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
 the state and a new decision show at once. When you go back to the page, it reads the list at once.
 
+The Board follows the log of the open plan. You can open another plan and send it a turn while the first
+planner runs. When you return, the Board reads the log from where it stopped.
+
 In **2. Decisions**, click a question to open it. A check mark means you picked an option.
 If the planner gives a category, its label appears below the question. Technical, visual,
 information architecture and interaction decisions each have their own color.

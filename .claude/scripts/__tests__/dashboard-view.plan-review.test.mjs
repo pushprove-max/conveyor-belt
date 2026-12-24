@@ -44,7 +44,7 @@ async function page(plan, prices, edit) {
     if (url === `plan/mockup?repo=sample&id=${PLAN.id}&name=v1&sha256=${SHA}&source=1`) {
       return Promise.resolve({ ok: true, headers: new w.Headers({ 'Content-Type': 'text/plain' }), text: async () => '<button>Save</button>' });
     }
-    if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
+    if (opt?.method !== 'POST' || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     const body = JSON.parse(opt.body);
     w.planPosts.push({ url, body });
     if (url.endsWith('/review')) return answer(true, 202, `conveyor: plan ${PLAN.id}: review round ${++round} started`);
