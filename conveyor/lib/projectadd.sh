@@ -784,6 +784,11 @@ project_worker() { # <job_id> <ack_fifo> <has_tok:0|1>
   cur=$(jq -c --argjson pid "$$" --arg ws "$wstart" '.workerPid = $pid | .workerStarted = (if $ws != "" then $ws else null end) | .state = "running" | .completedAt = null' "$state") \
     && _pa_state_write "$id" "$cur" || return 1
   spec=$(<"$job") || return 1
+  # Both the folder status check and doctor's temporary worktree can run post-index-change.
+  if ! _pa_explicitly_approved "$spec"; then
+    export "GIT_CONFIG_KEY_$GIT_CONFIG_COUNT=core.hooksPath" "GIT_CONFIG_VALUE_$GIT_CONFIG_COUNT=/dev/null"
+    export GIT_CONFIG_COUNT=$((GIT_CONFIG_COUNT + 1))
+  fi
   if jq -e '.kind == "create" and .home == "github"' <<<"$spec" >/dev/null 2>&1; then
     export GH_PROMPT_DISABLED=1
   fi

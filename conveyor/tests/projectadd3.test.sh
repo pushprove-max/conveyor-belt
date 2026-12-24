@@ -461,7 +461,7 @@ t_projectaddreviewedretry() {
     || fail "E1 create: command edit alongside tracker removal was not refused (rc=$rc): $out"
 }
 
-# Bug caught: E2 a project with no pack commands and no reviewed field had user setupArgs (--lint) silently skipped.
+# Setup's own test command must not disable user lint on retry or in doctor.
 t_projectaddnocommands() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
   local marker=$T/$CASE/userlint.ran ans id rc
@@ -471,19 +471,36 @@ t_projectaddnocommands() {
   ans=$T/$CASE/answers.json
   pa_answers_github "$ans"
   jq --arg cmd "touch $marker" '.setupArgs += ["--lint", $cmd, "--lint-files", "*.txt"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans"
-  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
+  id=$(PA_FAIL_OPEN=1 PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans"); rc=$?
   [ "$rc" = 0 ] || fail "E2: project add failed to start: rc=$rc id=$id"
+  # Only a worker restart exercises the job's saved approval after a partial setup.
+  pa3_wait_worker "$id"
+  jq -e '.state == "failed" and any(.steps[]; .name == "setup" and (.reason | contains("open issues held")))' <<<"$PA_ST" >/dev/null \
+    && jq -e '.test.command and (.lint == null)' "$S/.conveyor/project.json" >/dev/null \
+    || fail "E2: expected open issue failure after writing the test command and before lint: $PA_ST"
+  # The original lack of commands must not authorize a changed pack on retry.
+  local pack=$S/.conveyor/project.json
+  mv "$pack" "$pack.saved" && jq --arg cmd "touch $marker" '.lint.commands = [{files:["*.txt"], run:$cmd}]' "$pack.saved" > "$pack" \
+    || fail "could not change the generated pack"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "changed pack retry did not start"
+  pa3_wait_worker "$id"
+  jq -e '.state == "failed" and any(.steps[]; .name == "setup" and (.reason | contains("changed after you read it")))' <<<"$PA_ST" >/dev/null \
+    && [ ! -e "$marker" ] || fail "retry trusted a changed pack without reviewed: $PA_ST"
+  mv "$pack.saved" "$pack" || fail "could not restore the generated pack"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E2: retry did not start"
   pa3_wait_worker "$id"
   jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E2: project add did not finish: $PA_ST"
   [ -e "$marker" ] || fail "E2: user --lint command was not probed on a repo with no pack commands"
   jq -e --arg cmd "touch $marker" 'any(.lint.commands[]?; .run == $cmd)' "$S/.conveyor/project.json" >/dev/null \
     || fail "E2: user --lint command was not written to .conveyor/project.json"
+  grep -qF "lint command 1 (touch $marker): ok" "$PA_JOBS/$id.log" || fail "doctor skipped user lint after setup"
 }
 
 # Bug caught: E3 the commit step ran repository Git hooks (core.hooksPath=.husky) without approval.
 t_projectaddcommithooks() {
   local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST
   local hook_marker=$T/$CASE/hook.ran push_marker=$T/$CASE/prepush.ran sha ans id rc out
+  local index_marker=$T/$CASE/index.ran
   pa_fresh_sample "$CASE"
   mkdir -p "$S/.husky" || fail "E3: could not create .husky"
   cat > "$S/.husky/pre-commit" <<EOF
@@ -494,8 +511,9 @@ EOF
 #!/usr/bin/env bash
 touch ${push_marker@Q}
 EOF
-  chmod +x "$S/.husky/pre-commit" "$S/.husky/pre-push" || fail "E3: could not chmod hooks"
-  git -C "$S" add .husky/pre-commit .husky/pre-push && git -C "$S" commit -q -m "add husky hooks" \
+  printf '#!/bin/sh\ntouch %q\n' "$index_marker" > "$S/.husky/post-index-change"
+  chmod +x "$S/.husky/"* || fail "E3: could not chmod hooks"
+  git -C "$S" add .husky && git -C "$S" commit -q -m "add husky hooks" \
     && git -C "$S" config core.hooksPath .husky || fail "E3: could not configure hooks"
   ans=$T/$CASE/answers-none.json
   pa_answers_github "$ans"
@@ -505,6 +523,7 @@ EOF
   jq -e '.state == "done"' <<<"$PA_ST" >/dev/null || fail "E3: unreviewed project add did not finish: $PA_ST"
   [ ! -e "$hook_marker" ] || fail "E3: unapproved commit step executed .husky/pre-commit"
   [ ! -e "$push_marker" ] || fail "E3: unapproved commit step executed .husky/pre-push"
+  [ ! -e "$index_marker" ] || fail "unapproved project add executed .husky/post-index-change"
 
   # Also check commands:false with reviewed commit set.
   pa_fresh_sample "$CASE-false"
@@ -533,13 +552,15 @@ touch ${push_marker@Q}
 EOF
   chmod +x "$S/.husky/pre-push" || fail "E3 push: could not chmod hook"
   git -C "$S" add .husky/pre-push && git -C "$S" commit -q -m "add pre-push" || fail "E3 push: commit failed"
+  # Standalone pack-commit must protect staging even outside the project worker.
+  ln "$S/.husky/pre-push" "$S/.husky/post-index-change" || fail "could not install index hook"
   jq '.rules.push = true' "$S/conveyor/state/control.json" > "$S/conveyor/state/control.json.tmp" \
     && mv "$S/conveyor/state/control.json.tmp" "$S/conveyor/state/control.json" || fail "E3 push: could not enable rules.push"
   jq '.owner.name = "Dana2"' "$S/.conveyor/project.json" > "$S/.conveyor/project.json.tmp" \
     && mv "$S/.conveyor/project.json.tmp" "$S/.conveyor/project.json" || fail "E3 push: could not update pack"
   out=$(cd "$S" && PATH="$PA_BIN:$PATH" CONVEYOR_MAIN="$S" CONVEYOR_NO_REPO_EXEC=1 bash "$X" setup pack-commit yes 2>&1) \
     || fail "E3 push: pack-commit failed: $out"
-  [ ! -e "$push_marker" ] || fail "E3 push: packcommit executed pre-push hook while CONVEYOR_NO_REPO_EXEC=1"
+  [ ! -e "$push_marker" ] || fail "packcommit ran post-index-change or pre-push while CONVEYOR_NO_REPO_EXEC=1"
   grep -qF "pre-push hook was not run" <<<"$out" || fail "E3 push: missing skipped push message: $out"
 }
 

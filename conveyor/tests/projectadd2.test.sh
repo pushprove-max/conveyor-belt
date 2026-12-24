@@ -182,6 +182,8 @@ t_projectadddeadworker() {
   [ -z "$gh_pid" ] || gh_pgid=$(ps -o pgid= -p "$gh_pid" 2>/dev/null | tr -d ' ' || :)
   wpid=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json | jq -r '.workerPid')
   [[ $wpid =~ ^[0-9]+$ ]] && [ "$wpid" -gt 1 ] || fail "E6: missing workerPid"
+  # Only killing the worker here prevents the parent from saving setup's generated command.
+  jq -e '.test.command == "t"' "$S/.conveyor/project.json" >/dev/null || fail "setup stopped before writing the pack"
   kill -9 "$wpid" 2>/dev/null || :
   WAIT_CEILING=10 wait_until '! kill -0 "$wpid" 2>/dev/null' || fail "E6: worker still alive"
   PA_ST=$(PATH="$PA_BIN:$PATH" bash "$X" project status "$id" --json)
@@ -195,6 +197,12 @@ t_projectadddeadworker() {
   [ -z "$gh_pid" ] || kill -KILL "$gh_pid" 2>/dev/null || :
   [ -z "$gh_pid" ] || WAIT_CEILING=10 wait_until '! kill -0 "$gh_pid" 2>/dev/null' || fail "E14: orphaned gh barrier child still alive"
   rm -f "$enter" "$release" "$pid_file"
+  wpid='' gh_pid='' gh_pgid=''
+  # Retry must recognize setup's own pack even when the user supplied no reviewed commit.
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "interrupted setup retry did not start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && git -C "$S" show HEAD:.conveyor/project.json | jq -e '.test.command == "t"' >/dev/null \
+    || fail "retry after worker stopped did not commit the generated pack: $PA_ST"
 }
 
 # Bug caught: E12 default GitHub check before clone refused a URL whose committed pack uses a non-GitHub tracker.

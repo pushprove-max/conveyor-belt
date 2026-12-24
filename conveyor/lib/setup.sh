@@ -206,7 +206,18 @@ setup_ask_spine() { # <array var> <proposal>
 # shellcheck source=pymod.sh
 declare -F _origin_is_local_dir >/dev/null || . "${BASH_SOURCE[0]%/*}/pymod.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/setupquestions.sh" || return 1
+# A worker can stop during install or label lookup before the parent sees setup return.
+setup_save_pack_state() (
+  . "$HERE/lib/projectadd.sh" || return 1
+  local PA_W_ID=$1 spec
+  _pa_valid_id "$PA_W_ID" || return 1
+  spec=$(<"$(_pa_job_path "$PA_W_ID")") || return 1
+  _pa_save_reviewed_state "$MAIN" "$spec"
+)
+
 setup() { # as SETUP_USAGE
+  local setup_job=${CONVEYOR_SETUP_JOB:-}
+  unset CONVEYOR_SETUP_JOB
   local owner='' test='' prods=() need=() b p f have l n x fm='' pin='' bo='' sv='' se='' fl='' rl='' br='' rr='' fr='' w first full c lk='' ws='' wsx='' dds=() tp='' tpa='' tl='' tla='' tmc='' tma='' tmt='' tmw='' lc='' lfs=() lra='' lsa='' lro='' sz='' szf=() szs=() lns='' aa='' alone='' tpg=yes mts='' sp='' spf=() spp='' interactive='' tf='' tjson='' tr='' tswitched='' old_tt='' new_tt='' active='' qmode='' qjson='' _sq_spec='' _sq_k='' _sq_cs='' _sq_dds_done='' _sq_spp_done='' _sq_tm_done='' _sq_lro_done='' _sq_route_mode=''
   local -A keyarg=() pxarg=() pkarg=() rcli=() lg=() pxu=() ak=() akf=() pk=() pkf=() as=() kd=() _sq_extra_ans=() _sq_route_need=() _sq_route_choices=(); local clis=() _sq_rc=''
   declare -F claudepresent >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"
@@ -349,6 +360,7 @@ setup() { # as SETUP_USAGE
     mkdir -p "$(dirname "$PACK")" && jq -n --argjson research "$x" --arg o "$owner" --arg t "$test" --arg b "$b" --argjson tr "$tr" "$PACK0"' + {owner: {name: $o}, productPaths: $ARGS.positional,
         test: {command: $t, full: $t, slowIssues: false}, defaultBranch: $b} + (if $tr == {} then {} else {tracker: $tr} end)' --args "${prods[@]}" > "$PACK.new" \
       && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" || { rm -f "$PACK.new"; return 1; }
+    [ -z "$setup_job" ] || setup_save_pack_state "$setup_job" || return 1
     echo "conveyor: wrote the pack $PACK"
   elif [ -n "$tjson" ]; then
     tr=$tjson
@@ -392,6 +404,7 @@ setup() { # as SETUP_USAGE
       || { rm -f "$PACK.new"; echo "conveyor: the pack's plugin could not be written" >&2; return 1; }
     echo "conveyor: the project follows the plugin's releases"
   fi
+  [ -z "$setup_job" ] || setup_save_pack_state "$setup_job" || return 1
   # Auto-update on for Conveyor's marketplace, with no question (autoupdate(), lib/lean.sh): one line says what it did,
   # and a failure does not stop setup. Skipped when Claude Code is absent. Before the install or take below, whose own
   # step then finds it written and prints no second line.
@@ -663,10 +676,13 @@ packcommit() {
   # worktree. One taken off the disk that git still tracks goes too, so its commit takes it out.
   while IFS= read -r x; do [ -z "$x" ] || fs+=("$x"); done < <({ git -C "$MAIN" ls-files -- .conveyor/reporters
     for x in "$MAIN"/.conveyor/reporters/*; do [ ! -f "$x" ] || printf '%s\n' "${x#"$MAIN"/}"; done; } | LC_ALL=C sort -u)
-  st=$(git -C "$MAIN" status --porcelain -- "${fs[@]}") || return 1
+  # Even status can refresh the index and trigger post-index-change.
+  local -a ccmd=(git -C "$MAIN")
+  [ -z "${CONVEYOR_NO_REPO_EXEC:-}" ] || ccmd+=(-c core.hooksPath=/dev/null)
+  st=$("${ccmd[@]}" status --porcelain -- "${fs[@]}") || return 1
   [ -n "$st" ] || { echo "ok: the pack is committed"; return 0; }
   # Before the pack is read (names): a pack with conflict marks in it fails its check.
-  [[ $(git -C "$MAIN" status --porcelain -- "$f" | cut -c1-2) =~ ^(DD|AU|UD|UA|DU|AA|UU)$ ]] \
+  [[ $("${ccmd[@]}" status --porcelain -- "$f" | cut -c1-2) =~ ^(DD|AU|UD|UA|DU|AA|UU)$ ]] \
     && { echo "conveyor: $MAIN/$f has a conflict; resolve it, then run /conveyor-belt:setup again: the pack is not committed" >&2; return 1; }
   names || return 1
   on=$(git -C "$MAIN" symbolic-ref -q --short HEAD)
@@ -689,9 +705,7 @@ packcommit() {
   esac
   git -C "$MAIN" cat-file -e "HEAD:$f" 2>/dev/null && msg='Update the Conveyor pack' || msg='Add the Conveyor pack'
   # A commit with a path commits that path alone (git commit --only): the index's other entries stay staged.
-  local -a ccmd=(git -C "$MAIN")
-  [ -z "${CONVEYOR_NO_REPO_EXEC:-}" ] || ccmd+=(-c core.hooksPath=/dev/null)
-  out=$(git -C "$MAIN" add -- "${fs[@]}" 2>&1 && "${ccmd[@]}" commit -q -m "$msg" -- "${fs[@]}" 2>&1) \
+  out=$("${ccmd[@]}" add -- "${fs[@]}" 2>&1 && "${ccmd[@]}" commit -q -m "$msg" -- "${fs[@]}" 2>&1) \
     || { echo "conveyor: the pack was not committed: $out" >&2; return 1; }
   if [ "$(ctl 2>/dev/null | jq -r '.rules.push')" = true ]; then
     if [ -n "${CONVEYOR_NO_REPO_EXEC:-}" ]; then

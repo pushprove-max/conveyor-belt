@@ -45,6 +45,8 @@ case "\${1:-} \${2:-}" in
     if [ "\${PA_FAIL_AUTH:-0}" = 1 ]; then echo "not signed in" >&2; exit 1; fi
     echo "stub-gh-tok"; exit 0 ;;
   "repo view") echo '{"nameWithOwner":"example/sample","visibility":"PRIVATE","isPrivate":true}'; exit 0 ;;
+  "issue list")
+    if [[ \$* == *"--state open --limit 100000"* && \$PA_FAIL_OPEN == 1 ]]; then exit 1; fi ;;
   "label list")
     case " \$* " in
       *" --limit 1 "*) echo '[]'; exit 0 ;;

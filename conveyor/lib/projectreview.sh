@@ -23,9 +23,8 @@ _pa_has_pack_commands() { # <dir> -> 0 if pack has runnable commands (or unreada
 _pa_commands_approved() { # <spec_json> [dir]
   local spec=$1 dir=${2:-}
   _pa_explicitly_approved "$spec" && return 0
-  # Allow when the checkout's pack names no runnable commands. A reviewed object with
-  # commands:false also carries the inspected commit for projects that have no pack commands.
-  ! _pa_has_pack_commands "$dir"
+  # Setup writes the user's commands into the pack, so use the decision from before setup.
+  ! _pa_had_pre_setup_commands "$dir"
 }
 
 _pa_reviewed_state_path() { printf '%s/%s.reviewed-state.json\n' "$PA_DIR" "$1"; }
@@ -76,10 +75,8 @@ _pa_verify_reviewed() { # <dir> <spec_json> [head-pack-only|head-pack-ignore-tra
 }
 
 _pa_verify_step_state() { # <dir> <spec_json> [head-pack-ignore-tracker]
-  local dir=$1 spec=$2 fallback_mode=${3:-} commit='' sfile='' out='' rc=0
+  local dir=$1 spec=$2 fallback_mode=${3:-} sfile='' out='' rc=0
   _pa_is_builtin_starter "$spec" && return 0
-  commit=$(jq -r '.reviewed.commit // ""' <<<"$spec") || return 1
-  [ -n "$commit" ] || return 0
   if [ -n "${PA_W_ID:-}" ]; then
     sfile=$(_pa_reviewed_state_path "$PA_W_ID")
     if [ -e "$sfile" ]; then
@@ -91,6 +88,11 @@ _pa_verify_step_state() { # <dir> <spec_json> [head-pack-ignore-tracker]
       fi
       return 0
     fi
+    # An interrupted setup may have left a decision without a saved pack to verify.
+    if [ -e "$(_pa_pre_setup_commands_path "$PA_W_ID")" ] && ! _pa_had_pre_setup_commands "$dir" && _pa_has_pack_commands "$dir"; then
+      printf 'Setup stopped before saving the pack state. Inspect %s/.conveyor/project.json, move the generated pack aside and run project retry %s.\n' "$dir" "$PA_W_ID"
+      return 1
+    fi
   fi
   _pa_verify_reviewed "$dir" "$spec" "$fallback_mode"
 }
@@ -100,7 +102,8 @@ _pa_save_reviewed_state() { # <dir> <spec_json> [allow-head-move]
   [ -n "${PA_W_ID:-}" ] || return 0
   _pa_is_builtin_starter "$spec" && return 0
   IFS=$'\037' read -r commit kind < <(jq -r '[.reviewed.commit // "", .kind // ""] | join("\u001f")' <<<"$spec") || return 1
-  [ -n "$commit" ] || return 0
+  # A job without reviewed also needs to recognize the pack it wrote on retry and in doctor.
+  if [ -z "$commit" ] && _pa_had_pre_setup_commands "$dir"; then return 0; fi
   declare -F pymod_run >/dev/null || . "${BASH_SOURCE[0]%/*}/pymod.sh" || return 1
   sfile=$(_pa_reviewed_state_path "$PA_W_ID")
   if [ "$mode" != allow-head-move ]; then
@@ -165,7 +168,7 @@ _pa_step_setup() { # <spec_json>
   fi
   _pa_record_pre_setup_commands "$dir" "$spec" || return 1
   if _pa_commands_approved "$spec" "$dir"; then
-    (cd "$dir" && CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
+    (cd "$dir" && CONVEYOR_SETUP_JOB=${PA_W_ID:-} CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
   else
     (cd "$dir" && CONVEYOR_MAIN=$dir CONVEYOR_HOST_NAME=$name CONVEYOR_NO_REPO_EXEC=1 "$BASH" "$HERE/conveyor.sh" setup "${sargs[@]}") || rc=$?
   fi
@@ -182,9 +185,7 @@ _pa_step_doctor() { # <spec_json>
   else _pa_verify_step_state "$dir" "$spec" || return 1; fi
   if ! _pa_commands_approved "$spec" "$dir"; then
     dargs+=(--no-project-commands)
-    if _pa_had_pre_setup_commands "$dir"; then
-      [ -z "${PA_DOCTOR_SKIP_FILE:-}" ] || printf '1\n' > "$PA_DOCTOR_SKIP_FILE"
-    fi
+    [ -z "${PA_DOCTOR_SKIP_FILE:-}" ] || printf '1\n' > "$PA_DOCTOR_SKIP_FILE"
   fi
   (cd "$dir" && CONVEYOR_MAIN=$dir "$BASH" "$HERE/conveyor.sh" "${dargs[@]}")
 }
