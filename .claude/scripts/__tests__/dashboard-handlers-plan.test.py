@@ -21,7 +21,7 @@ from dashboard_plan_limits import PlanLimits
 ID = '0123456789ab'
 PW2 = 'ana horse battery'
 # stub: the host's conveyor.sh for `plan` and `state-dir`: it records each call, keeps a start's or step's message (its
-# stdin), and starts a run as plango() (lib/planrun.sh) does, a child that outlives the command and holds none of its
+# stdin), and starts a run as plango() (lib/planlaunch.sh) does, a child that outlives the command and holds none of its
 # descriptors; plan-hang makes a launch hang, as a host that never answers. A review writes its round.json with its own
 # pid, as prvfreeze() does, then lives on as its round runs; review-refuse makes it refuse, as prvfreeze() does.
 PLAN_STUB = r'''#!/usr/bin/env bash

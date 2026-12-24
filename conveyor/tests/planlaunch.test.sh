@@ -42,6 +42,59 @@ pl_launch() {
   [ "$(jq -r '"\(.plan) \(.cli) \(.usd != null)"' "$ST/plans/spend.jsonl")" = "$id $1 true" ] || fail "the run's spend is not in the planning ledger: $(cat "$ST/plans/spend.jsonl")"
 }
 
+# A failed publisher left a paid worker that could claim the same run number on resume.
+t_planpublishretry() {
+  local id
+  pl_setup
+  # Hold both real runners at entry so the orphan checks the record while the retry owns run 1.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkfifo "$STUB"/{old,new,end} && exec {old}<>"$STUB/old" {new}<>"$STUB/new" {end}<>"$STUB/end" || exit 2
+    eval "pl_$(declare -f planrun)"
+    planrun() {
+      read -r -t 60 -u "$old" _ || return 1
+      pl_planrun "$@"
+      echo "$?" >&"$end"
+    }
+    ( plansave() { echo "$1" > "$STUB/id"; return 1; }
+      plancmd start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg"
+    ) && exit 3
+    id=$(cat "$STUB/id") || exit 4
+    d=$PLANS/$id
+    jq -se "length == 1 and .[0].role == \"user\"" "$d/messages.jsonl" >/dev/null && [ -z "$(ls -A "$d/runs")" ] || exit 5
+    planrun() { read -r -t 60 -u "$new" _ && pl_planrun "$@"; }
+    plancmd resume "$id" || exit 6
+    echo go >&"$old"
+    read -r -t 60 -u "$end" rc && [ "$rc" = 1 ] && [ ! -e "$d/runs/1.out" ] && [ ! -e "$CARDS/plans/$id.1" ] &&
+      [ ! -s "$STUB/pl-args" ] && [ ! -s "$PLANS/spend.jsonl" ] || exit 7
+    echo go >&"$new"'
+  [ "$RC" = 0 ] || fail "failed launch took the retry or left files or spend ($RC): $(cat "$T/$CASE/run.out")"
+  id=$(cat "$STUB/id")
+  pl_wait "$id" 'done'
+  [ "$(wc -l < "$STUB/pl-args")" = 1 ] && grep -qF "what next?" "$STUB/pl-prompt" &&
+    jq -se 'length == 1 and .[0].run == 1 and .[0].usd != null' "$ST/plans/spend.jsonl" >/dev/null ||
+    fail "resume did not run and price the unanswered prompt exactly once"
+}
+
+# After a failed publication, resume used the preceding chat's mode and discarded the mockup.
+t_planpublishmockup() {
+  local id
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "start chat"
+  pl_wait "$id" 'done'
+  touch "$STUB/pl-read"
+  printf '<!-- From: a.txt -->\n<html><style></style><body>retry</body></html>' > "$STUB/pl-answer"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 2
+    plansave() { return 1; }
+    plancmd mockup '"$id"' "$STUB/pl-msg"'
+  [ "$RC" = 1 ] && grep -qF "plan resume $id" "$T/$CASE/run.out" || fail "mockup publication did not fail as expected"
+  loop plan resume "$id" || fail "resume mockup"
+  pl_wait "$id" 'done'
+  [ "$(pl_rec "$id" .mockupRun)" = 2 ] && grep -qF '<body>retry</body>' "$ST/plans/$id/artifacts/mockup/v1" ||
+    fail "resume lost the unpublished turn's mockup"
+}
+
 # Bug it catches: plan list on a host that never planned failed, or made the plans folder.
 t_planfresh() {
   setup '[]'
@@ -246,13 +299,13 @@ t_plancapformat() {
   local id=0123456789ab d
   pl_setup_nohost
   d=$ST/plans/$id
-  mkdir -p "$d/runs" && : > "$d/runs/1.prompt" && : > "$d/events.jsonl" && : > "$d/messages.jsonl" || fail "plan dirs"
-  jq -cn --arg id "$id" '{id:$id, planRev:1, cli:"claude", model:"claude-sonnet-5-5", effort:"high", planusd:5, state:"running", run:1, pid:null, pstart:null}' > "$d/plan.json"
+  mkdir -p "$d/runs" && : > "$d/runs/1.captest.prompt" && : > "$d/events.jsonl" && : > "$d/messages.jsonl" || fail "plan dirs"
+  jq -cn --arg id "$id" '{id:$id, planRev:1, cli:"claude", model:"claude-sonnet-5-5", effort:"high", planusd:5, state:"running", run:1, runId:"captest", pstart:null}' > "$d/plan.json"
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
     planexec() { cat > /dev/null; return 143; }
     planwatch() { printf "%s" "$6" > "$T/$CASE/watch-cap"; : > "$PLANS/$1/runs/$2.cap"; cat > /dev/null; }
-    planrun "'"$id"'" 1 0.04720000000000013 "" ""'
+    planwrite "'"$id"'" ".pid = $BASHPID" && planrun "'"$id"'" 1 0.04720000000000013 "" "" captest'
   [ "$RC" = 0 ] || fail "planrun failed (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(cat "$T/$CASE/watch-cap")" = '0.04720000000000013' ] \
     || fail "planwatch did not receive raw numeric remainder: $(cat "$T/$CASE/watch-cap")"

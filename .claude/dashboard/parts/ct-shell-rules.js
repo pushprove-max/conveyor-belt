@@ -721,7 +721,7 @@
     if (!ro.efforts.includes(effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
     return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort } };
   }
-  // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planrun.sh): an OpenCode model as
+  // Model m of a seat of CLI c as a plan request sends it (planseat(), lib/planlaunch.sh): an OpenCode model as
   // opencode:<provider>/<model>, the opposite of bareModel(); any other as it is. Start plan's and Review plan's
   // (parts/plan-review.js) seats. Bug: Review plan sent the bare OpenCode model, which `plan review` refused.
   const sentModel = (c, m) => (c === 'opencode' && typeof m === 'string' && !m.startsWith('opencode:') ? `opencode:${m}` : m);
@@ -745,7 +745,7 @@
     return armed;
   }
   const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;
-  // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
+  // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planlaunch.sh). A
   // run that ended done saved its answer (planfinish()). A lost runner can also leave a turn unanswered.
   const PLAN_RESUMABLE = ['new', 'failed', 'refused', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
