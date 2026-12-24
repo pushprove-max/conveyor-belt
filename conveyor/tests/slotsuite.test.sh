@@ -1,11 +1,70 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: slot_suite() core ordering in lib/slots.sh (Issue 3984 E1).
+# Engine cases: project command priority and slot_suite() core ordering in lib/slots.sh (Issue 3984 E1).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# A runner already at 10 would hide a missing or misplaced nice. Use real priorities when starting at 0.
+priority_setup() {
+  setup '[]'
+  local base pid=$BASHPID
+  base=$(ps -o nice= -p "$pid") || fail "cannot read the starting priority"
+  [[ $base =~ ^[[:space:]]*-?[0-9]+[[:space:]]*$ ]] || fail "invalid starting priority: $base"
+  (( base != 0 )) || return 0
+  printf '#!/usr/bin/env bash\nif [[ $1 == -o && $2 == nice= ]]; then echo "${TEST_NICE:-0}"; else exec %q "$@"; fi\n' "$(type -P ps)" > "$STUB/ps"
+  cat > "$STUB/nice" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == -n && $2 == 10 ]] || exit 1
+export TEST_NICE=$((${TEST_NICE:-0} + 10))
+shift 2
+exec "$@"
+EOF
+  chmod +x "$STUB/ps" "$STUB/nice" || fail "cannot install priority stubs"
+  hash -r
+}
+
+# A busy machine let project commands compete with the loop. A nested run must not add 10 twice.
+t_projectpriority() {
+  priority_setup
+  local probe step got
+  probe='ps -o nice= -p "$$"; bash -c '\''ps -o nice= -p "$$"'\'''
+  tune '.test.checkCommand = "bash probe.sh > ../checks" | .test.fileCommand = "bash"'
+  fx_wt : probe.sh "$probe"
+  fx_in '
+    w=$FXWT
+    testonce "$w" ". ./probe.sh" && mv "$w.test" "$w.first" &&
+    cleanrun "$w" ". ./probe.sh" && mv "$w.test" "$w.clean" &&
+    lintcall "$w" "" ". ./probe.sh" "$w.lint" &&
+    treecheck "$w" &&
+    pushfile "$w" probe.sh &&
+    (
+      pid=$BASHPID
+      if [ -x "$STUB/nice" ]; then export TEST_NICE=10
+      else renice 10 -p "$pid" || exit 1; fi
+      testonce "$w" ". ./probe.sh"
+    ) &&
+    nice() { return 1; } &&
+    lintcall "$w" "" ". ./probe.sh" "$w.fallback"'
+  [ "$RC" = 0 ] || fail "priority run failed: $(cat "$T/$CASE/run.out" "$FXWT.test" "$FXWT.log" 2>&1)"
+  for step in "$FXWT.first" "$FXWT.clean" "$FXWT.test" "$FXWT.lint" "${FXWT%/*}/checks"; do
+    got=$(tr -d ' ' < "$step")
+    [ "$got" = $'10\n10' ] || fail "$step: command and child expected 10, got $got"
+  done
+  [ "$(tail -2 "$FXWT.log" | tr -d ' ')" = $'0\n0' ] || fail "push lost priority: $(cat "$FXWT.log")"
+  [ "$(tr -d ' ' < "$FXWT.fallback")" = $'0\n0' ] || fail "lint lost priority when nice failed"
+}
+
+# A priority change to the loop itself would also slow the builder.
+t_buildpriority() {
+  priority_setup
+  fx_wt : b.txt one
+  echo 'ps -o nice= -p "$$" > "$STUB/priority"' > "$STUB/build"
+  fx_in 'echo "{}" > "$FXWT.settings"; session1 "$FXWT" brief build builder'
+  [ "$RC" = 0 ] && [ "$(tr -d ' ' < "$STUB/priority")" = 0 ] || fail "build expected priority 0: $(cat "$T/$CASE/run.out" "$STUB/priority" 2>&1)"
+}
 
 # Issue 3984 (E1). Bug it catches: slot_suite() always pinned to the first <count> usable cores and ignored SLOT_K
 # (and SLOT_HOME_K when SLOT_HOME is set), so a parallel single-command suite on slot 3 with suiteAtOnce 2 pinned to

@@ -481,6 +481,21 @@ p_cpurose() { # <pid> <kept CPU seconds> [<skip>]
   printf '%s\n' "${r% *}"; [ "${r#* }" = 1 ]
 }
 
+# Probe before dispatch: a failed project command must never be run twice.
+p_nice() { # <prefix array>
+  local -n prefix=$1
+  local n pid=$BASHPID
+  if ! n=$(ps -o nice= -p "$pid") || [[ ! $n =~ ^[[:space:]]*-?[0-9]+[[:space:]]*$ ]]; then
+    echo "conveyor: ps could not read the CPU priority. Keeping the current priority." >&2
+  elif (( n < 10 )); then
+    prefix=(nice -n 10)
+    if ! "${prefix[@]}" true; then
+      prefix=()
+      echo "conveyor: nice -n 10 failed. Keeping the current CPU priority." >&2
+    fi
+  fi
+}
+
 # Runs <command> as the leader of a session of its own (no controlling terminal, a process group of its own) and
 # exits as it does: setsid on Linux; macOS has no setsid command, so perl's POSIX::setsid there.
 p_setsid() { # <command> [args]

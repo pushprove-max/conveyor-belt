@@ -130,7 +130,8 @@ lintlate() { # <worktree> <index> <base> <command json> <scratch file>
 # placeholder is), on a test slot, its stdout and stderr in <output file>. Its exit is returned; LINT_OVER is 1 when
 # it ran over LINT_LIMIT, LINT_SEC the seconds it ran. <index> (empty for the worktree's own) is the GIT_INDEX_FILE the command is given.
 lintcall() { # <worktree> <index> <run> <output file> [<file>...]
-  local wt=$1 ix=$2 c=$3 o=$4 q='' at rc
+  local wt=$1 ix=$2 c=$3 o=$4 q='' at rc priority=()
+  p_nice priority
   shift 4; LINT_OVER='' LINT_SEC=0
   [ $# = 0 ] || { printf -v q '%q ' "$@"; q=${q% }; }
   c=${c//\{files\}/"$q"}
@@ -139,7 +140,7 @@ lintcall() { # <worktree> <index> <run> <output file> [<file>...]
   [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
   at=$SECONDS
   ( [ -n "$SLOT_HOME" ] || slot_mine || exit 1
-    cd "$wt" && { [ -z "$ix" ] || export GIT_INDEX_FILE=$ix; } && exec timeout --kill-after=10 "$LINT_LIMIT" bash -o pipefail -c "$c" ) < /dev/null > "$o" 2>&1 8>&-; rc=$?
+    cd "$wt" && { [ -z "$ix" ] || export GIT_INDEX_FILE=$ix; } && exec timeout --kill-after=10 "$LINT_LIMIT" "${priority[@]}" bash -o pipefail -c "$c" ) < /dev/null > "$o" 2>&1 8>&-; rc=$?
   [ -n "$SLOT_HOME" ] || slot_free
   LINT_SEC=$((SECONDS - at))
   [ $((SECONDS - at)) -lt "$LINT_LIMIT" ] || { [ $rc != 124 ] && [ $rc != 137 ]; } || LINT_OVER=1

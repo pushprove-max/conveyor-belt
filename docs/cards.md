@@ -1760,6 +1760,8 @@ flags in a line the card itself adds gets one more fix round instead of a follow
 
 ## Tests
 
+When the build machine is busy, a card's tests, lint and project checks give way to the loop for CPU time.
+
 A card's tests run before it lands. When some cases fail, and none of them is in a test file that the card's change
 adds or changes, they run once more before any fix session. A card whose
 re-run passes goes on with no fix, and the Board shows its Test step as "passed on re-run" (`conveyor/README.md`, The
