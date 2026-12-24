@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's smaller parts (assemble.py), each as the shell and jq of lib/snapshot.sh made it: the prices
-(dashboard_limit.py cardlines), the files and screenshots of each card waiting for the owner's yes, the cards whose
+(dashboard_limit.py card_costs), the files and screenshots of each card waiting for the owner's yes, the cards whose
 branch is on main (branchon()) and the landed commits main lacks (offmain(), lib/lane.sh), the three days, the whole
 test's failure, the engine's refused commit, the flaky cases, the test rules' burst, the models with no price and their
 notes (foremandir()), the full test suite, the Rules presets (presetlist()) and the split settings; and the kept parts
@@ -12,12 +12,11 @@ import json
 import os
 import re
 import subprocess
-import tempfile
 import time
 
 from ..control import presets as presetmod
 from ..foreman.context import filed_note
-from ..views import enc
+from ..views import Num, enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
 from .facts import (
@@ -108,8 +107,8 @@ def reports(f):
     return out
 
 
-def priced(f, rows):
-    """(the cards priced, the prices part, whether they were priced): dashboard_limit.py cardlines of the rows."""
+def priced(f, rows, cache=None):
+    """The cards priced, the prices part and whether the price table ran."""
     pp = pk(f, "prices", {})
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(f.clock() - 30 * 86400)))
     part = {"prices": pp, "since": since}
@@ -117,13 +116,14 @@ def priced(f, rows):
     if rw:
         part["research"] = {"worktree": rw, "projects": os.path.join(f.home, ".claude", "projects")}
     try:
-        with tempfile.TemporaryDirectory() as d:
-            a, o = os.path.join(d, "all"), os.path.join(d, "priced")
-            with open(a, "w", encoding="utf-8") as fh:
-                fh.write("".join(enc(r) + "\n" for r in rows))
-            out = healthin.dashboard(f).card_costs(json.loads(enc(part)), a, f.state + ".priced", o)
-            with open(o, encoding="utf-8") as fh:
-                cards = [loads(y) for y in fh.read().split("\n") if y]
+        cards = [{**r, "steps": [dict(s) for s in r.get("steps") or []],
+                  **({"live": dict(r["live"])} if isinstance(r.get("live"), dict) else {})} for r in rows]
+        out = healthin.dashboard(f).card_costs({**json.loads(enc(part)), "cards": cards}, kept=cache)
+        # Keep the price table's JSON spelling (1.0 versus 1) in HISTORY and its checksum.
+        for card in cards:
+            for item in (card, *card["steps"], card.get("live")):
+                if isinstance(item, dict) and type(item.get("usd")) is float:
+                    item["usd"] = Num(str(item["usd"]))
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return [_unpriced(r) for r in rows], None, False
     rm = pk(f, "lanes.research.model", "")

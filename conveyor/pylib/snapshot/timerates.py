@@ -96,6 +96,9 @@ def livestep(c, now):
 def steps(cs, now, t0p):
     out = []
     for c in cs:
+        if getattr(c, "rates", None) is not None:
+            out.extend(c.rates)
+            continue
         for s in each(c.get("steps")):
             if not ran(s):
                 continue

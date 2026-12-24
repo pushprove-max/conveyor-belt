@@ -6,14 +6,13 @@ testActions, tests and testMap (tests.py; tests.settings.survey, tests.suitePlan
 (bench.py), and cost.unpriced's order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and
 the cuts of landed, branches (lanekeys()) and pushedCards. The comments there say what each part means."""
 import contextlib
-import copy
 import os
 import re
 import sys
 import tempfile
 
-from .. import locks
-from . import procs
+from .. import locks, views
+from . import metrics, procs
 from .declined import declined, reviewerrates
 from .facts import PackError, lastline, readtext, writeatomic
 from .heals import healssnap
@@ -261,6 +260,12 @@ def full(f, r, dec, rr, sh, pr, mv, tp=None, sp=None):
 
 def _nowait(v):
     """del(.. | objects | .waitMaxSec, .runSec) of v."""
+    if isinstance(v, views.PrintedRow):
+        # cardm and thisRun put these numeric fields between other fields. Nested data can have other shapes.
+        raw = re.sub(r',"(?:waitMaxSec|runSec)":(?:null|[-+0-9.eE]+)(?=,)', '', v.raw)
+        if '"waitMaxSec":' not in raw and '"runSec":' not in raw:
+            return views.PrintedRow(raw, {})
+        v = views.parse(v.raw, "kept metrics")
     if isinstance(v, dict):
         return {k: _nowait(x) for k, x in v.items() if k not in ("waitMaxSec", "runSec")}
     if isinstance(v, list):
@@ -280,7 +285,9 @@ def history(f, r, err):
                          "blockedSpend": g(r, "metrics", "blockedSpend"), "splitOutcome": g(r, "metrics", "splitOutcome")},
              "cost": {"cards": g(r, "cost", "cards"), "unpriced": g(r, "cost", "unpriced")}, "declinedRest": r.get("declinedRest"),
              "pushedCards": r.get("pushedCards")}
-        s = copy.deepcopy(h)
+        s = {**h, "metrics": dict(h["metrics"])}
+        if s["metrics"]["cards"] is not None:
+            s["metrics"]["cards"] = [dict(c) if isinstance(c, dict) else c for c in each(s["metrics"]["cards"])]
         for c in each(s["metrics"]["cards"], True):
             if isinstance(c, dict) and "metrics" in c:
                 c["metrics"] = _nowait(c["metrics"])
@@ -362,11 +369,14 @@ def cuts(f, r, hs, lk):
     steps = []
     mc = g(r, "metrics", "cards")
     for c in each(mc if truth(mc) else []):
-        tl = g(c, "metrics", "timeline")
+        if isinstance(c, views.PrintedRow):
+            tl = [metrics.timeline(s) for s in c.steps if fromdate_or(s.get("time"), 0) >= day]
+        else:
+            tl = g(c, "metrics", "timeline")
         st = [{"step": g(t, "step"), "time": g(t, "time"), **{a: g(t, a) for a in ("writes", "judgeWrites") if g(t, a) is not None}}
               for t in each(tl if truth(tl) else []) if fromdate_or(g(t, "time"), 0) >= day]
         if st:
-            steps.append({"card": g(c, "card"), "issue": g(c, "issue"), "steps": st, **({"name": c["name"]} if truth(g(c, "name")) else {})})
+            steps.append({"card": g(c, "card"), "issue": g(c, "issue"), "steps": st, **({"name": c["name"]} if "name" in c and truth(c["name"]) else {})})
     m = r.get("metrics")
     r["metrics"] = {**(m or {}), "steps": steps}
     r["historySum"] = hs

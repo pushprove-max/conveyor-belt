@@ -296,8 +296,8 @@ def lane_models(projects, worktree, since, kept=None):
 
 
 def lanes_keep(kept, key, files):
-    """lane_models' transcripts written to `kept` under `key`, through a file of its own and one rename, as card_costs
-    writes <kept>: a call beside this one never reads half of it. A write that fails leaves no file of its own. The
+    """lane_models' transcripts written to `kept` through a file of its own and one rename. A concurrent call
+    never reads half of it. A write that fails leaves no file of its own. The
     file names transcripts, so only its owner can read it (private_open)."""
     tmp = f"{kept}.{os.getpid()}"
     try:
@@ -312,8 +312,7 @@ def lanes_keep(kept, key, files):
 
 
 def lanes_key(worktree):
-    """The key of lane_models' kept file: the worktree and the code of this script and its parts, as card_costs keys
-    its own, so a change to how a line is counted reads every transcript again."""
+    """Include the worktree and the pricing code so a change to how a line is counted reads every transcript again."""
     code = hashlib.sha256()
     for p in (_usage._MAIN_FILE, *_usage.PARTS):
         with open(p, "rb") as f:
@@ -393,7 +392,286 @@ def unpriced(part):
     return sorted({m for m in ms if isinstance(m, str) and m and not m.startswith("opencode:") and known(m) is None})
 
 
-def card_costs(part, lines=None, kept=None, dest=None):
+class _CardPricing:
+    def __init__(self, unrounded, since):
+        self.unrounded = unrounded
+        self.since = since
+
+    def ran(self, step):
+        st = step.get("stats") if isinstance(step.get("stats"), dict) else {}
+        # <synthetic> is the model Claude Code names on a message no model answered: no model ran, and it has no price.
+        # Lines written before sessionread.jq left it out still hold it.
+        by = st.get("byModel")
+        if isinstance(by, dict):
+            by = {m: v for m, v in by.items() if m != "<synthetic>"}
+            if by:
+                return by
+        ms = st.get("models")
+        ms = [m for m in ms if m != "<synthetic>"] if isinstance(ms, list) else None
+        if ms and len(ms) == 1 and isinstance(ms[0], str):
+            return {ms[0]: None}
+        return None
+
+    def model(self, step, models):
+        m = step.get("model")
+        if not isinstance(m, str) and models is not None:
+            m = models.get("codex" if step.get("step") == "review" else "claude")
+        return m if isinstance(m, str) and m else None
+
+    def nums(self, u, keys):
+        n = [u.get(k, 0) for k in keys] if isinstance(u, dict) else None
+        return None if n is None or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in n) else n
+
+    def split(self, n, p):
+        return (n[0] * p[0] + n[1] * write_rate(p) + n[2] * p[0] * 2 + n[3] * p[2] + n[4] * p[1]) / 1e6
+
+    def unread(self, step):
+        return isinstance(step.get("unread"), str) and step["unread"] != ""
+
+    def rnd(self, v):
+        return v if self.unrounded else round(v, 4)
+
+    def total(self, steps):
+        return None if any(s["usd"] is None for s in steps) else self.rnd(sum(s["usd"] for s in steps))
+
+    def counted(self, u):
+        return any(self.nums(u, ("input", "write", "write1h", "read", "output")) or ())
+
+    def pos_cost(self, u):
+        c = u.get("cost") if isinstance(u, dict) else None
+        return not isinstance(c, bool) and isinstance(c, (int, float)) and c > 0
+
+    def zero_ran(self, r):
+        if r is None:
+            return True
+        for v in r.values():
+            if v is None:
+                continue
+            k = self.nums(v, ("input", "write", "write1h", "read", "output"))
+            if k is None or any(k):
+                return False
+        return True
+
+    def zero_tokens(self, tk):
+        return (isinstance(tk, dict) and bool(tk)
+                and all(not isinstance(v, bool) and isinstance(v, (int, float)) and v == 0 for v in tk.values()))
+
+    def no_model(self, step, r):
+        st = step.get("stats")
+        by = st.get("byModel") if isinstance(st, dict) else None
+        ms = st.get("models") if isinstance(st, dict) else None
+        return (not step.get("model") and r is None
+                and (by is None or (isinstance(by, dict) and all(m == "<synthetic>" for m in by)))
+                and (ms is None or (isinstance(ms, list) and all(m == "<synthetic>" for m in ms))))
+
+    def none_counted(self, step):
+        """True when the step counted no token, of its own or in alsoUsed: only such a step takes a median
+        (estimate_rest). One that counted some and still has no price (its model has none, OpenCode reported no cost)
+        stays unpriced: a median would put a guess in place of the tokens it did count."""
+        also = step.get("alsoUsed") if isinstance(step.get("alsoUsed"), list) else []
+        return not self.counted(step.get("usage")) and not any(isinstance(a, dict) and self.counted(a.get("usage")) for a in also)
+
+    def step_usd(self, step, models):
+        """usd() of the step, with an unread step's alsoUsed ([{model, usage, stats}]: what an earlier try on another model
+        counted, or one that named other models that ran it: TRYFOLD, conveyor/lib/session.sh) added, each priced as
+        usd() prices every step, a review's as a build's: at the models that try said ran it (its stats), else the
+        model it asked for. So its estimate holds every token counted;
+        the model priced at is then the one that cost most."""
+        also = step.get("alsoUsed") if self.unread(step) and isinstance(step.get("alsoUsed"), list) else []
+        also = [a for a in also if isinstance(a, dict) and self.counted(a.get("usage"))]
+        if not also:
+            return self.usd(step, models)
+        d, m, why, by = self.usd(step, models) if self.counted(step.get("usage")) else (0, None, None, {})
+        if d is None:
+            return d, m, why, by
+        by = by or {}
+        for a in also:
+            x = self.usd({"step": step.get("step"), "model": a.get("model"), "usage": a.get("usage"), "stats": a.get("stats"),
+                     "time": step.get("time")}, None)
+            if x[0] is None:
+                return x
+            d = self.rnd(d + x[0])
+            for k, v in x[3].items():
+                p = by.setdefault(k, {"usd": 0, "tokens": 0})
+                p["usd"], p["tokens"] = self.rnd(p["usd"] + v["usd"]), p["tokens"] + v["tokens"]
+        return d, max(by, key=lambda k: by[k]["usd"]), None, by
+
+    def usd(self, step, models):
+        """(dollars, the model priced at, why it is unpriced, {model: {usd, tokens}}); dollars None when the step
+        cannot be priced. models: the models in force, for a running step only (None for a finished one)."""
+        u, r = step.get("usage"), self.ran(step)
+        if step.get("step") == "test":
+            return 0, None, None, None
+        # An unread step with tokens counted goes on, priced at them (an estimate: priced() marks it); with none, it
+        # waits for estimate_rest.
+        if self.unread(step) and not self.counted(u):
+            return None, None, f"its token usage could not be read: {step['unread'][:200]}", None
+        if step.get("ran") is False or (u is None and models is None and self.no_model(step, r) and self.zero_tokens(step.get("tokens"))):
+            return 0, None, None, None
+        if u is None:
+            return None, None, "no token split recorded (a step recorded before the split was)", None
+        n = self.nums(u, ("input", "write", "write1h", "read", "output"))
+        if n is None:
+            return None, None, "a token count is not a number", None
+        m = step.get("model")
+        # A non-unread step with zero tokens costs $0 regardless of model (e.g. a rejected or misspelled model slug);
+        # keep the normal path when all models are already known or OpenCode reported a positive cost.
+        if not any(n) and self.zero_ran(r) and not (isinstance(m, str) and m.startswith("opencode:") and self.pos_cost(u)):
+            opencode_unpriced = isinstance(m, str) and m.startswith("opencode:") and known(m) is None
+            if opencode_unpriced or (r is None and not (isinstance(m, str) and known(m) is not None)) \
+                    or (r is not None and any(known(x) is None for x in r)):
+                return 0, None, None, None
+        return self.model_usd(step, models, n, r)
+
+    def model_usd(self, step, models, n, r):
+        m = step.get("model")
+        if isinstance(m, str) and m.startswith("opencode:"):
+            if known(m) is not None:
+                return self.single_usd(step, n, known(m))
+            c = step["usage"].get("cost")
+            if isinstance(c, bool) or not isinstance(c, (int, float)) or c < 0:
+                return None, None, "OpenCode reported no cost for it", None
+            d = self.rnd(c)
+            return d, m, None, {m: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
+        if r is not None:
+            bad = [m for m in r if known(m) is None]
+            if bad:
+                return None, None, f"no price for the model that ran it: {', '.join(str(m) for m in bad)}", None
+            if len(r) == 1:
+                return self.single_usd(step, n, known(next(iter(r))))
+            return self.multi_usd(step, n, r)
+        m = self.model(step, models)
+        if m is None:
+            return None, None, "no model recorded", None
+        if known(m) is None:
+            return None, None, f"no price for its model: {m}", None
+        return self.single_usd(step, n, known(m))
+
+    def single_usd(self, step, n, m):
+        d = self.rnd(self.split(n, rate_at(m, step.get("time"))))
+        return d, m, None, {m: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
+
+    def multi_usd(self, step, n, r):
+        parts, hours = {}, {}
+        for m, mu in r.items():
+            k = self.nums(mu, ("input", "write", "read", "output"))
+            if k is None:
+                return None, None, f"a token count of {m} is not a number", None
+            h = mu.get("write1h") if isinstance(mu, dict) else None
+            if h is not None and (isinstance(h, bool) or not isinstance(h, (int, float)) or h < 0 or h > k[1]):
+                return None, None, f"the 1-hour cache writes of {m} are not a count within its cache writes", None
+            if h is not None:
+                hours[known(m)] = hours.get(known(m), 0) + h
+            parts[known(m)] = [a + b for a, b in zip(parts.get(known(m), [0, 0, 0, 0, 0]), [k[0], k[1], 0, k[2], k[3]])]
+        rest = n[2] - sum(hours.values())
+        if rest > 0:
+            who = [m for m in parts if m not in hours and parts[m][1] > 0]
+            if len(who) != 1:
+                return None, None, "its 1-hour cache writes cannot be put to the model that wrote them", None
+            hours[who[0]] = rest
+        for m, h in hours.items():
+            h = min(h, parts[m][1])
+            parts[m][1] -= h
+            parts[m][2] += h
+        cost = {m: self.split(k, rate_at(m, step.get("time"))) for m, k in parts.items()}
+        by = {m: {"usd": self.rnd(cost[m]), "tokens": k[0] + k[1] + k[2] + k[4]} for m, k in parts.items()}
+        return self.rnd(sum(cost.values())), max(cost, key=cost.get), None, by
+
+    def exact(self, s, m):
+        """The step, priced at m, marked as an estimate when its usage was not read. Returns its [time, m, its kind,
+        its dollars] when it was priced exactly on m alone and counted tokens, for medians(); None when it was not.
+        A step that ran on more models is no sample of m (its dollars hold the others'), nor is one of no token (a
+        review that reused an earlier one's answer is priced at $0)."""
+        s.pop("estimate", None)
+        by = s.get("pricedBy") or {}
+        if s["usd"] is not None and self.unread(s):
+            s["estimate"] = "the tokens it counted, at its model's price"
+        elif s["usd"] is not None and m is not None and list(by) == [m] and by[m]["tokens"] > 0 and s.get("step") != "test" \
+                and isinstance(s.get("time"), str):
+            return [s["time"], m, s.get("step"), s["usd"]]
+        return None
+
+    def priced(self, card):
+        """The card priced, in place. Returns {uses: what seen counts of it: each step's [time, the models of its tries
+        that counted tokens, were unread, reported a positive cost, or had non-zero or unreadable stats.byModel tokens,
+        its route or None], of every time (count() keeps those of since or later); costs: each step priced exactly, [time,
+        the model it was priced at, its kind, its dollars], what estimate_rest takes its medians from; rest: whether a
+        step of it waits for estimate_rest}."""
+        uses, costs = [], []
+        steps = [s for s in card.get("steps") or [] if isinstance(s, dict)]
+        models = card.get("models") if isinstance(card.get("models"), dict) else {}
+        for s in steps:
+            if s.get("step") != "test" and isinstance(s.get("time"), str):
+                # Each try's models: an earlier try kept in alsoUsed (TRYFOLD) ran the step too.
+                tries = [s, *(a for a in (s.get("alsoUsed") if isinstance(s.get("alsoUsed"), list) else []) if isinstance(a, dict))]
+                xs = sorted({x for t in tries
+                             if self.counted(t.get("usage")) or self.unread(t) or self.pos_cost(t.get("usage")) or not self.zero_ran(self.ran(t))
+                             for x in (self.ran(t) or [t.get("model")]) if isinstance(x, str) and x})
+                if xs:
+                    uses.append([s["time"], xs, s["route"] if isinstance(s.get("route"), str) and s["route"] else None])
+            s["usd"], m, why, by = self.step_usd(s, None)
+            s.pop("pricedAs", None)
+            s.pop("pricedBy", None)
+            s.pop("unpriced", None)
+            if s["usd"] is not None and m is not None:
+                s["pricedAs"] = m
+            if s["usd"] is not None and by:
+                s["pricedBy"] = by
+            s.pop("override", None)
+            if s["usd"] is not None and by and any(x in OVERRIDDEN for x in by):
+                s["override"] = True
+            if why:
+                s["unpriced"] = why
+            c = self.exact(s, m)
+            if c:
+                costs.append(c)
+        card["usd"] = self.total(steps)
+        if isinstance(card.get("live"), dict):
+            card["live"]["usd"] = self.usd(card["live"], models)[0]
+        return {"uses": uses, "costs": costs, "rest": any(s["usd"] is None and self.unread(s) and self.none_counted(s) for s in steps)}
+
+    def medians(self, costs):
+        """{(model, kind): (how many, their median dollars)} of the steps priced exactly from since on."""
+        by = {}
+        for t, m, k, d in costs:
+            if t >= self.since:
+                by.setdefault((m, k), []).append(d)
+        out = {}
+        for key, ds in by.items():
+            ds, h = sorted(ds), len(ds) // 2
+            out[key] = (len(ds), round(ds[h] if len(ds) % 2 else (ds[h - 1] + ds[h]) / 2, 4))
+        return out
+
+    def estimate_rest(self, card, med):
+        """The card's unread steps with no token counted priced, in place, at the median of med for their model and
+        kind, marked as an estimate; one with no median stays unpriced. Its usd is summed again. Its model is the one
+        its stats say ran it, when they name one (as exact() keeps the samples), else the one it asked for. The key is
+        the model its priced steps are under (usd()): the price row, through an alias; a model OpenCode ran
+        (opencode:<provider>/<model>) with no price row is priced at the dollars OpenCode reported, and is its own key."""
+        steps = [s for s in card.get("steps") or [] if isinstance(s, dict)]
+        for s in steps:
+            if s["usd"] is not None or not self.unread(s) or not self.none_counted(s):
+                continue
+            r = self.ran(s)
+            m = next(iter(r)) if r and len(r) == 1 else self.model(s, None)
+            k = known(m) or (m if isinstance(m, str) and m.startswith("opencode:") else None)
+            if k is None or (k, s.get("step")) not in med:
+                continue
+            n, d = med[(k, s.get("step"))]
+            s["usd"], s["pricedAs"], s["pricedBy"] = d, k, {k: {"usd": d, "tokens": 0}}
+            s["estimate"] = f"the median of {n} {s.get('step')} step{'' if n == 1 else 's'} priced at {k} since {self.since[:10]}"
+            s.pop("unpriced", None)
+        card["usd"] = self.total(steps)
+
+    def count(self, uses, seen):
+        for t, xs, r in uses:
+            if isinstance(self.since, str) and t >= self.since:
+                for x in xs:
+                    k, ways = seen.get(x, (0, set()))
+                    seen[x] = (k + 1, ways | ({r} if r else set()))
+
+
+def card_costs(part, kept=None):
     """Conveyor's cards priced: each finished session (build, fix, rebase), review (Codex too) and judge call (seats,
     judge, and split: the rows view makes a step of a judge or split line only when it has sec) at the list
     price of the model that ran it, from the token split its record line holds. A finished step is priced only at the
@@ -457,180 +735,6 @@ def card_costs(part, lines=None, kept=None, dest=None):
     <kept>.lanes, so the next call reads only the ones new or changed (lane_models).
     """
 
-    def ran(step):
-        st = step.get("stats") if isinstance(step.get("stats"), dict) else {}
-        # <synthetic> is the model Claude Code names on a message no model answered: no model ran, and it has no price.
-        # Lines written before sessionread.jq left it out still hold it.
-        by = st.get("byModel")
-        if isinstance(by, dict):
-            by = {m: v for m, v in by.items() if m != "<synthetic>"}
-            if by:
-                return by
-        ms = st.get("models")
-        ms = [m for m in ms if m != "<synthetic>"] if isinstance(ms, list) else None
-        if ms and len(ms) == 1 and isinstance(ms[0], str):
-            return {ms[0]: None}
-        return None
-
-    def model(step, models):
-        m = step.get("model")
-        if not isinstance(m, str) and models is not None:
-            m = models.get("codex" if step.get("step") == "review" else "claude")
-        return m if isinstance(m, str) and m else None
-
-    def nums(u, keys):
-        n = [u.get(k, 0) for k in keys] if isinstance(u, dict) else None
-        return None if n is None or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in n) else n
-
-    def split(n, p):
-        return (n[0] * p[0] + n[1] * write_rate(p) + n[2] * p[0] * 2 + n[3] * p[2] + n[4] * p[1]) / 1e6
-
-    def unread(step):
-        return isinstance(step.get("unread"), str) and step["unread"] != ""
-
-    def rnd(v):
-        return v if unrounded else round(v, 4)
-
-    def total(steps):
-        return None if any(s["usd"] is None for s in steps) else rnd(sum(s["usd"] for s in steps))
-
-    def counted(u):
-        return any(nums(u, ("input", "write", "write1h", "read", "output")) or ())
-
-    def pos_cost(u):
-        c = u.get("cost") if isinstance(u, dict) else None
-        return not isinstance(c, bool) and isinstance(c, (int, float)) and c > 0
-
-    def zero_ran(r):
-        if r is None:
-            return True
-        for v in r.values():
-            if v is None:
-                continue
-            k = nums(v, ("input", "write", "write1h", "read", "output"))
-            if k is None or any(k):
-                return False
-        return True
-
-    def zero_tokens(tk):
-        return (isinstance(tk, dict) and bool(tk)
-                and all(not isinstance(v, bool) and isinstance(v, (int, float)) and v == 0 for v in tk.values()))
-
-    def no_model(step, r):
-        st = step.get("stats")
-        by = st.get("byModel") if isinstance(st, dict) else None
-        ms = st.get("models") if isinstance(st, dict) else None
-        return (not step.get("model") and r is None
-                and (by is None or (isinstance(by, dict) and all(m == "<synthetic>" for m in by)))
-                and (ms is None or (isinstance(ms, list) and all(m == "<synthetic>" for m in ms))))
-
-    def none_counted(step):
-        """True when the step counted no token, of its own or in alsoUsed: only such a step takes a median
-        (estimate_rest). One that counted some and still has no price (its model has none, OpenCode reported no cost)
-        stays unpriced: a median would put a guess in place of the tokens it did count."""
-        also = step.get("alsoUsed") if isinstance(step.get("alsoUsed"), list) else []
-        return not counted(step.get("usage")) and not any(isinstance(a, dict) and counted(a.get("usage")) for a in also)
-
-    def step_usd(step, models):
-        """usd() of the step, with an unread step's alsoUsed ([{model, usage, stats}]: what an earlier try on another model
-        counted, or one that named other models that ran it: TRYFOLD, conveyor/lib/session.sh) added, each priced as
-        usd() prices every step, a review's as a build's: at the models that try said ran it (its stats), else the
-        model it asked for. So its estimate holds every token counted;
-        the model priced at is then the one that cost most."""
-        also = step.get("alsoUsed") if unread(step) and isinstance(step.get("alsoUsed"), list) else []
-        also = [a for a in also if isinstance(a, dict) and counted(a.get("usage"))]
-        if not also:
-            return usd(step, models)
-        d, m, why, by = usd(step, models) if counted(step.get("usage")) else (0, None, None, {})
-        if d is None:
-            return d, m, why, by
-        by = by or {}
-        for a in also:
-            x = usd({"step": step.get("step"), "model": a.get("model"), "usage": a.get("usage"), "stats": a.get("stats"),
-                     "time": step.get("time")}, None)
-            if x[0] is None:
-                return x
-            d = rnd(d + x[0])
-            for k, v in x[3].items():
-                p = by.setdefault(k, {"usd": 0, "tokens": 0})
-                p["usd"], p["tokens"] = rnd(p["usd"] + v["usd"]), p["tokens"] + v["tokens"]
-        return d, max(by, key=lambda k: by[k]["usd"]), None, by
-
-    def usd(step, models):
-        """(dollars, the model priced at, why it is unpriced, {model: {usd, tokens}}); dollars None when the step
-        cannot be priced. models: the models in force, for a running step only (None for a finished one)."""
-        u, r = step.get("usage"), ran(step)
-        if step.get("step") == "test":
-            return 0, None, None, None
-        # An unread step with tokens counted goes on, priced at them (an estimate: priced() marks it); with none, it
-        # waits for estimate_rest.
-        if unread(step) and not counted(u):
-            return None, None, f"its token usage could not be read: {step['unread'][:200]}", None
-        if step.get("ran") is False or (u is None and models is None and no_model(step, r) and zero_tokens(step.get("tokens"))):
-            return 0, None, None, None
-        if u is None:
-            return None, None, "no token split recorded (a step recorded before the split was)", None
-        n = nums(u, ("input", "write", "write1h", "read", "output"))
-        if n is None:
-            return None, None, "a token count is not a number", None
-        m = step.get("model")
-        # A non-unread step with zero tokens costs $0 regardless of model (e.g. a rejected or misspelled model slug);
-        # keep the normal path when all models are already known or OpenCode reported a positive cost.
-        if not any(n) and zero_ran(r) and not (isinstance(m, str) and m.startswith("opencode:") and pos_cost(u)):
-            opencode_unpriced = isinstance(m, str) and m.startswith("opencode:") and known(m) is None
-            if opencode_unpriced or (r is None and not (isinstance(m, str) and known(m) is not None)) \
-                    or (r is not None and any(known(x) is None for x in r)):
-                return 0, None, None, None
-        if isinstance(m, str) and m.startswith("opencode:") and known(m) is not None:
-            k = known(m)
-            d = rnd(split(n, rate_at(k, step.get("time"))))
-            return d, k, None, {k: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
-        if isinstance(m, str) and m.startswith("opencode:"):
-            c = u.get("cost")
-            if isinstance(c, bool) or not isinstance(c, (int, float)) or c < 0:
-                return None, None, "OpenCode reported no cost for it", None
-            d = rnd(c)
-            return d, m, None, {m: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
-        if r is not None:
-            bad = [m for m in r if known(m) is None]
-            if bad:
-                return None, None, f"no price for the model that ran it: {', '.join(str(m) for m in bad)}", None
-            if len(r) == 1:
-                m = known(next(iter(r)))
-                d = rnd(split(n, rate_at(m, step.get("time"))))
-                return d, m, None, {m: {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
-            parts, hours = {}, {}
-            for m, mu in r.items():
-                k = nums(mu, ("input", "write", "read", "output"))
-                if k is None:
-                    return None, None, f"a token count of {m} is not a number", None
-                h = mu.get("write1h") if isinstance(mu, dict) else None
-                if h is not None and (isinstance(h, bool) or not isinstance(h, (int, float)) or h < 0 or h > k[1]):
-                    return None, None, f"the 1-hour cache writes of {m} are not a count within its cache writes", None
-                if h is not None:
-                    hours[known(m)] = hours.get(known(m), 0) + h
-                parts[known(m)] = [a + b for a, b in zip(parts.get(known(m), [0, 0, 0, 0, 0]), [k[0], k[1], 0, k[2], k[3]])]
-            rest = n[2] - sum(hours.values())
-            if rest > 0:
-                who = [m for m in parts if m not in hours and parts[m][1] > 0]
-                if len(who) != 1:
-                    return None, None, "its 1-hour cache writes cannot be put to the model that wrote them", None
-                hours[who[0]] = rest
-            for m, h in hours.items():
-                h = min(h, parts[m][1])
-                parts[m][1] -= h
-                parts[m][2] += h
-            cost = {m: split(k, rate_at(m, step.get("time"))) for m, k in parts.items()}
-            by = {m: {"usd": rnd(cost[m]), "tokens": k[0] + k[1] + k[2] + k[4]} for m, k in parts.items()}
-            return rnd(sum(cost.values())), max(cost, key=cost.get), None, by
-        m = model(step, models)
-        if m is None:
-            return None, None, "no model recorded", None
-        if known(m) is None:
-            return None, None, f"no price for its model: {m}", None
-        d = rnd(split(n, rate_at(known(m), step.get("time"))))
-        return d, known(m), None, {known(m): {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
-
     _reset_builtins()
     table, aliases = {m: list(rate_at(m, None)) for m in PRICES}, dict(ALIASES)
     pack = part.pop("prices", None)
@@ -639,170 +743,21 @@ def card_costs(part, lines=None, kept=None, dest=None):
     part["table"], part["aliases"] = table, aliases
     part["names"] = {m: display(m) for m in [*table, *(pack if isinstance(pack, dict) else {})] if m}
     since, seen = part.pop("since", None), {}
+    pricing = _CardPricing(unrounded, since)
 
-    def exact(s, m):
-        """The step, priced at m, marked as an estimate when its usage was not read. Returns its [time, m, its kind,
-        its dollars] when it was priced exactly on m alone and counted tokens, for medians(); None when it was not.
-        A step that ran on more models is no sample of m (its dollars hold the others'), nor is one of no token (a
-        review that reused an earlier one's answer is priced at $0)."""
-        s.pop("estimate", None)
-        by = s.get("pricedBy") or {}
-        if s["usd"] is not None and unread(s):
-            s["estimate"] = "the tokens it counted, at its model's price"
-        elif s["usd"] is not None and m is not None and list(by) == [m] and by[m]["tokens"] > 0 and s.get("step") != "test" \
-                and isinstance(s.get("time"), str):
-            return [s["time"], m, s.get("step"), s["usd"]]
-        return None
-
-    def priced(card):
-        """The card priced, in place. Returns {uses: what seen counts of it: each step's [time, the models of its tries
-        that counted tokens, were unread, reported a positive cost, or had non-zero or unreadable stats.byModel tokens,
-        its route or None], of every time (count() keeps those of since or later); costs: each step priced exactly, [time,
-        the model it was priced at, its kind, its dollars], what estimate_rest takes its medians from; rest: whether a
-        step of it waits for estimate_rest}."""
-        uses, costs = [], []
-        steps = [s for s in card.get("steps") or [] if isinstance(s, dict)]
-        models = card.get("models") if isinstance(card.get("models"), dict) else {}
-        for s in steps:
-            if s.get("step") != "test" and isinstance(s.get("time"), str):
-                # Each try's models: an earlier try kept in alsoUsed (TRYFOLD) ran the step too.
-                tries = [s, *(a for a in (s.get("alsoUsed") if isinstance(s.get("alsoUsed"), list) else []) if isinstance(a, dict))]
-                xs = sorted({x for t in tries
-                             if counted(t.get("usage")) or unread(t) or pos_cost(t.get("usage")) or not zero_ran(ran(t))
-                             for x in (ran(t) or [t.get("model")]) if isinstance(x, str) and x})
-                if xs:
-                    uses.append([s["time"], xs, s["route"] if isinstance(s.get("route"), str) and s["route"] else None])
-            s["usd"], m, why, by = step_usd(s, None)
-            s.pop("pricedAs", None)
-            s.pop("pricedBy", None)
-            s.pop("unpriced", None)
-            if s["usd"] is not None and m is not None:
-                s["pricedAs"] = m
-            if s["usd"] is not None and by:
-                s["pricedBy"] = by
-            s.pop("override", None)
-            if s["usd"] is not None and by and any(x in OVERRIDDEN for x in by):
-                s["override"] = True
-            if why:
-                s["unpriced"] = why
-            c = exact(s, m)
-            if c:
-                costs.append(c)
-        card["usd"] = total(steps)
-        if isinstance(card.get("live"), dict):
-            card["live"]["usd"] = usd(card["live"], models)[0]
-        return {"uses": uses, "costs": costs, "rest": any(s["usd"] is None and unread(s) and none_counted(s) for s in steps)}
-
-    def medians(costs):
-        """{(model, kind): (how many, their median dollars)} of the steps priced exactly from since on."""
-        by = {}
-        for t, m, k, d in costs:
-            if t >= since:
-                by.setdefault((m, k), []).append(d)
-        out = {}
-        for key, ds in by.items():
-            ds, h = sorted(ds), len(ds) // 2
-            out[key] = (len(ds), round(ds[h] if len(ds) % 2 else (ds[h - 1] + ds[h]) / 2, 4))
-        return out
-
-    def estimate_rest(card, med):
-        """The card's unread steps with no token counted priced, in place, at the median of med for their model and
-        kind, marked as an estimate; one with no median stays unpriced. Its usd is summed again. Its model is the one
-        its stats say ran it, when they name one (as exact() keeps the samples), else the one it asked for. The key is
-        the model its priced steps are under (usd()): the price row, through an alias; a model OpenCode ran
-        (opencode:<provider>/<model>) with no price row is priced at the dollars OpenCode reported, and is its own key."""
-        steps = [s for s in card.get("steps") or [] if isinstance(s, dict)]
-        for s in steps:
-            if s["usd"] is not None or not unread(s) or not none_counted(s):
-                continue
-            r = ran(s)
-            m = next(iter(r)) if r and len(r) == 1 else model(s, None)
-            k = known(m) or (m if isinstance(m, str) and m.startswith("opencode:") else None)
-            if k is None or (k, s.get("step")) not in med:
-                continue
-            n, d = med[(k, s.get("step"))]
-            s["usd"], s["pricedAs"], s["pricedBy"] = d, k, {k: {"usd": d, "tokens": 0}}
-            s["estimate"] = f"the median of {n} {s.get('step')} step{'' if n == 1 else 's'} priced at {k} since {since[:10]}"
-            s.pop("unpriced", None)
-        card["usd"] = total(steps)
-
-    def count(uses):
-        for t, xs, r in uses:
-            if isinstance(since, str) and t >= since:
-                for x in xs:
-                    k, ways = seen.get(x, (0, set()))
-                    seen[x] = (k + 1, ways | ({r} if r else set()))
-
-    if lines is None:
-        got = [(card, priced(card)) for card in part["cards"]]
-        for _, g in got:
-            count(g["uses"])
-        if isinstance(since, str):
-            med = medians([c for _, g in got for c in g["costs"]])
-            for card, g in got:
-                if g["rest"]:
-                    estimate_rest(card, med)
+    # The snapshot keeps exact prices with the card's metrics. Always refresh moving estimates below.
+    if kept is None:
+        got = [(card, pricing.priced(card)) for card in part["cards"]]
     else:
-        # A card's line priced before, under the same prices and this same script (its own text and its parts',
-        # PARTS), is taken from <kept> as it was priced: only the cards whose line is new or changed are read and
-        # priced. The summary is a line `<key> <sha256 of the rest>`, then a line `<sha256 of the card's line>\t<the
-        # card priced>\t<what priced() returned of it>` for each card of the last call; any other summary is not used.
-        chunks = []
-        for p in (_usage._MAIN_FILE, *_usage.PARTS):
-            with open(p, "rb") as f:
-                chunks.append(f.read())
-        code = b"".join(chunks)
-        key = hashlib.sha256(json.dumps([pack, hashlib.sha256(code).hexdigest()], sort_keys=True).encode()).hexdigest()
-        was = {}
-        try:
-            with open(kept, "rb") as f:
-                head, body = f.readline().split(), f.read()
-            if head == [key.encode(), hashlib.sha256(body).hexdigest().encode()]:
-                for ln in body.decode("ascii").split("\n")[:-1]:
-                    h, p, u = ln.split("\t")
-                    was[h] = (p, json.loads(u))
-        except (OSError, ValueError):
-            was = {}
-        now, out, hs, had = {}, [], [], len(was)
-        with open(lines, "rb") as f:
-            for ln in f:
-                ln = ln.rstrip(b"\n")
-                if not ln:
-                    continue
-                h = hashlib.sha256(ln).hexdigest()
-                if h not in was:
-                    card = json.loads(ln)
-                    uses = priced(card)
-                    was[h] = (json.dumps(card, separators=(",", ":")), uses)
-                now[h] = was[h]
-                out.append(was[h][0])
-                hs.append(h)
-                count(was[h][1]["uses"])
-        # The estimates from the medians are made at each call, over the kept pricing: the medians move with the steps
-        # of the last 30 days, so a card priced by one is never kept so.
-        if isinstance(since, str):
-            med = medians([c for _, g in now.values() for c in g["costs"]])
-            for i, (p, g) in enumerate(now[h] for h in hs):
-                if g["rest"]:
-                    card = json.loads(p)
-                    estimate_rest(card, med)
-                    out[i] = json.dumps(card, separators=(",", ":"))
-        with open(dest, "w", encoding="utf-8") as f:
-            f.write("".join(o + "\n" for o in out))
-        # The summary is written again only when a card's line is new, changed or gone (or the summary was not used),
-        # through a file of its own and one rename: a call beside this one never reads half of it.
-        if not len(was) == had == len(now):
-            body = "".join(f"{h}\t{p}\t{json.dumps(u, separators=(',', ':'))}\n" for h, (p, u) in now.items()).encode()
-            tmp = f"{kept}.{os.getpid()}"
-            try:
-                with open(tmp, "wb") as f:
-                    f.write(f"{key} {hashlib.sha256(body).hexdigest()}\n".encode() + body)
-                os.replace(tmp, kept)
-            except OSError:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
+        got = [(card, kept.price(card, pricing.priced)) for card in part["cards"]]
+        kept = kept.path
+    for _, g in got:
+        pricing.count(g["uses"], seen)
+    if isinstance(since, str):
+        med = pricing.medians([c for _, g in got for c in g["costs"]])
+        for card, g in got:
+            if g["rest"]:
+                pricing.estimate_rest(card, med)
     research, steps = part.pop("research", None), set(seen)
     if kept:
         # <kept>.lanes names transcripts: lane_models writes it only when something is new, and a part with no research
