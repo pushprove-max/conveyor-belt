@@ -452,6 +452,8 @@ card's test runs. The same run moves each line of `turns.jsonl` and `overlap.jso
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
+The snapshot keeps a summary of the archived cards in `cards.jsonl.archive` beside `cards.jsonl`.
+If a whole review arrives after a card went to the archive, the snapshot reads that card's lines from the summary.
 
 The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
 that is not a whole record goes to `quarantined.jsonl` in the state folder, and Health names it. This is a line that

@@ -932,8 +932,7 @@ class OpenCards(unittest.TestCase):
                 g.write(gzip.compress(b'{"card":"c8","was":{"card":"c6","step":"picked"}}\n'))
             with open(os.path.join(a, "ended.jsonl"), "a", encoding="utf-8") as g:
                 g.write(rec("c6", "landed", h="08") + "\n")
-            st = os.stat(p10)
-            noted = [(p10, st.st_size, st.st_ino)]
+            noted = [records.archstat(p10)]
             written, err = [], io.StringIO()
             with mock.patch.object(records, "ask", side_effect=lambda st, qs: [list(files[x[1][0]]) for x in qs]), \
                     mock.patch.object(records, "waited", lambda *_: contextlib.nullcontext()), \
@@ -969,15 +968,14 @@ class OpenCards(unittest.TestCase):
             p = os.path.join(d, "cards-2026-11.jsonl.gz")
             with open(p, "wb") as g:
                 g.write(gzip.compress((c1 + "\n").encode()))
-            st = os.stat(p)
-            noted = [(p, st.st_size, st.st_ino)]
+            noted = [rowsio.archstat(p)]
             with open(p, "ab") as g:
                 g.write(gzip.compress((c2 + "\n").encode()))
             self.assertEqual(rowsio.archived(noted, [c2]), [c1], "an appended member was read past the noted size")
             with open(p + ".qput", "wb") as g:
                 g.write(gzip.compress((c1 + "\n" + c2 + "\n").encode()))
             os.replace(p + ".qput", p)
-            self.assertNotEqual(os.stat(p).st_ino, st.st_ino)
+            self.assertNotEqual(os.stat(p).st_ino, noted[0][2])
             self.assertEqual(rowsio.archived(noted, [c2]), [c1], "a line of the copy's live records was read again from the archive")
             self.assertEqual(rowsio.archived(noted, []), [c1, c2])
 

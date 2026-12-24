@@ -8,10 +8,14 @@ import contextlib
 import gzip
 import os
 import subprocess
+import sys
 
-from .. import rowsview, views
+from .. import nofollow, rowsview, schema, views
+from ..tables import flushed
+from . import runskept
 from .facts import readtext
 from .jqv import alt, enc, g, loads
+from .records import archstat
 from .release import cksum
 
 
@@ -121,7 +125,7 @@ def archived(archat, live):
     after the copy moved that card's lines there, and a record of it put back goes among them (timeplace()); read,
     they would give the card a second row. Its lines before that one were archived before the copy, and stay."""
     out, held = [], None
-    for p, s, i in archat:
+    for p, s, i, _ in archat:
         with open(p, "rb") as fh:
             same = os.fstat(fh.fileno()).st_ino == i
             data = fh.read(s) if same else fh.read()
@@ -193,7 +197,67 @@ def judgedline(lines):
     return out
 
 
-def archrows(archat, c, live, current):
+def archfold(lines, c):
+    """Group the original bytes in fold order so even interleaved cards need just one read each."""
+    data = [(x + "\n").encode() for x in lines if x.strip()]
+    parsed = views.records(b"".join(data))
+    groups = {}
+    for record, raw in zip(parsed, data):
+        if record.get("step") != "push":
+            groups.setdefault(record.get("card"), bytearray()).extend(raw)
+    return rowsview.rows(parsed, c), groups
+
+
+def archsummary(f, archat, c, live, whole):
+    """Read the index and the selected ranges from one open file, even if another build replaces it."""
+    from . import linesum  # linesum imports the live row reader.
+
+    path = f.state + ".archive"
+    # A replacement needs movedout() with this copy's live lines. Never share that result.
+    key = None
+    if archat == [archstat(p) for p, *_ in archat]:
+        code = linesum._code(sys.modules[__name__], rowsview, views, schema).hexdigest()
+        key = linesum.sha(enc([archat, rowskey(f, c), runskept.code(), code]).encode())
+        try:
+            with open(path, "rb") as src:
+                if src.readline().strip() == key.encode():
+                    digest = src.readline().strip()
+                    meta = src.readline()
+                    if linesum.sha(meta).encode() != digest:
+                        raise ValueError(f"{path}: archive index checksum mismatch")
+                    arch, pushes, judged, index = loads(meta.decode())
+                    start = src.tell()
+                    selected = {}
+                    for card in whole.intersection(index):
+                        offset, size, checksum = index[card]
+                        src.seek(start + offset)
+                        raw = src.read(size)
+                        if linesum.sha(raw) != checksum:
+                            raise ValueError(f"{path}: archive checksum mismatch for {card}")
+                        selected[card] = raw
+                    return arch, pushes, judged, selected
+        except FileNotFoundError:
+            pass
+
+    lines = archived(archat, live)
+    arch, groups = archfold(lines, c)
+    pushes, judged = archpush(lines), judgedline(lines)
+    if key is not None and archat == [archstat(p) for p, *_ in archat]:
+        index, offset = {}, 0
+        for card, raw in groups.items():
+            index[card] = [offset, len(raw), linesum.sha(raw)]
+            offset += len(raw)
+        meta = (enc([arch, pushes, judged, index]) + "\n").encode()
+        header = f"{key}\n{linesum.sha(meta)}\n".encode()
+        with nofollow.directory(os.path.dirname(os.path.abspath(path))) as directory:
+            nofollow.replace_atomic(directory, os.path.basename(path), b"".join([header, meta, *groups.values()]), sync=flushed)
+        for suffix in (".archrows", ".archpushes", ".archjudged"):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(f.state + suffix)
+    return arch, pushes, judged, {card: groups[card] for card in whole.intersection(groups)}
+
+
+def archrows(f, archat, c, live, current):
     """Return the joined rows, archived pushes and archived judged lines.
 
     live holds the copy's record lines. current holds the live rows included in the
@@ -201,24 +265,21 @@ def archrows(archat, c, live, current):
     """
     if not archat:
         return current, [], []
-    lines = archived(archat, live)
-    return archjoin(lines, live, current, c), archpush(lines), judgedline(lines)
+    whole = {r["card"] for r in current if r.get("step") == "whole"}
+    arch, pushes, judged, selected = archsummary(f, archat, c, live, whole)
+    return archjoin(arch, live, current, c, selected), pushes, judged
 
 
-def archjoin(lines, records, live, c):
+def archjoin(arch, records, live, c, whole):
     """ARCHJOIN: [the archived cards' rows, the live rows] as one list, the archived ones first; a split part shut as
     done on main after its lines went to the archive is one row."""
     # A whole review may be the first live line of an archived parent. Fold it after the landing so its
     # time, usage and log are the same as if both lines were still live.
-    whole = {r["card"] for r in live if r.get("step") == "whole"}
     if whole:
-        archived_lines = views.records("\n".join(lines).encode())
-        whole.intersection_update(x.get("card") for x in archived_lines)
-        if whole:
-            archived_lines.extend(x for x in views.records("\n".join(records).encode()) if x.get("card") in whole)
-        arch = rowsview.rows(archived_lines, c)
-    else:
-        arch = rows(lines, c)
+        archived_lines = views.records(b"".join(whole.values()))
+        archived_lines.extend(x for x in views.records("\n".join(records).encode()) if x.get("card") in whole)
+        changed = {r["card"]: r for r in rowsview.rows(archived_lines, c)}
+        arch = [changed.get(r["card"], r) for r in arch]
     dm = {r["card"]: r for r in live if r.get("step") == "landed" and r.get("sha") == ""}
     ac = {r["card"] for r in arch}
     out = []
