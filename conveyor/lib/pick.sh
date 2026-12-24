@@ -240,7 +240,7 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
   jq -c \
     --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson fix "$fix" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" "$TAREDFIX"'select(all($own[] | select(IN($fix[])); $lv[0][.].mainWait? != null)) | ([$own[] | $lv[0][.].mainWait.cases[]? | strings
     | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(redtest($f))] as $tc
-    | ([$had | splits("\n") | fromjson? | objects | .card | strings] | INDEX(.)) as $lines
+    | ([$had | split("\n")[] | fromjson? | objects | .card | strings] | INDEX(.)) as $lines
     | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null))
     | select(any($tc[]; (.held | not) and (.card == null or ($h and (.card | strings | $lines[.] == null))))) | $f' "$TACARDS" 2>/dev/null
 }
