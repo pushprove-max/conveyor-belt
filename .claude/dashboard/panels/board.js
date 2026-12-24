@@ -115,14 +115,22 @@
     const you = issues(x.reasons).find((r) => r && r.kind === 'you') || { kind: 'you' };
     return mine.has(x.issue) ? [you].concat(base) : base;
   }
+  // Search needs both held lists. Queue also merges the other columns before it applies control answers.
+  function heldIssues(d, others = []) {
+    const by = new Map();
+    issues(d.open?.held).concat(issues(d.held), others).forEach((x) => {
+      if (x) by.set(x.issue, Object.assign({}, by.get(x.issue), x));
+    });
+    return by;
+  }
+  window.DASH_APP.heldIssues = heldIssues;
   // Held, Queue and Waits as the record says. A card is in Held while anything holds it; the snapshot may list one
   // under several parts, and it is shown once. One a control answer moved between Held and Queue since the snapshot
   // came to its column when the host answered that move (S.moved; none when not known), even one moved back: not when
   // the snapshot saw it in a column, nor when a later answer moved another card.
   function lanesOf({ d, ctl: c, ctlAt, moved, issuesNow: nowLine }) {
     if (!d.queue || !d.held) return { held: d.held ? d.held.map((x) => Object.assign({ reasons: [{ kind: 'you' }] }, x)) : null, queue: d.queue || null, waits: [] };
-    const by = new Map();
-    issues(d.open && d.open.held).concat(d.held, d.queue, issues(d.waits), issues(d.skipped)).forEach((x) => by.set(x.issue, Object.assign({}, by.get(x.issue), x)));
+    const by = heldIssues(d, d.queue.concat(issues(d.waits), issues(d.skipped)));
     const own = new Set(issues(d.held).map((x) => x.issue).concat(issues((d.control || {}).held))), mine = c ? new Set(issues(c.held)) : new Set(own);
     applyIssuesNow(d, by, mine, c, ctlAt, nowLine);
     const all = Array.from(by.values());

@@ -1069,8 +1069,10 @@ On the right of the strip:
   number, or a name such as **Main is red** for a card with no issue) or its title across **On the Belt**, **Needs
   you**, **Queue**, **Held** and **Landed Today**. Queries like `#42` or `42` put matching cards ahead of other
   labels. Select a **Needs you** card to open the Action Dock and focus it, a **Queue** or **Held** issue to open
-  **Queue › Held & Queued** and focus it (filtering the column if it is hidden), or a **Landed Today** card to open
-  **Live Floor › Landed Today** and its Card Inspector. You can also run quick actions: pause or resume the steered
+  **Queue › Held & Queued** and its Issue Inspector, or a **Landed Today** card to open
+  **Live Floor › Landed Today** and its Card Inspector. Search includes issues held by labels and rules.
+  If a card landed today and its issue is still held, search shows both results.
+  Queue clears filters and opens closed groups as needed to show the issue. You can also run quick actions: pause or resume the steered
   project (or all projects) with an **Undo** toast, jump to **Push landed** on **Push & Checks** with focus on its
   confirm button (no push runs on one press), switch project scope, open a Foreman, Fast lane or Research lane
   terminal when terminals are enabled, open **Pulse** in a new tab, toggle the theme or density, or open **Account**.

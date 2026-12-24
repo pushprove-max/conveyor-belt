@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   const NARROW_PX = 960;
-  let S, num, issues, PART, elOf, hold, release, shift, button, draw,
+  let S, num, issues, PART, elOf, hold, release, shift, button, draw, revealCard,
     unshaped, rows, projectOf, seats, seatSummary, chipsOf, splitChip, splitHold, sliceList, heldWhy,
     depList, depForm, startable, startNow, changeView, rulesLink, waitingChip, movesOf, metaChip,
     heldChip, queueStatusTags, statusNotices, slicesOf;
@@ -321,6 +321,7 @@
     S.selected = entry.item.issue;
     const el = elOf(PART);
     draw(PART);
+    if (!from && el) from = revealCard(S.selected, entry.col);
     if (window.CT_OVERLAYS && el && isNarrow(el)) {
       const d = ensureDrawer();
       const title = d.querySelector('.sheet-head h2');
@@ -339,7 +340,7 @@
   }
 
   window.DASH_APP.part('board-inspector', function (shared) {
-    ({ S, num, issues, PART, elOf, hold, release, shift, button, draw,
+    ({ S, num, issues, PART, elOf, hold, release, shift, button, draw, revealCard,
       unshaped, rows, projectOf, seats, seatSummary, chipsOf, splitChip, splitHold, sliceList, heldWhy,
       depList, depForm, startable, startNow, changeView, rulesLink, waitingChip, movesOf, metaChip,
       heldChip, queueStatusTags, statusNotices, slicesOf } = shared);
