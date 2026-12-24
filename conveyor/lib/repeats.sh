@@ -63,7 +63,7 @@ repeatstate() { gh_run --timeout 20 issue view "$1" --json state,closedAt 2>/dev
 repeatown() {
   local p o
   p=$(manifestrepo 2>/dev/null) && o=$(git -C "$MAIN" remote get-url origin 2>/dev/null) || return 1
-  p=$(ghparse "$p") && o=$(ghparse "$o") && [ "${p,,}" = "${o,,}" ]
+  ghparse "$p" '' p && ghparse "$o" '' o && [ "${p,,}" = "${o,,}" ]
 }
 # The signature's note is in <plugin-bugs.md>: a line "- ... · Repeated block: <sig> (<n> cards in ...", as repeatnote() writes it.
 # REPEATNOTEAT is then the first such line's first word after "- ": the time its project wrote it.

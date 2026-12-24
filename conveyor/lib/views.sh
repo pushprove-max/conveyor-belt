@@ -256,7 +256,7 @@ cards() {
   jqran mj metrics.jq && check && out=$(rows | jq -c "$mj"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
        open: (map(select(.result == "")) | length), cards: map(select(.result == "" or (.stepAt | fromdate) > now - 86400) | del(.x))}') || return 1
   models=$(inforce)
-  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) && url=$(ghparse "$url") && url="https://${url%%$'\t'*}/${url#*$'\t'}" || url=''
+  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) && ghparse "$url" '' url && url="https://${url%%$'\t'*}/${url#*$'\t'}" || url=''
   for n in $(jq -r '.cards[] | select(.result == "" and .title == "") | .issue' <<<"$out"); do
     t=$(gh_run --timeout 5 issue view "$n" --json title 2>/dev/null | jq -r '.title // "" | .[0:200]' 2>/dev/null) && [ -n "$t" ] || continue
     titles=$(jq -c --arg n "$n" --arg t "$t" '.[$n] = $t' <<<"$titles")

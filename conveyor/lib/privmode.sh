@@ -14,7 +14,7 @@ privrepo() {
   local u m=${REMOTE:-} h=''
   [ -n "$m" ] || packget remote m || m=''
   u=$(git -C "$MAIN" remote get-url "$m" 2>/dev/null) || u=$m
-  if h=$(ghpackhost) && [ "$(ghurlhost "$u" "$h" 2>/dev/null)" = "$h" ]; then
+  if ghpackhost h && [ "$(ghurlhost "$u" "$h" 2>/dev/null)" = "$h" ]; then
     ghslug "$u" "$h" && return 0
   fi
   u=${u%/}; printf '%s\n' "${u%.git}"
@@ -41,7 +41,7 @@ GHSWITCH=${GHSWITCH//$'\n'/ }
 # repository's. Bug: from a private project, a write to a public repository posted its text unchecked.
 privhere() { # <repo> <command> <gh arguments>
   local t=$1 c=$2 a p h gh u m=${REMOTE:-} i k val ended='' skip=''; shift 2
-  h=$(ghpackhost) || return 1
+  ghpackhost h || return 1
   gh=${GH_HOST:-$h}; gh=${gh,,}
   [ "$gh" = "$h" ] || return 1
   [ -n "$m" ] || packget remote m || m=''
