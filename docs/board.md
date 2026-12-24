@@ -1437,8 +1437,12 @@ tokens, or "No price (not listed)". Click **Run Optional Review**.
 The drawer stays open to show progress and findings. The start message clears when the Board sees that round
 or a later one for the same plan.
 Below the document title, you can see who is reviewing the plan, check the elapsed time or click **Stop review**.
-When the review ends, the document and the review button show how many findings are still open out of the total.
-**Stale** means you need a new review. A decision, note, mockup or accepted finding makes the last review stale. An edit or a new draft that changes the saved plan or issue batch also makes it stale. If the review failed or stopped, the document shows the reason.
+When the round ends as **done**, the document and the review button show the total number of findings and how many are still open.
+The drawer shows how many reviewers answered and why each failed or skipped seat gave no answer.
+If no reviewer answers, the round is marked **failed**. The drawer shows how many open P0 findings from the
+last completed round still block filing.
+The document shows a reason for a failed or stopped round only if Conveyor recorded one for the round itself.
+**Stale** means you need a new review. A decision, note, mockup or accepted finding makes the last review stale. An edit or a new draft that changes the saved plan or issue batch also makes it stale.
 Click **Open review** to see the findings or try again.
 P0 and P1 badges are red, P2 is amber and P3 is muted. Finding details render as formatted Markdown. Hover over a finding to highlight the tasks it quotes.
 

@@ -1346,6 +1346,12 @@ test('planActivitySummary, planActivityItems and planCompletedRuns format live a
   const draftPrev = { id: 'fedcba987654', title: 'Draft plan', run: 3, draftRun: 3, state: 'running', live: { kind: 'chat', run: 3 } };
   const stopPrev = { id: 'aaaaaaaaaaaa', title: 'Stopped', run: 1, state: 'running', live: { kind: 'chat', run: 1 } };
   const revPrev = { id: 'bbbbbbbbbbbb', title: 'Reviewed', run: 1, state: 'done', round: { round: 2, state: 'running' } };
+  // Older zero-answer rounds were saved as done and could announce a successful review.
+  const legacy = { ...revPrev, round: { round: 2, state: 'done', consensus: { ok: 0 }, key: { planRev: 1 }, seats: [] } };
+  assert.equal(RV.roundOf(legacy).round.state, 'failed');
+  const [notice] = CT.planCompletedRuns([revPrev], [legacy]);
+  assert.equal(notice.tone, 'bad');
+  assert.match(notice.message, /review failed/);
   const trashPrev = { id: 'cccccccccccc', title: 'Trashed', run: 1, state: 'running', live: { kind: 'start', run: 1 } };
   const doneList = [
     { ...base, state: 'done', live: null },

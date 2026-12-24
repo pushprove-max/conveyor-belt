@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases, cssAt } from './dashboard-view.helpers.mjs';
+import { deliver, settle, seen, full, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -66,6 +66,38 @@ test('Stop review must name the running round and disappear after it ends', asyn
   await settle(); await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 2, rev: PLAN.planRev } }]);
   assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
+});
+
+test('a failed refresh keeps prior P0 blockers and seat errors visible without announcing review ready', async () => {
+  const running = { ...ROUND, round: 2, state: 'running', findings: [], previousP0: 2,
+    seats: ROUND.seats.slice(0, 2).map((s) => ({ ...s, status: 'running', reason: null })) };
+  const plan = { ...PLAN, saved: { ...PLAN.saved, review: false }, round: running };
+  const w = await page(plan);
+  $(w, '#plan-document').click();
+  await settle();
+  $(w, '#btn-open-drawer').click();
+  const results = () => $(w, '.plan-review-drawer[open] #drawer-results').textContent;
+  async function update(next) {
+    w.plansReply = () => ({ ok: true, status: 200, json: async () => [next] });
+    seen(w, false);
+    seen(w, true);
+    await settle(); await settle();
+  }
+  await update({ ...plan, round: { ...running, state: 'failed', consensus: { ok: 0, of: 2, failed: 2 },
+    seats: [seat(1, 'reviewer', 'architecture', 'failed', 'timed out'), ROUND.seats[1]] } });
+  assert.match(results(), /Review failed · 0 of 2 reviewers answered/);
+  assert.match(results(), /Reviewer 1 \(architecture\) failed: timed out/);
+  assert.match(results(), /Reviewer 2 \(security\) failed: exit 1: 429 Too Many Requests/);
+  assert.match(results(), /2 open P0 findings.*block filing/);
+  assert.doesNotMatch(results(), /Reviewed by|\b0 findings/);
+  const toast = $(w, '.toast-stack').textContent;
+  assert.match(toast, /review failed/);
+  assert.doesNotMatch(toast, /review ready/);
+  await update({ ...PLAN, round: { ...ROUND, round: 3 } });
+  assert.match(results(), /1 of 3 reviewers answered/);
+  assert.match(results(), /429 Too Many Requests/);
+  assert.match(results(), /skipped: no lens/);
+  assert.doesNotMatch(results(), /block filing|timed out/);
 });
 
 test('the start banner survives a lagging list but disappears when the open drawer shows the running review', async () => {

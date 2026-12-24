@@ -927,19 +927,21 @@
       stage: kind === 'draft' || kind === 'mockup' ? 'document' : 2,
     };
   }
+  // Older rounds could say done even when no reviewer answered.
+  const planReviewState = (r) => r.state === 'done' && r.consensus?.ok === 0 ? 'failed' : r.state;
   function planCompletedReview(prev, next, title) {
     if (!obj(prev.round) || prev.round.state !== 'running') return null;
     const nextRev = obj(next.round) ? next.round : null;
     if (!nextRev || nextRev.state === 'running' || nextRev.state === 'stopped') return null;
-    const done = nextRev.state === 'done';
+    const state = planReviewState(nextRev), done = state === 'done';
     return {
       id: next.id,
       run: Number.isInteger(nextRev.round) ? nextRev.round : (prev.round.round || 0),
       kind: 'review',
-      state: nextRev.state || '',
+      state: state || '',
       title,
       tone: done ? 'ok' : 'bad',
-      message: `Plan "${title}" ${done ? 'review ready' : `review ${nextRev.state || 'ended'}`}`,
+      message: `Plan "${title}" ${done ? 'review ready' : `review ${state || 'ended'}`}`,
       stage: 'document',
     };
   }
@@ -994,5 +996,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, droppedCount, weekly, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
-    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
+    planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();
