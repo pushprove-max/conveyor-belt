@@ -353,6 +353,9 @@ for c in "echo 'gh issue create'" 'printf "%s\n" "gh issue create" | cat' \
   $'cat > "$TMPDIR/b.md" <<\'EOF\'\ngh issue create\nEOF' \
   $'cd x && cat > b.md <<\'EOF\'\ngh issue create\nEOF' \
   $'mkdir -p d\ncat > d/b.md <<\'EOF\'\ngh issue create\nEOF' \
+  $'cat > a.md <<\'EOF\'\ntext\nEOF\ncat > b.md <<\'EOF\'\ngh issue create\nEOF' \
+  $'git commit -m "$(cat <<\'EOF\'\nfix: stop gh issue create refusals\nEOF\n)"' \
+  $'git commit -m "$(cat <<\'EOF\'\ngh issue create\nEOF\n)" && git status' \
   $'tee out <<\'EOF\'\n$(gh issue create)\nEOF' \
   $'foreman.sh ask alpha foreman check-issue <<EOF\ngh issue create --title x --body-file b.md\nEOF'; do
   allowed "$c"
@@ -372,7 +375,20 @@ for c in "ssh host" "source /dev/stdin" ". /dev/stdin"; do
   filing "$c"
   strict "$c" || fail "strict missed a shell reading stdin; command: $c"
 done
+# A separator hid the enclosing runner. A quoted redirect also hid the filing after the closing quote.
+local file='gh issue create --title x --body-file b.md'
 for c in "eval 'gh issue create'" 'echo "$(gh issue create)"' "printf '%s' 'gh issue create' | cat | bash" \
+  $'while read -r l; do eval "$l"; done <<\'EOF\'\n'"$file"$'\nEOF' \
+  $'{\ncat <<\'EOF\'\n'"$file"$'\nEOF\n} | bash' \
+  $'eval "$(\ncat <<\'EOF\'\n'"$file"$'\nEOF\n)"' \
+  $'echo \'\ncat <<"EOF"\n\'; '"$file" \
+  $'git commit -m \'\ncat <<"EOF"\n\'; '"$file" \
+  $'git commit -m "$(cat <<\'EOF\'\ntext\nEOF\n)" && echo \'\ncat <<"true"\n\'; '"$file"$'\ntrue' \
+  "while true; do :; echo 'gh issue create'; done | bash" \
+  "if true; then :; echo 'gh issue create'; fi | bash" \
+  "{ cd x; echo '$file'; } | bash" "{ cd x; printf '%s' '$file'; } | bash" \
+  "bash <(true; echo 'gh issue create')" \
+  "eval \$(true; echo 'gh issue create')" \
   "echo 'gh issue create' | ssh host" "echo 'issue create' | xargs gh" \
   'echo "gh issue create" | while read -r l; do eval "$l"; done' \
   "printf 'gh issue create' | { cat; } | bash" $'echo "gh issue create" | \nbash' \

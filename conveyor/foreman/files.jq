@@ -350,21 +350,43 @@ def doc_args: "(?>[ \\t]+\(redir_target)|[ \\t]*\(redir_op)[ \\t]*((\(lch)|\(dva
 # Only a simple filter ends the search for a runner safely. A loop or group can run input after a separator.
 def text_filter: "[ \\t]*(cat|tee|head|tail|wc|sort|uniq|tr|cut|grep|rg|jq|sed|awk)\(doc_args)[ \\t]*";
 def text_pipe: "([ \\t]*\\|\(text_filter))*[ \\t]*";
-# Keep the command, delimiter and later commands. An unquoted body can run substitutions or join lines.
-def textdoc: split("\n") as $l
-  | (first(range(0; $l | length) | select($l[.] | contains("<<"))) // null) as $n
+# A separator inside a group need not end a pipeline. Track closers so a finished group
+# cannot make an unrelated draft or printed example look executable.
+def scoped_tokens:
+  {"(": ")", "{": "}", "`": "`", while: "done", until: "done", for: "done",
+   select: "done", if: "fi", case: "esac"} as $close
+  | [foreach qtokens[] as $t ({stack: []};
+      .grouped = (.stack != [])
+      | reduce ($t.c | sh_parts | map(if .k == "u" then .v else "_" end) | join("")
+                | scan("[()`]|(?:^|(?<=[({]))\\s*(?:(?:do|then|else|elif|!)\\s+)*\\K(?:[{}]|while|until|for|select|if|case|done|fi|esac)(?=\\s|$)")) as $word (.;
+          if .stack[-1] == $word then .stack |= .[:-1]
+          elif $close[$word] then .stack += [$close[$word]]
+          else . end);
+      $t + {grouped})];
+# Start at a command boundary outside quotes. Only a literal commit message may wrap the cat in "$(...)".
+def textdoc:
+  scoped_tokens as $ts
+  | (first(range(0; $ts | length) | select($ts[.].c | contains("<<"))) // null) as $n
   | if $n == null then . else
-    ($l[$n] | qtokens | until(length == 0 or (.[0].c | contains("<<")); .[1:]) | map(.c + .s) | join("")) as $line
-    | ($line | capture("^[ \\t]*\(lch)+\(doc_args)[ \\t]*<<(?<t>-?)[ \\t]*(?<q>['\"]?)(?<w>[\\w.-]+)\\k<q>\(doc_args)\(text_pipe)$") // null) as $h
-    | if $h == null or ($line | strip_quotes | test(shell_word)) then . else
-      ($l[$n+1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w]) // ($l | length)) as $i
-      | if $h.q == "" and ($l[$n+1:($n+$i+1)] | any(test("\\$\\(|\u0060|\\\\$"))) then .
-        else ($l[:$n+1] + $l[$n+$i+1:]) | join("\n") end
+    ($ts[:$n] | map(.c + .s) | join("")) as $before
+    | ($ts[$n:] | map(.c + .s) | join("") | split("\n")) as $l
+    | "(?<msg>git[ \\t]+commit[ \\t]+-m[ \\t]+\"\\$\\(cat)" as $message
+    | ($l[0] | capture("\\A[ \\t]*(?:\($message)|(?!(done|fi|esac)\\b)\(lch)+)\(doc_args)[ \\t]*<<(?<t>-?)[ \\t]*(?<q>['\"]?)(?<w>[\\w.-]+)\\k<q>\(doc_args)\(text_pipe)\\z") // null) as $h
+    | if $h == null or $ts[$n].grouped or ($l[0] | strip_quotes | test(shell_word)) then . else
+      ($l[1:] | map(if $h.t == "-" then sub("^\t+"; "") else . end) | index([$h.w])) as $i
+      | if $i == null or ($h.msg != null and (($l[$i+2] // "") | test("^[ \\t]*\\)\"") | not))
+          or ($h.q == "" and ($l[1:$i+1] | any(test("\\$\\(|\u0060|\\\\$")))) then .
+        elif $h.msg then
+          # A quote opened after the message can span later lines.
+          $before + ((($l[0] | split("$(")[0]) + ($l[$i+2:] | join("\n") | sub("^[ \\t]*\\)"; ""))) | textdoc)
+        else $before + $l[0] + "\n" + $l[$i+1]
+          + (if $i+2 < ($l | length) then "\n" + ($l[$i+2:] | join("\n") | textdoc) else "" end)
+        end
       end
     end;
 # Keep curl's config for cfgok. For a shell script, strict must see spaces inside the quoted command too.
 def output_words:
-  qtokens | reverse | reduce .[] as $t ({out: [], runs: false, curl: false};
+  scoped_tokens | reverse | reduce .[] as $t ({out: [], runs: false, curl: false};
     (($t.s | test("^\\|&?\\n*$")) and .runs) as $runs
     | ($t.s == "|" and .curl) as $config
     | .curl = ($t.c | test("^\\s*curl\\s"))
@@ -372,7 +394,7 @@ def output_words:
     | ($t.c | test("\\A[ \\t]*(echo|printf)[ \\t]")) as $print
     | .out += [($t.c |
         if $print and $config then .
-        elif ($print and $runs)
+        elif ($print and ($runs or $t.grouped))
           or ((($print | not) or args_unsafe) and test("(\\A|\\$\\()[ \\t]*(\\S*/)?(eval|\(shell_word)[ \\t]+-[a-zA-Z]*c[a-zA-Z]*)[ \\t]"))
         then if strict then sh_parts | map(if .k == "s" or .k == "d" then .v[1:-1] | scan else .v end) | join("") else . end
         elif $print and (args_unsafe | not)

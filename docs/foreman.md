@@ -686,7 +686,9 @@ lines are safe config directives (no `url`, `config` or `next` line), `foreman c
 substitution or here-document in its arguments), and a search such as `rg` or `grep` whose quoted pattern has
 `gh issue create` in it. Each of these calls can send its output to a file, as in `2>err` or `>out 2>&1`.
 The hook also lets you print `gh issue create` in quotes with `echo` or `printf`, or put it in a here-document
-for a command such as `tee`. If you send the text to a shell, or a command substitution runs the filing,
+for a command such as `tee`. You can write two drafts this way in one command or use a here-document
+with `cat` in a `git commit -m` message. If you send the text to a shell, even through a loop or a group
+of commands, or a command substitution runs the filing,
 the hook checks it. A `gh api` call with an unescaped `$` or backtick in double
 quotes or out of quotes in a flag value, or with a glob or a brace list out of quotes in any word, counts as a filing,
 as the shell can change that word or split it into more words. A filing command that is
