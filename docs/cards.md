@@ -143,6 +143,9 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   correct it. The card is not shown as ready, and its rule names the line.
 - **Work already on the belt**. If a card on the belt covers the whole change, the queued issue or card waits.
   Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
+  If a landed commit covers the whole change, Conveyor holds the issue or card and takes the next ready item.
+  In **Needs you**, **Build it anyway** releases it for its current title and body.
+  **Close as done** names the commit in an issue comment or in the card record.
   For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
   Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
   repeating that work. If the other card ends without landing before the pick, the brief omits that note.

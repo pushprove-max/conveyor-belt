@@ -67,15 +67,16 @@ t_ovlcardsreadonce() {
 t_ovlcardswait() {
   ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
   ovlcturns 'echo "q1 $(ovlcq)"; cp "$ST/testactions/cards.json" "$STUB/after1"
+    mv "$STUB/asked" "$STUB/first"
     jq -cn --arg c "'"$OVB"'" --arg s "$(git -C "$R" rev-parse HEAD)" "{card: \$c, issue: 0, step: \"landed\", time: \"2026-11-01T00:05:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", sha: \$s, reason: \"\", product: false}" >> "$ST/cards.jsonl"'
   grep -qx 'q1 0' "$T/$CASE/run.out" || fail "cQ started in the first turn, while $OVB, which the check paired it with, was in flight: $(cat "$T/$CASE/run.out")"
   jq -e --arg c "$OVB" '.cards[] | select(.id == "cQ") | .body == "Change ovlpick() in conveyor/lib/pick.sh too.\nDepends on: \($c)" and .ovlDeps == [$c]' "$STUB/after1" >/dev/null \
     || fail "after the first turn cQ's entry does not hold Depends on: $OVB and its ovlDeps: $(cat "$STUB/after1")"
   local qpart bpart
-  qpart=$(sed -n '/^# The queued cards with no GitHub issue$/,/^# The cards on the belt$/p' "$STUB/asked"); bpart=$(sed -n '/^# The cards on the belt$/,$p' "$STUB/asked")
-  grep -qx 'cQ Split part Q' <<<"$qpart" || fail "the check's prompt does not name the queued card cQ: $(cat "$STUB/asked")"
+  qpart=$(sed -n '/^# The queued cards with no GitHub issue$/,/^# The cards on the belt$/p' "$STUB/first"); bpart=$(sed -n '/^# The cards on the belt$/,$p' "$STUB/first")
+  grep -qx 'cQ Split part Q' <<<"$qpart" || fail "the check's prompt does not name the queued card cQ: $(cat "$STUB/first")"
   grep -qx "$OVB Split part B" <<<"$bpart" \
-    || fail "the check's prompt does not name the belt card $OVB: $(cat "$STUB/asked")"
+    || fail "the check's prompt does not name the belt card $OVB: $(cat "$STUB/first")"
   [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] || fail "cQ did not start in the turn after $OVB landed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: the line named a card that never lands, so cQ waited with no end. OVB ends blocked after the first
@@ -193,9 +194,9 @@ t_ovlcoverland() {
   ovlcsetup "printf '%s\n' NONE 'cQ OUTCOME complete BY $OVB: same fix'"
   ovlcturns 'echo "q1 $(ovlcq)"; ovlcentry
     cardrecline "$OVB" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}"'
-  grep -qx 'q1 0' "$T/$CASE/run.out" && [ "$(ovlcq)" = 1 ] &&
+  grep -qx 'q1 0' "$T/$CASE/run.out" && [ "$(ovlcq)" = 0 ] &&
     grep -Fq "Depends on: $OVB" "$T/$CASE/run.out" &&
-    jq -es --arg c "$OVB" 'map(.verdicts[0].did) == ["waits","started"] and .[1].history == [$c]' "$ST/overlap.jsonl" >/dev/null \
+    jq -es --arg c "$OVB" 'map(.verdicts[0].did) == ["waits","held"] and .[1].history == [$c]' "$ST/overlap.jsonl" >/dev/null \
     || fail "cQ did not wait and get judged again after landing: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
 }
 # A matching DEPENDS line must not pin #6 to an open issue after its covering build blocks.
@@ -257,7 +258,7 @@ t_ovloutcomes() {
     and (.latencyMs | type == "number" and . >= 0) and (.sec | type == "number" and . >= 0)
     and (.history == ["c20261101T000500-p-12", "c20261101T000300-p-13"])
     and (.refused == [])
-    and ([.verdicts[].did] == ["started","told","started","told"]) and (.verdicts | map(del(.did)) == [
+    and ([.verdicts[].did] == ["held","told","started","told"]) and (.verdicts | map(del(.did)) == [
       {target: "#7", targetKind: "issue", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "already implements lock check"},
       {target: "#8", targetKind: "issue", verdict: "large", ref: "#4", evidence: "overlaps pick logic"},
       {target: "#9", targetKind: "issue", verdict: "none", ref: null, evidence: "distinct task"},
@@ -350,16 +351,67 @@ t_ovlhistory() {
   ' "$ST/overlap.jsonl" >/dev/null || fail "history filtering/dedup/bound wrong: $(jq -c .history "$ST/overlap.jsonl")"
 }
 
-# A landed card must not create a wait on the belt.
+# A duplicate must give its slot to the next ready issue, then start on the owner's release.
+t_ovlheldissue() {
+  ovlcsetup 'echo NONE
+    for n in 5 6; do
+      if grep -q "^#$n " "$STUB/asked"; then echo "#$n OUTCOME complete BY #12: same fix"; fi
+    done'
+  jq '.cards |= map(select(.id != "cQ"))' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" &&
+    mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "cQ was not taken out"
+  landed 12 >> "$ST/cards.jsonl"
+  printf '[%s,%s,%s]\n' "$(issue 5 2000-01-01T00:00:00Z P1)" "$(issue 6 2000-01-02T00:00:00Z P1)" "$(issue 7 2000-01-03T00:00:00Z P1)" > "$STUB/issues.json"
+  ovlcturns 'ctl | jq -e ".held == [5,6] and .covered[\"5\"].reason == \"Already done by #12: same fix\"" || exit 1
+    locked control release 5 || exit 1' 3
+  [ "$RC" = 0 ] && jq -es '[.[] | select(.step=="picked" and .issue>0) | .issue] == [7,5]' "$ST/cards.jsonl" >/dev/null &&
+    jq -es '[.[].verdicts[].did] == ["held","held","started"]' "$ST/overlap.jsonl" >/dev/null ||
+    fail "the landed duplicate took the slot or its release did not stick: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+
+# Close as done must name the displayed commit and leave a done record for dependent parts.
+t_ovlclose() {
+  local id=c20261101T000100-p-0
+  ovlcsetup "printf '%s\n' NONE '$id OUTCOME complete BY #12: same fix' '#5 OUTCOME complete BY #12: same fix'"
+  landed 12 >> "$ST/cards.jsonl"
+  jq --arg id "$id" '(.cards[] | select(.id=="cQ")).id = $id' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" &&
+    mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "could not name the queued card"
+  printf '[%s]\n' "$(issue 5 2000-01-01T00:00:00Z P1)" > "$STUB/issues.json"
+  fx_in 'cd "$R" && is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 3'
+  [ "$RC" = 0 ] || fail "could not hold both targets: $(cat "$T/$CASE/run.out")"
+  loop shut 5 --covered bad && fail "a stale commit closed #5"
+  loop shut 5 --covered abc && grep -qx 5 "$STUB/closed" &&
+    grep -qx -- '--comment Already done on main in abc.' "$STUB/close-comments" || fail "missing commit on issue close"
+  loop shut "$id" --covered abc &&
+    jq -es --arg id "$id" 'any(.[]; .card==$id and .step=="landed" and .done=="main" and (.reason | contains("abc")))' "$ST/cards.jsonl" >/dev/null &&
+    jq -e --arg id "$id" 'any(.cards[]; .id==$id and .card==$id and (.held | not))' "$ST/testactions/cards.json" >/dev/null ||
+    fail "the queued card was not shut as done on main in abc"
+}
+
+# Editing a released card on an unchanged belt must invalidate the override.
+t_ovlheldedit() {
+  ovlcsetup "printf '%s\n' NONE 'cQ OUTCOME complete BY #12: same fix'"
+  landed 12 >> "$ST/cards.jsonl"
+  fx_in 'cd "$R" && . "$CODE/lib/testcardact.sh" && is=$(asked) && c=$(ctl) &&
+    overlap "$is" "" "$c" && testcardact release cQ &&
+    overlap "$is" "" "$c" &&
+    jq "(.cards[] | select(.id==\"cQ\")).body += \" More work.\"" "$TACARDS" > "$TACARDS.new" &&
+    mv "$TACARDS.new" "$TACARDS" && overlap "$is" "" "$c"'
+  [ "$RC" = 0 ] && jq -es 'map(.verdicts[0].did) == ["held","started","held"]' "$ST/overlap.jsonl" >/dev/null &&
+    jq -e '.cards[] | select(.id=="cQ" and .held)' "$ST/testactions/cards.json" >/dev/null ||
+    fail "the override failed to follow the released text: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+
+# A landed duplicate used to start instead of leaving the queue held.
 t_ovloutcomesched() {
   ovlcsetup "printf '%s\n' 'NONE' 'cQ OUTCOME complete BY c20261101T000500-p-12: exact duplicate outcome'"
   echo '{"card":"c20261101T000500-p-12","issue":12,"step":"landed","time":"2026-11-01T00:05:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"abc123","reason":""}' >> "$ST/cards.jsonl"
   ovlcturns 'echo "q1 $(ovlcq)"'
   unset CONVEYOR_OVERLAP_CMD
-  [ "$RC" = 0 ] && grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcq)" = 1 ] \
+  [ "$RC" = 0 ] && grep -qx 'q1 0' "$T/$CASE/run.out" && [ "$(ovlcq)" = 0 ] \
+    && jq -e '.cards[] | select(.id=="cQ" and .held and .covered.sha=="abc123")' "$ST/testactions/cards.json" >/dev/null \
     && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
-    || fail "cQ waited on a landed card (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
-  jq -e '.admission == "NONE" and .verdicts == [{target: "cQ", targetKind: "card", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "exact duplicate outcome", did:"started"}]' "$ST/overlap.jsonl" >/dev/null \
+    || fail "cQ was not held for a landed card (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
+  jq -e '.admission == "NONE" and .verdicts == [{target: "cQ", targetKind: "card", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "exact duplicate outcome", did:"held"}]' "$ST/overlap.jsonl" >/dev/null \
     || fail "turnpick() did not record OUTCOME complete in overlap.jsonl: $(cat "$ST/overlap.jsonl")"
 }
 

@@ -82,6 +82,9 @@ class ForemanControls(unittest.TestCase):
             (['shut', card], None),
             # Bug it catches (#3790): shut --done for already-on-main split parts returned HTTP 400.
             (['shut', split, '--done'], None),
+            # Close as done must send the displayed commit to the host for both kinds of hold.
+            (['close', '42', 'abc123'], ['shut', '42', '--covered', 'abc123']),
+            (['close', split, 'abc123'], ['shut', split, '--covered', 'abc123']),
             (['skip-tests', card, 'land'], None),
             (['skip-tests', card, 'fix'], None),
             (['standing', 'first-test-retry', 'on'], ['auto', 'standing', 'first-test-retry', 'on']),
@@ -128,6 +131,7 @@ class ForemanControls(unittest.TestCase):
             ('retry', '42', '--fresh', '--no-decision'), ('decide', '42', note),
             ('comment-retry', card, note), ('shut', '42'), ('shut', '42', '--done'),
             ('shut', card, '--moved'), ('shut', card, '--closed'), ('shut', card, '--done', 'extra'),
+            ('close', split, '--done'), ('close', '42', 'abc123', 'extra'),
             ('skip-tests', card, 'stop'),
             ('skip-tests', 'bad', 'land'), ('standing', 'unknown', 'on'), ('standing', 'asked-fix', 'yes'),
             ('reserved', 'add', 'x' * 81), ('reserved', 'remove', 'a\0b'), ('reserved', 'replace', 'topic'),

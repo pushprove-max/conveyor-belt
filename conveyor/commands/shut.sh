@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh shut <issue [--closed] | card id [--done | --moved]>`: the Board's Close (with --closed), once it has closed the issue: its
+# `conveyor.sh shut <issue [--closed | --covered <commit>] | card id [--done | --moved | --covered <commit>]>`: the Board's Close (with --closed), once it has closed the issue: its
 # blocked card is shut now (shut(), lib/issues.sh), not at the loop's next turn, which a stopped loop never takes, so it
 # leaves Needs you at once. Also the owner's stop of an open card or a blocked one. It prints what it did; when an issue
 # has no card for it to shut, it says why and exits 4, a code of its own: a failure (the records not locked, not read or not written) exits 1 or another
@@ -21,6 +21,12 @@
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
+# --covered <commit>: Close as done from Needs you; ovlclose() closes an issue outside the records' lock and updates local state under it.
+if [ "$#" = 4 ] && [ "$3" = --covered ] && [[ $2 =~ ^([1-9][0-9]*|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ && $4 =~ ^[0-9a-fA-F]{1,64}$ ]]; then
+  . "$HERE/lib/testaction.sh" || exit 1
+  ovlclose "$2" "$4"
+  exit
+fi
 # An open card (#1030), the issue's or the one named by its card id, is ended first, whatever its step: its processes
 # ended and the card blocked with its work kept, outside the lock (shutopen(), lib/stuck.sh), so it is shut as a blocked
 # card is. A main-red fix card, or a land-branch card of issue 0, which has no issue, is shut by its card id; so is
@@ -28,7 +34,7 @@
 # loop blocked it first, with its own reason, once its process was killed. A card it could not end (shutopen() fails:
 # left open, as its words say) makes it exit 1, once the others are shut.
 [[ ${2:-} =~ ^(c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+|[0-9]+)$ ]] && { [ $# = 2 ] || { [ $# = 3 ] && { { [ "$3" = --closed ] && [[ $2 =~ ^[0-9]+$ ]]; } || [ "$3" = --done ] || [ "$3" = --moved ]; }; }; } \
-  || { echo "usage: conveyor.sh shut <issue [--closed] | card id [--done | --moved]>" >&2; exit 2; }
+  || { echo "usage: conveyor.sh shut <issue [--closed | --covered <commit>] | card id [--done | --moved | --covered <commit>]>" >&2; exit 2; }
 # --done (#1909): a split part whose work main already has, ended blocked or shut, lands with no commit, so the parts
 # that depend on it are picked (partdone(), lib/partwait.sh); it refuses any other card, an issue among them, and exits 2.
 # --moved (#3181): a split part whose work the owner moved out of its issue is closed as not built, with no landed

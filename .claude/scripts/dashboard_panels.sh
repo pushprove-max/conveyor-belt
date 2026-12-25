@@ -419,6 +419,7 @@ _PANELS_JQ='
   # lib/paths.sh; not the hold of a split): each waits for the owner to read it and queue it (a release). holds: the
   # labels that also hold it, which keep it out of the queue after the release.
   | ($R // [] | map(. as $r | .snap.open | objects | .held | arrays | .[] | objects
+      | select(.issue | IN($r.snap.needsYou.covered[]?.issue) | not)
       | select((.by.role? // null) | IN("collaborator", "outside")) | select(any(.reasons[]?; .kind? == "you" and .split? != true))
       | tag($r) | {repo, url, issue, title, priority, by, from, holds: [.reasons[]? | select(.kind? == "label") | .label | strings]})) as $opened
   # The whole test on main of each record, while its last run fails (the mainTest of the snapshot): the issue it filed.
@@ -470,6 +471,7 @@ _PANELS_JQ='
         kinds: $kinds, entries: ($kinds | map(.from as $f | {key: .kind, value: ($R // [] | map(. as $r | .snap | (try getpath($f) catch null)
           | (if type == "array" then .[] else . end) | objects | tag($r)
           | {repo, triage, url, card, issue, name: (.name // null), title, reason, since}
+            + (if $f == ["needsYou","covered"] then {sha, repoUrl: $r.repoUrl, priority} else {} end)
             + (if has("label") then {label} else {} end) + (if has("dependency") then {dependency, direct} else {} end)))}) | from_entries),
         decisions: $dec.decisions, decisionsError: $dec.error, retrying: $retrying,
         # The cards the host of each record gave back (the retried line of its stream): a blocked card among them waits for its turn,

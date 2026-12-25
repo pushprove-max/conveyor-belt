@@ -125,6 +125,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_bundle as _bundle
 import dashboard_server_clis as _clis
+import dashboard_server_close as _close
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_handler as _handler
@@ -158,7 +159,7 @@ import dashboard_server_tracker_local as _tracker_local
 import dashboard_server_update as _update
 
 _PARTS = (
-    _base, _feed, _control, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
+    _base, _feed, _control, _close, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
     _pages, _plans_mockup, _plans, _projects_pending, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_foreman, _term_lane, _term_create, _term_host, _term_image, _term_upload,
     _term_file, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _clis, _handler,
 )

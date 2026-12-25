@@ -11,6 +11,18 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat(), keptsnap(), keptline(), keptread()
 
+# The kept Board offered both actions again after a release or close, even when close kept the issue held.
+t_snapkeptcovered() {
+  setup "[$(issue 5 2000-01-01T00:00:00Z P1)]"
+  local id=c20261210T182707-belt-0 s
+  jq -cn '{held:[5,6],covered:{"5":{sha:"abc"},"6":{sha:"def"}}}' > "$ST/control.json"
+  mkdir -p "$ST/testactions" && jq -cn --arg id "$id" '{cards:[($id,"cQ") | {id:.,title:"Fix",body:"b",held:true,covered:{sha:"abc"}}]}' > "$ST/testactions/cards.json" || fail "queue covered cards"
+  keptsnap '{"needsYou":{"covered":[{"issue":5,"sha":"abc"},{"issue":6,"sha":"def"},{"card":"'"$id"'","sha":"abc"},{"card":"cQ","sha":"abc"}]}}'
+  loop shut 5 --covered abc && loop control release "$id" || fail "close #5 and release $id"
+  s=$(keptread | jq -c '.needsYou.covered | map(.issue // .card)')
+  [ "$s" = '[6,"cQ"]' ] || fail "stale or missing coverage after close and release: $s"
+}
+
 # Review finding of entry h3164f5c29698. Bug it catches: a build wrote its record of the map file the project keeps
 # itself (KEPTMAP: the path, and 1 or 0 for there or not) before it ran, so one that failed after the map was removed
 # left the old snapshot, which still shows the map, with a record that the map was gone: snapinputs() then counted the

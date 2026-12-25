@@ -20,8 +20,19 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 tcrefuse() { # <hold | release | shut> <card id>
   echo "conveyor: $2 is not $([ "$1" = hold ] && echo "a card with no GitHub issue that is waiting to be picked" || echo "a held card with no GitHub issue") (a blocked main-red fix card is given back with \`conveyor.sh retry <card id>\` or closed with \`conveyor.sh shut <card id>\`); nothing changed" >&2
 }
+# Present [title, body] sha256 (ovlsum()) for each named covered entry being released.
+tcovlsums() { # <ids json> <cards json>
+  local item cid csum out='{}'
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    cid=$(jq -r .id <<<"$item") && csum=$(ovlsum <<<"$item") \
+      && out=$(jq -c --arg k "$cid" --arg s "$csum" '.[$k] = $s' <<<"$out") \
+      || { echo "conveyor: the current text of card ${cid:-?} could not be hashed; nothing changed" >&2; return 1; }
+  done < <(jq -c --argjson ids "$1" '.[] | select(((.id | IN($ids[])) or (.card | IN($ids[]))) and .covered != null)' <<<"$2")
+  printf '%s\n' "$out"
+}
 testcardact() { # <hold | release | shut> <card id>...
-  local act=$1 lock rec ids bad x n st eid given='[]' again='[]'; shift
+  local act=$1 lock rec ids bad x n st eid given='[]' again='[]' ov='{}'; shift
   ids=$(jq -cn '$ARGS.positional' --args "$@")
   if [ ! -s "$TACARDS" ]; then
     [ "$act" != shut ] || return 3
@@ -80,11 +91,14 @@ testcardact() { # <hold | release | shut> <card id>...
   # hold the card was filed with is gone. Each hold, of a card held already too, stamps heldat (clock()): the time of the
   # owner's last hold of the card, which the Foreman's released-but-held check (pylib/foreman/relheld.py) takes as its
   # own hold, not its issue's, when it is at or after the issue's release; a release takes it away with held.
+  [ "$act" != release ] || ov=$(tcovlsums "$ids" "$rec") || { exec {lock}>&-; return 1; }
   x=''; [ "$act" != hold ] || x=$(clock) || { exec {lock}>&-; echo "conveyor: the clock could not be read; nothing changed" >&2; return 1; }
-  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" --arg t "$x" "$TAREDTITLE"' def named: (.id | IN($ids[])) or (.card | IN($ids[]));
+  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" --arg t "$x" --argjson ov "$ov" "$TAREDTITLE"' def named: (.id | IN($ids[])) or (.card | IN($ids[]));
     def mark: if has("foreman") then . else .foreman = (.held == true and redtitle) end;
     {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
-      else map(if named then mark | (if $a != "hold" then del(.held, .reheld, .filedheld, .heldat) elif .held == true then .heldat = $t
+      else map(if named then mark | (if $a != "hold" then
+          (if .covered then .ovlBuild = $ov[.id] | del(.covered) else . end) | del(.held, .reheld, .filedheld, .heldat)
+        elif .held == true then .heldat = $t
         else .held = true | .reheld = true | .heldat = $t end)
         else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be written; nothing changed" >&2; return 1; }

@@ -457,6 +457,10 @@ another if it is on the belt or landed a commit.
 
 If a card on the belt covers the whole change (`complete`), the queued issue or card waits for it.
 Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
+If a landed commit covers the whole change, Conveyor holds the issue or card and records `held` in `did`.
+**Needs you** shows the evidence and the commit under **Already done**. **Build it anyway** releases
+the item. The same check can hold it again if its title or body changes.
+**Close as done** closes the issue or shuts the card as done on main and names the commit.
 For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
 repeating that work. If the other card ends without landing before the pick, the brief omits that note.

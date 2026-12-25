@@ -9,6 +9,7 @@
   {"kind": "before", "from": ["needsYou", "before"], "title": "Approve before build"},
   {"kind": "pipeline", "from": ["needsYou", "pipeline"], "title": "Pipeline changes held for you"},
   {"kind": "heldCards", "from": ["needsYou", "heldCards"], "title": "Held cards with no GitHub issue"},
+  {"kind": "covered", "from": ["needsYou", "covered"], "title": "Already done"},
   {"kind": "farDeps", "from": ["needsYou", "farDeps"], "title": "Dependencies that cannot be read"},
   {"kind": "shutDeps", "from": ["needsYou", "shutDeps"], "title": "Dependencies that cannot land"},
   {"kind": "whole", "from": ["needsYou", "whole"], "title": "Whole-feature reviews that did not run"},

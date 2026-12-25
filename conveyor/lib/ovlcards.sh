@@ -137,8 +137,9 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
     def num: if test("^#[0-9]+$") then .[1:] | tonumber else null end;
     def trim: gsub("^[[:space:]`*]+|[[:space:]`*]+$"; "");
     ($bc | map(.card)) as $bcards
-    | (reduce (($b[] | "#\(.)"), $bcards[]) as $id ({}; .[$id] = $id)
-       | reduce ($hist[] | select(.kind == "landed" and (.sha | type == "string" and test("^[0-9a-fA-F]+$")))) as $h (.;
+    | ([$b[] | "#\(.)"] + $bcards | INDEX(.)) as $belt
+    | ($hist | map(select(.kind == "landed" and (.sha | type == "string" and test("^[0-9a-fA-F]+$"))))) as $landed
+    | (reduce $landed[] as $h ($belt;
            (if $h.issue != 0 then "#\($h.issue)" else $h.card end) as $id
            | .[$id] = $id | .[$h.card] = $id
            | if $h.entry then .[$h.entry] = $id else . end)) as $refs
@@ -185,6 +186,9 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
     | ($items | map(select(.verdict == "complete" and (.ref | IN($bcards[], ($b[] | "#\(.)")))))) as $covers
     | $adm + {
         covers: $covers,
+        landed: [($items - $covers)[] | select(.verdict == "complete") | . as $v
+          | first($landed[] | select($v.ref == .card or $v.ref == .entry or $v.ref == "#\(.issue)"))
+          | {target: $v.target, sha, reason: "Already done by \($v.ref): \($v.evidence)"}],
         verdicts: $items,
         refused: ((if $adm.admission == null then
           if $arows == [] then [{line: 1, text: "", reason: "missing NONE or DEPENDS"}]
@@ -217,7 +221,7 @@ ovltell() { # <active cards> [waiting targets...]
   notes=$(jq -r --argjson active "$active" '
     INDEX($active[]; if .issue == 0 then .card else "#\(.issue)" end) as $belt
     | .verdicts |= map(if .verdict | IN("large","marginal") then .did = "told"
-      elif .target | IN($ARGS.positional[]) then .did = "waits" else . end)
+      elif .did == "held" then . elif .target | IN($ARGS.positional[]) then .did = "waits" else . end)
     | tojson, (.verdicts[] | select(.did == "told") |
       "\(.target) \($belt[.ref].card // "-") " + ({overlap: "Do not repeat the work covered by \(.ref) (\(.verdict) overlap): \(.evidence)"} | tojson))' \
     --args "$@" <<<"${OVLARGS[5]}") || return 1
@@ -315,6 +319,106 @@ overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's i
 }
 . "${BASH_SOURCE[0]%/*}/ovlwait.sh" || return 1
 
+# The full text matters even when the prompt shows only its first 4000 characters. Under the records' lock.
+ovlhold() {
+  local row=$1 target=$2 old new item sum lock=''
+  if [[ $target == \#* ]]; then
+    old=$(ctl) && item=$(jq -ce --argjson n "${target#\#}" '.[] | select(.number == $n)' <<<"$OVL") || return 1
+  else
+    exec {lock}>>"$TACARDS.lock" && flock "$lock" || return 1
+    old=$(jq -ce . "$TACARDS") && item=$(jq -ce --arg k "$target" '.cards[] | select(.id == $k)' <<<"$old") || { exec {lock}>&-; return 1; }
+  fi
+  sum=$(ovlsum <<<"$item") || { [ -z "$lock" ] || exec {lock}>&-; return 1; }
+  new=$(jq -c --argjson r "$row" --arg s "$sum" '
+    ($r | del(.target) + {sum:$s}) as $h |
+    if $r.target | startswith("#") then
+      ($r.target[1:]) as $k | ($k | tonumber) as $n |
+      if .ovlBuild[$k] == $s or (.now | index($n)) or (.held | index($n)) then .
+      else .held += [$n] | .covered[$k] = $h | del(.ovlBuild[$k]) end
+    else (.cards[] | select(.id == $r.target)) |=
+      (if .ovlBuild == $s or .held then . else .held = true | .covered = $h | del(.ovlBuild) end)
+    end' <<<"$old") || { [ -z "$lock" ] || exec {lock}>&-; return 1; }
+  if [ "$new" = "$old" ]; then [ -z "$lock" ] || exec {lock}>&-; return 0; fi
+  if [[ $target == \#* ]]; then ctlput "$old" "$new" || return 1
+  else printf '%s\n' "$new" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; }; exec {lock}>&-; fi
+  echo held
+}
+
+# Move an issue's Build it anyway override (ovlBuild) across the same-file check's own Depends on:
+# line when no other edit changed the issue's title or body since the release. Under the records' lock.
+ovlkeep() { # <issue> <file: {was, now}> <title file: JSON string>
+  local c was now new
+  jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
+    && jq -se 'length == 1 and (.[0] | type) == "string"' "$3" >/dev/null 2>&1 \
+    || { echo "conveyor: #$1: $2 is not the bodies and title the Depends on line was written over" >&2; return 1; }
+  c=$(ctl) || return 1
+  jq -e --arg k "$1" '.ovlBuild[$k] | strings' <<<"$c" >/dev/null 2>&1 || return 0
+  was=$(jq -ce --slurpfile t "$3" '{title: $t[0], body: .was}' "$2" | ovlsum) || return 1
+  jq -e --arg k "$1" --arg w "$was" '.ovlBuild[$k] == $w' <<<"$c" >/dev/null 2>&1 || return 0
+  now=$(jq -ce --slurpfile t "$3" '{title: $t[0], body: .now}' "$2" | ovlsum) || return 1
+  [ "$now" != "$was" ] || return 0
+  new=$(jq -c --arg k "$1" --arg s "$now" '.ovlBuild[$k] = $s' <<<"$c") && ctlput "$c" "$new"
+}
+
+# Drops .covered[$1] on the fresh control record after gh_write closed the issue. Under the records' lock.
+ovlclearcov() { # <issue>
+  local old new
+  old=$(ctl) || return 1
+  new=$(jq -c --arg k "$1" 'del(.covered[$k])' <<<"$old") || return 1
+  # Keep the hold against a pick that already read the open issue list.
+  ctlput "$old" "$new"
+}
+
+# Shuts a held covered queued card as done on main. Under the records' lock.
+ovlclosecard() { # <entry> <covering commit> <why>
+  local lock old new card extra l
+  check || return 1
+  exec {lock}>>"$TACARDS.lock" && flock "$lock" || return 1
+  old=$(jq -ce . "$TACARDS") || { exec {lock}>&-; return 1; }
+  card=$(jq -er --arg k "$1" --arg sha "$2" '.cards[] | select(.id == $k and .held == true and .covered.sha == $sha) | .card // .id' <<<"$old") ||
+    { exec {lock}>&-; echo "conveyor: card $1 is no longer held for $2" >&2; return 1; }
+  new=$(jq -c --arg k "$1" --arg c "$card" '(.cards[] | select(.id == $k)) |= (.card = $c | del(.held, .covered))' <<<"$old") || { exec {lock}>&-; return 1; }
+  extra=$(jq -cn --arg e "$1" --arg r "$3" '{entry:$e, done:"main", reason:$r}') &&
+    l=$(line "$card" 0 landed ok "$extra") && append "$l" ||
+    { exec {lock}>&-; echo "conveyor: could not record card $card as done on main" >&2; return 1; }
+  printf '%s\n' "$new" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" ||
+    { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: card $card is done but its queue entry could not be updated" >&2; return 1; }
+  exec {lock}>&-
+}
+
+# Close only the hold shown on the Board. A queued part needs a card id for its dependants.
+# Runs outside the records' lock so gh_write never blocks the belt; takes the lock only for local state writes.
+ovlclose() { # <issue or entry> <covering commit>
+  local old why="Already done on main in $2."
+  if [[ $1 != c* ]]; then
+    old=$(ctl) || return 1
+    jq -e --arg k "$1" --arg sha "$2" '(.held | index($k | tonumber)) != null and .covered[$k].sha == $sha' <<<"$old" >/dev/null ||
+      { echo "conveyor: issue #$1 is no longer held for $2" >&2; return 1; }
+    gh_write issue close "$1" --comment "$why" || return 1
+    { if [ -n "${LOCKHELD:-}" ]; then ovlclearcov "$1"; else locked ovlclearcov "$1"; fi; } ||
+      { echo "conveyor: issue #$1 closed but its coverage record could not be cleared" >&2; return 1; }
+  else
+    if [ -n "${LOCKHELD:-}" ]; then ovlclosecard "$1" "$2" "$why"; else locked ovlclosecard "$1" "$2" "$why"; fi || return 1
+  fi
+  echo "conveyor: $1 closed. $why"
+}
+
+ovlholds() {
+  local rows row target result
+  rows=$(jq -c '.landed[]?' <<<"${OVLARGS[5]}") || return 1
+  [ -n "$rows" ] || return 0
+  while IFS= read -r row; do
+    target=$(jq -r .target <<<"$row") || return 1
+    landed+=" $target "
+    if [ -n "${LOCKHELD:-}" ]; then result=$(ovlhold "$row" "$target") || return 1
+    else result=$(locked ovlhold "$row" "$target") || return 1; fi
+    if [ "$result" = held ]; then
+      held+=" $target"
+      OVLARGS[5]=$(jq -c --arg t "$target" '(.verdicts[] | select(.target == $t)).did = "held"' <<<"${OVLARGS[5]}") || return 1
+    fi
+  done <<<"$rows"
+}
+
 # The same-file check's own wait in the record of the cards with no GitHub issue (TACARDS): add puts the line
 # `Depends on: <card id>` (or `Depends on: #N` for an issue number) at the end of the body of the entry <entry id> and
 # the card id or number in its ovlDeps; drop takes out that line and that item, only one ovlDeps lists. A line the body
@@ -323,18 +427,28 @@ overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's i
 # (lib/testaction.sh) waits on the line. One writer at a time, as tcadd() is. Fails when the record cannot be locked,
 # read or written, or has no entry <entry id>.
 tcovl() { # add|drop <entry id> <card id, or issue number>
-  local lock rec
+  local lock rec ent new before='' after='' keep=''
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) &&
-    TCOVLWAIT=$(jq -er --arg e "$2" --arg d "$3" '.[] | select(.id == $e) |
-      if (.parent | tostring) == $d then "" else "waits" end' <<<"$rec") || { exec {lock}>&-; return 1; }
+    ent=$(jq -ce --arg e "$2" '.[] | select(.id == $e)' <<<"$rec") &&
+    TCOVLWAIT=$(jq -er --arg d "$3" 'if (.parent | tostring) == $d then "" else "waits" end' <<<"$ent") || { exec {lock}>&-; return 1; }
   if [ "$1" = add ] && [ -z "$TCOVLWAIT" ]; then exec {lock}>&-; return 0; fi
-  jq -c --arg o "$1" --arg e "$2" --arg d "$3" '($d | if test("^[0-9]+$") then tonumber else . end) as $v | ("Depends on: " + if ($v | type) == "number" then "#\($v)" else $v end) as $l
+  if jq -e '.ovlBuild | strings' <<<"$ent" >/dev/null 2>&1; then
+    before=$(ovlsum <<<"$ent") || { exec {lock}>&-; return 1; }
+    [ "$(jq -r .ovlBuild <<<"$ent")" != "$before" ] || keep=1
+  fi
+  new=$(jq -c --arg o "$1" --arg e "$2" --arg d "$3" '($d | if test("^[0-9]+$") then tonumber else . end) as $v | ("Depends on: " + if ($v | type) == "number" then "#\($v)" else $v end) as $l
     | {cards: map(if .id != $e then . else (.body // "" | split("\n")) as $b | (.ovlDeps // [] | arrays) as $w
       | if $o == "add" then (if ($b | index([$l])) != null then . else .body = ((.body // "") + "\n" + $l) | .ovlDeps = ($w + [$v] | unique) end)
         elif ($w | index([$v])) == null then .
-        else .body = ($b | map(select(. != $l)) | join("\n")) | .ovlDeps = ($w - [$v]) | if .ovlDeps == [] then del(.ovlDeps) else . end end end)}' <<<"$rec" > "$TACARDS.new" \
-    && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; }
+        else .body = ($b | map(select(. != $l)) | join("\n")) | .ovlDeps = ($w - [$v]) | if .ovlDeps == [] then del(.ovlDeps) else . end end end)}' <<<"$rec") \
+    || { exec {lock}>&-; return 1; }
+  if [ -n "$keep" ]; then
+    after=$(jq -ce --arg e "$2" '.cards[] | select(.id == $e)' <<<"$new" | ovlsum) \
+      && new=$(jq -c --arg e "$2" --arg s "$after" '(.cards[] | select(.id == $e)).ovlBuild = $s' <<<"$new") \
+      || { exec {lock}>&-; return 1; }
+  fi
+  printf '%s\n' "$new" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; }
   exec {lock}>&-
 }
 # The waits the same-file check put on cards with no GitHub issue (overlap(), lib/pick.sh: each entry's ovlDeps) whose

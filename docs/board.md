@@ -3191,6 +3191,12 @@ the wait ends. For a `marginal` or `large` match, the card starts as soon as its
 Its brief names the work that covers part of the change and gives the evidence.
 If the other card ends without landing before the pick, the brief omits that note.
 
+If a landed commit covers the whole change, **Needs you** lists the issue or card under **Already done**.
+Read the reason and follow the commit link to check the change. **Build it anyway** puts the item back
+in the queue. The check can hold it again if its title or body changes.
+**Close as done** closes the issue with a comment that names the commit. For a card without an issue,
+it records the commit and shuts the card as done on main.
+
 ### Select several issues
 
 Every actionable row in **Up Next (build order)** and **Held Back** has a checkbox on the left, with no Select mode

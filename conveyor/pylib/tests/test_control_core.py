@@ -224,6 +224,21 @@ class Actions(Base):
         with mock.patch.dict(os.environ, CONVEYOR_RULING_LOG=os.path.join(self.dir, "rulings.jsonl")):
             self.assertEqual(self.rec("guard", "41", keys=["repo=sample"])["planHeld"], [8])
 
+    def test_release_covered_uses_present_ovlsums(self):
+        """Bug caught (E1): releasing a covered issue copied the stale covered[k].sum into ovlBuild instead of the
+        issue's present text sum (ovlsums=), or fell back to it when ovlsums= was missing or the issue was closed."""
+        stale, fresh = "1" * 64, "2" * 64
+        self.put({"held": [5, 6], "covered": {"5": {"sha": "abc", "reason": "r", "sum": stale},
+                                              "6": {"sha": "def", "reason": "r", "sum": stale}}})
+        rc, _, err = self.act("release", "5", keys=["sums={}"])
+        self.assertEqual(rc, 2, err)
+        self.assertIn("ovlsums=", err)
+        r = self.rec("release", "5", keys=["sums={}", f'ovlsums={{"5":"{fresh}"}}'])
+        self.assertEqual((r["held"], r["covered"].get("5"), r["ovlBuild"]["5"]), ([6], None, fresh))
+        # Closed covered issue (absent from ovlsums): pops covered without copying stale sum into ovlBuild.
+        r = self.rec("release", "6", keys=["sums={}", "ovlsums={}"])
+        self.assertEqual((r["held"], r["covered"].get("6"), "6" in r.get("ovlBuild", {})), ([], None, False))
+
     def test_holdby_plan_marks_seen_without_claiming_an_owner_hold(self):
         """Bug caught: a plan parent appeared new or owner-held, or a second hold rewrote the file."""
         r = self.rec("hold", "8", "9", keys=["holdby=plan"])

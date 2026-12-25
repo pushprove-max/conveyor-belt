@@ -41,6 +41,7 @@ from dashboard_server_base import (
     pick_model_ok,
     said_ok,
 )
+from dashboard_server_close import _close_script
 
 
 def seat_args_ok(rest, clear):
@@ -308,8 +309,11 @@ def _blocked_ok(a, v):
             (n == 1 or (n == 2 and v[1] == '--done')) if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
     if a == 'undo-auto':
         return n == 1 and re.fullmatch(r'[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+', v[0]) is not None
-    if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
-        return (n == 1 and ISSUE.fullmatch(v[0]) is not None) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
+    if a in ('retry', 'close'):
+        return (n == 1 and (ISSUE.fullmatch(v[0]) or REDCARD.fullmatch(v[0])) is not None) or (
+            a == 'close' and n == 2 and re.fullmatch('[0-9a-fA-F]{1,64}', v[1]) is not None
+            and (ISSUE.fullmatch(v[0]) or _base.BELTCARD.fullmatch(v[0])) is not None
+        )
     if a in ('unblock', 'close-issue', 'decide'):  # a blocked card's Hold, by its issue (unblock <issue> --hold); the Queue page's Close issue, one issue by its number (a card with no issue has none to close); an option of a card's decision: the card id (the base part's CARD), the option's number, 1 to 4, then --asked the time of the question shown
         return (n == 1 and ISSUE.fullmatch(v[0]) is not None) if a != 'decide' else n == 4 and _base.CARD.fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
 
@@ -715,18 +719,7 @@ done'''
         return (f'{conv} unblock {q(args[0])} --hold' if action == 'unblock' else
                 f'cd {q(record or main)} || exit 1; w=$({conv} shut {q(args[0])} 2>&1); r=$?; case $r:$w in 0:*) printf "%s\\n" "$w"; s=", after its card was shut" ;; 4:*"has no card; nothing changed"|4:*"has a card that landed, or that closed it as already fixed; nothing changed"|4:*"has a card that was shut already"*) s="" ;; *) printf "%s\\n" "$w" >&2; exit 1 ;; esac; {conv} gh-write issue close {q(args[0])} --comment {q("Closed from the Board by the owner.")} >/dev/null && echo "conveyor: issue #{args[0]} closed on GitHub$s"')
     if action == 'close':
-        # Close on a blocked card of Needs you: its issue, closed in the record's repository, then its blocked card shut
-        # (closed in the card records) at once, as the loop's next turn would, so it leaves Needs you though the loop is
-        # stopped, and pick never takes it from an open list asked before it closed. Never retry it here: that gives
-        # the card back, and the loop can pick the closed issue again. A pipeline change held there has no card: shut
-        # leaves the records as they are and exits 4 (it shut nothing), which is no failure of the Close, and the
-        # closed issue leaves the snapshot's list of open held follow-ups. Any other failure of shut (exit 1 when the
-        # records could not be locked, read or written) fails the Close, so the Board shows it. shut is told the issue
-        # was closed (--closed): without it, shut takes the card as the owner's, and no turn gives it back once the issue is opened again.
-        if _base.REDCARD.fullmatch(args[0]):  # A main-red fix card has no issue to close: it is shut alone, by its card id.
-            return '%s shut %s' % (conv, q(args[0]))
-        said, n = q("Closed from the Board's Needs you list."), q(args[0])
-        return f'cd {q(record or main)} || exit 1; {conv} gh-write issue close {n} --comment {said} >/dev/null && {{ {conv} shut {n} --closed || [ $? = 4 ]; }}'
+        return _close_script(args, conv, record or main)
     if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file') or _patterns.is_audit_action(action):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and code audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
         script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
         return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
