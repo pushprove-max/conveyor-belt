@@ -311,6 +311,26 @@ t_issuereaderpace() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/gap")" -le 7 ] || fail "reader slept too long after a 52 s read: $(cat "$T/$CASE/run.out")"
 }
 
+# A slow retry erased the last GitHub error before the Board could show it.
+t_issuereadererror() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'attempt=0 serve="" POLL=1 SAMPLE=60
+    asked() {
+      (( ++attempt ))
+      if (( attempt == 1 )); then echo "HTTP 503" >&2; return 1; fi
+      if (( attempt == 3 )); then
+        [ ! -e "$ISSUES.err" ] && [ ! -e "$ISSUES.waiting" ] || exit 3
+        exit 0
+      fi
+      [ -e "$ISSUES.waiting" ] && grep -qx "HTTP 503" "$ISSUES.err" || exit 2
+      echo "[]" > "$ISSUES"
+    }
+    sleep() { :; }
+    ( issuereader "$BASHPID" )'
+  [ "$RC" = 0 ] || fail "retry lost the queue error: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#4146): a pick checked the age of the turn's copy of the open issues, so a turn whose same-file check
 # took longer than the age limit started no card. The queue can age before or during the turn.
 picklistage() { # saved|stale|closed|label|empty

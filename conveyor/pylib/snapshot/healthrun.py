@@ -332,6 +332,26 @@ def aliveshut(cards_raw, want):
     return {c for c, ls in by.items() if (s := acts.stuckstep(c, ls)) is not None and acts.shutends(c, s, ls)}
 
 
+def queue_error(path, now, limit=None):
+    try:
+        waiting = not os.path.exists(path)
+        saved = os.path.getmtime(path + ".waiting" if waiting else path)
+        if now - saved < 600:
+            return None
+        last = "The reader has not saved its first queue." if waiting else f"Last queue read at {todate(saved)}."
+        try:
+            with open(path + ".err", encoding="utf-8", errors="replace") as stream:
+                error = stream.read().strip()
+        except FileNotFoundError:
+            error = ""
+        reason = " ".join(filter(None, (error, limit)))
+        return last + " " + (reason or "The issue reader reported no error.")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f"Cannot read the queue status. {exc}"
+
+
 def posterror(st):
     """The worker cannot report its own SIGKILL. Check its process until the next landing."""
     path = os.path.join(st, "postcheck")
@@ -433,4 +453,6 @@ def body(f, k, c, r, old, v):
                 "machineHold": mh, "blockPause": m.bpause or None, "snapshotBuildP95": times_p95(f.st),
                 "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"]),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
+    if m.loop and (error := queue_error(f.path("ISSUES"), now, healthin.ghwait(f))):
+        out["queueError"] = error
     return timesadd(f, health.withnames(out, health.names(r, old)))

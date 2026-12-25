@@ -25,13 +25,16 @@ onlyparts() { # <the named issues json>
 # WINCH wakes the loop without sending its own notification back to the reader.
 issuereader() { # <loop pid>
   local timer='' pending='' gap err=$ISSUES.err msg until began
+  [ -e "$ISSUES" ] || touch "$ISSUES.waiting" || return 1
   trap 'pending=1; [ -z "$timer" ] || kill "$timer" 2>/dev/null' URG
   while kill -0 "$1" 2>/dev/null; do
     pending='' gap=$POLL
     if ! ghwait >/dev/null; then
       began=$SECONDS
-      if asked >/dev/null 2>"$err"; then
-        [ ! -s "$err" ] || cat "$err" >&2
+      # Keep the last failure visible to the Board while the next read waits for GitHub.
+      if asked >/dev/null 2>"$err.new"; then
+        [ ! -s "$err.new" ] || cat "$err.new" >&2
+        rm -f "$err" "$err.new" "$ISSUES.waiting" || return 1
         kill -WINCH "$1" || return 1
         # A wake during the read needs no timer to start and then cancel.
         [ -z "$pending" ] || continue
@@ -41,6 +44,7 @@ issuereader() { # <loop pid>
         gap=$((gap - (SECONDS - began)))
         (( gap > 0 )) || continue
       else
+        mv -f "$err.new" "$err" || return 1
         msg=$(<"$err")
         echo "conveyor: the open issues could not be read. $msg" >&2
         if ghlimited "$msg"; then

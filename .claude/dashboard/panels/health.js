@@ -153,6 +153,11 @@ window.DASH_APP.panel({
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + oldMs);
+      if (r.queueError) {
+        check(`Issue queue${of}`, ctx.chip('Read failed', 'bad'),
+          ctx.text.fill(h('span', 'detail'), r.queueError, r.repoUrl || null, new Set(), 'why')).next =
+          "If GitHub's limit is used up, picks wait for the reset. Otherwise, ready cards can still start from the saved queue. Check the issue reader on the build machine.";
+      }
       if (r.postCheckError) {
         check(`Checks after landing${of}`, ctx.chip('Stopped', 'bad'),
           ctx.text.fill(h('span', 'detail'), r.postCheckError, r.repoUrl || null, new Set(), 'why')).next =

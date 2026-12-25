@@ -5,10 +5,15 @@ sends it to a fix session and then to review again. A card that needs a person s
 its work kept, until you retry or close it.
 
 The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
-changes at intervals and when you release an issue. A pick and the start of a card use the saved copy
+the open issues at intervals set by `tunables.poll` and `tunables.idle` in the project pack.
+A release, `control now` or an issue filed through Conveyor wakes the reader.
+A pick and the start of a card use the saved copy without asking GitHub,
 even if GitHub does not answer. An issue that you edited or closed since the last read can still start
 from that copy. The card's `picked` line shows when the reader began that read in `queueReadAt`.
 If the queue is missing or unreadable, the loop says why it waits for the first read.
+After 10 minutes without a save, the Board shows a fault under Health. It gives the time of the last
+read and any error from GitHub. Ready cards can still start from the saved queue. If GitHub's limit
+is used up, picks wait until the limit resets.
 
 A card that is blocked with its work kept also shows as an open decision on the Board, once. The recommended option is
 "Retry keeping the work": the loop gives the card back as `conveyor.sh retry <issue>` does. For a held issue, your own

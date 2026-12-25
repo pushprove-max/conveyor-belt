@@ -365,6 +365,10 @@ Each turn calls these functions in this order:
   so.
 - Each project has one issue reader beside the loop. It saves GitHub's open issues in `issues.json` with the
   time of the read. If the read fails or GitHub returns an incomplete answer, the reader keeps the saved list.
+  This list on the build machine is the queue. Neither a pick nor a card start asks GitHub for the issue.
+  After 10 minutes without a save, the Board shows a fault under Health with the last read time and any
+  error from GitHub. The age of the queue does not stop a pick. If GitHub's limit is used up,
+  picks wait until the limit resets.
   The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
   during work and at idle. The reader shortens the interval to start before the next sample. A release,
   `control now` or an issue filed through Conveyor wakes the reader. If a read is in progress, the next read
@@ -384,7 +388,7 @@ Each turn calls these functions in this order:
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
-  loop after the turn read its list of issues. The saved list is the queue. A pick can use it at any age.
+  loop after the turn read its list of issues. A pick can use the queue at any age.
   If the list is missing or unreadable, the loop reports why it waits for the first read.
   A pick skips an issue if it left the saved list or its labels changed during the turn.
   The card starts from the copy the turn read. Its `picked` line gives the time that read began in

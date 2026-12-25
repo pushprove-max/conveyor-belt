@@ -151,6 +151,25 @@ class SnapshotTrackerTest(unittest.TestCase):
             _tt2, th2 = snap_healthin.trackerhealth(fake_f)
         self.assertEqual(th2["rateLimit"], {"limited": True, "until": "2099-01-01T00:00:00Z"})
 
+    def test_card_limit_stops_queue_reads_without_reader_error(self):
+        """A card can exhaust GitHub's limit after a clean save and leave no reader error."""
+        from pylib.snapshot import healthin
+        from pylib.tests import asmfix
+
+        with tempfile.TemporaryDirectory() as tmp:
+            asmfix.putback(self)
+            st, args = asmfix.fixture(tmp)
+            queue = os.path.join(st, "issues.json")
+            asmfix.write(queue, "[]")
+            saved = asmfix.NOW - 600
+            os.utime(queue, (saved, saved))
+            asmfix.write(os.path.join(st, "ghlimit"), '{"until":"2026-11-10T12:40:00Z"}')
+            with mock.patch.object(healthin, "loopruns", return_value=True), mock.patch("time.time", return_value=asmfix.NOW):
+                rc, out, err = asmfix.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            fault = json.loads(out)["health"]["queueError"]
+            self.assertRegex(fault, "2026-11-10T11:50:00Z.*GitHub's limit.*2026-11-10T12:40:00Z")
+
     def test_healthrun_emits_tracker_type_health_and_before_meta(self):
         """Bug caught: healthrun.py omitted trackerType/trackerHealth from the health record or dropped
         issueKey/issueUrl on before entries for non-GitHub trackers."""

@@ -389,6 +389,7 @@ def _health_record(r):
         "serviceOld": g(h, "serviceOld"), "engineStopped": g(h, "engineStopped"),
         "postCheckError": g(h, "postCheckError"),
         "snapshotBuildP95": g(h, "snapshotBuildP95"),
+        **({"queueError": h["queueError"]} if g(h, "queueError") else {}),
         **({"trackerType": h["trackerType"]} if isinstance(h, dict) and "trackerType" in h else {}),
         **({"trackerHealth": h["trackerHealth"]} if isinstance(h, dict) and "trackerHealth" in h else {}),
         "flaky": [{**x, "url": _link(x, r)} for x in fl] if isinstance(fl, list) else None,

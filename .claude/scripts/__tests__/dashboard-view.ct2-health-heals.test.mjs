@@ -9,6 +9,14 @@ import { healthPage as page, aliveBeat as beat, two, showAt, dd } from './dashbo
 const test = cases(import.meta.url);
 const health = (d) => d.panels.health.data;
 
+test('Health shows a stale issue queue as a fault with the last read and GitHub error', () => {
+  const d = full();
+  health(d).records[0].queueError = 'Last queue read at 2026-11-10T11:50:00Z. HTTP 503';
+  const row = dd(page(d), 'Issue queue');
+  assert.ok(row.querySelector('.chip-bad'));
+  assert.match(row.textContent, /2026-11-10T11:50:00Z.*HTTP 503/);
+});
+
 // A stopped check must stay visible even when the landing itself succeeded.
 test('Health names the stopped checks after landing', () => {
   const d = full();
