@@ -106,8 +106,10 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              log: $s.log}};
 # The log entry of a line: $i its place in the card's lines, $pt the time of the line before it.
 def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step | IN("pushed", "fit", "judge", "warm") then .sec else null end), judgedAt: (if .step == "judge" then .judgedAt else null end), pingedAt: (if .step == "warm" then .pingedAt else null end), model: (if .step == "warm" then .model else null end),pr: (if .step == "pushed" then .pr else null end), flaky: (if .step == "pushed" then .flaky else null end), failed: (if .step == "blocked" then .spent.step else null end), cli: (if .step == "blocked" then .spent.cli else .cli end), n: (if .step == "filed" then (.followups | length) + (.asked | length) else null end),
-               # An issue line, a test line and a review that failed, a blocked line (its sentence), a fix line (what started it), a worktree line (how it took up a kept patch) and a lint line (its commands' results) keep their reason; a blocked line and a failed test line their output and a NO-GO review its findings (tail); a failed test line its failing files (failures).
-               reason: (if (.step == "issue" and .result != "ok") or .step == "test" or (.step == "review" and (.result | IN("fail", "stopped"))) or (.step == "judge" and .result == "failed")
+               # Keep the reason for an issue that did not return ok, a test, a failed or stopped review, a failed judge or relnotes call,
+               # a blocked line (its sentence), a fix (what started it), a worktree (how it took up a kept patch) and lint (its commands' results).
+               # Keep output for a block or failed test, findings (tail) for a NO-GO review and failing files (failures) for a failed test.
+               reason: (if (.step == "issue" and .result != "ok") or .step == "test" or (.step == "review" and (.result | IN("fail", "stopped"))) or ((.step | IN("judge", "relnotes")) and .result == "failed")
                  or .step == "blocked" or .step == "fix" or .step == "worktree" or .step == "lint" then .reason else null end),
                # A lint line's gate (lintline(), lib/lint.sh): the track names the lint fix that starts next by it.
                gate: (if .step == "lint" then .lint.gate else null end),

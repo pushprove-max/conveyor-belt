@@ -1600,6 +1600,7 @@ Reading the belt:
   If the notes fail the style check, Conveyor asks for one rewrite. The commit stays on main if the notes fail.
   A landed card's `releaseNotes` field is `null` if the card has no notes. When `status` is `ok`, `built` lists
   what the card built and `decisions` lists other changes. When `status` is `failed`, `reason` tells you why.
+  The card timeline also shows why the release notes failed.
   When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
   as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The
   file keeps the last 500 lines.

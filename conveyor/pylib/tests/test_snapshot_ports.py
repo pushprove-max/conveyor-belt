@@ -94,12 +94,14 @@ class Track(unittest.TestCase):
             self.assertEqual([s.get("why") for s in steps if s["name"] == "tests passed"], [why + "\nChanged cases only"])
 
     def test_failed_relnotes_show_the_reason_after_landing(self):
-        reason = "The landed diff could not be read."
-        log = [ln("landed", "10:00:00"), ln("relnotes", "10:00:03", result="failed", reason=reason)]
-        card = {"card": "c1", "issue": 1, "result": "landed", "step": "landed", "x": {"log": log}}
+        reason = "The call timed out."
+        lines = [ln("landed", "10:00:00", card="c1", issue=1, result="landed"),
+                 ln("relnotes", "10:00:03", card="c1", issue=1, result="failed", reason=reason)]
+        card = rowsview.rows(lines, {"max": 3})[0]
+        jq_card = json.loads(jq(source("jq/rows.jq"), lines, *self.rows_args[1:]))[0]
         records = track.track(card, 2, None)["records"]
         self.assertEqual([(r["state"], r.get("why")) for r in records[-2:]], [("done", None), ("failed", reason)])
-        self.assertEqual(enc(records), jq(source("jq/track.jq") + " track(2; null) | .records", card))
+        self.assertEqual(enc(records), jq(source("jq/track.jq") + " track(2; null) | .records", jq_card))
 
     def test_relnotes_cost_and_unpriced_calls_reach_both_rate_windows(self):
         cs = [{"card": k, "issue": 1, "result": "landed", "x": {"log": []},
