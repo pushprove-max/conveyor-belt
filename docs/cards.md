@@ -1820,8 +1820,11 @@ entry. A case that failed in it before the stop and then passed on the re-run st
 
 A card's changed tests also run one time before its first review, when the pack has a `test.fileCommand`, main is
 not red and the project's checks (`test.checkCommand`) pass. This run gets only the test files that the card's change
-adds or changes. A card whose change adds or changes no test file has no such run, and its review starts at once. A failure there goes the same way as a failure in the Test step. When each failed case also fails on main,
-the card waits for main. A main-red fix card for its own cases, or a Foreman Tests page repair card for the failing
+adds or changes. A card whose change adds or changes no test file has no such run, and its review starts at once.
+If the run finishes and each failed case has the verdict `main` or `slow`, the card does not wait for main before
+its review. The reviewer gets each case name and verdict. A `main` case also fails on main. A `slow` case ran out
+of time in a test file the card did not change.
+A main-red fix card for its own cases, or a Foreman Tests page repair card for the failing
 file, does not wait for main: it goes to the fix path instead (a re-run if main moved, a fix round, or a block once
 its fix rounds are used up or the failure repeats). When a failed case is a fault of the machine and the card's change repairs that fault (the
 repair lane, `conveyor/README.md`, The test step), the review starts. If not, the card waits until the machine passes
@@ -1829,8 +1832,8 @@ its checks again. When the repair lane passes the failure, the card goes on as a
 moved since the card's commit, the change first goes onto main as it is now, and what failed runs again there, with no
 fix session. This happens once before each fix round. Otherwise the card goes to a test fix session before any review,
 with the same fix rounds.
-After the fix, the tests run again. The review starts when they pass, or when main is red after a wait, a wait for a
-test slot included. The card's history on
+After the fix, the tests run again under the same rules. The review also starts if main is red after a wait,
+including a wait for a test slot. The card's history on
 the Board shows that run before the first review. The review right after a run that passes gets the run's test counts
 and the changed lines that no test reached (`conveyor/README.md`, Changed lines no test reached). A card that starts from a kept review has no such run. Nor has the
 one review of a blocked card's kept work that a card brings onto main after the review loop of that work ended, or a
