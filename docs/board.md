@@ -239,6 +239,9 @@ local and remote sessions, the rail header shows each label separated by a comma
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
   A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
   The rail highlights waiting sessions in amber. Hover over the dot for details.
+  While terminals are unlocked, Conveyor checks activity every five seconds.
+  If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
+  If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
 - While connected, a program can report its own status with OSC 7501. The rail and split pane header show
   the percentage when the program reports progress. The status bar still shows **Connected**.
   A disconnect, connection error or session exit replaces the activity dot with the connection status.

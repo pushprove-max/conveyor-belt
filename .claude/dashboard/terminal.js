@@ -83,13 +83,13 @@
   let termChrome = null;
   let termModals = null;
   let termPulse = null;
-  let loadTermsSeq = 0;
+  const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
+    state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
+  );
 
   function setText(el, text) { if (el) el.textContent = text; }
 
   function restoreLastingError() { return termChrome.restoreLastingError(); }
-
-  function syncNotice() { termChrome.syncNotice(); }
 
   function showNotice(text, sessionId, sticky) { termChrome.showNotice(text, sessionId, sticky); }
 
@@ -124,6 +124,7 @@
   function restoreTermFocus(fallbackEl) { termChrome.restoreTermFocus(fallbackEl); }
 
   function renderChrome() {
+    syncPolling();
     termChrome.renderTabs();
     termChrome.renderRail();
     termChrome.renderEmptyState();
@@ -153,11 +154,13 @@
   }
 
   async function postJson(url, body) {
-    return fetchJson(url, {
+    const result = await fetchJson(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    if (url === '/api/terms') invalidate();
+    return result;
   }
 
   function pruneDeadTabs(liveIds, keepId) {
@@ -199,18 +202,17 @@
     if (shouldReconnect) reconnectIfIdle(state.tabs.get(state.activeId));
   }
 
-  async function loadTerms() {
-    const seq = (loadTermsSeq += 1);
+  async function readTerms(current, locked) {
     let loaded = false;
     try {
-      const data = await fetchJson('/api/terms');
-      if (seq !== loadTermsSeq || state.unloading) return;
+      const data = locked || await fetchJson('/api/terms');
+      if (!current()) return;
       applyCapability(data);
       loaded = true;
       state.loadError = '';
-      if (!restoreLastingError()) syncNotice();
+      if (!restoreLastingError()) termChrome.syncNotice();
     } catch (err) {
-      if (seq !== loadTermsSeq || state.unloading) return;
+      if (!current()) return;
       if (err && err.status === 401) {
         state.unauth = true;
         state.me = null;
@@ -225,7 +227,7 @@
       const mePromise = termModals.loadMe();
       renderChrome();
       await mePromise;
-      if (seq !== loadTermsSeq || state.unloading) return;
+      if (!current()) return;
     }
     renderChrome();
     maybeApplyPendingOpen();
@@ -448,7 +450,7 @@
       window.DASH_TERM_WS.clearPendingAck(entry);
       if (state.unloading) return;
       if (ev && ev.code === 1008) {
-        state.unlocked = false;
+        lock();
         setEntryStatus(entry, 'disconnected');
         clearExternalNotice(entry.id);
         renderChrome();
@@ -536,6 +538,7 @@
   }
 
   function removeSession(id) {
+    invalidate();
     const entry = state.tabs.get(id);
     if (entry) {
       state.tabs.delete(id);
@@ -670,7 +673,7 @@
   }
 
   function resetUnlockedState() {
-    state.unlocked = false;
+    lock();
     state.sessions = [];
     state.targets = [];
     state.foremen = [];
@@ -897,14 +900,9 @@
     termChrome.watchTheme();
     termChrome.watchFonts(() => fitVisibleEntries());
     window.addEventListener('message', termChrome.handleParentMessage);
-    window.addEventListener('focus', () => {
-      if (!state.unloading) loadTerms();
-    });
-    document.addEventListener('visibilitychange', () => {
-      if (!state.unloading && !document.hidden) loadTerms();
-    });
     window.addEventListener('pagehide', () => {
       state.unloading = true;
+      syncPolling();
       stopViewport();
       closeAllTabs();
     });
@@ -969,6 +967,7 @@
       disconnectEntry,
       removeSession,
       applyCapability,
+      loadTerms,
       renderChrome,
       fitAndResize,
       fitVisibleEntries,

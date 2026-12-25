@@ -157,7 +157,9 @@
   async function reconcileClosedSession(ctx, entry) {
     clearPendingAck(entry);
     const { state, actions } = ctx;
-    if (!state.unlocked || entry.disposed || state.tabs.get(entry.id) !== entry) return;
+    const isCurrent = () => state.unlocked && !entry.disposed && state.tabs.get(entry.id) === entry;
+    if (!isCurrent()) return;
+    const seq = state.loadTermsSeq;
     let data;
     try {
       data = await actions.fetchJson('/api/terms');
@@ -165,11 +167,13 @@
       actions.scheduleReconnect(entry);
       return;
     }
-    if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
-    if (data && data.unlocked === false) {
-      actions.applyCapability(data, { keepId: entry.id });
-      actions.renderChrome();
+    if (!isCurrent() || entry.ws || state.unloading) return;
+    if (seq !== state.loadTermsSeq) {
+      actions.scheduleReconnect(entry);
       return;
+    }
+    if (data && data.unlocked === false) {
+      return actions.loadTerms(data);
     }
     if (!data || !Array.isArray(data.sessions)) {
       window.DASH_TERM_STATE.setEntryStatus(entry, 'disconnected');
@@ -177,7 +181,7 @@
       return;
     }
     actions.applyCapability(data, { keepId: entry.id });
-    if (entry.disposed || entry.ws || state.tabs.get(entry.id) !== entry || !state.unlocked) return;
+    if (!isCurrent() || entry.ws) return;
     const session = state.sessions.find((s) => s.id === entry.id);
     if (!session) {
       window.DASH_TERM_UI.clearEntryTouchSelection(entry);

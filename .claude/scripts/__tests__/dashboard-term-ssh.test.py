@@ -291,7 +291,10 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
 
             cache.pop('expires')
             with mock.patch.object(ds._term_state, '_term_read_lists', slow_list):
-                self.assertEqual(dh.get(path, jar).json(), {'sessions': []})
+                # An unmarked empty list makes the rail treat every remote session as ended.
+                partial = dh.get(path, jar).json()
+                self.assertEqual(partial['sessions'], [])
+                self.assertIn('timed out', partial['hostError'])
             self.assertEqual(dh.get('/api/terms', jar).json()['sessions'][0]['agentUpdatedAt'], waiting['agentUpdatedAt'])
             cache.pop('expires')
             self.assertEqual(dh.get(path, jar).json(), {'sessions': [waiting]})

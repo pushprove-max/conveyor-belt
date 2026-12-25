@@ -158,13 +158,33 @@
     fill.style.transform = `scaleX(${pct / 100})`;
   }
 
-  function syncProgressNodes(els, entry) {
-    const id = entry.id;
+  function forSessionNodes(els, id, visit) {
     for (const tab of els.tabList.querySelectorAll('.gtab')) {
-      if (tab.dataset.sessionId === id) syncElementProgress(tab, entry);
+      if (tab.dataset.sessionId === id) visit(tab);
     }
     for (const item of els.srailList.querySelectorAll('.sitem')) {
-      if (item.dataset.sessionId === id) syncElementProgress(item, entry);
+      if (item.dataset.sessionId === id) visit(item);
+    }
+  }
+
+  function updateActivity({ state, els }, rows) {
+    const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
+    for (const session of state.sessions) {
+      const entry = state.tabs.get(session.id);
+      const status = effectiveStatus(session, entry);
+      const before = resolve(session, entry, status);
+      const row = rows.get(session.id);
+      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentSource']) {
+        session[key] = row[key];
+      }
+      if (sameProgramStatus(before, resolve(session, entry, status))) continue;
+      forSessionNodes(els, session.id, el => {
+        const marker = sessionMarker(session, entry, el);
+        el.querySelector('.dot').replaceWith(marker.dot);
+        const sub = el.querySelector('.sitem-sub');
+        if (sub) window.DASH_TERM_STATUS.subtitle(sub, session, marker.state);
+      });
+      if (entry) updatePaneHead(state, entry, session);
     }
   }
 
@@ -175,12 +195,13 @@
     if (!prev && !next) return false;
     if (prev && next && prev.state === next.state && prev.value === next.value) return false;
     entry.progress = next;
-    syncProgressNodes(ctx.els, entry);
+    forSessionNodes(ctx.els, entry.id, el => syncElementProgress(el, entry));
     return true;
   }
 
   function renderTabs(ctx) {
     const { els, state, actions } = ctx;
+    window.DASH_TERM_STATUS.syncTitle(state);
     els.tabList.textContent = '';
     for (const session of state.sessions) {
       const entry = state.tabs.get(session.id);
@@ -624,7 +645,7 @@
   const EXTERNAL_NOTICE = 'Running in another terminal. Use the interactive takeover prompt to take control.';
 
   function hasLastingError(state) {
-    return Boolean(state.loadError || state.foremenError || state.hostError);
+    return Boolean(state.loadError || state.pollError || state.foremenError || state.hostError);
   }
 
   function restoreLastingError(ctx) {
@@ -635,7 +656,7 @@
 
   function syncNotice(ctx) {
     const { els, state, actions } = ctx;
-    const msg = state.noticeText || state.loadError || state.foremenError || state.hostError || '';
+    const msg = state.noticeText || state.loadError || state.pollError || state.foremenError || state.hostError || '';
     const wasHidden = els.notice.hidden;
     actions.setText(els.noticeText || els.notice, msg);
     if (els.btnNoticeDismiss) els.btnNoticeDismiss.hidden = !state.noticeText;
@@ -879,6 +900,7 @@
     };
     return {
       renderTabs: () => renderTabs(ctx),
+      updateActivity: rows => updateActivity(ctx, rows),
       renderRail: () => renderRail(ctx),
       renderEmptyState: () => renderEmptyState(ctx),
       renderStatusBar: () => renderStatusBar(ctx),

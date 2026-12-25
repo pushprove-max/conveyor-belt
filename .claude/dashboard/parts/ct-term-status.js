@@ -64,7 +64,15 @@
     return { state, label: sanitizeProgramLabel(session.agentDetail) };
   }
 
+  function countWaitingSessions(sessions, tabs) {
+    return sessions.filter((session) => {
+      const entry = tabs.get(session.id);
+      return resolveSessionAgentStatus(session, entry, entry ? entry.status : 'idle')?.state === 'waiting';
+    }).length;
+  }
+
   window.CT_TERM_STATUS = Object.freeze({
+    countWaitingSessions,
     normalizeProgramStatus,
     resolveSessionAgentStatus,
   });

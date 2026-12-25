@@ -5549,6 +5549,212 @@ test('reduced motion stops working spin and waiting pulse', () => {
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.dot-working,\s*\.dot-waiting\s*\{\s*animation:\s*none;/);
 });
 
+function captureActivityTimer(w) {
+  w.setInterval = (fn, ms) => {
+    w.activityTimer = { fn, ms };
+    return 1;
+  };
+  w.clearInterval = id => { if (id === 1) w.activityTimer = null; };
+}
+
+test('a poll that finds terminals disabled stops polling without cancelling the admin policy button', async () => {
+  const full = makeLastSessionFetch(() => []);
+  const me = Promise.withResolvers();
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler(url, opts) {
+      if (url === '/api/terms?state=1') return jsonResp({ mode: 'off', enrolled: false, unlocked: false });
+      if (url === '/me') return me.promise;
+      return full(url, opts);
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const pending = w.activityTimer.fn();
+    await settle();
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.getElementById('empty-text').textContent, 'Checking account permissions…');
+    me.resolve(jsonResp({ role: 'admin' }));
+    await pending;
+    assert.equal(doc.getElementById('btn-empty-policy').hidden, false);
+  } finally { page.close(); }
+});
+
+test('a slow host does not reload the rail or drop focus while local activity changes', async () => {
+  const local = { id: 'local', agentState: 'working' };
+  const remote = { id: 'host-busy', agentState: 'working', host: 'buildbox' };
+  let sessions = [local, remote];
+  const full = makeLastSessionFetch(() => sessions);
+  let reply = { sessions: [{ id: local.id, agentState: 'waiting' }], hostError: 'Host timed out' };
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? jsonResp(reply) : full(url, opts),
+  });
+  try {
+    const { w, doc, calls } = page;
+    const button = doc.querySelector('[data-session-id="host-busy"] .sitem-sel');
+    button.focus();
+    await w.activityTimer.fn();
+    assert.equal(calls.filter(c => c.url === '/api/terms').length, 1);
+    assert.equal(doc.activeElement, button);
+    assert.ok(button.querySelector('.dot-working'));
+    assert.ok(doc.querySelector('.sitem.is-waiting[data-session-id="local"]'));
+    assert.match(doc.getElementById('term-notice-text').textContent, /Host timed out/);
+    // A complete list with the same omission really does mean the session ended.
+    sessions = reply.sessions;
+    reply = { sessions };
+    await w.activityTimer.fn();
+    assert.equal(button.isConnected, false);
+    assert.equal(doc.querySelector('[data-session-id="host-busy"]'), null);
+    assert.equal(calls.filter(c => c.url === '/api/terms').length, 2);
+  } finally { page.close(); }
+});
+
+test('5 s activity polls preserve rail focus, update all markers and ignore replies after pagehide', async () => {
+  const session = { id: 'a', cli: 'claude', agentState: 'working' };
+  let sessions = [session];
+  const full = makeLastSessionFetch(() => sessions);
+  let reply = jsonResp({ sessions: [{ ...session }] });
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? reply : full(url, opts),
+  });
+  try {
+    const { w, doc, sockets, calls } = page;
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    const button = doc.querySelector('.sitem-sel');
+    const dot = button.querySelector('.dot-working');
+    button.focus();
+    assert.equal(w.activityTimer.ms, 5000);
+    const tick = w.activityTimer.fn;
+    await tick();
+    assert.equal(doc.querySelector('.sitem-sel'), button);
+    assert.equal(doc.activeElement, button);
+    assert.equal(button.querySelector('.dot-working'), dot);
+    assert.equal(button.querySelector('.sitem-sub').textContent, 'Claude Code · Working');
+
+    const late = Promise.withResolvers();
+    reply = late.promise;
+    const pending = tick();
+    await tick();
+    assert.equal(calls.filter(c => c.url === '/api/terms?state=1').length, 2);
+    late.resolve(jsonResp({ sessions: [{ id: 'a', agentState: 'waiting', agentDetail: 'approve' }] }));
+    await pending;
+    assert.equal(doc.activeElement, button);
+    assert.equal(button.querySelector('.sitem-sub').textContent, 'Claude Code · Waiting for input');
+    for (const selector of ['.sitem.is-waiting', '.gtab.is-waiting', '.pane-head']) {
+      assert.equal(doc.querySelector(selector + ' .dot-waiting').title, 'Waiting for input: approve');
+    }
+    assert.equal(doc.title, '(1 waiting) Terminals · Conveyor');
+    reply = jsonResp({ sessions: [{ id: 'a' }] });
+    await tick();
+    assert.equal(doc.title, 'Terminals · Conveyor');
+    assert.equal(doc.querySelector('.is-waiting'), null);
+    assert.equal(doc.querySelector('.sitem').title, '');
+
+    sessions = [session, { id: 'b', label: 'new shell' }];
+    reply = jsonResp({ sessions });
+    await tick();
+    assert.equal(calls.filter(c => c.url === '/api/terms').length, 2);
+    assert.equal(doc.querySelectorAll('.sitem').length, 2);
+    const last = Promise.withResolvers();
+    reply = last.promise;
+    const unloading = tick();
+    w.dispatchEvent(new w.Event('pagehide'));
+    last.resolve(jsonResp({ sessions: [{ id: 'a' }, { id: 'b', agentState: 'waiting' }] }));
+    await unloading;
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.title, 'Terminals · Conveyor');
+    assert.equal(doc.querySelector('.dot-waiting'), null);
+  } finally { page.close(); }
+});
+
+test('older reads cannot prune a new terminal, revive an ended one or undo a lock', async () => {
+  const first = { id: 'first', label: 'first shell' };
+  const created = { id: 'new', repo: 'api', label: 'new shell' };
+  const capability = { mode: 'admin-mfa', enrolled: true, unlocked: true, targets: [{ kind: 'shell-local', repo: 'api' }] };
+  const full = makeLastSessionFetch(() => [first], [], () => jsonResp({}));
+  let read;
+  const poll = Promise.withResolvers();
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler(url, opts) {
+      if (url === '/api/terms?state=1') return poll.promise;
+      if (url === '/api/terms/lock') return jsonResp({});
+      if (url === '/api/terms' && opts.method === 'POST') return jsonResp(created);
+      if (url === '/api/terms') return read ? read.promise : jsonResp({ ...capability, sessions: [first] });
+      return full(url, opts);
+    },
+  });
+  try {
+    const { doc, w, sockets } = page;
+    function startRead() {
+      read = Promise.withResolvers();
+      w.dispatchEvent(new w.Event('focus'));
+    }
+    async function answer(sessions) {
+      read.resolve(jsonResp({ ...capability, sessions }));
+      await settle();
+    }
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    // Both the focus refresh and the closed socket read the list before creation.
+    startRead();
+    sockets[0].close(1006);
+    assert.equal(page.calls.filter(c => c.url === '/api/terms').length, 3);
+    doc.getElementById('btn-new').click();
+    doc.getElementById('new-project').value = 'api';
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await answer([first]);
+    assert.ok(doc.querySelector('.gtab.active[data-session-id="new"]'));
+    sockets[1].open();
+    startRead();
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    await answer([first, created]);
+    assert.equal(doc.querySelector('.sitem[data-session-id="new"]'), null);
+
+    const pending = w.activityTimer.fn();
+    startRead();
+    assert.equal(doc.getElementById('btn-lock-toggle').disabled, false);
+    doc.getElementById('btn-lock-toggle').click();
+    await settle();
+    await answer([first]);
+    poll.resolve(jsonResp({ sessions: [{ id: 'first', agentState: 'waiting' }] }));
+    await pending;
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.querySelector('.sitem'), null);
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
+    assert.equal(doc.title, 'Terminals · Conveyor');
+  } finally { page.close(); }
+});
+
+test('a failed activity read reports the error without dropping sessions, and an expired grant stops polling', async () => {
+  const full = makeLastSessionFetch(() => [{ id: 'a', agentState: 'waiting' }]);
+  let reply = jsonResp('tmux unavailable', 503);
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? reply : full(url, opts),
+  });
+  try {
+    const { w, doc } = page;
+    await w.activityTimer.fn();
+    assert.match(doc.getElementById('term-notice-text').textContent, /tmux unavailable/);
+    assert.ok(doc.querySelector('.sitem.is-waiting'));
+    reply = jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
+    await w.activityTimer.fn();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    assert.equal(doc.querySelector('.sitem'), null);
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.title, 'Terminals · Conveyor');
+  } finally { page.close(); }
+});
+
 test('server agent indicators survive rail activation and split without exposing detail as HTML', async () => {
   const detail = '<img src=x onerror=1> approve';
   const sessions = [
