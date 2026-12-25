@@ -4650,7 +4650,7 @@ whose failure heals by itself. A card waits longer, a step runs again, or text i
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
-With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
   days unseen, a Real bug does not expire". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens the Rules view at the **Automation & Foreman** group that holds it, for the project that **Show** shows. Under it is the time when the Board read the list. When a read fails, the tab keeps the last list and that time.
@@ -4700,11 +4700,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
   rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
-- **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
-  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Checks &
+- **Sub-views**: the view ribbon splits **Self-heals** into seven views with live counts: **Overview &
+  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Silent Fallbacks** (`view=fallbacks`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
   `view=docs`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
-  message; **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+  message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Tiles** (on **Overview & Areas**): **On the list**, with the issues and audits the entries come from (click to open
   **Entries**). **Ready to batch**: the areas with 10 entries or more. **Seen again, last 7 days**: a sighting starts
   the days of an entry again. **Leave in 7 days**: the entries that leave the list in 7 days or less. They stay in the
@@ -4835,6 +4835,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
 - **SSOT Drift** (`view=ssot`): runs a bounded, read-only SSOT drift audit at a pinned commit SHA ([Harm or self-heals](cards.md#harm-or-self-heals)). Type an optional repository path such as `app/[slug]` in the area field beside **Run SSOT audit** to limit the scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start the scan. While an audit runs, **Stop audit** or **Stop** on the Tests tab stops it, step cards show its progress, and previous results stay visible below. When the scan hits its limit, a banner reports how many candidate groups were judged, notes that groups beyond the limit were not reviewed yet, and lists skipped file counts. Above open findings for one project, **Select all (N)** checks or unchecks every finding that matches the active condition filter. It keeps selections from other filters. **Clear** unchecks all selected findings. Check two or more findings to file them with **File N selected as batch**. Each held batch card groups findings of the same audit and priority by area, up to `rules.batchsize` findings per card. Check one finding, or use **File held** or **File & queue** in the detail panel, to file a single card.
+
+- **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
+  Choose one project and enter an optional area path. Select **Run fallback audit** twice to start a bounded scan.
+  The tab shows **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by condition and read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed and landed** for verification results.
 
 ### Batch sheet
 

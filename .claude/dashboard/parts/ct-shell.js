@@ -110,7 +110,7 @@
     p.ctx.redraw();
     testsBody = now; testsDraws = p.draws;
   }
-  // The Self-heals panel draws one of its six subribbon panes (parts/heals-page.js reads the view from the page's root
+  // The Self-heals panel draws one of its subribbon panes (parts/heals-page.js reads the view from the page's root
   // and records it on p.body.dataset.healsView): draw it again when the view changes, including after a failed read.
   function healsView() {
     const now = cur.dest === 'selfheals' ? cur.sub : null, p = app.panels.get('selfheals');

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals tab (issue 1562, issue 3667): the self-heals workspace drawn from the Declined part's heals
-// (panels/declined.js registers it), split into six Board v2 subribbon panes (SUBS.selfheals, parts/ct-shell-rules.js):
+// (panels/declined.js registers it), split into seven Board v2 subribbon panes (SUBS.selfheals, parts/ct-shell-rules.js):
 //   shared header: title, lede, "What is a self-heal?" (aboutEl, issue 1622), expiry pill, Rules › Self-heals link,
 //     when the list was read, and the shared page note (S.note);
 //   areas (Overview & Areas): compact 6-tile KPI strip (clickable tiles jump to filtered entries, or dropped for Harm)
@@ -10,11 +10,12 @@
 //   docs (Docs): existing area-grouped docs sweep queue in its own section pane (parts/heals-docs.js);
 //   ssot (SSOT Drift): bounded SSOT drift audit, side-by-side verified quotes, inline card editor, dismiss/restore,
 //     and landed verification folds (parts/heals-ssot.js);
+//   fallbacks (Silent Fallbacks): the same controls for verified fallback sites and optional callers;
 //   tools (Checks & Auto-Fix): Check which are fixed (parts/heals-check.js), Fix comments (parts/heals-fix.js),
 //     Audit self-heal patterns (parts/heals-audit.js), their run boxes, and the queued follow-up sort log;
 //   dropped (Dropped & Harm): promoted Moved up to harm (30d) with stuck harm cards (Queue again) first, above a
 //     filterable, paginated dropped history list (parts/heals-dropped.js).
-// Active-list empty states render inside areas and entries only so docs, ssot, tools and dropped stay usable at 0
+// Active-list empty states render inside areas and entries only so docs, ssot, fallbacks, tools and dropped stay usable at 0
 // active entries. A refresh updates each active pane in place: each row, area card, tile and chip stays the node it was.
 // What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
 // of healing is its heal (healof, conveyor/lib/heals.sh, gives it in the snapshot), "not read" when it is none of the
@@ -22,7 +23,7 @@
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, LATELY = 7, HARMED = 30;
   const ROWS = 100;  // the entry rows drawn at first, and added by each Show more (drawEntries)
-  const VIEWS = new Set(['areas', 'entries', 'docs', 'ssot', 'tools', 'dropped']);
+  const VIEWS = new Set(['areas', 'entries', 'docs', 'ssot', 'fallbacks', 'tools', 'dropped']);
   // Each kind in the order of its chip and its pills: [kind, name, chip label when it differs from the name].
   const KINDS = [['harm', 'Real bug', 'Real bugs'], ['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
@@ -490,7 +491,7 @@
   // The control that has the focus (its data-focus), and the focus given back to the control drawn in its place: a row,
   // a chip, a tool action, or the summary or guide link of "What is a self-heal?" that the owner works from the
   // keyboard keeps the focus when the list or the page is drawn again.
-  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-about, .sh-tiles, .sh-areas, .sh-pane-ssot, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
+  const focusOf = () => { const a = document.activeElement; return a && a.dataset && a.closest('.sh-entries, .sh-about, .sh-tiles, .sh-areas, .sh-pane-ssot, .sh-pane-fallbacks, .sh-pane-tools, .sh-pane-dropped') ? a.dataset.focus || null : null; };
   const refocus = (k) => {
     const el = k && Array.from(S.el.querySelectorAll('[data-focus]')).find((x) => x.dataset.focus === k && liveCtl(x));
     if (el && document.activeElement !== el) S.ctx.focusQuiet(el);
@@ -655,7 +656,7 @@
   // ---- the batch sheet (parts/heals-sheet.js, drawn from S): a drawer over the page on index.html, else in its place ----
   // <list>: batch (the self-heals list) or docs (the docs list); <keys>: the entries it starts with, each kept.
   const openSheet = (list, repo, area, keys) => { S.detailOpen = false; detail.putBackScroll(); sheet.open(list, repo, area, keys); };
-  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null, ssot = null, dropped = null, detail = null;
+  let cards = null, sheet = null, audit = null, chk = null, fix = null, help = null, docs = null, ssot = null, fallbacks = null, dropped = null, detail = null;
   function drawAreas(m) {
     const p = S.parts, ctx = S.ctx;
     drawTiles(m);
@@ -720,6 +721,7 @@
     if (view === 'entries') drawEntries();
     docs.draw(m, view === 'docs');
     ssot.draw(m, view === 'ssot');
+    fallbacks.draw(m, view === 'fallbacks');
     if (view === 'tools') drawTools(m);
     dropped.draw(m, view === 'dropped');
     if (S.sheet) sheet.drawSheet();  // the drawer, over the page drawn under it
@@ -788,19 +790,23 @@
     const paneSsot = h('div', 'sh-pane sh-pane-ssot');
     paneSsot.dataset.view = 'ssot';
 
-    // 5. Checks & Auto-Fix pane: Check which are fixed, Fix comments, Audit self-heal patterns, run boxes, sort log.
+    // 5. Silent Fallbacks pane (parts/heals-fallbacks.js).
+    const paneFallbacks = h('div', 'sh-pane sh-pane-fallbacks');
+    paneFallbacks.dataset.view = 'fallbacks';
+
+    // 6. Checks & Auto-Fix pane: Check which are fixed, Fix comments, Audit self-heal patterns, run boxes, sort log.
     const tp = toolsPane();
 
-    // 6. Dropped & Harm pane (parts/heals-dropped.js).
+    // 7. Dropped & Harm pane (parts/heals-dropped.js).
     const paneDropped = h('div', 'sh-pane sh-pane-dropped');
     paneDropped.dataset.view = 'dropped';
 
-    const panes = { areas: paneAreas, entries: ep.pane, docs: paneDocs, ssot: paneSsot, tools: tp.pane, dropped: paneDropped };
+    const panes = { areas: paneAreas, entries: ep.pane, docs: paneDocs, ssot: paneSsot, fallbacks: paneFallbacks, tools: tp.pane, dropped: paneDropped };
     S.parts = { root: head, head, note, panes, tiles, areasEmpty, areasGroups, readySec: ready.sec, readyCount: ready.count, readyGrid: ready.grid,
       belowSec: below.sec, belowCount: below.count, belowGrid: below.grid, ...ep.parts, ...tp.parts, droppedUi: null };
     detail.wireResize();
     detail.watchSplit(ep.parts.split);
-    el.replaceChildren(head, note, paneAreas, ep.pane, paneDocs, paneSsot, tp.pane, paneDropped);
+    el.replaceChildren(head, note, ...Object.values(panes));
   }
   // A part of a kept row or box shown as fresh shows it: put in its place only when it is drawn otherwise, so a part
   // that shows the same is the node it was. sig: what it is drawn from, when its markup holds a time that counts on.
@@ -866,6 +872,7 @@
     audit = window.DASH_APP.use('heals-audit', { S, h }), chk = window.DASH_APP.use('heals-check', { S, h, said, plural, patch, send, audit, num, seats: window.DASH_APP.use('seat-menus') }), fix = window.DASH_APP.use('heals-fix', { S, h, said, plural, patch, audit, num, chk, goneEl: (e) => dropped.goneEl(e) }), help = window.DASH_APP.use('heals-help', { h, doc: CARDS_DOC }),
     docs = window.DASH_APP.use('heals-docs', { S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk, makePickBar }),
     ssot = window.DASH_APP.use('heals-ssot', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
+    fallbacks = window.DASH_APP.use('heals-fallbacks', { S, h, patch, cards, said, plural, audit, chk, NOT_READ }),
     dropped = window.DASH_APP.use('heals-dropped', { S, h, patch, cards, harmsOf, keyOf, text, placeOf, fromOf, titleOf, said, notesOf, send, chk, fix, NOT_READ }),
     detail = window.DASH_APP.use('heals-detail', { S, h, OV, liveCtl, holdScroll, redo, pTag, kindPill, leavesIn, said, fromOf, placeOf, proofOf, leavesStep, areaOf, byLeft, openSheet, send, chk, fix, NAMES, SOON, NOT_READ }), {
     id: 'selfheals',
@@ -879,7 +886,7 @@
     rowSelector: '.sh-row',
     count: healsCount,
     attention: healsCount,
-    // Per-view empty states live inside the areas and entries panes so docs, ssot, tools and dropped stay usable at 0 active entries.
+    // Per-view empty states live inside the areas and entries panes so docs, ssot, fallbacks, tools and dropped stay usable at 0 active entries.
     isEmpty: () => false,
     empty(el, ctx, d) { render(el, d, ctx); },
     error(el, message, ctx) { delete el.dataset.healsView; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
