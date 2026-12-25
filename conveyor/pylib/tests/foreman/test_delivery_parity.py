@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from pylib.foreman import common, note, start
-from pylib.tests.foreman.interactive_fixture import Interactive
+from pylib.tests.foreman.interactive_fixture import Interactive, limit
 
 
 class CliParity(Interactive):
@@ -31,7 +31,7 @@ class CliParity(Interactive):
         def hook(event, **fields):
             data = dict(payload, cwd=common.CONVEYOR_MAIN, **fields)
             result = subprocess.run(commands[event], input=json.dumps(data), cwd=common.CONVEYOR_MAIN,
-                                    capture_output=True, text=True, timeout=20, check=False)
+                                    capture_output=True, text=True, timeout=limit(20), check=False)
             if event == "Stop":
                 self.assertEqual(result.returncode, 2, result.stderr)
                 return result.stderr

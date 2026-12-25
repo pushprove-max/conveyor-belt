@@ -11,6 +11,14 @@ from pylib.foreman import common, common_claim, main, run
 from pylib.tests.foreman.common_fixture import Base
 
 
+def limit(seconds):
+    """Scale the timeout by the test run's load factor."""
+    factor = subprocess.check_output(
+        ["bash", "-ec", ". lib/portable.sh; . lib/loadfactor.sh; loadfactor"], cwd=common.CODE, text=True
+    )
+    return seconds * float(factor)
+
+
 class Interactive(Base):
     def setUp(self):
         super().setUp()
@@ -83,7 +91,7 @@ async function* subscribe() {
   console.log(JSON.stringify([plugin.id, calls]))
 }
 await plugin.setup({signal:AbortSignal.abort(), event:{subscribe}, session:{hook(k,v){hooks[k]=v}}})
-""", plugin], text=True, timeout=10, env=dict(os.environ, TMUX="/tmp/ct/tmux.sock,1,0", TMUX_PANE="%1"))
+""", plugin], text=True, timeout=limit(10), env=dict(os.environ, TMUX="/tmp/ct/tmux.sock,1,0", TMUX_PANE="%1"))
             launcher = self.t + "/conveyor/opencode-hook.sh"
             self.assertEqual(json.loads(calls), ["conveyor-foreman", [
                 [launcher, action, "ses_one"] for action in ("state", "start", "state", "prompt", "drain", "state")]])
