@@ -42,16 +42,20 @@ t_h19bnowshare() {
   fx_in 'cd "$R" || exit 8; sample() { :; }; reading() { :; }
     declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
     asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    NOFAR=1 asked >/dev/null || exit 1
+    # A saved list predates a new request for #4. Only the older request for #5 may leave now.
+    jq -c ".now += [4] | .nowAsked = 1 | .nowAt = {\"4\":1}" "$CONTROL" > "$CONTROL.new" && mv "$CONTROL.new" "$CONTROL" || exit 1
+    ctl=$(ctl)
     turnask; wait; echo "asking=$asking"'
-  [ "$RC" = 0 ] && grep -qx 'asking=' "$T/$CASE/run.out" && [ "$(jq -c .now "$ST/control.json")" = '[]' ] \
-    || fail "turnask with the sample due did not skip pick and drop closed #5 from now (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && grep -qx 'asking=' "$T/$CASE/run.out" && [ "$(jq -c .now "$ST/control.json")" = '[4]' ] \
+    || fail "expected a full turn to drop closed #5 and keep the later now request for #4 (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
   [ ! -e "$STUB/far-viewed" ] || fail "nowclosed ran farstates() in the foreground when the sample was due: $(cat "$STUB/far-viewed")"
 }
 
 # Self-heals entry h78fa4ede9267. Bug it catches: on a no-pick turn with a stale ISSUES file where SAMPLE elapses during
 # nowclosed() (or is already due), nowclosed() discarded its NOFAR=1 open-issue read, so sample() saw the stale ISSUES
 # file and called openissues (gh issue list) a second time. Here SECONDS crosses SAMPLE during nowclosed(): #5 leaves
-# now, no far lookup runs in the foreground, sample() runs in the background with farstates() on the reused list, and
+# now, no far lookup runs in the turn, sample() reuses the reader's list with its far states, and
 # gh issue list is called once.
 t_h19bnowdeadline() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
@@ -67,6 +71,8 @@ t_h19bnowdeadline() {
     eval "real_$(declare -f sample)"; sample() { real_sample "$@"; ev_signal sampled; }
     declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
     asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 SAMPLE=600 sampled=$SECONDS sampled0=$sampled ktried=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    asked >/dev/null || exit 1
+    rm -f "$STUB/far-viewed"
     turnask
     if [ "$sampled" != "$sampled0" ]; then ev_wait sampled 15; echo "sampled=yes asking=$asking"; else echo "sampled=no asking=$asking"; fi
     stdb ask samples | jq -sc "last | {queued}"'
@@ -96,6 +102,7 @@ t_umbrellanowshare() {
     eval "real_$(declare -f sample)"; sample() { real_sample "$@"; ev_signal sampled; }
     declare -A shuts=() took=() mine=([101]="c-now-1 21" [102]="c-now-2 22" [103]="c-now-3 23")
     asking="" urgent="" building=3 others=0 cap=3 left=-1 pct="" now=running inuse=3 running=3 sampled=$((SECONDS - SAMPLE - 1)) ktried=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    asked >/dev/null || exit 1
     turnask; ev_wait sampled 15; echo "asking=$asking"; stdb ask samples | jq -sc "last | {queued, wait}"'
   [ "$RC" = 0 ] && grep -qx 'asking=' "$T/$CASE/run.out" && [ "$(jq -c .now "$ST/control.json")" = '[]' ] \
     && [ "$(sort "$STUB/closed" 2>/dev/null)" = 4 ] && [ "$(wc -l < "$STUB/listed" 2>/dev/null)" = 1 ] \

@@ -46,7 +46,7 @@ t_pickhistunreadable() {
   [ "$RC" = 0 ] || fail "could not build pick index: $(cat "$T/$CASE/run.out")"
   chmod 000 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || fail "could not chmod history files"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'CONVEYOR_STDB_DIRECT=1; cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+  fx_in 'CONVEYOR_STDB_DIRECT=1; cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said=
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'

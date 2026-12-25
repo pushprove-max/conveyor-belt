@@ -17,7 +17,7 @@
 TURNPARTS='open ended side count restart healsparked issues healsrejudge healsfixed healscheck healsexpire healssweep picks overlap wait'
 # The parts of the upkeep job (turnupkeep(), lib/run.sh), the ones turnkept() reads.
 TURNKEPT='healsrejudge healsfixed healscheck healsexpire healssweep'
-# Idle mode: an empty turn of a `serve` (the loop running, the issues asked this turn, no card of the loop's in
+# Idle mode: an empty turn of a `serve` (the loop running, the saved issues read this turn, no card of the loop's in
 # progress) whose pick inputs are the kept line's (PICKINPUTS) makes no pick while that line's full pick is under
 # PICKFULL seconds old: the pick would read what the last one read, which found nothing ready. In run()'s own
 # variables; sets PICKIN, the turn's inputs, which pickkept() keeps after the full pick (empty in a turn that is not

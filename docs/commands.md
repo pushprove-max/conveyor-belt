@@ -386,12 +386,21 @@ The loop:
   starts at most `max-cards` cards. With `--only`, it builds those issues and the follow-ups filed from them, and
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
+- Each project reads GitHub's open issues in the background. The pack's `tunables.poll` sets the seconds between
+  the starts of reads, and `tunables.idle` sets them at idle. The reader starts sooner if the list would expire.
+  A release, `control now` or an issue filed through Conveyor wakes the reader. GitHub's rate limit can delay
+  the read. Before an empty pick ends a `run`, Conveyor checks a list read after the run started and its last
+  card ended. While GitHub takes time to answer, Conveyor can
+  start cards from the saved list. When the list reaches the age set by `tunables.sample` in seconds, picks
+  stop and the Board says why. They resume when the reader saves a new list.
+  Conveyor checks a fresh answer from GitHub before it closes a parent issue. A read that began before you
+  released an issue cannot put it back on hold for an edit.
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. A hold, a release, an
   order, the end of a card or a new card that is not held wakes it. The turn then starts the cards it had already
   chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. When `control now` names an
-  issue that the turn did not read, the turn stops at the wake. The next turn then starts at once, and reads that issue.
-  With no wake, a turn fills every free slot.
+  issue missing from the saved list, the turn stops at the wake. Conveyor can pick that issue once the reader
+  saves a list that includes it.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file.
   `machine pause [--for <duration> | --until <UTC|HH:MM>]` and `machine resume` pause and resume every project.
   With `--for`, give `<N>m` (1 to 1440) or `<N>h` (1 to 168). With `--until`, give a UTC time `YYYY-MM-DDTHH:MM:SSZ`

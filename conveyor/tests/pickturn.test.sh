@@ -322,7 +322,7 @@ t_pickturnbg() {
     locked control release 7 > /dev/null
     turnopen
     echo "after_rel: $(wc -l < "$T/$CASE/bgcalls")"
-    asked() { jq -c --slurpfile n "$STUB/issue9.json" ". + \$n" "$STUB/issues.json"; }
+    jq -c --slurpfile n "$STUB/issue9.json" ". + \$n" "$STUB/issues.json" > "$ISSUES"
     building=0 others=0 urgent="" red="" redtc="" running=0 inuse=0 asking=""
     turnask
     echo "after_iss: $(wc -l < "$T/$CASE/bgcalls")"

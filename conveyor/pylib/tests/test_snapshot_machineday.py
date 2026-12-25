@@ -23,18 +23,29 @@ WHY = "today's spend of every project, $0.90, is 90% or more of the $1 all-proje
 
 
 class MachineDay(unittest.TestCase):
+    def machine(self, day, says=None):
+        quiet = {k: mock.Mock(return_value=None) for k in ("blocknow", "pushing", "pushlast", "mhost", "guardhold")}
+        f = mock.Mock(cards="/nonexistent")
+        f.get.return_value = 3
+        f.path.return_value = "/nonexistent"
+        with mock.patch.multiple(healthin, machinedaywhy=day, loopruns=mock.Mock(return_value=says is not None),
+                                 says=mock.Mock(return_value=says), ghwait=mock.Mock(return_value=None),
+                                 ghok=mock.Mock(return_value=(False, None, None)), **quiet), \
+                mock.patch.multiple(healthrun.procs, snaphook=mock.Mock(), dfk=mock.Mock(return_value=None)):
+            return healthrun.Machine(f, {}, None, lambda: None, 0)
+
+    def test_saved_issue_wait(self):
+        # The Board lost the loop's stale-list reason whenever GitHub had no rate limit.
+        reason = "The saved list of open issues is too old."
+        m = self.machine(mock.Mock(return_value=None), {"state": "running", "reason": reason})
+        self.assertEqual((m.state, m.why), ("running", reason))
+
     def test_the_all_projects_limit_is_read_once(self):
         # Bug it catches: Machine read the all-projects limit three times (statenow() for the state, machinedaywhy()
         # again for its reason, statenow() again for runst). Each read runs `conveyor.sh state-dir` for every other
         # project of the host file. One read now gives the state, the reason and runst.
         day = mock.Mock(return_value=WHY)
-        quiet = {k: mock.Mock(return_value=None) for k in ("blocknow", "pushing", "pushlast", "mhost", "guardhold")}
-        f = mock.Mock(cards="/nonexistent")
-        f.get.return_value = 3
-        with mock.patch.multiple(healthin, machinedaywhy=day, loopruns=mock.Mock(return_value=False),
-                                 ghok=mock.Mock(return_value=(False, None, None)), **quiet), \
-                mock.patch.multiple(healthrun.procs, snaphook=mock.Mock(), dfk=mock.Mock(return_value=None)):
-            m = healthrun.Machine(f, {}, None, lambda: None, 0)
+        m = self.machine(day)
         self.assertEqual((m.state, m.why, m.runst), ("paused by all-projects daily limit", WHY, "paused by all-projects daily limit"))
         self.assertEqual(day.call_count, 1, day.call_args_list)
 

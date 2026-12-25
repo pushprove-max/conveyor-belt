@@ -35,7 +35,7 @@ t_h50stalenotice() {
 t_h50nownew() {
   setup "[$(issue 8 2026-01-01), $(issue 9 2026-01-02)]"; loop control cap 3 > /dev/null || fail "cap 3 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
     cardon() { [ -e "$STUB/woke" ] || { c=$(ctl) && ctlput "$c" "$(jq -c ".now = [7]" <<<"$c")" && : > "$STUB/woke"; } || echo "now 7 was not saved" >&2; echo "${RAN:-}"; }
     stdbkeeps() { [ ! -e "$STUB/woke" ] || nudged=1; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
@@ -53,7 +53,7 @@ t_h50nownew() {
 t_h50picksaycounts() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; asked() { cat "$STUB/issues.json"; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; cp "$STUB/issues.json" "$ISSUES"
     overlap() { ev_signal prior && wait "$prior" || exit 8; OVL=$1; }
     stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c "[.building, .running, (.cards | length)]" "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
     ev_wait prior & prior=$!

@@ -359,7 +359,15 @@ Each turn calls these functions in this order:
   `conveyor/tests/`, `conveyor/state/` and `.claude/hooks/__tests__/`, the `*.test.sh` files, the test pack's
   `conveyor/lib/test-*.md` files and `conveyor/README.md` are not engine code. After a commit that changes no engine code, the loop goes on picking with no restart and says
   so.
-- `turnask` gets what the pick reads: the open issues, the urgent and main-red cards, and the blocked cards whose
+- Each project has one issue reader beside the loop. It saves GitHub's open issues in `issues.json` with the
+  time of the read. The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
+  during work and at idle. The reader shortens the interval to start before the list expires. A release,
+  `control now` or an issue filed through Conveyor wakes the reader. If a read is in progress, the next read
+  starts as soon as it ends. The reader waits for GitHub's rate limit to reset. Before an empty pick ends a
+  `run`, the loop checks a list read after the run started and its last card ended.
+  The reader checks parent issues for closure from the answer it just received. A pick checks for edits to
+  released text only if the release and its saved text have not changed since the read began.
+- `turnask` gets what the pick reads: the saved open issues, the urgent and main-red cards, and the blocked cards whose
   issue is closed. Before that, it marks the parked findings of the self-heals list as harm, because the pick of the
   same turn reads them. The other upkeep of the self-heals list runs as one job beside the turns, and the pick does
   not wait for it. The loop starts that job when none runs, at most once a minute. A stop of the loop ends the job
@@ -371,8 +379,9 @@ Each turn calls these functions in this order:
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
-  loop after the turn read its list of issues. With no wake, the turn fills every free slot, however old that list is. The next turn then starts at once
-  and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
+  loop after the turn read its list of issues. A slow reply from GitHub leaves the saved list available for
+  picks until its age in seconds reaches the pack's `tunables.sample`. Then picks wait for a new list and
+  the Board says why. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
   In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
   GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
@@ -730,8 +739,8 @@ closes the parent. It runs one time for each parent.
   the card review. The judge reads its findings as it reads a card's findings.
 - Each finding that the judge keeps is filed as a follow-up of the parent, by the follow-up rules. The loop can pick
   these follow-ups at once, as the parts have landed. The parent stays open until each of these follow-ups has landed
-  on main or is shut. With no kept finding, the parent closes in that turn.
-- If GitHub refuses to file a follow-up, the parent stays open. The next turn files the kept findings again, with no
+  on main or is shut. With no kept finding, the reader closes the parent after the review.
+- If GitHub refuses to file a follow-up, the parent stays open. The reader tries again on its next read, with no
   second review.
 - The parent's card page shows the review as the step "Whole review", with its cost.
 - A parent with no card of its own gets the card `whole-<parent>` for the review. When the review ends, that card

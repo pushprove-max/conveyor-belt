@@ -661,6 +661,9 @@ health() {
   case $st in "paused by daily limit") why=$(daywhy "$c") || why='' ;; "paused by all-projects daily limit") why=$(machinedaywhy) || why='' ;; esac
   # A running loop whose pick waits for GitHub's limit to reset (ghwait(), lib/ghlimit.sh) says so, and until when.
   [ "$st" != running ] || why=$(ghwait 2>/dev/null) || why=''
+  if [ "$loop" = true ] && [ "$st" = running ] && [ -z "$why" ]; then
+    why=$(jq -r 'select(.state == "running") | .reason // ""' "$SAYS")
+  fi
   if [ "$loop" = true ] && said=$(jq -ce 'select(.state == "control record unreadable" and (.pid | type == "number")) | {pid, reason}' "$SAYS" 2>/dev/null) \
     && kill -0 "$(jq -r .pid <<<"$said")" 2>/dev/null; then st='control record unreadable'; why=$(jq -r '.reason // ""' <<<"$said"); fi
   gs=$(guardhold "$st" "$r")

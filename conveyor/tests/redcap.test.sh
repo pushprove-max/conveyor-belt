@@ -238,7 +238,7 @@ t_redfixbelowcap() {
     {sha: "0000000000000000000000000000000000000000", cases: [{case: "c.test: three", file: "c.test", by: "c3", files: [], last: ""}], card: null},
     {sha: "2222222222222222222222222222222222222222", cases: [{case: "b.test: two", file: "b.test", by: "c2", files: [], last: ""}], card: null}]}' > "$ST/mainred.json"
   fx_in 'cd "$R" || exit 8; append "$(line cfix 0 picked ok "{\"mainRed\": \"1111111111111111111111111111111111111111\"}")" || exit 8
-    cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }
+    cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=1 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="" OVLTURN=done
     mainwait "$CARDS/cfix" '"$s"' "b.test: two" & p=$!; mine[$p]="cfix 0"
     wait_until "[ -s \"\$CARDS/cfix.live\" ]" || echo "mainwait wrote no live record"
@@ -318,9 +318,10 @@ t_redtestsfull() {
     . "$HERE/lib/testcardact.sh" && testcardact release "$opt" > /dev/null || exit 8
     mainwait "$CARDS/c7" '"$s"' "b.test: two" & p7=$!; mainwait "$CARDS/c8" '"$s"' "b.test: two" & p8=$!; declare -A mine=([$p7]="c7 7" [$p8]="c8 8")
     wait_until "[ -s \"\$CARDS/c7.live\" ] && [ -s \"\$CARDS/c8.live\" ]" || echo "mainwait wrote no live record"
+    asked >/dev/null || exit 1
     turnask > /dev/null 2>&1; echo "held: [$red] [$redtc] [$asking]"
     testcardact release "$id" > /dev/null || echo "release failed"; turnask > /dev/null 2>&1; echo "released: $redtc [$asking]"
-    turnpick; echo "z.test card: $(jq -r ".cards[] | select(.file == \"z.test\") | .card" "$TACARDS")"
+    turnpick; wait "$!"; echo "z.test card: $(jq -r ".cards[] | select(.file == \"z.test\") | .card" "$TACARDS")"
     echo "Optimize card: $(jq -r ".cards[] | select(.title | startswith(\"Optimize\")) | .card" "$TACARDS")"; kill "$p7" "$p8"; wait'
   [ "$(cat "$T/$CASE/run.out")" = $'held: [] [] []\nreleased: ["b.test"] [1]\nstarted: issue 0\nz.test card: null\nOptimize card: null\nnull' ] \
     || fail "cap 2 held by c7 and c8 waiting on b.test: expected no ask until the fix was released, then one start with z.test and both owner and Foreman Optimize cards still queued: $(cat "$T/$CASE/run.out")"
@@ -348,6 +349,7 @@ t_redtestsretried() {
     mainwait "$CARDS/c7" '"$s"' "b.test: two" & p7=$!; mainwait "$CARDS/c8" '"$s"' "b.test: two" & p8=$!; declare -A mine=([$p7]="c7 7" [$p8]="c8 8")
     wait_until "[ -s \"\$CARDS/c7.live\" ] && [ -s \"\$CARDS/c8.live\" ]" || echo "mainwait wrote no live record"
     echo "blocked: [$(redtests $'"'"'c7\nc8'"'"')]"
+    asked >/dev/null || exit 1
     retry "$cb" > /dev/null 2>&1 || echo "retry failed"; turnask > /dev/null 2>&1; echo "retried: $redtc [$asking]"
     . "$HERE/lib/testcardact.sh" && testcardact hold "$cb" > /dev/null || echo "hold failed"
     echo "held: $(jq -r ".cards[0] | .card == \"$cb\" and .held == true" "$TACARDS") [$(redtests $'"'"'c7\nc8'"'"')]"
@@ -403,7 +405,8 @@ t_turnaskbig() {
   [ "$(wc -c < "$STUB/issues.json")" -gt 131072 ] || fail "the open list over 128 KiB was not made"
   fx_in 'export CONVEYOR_LOAD_FACTOR=3; timeout() { [ "${4:-}" != "$LIMIT_CMD" ] || echo "$1" >> "$STUB/limsec"; command timeout "$@"; }
     declare -A shuts=() mine=() took=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard=1 waits= issues= ctl=$(ctl)
-    turnask >/dev/null 2>&1; echo "${#issues}"; ACCT=second lastread | jq -r .pct'
+    asked >/dev/null || exit 1
+    turnask >/dev/null; echo "${#issues}"; ACCT=second lastread | jq -r .pct'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 95 ] && [ "$(sed -n '$!p' "$T/$CASE/run.out" | tail -n 1)" -gt 131072 ] \
     || fail "turnask() with an open list over 128 KiB did not ask for the seat of #10 (exit $RC): $(tail -c 400 "$T/$CASE/run.out")"
   [ -s "$STUB/limsec" ] && [ "$(sort -u "$STUB/limsec")" = 90 ] \

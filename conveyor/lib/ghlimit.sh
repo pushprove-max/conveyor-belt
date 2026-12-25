@@ -3,7 +3,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # GitHub's limit for the account gh signs in with, used up (issue 2024). A gh reply that GitHub refused for it
 # (ghlimited()) has the time the limit resets read (ghreset()) and kept in GHLIMIT (ghlimitput(), lib/paths.sh). Its
 # readers, through ghwait(), are the pick (pick(), lib/pick.sh), which takes no card before that time, and the loop's
-# turn and --only startup report (turnask(), onlyreport(), lib/run.sh), which ask GitHub for no open issues before it; health's reason says why
+# issue reader (issuereader(), lib/issuereader.sh), which asks for no open issues before it. Health's reason says why
 # (lib/views.sh). The card whose brief read GitHub refused is given back, not blocked (cardopen(), lib/card.sh). A merge
 # GitHub's limit refused says when it resets (ghresetsay(); mergeone(), lib/push.sh).
 # GitHub counts its limits in windows of an hour: a reset time not read, or one read as later than that, is an hour

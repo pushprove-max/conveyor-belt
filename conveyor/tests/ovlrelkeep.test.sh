@@ -46,6 +46,25 @@ t_ovlnowduring() {
     && ! grep -Eq 'issue (edit|comment) 6 ' "$STUB/ghcalls" \
     || fail "the same-file check made #6 wait on #4 after it joined now: $(cat "$STUB/ghcalls")"
 }
+# A release during a read must not let the old answer hold the approved text as a later edit.
+t_savedrelease() {
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"
+  readopen
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'eval "real_$(declare -f openissues)"
+    openissues() {
+      real_openissues "$@" || return 1
+      [ "$1" = "$FIELDS" ] || return 0
+      jq "map(if .number == 5 then .body = \"approved edit\" else . end)" "$STUB/issues.json" > "$STUB/i" &&
+        mv "$STUB/i" "$STUB/issues.json" && locked control release 5 >/dev/null
+    }
+    asked >/dev/null && issuesaved && locked pick "" "" "$issues" "$(ctl)"'
+  [ "$RC" = 0 ] && [ "$(cat "$ST/released-bodies/5.md")" = "approved edit" ] &&
+    jq -e '.held == [] and .released["5"].changed == null' "$C" >/dev/null ||
+    fail "the pick held #5 again after release during the read: $(cat "$C" "$T/$CASE/run.out")"
+}
+
 # #6 opened by n6 and released. Bug: relkeep() read the history under the records' lock, so every card waited on GitHub.
 t_ovlrelkeepout() {
   startsetup; add "$(out "$(issue 6 2000-01-01T00:00:00Z P0)" NONE n6)"; readopen; ctl release 6 >/dev/null

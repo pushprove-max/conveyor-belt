@@ -898,16 +898,11 @@ ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the ses
 # holds it back (room(), ROOMF); with none of these it waits on nothing and is not named. A red main holds no pick
 # back: a card that waits for main's fix leaves its slot (mainwait()). The metrics add these up per card (waitWhy,
 # jq/metrics.jq).
-sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stands] [open issues json without far states]
-  local load mem disk queued='' issues line='' w='' ovl room k full nofar=${5:-}
-  # queued: the issues a pick would take now, the control record's holds and rules applied (upnext's filter, on its
-  # whole list); null when GitHub does not list them. Asked here, out of the loop's turn (run() starts this apart),
-  # one asking at a time. A fresh ISSUES file is read first with no GitHub call; else, when the turn already read the
-  # open issues with NOFAR=1 (nowclosed(), lib/control.sh), only farstates() runs here in the background, avoiding a
-  # second open-issues read. Before GitHub's limit resets (ghwait(), lib/ghlimit.sh) the kept issues (or that list) are
-  # read, as GitHub is not asked then.
+sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stands]
+  local load mem disk queued='' issues line='' w='' ovl room k full
+  # Count the same saved queue as the pick. Without a recent list the count is unknown.
   exec 6>>"$SAMPLES.lock" && flock -n 6 || return 0
-  issues=$({ if p_newer "$ISSUES" "$SAMPLE"; then cat "$ISSUES"; elif [ -n "$nofar" ]; then if ghwait > /dev/null; then printf '%s\n' "$nofar"; else farstates "$nofar"; fi; elif ghwait > /dev/null; then cat "$ISSUES"; else openissues "$FIELDS"; fi; } 2>/dev/null) && line=$(upnext "$issues" '' all 2>/dev/null) \
+  p_newer "$ISSUES" "$SAMPLE" && issues=$(<"$ISSUES") && line=$(upnext "$issues" '' all 2>/dev/null) \
     && queued=$(jq -e 'map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not))) | length' <<<"$line" 2>/dev/null) || { queued=''; line=''; }
   if [ -n "$line" ] && { [ "$3" = running ] || [ "$3" = "paused by guard" ]; }; then
     ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'

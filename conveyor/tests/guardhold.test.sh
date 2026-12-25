@@ -75,7 +75,7 @@ t_guardleaders() {
   fx_in 'c=$(ctl) && [ "$(state "$c" "$(guardread "$c")")" = running ] && cardheld "$c" 10'
   [ "$RC" = 0 ] || fail "card reviewer burst did not hold just its issue"
   # The minute sample dropped the wait cause when the queue called it the usage guard.
-  fx_in 'sample 0 4 running; stdb ask samples'
+  fx_in 'asked >/dev/null && sample 0 4 running; stdb ask samples'
   jq -se 'last.wait == {"10":"guard"}' "$T/$CASE/run.out" >/dev/null || fail "sample lost the reviewer guard wait"
   fx_in 'GHPLAN=$T/$CASE/plan; mkdir -p "$GHPLAN/reads"; c=$(ctl); PICKPASS=plan planput ctl "$c"
     planissue 10 "$c"'
@@ -172,7 +172,8 @@ t_guardlog() {
            (if $p == 62 then "2030-01-07T00:00:00Z" else "private prompt user@example.com /tmp/private" end)}}' > "$STUB/limit" ;;
     esac
     turns+=" $g"
-    log+=$(loop run 2>&1 | grep 'usage guard')$'\n' # loop: the log is what run() writes at its turn; a call of guardtell() alone shows nothing of it
+    # loop: only run writes the guard transitions across turns. The held issue never changes.
+    log+=$(engine_once 'issuesstart() { :; }; asked >/dev/null && run' 2>&1 | grep 'usage guard')$'\n'
   done
   log=$(grep -v '^$' <<<"$log"); one=${log%%$'\n'---*} two=${log#*---$'\n'}
   line='conveyor: picks held by the usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)'

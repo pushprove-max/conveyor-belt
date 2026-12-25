@@ -47,7 +47,7 @@ t_machinerestartlog() {
   _su_start_drain "$d" "$job" "$SU_OLD" "$SU_NEW" 0.5 \
     || { rm -f "$busyf"; fail "manual apply did not enter draining with restart.json"; }
   # shellcheck disable=SC2016 # expanded inside serveeng
-  local _run_turns='nojobs; asked() { cat "$STUB/issues.json"; }; turnwait() { :; }
+  local _run_turns='nojobs; stubissues; turnwait() { :; }
     runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 2 ]; }
     # loop: run() drives turnpickstep() -> refusetell() across two real turns (turnpickstep() clears ROOMWHYF, roomwait() writes it, refusetell() writes RESTARTTOLD); a direct call cannot show it logs once across turns.
     run 1'
@@ -66,7 +66,7 @@ t_machinerestartlog() {
   # Run the four follow-up marker checks inside one serveeng so the engine loads once (keeps the case well under # timeout: 60).
   # shellcheck disable=SC2016 # expanded inside serveeng
   out=$(SU_PID=$$ SU_STARTED=$started SU_RF=$rf SU_HOST=$host SU_OUT=$d serveeng "$SRC" '
-    nojobs; asked() { cat "$STUB/issues.json"; }; turnwait() { :; }
+    nojobs; stubissues; turnwait() { :; }
     runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 1 ]; }
     jq -cn --argjson p "$SU_PID" --arg s "$SU_STARTED" '\''{pid:$p,started:$s,since:"2026-12-21T00:00:01Z"}'\'' > "$SU_RF.base" || exit 1
     cp "$SU_RF.base" "$SU_RF" || exit 1

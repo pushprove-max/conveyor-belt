@@ -2549,10 +2549,11 @@ wakeloop() {
   return 0
 }
 # Touch the loop's wake file (loop.wake beside loop.json) so the live watch feed reads the open issue list at once,
-# whether or not a loop runs. Sends no URG signal and preserves any timestamp wakeloop() wrote.
+# whether or not a loop runs. Wake the loop too so its reader sees the new issue.
 waketouch() {
   [ -n "${SAYS:-}" ] && [ -d "${SAYS%/*}" ] || return 0
   touch "${SAYS%.json}.wake" 2>/dev/null || :
+  wakeloop
 }
 # Patch existing snapshot.json (or, under snapkeep()'s $KEPT.pub.lock, a staged build file passed as $1) with the
 # live control mode fields under snapshot.json.pub.lock (refreshmode_file(), pylib/snapshot/healthin.py) so Pulse and
@@ -2879,8 +2880,8 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 # of an issue whose card still files its follow-ups (filingissues()): until they are filed, no entry names it. A card id stays
 # until `control order` or `unpin` takes it out. An issue of now (`control now`) leaves it when a list of open issues
 # omits it but lists a higher number (the issue may be newer than the list), and only if its nowAt (the nowAsked that ask gave it,
-# control()) is at most the nowAsked of <seen>, the control record read before the list was asked for (the loop's
-# turn's: pick() and nowclosed()). One asked after that read stays, whether it joined now then or was in now already
+# control()) is at most the nowAsked of <seen>, the control values the reader saved with the list.
+# One asked after that read stays, whether it joined now then or was in now already
 # (reopened since the list was read), and whatever other issue was asked: the owner may have put it there after the
 # list. One with no nowAt (put there before nowAt was kept) counts as asked before every read. One a card was picked for
 # left it then (pickedput()). With no <seen>, or one that is not a record, none leaves. A card id of now (`control now
@@ -2908,7 +2909,7 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
     | if $n == [] then $c else $c | .held = (.held + $n | unique) | .startSeen = (.startSeen + $n | unique) end
     | if $s != null and [$s.held, $s.startSeen, $s.released] == [$c.held, $c.startSeen, $c.released]
       then (.held, .startSeen) |= map(select(IN($open[]) or . > $top)) else . end
-    | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
+    | if $ok then .forced |= map(select((IN($open[]) or ($s != null and (IN(($s.forced // [])[]) | not))) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or (if $s != null then (IN(($s.order // [])[]) | not) else . > $top end)) and (IN($landed[]) | not)))) else . end
     | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or . > $top or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
@@ -3030,19 +3031,11 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
     | [inputs | fromjson? | objects | select(.step == "picked" and .beyond == "control now" and (.card | IN($o[]))) | .card] | unique | length') || return 1
   [ "$n" -lt "$NOWMAX" ]
 }
-# For a turn of the running loop that asks for no pick (turnask(), lib/run.sh: the NOWMAX now cards beyond the cap run,
-# nowroom()): while <the control record> the turn read lists an issue or a card id in now (nowof()), the open issues are read with
-# no far states (openissues() with NOFAR: adopted() reads none, and each is a gh issue view of up to 30 s; the list is
-# kept in NOWISSUES so umbrellas() and the background sample() reuse it without a second open-issues read), and adopted under the lock with that record as seen (adopted()), so an issue of its
-# now list missing below the highest open number leaves now unless asked for since. A card id no entry of TACARDS names also leaves. Only a pick did that, so an issue closed while
-# the now slots were full kept its now priority if it was opened again. A read or adopt that fails changes nothing, and
-# stderr says so.
-nowclosed() { # <control record>
-  local i
+# A turn with no pick still drops closed issues from now, using the reader's list and the control record it saw.
+nowclosed() { # <control record> <saved open issues> <control values before the read>
   [ "$(nowof "$1")" != '[]' ] || return 0
-  # shellcheck disable=SC2034 # NOWISSUES is read by turnask() (lib/run.sh) and updated by umbrellas() (lib/slices.sh)
-  i=$(NOFAR=1 openissues "$FIELDS") && { NOWISSUES=$i; lockedfor "the now list's adopt" adopt "$i" "$1"; } \
-    || echo "conveyor: the open issues could not be read or adopted, so a closed issue of the control record's now list stays there until a later turn" >&2
+  lockedfor "the now list's adopt" adopt "$2" "$3" \
+    || echo "conveyor: could not update the now list. Closed issues stay there until a later turn." >&2
 }
 # The now list of a control record (ctl() prints it whole on one line), a JSON array: [] for none, or for no record.
 # Read in bash with no jq, as the loop reads it at each pick: issue numbers and card ids, none with a "]".

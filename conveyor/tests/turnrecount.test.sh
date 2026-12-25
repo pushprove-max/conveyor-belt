@@ -23,7 +23,7 @@ t_pickcapother() {
   setup "[$(issue 7 2026-01-01)]"; loop control cap 2 > /dev/null || fail "cap 2 was refused"
   sleep 600 & alive=$! # sleep: the land-branch command's process, alive
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
     overlap() { gonecard c20260101T000000-t-9 9 '"$alive"' "$(p_started '"$alive"')"; OVL=$1; }
     declare -A shuts=() took=() mine=([999999]="cA 5"); asking="" urgent="" building=1 others=0 cap=2 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues="" OVLTURN=open
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpick'
@@ -106,6 +106,7 @@ t_umbrellafull() {
   fx_in 'cd "$R" || exit 8; cp "$STUB/kept.json" "$ISSUES"
     record c1-10 10 closed ok "$(jq -cn --arg r "$SHUT" "{reason: \$r}")"
     declare -A shuts=() took=() mine=([999999]="c20260101T000000-t-7 7"); asking="" urgent="" building=1 others=0 cap=1 left=-1 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    asked >/dev/null || exit 1
     turnask; echo "asking=$asking"'
   grep -qx 'asking=' "$T/$CASE/run.out" || fail "the case's turn asked GitHub to pick, though the cap is full: $(cat "$T/$CASE/run.out")"
   [ "$(sort "$STUB/closed")" = $'4\n9' ] && grep -qF 'not built: #10.' "$STUB/close-comments" \
@@ -123,9 +124,126 @@ t_ghlimitask() {
   fx_in 'cd "$R" || exit 8; jq -cn --argjson t $((EPOCHSECONDS + 3600)) "{until: (\$t | todate)}" > "$GHLIMIT"
     cp "$STUB/issues.json" "$ISSUES" && touch -t 202001010000 "$ISSUES"
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=4 left=-1 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
-    turnask; echo "asking=$asking waits=$waits"; sample 0 4 running > /dev/null'
+    # Observe the reader reaching its timer under the limit, before the sample runs.
+    loopid=$BASHPID reader="" ktried=$SECONDS
+    ev_open paused || exit 1
+    sleep() { ev_signal paused; ev_wait stop; }
+    turnask
+    ev_wait paused 10 && echo "asking=$asking waits=$waits"
+    issuesend
+    unset -f sleep
+    sample 0 4 running > /dev/null'
   grep -qx 'asking= waits=1' "$T/$CASE/run.out" || fail "the turn did not wait for GitHub's limit: $(cat "$T/$CASE/run.out")"
-  [ ! -e "$STUB/listed" ] || fail "before GitHub's limit resets, the turn or the sample asked GitHub for the open issues $(wc -l < "$STUB/listed") times: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/listed" ] || fail "before GitHub's limit resets, the reader, turn or sample asked GitHub for the open issues $(wc -l < "$STUB/listed") times: $(cat "$T/$CASE/run.out")"
+}
+
+# A blocked list read used to stop even the first pick. Age the list after that start, with #8 still ready.
+t_issuereader() {
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
+  loop control cap 1 >/dev/null || fail "cap 1 was refused"
+  # Only the loop can show that a real pick runs while its reader is still waiting.
+  # shellcheck disable=SC2016 # expanded in serveeng
+  serveeng "$SRC" 'nojobs
+    ev_open reading && ev_open answered && ev_open finish && asked >/dev/null || exit 2
+    ghissues() { ev_signal reading; ev_wait answered 90 || echo timeout >> "$STUB/late"; return 1; }
+    overlap() { OVL=$1; }
+    cardrun() {
+      echo "$2" >> "$STUB/started"
+      [ "$2" = 7 ] && ev_wait reading 90 && ev_wait finish 90 && touch -t 202001010000 "$ISSUES"
+    }
+    turnwait() {
+      if [ "$running" != 0 ]; then
+        # Keep the slot full until the turn that read the young list has finished picking.
+        ev_signal finish && wait "${!mine[@]}" || exit 3
+        return
+      fi
+      kill "$timer"
+      bash "$SRC/conveyor.sh" health | jq -er ".reason" > "$STUB/reason"
+      ev_signal answered
+      exit 0
+    }
+    run 2 serve' > "$STUB/run.out" 2>&1 &&
+    [ ! -e "$STUB/late" ] && [ "$(cat "$STUB/started")" = 7 ] && grep -q 'open issues.*too old' "$STUB/reason" \
+    || fail "expected only #7 before GitHub answered and an age warning for #8: $(tail "$STUB/run.out"; cat "$STUB/reason")"
+}
+
+# Filing during a read used to touch only the watch file. Only run installs the signal forwarding.
+t_issuereaderwake() {
+  setup "[$(issue 7 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded in serveeng
+  serveeng "$SRC" 'nojobs
+    ev_open first && ev_open release && ev_open saved || exit 1
+    eval "real_$(declare -f asked)"
+    asked() {
+      if [ ! -e "$ISSUES" ]; then
+        ev_signal first && ev_wait release 10 || return 1
+        echo "[]" > "$ISSUES"
+      else
+        real_asked && ev_signal saved
+      fi
+    }
+    turnwait() {
+      ev_wait first 10 || exit 2
+      # serveeng runs in a subshell, so the loop PID here differs from $$.
+      jq --argjson p "$BASHPID" --arg t "$(p_started "$loopid")" ".pid=\$p | .started=\$t" "$SAYS" > "$SAYS.new" && mv "$SAYS.new" "$SAYS" || exit 5
+      testissue a.txt "Speed up a" "Speed up the test
+
+## Done when
+- The test takes less time." || exit 6
+      ev_signal release && ev_wait saved 10 || exit 3
+      kill "$timer"
+      jq -e ".[0].number == 7 and (.[0].readAt | fromdate > 0)" "$ISSUES" || exit 4
+      exit 0
+    }
+    run 1 serve' > "$STUB/run.out" 2>&1 || fail "wake did not refresh the saved list: $(tail "$STUB/run.out")"
+}
+
+# Only run can prove an empty pick does not end the run while the last card's follow-up is missing.
+t_issuereaderend() {
+  setup "[$(issue 7 2026-01-01)]"
+  echo "[$(issue 8 2026-01-02)]" > "$STUB/next"
+  # shellcheck disable=SC2016 # expanded in serveeng
+  serveeng "$SRC" 'nojobs
+    ev_open reading && ev_open release && asked >/dev/null || exit 2
+    ghissues() {
+      if [ ! -e "$STUB/first" ]; then
+        touch "$STUB/first"
+        ev_signal reading && ev_wait release 60 || return 1
+        echo "[]"
+      else
+        cat "$STUB/issues.json"
+      fi
+    }
+    overlap() { OVL=$1; }
+    cardrun() {
+      echo "$2" >> "$STUB/started"
+      if [ "$2" = 7 ]; then
+        ev_wait reading 60 && mv "$STUB/next" "$STUB/issues.json"
+      fi
+    }
+    eval "real_$(declare -f turnwait)"
+    turnwait() {
+      if [ "$running" = 0 ] && [ ! -e "$STUB/next" ]; then ev_signal release; fi
+      real_turnwait "$@"
+    }
+    run 2' > "$STUB/run.out" 2>&1 &&
+    [ "$(cat "$STUB/started")" = $'7\n8' ] || fail "run missed the follow-up: $(tail "$STUB/run.out")"
+}
+
+# Sleeping a whole idle interval after a slow read let the list expire between reads.
+t_issuereaderpace() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'serve=1 POLL=30 IDLE=60 SAMPLE=60
+    echo "{\"running\":0}" > "$SAYS"
+    asked() { SECONDS=$((SECONDS + 52)); }
+    sleep() { echo "$1" > "$STUB/gap"; ev_signal timer; ev_wait stop 30; }
+    ev_open timer || exit 1
+    loopid=$BASHPID
+    issuereader "$loopid" & reader=$!
+    ev_wait timer 10 || exit 2
+    issuesend'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/gap")" -le 7 ] || fail "reader slept too long after a 52 s read: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: a pause saved in the middle of a turn did not stop the picks the turn still made. Here the turn has 3
@@ -134,7 +252,7 @@ t_ghlimitask() {
 t_turnpausemid() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"; loop control cap 3 > /dev/null || fail "cap 3 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
     stdbkeeps() { [ -e "$STUB/paused" ] || { loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said= # as run() sets them: turnsay() reads them after each start
@@ -151,7 +269,7 @@ t_turnpausemid() {
 t_turnpauseroom() {
   setup "[$(issue 7 2026-01-01)]"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
     mkdir -p "${HOST%/*}" && echo "{}" > "$HOST" || exit 8
     eval "real_$(declare -f roomed)"; roomed() { loop control pause > /dev/null && : > "$STUB/paused"; real_roomed "$@"; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
@@ -170,7 +288,7 @@ t_turnpauseroom() {
 t_picksaybuilding() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; ev_wait picked; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
     stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c .building "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=4 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said=
@@ -183,10 +301,10 @@ t_picksaybuilding() {
 # Bug it catches (#3929 D6): the pick discarded room()'s refusal reason to /dev/null, so a turn held back by the
 # machine's room logged nothing. Over two turns with the machine cap full, the refusal reason is printed once; when
 # the reason changes (different cap or host pause), the new reason prints once; a turn whose issue read fails
-# (asking=failed) keeps REFUSETOLD so the same refusal does not repeat on the next turn; after an empty turn clears
+# keeps REFUSETOLD so the same refusal does not repeat on the next turn; after an empty turn clears
 # it, the same refusal prints once again; and a restart marker prints once per marker even across a host pause.
 # Runs run() itself instead of calling turnpickstep() directly so it also fails if run() stops calling turnpickstep()
-# or refusetell(), or fails to keep REFUSETOLD and RESTARTTOLD across turns when turnask() sets asking=failed.
+# or refusetell(), or fails to keep REFUSETOLD and RESTARTTOLD across turns after a failed list read.
 t_roomrefuseonce() {
   local d=$T/$CASE started out cnt why1 why2 whyp whyr
   setup "[$(issue 7 2026-01-01)]"
@@ -198,7 +316,7 @@ t_roomrefuseonce() {
   cp "$STUB/issues.json" "$d/issues-one.json" || fail "could not save stub issues"
   # shellcheck disable=SC2016 # expanded inside serveeng
   out=$(RR_PID=$$ RR_STARTED=$started RR_OUT=$d serveeng "$SRC" '
-    nojobs; asked() { cat "$STUB/issues.json"; }; turnwait() { :; }
+    nojobs; stubissues; turnwait() { :; }
     mkdir -p "$MACH/slots" || exit 1
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:1}'\'' > "$MACH/slots/other-busy.json" || exit 1
     echo "{\"cap\":1}" > "$HOST" || exit 1
@@ -208,10 +326,10 @@ t_roomrefuseonce() {
     echo "{\"cap\":2}" > "$HOST" || exit 1
     runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 1 ]; }
     ( turns=0; run 1 ) > "$RR_OUT/cap2" 2>&1 || exit 1
-    asked() { return 1; }
+    issuesaved() { return 1; }
     ( turns=0; run 1 serve ) > "$RR_OUT/askfail" 2>&1 || { echo "askfail failed: $(cat "$RR_OUT/askfail")" >&2; exit 1; }
     [ -e "$REFUSETOLD" ] || { echo "refuse-told was cleared by a failed issue read" >&2; exit 1; }
-    asked() { cat "$STUB/issues.json"; }
+    stubissues
     ( turns=0; run 1 ) > "$RR_OUT/afterfail" 2>&1 || exit 1
     echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
     ( turns=0; run 1 ) > "$RR_OUT/pause" 2>&1 || exit 1

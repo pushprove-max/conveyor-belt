@@ -391,11 +391,13 @@ pickrel() { # <the open issues json, as the pick was given them>
 # line of it, in the card records or the retried lines, dated at or after it) is left as it is, so a card on the belt
 # is never stopped. The owner's next release keeps the new body's sum. Prints the record, changed or not: the records
 # are read only when a body changed.
-edited() { # <control record> <open issues json>
+edited() { # <control record> <open issues json> [control values before the saved read]
   local x n s ch='' cards old
   # No release keeps a sum: no jq for it (#1542).
   [[ $1 == *'"sum":"'* ]] || { printf '%s\n' "$1"; return 0; }
-  x=$(jq -c --argjson c "$1" --argjson ow "${PACKOWNERS:-[]}" '[.[] | ($c.released[.number | tostring] // null) as $r
+  # A read begun before release or relkeep() cannot prove an edit after that change.
+  x=$(jq -c --argjson c "$1" --argjson seen "${3:-null}" --argjson ow "${PACKOWNERS:-[]}" '[.[] | ($c.released[.number | tostring] // null) as $r
+      | select($seen == null or $seen.released[.number | tostring] == $r)
       | select(($r | type) == "object" and $r.changed == null and (.number | IN($c.held[]) | not))
       | (.editor // "" | ascii_downcase) as $editor
       | {n: .number, sum: $r.sum, at: $r.at, by: (.editor // .author.login? // "ghost"), body: (.body // ""),
@@ -434,7 +436,7 @@ saveedits() { # <issues json> <old control> <new control>
 # as its parts read it: sliceget()): relbody() refuses its text while the body is kept with no sum, and reads an edit as approved once it is gone.
 rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan read, and reads none]
   local c new f n o r
-  c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] || return 1
+  c=$(ctl) && new=$(edited "$c" "$1" "${issueseen:-}") && [ -n "$new" ] || return 1
   saveedits "$1" "$c" "$new" || return 1
   relrevs "$1" "$new" "${2:-}"
   for f in "$RELBODIES"/*.md; do
@@ -623,8 +625,8 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   local issues=${3:-} n card l again c u m='' f s red='' PICKMODE RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' UPALL='' UPALLKEY='' UPLANE='' UPLANEKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
   local -A ik=()
   check && c=$(ctl) || return 1
-  # The loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
-  [ -z "$issues" ] || [ "${PICKPASS:-}" = commit ] || if [ "${PICKPASS:-}" = plan ]; then relrevs "$issues" "$c" read; k=$(lockedfor pick fresh pickholds "$issues" "${4:-}" put) || return 1; [ "$k" != stale ] || { echo stale; return 0; }; c=$(ctl) || return 1; else pickholds "$issues" "${4:-}" || return 1; fi
+  # Use the control values from before the issue read when dropping closed issues (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
+  [ -z "$issues" ] || [ "${PICKPASS:-}" = commit ] || if [ "${PICKPASS:-}" = plan ]; then relrevs "$issues" "$c" read; k=$(lockedfor pick fresh pickholds "$issues" "${issueseen-${4:-}}" put) || return 1; [ "$k" != stale ] || { echo stale; return 0; }; c=$(ctl) || return 1; else pickholds "$issues" "${issueseen-${4:-}}" || return 1; fi
   planstamp "$issues" "$c" || return 1 # the plan: what its commit checks each candidate against, read before its reads (lib/pickplan.sh)
   [ "${PICKPASS:-}" != commit ] || planorder "$c" || { echo again; return 0; } # a `control order` since the plan: the plan is stale (lib/pickplan.sh)
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
@@ -633,7 +635,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   pickcap "$c" "${4:-}" || { echo wait; return 0; } # the cap, read again (above)
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1 # the mode on disk as read, a pause pickstate() lifts too (room(), above, reads it again)
   pickstate "${2:-}" "${1:-}"; [ "$s" = running ] || { relpaused; [ "$s" != paused ] || [ -n "${NOWONLY:-}${REDFIRST:-}" ] || [ -n "$(blocknow "$c")" ] || ghwait > /dev/null || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now or red-first pick (NOWONLY, REDFIRST), nor while the pause after cards blocked in a row stands (blocknow(), below), nor before GitHub's limit for the account resets (ghwait(), below)
-  [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
+  [ -n "$issues" ] && { [ -z "${issueuntil:-}" ] || (( EPOCHSECONDS < issueuntil )); } || { echo wait; return 0; }
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
   # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
   # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane
@@ -858,7 +860,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # The record with the hold after an edit applied (edited()), as the pick applies it from the same issues before it
   # takes one (rehold()): else the check judges an issue the pick then holds, and the pick takes the next one unjudged.
   # When it cannot be applied, the pick's own rehold() fails too, and nothing is picked.
-  c=$(edited "$3" "$1" 2>/dev/null) && [ -n "$c" ] || c=$3
+  c=$(edited "$3" "$1" "${issueseen:-}" 2>/dev/null) && [ -n "$c" ] || c=$3
   set -- "$1" "$2" "$c"
   # The release limit, as the pick reads it (rellimit()), given to upnext() as RELONLY: it then gives the issue the
   # pick takes. OVLREL keeps it (- when none was read): the pick after this check takes nothing when it reads another
