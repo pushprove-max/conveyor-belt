@@ -125,7 +125,7 @@
     const now = CT.healthTab(cur.dest, cur.sub), p = app.panels.get('health');
     if (now === healthWas) return;
     healthWas = now;
-    // Drawn in its every state: with no Health reading, or one that failed, Performance and Machine Tuning still read
+    // Drawn in its every state: with no Health reading, or one that failed, AI CLIs, Performance and Machine Tuning still read
     // their own data (panels/health.js empty and error draw the tabs too).
     if (p && p.ctx) p.ctx.redraw();
   }
@@ -408,7 +408,8 @@
     const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => !(cur.dest === 'rules' && k === 'add-project')), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     // Rules with no view in the address: the view parts/rules-studio.js shows.
     const on = cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
-    const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount, faults: healthFaults(), money: app.money, one });
+    const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
+      cliUpdates: cur.dest === 'telemetry' && window.HEALTH_CLIS.count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
     app.setHidden(el, !subs.length);
     if (!keyed(el, [cur.dest, on, figs, repos, one, m && m.host])) return;
     if (!subs.length) { el.replaceChildren(); return; }

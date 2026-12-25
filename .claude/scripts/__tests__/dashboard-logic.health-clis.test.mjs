@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const win = {};
+for (const name of ['update-rules', 'health-clis-rules']) {
+  new Function('window', readFileSync(new URL(`../../dashboard/parts/${name}.js`, import.meta.url), 'utf8'))(win);
+}
+const { count, table } = win.HEALTH_CLIS;
+const row = (state) => ({ state, busyCards: [], busyProcesses: [] });
+
+test('a cached latest cannot suggest a downgrade or an update from a missing version', () => {
+  const clis = {
+    claude: { ...row('up-to-date'), version: '2.1.341', latest: '2.1.340' },
+    codex: { ...row('not-installed'), version: null, latest: '0.171.0' },
+    opencode: { ...row('below-minimum'), version: '2.9.0', latest: '2.10.0' },
+    antigravity: { ...row('below-minimum'), version: '1.10.0', latest: '1.9.0' },
+  };
+  const { rows } = table({ host: { clis }, history: [] });
+  assert.deepEqual(rows.map((r) => r.cells[0].versions), ['2.1.341', '', '2.9.0 → 2.10.0', '1.10.0']);
+});
+
+test('unknown and absent versions never inflate the badge or claim to be current', () => {
+  const host = { clis: { claude: row('update-available'), codex: row('up-to-date'),
+    opencode: row('not-installed'), antigravity: row('latest-unknown') } };
+  const data = { twoMachine: false, host, history: [], drift: { clis: {} } };
+  assert.equal(count(data), 1);
+  const single = table(data);
+  assert.deepEqual(single.columns, ['Host']);
+  assert.equal(single.rows[1].cells[0].status[0], 'Up to date');
+  assert.equal(single.rows[3].cells[0].status[0], 'Latest version unknown');
+  assert.ok(single.rows.every((r) => !r.drift));
+  data.twoMachine = true;
+  data.local = { clis: { ...host.clis, claude: row('below-minimum'), codex: row('updating') } };
+  data.drift.clis.claude = { host: '2', local: '1' };
+  assert.equal(count(data), 2);
+  const pair = table(data);
+  assert.deepEqual(pair.columns, ['Host', 'Local']);
+  assert.deepEqual(pair.rows.map((r) => r.drift), [true, false, false, false]);
+});
+
+test('busy cards, processes and unknown usage coexist without disclosing admin output or offering a null command', () => {
+  const cli = { ...row('latest-unknown'), manualCommand: null, busyCards: [{ issue: 412, step: 'build' }],
+    busyProcesses: [{ role: 'foreman', pid: 42 }] };
+  const data = { twoMachine: false, host: { clis: { claude: cli }, busyUnknown: true },
+    history: [{ machine: 'host', outputTail: 'log' }] };
+  const model = (role) => table(data, { role });
+  const cell = (role) => model(role).rows[0].cells[0];
+  assert.deepEqual(cell('member').busy, ['#412 (build)', 'foreman (PID 42)', 'Busy state unknown']);
+  assert.equal(cell('admin').copy, false);
+  cli.manualCommand = 'claude update';
+  assert.equal(cell('admin').copy, true);
+  assert.equal(cell('member').copy, false);
+  assert.equal(model('member').history[0].output, false);
+  assert.equal(model('admin').history[0].output, 'log');
+});

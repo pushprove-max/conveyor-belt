@@ -1056,8 +1056,8 @@ Checks** counts the commits that landed and are not pushed. **Lanes** counts the
 projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model Prices**. Its **Lanes** view
 says how many cards run at once, and shows the lanes of the project (Rules tab, **Belt & lanes**). On its right, the ribbon
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
-panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
-panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
+panel. Telemetry's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
+panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
@@ -1991,7 +1991,13 @@ The Board records each successful action in the ruling log.
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
   processes shows a yellow **closed: left over** chip, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- Health has three tabs. **Status** shows the checks above and **Work now**. **Performance** shows six tiles of the
+- Health has four tabs. **Status** shows the checks above and **Work now**.
+- Open **Telemetry › AI CLIs** to read the installed versions and binary paths for `claude`, `codex`, `opencode`
+  and `antigravity`. On an SSH setup, compare **Host** and **Local** side by side. **Drift** marks versions that
+  differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
+  adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
+  reading, including busy cards, other processes and update history.
+- **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open

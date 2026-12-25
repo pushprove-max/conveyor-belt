@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use; on index.html, Telemetry's Health
-// Status, Performance and Machine Tuning views pick the tab, with no tab bar of the panel's own): Status, the panel's checks,
+// Status, AI CLIs, Performance and Machine Tuning views pick the tab, with no tab bar of the panel's own): Status, the panel's checks,
 // Performance (parts/health-perf.js), and Machine tuning, the settings of a machine that slow down tools, hooks and tests (GET tuning[?target=local]:
 // dashboard.sh --tuning, {target, localAvailable, host, os, summary, scannedMs, command, items, fine}, conveyor/lib/tuning.sh
 // gives each item's fields; command is the scan as the server ran it). The reading is made only when the owner opens
@@ -12,7 +12,7 @@
 // reading before and after by the same command.
 (() => {
   'use strict';
-  const TABS = [['status', 'Status'], ['perf', 'Performance'], ['tuning', 'Machine tuning']];
+  const TABS = [['status', 'Status'], ['clis', 'AI CLIs'], ['perf', 'Performance'], ['tuning', 'Machine tuning']];
   const TARGETS = [['host', 'Build machine'], ['local', 'This machine']];
   const BADGE_KIND = { 'needs sudo': 'warn', reboot: 'warn', security: 'warn', battery: 'quiet' };
   const S = { tab: 'status', target: 'host', preview: false, fine: false, one: false };
@@ -91,7 +91,7 @@
     return box;
   }
   const keyed = (n, key) => { n.dataset.key = key; return n; };
-  // The panel's parts under its tab bar: status (the Status tab's parts), the Performance view (parts/health-perf.js,
+  // The panel's parts under its tab bar: Status, AI CLIs, the Performance view (parts/health-perf.js,
   // which el, the panel's element, tells whether the panel is in view) or the Machine tuning view. Leaving Performance
   // stops its live reads at once, before the panel is drawn again. Performance's machine switcher has the same targets;
   // its local bottleneck callout opens Machine tuning on the machine it read (tune), and the focus goes to the Machine
@@ -121,16 +121,18 @@
   function show(ctx, id, target = S.target) {
     S.tab = id;
     if (id !== 'perf') perf().leave();
+    if (id !== 'clis') window.DASH_APP.use('health-clis', {}).leave();
     if (id === 'tuning') { S.target = target; want(target, ctx); }
   }
   function open(ctx, id, target = S.target) { show(ctx, id, target); ctx.redraw(); }
   // one: Health's reading says the Board runs on the one machine (host.local), so there is no build machine to pick.
-  function tabbed(ctx, status, el, one = false) {
+  function tabbed(ctx, status, el, one = false, cache) {
     S.el = el; S.one = one;
     const fixed = viewTab();
     if (fixed && fixed !== S.tab) show(ctx, fixed);
     const tabs = fixed ? [] : [keyed(bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id)), 'tabs')];
-    const shown = { tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el), 'perf')] }[S.tab];
+    const shown = { clis: () => [keyed(window.DASH_APP.use('health-clis', {}).view(ctx, cache), 'clis')],
+      tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el), 'perf')] }[S.tab];
     return [...tabs, ...(shown ? shown() : status)];
   }
   const button = (ctx, said, fn, off = false) => {

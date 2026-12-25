@@ -33,7 +33,7 @@
       ['guards', 'Guard Conflicts', ['selfheals']],
       ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
-    telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
+    telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
     rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
       ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']], ['add-project', 'Add project', []]],
@@ -161,10 +161,8 @@
     const home = mates[0] === dest && firstSub(dest) === sub;
     return ids.filter((id) => s[2].includes(id) || (home && !named.has(id)));
   }
-  // The tab of the Health panel (parts/health-tuning.js) that view sub of dest shows: Telemetry's Performance and
-  // Machine Tuning views show those tabs, and every other view (Health Status, or a view where the panel is hidden)
-  // shows Status, so Performance's live reads stop when its view is left.
-  const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
+  // Return to Status when Health is hidden so the other tabs stop their live reads.
+  const healthTab = (dest, sub) => (dest === 'telemetry' && ['clis', 'perf', 'tuning'].includes(sub) ? sub : 'status');
   // The parts of the Tests panel that each of the Tests views showing it draws (parts/tests-rows.js reads the view
   // from the page's root): table (the figures, the table and the bar of the files selected), patterns (Commit
   // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize, Deleted from main
@@ -247,7 +245,7 @@
     },
     get selfheals() { return heals.figures; },
     benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
-    telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), projects: (x) => x.count('machine') },
+    telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), clis: (x) => x.cliUpdates || null, projects: (x) => x.count('machine') },
     rules: {
       projects: (x) => { const m = obj(x.read('machine')); return !m ? null : num(m.dayUsd) && m.dayUsd > 0 ? x.money(m.dayUsd) : 'Off'; },
       rules: (x) => x.rules('rules'), presets: (x) => x.rules('presets'), setup: (x) => x.rules('setup'), prices: (x) => x.rules('prices'),
