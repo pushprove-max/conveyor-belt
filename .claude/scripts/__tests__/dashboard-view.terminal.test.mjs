@@ -5604,6 +5604,12 @@ test('Alerts opts into terminal alone, requests permission and opens one tagged 
     assert.notEqual(sockets.at(-1), socket);
     sockets.at(-1).open();
     assert.equal(alerts.created.length, 1);
+    // A network drop fires error before close and must not rearm the same background wait.
+    const dropped = sockets.at(-1);
+    dropped.dispatchEvent(new Event('error'));
+    dropped.close(1006, 'connection failed');
+    await settle();
+    assert.equal(alerts.created.length, 1);
   } finally { close(); }
 });
 
@@ -5656,6 +5662,16 @@ test('embedded terminal sends waiting and attached state only to its origin with
     sockets[1].close(1000, 'session detached');
     assert.equal(messages.at(-1).message.waitingCount, 1);
     assert.equal(messages.at(-1).message.attached.some(row => row.id === 'b'), false);
+    // The error render before close(1006) must not tell the Board that the wait ended.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    const dropped = sockets.at(-1);
+    assert.notEqual(dropped, sockets[1]);
+    dropped.open();
+    dropped.dispatchEvent(new Event('error'));
+    assert.equal(messages.at(-1).message.waitingCount, 1);
+    dropped.close(1006, 'connection failed');
+    assert.equal(messages.at(-1).message.waitingCount, 1);
     assert.equal(alerts.created.length, 0);
     assert.equal(doc.title.includes('waiting'), false);
   } finally { close(); }

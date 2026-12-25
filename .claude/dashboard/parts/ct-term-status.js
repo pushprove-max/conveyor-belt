@@ -71,8 +71,9 @@
       const { id, label, agentUpdatedAt } = session;
       const entry = tabs.get(id);
       const status = entry ? entry.status : 'idle';
-      // A socket handshake leaves the server's wait in effect, just like an unopened tab.
-      const agent = resolveSessionAgentStatus(session, entry, status === 'connecting' ? 'idle' : status);
+      // Keep the server's wait during a handshake and between socket error and close.
+      const pending = status === 'connecting' || (status === 'error' && entry.ws);
+      const agent = resolveSessionAgentStatus(session, entry, pending ? 'idle' : status);
       const row = { id, label, agentState: agent?.state ?? null, agentUpdatedAt };
       if (status === 'connected') attached.push(row);
       if (row.agentState === 'waiting') waitingSessions.push(row);

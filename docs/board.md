@@ -243,6 +243,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
+  If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
 - While connected, a program can report its own status with OSC 7501. The rail and split pane header show
