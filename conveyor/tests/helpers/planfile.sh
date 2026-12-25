@@ -4,9 +4,8 @@
 # that uses them sources this file.
 # shellcheck disable=SC2034 # PFID and the PFB bodies are read by the case file that sources this file
 
-# <template name> <make function>: a fresh main with no issue (setup), and a clean copy of an immutable baseline plan
-# template PFID built once per test run through template() with real `loop plan artifact` and `prvmanifest()`. Neither
-# live worktrees nor filing journals are shared or cached.
+# <template name> <make function>: each case gets a fresh main and its own copy of the cached plan and case files.
+# Filing checkpoints include the journal from a completed or stopped filing.
 pf_copy() {
   setup '[]'
   PFID=0123456789ab

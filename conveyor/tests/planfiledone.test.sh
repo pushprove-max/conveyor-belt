@@ -8,7 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The case helpers: pf_setup, pf_batch, pf_plain, pf_round, pf_nowrite and pf_journal.
+# The case helpers: pf_setup, pf_setup_plain, pf_batch, pf_round, pf_nowrite and pf_journal.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/needsrows.sh"
@@ -71,9 +71,7 @@ t_planfilerev() {
 # for an issue never asked.
 t_planfilerefusedon() {
   local f
-  pf_setup
-  pf_plain
-  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
+  pf_setup_plain
   # stub: the second create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100102 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] \
@@ -100,25 +98,11 @@ t_planfilebigbody() {
     || fail "preflight refused a body at the byte limit: $(tail -c 1000 "$T/$CASE/out")"
 }
 
-# Bug it catches (#3928, E7): planissues and plan file filed issues without touching loop.wake (even with no loop
-# running), so the live watch feed waited up to GITHUB_EVERY instead of reading the issue list at once; a refusal
-# before filing must not touch loop.wake; and planissues --umbrella must wait until after attaching children (and still
-# touch loop.wake when an attach fails) so the feed does not read the umbrella with empty parts.
-t_planfilewaketouch() {
-  pf_setup
-  pf_plain
-  rm -f "$ST/loop.wake"
-  ! loop planissues "$T/$CASE/plain.md" Umbrella "$PFB1" > "$T/$CASE/out" 2>&1 \
-    || fail "planissues accepted a bad filing"
-  [ ! -e "$ST/loop.wake" ] || fail "refused planissues touched loop.wake"
-
-  loop planissues "$T/$CASE/plain.md" Umbrella "$PFB1" Start "$PFB2" Store "$PFB3N" > "$T/$CASE/out" 2>&1 \
-    || fail "planissues failed: $(cat "$T/$CASE/out")"
-  [ -e "$ST/loop.wake" ] || fail "planissues did not touch loop.wake with no loop running: $(cat "$T/$CASE/out")"
-
-  local wbin=$T/$CASE/wbin real_gh
+pf_attach_stub() {
+  local real_gh
+  wbin=$T/$CASE/wbin
   real_gh=$(command -v gh) || fail "missing gh stub on PATH"
-  mkdir -p "$wbin"
+  mkdir -p "$wbin" || fail "could not prepare attachment stub"
   # stub: wrap the harness gh stub to record whether loop.wake exists during sub_issues and optionally fail attach
   cat > "$wbin/gh" <<EOF
 #!/usr/bin/env bash
@@ -128,8 +112,26 @@ if [ "\${1:-}" = api ] && [[ "\${2:-}" == repos/*/sub_issues ]]; then
 fi
 exec "$real_gh" "\$@"
 EOF
-  chmod +x "$wbin/gh"
+  chmod +x "$wbin/gh" || fail "could not install attachment stub"
+}
 
+# Bug it catches (#3928, E7): planissues and plan file filed issues without touching loop.wake (even with no loop
+# running), so the live watch feed waited up to GITHUB_EVERY instead of reading the issue list at once; a refusal
+# before filing must not touch loop.wake; and planissues --umbrella must wait until after attaching children (and still
+# touch loop.wake when an attach fails) so the feed does not read the umbrella with empty parts.
+t_planfilewaketouch() {
+  local wbin
+  pf_setup_plain
+  rm -f "$ST/loop.wake"
+  ! loop planissues "$T/$CASE/plain.md" Umbrella "$PFB1" > "$T/$CASE/out" 2>&1 \
+    || fail "planissues accepted a bad filing"
+  [ ! -e "$ST/loop.wake" ] || fail "refused planissues touched loop.wake"
+
+  loop planissues "$T/$CASE/plain.md" Umbrella "$PFB1" Start "$PFB2" Store "$PFB3N" > "$T/$CASE/out" 2>&1 \
+    || fail "planissues failed: $(cat "$T/$CASE/out")"
+  [ -e "$ST/loop.wake" ] || fail "planissues did not touch loop.wake with no loop running: $(cat "$T/$CASE/out")"
+
+  pf_attach_stub
   rm -f "$ST/loop.wake" "$T/$CASE/sub-wake" "$STUB/subs"
   PATH="$wbin:$PATH" loop planissues "$T/$CASE/plain.md" --umbrella Umbrella "$PFB1" Start "$PFB2" Store "$PFB3N" > "$T/$CASE/out" 2>&1 \
     || fail "planissues --umbrella failed: $(cat "$T/$CASE/out")"
@@ -143,19 +145,46 @@ EOF
   [ -e "$ST/loop.wake" ] || fail "planissues --umbrella did not touch loop.wake on attach failure"
 
   rm -f "$ST/loop.wake"
-  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
   loop plan file "$PFID" > "$T/$CASE/out" 2>&1 \
     || fail "plan file failed: $(cat "$T/$CASE/out")"
   [ -e "$ST/loop.wake" ] || fail "plan file did not touch loop.wake with no loop running: $(cat "$T/$CASE/out")"
 }
+
+# Build each filing once, even when two cases start together. Only the stopped
+# filing needs its held issues and tracker state to resume in the case's own repo.
+pf_checkpoint() {
+  local stage=$1
+  { flock 9 && pf_copy "planfile_$stage" pf_make_checkpoint 9>&-; } 9>"$FIXTURE.planfile_$stage.lock" \
+    || fail "could not copy the $stage filing"
+}
+pf_make_checkpoint() (
+  CASE=${1#"$T/"}/_build
+  export XDG_CONFIG_HOME=$1/_build/config
+  pf_setup
+  local out=$T/$CASE/out wbin got state=$1/case/${ST#"$T/$CASE/"}
+  mkdir -p "$1/case" || fail "could not prepare the filing template"
+  if [ "$stage" = "done" ]; then
+    loop plan file "$PFID" > "$out" 2>&1 || fail "initial filing failed: $(cat "$out")"
+  else
+    pf_attach_stub
+    touch "$T/$CASE/fail-sub" || fail "could not set up attachment failure"
+    ! PATH="$wbin:$PATH" loop plan file "$PFID" --queue > "$out" 2>&1 || fail "expected stop when attach failed"
+    got=$(pf_journal '[.state, .queue, .queued, [.issues[] | .ready]]')
+    [ "$got" = '["stopped",true,null,[true,true,true]]' ] || fail "journal not stopped with ready issues: $got"
+    mkdir -p "$1/case/stub" "$state" \
+      && mv "$STUB/filed" "$1/case/stub/" \
+      && mv "$ST/control.json" "$ST/control.json.heldat" "$state/" \
+      || fail "could not keep the held issues"
+  fi
+  mv "$ST/plans" "$1/" && rm -rf "$1/_build" || fail "could not keep the $stage filing"
+)
 
 # Self-heals entry h8c256b89d10a (B7). Bug it catches (planfiling(), lib/planrun.sh): a legacy done filing journal
 # written before ready was recorded emitted ready: null in plan list, so the Board's filingOf() rejected it as a shape
 # error; a non-done journal missing ready must keep ready: null.
 t_planfilinglegacyready() {
   local j got
-  pf_setup
-  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "initial filing failed: $(cat "$T/$CASE/out")"
+  pf_checkpoint "done"
   j=$ST/plans/$PFID/filing/journal.json
   jq -c '.issues |= map(del(.ready))' "$j" > "$j.new" && mv -f "$j.new" "$j" || fail "strip ready"
   got=$(loop plan list | jq -c '.[0].filing | [.state, (.issues | map(.ready))]')
@@ -278,7 +307,7 @@ t_planfilequeuecreatefail() {
 # were unheld, or the next run re-filed them instead of retrying only the release.
 t_planfilequeuerefused() {
   local out=$T/$CASE/out got
-  pf_setup
+  pf_checkpoint stopped
   # stub: fail gh issue list so control release refuses in relsums() with a readable reason
   echo 'echo "release blocked by test stub" >&2; exit 1' > "$STUB/list-cmd"
   ! loop plan file "$PFID" --queue > "$out" 2>&1 || fail "expected failure when control release is refused"
@@ -298,24 +327,8 @@ t_planfilequeuerefused() {
 # Bug it catches: when the queue step's parent hold failed, the filing did not stop with the reason or released parts
 # anyway, or a second run could not finish the filing without re-filing.
 t_planfilequeueholdfail() {
-  local out=$T/$CASE/out got wbin=$T/$CASE/wbin real_gh
-  pf_setup
-  real_gh=$(command -v gh) || fail "missing gh stub on PATH"
-  mkdir -p "$wbin"
-  # stub: fail sub_issues once so all three issues reach ready: true before the queue step is retried
-  cat > "$wbin/gh" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = api ] && [[ "\${2:-}" == repos/*/sub_issues ]] && [ -e "$T/$CASE/fail-sub" ]; then
-  echo "attach failed" >&2; exit 1
-fi
-exec "$real_gh" "\$@"
-EOF
-  chmod +x "$wbin/gh"
-  touch "$T/$CASE/fail-sub"
-  ! PATH="$wbin:$PATH" loop plan file "$PFID" --queue > "$out" 2>&1 || fail "expected stop when attach failed"
-  got=$(pf_journal '[.state, .queue, .queued, [.issues[] | .ready]]')
-  [ "$got" = '["stopped",true,null,[true,true,true]]' ] || fail "journal not stopped with ready issues: $got"
-  rm -f "$T/$CASE/fail-sub" "$ST/control.json.lock"
+  local out=$T/$CASE/out got
+  pf_checkpoint stopped
   mkdir "$ST/control.json.lock"
   ! loop plan file "$PFID" > "$out" 2>&1 || { rmdir "$ST/control.json.lock"; fail "expected failure when parent hold lock cannot be taken"; }
   rmdir "$ST/control.json.lock"
@@ -358,8 +371,7 @@ t_planfilequeueno() {
 # or a journal marked done with queue: true and queued: null was reported as done instead of stopped.
 t_planfilingqueued() {
   local j got
-  pf_setup
-  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "initial filing failed: $(cat "$T/$CASE/out")"
+  pf_checkpoint "done"
   j=$ST/plans/$PFID/filing/journal.json
   jq -c 'del(.queue, .queued)' "$j" > "$j.new" && mv -f "$j.new" "$j" || fail "strip queue/queued"
   got=$(loop plan list | jq -c '.[0].filing | [.state, .queue, .queued]')
@@ -373,7 +385,7 @@ t_planfilingqueued() {
 # Fast lane worktree it skipped both lanefastcheck()'s project check and lanefastlog()'s rulings.jsonl row.
 t_planfilequeuefast() {
   local out=$T/$CASE/out fl other=$T/$CASE/other ofl=$T/$CASE/other-fast-lane rl got
-  pf_setup
+  pf_checkpoint stopped
   rl=$ST/foreman/rulings.jsonl
   fl=$R-fast-lane
   git -C "$R" config extensions.worktreeConfig true || fail "worktreeConfig failed"
