@@ -236,11 +236,26 @@ local and remote sessions, the rail header shows each label separated by a comma
   that session's tab and rail row. Normal progress uses the theme's accent color. Error progress uses the error color
   (red), paused uses the warning color (amber), and indeterminate progress uses a moving info bar (static with reduced
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
-- While a session is connected, its tab and left-rail row show live program status from OSC 7501 sequences: a colored
-  dot, a status badge (`idle`, `working`, `done`, `blocked` or `error`, with progress percentage or `permission`,
-  `question` or `auth` kind when reported) and an optional plain-text label (up to 40 characters). The status bar
-  still shows **Connected**. Disconnecting, an error or a session exit clears the program status so only the
-  connection status or **exited** badge shows.
+- The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
+  A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
+  The CLI subtitle shows the state beside the CLI name. The rail highlights waiting sessions in amber.
+  Hover over the marker for details.
+  A Codex approval prompt shows **Waiting for input** after three quiet seconds.
+  When Claude Code prints new output after approval, the session shows **Working**.
+  On the Board, an amber **Terminal** badge shows how many agents need input. **Menu** shows the same count.
+  The browser tab title shows **(1 waiting)** for one agent, or **(2 · 1 waiting)** if two Overview items also need attention.
+  When no agent needs input, the blue badge shows the session count.
+  While terminals are unlocked, Conveyor checks activity every five seconds.
+  If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
+  If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
+  Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
+  The alert includes the reason, such as **permission** or **question**, when the session reports one.
+  If the connection drops and returns while the session still waits, you get no second alert for that wait.
+  Click the alert to open that session. The Board and terminal tabs share this setting.
+  If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.
+- While connected, a program can report its own status with OSC 7501. The rail and split pane header show
+  the percentage when the program reports progress. The status bar still shows **Connected**.
+  A disconnect, connection error or session exit replaces the activity dot with the connection status.
 - When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
   even if you used another CLI in that pane.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.
@@ -708,10 +723,11 @@ the note under **Pause all projects** say what the button does, at each width.
     search box (**Search # or title…**), **Sort** (**Column order**, **Priority**, **Number**, **Time in column**) and
     the direction toggle (`↑` or `↓`), over a row of filter chips: **Priority**, **Area**, **Label**, **Status** and
     **? Why held**. **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
-    a menu for **All**, **Up Next**, **Held by you**, **Held by a label or skipped by a rule** and **On the belt** (plus
+    a menu for **All**, **Up Next**, **Parents of parts**, **New, not released**, **Held by you**, **Held again after an edit**, **Held**,
+    **Held by a label or skipped by a rule** and **On the belt** (plus
     **Landed, not pushed** and **Landed, open for unmet items** when any exist). A bucket with a count of 0 is disabled.
     Choosing **On the belt** lists the open issues with a card in work, each with its step and **Show its card**. An
-    issue held only by its split stays under **On the belt** while a part is queued or in work. An issue released on the
+    issue with filed parts counts under **Parents of parts** even while a part is in work. An issue released on the
     Board counts under **Up Next**, and one held on the Board counts under **Held by you**, until the next update says
     otherwise. On a phone, choosing a held bucket opens **Held Back**. Empty columns and groups hide under a filter, and
     parent rows hide too. A line below the chips names the active bucket, such as "Showing 2 held by you", with
@@ -897,13 +913,16 @@ to get alerts across all tabs, including when the Board tab is in the background
 - **Needs you** (on by default): alerts for a new blocked card, question, approval, failed push, or main-branch test failure.
 - **Suite finished** (on by default): alerts when a full-test or release suite moves from running to passed, failed, or flaky.
 - **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
+- **Agent waiting for input** (off by default) alerts you when an agent starts to wait for input.
+  Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
+  browser notification to go to that session. The **Alerts** button in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
 - **Test alert**: sends one sample alert so you can check your browser settings and sound.
 
 When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. If the
 browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
 the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
-Release**, or **Live Floor › Push & Checks**.
+Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
 The status mark in the head tells you how new the data is:
 
@@ -1038,7 +1057,10 @@ The top strip shows **Terminal** first (when terminals are enabled), followed by
 Floor** through **Benchmarks** in that order. Keys typed inside **Terminal** go to the shell frame and do not trigger
 Board shortcuts. A badge on a destination counts what to look at there:
 
-- **Terminal**: the running terminal sessions while unlocked. The count refreshes when you return to the Board window and at most every 30 seconds while visible.
+- **Terminal**: the number of agents waiting for input, or the total session count when none need input.
+  The Board checks when you return and every five seconds while a session is live and unlocked.
+  With terminals off, locked or empty, the Board checks every 30 seconds.
+  In a background tab, it checks only if you turn on **Agent waiting for input** under **Browser notifications**.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
@@ -1052,8 +1074,8 @@ Checks** counts the commits that landed and are not pushed. **Lanes** counts the
 projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard** and **Model Prices**. Its **Lanes** view
 says how many cards run at once, and shows the lanes of the project (Rules tab, **Belt & lanes**). On its right, the ribbon
 names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
-panel. Telemetry's **Health Status**, **Performance** and **Machine Tuning** views show the three tabs of the Health
-panel, with no tab bar of the panel's own. Performance and Machine Tuning read their own data, also when Health has
+panel. Telemetry's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
+panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Commit Patterns** the
 [Commit patterns box](#tests-page) alone, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
@@ -1147,7 +1169,8 @@ the button that opened the earlier overlay. For example, when you open **Live Ac
 **now:** button, `Esc` sends the focus back to **Inspect** (or whichever button opened the Card Inspector).
 
 At 1380 pixels wide or less, **Menu** holds the command palette, **Account and security**,
-**Preferences**, **Open Pulse**, **Terminal** (with the running session count, when terminals are enabled), the keys and the user guide, and **Restart feed** during a feed fault.
+**Preferences**, **Open Pulse**, **Terminal** (with the waiting or session count when terminals are enabled),
+the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 **Needs You Command Deck**
@@ -1246,6 +1269,9 @@ in view. In **3D View** full screen, the dock is hidden. When you open **Plan**,
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
 **Plan** opens on **1. Brief**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, use the single-project steering bar above the panel to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
+With saved plans, click **New plan** above the search box to start a brief. The form opens automatically for your first plan or an unsent draft.
+The highlighted card shows which plan the steps open.
+
 Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
 description or issue number. The most recently changed plan comes first. When a search matches no plans,
 **Clear search** clears the search box. When **Active** is empty while **Archived** or **Trash** holds plans,
@@ -1258,30 +1284,30 @@ Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your se
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
 On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
-Click **Save Changes** or **Cancel**. In an open plan, click **Rename** and **Save name**.
+Click **Save Changes** or **Cancel**. In an open plan, click **More**, then **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
 
-In an open plan header, click **Move to…** beside **Rename** to move the plan to another project on this Board.
+In an open plan, click **More**, then **Move to…** to move the plan to another project on this Board.
 Pick the target project and click **Move plan**. The plan keeps its id, messages and spend in the target project.
 **Move to…** stays off when the plan has a filed issue, a run in progress, an unfinished filing, or no other project to move to, or when its project is no longer in the host file.
 From the command line, run `conveyor.sh plan move <id> --to <project> --rev <revision>`.
 
 After the planner replies, click **Duplicate** on a card to add a copy to **Active**. Wait for any run, review or filing to
-finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
+finish first. In an open plan, click **More**, then **Duplicate**. Check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
 If the Board loses the reply from **Duplicate** on a card, it reads the plan list again and tells you to check **Saved plans** before duplicating again.
 If it loses the reply from the open-plan **Duplicate** dialog, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
 
-**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**. Both actions appear on plan cards and in the open plan header.
+**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**. Both actions appear on plan cards and under **More** in an open plan.
 **Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
 After you archive a plan, or delete a plan from its card, you have 5 seconds to click **Undo**.
 In **Trash**, click **Restore** to return the plan to its previous list.
 **Delete Forever** opens a dialog that shows the plan name. If you confirm, the Board permanently deletes the plan, its saved drafts and its screenshots.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
 
-Use **+ Start New Plan** above the saved plans. A note under its heading explains that starting a plan reads the repository, proposes visual decisions and drafts issues, and that nothing writes to GitHub until you click **File**. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
+Under **New plan**, a note explains that starting a plan reads the repository, proposes visual decisions and drafts issues, and that nothing writes to GitHub until you click **File**. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
 When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
 If the read fails, click **Retry list**.
 If one automatic check times out or the host is busy, the Board marks the last list as stale.
@@ -1316,7 +1342,7 @@ You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
 Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
-When a plan is open or targeted, its short title appears beside the plan steps.
+On **1. Brief**, the short title beside the steps identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.
@@ -1392,6 +1418,7 @@ The build machine checks the revision on a retry or stop. A stop also names the 
 so it cannot stop a replacement. If the Board loses the reply, check the plan before you retry.
 
 A small ring beside the status text marks a running plan. The ring stays still.
+The Board shows **Working…** in blue while it waits for a reply.
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 2 seconds while a
 plan, a review or a filing runs, and every 30 seconds when nothing runs. While a run is active, it also keeps checking
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
@@ -1410,8 +1437,7 @@ or press Cmd+Enter or Ctrl+Enter. Click **Confirm and run** to start the paid tu
 If the host refuses the reply or the request fails, your text stays in the box.
 
 Click a question to open it. A check mark means you picked an option.
-If the planner gives a category, its label appears below the question. Technical, visual,
-information architecture and interaction decisions each have their own color.
+If the planner gives a category, its label appears in gray below the question.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
 It does not count as decided.
 When undecided questions have a recommended option, **Pick all Recommended** appears in the header.
@@ -1424,6 +1450,7 @@ Cards with a supplied visual preview show a **Full size** button in the corner o
 Click **Full size** to open the preview in a large modal without changing your pick. It stays available in read-only mode and while a run is active.
 Choose **Close**, press `Esc`, or click outside the modal to close it and return focus to that card's **Full size** button.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
+The blue **Recommended** label marks the planner's suggestion. Only your pick has a green column.
 
 The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
 You can drag to highlight and copy text inside a card's description or tradeoffs without changing your pick.
@@ -1638,8 +1665,8 @@ its last output. The Card Inspector has five tabs. The arrow keys move between t
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
-  Judge's reason for each seat, "Clamped:" when a limit changed the Judge's choice, and a note when the rule Auto-pick
-  models by card group is in Shadow, and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
+  Judge's reason for each seat and "Clamped:" when a limit changed the Judge's choice. Notes show the weekly limit
+  guard and any Shadow pick on an older card. **Pick for me** asks the judge for the seats. **Apply**
   sets them with one click. The card's buttons, such as **Stop, keep work**, are under the seats. Each acts on the
   second click. When the card leaves the belt, the Card Inspector says so and shows no buttons.
 
@@ -1987,7 +2014,24 @@ The Board records each successful action in the ruling log.
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
   processes shows a yellow **closed: left over** chip, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- Health has three tabs. **Status** shows the checks above and **Work now**. **Performance** shows six tiles of the
+- Health has four tabs. **Status** shows the checks above and **Work now**.
+- Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
+  and `antigravity`. On an SSH setup, compare **Host** and **Local** side by side. **Drift** marks versions that
+  differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
+  adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
+  reading, including busy cards, other processes and update history. Members have read-only access.
+  Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
+  updates even if you open **Health Status** before the check ends. Only admins
+  can open **Show output** in the history. For a manual update, **Copy command** copies the command
+  for that machine. If Conveyor knows no command, the row shows the reason instead.
+  To install a newer version, an admin selects **Update** in the column for the machine that needs it.
+  If a card, Foreman or another process uses the CLI, read the warning first. Conveyor also warns you
+  when it cannot tell whether the CLI is busy. Select **Update anyway** twice to proceed.
+  If a CLI becomes busy or another update starts before you click, Conveyor shows why it refused
+  the update and checks the status again.
+  The update runs in the background even if you leave the view. While it runs, the view checks progress
+  every three seconds. **Update history** shows the version change, smoke test result and number of models refreshed.
+- **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
@@ -2797,11 +2841,9 @@ you set with the command, and that the row does not list, shows as one more choi
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
 
-**Auto-pick models by card group** has three settings per project: Off, Shadow and On. Off is the default. Shadow and On record the
-group of each card, the builder that the rule chooses for it, and the Judge's choice of seats. With Shadow, the card
-builds on its builder as before, and the tab says "shadow: the pick is recorded, and the card builds on its builder
-as before". With On, the card builds and is reviewed on the Judge's seats. A seat that you set for a card always wins.
-With Shadow or On, the row shows
+**Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
+each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.
+A seat you set for the card always wins. With On, the row shows
 the three seats side by side under the setting (one under another on a narrow screen): **Builder**, **Reviewer** and
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click
@@ -2856,7 +2898,7 @@ follow-up that a review files is a card with no GitHub issue, and the card names
 filed as an issue. One follow-up holds all the findings of a card that are filed the same way, 8 at most
 ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)). **Release fix cards** On: the fix card of a red release suite starts with no GitHub
 issue, and the suite starts again once each fix card has landed and its change is in the commit the suite tests. Off, it is an issue. **Split parts** On: the parts of a split issue
-are cards with no GitHub issue under the umbrella issue. On the belt, in Needs you and in Landed, such a card shows as `Split part of #<umbrella> (<n>/<of>)`: part `<n>` of the `<of>` parts. When the build machine does not give the part's place, the card shows as `Split part of #<umbrella>`. Off, they are issues. From a shell, the switches are
+are cards with no GitHub issue under the umbrella issue. On the belt, in Needs you and in Landed, such a card shows as `Split part of #<umbrella> (<n> of <of>)`: part `<n>` of the `<of>` parts. When the build machine does not give the part's place, the card shows as `Split part of #<umbrella>`. Off, they are issues. From a shell, the switches are
 `conveyor.sh control rules foremanissues=off`, `followupissues=off`, `releaseissues=off` and `splitissues=off`. As
 for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 
@@ -2874,8 +2916,12 @@ code blocks. A code block shows its language and its number of lines above the c
 **Wrap** to wrap the long lines, and **No wrap** to scroll them again. **Copy** copies the code without the line
 numbers. A **Likely** or **Uncertain** chip marks what the session did not verify, and a finding's level and ID at
 the start of a line show as chips too. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
-"no text". When Conveyor no longer keeps the card's record, the row has no **File on GitHub**, as there is
-nothing to file from. **File on GitHub** files an issue with the title and text of the
+"no text".
+
+Split parts have no **File on GitHub** button. Other cards show it if they landed a commit, Conveyor still has
+their record and they have no issue of their own. For a split part, click the issue number in its name to open the parent
+issue. The name stays plain text if the Board has no repository address. A part filed earlier keeps its
+**Filed as** link. **File on GitHub** files an issue with the title and text of the
 card. When the text has no Done-when section, Conveyor appends one that names the card and its commit on main.
 Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
@@ -3006,7 +3052,16 @@ these cards wait.
 
 ## Held issues and dependencies
 
-**Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). Select a row to open it in the **Issue Inspector** (click it, or focus it and press Enter or Space). An issue that is not being built is in **Held Back** for one of these reasons: **Held by you**, **Split into parts**, **Held by a label**,
+**Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). Select a row to open it in the **Issue Inspector** (click it, or focus it and press Enter or Space).
+
+**Held Back** groups issues by the reason they wait. Empty groups stay hidden. Choose a group in **Status** to see its issues.
+
+- **Parents of parts** lists parents from a plan, a split or `parts --new`. The tag says **Parent: closes when its parts land**.
+- **New, not released** lists issues that wait for their first release. This includes issues the Foreman filed and issues from outside the project.
+- **Held by you** lists issues you held on the Board or with `conveyor.sh control hold <issue>`.
+- **Held again after an edit** lists issues someone changed after you released them.
+
+If the record does not say who held an issue, the Board shows **Held**. Other reasons include **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
 An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
 repository's issue. Each issue that the snapshot
@@ -3039,12 +3094,8 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
-A new issue that Conveyor held because its start rule holds new issues, and that nobody released or held by hand,
-shows **New, not released** in place of **Held by you**. This is so whoever opened it: you, the Foreman, another
-session or a collaborator. If you run `conveyor.sh control hold <issue>` on it, the Board shows **Held by you**
-instead, even if nobody released it first. The parent issue of a plan with two or more issues that **File and queue**
-keeps held also shows **Held by you** instead. **Queue** or `conveyor.sh control release <issue>` releases it, and the
-next pick can take it.
+If you hold a new issue by hand, it moves to **Held by you** even if nobody released it first.
+Choose **Queue** or run `conveyor.sh control release <issue>` to release it.
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 When Conveyor reads the open issues and a held issue is closed, it leaves the held list (a number above every open
@@ -3091,7 +3142,7 @@ before it showed the split, and a release that names the umbrella with card ids:
 When the slices are cards with no GitHub issue, **Order first** refuses the umbrella in the same way. A plain release saves your release on the umbrella, which stays held, and releases each slice
 that the umbrella's hold held: it prints one line for each slice with its card id. A slice that waits on another slice that has not landed stays held by that wait,
 and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A slice whose card is blocked on a slice that was shut without landing stays blocked: its line names that card, and you retry it or shut the slice. A shut slice that the umbrella still waits for has "(shut)" after its id. The umbrella is
-in **Split into parts**. **All open issues** shows the same state. If you held it before the split, it keeps your hold too. When each
+in **Parents of parts**. **All open issues** shows **Split into parts**. If you held it before the split, it keeps your hold too. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
 when you shut one. If a slice's landed commit is not on the default branch (`defaultBranch` in `.conveyor/project.json`),
 the Board can still show that line, while the loop keeps the umbrella open and names the umbrella and that slice in its
@@ -3131,6 +3182,7 @@ beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now"
 the issue or card waits. Conveyor checks it again when the card lands. If the card ends without landing,
 the wait ends. For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence.
+If the other card ends without landing before the pick, the brief omits that note.
 
 ### Select several issues
 
@@ -3178,7 +3230,7 @@ issue are acted on as usual.
 
 ## Settings for one card
 
-Each row in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models**, **Judge's pick**, or **Closes when parts land** for a split umbrella). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
+Each issue that Conveyor can build in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
 the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
@@ -3955,13 +4007,14 @@ The Caught column shows how often a test file caught a real bug. Conveyor counts
 Test step failed in the file, the card landed, and its landed change did not change the file. So the fix went into
 the code. When the landed change did change the file, the file was changed to pass. Point at the count to see how
 often that happened. A step of a card that did not land counts neither way. A step whose failed cases in the file
-all have the verdict Main or Flaky (see Fails often below) also counts neither way, as the card's change did not make
+all have the verdict Main, Slow or Flaky (see Fails often below) also counts neither way, as the card's change did not make
 them fail. A file with 20 runs on record or more and no catch shows "Never caught anything" in grey text, which is not a status chip. A file that never fails may
 check nothing.
 
 A file shows "Fails often" when 2 or more card Test steps failed in it for a reason outside the card's own change.
 Conveyor gives each failure a verdict. Flaky: the case failed, then passed when it ran again. Main: the case failed on
-main too. Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky and main
+main too. Slow means the case ran out of time in a file the card did not change.
+Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky, slow and main
 failures, and the failures from before Conveyor kept verdicts ("no verdict on record"). It never counts a card
 failure. The status of the file says the kinds as count tiles after "Failed:", for example **1** flaky and **1**
 failed on main too. A flaky count is amber and a failed on main too count is red.
@@ -4091,7 +4144,7 @@ Overview starts with a box that says what state the file is in: its CPU seconds 
 cards and by how much each one changed it, and whether its runs are slower or faster than usual. Under it is the
 verdict of Judge as a chip with its reason in one line, and **Full report**, which opens the Judge tab. Then come the
 buttons for the next step: Judge, Optimize (**Optimize again** after an Optimize landed), **Fix failures** (on a file
-with a flaky or main failure), **Fix hollow cases** (on a Hollow file), **Fix the waiting** (on a file that Waits),
+with a flaky, slow or main failure), **Fix hollow cases** (on a Hollow file), **Fix the waiting** (on a file that Waits),
 **Make it run** and **Delete it** (on a file Never run), **Make it run alone** (on a Whole suite only file), **Rewrite as a direct check** (when the verdict is indirect, on a file that is not Whole suite only), **Split it**
 (when the newest verdict is split, on a file that is not Whole suite only), Run and More. The step that the Board suggests is the primary
 button. Six tiles follow: the CPU seconds now with the median, the last 4 runs as bars, the last Optimize as a
@@ -4648,7 +4701,7 @@ whose failure heals by itself. A card waits longer, a step runs again, or text i
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
-With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
   days unseen, a Real bug does not expire". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens the Rules view at the **Automation & Foreman** group that holds it, for the project that **Show** shows. Under it is the time when the Board read the list. When a read fails, the tab keeps the last list and that time.
@@ -4698,11 +4751,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
   rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
-- **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
-  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Checks &
+- **Sub-views**: the view ribbon splits **Self-heals** into eight views with live counts: **Overview &
+  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Silent Fallbacks** (`view=fallbacks`), **Guard Conflicts** (`view=guards`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
   `view=docs`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
-  message; **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+  message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Tiles** (on **Overview & Areas**): **On the list**, with the issues and audits the entries come from (click to open
   **Entries**). **Ready to batch**: the areas with 10 entries or more. **Seen again, last 7 days**: a sighting starts
   the days of an entry again. **Leave in 7 days**: the entries that leave the list in 7 days or less. They stay in the
@@ -4833,6 +4886,22 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
 - **SSOT Drift** (`view=ssot`): runs a bounded, read-only SSOT drift audit at a pinned commit SHA ([Harm or self-heals](cards.md#harm-or-self-heals)). Type an optional repository path such as `app/[slug]` in the area field beside **Run SSOT audit** to limit the scan to one area, or leave it blank to scan the whole repository. Click **Run SSOT audit** twice to start the scan. While an audit runs, **Stop audit** or **Stop** on the Tests tab stops it, step cards show its progress, and previous results stay visible below. When the scan hits its limit, a banner reports how many candidate groups were judged, notes that groups beyond the limit were not reviewed yet, and lists skipped file counts. Above open findings for one project, **Select all (N)** checks or unchecks every finding that matches the active condition filter. It keeps selections from other filters. **Clear** unchecks all selected findings. Check two or more findings to file them with **File N selected as batch**. Each held batch card groups findings of the same audit and priority by area, up to `rules.batchsize` findings per card. Check one finding, or use **File held** or **File & queue** in the detail panel, to file a single card.
+
+- **Silent Fallbacks** (`view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
+  Choose one project and enter an optional area path. Select **Run fallback audit** twice to start a bounded scan.
+  The tab shows **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by condition and read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed and landed** for verification results.
+
+- **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
+  Choose a project and select **Run guard audit** twice. Filter the findings by condition.
+  Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
+  Edit the card or select several findings to file a held batch. If a change needs owner approval,
+  **File & queue** is disabled. Use **File held**.
+  For a deliberate restriction, give a reason and select **Dismiss as intentional**.
+  Use **Restore** under **Dismissed** to reopen it. Check **Filed and landed** for verification results.
 
 ### Batch sheet
 

@@ -4,14 +4,11 @@
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
+  let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
     ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox;
 
   // ---- the cards ----
-  // Your hold put back by the pick after someone changed the issue's text since your release (the you reason's
-  // changed: their login, edited() in lib/pick.sh), else null.
-  const changedBy = (r) => (r && typeof r.changed === 'string' && r.changed ? r.changed : null);
   const changedText = (login) => `Changed by @${login} after your yes: read it again to build it`;
   // The hold a split puts on its umbrella when its slices are cards with no GitHub issue (sliceCards): the split's, not
   // the owner's, so it names the slice cards it still waits for (each not landed nor ended in the snapshot), a shut one as
@@ -50,16 +47,17 @@
     c.lastChild.append(' (', ctx.text.names(s.w, null, one, `${x.url} split`), ')');
     return c;
   }
+  const parentTag = 'Parent: closes when its parts land';
   function chipsOf(x) {
-    // The four states an owner can change, each in one word everywhere: Held by you, Held by a label, Skipped by a rule
-    // (only when a rule is named), Waiting on #N. Unknown or unnamed reasons show Held: reason not known.
     const R = window.DASH_REASONS, ruleName = S.ctx.text.ruleName;
+    const hold = holdGroup(x);
     return issues(x.reasons).map((r) => {
       if (!r || typeof r !== 'object') return R.UNKNOWN_REASON;
       const rule = R.namedRule(r, ruleName), open = R.landedOpenCount(x, r);
       const map = {
         split: splitHold(x),
-        you: r.split && splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ? 'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'),
+        you: hold === 'parents' ? parentTag : hold === 'changed' ? changedText(r.changed)
+          : hold === 'new' && r.outside ? 'Opened by someone outside the project: release it to build it' : hold && groupTitle(hold),
         label: `Held by a label: ${r.label}`,
         rule: rule ? `Skipped by a rule: ${rule}` : R.UNKNOWN_REASON,
         standing: rule ? `Skipped by a rule: ${rule}` : R.UNKNOWN_REASON,
@@ -171,7 +169,7 @@
     const t = `#${item.issue}`, now = () => (acts.closest('.bcard') || card).item || item;
     card.item = item;
     const { mine, ordered, heldWait } = movesOf(item, col);
-    if (mine) acts.append(button('Queue', 'btn-quiet', 'release', `Queue ${t}: release it from your hold`, () => release(now())));
+    if (mine) acts.append(button('Queue', 'btn-quiet', 'release', `Queue ${t}: release the hold`, () => release(now())));
     if (col === 'queue' || heldWait) acts.append(button('Hold', 'btn-quiet', 'hold', `Hold ${t}`, () => hold(item)));
     if (ordered) {
       acts.append(button('Move up', 'btn-quiet', 'up', `Move ${t} up`, () => shift(item, -1)),
@@ -503,8 +501,9 @@
     tags.classList.add('bcard-meta');
     const isSplit = Boolean(splitHold(item) || slicesOf(item).length);
     const mine = typeof item.repo !== 'string' || !item.repo || item.repo === S.d.repo;
-    if (isSplit) tags.append(h('span', 'board-seat-summary', 'Closes when parts land'));
-    else if (mine && num(item.issue) !== null && item.issue > 0) {
+    if (isSplit) {
+      if (!kinds(item).includes('you')) tags.append(metaChip(parentTag, 'info'));
+    } else if (mine && num(item.issue) !== null && item.issue > 0) {
       tags.append(h('span', 'board-seat-summary', seatSummary(item, projectOf(S.d.repo))));
     }
     if (tags.firstChild) el.append(tags);
@@ -875,7 +874,7 @@
     if (t) el.append(S.ctx.h('p', 'board-from board-split', t));
   }
   window.DASH_APP.part('board-cards', function (shared) {
-    ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
+    ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox } = shared);
     return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, startNow, changeView,

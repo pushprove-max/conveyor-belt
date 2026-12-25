@@ -176,8 +176,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   follow-up slices (a split part's slices are part cards). Shadow records the answer on the
   card's `grown` line. On files the slices, drops their files from the change in one fix session, and goes on
   ([Split large issues](../docs/configuration.md#split-large-issues)).
-- `pick`: the rule Pick settings, `off`, `shadow` or `on` (`conveyor.sh control rules pick=<off|shadow|on>`). After
-  the split check and before the build, code puts each card in a group and records the builder that the rule
+- `pick`: the rule Pick settings is `off` by default. Set it with `conveyor.sh control rules pick=off` or `pick=on`.
+  With `on`, after the split check and before the build, Conveyor puts each card in a group and records the builder that the rule
   chooses for it, as `pick` on each step line of the card from then on, up to its end. The choice is the project's builder, or the
   card's own builder when you set it (`control card`). The project's judge then chooses the builder, reviewer and
   judge of the card, from the seat's pick list in `pick.<seat>` when the pack sets one: the models that the judge can
@@ -191,7 +191,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   proxy, `--tools ""` with `--setting-sources ""` came back empty. Unlike a session, a call with no tools runs with
   Claude Code's auto memory left on (`acctrun ... bare`, `lib/paths.sh`): through an API proxy, such a call with
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` came back empty too. That is safe: the call has no tool to write a memory with,
-  runs one or two turns, and runs in a new scratch folder with no memory of its own. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
+  runs one or two turns, and runs in a new scratch folder with no memory of its own. The card uses the judge's
   seats, but a seat that you set for the issue keeps your setting, except that a light judge replaces both the picked
   judge and a per-card judge on reviews with no P0 finding and no change to `pipelineFiles`
   ([Pick settings](../docs/configuration.md#pick-settings)).
@@ -364,8 +364,13 @@ Each turn calls these functions in this order:
   `conveyor/lib/test-*.md` files and `conveyor/README.md` are not engine code. After a commit that changes no engine code, the loop goes on picking with no restart and says
   so.
 - Each project has one issue reader beside the loop. It saves GitHub's open issues in `issues.json` with the
-  time of the read. The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
-  during work and at idle. The reader shortens the interval to start before the list expires. A release,
+  time of the read. If the read fails or GitHub returns an incomplete answer, the reader keeps the saved list.
+  This list on the build machine is the queue. Neither a pick nor a card start asks GitHub for the issue.
+  After 10 minutes without a save, the Board shows a fault under Health with the last read time and any
+  error from GitHub. The age of the queue does not stop a pick. If GitHub's limit is used up,
+  picks wait until the limit resets.
+  The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
+  during work and at idle. The reader shortens the interval to start before the next sample. A release,
   `control now` or an issue filed through Conveyor wakes the reader. If a read is in progress, the next read
   starts as soon as it ends. The reader waits for GitHub's rate limit to reset. Before an empty pick ends a
   `run`, the loop checks a list read after the run started and its last card ended.
@@ -383,11 +388,11 @@ Each turn calls these functions in this order:
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
-  loop after the turn read its list of issues. A slow reply from GitHub leaves the saved list available for
-  picks until its age in seconds reaches 600 (`ISSUESMAX`). Then picks wait for a new list and
-  the Board says why. Each pick checks the age of the list that is saved at that time, not of the copy that the turn
-  read. A pick skips an issue if it left the saved list or its labels changed. A turn that takes longer than that limit
-  still starts cards while the reader saves new lists. When the picks started a card, the loop writes `loop.json`
+  loop after the turn read its list of issues. A pick can use the queue at any age.
+  If the list is missing or unreadable, the loop reports why it waits for the first read.
+  A pick skips an issue if it left the saved list or its labels changed during the turn.
+  The card starts from the copy the turn read. Its `picked` line gives the time that read began in
+  `queueReadAt`. When the picks started a card, the loop writes `loop.json`
   again, with those cards counted.
   In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
@@ -448,7 +453,8 @@ If a card on the belt covers the whole change (`complete`), the queued issue or 
 Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
 For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
-repeating that work. The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
+repeating that work. If the other card ends without landing before the pick, the brief omits that note.
+The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
 For other verdicts, it says `waits` if the check made the item wait, or `started` if it let the item start.
 An issue or card you start with `control now` skips the check.
 
@@ -1240,12 +1246,14 @@ printed launch command, `hooks/codex-hook.sh` still enforces the guard. Keeping 
 `lanes/research-config/` (outside `lanes/research/`) makes them read-only inside `research-bash` and blocked for edit
 tools.
 
-Across all four CLIs, the guard allows web searches, page reads, `curl`, `gh api` and `git clone`.
-It refuses commits, pushes, git commands that change tracked files, untracked scripts and
-inline interpreter code. Edit tools write only where the lane allows, and the worktree is never the main checkout.
-Reports go to the untracked `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
+Across all four CLIs, `lanes/research.sh guard` requires each Bash call to run in `lanes/research-bash`.
+Shell commands can run scripts, inline interpreters, Git reads, `curl`, `gh api`, `git clone` and here-documents,
+while the sandbox blocks writes outside the writable folders. The guard blocks Edit tools outside the writable
+folders and on tracked files, and the worktree is never the main checkout. Reports go to the untracked
+`reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
-The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+The sandboxed shell can reach the network, so a command with credentials can still push to a remote repository.
+It blocks connections to Unix sockets except for the macOS name service.
 The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
 the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
 filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the
@@ -1722,12 +1730,19 @@ failure gets a verdict:
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its
   list when main changed `<file>` since the card last ran. `<file>` can hold `*` and `**` as other keys do
-  (`main:src/x/**` names a file under `src/x` at any depth). When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
-  Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
-  and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card and a Foreman Tests page repair for the failing file go straight to a fix round.
-  When each case it fails is held by another open entry of the main-red record,
-  none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
+  (`main:src/x/**` names a file under `src/x` at any depth). When each failed case
+  has a verdict of `main` or `slow`, a card with a GO lands in the same Test step. The same applies after the last allowed review
+  if no P0 or P1 remains.
+  The card runs its tests even if main is already red. It needs no wait for main or second review.
+  The landed record and the pull request list each case, for example
+  `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
+  Main's fix card still gets the `main` cases. A release still needs every test to pass.
+  Before review or with a P0 or P1 left, the card gives way and waits for main to change. It also waits
+  if only main's cases failed but the run timed out or left files untested. Conveyor then fits the change
+  onto main and tests it again.
+  A main-red fix card and a Foreman Tests page repair must pass the cases they repair.
+  A main-red fix card can still land when each case it fails is held by another open entry of the main-red record,
+  none is a case that it fixes, and every file of its run ran to its end (`redelse()`):
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
   reaches landing, the landing is refused and the card runs its tests again. Otherwise, including when a file of its run
   did not run or ran out of time, it does not go on as if it passed. When main moved since its commit, its change first
@@ -1735,7 +1750,7 @@ failure gets a verdict:
   card goes on to land. When it fails, or when main did not move, its failure goes to a fix round, unless the card has
   had its last test fix round or the run repeats one from before an earlier test-fix round (same base commit, `main`
   commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), in which case the
-  card blocks. A card that
+  card blocks. A card without a GO or a last review clear of P0 and P1 that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, or shut
   with `conveyor.sh shut`, starts
   no test run: it waits in the same way, with the same live record, until main is at a commit
@@ -1786,13 +1801,18 @@ failure gets a verdict:
   card that does not pass gives up the lane and waits for the machine. A card that finds the lane in use waits, its
   live record saying "waiting for the repair lane", until the process of the card in the lane ends. Then its test
   step runs again.
-- **card**: it passed on main, or main's run did not run it (its worktree could not be made, or the command did not
+- **slow**: the case ran out of time at its own limit or its file's limit and the card did not change its test file.
+  Conveyor records a flaky sighting for that case. If the card changed the test file, the timeout goes to a fix round.
+  At a file limit, the runner must report a result or a timeout for every case it selected.
+  An unnamed stop, a Test step timeout or a file left untested
+  prevents landing with failed tests.
+- **card**: any other case that passed on main or that main's run did not run (its worktree could not be made, or the command did not
   select it). A failure in a test file that the card's change adds is always the card's: main does not have that
   file, so it does not run on main. A test file that the change edits runs on main in main's version. The card goes
   to its fix session.
 - **flaky**: it failed on the first run and passed on the run again (Flaky tests, below).
 
-When main has moved since the card's commit, a card with a failure that is not main's does not go to its fix session
+When main has moved since the card's commit, a card with a `card` verdict does not go to its fix session
 yet. The card is brought onto current main first, as a card whose main moved during its tests is (its change fitted
 there, or brought there by a session when it no longer applies), and the failed cases run again there: main may have
 fixed them since the card was built. A pass there lands with no fix session. Only a failure on current main goes to
@@ -1804,7 +1824,7 @@ The test line keeps them: `verdicts` (`[{case, verdict, why}]`, with `why` on a 
 exit}`: main's commit, the seconds that run took, its slot wait included, and its exit). A pass on re-run's line has a
 flaky verdict for each case that had not passed. A file that the step's time limit stopped while it ran did not fail:
 the reason names it, but it gets no verdict and no flaky entry, and the Board does not count it as a failure. The Board's Metrics (All numbers, "Test failures") count the card,
-main and flaky verdicts, with the seconds spent running them on main.
+main, slow and flaky verdicts, with the seconds spent running them on main.
 
 The card's test line records both runs: `rerun` holds the first run's exit and failing files and cases, and a pass on
 re-run has the reason `passed on re-run: <file>: <case>, ...`. The Board draws such a card's Test step as "Test passed
@@ -1845,7 +1865,12 @@ ignores the file runs its whole selection again; one that reads `pass` lines but
 may have broken. Files and cases are read from the logs the command writes to the folder `CONVEYOR_TEST_LOG` names:
 `== <file>` as a file begins, `-- ok|FAIL <file>` as it ends. A runner can also write a record of each case it runs:
 one JSON line `{"file": "<file>", "case": "<case>", "result": "ok"|"fail", "sec": <seconds>}`, in a file of its own
-in the folder `results` of that folder, and a line `{"file": "<file>"}` there as it starts. For a file with records,
+in the folder `results` of that folder, and a line `{"file": "<file>"}` there as it starts.
+When a timer stops a case, the runner can write `{"file": "<file>", "case": "<case>"}` in a file of its own
+under `CONVEYOR_TEST_LOG/cases/timedout`. At a file limit, include `"selected": ["one", "two"]` with the names
+of all cases selected for that file. Without a result or timeout for each, Conveyor treats the file as unfinished.
+Conveyor also reads Node's TAP failure type `testTimeoutFailure`.
+For a file with records,
 Conveyor reads which cases failed and passed from the records, not from the output. For a file with none, it reads
 the output. The engine's own runner writes these records. When a pack sets no `test.fileCommand` and a Node file's
 filter runs no case, Conveyor's own runner writes the line `{"file": "<file>"}` and no case record for that file.
@@ -3274,7 +3299,7 @@ and files no issue (or runs the file by hand, with no session: `testaction run`,
   what it protects through a proxy: it runs other test files or the suite runner, runs the real loop, or waits for a
   real process with a poll. The session names each proxy part on a line
   `DIRECT: <what it protects> | <the direct check> | <the cases that must keep passing>`. Stabilise is for a file whose failures with the
-  verdict flaky or main have a cause in the test: shared state, timing, order, environment or a fixture. The session
+  verdict flaky, slow or main have a cause in the test: shared state, timing, order, environment or a fixture. The session
   names the cause of each failing case on a line `CAUSE: <case> | <kind> | <one-line reason>`. The kind is
   `shared state`, `timing`, `order`, `environment` or `fixture`. Before that line it names each hollow case of the file, a case
   that passes but proves nothing, on a line `HOLLOW: <case> | <kind> | <one-line reason>`. The kind is `mock-echo`
@@ -3296,7 +3321,7 @@ command starts no session and says why (exit 2).
 
 The session is given the file; its recorded times, from the test lines of the card records (`times`, `timed` and
 `slow`); the cards that ran it; its entries on the flaky-test record; and its 5 newest failed test steps, each with
-its verdict (card, main, flaky, or none on record), its card, its failing cases and the end of the step's output. It may read the repo: it runs in a copy of
+its verdict (card, main, slow, flaky, or none on record), its card, its failing cases and the end of the step's output. It may read the repo: it runs in a copy of
 main as it is at the ask (a worktree under the cards folder, removed when the session ends), whose files it cannot
 write. It may not write to the repo, file an issue or change state: a Claude session has only Read, Grep and Glob, a
 Codex one its read-only sandbox, an OpenCode one the review's read-only agent, an Antigravity one only the tools that
@@ -4239,9 +4264,11 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 
 The daemon's record server (`recordserver.py`) keeps decoded card lines in memory for each state folder.
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
-The loop can ask for open cards and their last steps, unfinished filings, occupied lanes, today's spend,
-pushes and holds, urgent issues, main repairs and dependencies to remove. With the socket set, a failed
-request reports the fault. The loop does not repeat that request against the files.
+The loop starts its own server and asks it for open cards and their last steps, unfinished filings, occupied
+lanes, today's spend, pushes and holds, urgent issues, main repairs and dependencies to remove. When the
+loop restarts on new code, it starts a new server too. If the server fails to start or stops answering,
+the loop logs one restart. If that fails, the loop reports the fault and picks no card. It never repeats
+the question against the files.
 The server checks the file before each answer. It decodes new lines after an append and reads the lines
 again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
 the call fails and names the file.

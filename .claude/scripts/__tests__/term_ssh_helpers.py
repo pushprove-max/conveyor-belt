@@ -34,7 +34,7 @@ def assert_shared_poll(case, path, jar, log, hook):
         start = time.monotonic()
         replies = [pool.submit(poll) for _ in range(3)]
         for reply in replies:
-            case.assertEqual(reply.result(), {'sessions': [hook]})
+            case.assertEqual(reply.result(), {'mode': 'local', 'unlocked': True, 'sessions': [hook]})
         case.assertLess(time.monotonic() - start, 2.25)
         foreman.assert_not_called()
         case.assertEqual(sum(ds.TERM_SERVICE_SCRIPT in c.args[0] for c in launches.call_args_list), 1)

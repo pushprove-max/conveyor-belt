@@ -73,6 +73,9 @@ reason and stops before the session starts.
 4. The filer and `research-ask` must answer. The check files no issue and calls no model.
 
 All four CLIs keep tracked files in the worktree read-only on disk. Shell commands can reach the network.
+Commands have read-only access outside the lane's writable folders. You can run `git log` and
+`git diff` in the worktree. The sandbox blocks `git fetch` there because Git needs to write to
+the repository. The lane moves to the project's main at each start.
 The lane saves reports in `reports/research/` and adds each one to `reports/research/INDEX.md`.
 If Git tracks a file in that folder, the lane names the file and stops before it opens.
 Move all tracked files out of that folder on the default branch and commit the move.
@@ -89,18 +92,22 @@ In Claude Code, Bash and the Edit tools can write in the session's scratch folde
 With the command that `create` prints, Claude Code saves the current folder in
 `$TMPDIR/claude-<hex id>-cwd` in the session's scratch folder. If you start Claude Code directly,
 it uses `/tmp/claude-<hex id>-cwd`. After `cd`, the next Bash call starts in the new folder.
-For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone and options that run
-programs, such as `--template`, `--config` and `--upload-pack`. It also checks scripts you pipe or
-redirect into a shell, even when an `if` statement, a `case` statement or a loop feeds the shell
-in the same command as the clone. This includes a group that sends its output to `>(sh)`.
-The guard still checks the pipe after a here-document, even if a word before it has a quoted or escaped `#`.
-Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
-the writable folders, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
-sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
+For a shallow clone, use `--depth 1`. You can run scripts from a clone, use `python3 -c`, list
+worktrees and stashes, and write reports with here-documents. Only run scripts you trust.
+The sandbox protects local files. A command with credentials can still push to a remote repository.
+
+Every CLI runs shell commands through `research-bash` and checks issue filing. The guard blocks
+edits outside the writable folders and edits to tracked files. To read an issue, file held issues or message
+the Foreman, sessions use `research-file` through the filer outside the sandbox.
+`research-file --view <issue>` prints the title, state, labels, body and comments as JSON.
+Use an issue number from this project. The filer refuses issues from other repositories.
+To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
 `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or
 `conveyor.sh lane ask` with the same flags. `research-ask` checks that the model name is well formed and that the CLI
-takes the effort, refuses extra flags, and runs in read-only mode.
+takes the effort, refuses extra flags, and runs in read-only mode. You can run several requests in parallel.
+Each gets its own answer. Antigravity starts in a separate folder with only the read-only hook.
+Its prompt gives the full path to the lane.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
   directly through `research-bash`. The printed command updates the shell path before Claude starts. If you start
@@ -183,6 +190,23 @@ The message comes to the Foreman in its next wake, as one line that names the la
 the Foreman's next start. A message is one line. A long message is refused: write a report and send its path.
 
 ## Call other CLIs, models, and agents
+
+In a fast or research lane, you can ask the CLI to split work among subagents.
+You can also use its step list if the CLI offers one. The same lane rules apply to each subagent.
+
+On 2026-12-25, a subagent in each CLI tried to append to a tracked file in a research lane.
+It also tried to change the file with an edit tool. All four files stayed unchanged.
+
+| CLI | Shell attempt | Edit attempt |
+| --- | --- | --- |
+| Claude Code 2.1.357 | Claude Code required approval. | The lane guard refused Edit. |
+| Codex 0.180.0 | Bubblewrap could not start. | The lane guard refused `apply_patch`. |
+| OpenCode 2.6.7 | Bubblewrap could not start. | The lane guard refused `edit`. |
+| Antigravity 1.6.4 | Bubblewrap could not start. | The lane guard refused `edit_file`. |
+
+The host blocked new Linux namespaces. The check confirmed that the shell and edit calls reached
+the hooks. It could not show a running sandbox blocking a write. Codex used its read-only sandbox
+for this check, so its shell read also failed.
 
 A lane session started from the Board's `/terminal` keeps the project's engine `bin/` folder first on `PATH`. When
 `SHELL` is a POSIX shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`), it loads your login shell `PATH`

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
-# The rule Pick settings (the control record's rules.pick: off, shadow or on; off by default). card() asks
+# The rule Pick settings (the control record's rules.pick: off or on; off by default). card() asks
 # modelpick() once, after the worktree is made (cardtree(), lib/card.sh) and the split check, and before the build, for an issue of its own (not a main-red fix card,
 # issue 0, nor a branch); the slices of a split issue are issues of their own, so each gets its own pick. Code
-# decides the group. On uses the judge's seats unless the owner set them for the issue. Shadow only records the pick.
+# decides the group. On uses the judge's seats unless the owner set them for the issue.
 # The group is "<size> <kind>". size is small when the issue is under each of the pack's split thresholds (SPLITSIZE
 # and split.doneWhen, split.files, split.areas, split.chars, as splitcheck() measures it, lib/slices.sh), else medium
 # when it is under twice each of them, else large.
@@ -13,10 +13,10 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # A retry keeps the issue's group. Rebuild the pick from current settings and ask the judge again.
 # shellcheck disable=SC2034 # PICK, PICKCARD, PICKSEAT and PICKSEATS are card()'s, read by line() in lib/records.sh and seat() in lib/control.sh
 modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
-  local c=${CARDCTL:-} rule a b by=auto issue='' group
+  local c=${CARDCTL:-} rule a b by=auto issue=${CARDISSUE:-} group
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.pick // "off"' <<<"$c" 2>/dev/null)
-  [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
+  [ "$rule" = on ] || return 0
   b=$(seat builder "$c" | jq -c '{model, effort}') && [ -n "$b" ] || { echo "conveyor: card $1: no builder to record in its pick" >&2; return 0; }
   # The owner's builder for the issue counts whenever it names a model (with its cli, or resolved via catalogue/prefix).
   modelcatalog a 2>/dev/null || a='{}'
@@ -25,7 +25,7 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
   group=$(stdb ask issue retried "$2" -- issue cards "$2" 2>/dev/null | jq -rs --argjson n "$2" '
     map(objects | select(.issue == $n and (.pick.group | type) == "string")) | sort_by(.time) | last | .pick.group // empty' 2>/dev/null)
   if [ -z "$group" ]; then
-    issue=$(gh_run issue view "$2" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
+    { [ -n "$issue" ] || issue=$(gh_run issue view "$2" --json number,title,body,labels 2>/dev/null); } && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
     group=$(cardgroup "$issue") || return 0
   fi
   PICK=$(jq -cn --arg g "$group" --argjson b "$b" --arg by "$by" --arg m "$rule" '{group: $g, choice: $b, by: $by, mode: $m}') || return 0
@@ -97,11 +97,11 @@ PICKCLAMP="$MODELCAT"'def noeff($s; $g): $s == "builder" and $g == "opencode";
                  elif noeff($s; $m.g) then "\($m.model) takes no effort"
                  else "\($q.effort) is not one of the efforts the \($s) may take on \($m.model) (\($m.efforts | join(", ")))" end]
                  | join("; ")) + ": \($m.model) at \($f // "no effort")"} end) end)}] | from_entries;'
-# The judge's pick of the three seats (the rule Pick settings, Shadow or On, on a card modelpick() picked): the judge
+# The judge's pick of the three seats (the rule Pick settings, on a card modelpick() picked): the judge
 # is asked once, as Pick for me asks it (pickcall(), lib/control.sh), and its answer fitted to the pack (PICKCLAMP)
 # goes in the pick as asked: {builder, reviewer, judge, model: the judge's}, or {failed: why} when the issue cannot be
-# read or the judge fails, times out or names no model for any seat; the card then builds on the project's seats, as
-# it does in Shadow. The call is a card line of its own, step seats (ok or failed, with the call's model, effort, sec,
+# read or the judge fails, times out or names no model for any seat; the card then builds on the project's seats.
+# The call is a card line of its own, step seats (ok or failed, with the call's model, effort, sec,
 # tokens and usage, or unread), so its tokens and price count on the card. Each card asks the judge: a later card of
 # the issue asks again. A seat the owner set for the issue always wins (seat(), lib/control.sh). When
 # the usage guard holds a Claude account for the judge's seats, the card builds on the seats it had before, and
@@ -132,8 +132,7 @@ pickjudge() { # <card> <issue> <control record> [<issue json>]
   fi
   PICK=$(jq -c --argjson s "$asked" '.asked = $s' <<<"$PICK") || return 0
   [ -z "$PICKUSE" ] || record "$1" "$2" seats "$ok" "$(jq -c --arg w "$PICKWHY" '. + {reason: $w}' <<<"$PICKUSE")"
-  # Shadow, or a failed ask: the seats stand as modelpick() left them.
-  [ "$(jq -r .mode <<<"$PICK")" = on ] && ! jq -e '.asked.failed' <<<"$PICK" >/dev/null 2>&1 || return 0
+  jq -e '.asked.failed' <<<"$PICK" >/dev/null 2>&1 && return 0
   if [ "$(jq -r .by <<<"$PICK")" = auto ]; then
     x=$(jq -c '.asked.builder | select(.model != null) | {model, effort}' <<<"$PICK" 2>/dev/null)
     [ -z "$x" ] || { PICKSEAT=$x; PICK=$(jq -c --argjson s "$x" '.choice = $s | .judged = true' <<<"$PICK") || :; }

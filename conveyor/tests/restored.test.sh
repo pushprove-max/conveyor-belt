@@ -26,6 +26,69 @@ t_redbriefnames() {
     || fail "the brief must explain the proof by name only for the entry with cases: $(cat "$T/$CASE/run.out")"
 }
 
+redstopone() { # <selected cases>
+  local log=$FXWT.testlog
+  mkdir -p "$log/cases" "$log/results" && : > "$log/cases/one" || fail "running mark"
+  CASE=one CASE_RUNFILE=a.test SEL=$1 CONVEYOR_TEST_END=0 CONVEYOR_TEST_STOP='' case_stopped "$log/cases/one" || fail "file clock stop"
+  printf '%s\n' '== a.test' '-- timeout a.test' > "$log/files"
+  echo '== a.test' > "$FXWT.test"
+}
+
+# A stop in the first slot used to excuse unstarted cases both at landing and on retry.
+t_redstopwaiting() {
+  ckpt ready_to_land
+  redstopone 'one three four'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in '
+    out=$(testfails "$FXWT.test" 124) || exit 1
+    echo "$out"
+    ! redcomplete "$out" && rerunlist "$FXWT" change "$out" base tree &&
+      cat "$FXWT.rerun" && ! grep -q "^fail.*one$" "$FXWT.rerun"'
+  [ "$RC" = 0 ] || fail "unstarted cases lost after file timeout: $(tail "$T/$CASE/run.out")"
+}
+
+# A named timeout on main must not turn an unnamed step timeout into a main-red entry.
+t_redstopmain() {
+  ckpt ready_to_land
+  redstopone one
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in '
+    probe=$(testfails "$FXWT.test" 124) || exit 1
+    mainprobe() { sha=$(git rev-parse HEAD); mf=$probe; }
+    out=$(jq -c "del(.ownLimit) | .files=[]" <<<"$probe")
+    t=$(verdicts c7 "$FXWT" "$out") || exit 1
+    echo "$probe $t"
+    jq -e ".verdicts == [{case:\"a.test\",verdict:\"card\"}]" <<<"$t"'
+  [ "$RC" = 0 ] || fail "two timeouts blamed main: $(tail "$T/$CASE/run.out")"
+}
+
+# The file timer beats the case timer. Losing the stopped worker or a TAP timeout sent a GO to a fix.
+t_mainredslowmarks() {
+  ckpt ready_to_land
+  # A nested case inherits the release runner's arrays, but its selection is its own.
+  local -A PFR_CASES=([0]=unrelated) PFR_OF=([unrelated]=0)
+  redstopone 'done one'
+  jq -e '.selected == ["done", "one"]' "$FXWT.testlog/cases/timedout/one" >/dev/null ||
+    fail "nested timeout lost its selection under release cases: ${PFR_CASES[${PFR_OF[unrelated]}]}"
+  caserec a.test 'done' ok 1 > "$FXWT.testlog/results/done"
+  printf '%s\n' '== b.test' '-- FAIL b.test' >> "$FXWT.testlog/files"
+  printf '%s\n' '== a.test' '== b.test' 'not ok 1 - two' '  ---' '  duration_ms: 30' "  failureType: 'testTimeoutFailure'" '  ...' > "$FXWT.test"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in '
+    c=c7 n=7 br="" wt=$FXWT rc=124 res=GO repaired=""
+    mainprobe() { sha=$(git rev-parse HEAD); mf=null; }
+    out=$(testfails "$wt.test" "$rc") && t=$(verdicts "$c" "$wt" "$out") || exit 1
+    echo "$out $t"
+    [ "$(testroute verdicts "$t")" = main ] && mainfailure && [ "$rc" = 0 ] || exit 1
+    echo "$mainreason"
+    failnotes "$out" "$t" "$wt.test"
+    jq -e --argjson defs "[{}]" --argjson refs "[{}]" "$OWNERS $FAILURE notown(\"a.test\") and fverdict(\"a.test\") == \"slow\"" <<<"$t"'
+  [ "$RC" = 0 ] && grep -Fxq 'Tests: landed with a.test: one (ran out of time), b.test: two (ran out of time)' "$T/$CASE/run.out" &&
+    grep -Fxq -- '- a.test: one: slow' "$T/$CASE/run.out" &&
+    jq -e '[.entries[].case] | sort == ["a.test: one","b.test: two"]' "$ST/flaky.json" >/dev/null ||
+    fail "file and TAP timeouts lost at landing, in fix notes, history or flaky sightings: $(tail "$T/$CASE/run.out")"
+}
+
 # --- The flaky-test record (verdicts(), lib/mainred.sh; flakycard(), lib/flaky.sh): fix 091c66998d (#2968). A case
 # that failed in a card and passed on main is one sighting on the record, unless the card changed a file the case reads.
 mrflc() { printf 'c20260101T000000-repo-%s' "$1"; } # the id of the card of issue <n>

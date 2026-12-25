@@ -491,7 +491,7 @@ const prCardsOf = (j: any, pr: { number: number; carried: string[] }): number =>
   for (const p of Array.isArray(j.pushedCards) ? j.pushedCards : []) if (p && typeof p === 'object' && (p.pr === n || pr.carried.includes(p.card)) && one(p.card)) seen.add(p.card)
   return seen.size
 }
-// A belt card Stop now leaves running (halt() in conveyor/lib/run.sh), as the Board counts it: stays in
+// A belt card Stop now leaves running (halt() in conveyor/lib/runjobs.sh), as the Board counts it: stays in
 // .claude/scripts/dashboard_panels.sh, a jq def this module cannot read, so kept in step with it. It has landed, is
 // filing its follow-ups or landing, has filed them, or has filed the slices of a split (split.filed or split.cards,
 // or track.grown). A card that waits at its land step (for the landing turn, room under the cap, a release or its

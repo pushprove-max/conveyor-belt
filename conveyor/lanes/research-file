@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# research-file <title> < <body> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message> --
+# research-file <title> < <body> | --view <issue> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message> --
 # the research lane's filing command (and, with --tell, its way to the Foreman: below). Inside research-bash
 # it sends requests to the filer outside the sandbox on file descriptors 7 and 6. When invoked
 # directly in a non-Claude research worktree with no fd 7/6 pipe open, it runs serve() in the research worktree with
@@ -12,6 +12,7 @@
 # it reads (a JSON line): {title, body} files the issue in the worktree's repository (gh issue create) as the
 # Foreman's filing and filed hooks file one (foreman/foreman.sh): the worktree's record (and no other project's) starts
 # new issues held first, the issue is held, then it starts them in the queue again; a record it cannot set held files nothing.
+# {view} reads one issue in the worktree's repository as JSON without taking the filing lock.
 # {edit, title?, body} edits an existing issue in the worktree's repository only (gh issue edit) through the filing
 # hooks, refusing empty bodies, bodies over 65,536 characters or missing/foreign issues, and logs to rulings.jsonl (source
 # lane-research). {release: [<n>...]} releases up to 20 issues in the worktree's record only (through host.json's ssh target
@@ -43,6 +44,7 @@ serve() {
   while IFS= read -r req; do
     if jq -e 'type == "object" and has("tell")' <<<"$req" >/dev/null 2>&1; then tell1 "$req" 5>&-
     elif jq -e 'type == "object" and has("ask")' <<<"$req" >/dev/null 2>&1; then ask1 "$req" 5>&-
+    elif jq -e 'type == "object" and has("view")' <<<"$req" >/dev/null 2>&1; then view1 "$req" 5>&-
     elif flock 5; then
       if jq -e 'type == "object" and has("edit")' <<<"$req" >/dev/null 2>&1; then edit1 "$req" 5>&-
       elif jq -e 'type == "object" and has("release")' <<<"$req" >/dev/null 2>&1; then release1 "$req" 5>&-
@@ -124,14 +126,29 @@ issue_url_ok() { # <url> <slug> <num>
     | ($t | capture("^https://github\\.com/(?<repo>[^/]+/[^/]+)/issues/(?<num>[1-9][0-9]*)$")?) as $m
     | $m != null and ($m.repo | ascii_downcase) == ($s | ascii_downcase) and $m.num == $n' >/dev/null 2>&1
 }
-check_issue_in_repo() { # <slug> <num>
-  local slug=$1 num=$2 out rnum url
-  out=$(unset GH_REPO; rf_gh issue view "$num" -R "$slug" --json number,url 2>&1) \
+check_issue_in_repo() { # <slug> <num> [view]
+  local slug=$1 num=$2 out rnum url fields=number,url
+  if [ "${3:-}" = view ]; then fields+=,title,state,labels,body,comments; fi
+  out=$(unset GH_REPO; rf_gh issue view "$num" -R "$slug" --json "$fields" 2>&1) \
     || { echo "issue #$num could not be read in $slug: ${out##*$'\n'}"; return 1; }
   rnum=$(jq -r '.number // empty' <<<"$out" 2>/dev/null)
   url=$(jq -r '.url // empty | strings' <<<"$out" 2>/dev/null)
   [ "$rnum" = "$num" ] && issue_url_ok "$url" "$slug" "$num" \
     || { echo "refused: ${url:-issue #$num} is not issue #$num of $slug"; return 1; }
+  if [ "${3:-}" = view ]; then printf '%s\n' "$out"; fi
+}
+view1() {
+  local n slug out
+  n=$(jq -er 'select(keys == ["view"]) | .view | numbers' <<<"$1") && [[ $n =~ ^[1-9][0-9]{0,8}$ ]] \
+    || { reply false "invalid issue number for view"; return; }
+  slug=$(worktree_slug) || { reply false "could not determine the worktree's GitHub repository"; return; }
+  out=$(check_issue_in_repo "$slug" "$n" view) || { reply false "$out"; return; }
+  # A thread can exceed the system's argument size limit.
+  jq -cs 'if length == 1 and (.[0] |
+      (.title | type == "string") and (.state | type == "string") and (.body | type == "string")
+      and (.labels | type == "array") and (.comments | type == "array"))
+    then {ok:true, out:(.[0] | tojson)}
+    else {ok:false, out:"gh issue view returned incomplete issue details"} end' <<<"$out"
 }
 log_ruling() { # <action> <answer> <issues_json>
   local main extra
@@ -301,10 +318,14 @@ direct() { # <request json>
   (cd "$top" && CONVEYOR_LANE=research CONVEYOR_MAIN=$main CONVEYOR_FOREMAN_DIR=$fd serve <<<"$1")
 }
 
-U="usage: research-file <title> < <body> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message>"
+U="usage: research-file <title> < <body> | --view <issue> | --edit <issue> [--title <title>] < <body> | --release <issue>... | --tell <message>"
 case ${1:-}:$# in
   --serve:1) serve; exit ;;
   --tell:2) what='not sent to the Foreman'; req=$(jq -cn --arg m "$2" '{tell: $m}') || exit 1 ;;
+  --view:2)
+    [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "$U" >&2; exit 2; }
+    what='not read'
+    req=$(jq -cn --argjson n "$2" '{view: $n}') || exit 1 ;;
   --edit:2)
     [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "$U" >&2; exit 2; }
     what='not edited'

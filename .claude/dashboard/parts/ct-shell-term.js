@@ -6,13 +6,17 @@
 (() => {
   'use strict';
 
+  const ACTIVE_MS = 5000;
+
   const DEEP_LINK_SEL = 'a[data-act="open-foreman"], a[data-act="open-fast-lane"], a[data-act="open-research-lane"]';
 
   function menuTerminal(ctx) {
     const t = ctx.byId('menu-pop')?.querySelector('[data-act="menu-terminal"]');
     if (!t) return;
     ctx.app().setHidden(t, !ctx.state.on);
-    ctx.app().setText(t, ctx.state.count > 0 ? `Terminal (${ctx.state.count})` : 'Terminal');
+    const { count, waitingCount } = ctx.state;
+    const label = waitingCount ? `${waitingCount} waiting` : count;
+    ctx.app().setText(t, label ? `Terminal (${label})` : 'Terminal');
   }
 
   function ensureTermFrame(ctx, openParams) {
@@ -30,6 +34,12 @@
     frame.id = 'term-frame';
     frame.className = 'term-frame';
     frame.title = 'Conveyor Terminal';
+    frame.addEventListener('load', () => {
+      if (ctx.frameState) {
+        ctx.frameState = null;
+        drawTerminal(ctx, ctx.poll);
+      }
+    });
     frame.src = ctx.CT.termFrameSrc(openParams || window.location.href);
     host.append(frame);
   }
@@ -109,15 +119,26 @@
   // Terminal tab capability: hidden when mode is off or /api/terms fails before Terminal is open;
   // a failed refresh after Terminal is open clears the stale badge and keeps the tab accessible.
   function drawTerminal(ctx, data) {
-    const cap = ctx.CT.termCapability(data);
-    const { explicitOff, count } = cap;
+    const frame = ctx.frameState;
+    const cap = ctx.CT.termCapability(data, frame?.attached);
+    const { explicitOff, count, waitingCount = 0 } = cap;
+    // The frame can unlock before the Board's next poll.
+    if (explicitOff) ctx.frameState = null;
+    ctx.poll = data;
+    // A failed refresh clears the display, but a later host timeout still needs the last remote rows.
+    if (cap.valid) ctx.lastSessions = cap.on && data.unlocked === true ? data.sessions : null;
     const wasOn = ctx.state.on;
     const wasWaiting = ctx.CT.termWaiting(ctx.known, ctx.getUserMoved(), ctx.getCur().dest, ctx.getAutoOpenTerm());
     const on = cap.on || ctx.CT.termKeepOpen(cap, wasOn, Boolean(ctx.byId('term-frame')));
     ctx.known = true;
-    ctx.state = { on, count };
+    const changed = ctx.state.waitingCount !== waitingCount;
+    ctx.state = { on, count, waitingCount, live: cap.live };
     menuTerminal(ctx);
     ctx.drawNav();
+    ctx.app().setAttr(ctx.byId('nav-terminal'), 'title', data?.hostError || null);
+    if (changed) ctx.app().title();
+    const foreground = ctx.getCur().dest === 'terminal' && !document.hidden && document.hasFocus();
+    window.CT_NOTIFY?.onTerminalSessions(cap.waitingSessions, foreground ? frame?.activeSessionId : null);
     if (wasOn !== on) {
       for (const id of ['lanes', 'machine']) {
         if (ctx.app().panels?.has(id)) ctx.app().panels.get(id).ctx.redraw();
@@ -130,14 +151,44 @@
     if (!ctx.byId('top-nav') || typeof window.fetch !== 'function' || ctx.loading) return;
     ctx.loading = true;
     ctx.lastAt = Date.now();
-    window.fetch('/api/terms')
+    window.fetch('/api/terms?state=1')
       .then((res) => (res && res.ok ? res.json() : null))
-      .then((data) => drawTerminal(ctx, data))
-      .catch(() => drawTerminal(ctx, null))
+      .then((data) => {
+        if (data?.hostError && data.unlocked === true && Array.isArray(data.sessions) && Array.isArray(ctx.lastSessions)) {
+          const rows = new Map(data.sessions.map(s => [s?.id, s]));
+          window.CT_NOTIFY_RULES.keepRemoteSessions(rows, ctx.lastSessions);
+          data.sessions = [...rows.values()];
+        }
+        drawTerminal(ctx, data);
+      }, () => drawTerminal(ctx, null))
       .finally(() => { ctx.loading = false; });
   }
 
+  function refreshIfDue(ctx) {
+    if (ctx.CT.termRefreshDue(Date.now(), ctx.lastAt, ctx.state.live ? ACTIVE_MS : undefined)) loadTerminalCapability(ctx);
+  }
+
   function watchTerminal(ctx) {
+    window.addEventListener('message', ev => {
+      const frame = ctx.byId('term-frame');
+      const data = ev.data;
+      if (!frame || ev.origin !== window.location.origin || ev.source !== frame.contentWindow ||
+          data?.type !== 'conveyor-term-agent-state' || !Array.isArray(data.attached) ||
+          !data.attached.every(s => typeof s?.id === 'string' && s.id)) return;
+      ctx.frameState = { attached: new Map(data.attached.map(s => [s.id, s])), activeSessionId: data.activeSessionId };
+      drawTerminal(ctx, ctx.poll);
+    });
+    let timer;
+    function start() {
+      timer = window.setInterval(() => {
+        if (!document.hidden) return;
+        const prefs = window.CT_NOTIFY_RULES.normalizePrefs(ctx.app().prefs.notify);
+        if (prefs.enabled && prefs.events.terminal) refreshIfDue(ctx);
+      }, ACTIVE_MS);
+    }
+    start();
+    window.addEventListener('pagehide', () => window.clearInterval(timer));
+    window.addEventListener('pageshow', ev => { if (ev.persisted) start(); });
     window.addEventListener('focus', () => loadTerminalCapability(ctx));
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') loadTerminalCapability(ctx);
@@ -145,17 +196,18 @@
   }
 
   function create(deps) {
-    const ctx = { ...deps, state: { on: false, count: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null };
+    const ctx = { ...deps, state: { on: false, count: 0, waitingCount: 0 }, loading: false, known: false, lastAt: null, vvWatcher: null };
     return {
       isOn: () => ctx.state.on === true,
       isKnown: () => ctx.known,
       count: () => ctx.state.count,
+      waitingCount: () => ctx.state.waitingCount,
       menuTerminal: () => menuTerminal(ctx),
       syncTermView: (openParams) => syncTermView(ctx, openParams),
       focusTermFrame: () => focusTermFrame(ctx),
       onDeepLink: (e) => onDeepLink(ctx, e),
       loadTerminalCapability: () => loadTerminalCapability(ctx),
-      refreshIfDue: () => { if (ctx.CT.termRefreshDue(Date.now(), ctx.lastAt)) loadTerminalCapability(ctx); },
+      refreshIfDue: () => refreshIfDue(ctx),
       watchTerminal: () => watchTerminal(ctx),
     };
   }

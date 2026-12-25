@@ -384,7 +384,11 @@
         for (let x = i; x < got[1]; x++) seen.fenced.add(x);
         if (seen.live && !seen.closed) got[0] = writing(h);
       }
-      else if (HEAD.test(line)) { const m = HEAD.exec(line); got = [inline(h, h(`h${m[1].length}`, 'plan-md-h'), m[2]), i + 1]; }
+      else if (HEAD.test(line)) {
+        const m = HEAD.exec(line);
+        // The page title owns h1. Embedded headings stop at HTML's h6.
+        got = [inline(h, h(`h${Math.min(6, m[1].length + 1)}`, 'plan-md-h'), m[2]), i + 1];
+      }
       else if (RULE.test(line)) got = [h('hr'), i + 1];
       else if (QUOTE.test(line)) got = blockquote(h, lines, i, seen);
       else if (HTML.test(line)) {

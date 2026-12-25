@@ -208,6 +208,12 @@ SHM_NEED_KB = 2 * 2 * 2048 * 1024
 
 
 class Same(unittest.TestCase):
+    def test_slow_not_caught_or_unknown(self):
+        owners = tests.Owners({}, {})
+        step = {"verdicts": [{"case": "a.test: two", "verdict": "slow"}]}
+        self.assertTrue(owners.notown(step, "a.test"))
+        self.assertEqual(owners.failure(step, "a.test")["verdict"], "slow")
+
     def build(self, full, kept=False, free_kb=SHM_NEED_KB):
         """One Python snapshot build on the fixture, with 16 cores and free_kb free KB for suite.testtmpfs()."""
         with tempfile.TemporaryDirectory() as d:

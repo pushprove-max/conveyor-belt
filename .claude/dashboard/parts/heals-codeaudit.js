@@ -372,7 +372,7 @@
     const { S } = inst.deps;
     const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
     const item = cur && cur.data.open.find((x) => x.pairId === pairId);
-    if (!item) return;
+    if (!item || (mode === 'queue' && item.forceHeld)) return;
     const info = cardFileInfo(item, cur.data.run);
     if (!info.canFile) { setNote(inst, repo, 'Not filed: this finding has no audit run card number.'); redrawNow(inst); return; }
     const d = draftOf(inst, repo, item, info);
@@ -600,11 +600,11 @@
     bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', `Filter ${inst.cfg.name} findings by condition`);
     const by = new Map();
     data.open.forEach((f) => by.set(f.condition, (by.get(f.condition) || 0) + 1));
-    inst.chips.forEach(({ label, chip, key: k }) => {
+    inst.chips.forEach(({ label, chip, tone, key: k }) => {
       const b = h('button', `sh-chip sh-ssot-cond-${chip}`);
       b.type = 'button'; b.dataset.cond = k; b.dataset.focus = `${inst.cfg.prefix}-cond:${k}`; b.dataset.key = `cond:${k}`;
       b.setAttribute('aria-pressed', String(inst.ui.cond === k));
-      b.append(h('span', 'sh-dot', ''), `${label} `, h('span', 'sh-chip-n', k === 'all' ? auditLabel(data, 'open') : String(by.get(k) || 0)));
+      b.append(h('span', `sh-dot sh-audit-dot-${tone || 'all'}`, ''), `${label} `, h('span', 'sh-chip-n', k === 'all' ? auditLabel(data, 'open') : String(by.get(k) || 0)));
       b.addEventListener('click', () => { inst.ui.cond = k; redrawNow(inst); });
       bar.append(b);
     });
@@ -687,8 +687,8 @@
     head.append(S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), S.ctx.chip(f.kind || NOT_READ, 'quiet'),
       said(h('span', 'sh-row-title'), f.summary || f.pairId, x, !readOnly));
     const meta = h('p', 'sh-row-meta');
-    meta.append(h('code', 'sh-at', locText(inst, f.canonical)));
-    if (inst.cfg.right) meta.append(' → ', h('code', 'sh-at', locText(inst, f.copy)));
+    meta.append(h('code', 'sh-at', locText(inst, f[inst.leftKey])));
+    if (inst.cfg.right && f[inst.rightKey]) meta.append(' → ', h('code', 'sh-at', locText(inst, f[inst.rightKey])));
     if (f.fix) meta.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
     main.append(head, meta);
     li.append(main);
@@ -715,8 +715,8 @@
       pre.append(h('li', 'sh-ssot-code-empty', 'Quote not read.'));
     } else {
       lines.forEach((ln) => {
-        const li = h('li', `sh-ssot-code-line${inst.cfg.right && ln.diff ? ' is-diff' : ''}`);
-        if (inst.cfg.right && ln.diff) li.dataset.diff = 'true';
+        const li = h('li', `sh-ssot-code-line${inst.cfg.compare && ln.diff ? ' is-diff' : ''}`);
+        if (inst.cfg.compare && ln.diff) li.dataset.diff = 'true';
         li.append(h('span', 'sh-ssot-ln', String(ln.line)), h('code', 'sh-ssot-src', ln.text || ' '));
         pre.append(li);
       });
@@ -755,6 +755,10 @@
       S.ctx.twice(b, 'spend', ask, () => fileOne(inst, x.repo, f.pairId, mode));
     });
     sec.append(lt, lp, lb, acts);
+    if (f.forceHeld) {
+      queue.disabled = true;
+      sec.append(h('p', 'sh-hint', 'This change relaxes a guard. File it held for owner approval.'));
+    }
     if (!info.canFile) sec.append(h('p', 'sh-hint', `Run a new ${inst.cfg.name} audit to attach a card number before filing.`));
     return sec;
   }
@@ -788,6 +792,8 @@
     det.append(top, said(h('h4', 'sh-detail-title'), f.summary || f.pairId, x));
     if (inst.cfg.callouts) {
       if (f.trigger) det.append(said(h('p', 'why-block'), `Trigger: ${f.trigger}`, x));
+      if (f.impact) det.append(said(h('p', 'why-block'), `Broken functionality: ${f.impact}`, x));
+      if (f.hiddenEffect) det.append(said(h('p', 'why-block'), `Hidden effect: ${f.hiddenEffect}`, x));
       if (f.effect) det.append(said(h('p', 'why-block'), `Effect: ${f.effect}`, x));
     }
     det.append(quotesEl(inst, f, x, sha), editorEl(inst, x, f, run), dismissEl(inst, x, f));
@@ -796,11 +802,11 @@
 
   function quotesEl(inst, f, x, sha) {
     const { h } = inst.deps;
-    const right = inst.cfg.right && f.copy;
-    const dq = inst.diffQuotes(f.canonical?.quote, right?.quote, f.canonical?.startLine, right?.startLine);
-    const quotes = h('div', inst.cfg.right ? 'sh-ssot-quotes' : null);
-    quotes.append(quotePaneEl(inst, inst.cfg.left, f.canonical, dq.canonical, x, sha));
-    if (inst.cfg.right) quotes.append(quotePaneEl(inst, inst.cfg.right, f.copy, dq.copy, x, sha));
+    const left = f[inst.leftKey], right = inst.cfg.right && f[inst.rightKey];
+    const dq = inst.diffQuotes(left?.quote, right?.quote, left?.startLine, right?.startLine);
+    const quotes = h('div', right ? 'sh-ssot-quotes' : null);
+    quotes.append(quotePaneEl(inst, inst.cfg.left, left, dq.canonical, x, sha));
+    if (right) quotes.append(quotePaneEl(inst, inst.cfg.right, right, dq.copy, x, sha));
     return quotes;
   }
 
@@ -819,7 +825,8 @@
   }
 
   function locations(inst, f) {
-    return inst.cfg.right ? `${locText(inst, f.canonical)} → ${locText(inst, f.copy)}` : locText(inst, f.canonical);
+    const left = locText(inst, f[inst.leftKey]), right = inst.cfg.right && f[inst.rightKey];
+    return right ? `${left} → ${locText(inst, right)}` : left;
   }
 
   function dismissedRowEl(inst, x, f) {
@@ -975,6 +982,7 @@
     const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
     const inst = {
       cfg, ui, deps, diffQuotes,
+      leftKey: cfg.leftKey || 'canonical', rightKey: cfg.rightKey || 'copy',
       conditions: new Map(chips.map((c) => [c.key, c])),
       chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],
       START_NOTE: `${cfg.name} audit started.`,

@@ -34,6 +34,51 @@ def adopted(c, opn, fresh=False):
 
 
 class AdoptedHeld(unittest.TestCase):
+    def snapshot(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+
+        class F:
+            st, repo = tmp, "sample"
+            code, lanekinds, lanesmax, nowmax, cardidre = CONVEYOR, ["issue"], 100, 3, "^c[0-9]+$"
+
+            def path(self, name):
+                return os.path.join(tmp, "control.json" if name == "CONTROL" else name)
+
+            def text(self, k):
+                return "conveyor-followup"
+
+            def get(self, k):
+                return None
+
+        return F()
+
+    def test_legacy_parent_first_seen_with_parts_before_issues_write(self):
+        # Bug caught: until issues.json caught up, the Board showed a parent in handHeld as held by the owner.
+        f = self.snapshot()
+        c = dict(record([3, 5], [3, 5]), handHeld=[3, 5])
+        opened = [issue(3, parts=[4]), issue(5, parts=[6])]
+        log = os.path.join(f.st, "rulings.jsonl")
+        with open(log, "w", encoding="utf-8") as fh:
+            json.dump({"repo": f.repo, "source": "dashboard", "question": "Board control: hold 5"}, fh)
+        with mock.patch.dict(os.environ, CONVEYOR_RULING_LOG=log):
+            new = records.adoptnow(f, c, opened, io.StringIO())
+        self.assertEqual(c, dict(record([3, 5], [3, 5]), handHeld=[3, 5]))
+        self.assertEqual(new, dict(c, handHeld=[5], planHeld=[3]))
+
+    def test_new_parent_reports_unreadable_ruling_before_saving(self):
+        # Bug caught: adoption could succeed without reporting the invalid ruling when only the fresh list showed parts.
+        f = self.snapshot()
+        with open(f.path("CONTROL"), "w", encoding="utf-8") as fh:
+            json.dump({"held": [3], "handHeld": [3]}, fh)
+        log = os.path.join(f.st, "rulings.jsonl")
+        with open(log, "w", encoding="utf-8") as fh:
+            fh.write("invalid\n")
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, CONVEYOR_RULING_LOG=log):
+            self.assertFalse(records.adopt(f, [issue(3, parts=[4])], err))
+        self.assertIn(f"{log} line 1", err.getvalue())
+
     def test_closed_leaves_held(self):
         # Bug caught: the Board's snapshot kept a closed issue in held and startSeen after the engine's adopted() dropped
         # it. #3 is closed, #5 open, #9 above every open issue (filed after the list was read): #3 goes, the others stay.
@@ -46,44 +91,24 @@ class AdoptedHeld(unittest.TestCase):
         # of #20 still took its place in the order from it: first while the card filed it (a landed line with filing
         # and no filed line yet, so no entry names it), then while its entry in testactions/cards.json waits. #4,
         # landed with no follow-up, loses its pin each time.
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp)
-
-        class F:
-            st = tmp
-
-            def text(self, k):
-                return "conveyor-followup"
-
-            def get(self, k):
-                return None
+        f = self.snapshot()
 
         lines = [json.dumps({"card": "c-4", "issue": 4, "step": "landed"}),
                  json.dumps({"card": "c-20", "issue": 20, "step": "landed", "filing": True})]
         c = dict(record([], []), order=[20, 4])
         with mock.patch.object(records, "ask", lambda st, qs: (lines,)):
-            self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [20], "while #20 files")
+            self.assertEqual(records.adoptnow(f, dict(c), [issue(21)], io.StringIO())["order"], [20], "while #20 files")
             lines.append(json.dumps({"card": "c-20", "issue": 20, "step": "filed", "followups": []}))
-            os.makedirs(os.path.join(tmp, "testactions"))
-            with open(os.path.join(tmp, "testactions", "cards.json"), "w", encoding="utf-8") as fh:
+            os.makedirs(os.path.join(f.st, "testactions"))
+            with open(os.path.join(f.st, "testactions", "cards.json"), "w", encoding="utf-8") as fh:
                 json.dump({"cards": [{"id": "c20261201T000001-t-0", "card": None, "parent": 20}]}, fh)
-            self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [20], "while it waits")
+            self.assertEqual(records.adoptnow(f, dict(c), [issue(21)], io.StringIO())["order"], [20], "while it waits")
 
     def test_pin_filing_per_issue(self):
         # Bug caught: filingissues() delegated to landstate() on each issue's newest card instead of keeping the last
         # landed, filed or blocked line per issue, so adoptnow() kept #20 (last such line is c1-20 blocked) and dropped
         # #22 (last such line is c1-22 landed with filing).
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp)
-
-        class F:
-            st = tmp
-
-            def text(self, k):
-                return "conveyor-followup"
-
-            def get(self, k):
-                return None
+        f = self.snapshot()
 
         lines = [json.dumps(x) for x in [
             {"card": "c1-20", "issue": 20, "step": "picked"},
@@ -95,7 +120,7 @@ class AdoptedHeld(unittest.TestCase):
         ]]
         c = dict(record([], []), order=[20, 22])
         with mock.patch.object(records, "ask", lambda st, qs: (lines,)):
-            self.assertEqual(records.adoptnow(F(), dict(c), [issue(21)], io.StringIO())["order"], [22])
+            self.assertEqual(records.adoptnow(f, dict(c), [issue(21)], io.StringIO())["order"], [22])
 
     def test_empty_list_drops_none(self):
         # Bug caught: with no open issue read, every number would count as closed and leave held.
@@ -299,6 +324,7 @@ class ReadStart(unittest.TestCase):
 
         class F:
             st, state, code, locklimit, now = tmp, os.path.join(tmp, "cards.jsonl"), CONVEYOR, 5, "1000000002"
+            repo = "sample"
             lanekinds, lanesmax, nowmax, cardidre = ["issue"], 100, 3, "^c[0-9]+$"
 
             def path(self, name):

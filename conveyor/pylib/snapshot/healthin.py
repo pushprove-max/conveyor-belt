@@ -853,7 +853,7 @@ def _cli(argv):
     if len(argv) in (12, 13) and argv[0] == "refreshmode":
         _, st, main, repo, host, now, ctl_path, defaults_path, lanekinds, lanesmax, nowmax, cardidre, *rest = argv
         try:
-            ctlfacts = {"lanekinds": loads(lanekinds), "lanesmax": int(lanesmax), "nowmax": int(nowmax), "cardidre": cardidre}
+            ctlfacts = {"repo": repo, "lanekinds": loads(lanekinds), "lanesmax": int(lanesmax), "nowmax": int(nowmax), "cardidre": cardidre}
         except ValueError:
             print("usage: pylib.snapshot.healthin refreshmode <state-dir> <main> <repo> <host> <now> <control> <defaults> <lanekinds> <lanesmax> <nowmax> <cardidre> [<target>]", file=sys.stderr)
             return 2

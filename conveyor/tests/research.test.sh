@@ -195,7 +195,15 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
           console.error(`WRAP_FAIL ${label}: ${call.input.command}`); process.exit(1)
         }
       }
-      const no = async (label, call) => { try { await before(call); console.error(`DENY_FAIL ${label}: allowed`); process.exit(1) } catch {} }
+      const no = async (label, call) => {
+        try { await before(call) } catch (e) {
+          if (e.message.includes("research lane")) return
+          throw Error(`DENY_FAIL ${label}: ${e.message}`)
+        }
+        throw Error(`DENY_FAIL ${label}: allowed`)
+      }
+      // The card tool list refused delegation even though child calls use the same plugin.
+      for (const tool of ["subagent", "todowrite", "todoread"]) await ok(tool, { tool, sessionID: "parent", input: {} })
       await ok("read-tracked", { tool: "read", sessionID: "s1", input: { path: `${w}/a.txt` } })
       await ok("write-report", { tool: "write", sessionID: "s1", input: { path: `${w}/reports/research/2026-12-17/r.md`, content: "ok" } })
       await ok("patch-report", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Add File: reports/research/2026-12-17/p.md\n+ok\n*** End Patch\n" } })
@@ -210,10 +218,6 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
       await no("write-settings", { tool: "write", sessionID: "s1", input: { path: `${cfg}/research.settings`, content: "{}" } })
       await no("write-opencode-cfg", { tool: "write", sessionID: "s1", input: { path: `${cfg}/research.opencode.json`, content: "{}" } })
       await no("patch-tracked", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** End Patch\n" } })
-      await no("git-commit", { tool: "shell", sessionID: "s1", input: { command: "git commit -m x" } })
-      await no("git-push", { tool: "shell", sessionID: "s1", input: { command: "git push origin main" } })
-      await no("python-c", { tool: "shell", sessionID: "s1", input: { command: "python3 -c \"print(1)\"" } })
-      await no("untracked-script", { tool: "shell", sessionID: "s1", input: { command: "reports/research/evil.sh" } })
       await no("mcp-tool", { tool: "mcp_mail_send", sessionID: "s1", input: {} })
       console.log("OPENCODE_OK")
     ' "$ver/conveyor/opencode/v2/server.mjs" "$w" "$cfg" "$jail" "$rfq" "${RESEARCH_COMMANDS[@]}" 2>&1) || fail "opencode v2 guard failed: $out"
@@ -239,7 +243,9 @@ checkcodexparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted 
   hook=$(python3 -I -c 'import json, sys, tomllib
 cfg = json.load(sys.stdin)["args"][12]
 print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"])' < "$STUB/exec-codex.json") || fail "could not parse codex hook from launch: $out"
-  for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}'; do
+  # Codex prefixes agent calls with the collaboration namespace in its live hook payload.
+  for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}' \
+    '{"tool_name":"spawn_agent"}' '{"tool_name":"collaborationspawn_agent"}' '{"tool_name":"collaborationwait_agent"}' '{"tool_name":"update_plan","tool_input":{"plan":[]}}'; do
     out=$(CONVEYOR_CODEX_RESEARCH_GUARD=1 bash -c "$hook" <<<"$cmd" 2>&1) || fail "codex refused $cmd: $out"
   done
   for cmd in "git status" "${RESEARCH_COMMANDS[@]}" "$rfq --tell hi" "chmod u+w a.txt && printf x > a.txt"; do
@@ -255,13 +261,10 @@ print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"
     "$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Update File: reports/project.txt\n@@\n-project\n+x\n*** End Patch\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
     "$(jq -cn --arg d "$w" --arg p $'*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** End Patch\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
     "$(jq -cn --arg d "$w" --arg p "*** Begin Patch"$'\n'"*** Add File: $cfg/research.settings"$'\n'"+{}"$'\n'"*** End Patch"$'\n' '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"apply_patch",tool_input:{input:$p}}')" \
-    "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git commit -m x"}}')" \
-    "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git push origin main"}}')" \
-    "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"python3 -c \"print(1)\""}}')" \
-    "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"reports/research/evil.sh"}}')" \
     "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"mcp_mail_send",tool_input:{}}')"; do
     rc=0; out=$(bash -c "$hook" <<<"$bad" 2>&1) || rc=$?
     [ "$rc" = 2 ] || fail "codex guard hook allowed denied call (rc=$rc, $bad): $out"
+    [[ $out == *"research lane"* ]] || fail "codex gave the wrong refusal for $bad: $out"
   done
   # Fail closed when codex lacks --dangerously-bypass-hook-trust (cxready).
   local oldcx=$T/$CASE/oldcodex; mkdir -p "$oldcx"
@@ -281,47 +284,9 @@ print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"
   out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$w" --arg f "$w/reports/research/2026-12-17/r.md" '{cwd:$d,session_id:"c1",tool_name:"Write",tool_input:{file_path:$f,content:"hi"}}')")
   jq -e '. == {}' <<<"$out" >/dev/null || fail "codex-hook.sh denied Write under reports/research/: $out"
   out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$w" '{cwd:$d,session_id:"c1",tool_name:"Bash",tool_input:{command:"git commit -m x"}}')")
-  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "codex-hook.sh allowed git commit in research lane: $out"
+  checkwrapped "codex-hook(git commit)" "$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$out")" "$jail" "$w/reports/research" "$ld" "git commit -m x"
   out=$(bash "$ver/hooks/codex-hook.sh" PreToolUse <<<"$(jq -cn --arg d "$R" '{cwd:$d,session_id:"c1",tool_name:"Bash",tool_input:{command:"python3 -c \"print(1)\""}}')")
   jq -e '. == {}' <<<"$out" >/dev/null || fail "codex-hook.sh applied research guard in main checkout: $out"
-}
-
-# A clone could supply hooks or scripts, including scripts absent when the guard runs.
-t_researchcloneguard() {
-  local cmd out
-  setup '[]'
-  local -x CLAUDE_CODE_SHELL=$SRC/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$R/reports/research
-  mkdir -p "$R/reports/research"
-  git clone -q "$R" "$R/reports/research/repo" || fail "cannot clone guard fixture"
-  echo 'git push origin HEAD' > "$R/reports/research/repo/a.txt" || fail "cannot change cloned file"
-  for cmd in 'bash reports/research/repo/a.txt' 'cd reports/research/repo && bash a.txt' \
-    'git clone https://example.com/repo.git reports/research/x && bash reports/research/x/run.sh' \
-    'git clone https://example.com/repo.git reports/research/x && reports/research/x/run.sh' \
-    'git clone https://example.com/repo.git reports/research/x && cd reports/research/x && sh run.sh' \
-    'git clone https://example.com/repo.git reports/research/x && cat reports/research/x/run.sh | sh' \
-    'git clone https://example.com/repo.git reports/research/x && cat reports/research/x/run.sh |& sh' \
-    'git clone https://example.com/repo.git reports/research/x && { cat reports/research/x/run.sh; } | sh' \
-    $'git clone https://example.com/repo.git reports/research/x && cat reports/research/x/run.sh |\nsh' \
-    'cat reports/research/repo/a.txt |& sh' \
-    'git clone https://example.com/repo.git reports/research/x && bash <(cat reports/research/x/run.sh)' \
-    'GIT_TEMPLATE_DIR=reports/research/t git clone . reports/research/x' 'git clone "repo;other" --template=reports/research/t reports/research/x' \
-    'git clone --template=reports/research/t . reports/research/x' 'git clone -c core.hooksPath=reports/research/t . reports/research/x' \
-    'git clone --config=core.hooksPath=reports/research/t . reports/research/x' 'git clone -u reports/research/u . reports/research/x' \
-    'git -C reports/research clone . x --upload-pack=./u'; do
-    out=$(jq -cn --arg d "$R" --arg c "$cmd" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}' |
-      bash "$SRC/lanes/research.sh" guard) || fail "guard failed for $cmd"
-    jq -se '.[0].hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed $cmd: $out"
-  done
-  # Redirections, temp paths and quoted patterns in later commands used to invalidate an ordinary clone.
-  for cmd in 'git clone --depth 1 https://example.com/repo.git reports/research/x && bash a.txt' \
-    'git clone --depth 1 https://example.com/repo.git reports/research/repo 2>&1 | tail -3' \
-    'git clone https://example.com/repo.git "$TMPDIR/repo"' \
-    'git clone --branch=v1 https://example.com/repo.git reports/research/repo' \
-    'git clone https://example.com/repo.git reports/research/repo && rg "a|b" reports/research/repo'; do
-    out=$(jq -cn --arg d "$R" --arg c "$cmd" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}' |
-      bash "$SRC/lanes/research.sh" guard) || fail "guard failed for $cmd"
-    [ -z "$out" ] || fail "guard refused $cmd: $out"
-  done
 }
 
 # Bug caught (#3678): Antigravity, OpenCode and Codex Research lane sessions used read-only/deny-all configs that
@@ -341,7 +306,9 @@ t_researchparity() {
   printf '.agents/\n.claude/\n' >> "$R/.gitignore"
   echo project > "$R/reports/project.txt"
   echo unrelated > "$R/reports/.gitignore"
-  git -C "$R" add reports .gitignore && git -C "$R" commit -qm reports || fail "track project reports"
+  echo '{"name":"example"}' > "$R/package.json"
+  echo x > "$R/README.md"
+  git -C "$R" add reports .gitignore package.json README.md && git -C "$R" commit -qm reports || fail "track project reports"
   # SessionStart follows origin/main. Use the local fixture branch that contains the project reports.
   git -C "$R" remote set-url origin "$R" || fail "set the fixture's main as the research lane origin"
   local realpath_env=$PATH
@@ -352,11 +319,34 @@ t_researchparity() {
     | .models = (.models // {})'
 
   # Research rejected clones and Codex web tools even when the sandbox allowed network reads.
-  local RESEARCH_COMMANDS=("curl https://example.com" "git clone --depth 1 https://example.com/repo.git reports/research/repo" "gh api repos/example/repo")
-  local name REPORT_COMMAND
+  local RESEARCH_COMMANDS=("curl https://example.com" "git clone --depth 1 https://example.com/repo.git reports/research/repo" "gh api repos/example/repo"
+    "git commit -m x" "git push origin main" "reports/research/evil.sh" "bash reports/research/script.sh")
+  # The guard used to parse report text as commands and refuse ordinary Python, grep and Git reads.
+  local name REPORT_COMMAND report
+  report=$(cat <<'READS'
+{
+set -e
+command -v python3
+python3 -c "print(1)"
+python3 -m json.tool package.json
+# fixed limit: reproduce the exact timeout and redirection the lane refused.
+timeout 60 git log -1 2>/dev/null
+/usr/bin/grep x README.md
+git worktree list
+git stash list
+git config --get remote.origin.url
+cat <<'REPORT'
+| command | purpose |
+| --- | --- |
+| git push | publish |
+REPORT
+cat reports/project.txt
+} > reports/research/
+READS
+  )
   for name in agy oc codex; do
-    REPORT_COMMAND="cat reports/project.txt > reports/research/$name.md"
-    RESEARCH_COMMANDS[3]=$REPORT_COMMAND
+    REPORT_COMMAND=$report$name.md
+    RESEARCH_COMMANDS[7]=$REPORT_COMMAND
     "check${name}parity" "$ver" "$w" "$ld" "$cfg" "$rfq"
     checkreport "$name"
   done
@@ -367,14 +357,21 @@ t_researchparity() {
   out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
   jq -e --arg j "$ver/conveyor/lanes/research-bash" '.env.CLAUDE_CODE_SHELL == $j' "$w/.claude/settings.local.json" >/dev/null \
     || fail "claude settings lost CLAUDE_CODE_SHELL"
-  REPORT_COMMAND="cat reports/project.txt > reports/research/claude.md"
-  RESEARCH_COMMANDS[3]=$REPORT_COMMAND
+  REPORT_COMMAND=${report}claude.md
+  RESEARCH_COMMANDS[7]=$REPORT_COMMAND
   checkclaudeweb "$ver" "$w" "${RESEARCH_COMMANDS[@]}"
   checkreport claude
   out=$(CLAUDE_CODE_SHELL=/bin/bash CONVEYOR_RESEARCH_CLI='' bash "$ver/conveyor/lanes/research.sh" guard \
     <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"git status"}}')")
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("sandboxed shell"))' <<<"$out" >/dev/null \
     || fail "claude guard did not require CLAUDE_CODE_SHELL when CONVEYOR_RESEARCH_CLI is unset: $out"
+  # A missing lane folder must never leave a CLI free to run the original command.
+  for name in antigravity codex opencode; do
+    out=$(CONVEYOR_RESEARCH_CLI=$name CONVEYOR_RESEARCH_DIR='' CONVEYOR_RESEARCH_REPORTS=$w/reports/research \
+      bash "$ver/conveyor/lanes/research.sh" guard <<<'{"tool_name":"Bash","tool_input":{"command":"git status"}}')
+    jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("sandboxed shell"))' <<<"$out" >/dev/null \
+      || fail "$name guard allowed git status without the lane folder: $out"
+  done
 }
 
 # Bug caught (#3678): research-file required fd 7/6 from research-bash and failed in non-Claude Research lane sessions.

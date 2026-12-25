@@ -28,6 +28,51 @@ const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
 
+test('agent status rejects stale activity on faults and uses OSC only while connected', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
+  const session = { agentState: 'waiting', agentDetail: 'ask\u202e\nnow' };
+  const entry = { programStatus: { state: 'done' } };
+  assert.deepEqual(plain(resolve(session, entry, 'idle')), { state: 'waiting', label: 'ask now' });
+  assert.equal(resolve(session, entry, 'connected').state, 'idle');
+  entry.programStatus = { state: 'error' };
+  assert.equal(resolve(session, entry, 'connected').state, 'error');
+  for (const status of ['ended', 'exited', 'error', 'connecting', 'disconnected']) {
+    assert.equal(resolve(session, entry, status), null);
+  }
+  assert.equal(resolve({ ...session, dead: true }, entry, 'connected'), null);
+  assert.equal(resolve({ agentState: 'unknown' }, null, 'idle'), null);
+});
+
+test('embedded activity reports connected OSC overrides without counting disconnected waits', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const sessions = ['a', 'b', 'c'].map(id => ({ id, agentState: 'waiting' }));
+  const tabs = new Map([
+    ['a', { status: 'connected', programStatus: { state: 'working' } }],
+    ['b', { status: 'disconnected' }],
+  ]);
+  const { sessionActivity, countWaitingSessions } = window.CT_TERM_STATUS;
+  const activity = sessionActivity(sessions, tabs);
+  assert.equal(countWaitingSessions(sessions, tabs), 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(activity)), {
+    waitingCount: 1, waitingSessions: [sessions[2]], attached: [{ id: 'a', agentState: 'working' }],
+  });
+});
+
+test('attached alerts keep the OSC 7501 wait reason with or without a program title', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const { normalizeProgramStatus, sessionActivity } = window.CT_TERM_STATUS;
+  const session = { id: 'a', agentState: 'waiting', agentDetail: 'permission' };
+  for (const title of [undefined, 'Deploy']) {
+    const programStatus = normalizeProgramStatus([{ state: 'blocked', kind: 'permission', title }]);
+    const tabs = new Map([['a', { status: 'connected', programStatus }]]);
+    assert.equal(sessionActivity([session], tabs).attached[0].agentDetail, 'permission');
+  }
+});
+
 function dispatchTouch(env, term, type, x, y, id = 1) {
   const ev = new env.window.Event(type, { cancelable: true });
   ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];

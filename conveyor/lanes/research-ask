@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt>
 # Ask another installed CLI/model for a read-only review from the research lane (or via `conveyor.sh lane ask`).
-# Inside research-bash (fd 7/6 open), sends a JSON request {ask: {cli, model, effort, prompt}} to the broker outside
+# Inside research-bash, sends a JSON request {ask: {cli, model, effort, prompt}} to the broker outside
 # the sandbox and relays stdout, stderr, and exit code. Outside research-bash, refuses when
 # CONVEYOR_RESEARCH_CLI=claude; otherwise runs the same validated read-only call directly in the current git worktree.
-# research-ask --serve-one: broker entry point invoked by research-file --serve (reads one JSON line on stdin, prints
-# one JSON line {ok, rc, stdout, stderr}).
+# research-stream.py and research-file --serve call research-ask --serve-one with one JSON line on stdin.
+# It prints one JSON line {ok, rc, stdout, stderr}.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # Run in bash 5.1 or newer (macOS ships 3.2, whose here-strings write to /tmp outside research-bash's TMPDIR).
@@ -166,6 +166,7 @@ run_agy() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
   local wt=$1 model=$2 effort=$3 lim=$4 pf=$5 outf=$6 errf=$7 tmpd evf s rc=0
   tmpd=$(mktemp -d) || { echo "research-ask: could not create scratch folder for antigravity" >"$errf"; return 1; }
   evf=$tmpd/events
+  # --add-dir would load the lane's .agents/hooks.json alongside the read-only hook.
   if ! ln -s "$wt" "$tmpd.rv"; then
     rm -rf "$tmpd"
     echo "research-ask: could not link worktree for antigravity" >"$errf"
@@ -176,7 +177,8 @@ run_agy() { # <wt> <model> <effort> <lim> <prompt file> <out file> <err file>
     printf '%s\n' "$s" >"$errf"
     return 1
   fi
-  (REVIEW_TIMEOUT=$lim agyro "$tmpd" "$model" "$effort" --add-dir "$wt" <"$pf" >"$evf" 2>"$errf" 8>&- 9>&-)
+  { printf 'The project is in %s. Read files there.\n\n' "$wt"; cat "$pf"; } |
+    (REVIEW_TIMEOUT=$lim agyro "$tmpd" "$model" "$effort" >"$evf" 2>"$errf" 8>&- 9>&-)
   rc=$?
   if [ "$rc" = 0 ]; then
     if ! jq -Rrn "$AGYANSWER" "$evf" >"$outf" 2>/dev/null; then
@@ -197,6 +199,11 @@ execute_ask() { # <cli> <want_model> <want_effort> <prompt file> <out file> <err
     || { echo "research-ask: must run inside a git worktree of a Conveyor project" >"$errf"; return 1; }
   main=$(resolve_main) \
     || { echo "research-ask: could not find .conveyor/project.json for $wt" >"$errf"; return 1; }
+  # The OpenCode lane's private config loads its guard plugin and hides the host model list.
+  if [ -n "${CONVEYOR_RESEARCH_CONFIG_HOME:-}" ]; then
+    export XDG_CONFIG_HOME=$CONVEYOR_RESEARCH_CONFIG_HOME
+  fi
+  unset CLAUDECODE CLAUDE_CODE_SHELL CONVEYOR_GUARD_SETTINGS CONVEYOR_CODEX_RESEARCH_GUARD
   pack=$main/.conveyor/project.json
   load_engine "$main" 2>>"$errf" || return 1
   pick_defaults_and_validate "$cli" "$want_model" "$want_effort" "$pack" 2>>"$errf" || return $?
@@ -264,12 +271,16 @@ main() {
     echo "research-ask: prompt on stdin is empty" >&2
     exit 2
   fi
-  if { : >&7 && : <&6; } 2>/dev/null; then
+  if [ -n "${CONVEYOR_ASK_FD:-}" ] || { : >&7 && : <&6; } 2>/dev/null; then
     req=$(jq -cn --arg c "$ASK_CLI" --arg m "$ASK_MODEL" --arg e "$ASK_EFFORT" --rawfile p "$pf" \
       '{ask: ({cli: $c, prompt: $p} + (if $m == "" then {} else {model: $m} end) + (if $e == "" then {} else {effort: $e} end))}') \
       || { rm -rf "$td"; exit 1; }
-    printf '%s\n' "$req" >&7 || { rm -rf "$td"; echo "research-ask: could not send request to broker" >&2; exit 1; }
-    IFS= read -r r <&6 || { rm -rf "$td"; echo "research-ask: the broker gave no answer" >&2; exit 1; }
+    if [ -n "${CONVEYOR_ASK_FD:-}" ]; then
+      r=$(stream_ask <<<"$req") || { rm -rf "$td"; exit 1; }
+    else
+      printf '%s\n' "$req" >&7 || { rm -rf "$td"; echo "research-ask: could not send request to broker" >&2; exit 1; }
+      IFS= read -r r <&6 || { rm -rf "$td"; echo "research-ask: the broker gave no answer" >&2; exit 1; }
+    fi
     rm -rf "$td"
     if jq -e 'type == "object" and (.rc | type == "number" and . == floor) and (.stdout | type == "string") and (.stderr | type == "string")' <<<"$r" >/dev/null 2>&1; then
       jq -j '.stdout' <<<"$r"
@@ -291,7 +302,12 @@ main() {
   exit "$rc"
 }
 
+stream_ask() {
+  python3 -IS "$HERE/research-stream.py" ask
+}
+
 case ${1:-}:$# in
+  --check:1) stream_ask <<<'{"ask":{"check":true}}' ;;
   --serve-one:1) serve_one ;;
   *) main "$@" ;;
 esac

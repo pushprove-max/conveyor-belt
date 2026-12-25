@@ -552,6 +552,24 @@ strong.text-pill { font-weight: 700; }
 .tuning-said > dd.tuning-risk-high { color: var(--warn); }
 .tuning-fine { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); }
 .tuning-preview > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+/* Telemetry's AI CLIs share the Metrics table and keep long service paths inside their machine column. */
+.health-clis { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+.health-clis > .ct-between > .ct-row-wrap { flex: 1; }
+.health-clis .btn { min-height: 0; padding: 1px 6px; border-radius: 4px; font-size: var(--fs-xs); }
+.cli-versions .cli-copy { margin-left: auto; color: var(--warn); }
+.cli-versions .ct-row-wrap .cli-update { margin-left: auto; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.cli-versions td > .cli-update { display: block; margin-top: 3px; }
+.metrics-table.cli-versions { table-layout: fixed; margin: 0 0 var(--sp-2); }
+.cli-versions thead th:first-child { width: 33.333%; }
+.cli-versions .ct-row-wrap { row-gap: var(--sp-1); }
+.cli-versions .chip { white-space: normal; max-width: 100%; }
+.cli-versions .ct-mono { flex-shrink: 0; max-width: 100%; }
+.cli-versions code { display: block; font-size: var(--fs-xs); }
+.cli-versions th .chip { display: block; width: fit-content; }
+.cli-drift td:last-child .ct-mono { color: var(--warn); }
+.cli-entry { padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--border); }
+.cli-entry pre { white-space: pre-wrap; }
+#sub-clis .sub-count { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 /* Health's Performance tab (parts/health-perf.js): a head of its range tabs and Pause; six tiles as the Metrics tiles
    (.figure, .metric-tile, .spark), each with its sparkline. The colours are the theme's, so light and dark both hold. */
 .perf { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }

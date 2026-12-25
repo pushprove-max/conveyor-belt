@@ -16,6 +16,26 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 
+# A lost answer after the fetch left the worker busy, preventing the loop from sending another turn.
+t_pushbusyretry() {
+  setup '[]'
+  fx_in 'recorddir=$STUB worker=1 nopack="" new="" IDLE=600
+    check() { :; }
+    packturn() { :; }
+    restartdue() { :; }
+    pushbatch() { return 1; }
+    checkheld() { return 0; }
+    pushfillturn() { [ -n "$owed" ] || return 1; pushbusy || exit 3; fetched=1; }
+    readowed() {
+      if [ -z "${fetched:-}" ]; then owed="c7 7 abc"
+      elif [ -z "${lost:-}" ]; then lost=1; return 69
+      else pushbusy && exit 4; owed=""; fi
+    }
+    pushworker <<< "turn 1
+stop" && [ -n "${lost:-}" ] && [ -s "$PUSHSTATE" ] && ! pushbusy'
+  [ "$RC" = 0 ] || fail "worker stayed busy or missed the next turn after losing owed (rc $RC): $(tail "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the loop read why its push job did not start from $PUSHLAST, which a Push now refused (a full test
 # run holds its lock) writes too. Refused between the job's end and the loop's next turn, it hid the loop's why (the
 # rule Push when a card lands turned off as the job started), so once the rule was on again the same landing waited

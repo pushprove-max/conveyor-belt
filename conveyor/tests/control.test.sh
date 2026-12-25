@@ -302,7 +302,7 @@ t_controlschema() {
   # shellcheck disable=SC2034 # CTL_K and HERE are read by ctlread, run by the eval
   local CTL0 CTL_K=() CTL_V CONTROL=$T/$CASE/control.json HERE=$SRC r para off split want entry v a
   CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlread() {/,/^}/p; /^ctlcheck() {/,/^}/p; /^notwhole() {/,/^}/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/,/^}/p; /^ctlread() {/,/^}/p; /^notwhole() {/,/^}/p' "$SRC/lib/control.sh")"
   r=$(jq -c '.later = {cli: "codex"} | .rules.later = "on"' <<<"$CTL0")
   [ "$(ctlcheck <<<"$r" | jq -c '[.later, .rules.later]')" = '[{"cli":"codex"},"on"]' ] || fail "a whole record with unknown keys was refused or dropped them"
   ! ctlcheck <<<"$(jq -c '.mode = "fast"' <<<"$r")" >/dev/null || fail "a bad mode beside an unknown key was accepted"

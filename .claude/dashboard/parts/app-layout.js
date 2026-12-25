@@ -64,8 +64,7 @@
       collapsed: (Array.isArray(s.collapsed) ? known(s.collapsed) : d.collapsed).filter(collapsible), hidden: known(s.hidden).filter(hideable),
     };
   }
-  // This tab's preferences as it last read or saved them (readLayout(), save()). Other tabs share the store and do not
-  // tell this one of their changes.
+  // Notification settings also follow changes from other tabs.
   let ownPrefs = {};
   const clonePrefs = (p) => ({ ...p, notify: window.CT_NOTIFY_RULES.normalizePrefs(p.notify) });
   function readLayout() {
@@ -76,6 +75,14 @@
     app.prefs = prefsOf(s);
     ownPrefs = clonePrefs(app.prefs);
   }
+  window.addEventListener('storage', ev => {
+    if (!app?.prefs || !window.CT_NOTIFY || (ev.key !== STORE_KEY && ev.key !== null)) return;
+    const notify = prefsOf(stored()).notify;
+    if (window.CT_NOTIFY_RULES.samePrefs(app.prefs.notify, notify)) return;
+    app.prefs.notify = notify;
+    ownPrefs.notify = notify;
+    doc.querySelector('.notify-prefs')?.replaceWith(window.CT_NOTIFY.renderPrefs(app));
+  });
   // The Time goes to the server (time.json) for the plugin's Build pane on its machine; a send that fails leaves the pane on
   // its own `time` option or the Time sent before. Until the server saves it, this browser keeps the change as not sent
   // (TIME_SENT_KEY 'change'), and the next visit sends it again (app.js sendKeptTime); once saved, as sent ('1').

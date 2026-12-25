@@ -122,6 +122,8 @@ planmovesave() (
     && { [ ! -e "$src/messages.jsonl" ] || cmp -s "$src/messages.jsonl" "$stage/messages.jsonl"; } \
     && diff -qr "$src" "$stage" >/dev/null \
     || { plandie "Plan $id copy verification failed; nothing moved" 1; return; }
+  planmoveshots "$stage" "$tplans/$id" \
+    || { plandie "Plan $id has an invalid or missing screenshot or its paths could not be saved; nothing moved" 1; return; }
   if [ -s "$src_spend" ]; then
     moved=$(mktemp "$tplans/.spend.move.XXXXXXXX") || return 1
     jq -Rr --arg id "$id" 'select((try (fromjson | type == "object" and .plan == $id) catch false))' "$src_spend" > "$moved" || return 1

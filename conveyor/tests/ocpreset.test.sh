@@ -131,6 +131,17 @@ EOF
     || fail "preset apply of a named devbox under CONVEYOR_PY_VERIFY=1 failed, or did not list the devboxes once, exit $rc: $out / $(cat "$STUB/devbox-calls" 2>&1)"
 }
 
+# Import used to drop a saved Shadow pick, so applying the preset left an active judge on.
+t_presetimportpick() {
+  setup '[]'
+  local out file=$T/$CASE/old.json
+  echo '{"conveyorPreset":1,"name":"Old","set":{"rules":{"pick":"shadow"}}}' > "$file"
+  out=$(loop preset import "$file" --save 2>&1) && [[ $out == *"Pick settings was Shadow"* ]] \
+    || fail "preset import did not report the retired pick: $out"
+  out=$(loop preset show old) && jq -e '.set.rules.pick == "off"' <<<"$out" >/dev/null \
+    || fail "preset import dropped the pick instead of saving Off: $out"
+}
+
 # Save and apply share one --version shape (PRESETVER, lib/preset.sh): 1 to 9 digits, no leading zero. Bug it
 # catches: a parser that loses the shape takes --version 01, which then reaches the write as a version to hold to
 # (save) or is answered as a stale preview (apply), not refused as a usage error.

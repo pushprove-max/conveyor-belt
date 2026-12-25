@@ -59,6 +59,7 @@ presetcheck() { # <set json>
     | map(. as $e | . + {why: (if pknown($t; $r) | not then
           (if ($e.path | length) == 1 and ($d | has($e.key)) or ($e.path[0] == "rules" and ($d.rules | has($e.path[1]))) then "a preset never holds it: it belongs to one project or one machine"
            else "this version of Conveyor has no such rule" end)
+        elif .path == ["rules", "pick"] and (.value | IN("off", "on") | not) then "use pick=off or pick=on"
         elif pseat then (.value | if . == null then null
           # A fix or testFix seat can name a model alone (resolved by catalogue or prefix, as `control` writes it).
           elif ($e.key | IN("fix", "testFix")) and type == "object" and (keys - ["effort"]) == ["model"] and (.effort == null or (.effort | type) == "string") then
@@ -97,7 +98,7 @@ presetsmine() {
   if [ ! -e "$PRESETS" ]; then
     jq -cn '{presets: [], unread: null, skipped: []}'; return 0
   fi
-  f=$(jq -ce 'select(.conveyorPreset == 1 and (.presets | type) == "array") | .presets' "$PRESETS" 2>/dev/null) \
+  f=$(jq -ce "$PICKOLD"'select(.conveyorPreset == 1 and (.presets | type) == "array") | .presets | (.[].set? | oldpick) = "off"' "$PRESETS" 2>/dev/null) \
     || { jq -cn --arg u "$PRESETS cannot be read: it is not a presets file, so only the built-in presets are listed" '{presets: [], unread: $u, skipped: []}'; return 0; }
   while IFS= read -r p; do
     if ! jq -e --arg re "$PRESETID" 'type == "object" and (.id | type == "string" and test($re)) and (.name | type == "string" and length > 0)
@@ -137,7 +138,7 @@ presetpy() { # <file> <hold log> <action> [args]
 presetcall() { # <file> <hold log> <commands not installed> <newest issue or ""> <collaborators' open issues or ""> <devboxes or ""> <action> [args]
   local rv
   rv=$(reviewrules '{"rules": {}}') || rv=''
-  ctlrun preset "$1" "$CODE/lib/control-defaults.json" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
+  ctlrun preset "$1" "$CODE/lib/control-defaults.json" repo="$REPO" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
     cardidre="$CARDIDRE" holdlog="$2" clock="${CONVEYOR_NOW:-}" presets0="$PRESETS0" presets="$PRESETS" presettop="$PRESETTOP" \
     presetrules="$PRESETRULES" efforts="$EFFORTS" clinames="$CLINAMES" missing="$3" host="$HOST" suitetag="$(suitetag)" \
     ${CONVEYOR_PRESET_MEMBER:+member=1} ${4:+"top=$4"} ${5:+"collab=$5"} ${6:+"boxes=$6"} ${rv:+"reviews=${rv% *}"} -- "${@:7}"
@@ -517,7 +518,11 @@ presetsfile() {
 }
 # <presets file> put in place whole: written beside it and moved, so a reader finds the old file or the new one.
 presetsputfile() { # <presets file json>
-  jq . <<<"$1" > "$PRESETS.new" && mv -f "$PRESETS.new" "$PRESETS" || { rm -f "$PRESETS.new"; echo "conveyor: cannot write $PRESETS; nothing saved" >&2; return 1; }
+  local filter='(.presets[] | (., .versions?[]?) | .set? | oldpick)'
+  local migrated
+  migrated=$(jq -r "$PICKOLD any($filter; true)" <<<"$1") || return 1
+  jq "$PICKOLD $filter = \"off\"" <<<"$1" > "$PRESETS.new" && mv -f "$PRESETS.new" "$PRESETS" || { rm -f "$PRESETS.new"; echo "conveyor: cannot write $PRESETS; nothing saved" >&2; return 1; }
+  [ "$migrated" != true ] || echo "conveyor: $PRESETS: $PICKNOTE" >&2
 }
 # <command> run holding the lock of your presets' file, so two saves at once do not lose one.
 presetslocked() { mkdir -p "${PRESETS%/*}" || return 1; ( flock -w 60 9 || exit 1; "$@" ) 9>>"$PRESETS.lock"; }
@@ -593,7 +598,8 @@ presetimport() { # <file> [--save]
   [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --save ]; } || { echo "usage: conveyor.sh preset import <file> [--save]" >&2; return 2; }
   p=$(jq -ce 'select(type == "object" and .conveyorPreset == 1 and (.name | type == "string" and length > 0) and (.set | type == "object"))' "$1" 2>/dev/null) \
     || { echo "conveyor: $1 is not a preset's file (conveyorPreset 1, a name and a set); nothing imported" >&2; return 2; }
-  c=$(presetcheck "$(presetdevbox "$(jq -c .set <<<"$p")")") || return 2
+  c=$(jq -c --arg note "conveyor: $1: $PICKNOTE" "$PICKOLD"'.set | oldpick |= ($note + "\n" | stderr | "off")' <<<"$p") || return 2
+  c=$(presetcheck "$(presetdevbox "$c")") || return 2
   if [ $# = 2 ]; then
     presetsave "$(jq -r '.name[:80]' <<<"$p")" --what "$(jq -r '.what // "" | strings // "" | .[:400]' <<<"$p")" \
       --from "$(jq -r '.from // .id // "" | strings // ""' <<<"$p")" --set "$(jq -c .set <<<"$c")" > /dev/null || return

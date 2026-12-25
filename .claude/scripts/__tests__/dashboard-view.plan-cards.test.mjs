@@ -1,10 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan 4-step workflow subbar, composer expectations, Saved Plan card metadata and Empty Trash.
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases, advance, cssAt, $ } from './dashboard-view.helpers.mjs';
+import { deliver, settle, full, cases, advance, cssAt, cssBlock, cssRule, cssVars, contrast, $ } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+// jsdom cannot composite ancestor opacity or measure contrast across themes.
+test('Archived plans and dismissed findings keep readable text and status tones without dimming the card', () => {
+  for (const selector of ['.saved-card.archived', '.plan-review .finding.dismissed']) {
+    const rule = cssRule(selector);
+    assert.equal(rule.opacity, undefined);
+    assert.equal(rule.background, 'var(--surface-2)');
+    assert.equal(rule.color, 'var(--muted)');
+  }
+  for (const theme of [':root {', ':root[data-theme="dark"] {']) {
+    const vars = cssVars(cssBlock(theme));
+    assert.ok(contrast(vars.muted, vars['surface-2']) >= 4.5, theme);
+    for (const tone of ['quiet', 'info', 'ok', 'warn', 'bad']) {
+      const rule = cssRule('.chip-' + tone);
+      assert.equal(rule.color, `var(--${tone})`);
+      assert.equal(rule.background, `var(--${tone}-bg)`);
+      assert.ok(contrast(vars[tone], vars[tone + '-bg']) >= 4.5, theme + tone);
+    }
+  }
+});
+
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1, created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12 };
 const ISSUES = [
   { number: 3341, title: 'Board: Surface stalled release checks in a digest strip', labels: [{ name: 'area:board' }, { name: 'P1' }], body: 'Show the failed checks.' },
@@ -33,6 +54,7 @@ test('Plan subbar renders 4 workflow steps with open/archived breadcrumb and mod
   deliver(w, full());
   await settle(); await settle();
   const expectNote = () => $(w, '#plan-composer-expect');
+  $(w, '#plan-new').click();
   assert.ok(expectNote(), 'composer workflow note is drawn');
   assert.match(expectNote().textContent, /^Start Planning reads the repo, proposes visual decisions, and drafts issues\. Nothing writes to GitHub until you click File\.$/);
   // Load GitHub Issue mode updates the composer note to match the visible action button.
@@ -56,12 +78,20 @@ test('Plan subbar renders 4 workflow steps with open/archived breadcrumb and mod
   $(w, '#plan-file-step').click();
   assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
   assert.ok($(w, '#plan-file-preview'), 'clicking Step 4 opens the document and preflight/file section');
+  assert.ok($(w, '.subbar #plan-back.done'));
+  $(w, '#plan-switch').click();
+  assert.equal($(w, '#plan-switch').getAttribute('aria-expanded'), 'true');
+  $(w, `#plan-switch-${PLAN.id}`).click();
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step', 'switching leaves the previous plan’s file step');
+  assert.equal($(w, '.plan-head .plan-id-chip').textContent, PLAN.id);
   // Opening an archived plan labels the breadcrumb Archived:, never Active:.
   $(w, '#plan-back').click();
   $(w, '#plan-filter-Archived').click();
   $(w, `#plan-resume-${archived.id}`).click();
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Archived:');
   assert.equal($(w, '#plan-subbar-target').textContent, 'Old archived plan');
+  $(w, '#plan-back').click();
+  assert.ok($(w, `.saved-card.is-selected #plan-title-${archived.id}`), 'the archived selection must survive Back');
 });
 
 // Bug it catches (#3609 D2): Saved Plan cards showed bare `0 / 3` pills without spend or CLI/model, wrapped Open -> onto
@@ -82,7 +112,11 @@ test('Saved Plan cards show stage badges, spend, model, non-wrapping footer rule
   style.textContent = cssAt(1280);
   w.document.head.append(style);
   const card = $(w, `.saved-card:has(#plan-title-${active.id})`);
-  assert.equal(card.querySelector('.cat-pill').textContent, 'Decisions 0/3');
+  const status = card.querySelector('.saved-card-head > .chip-info:not(.cat-pill)');
+  assert.equal(status.textContent, 'Decisions 0/3');
+  assert.equal(w.getComputedStyle(status).whiteSpace, 'normal');
+  assert.equal(w.getComputedStyle(status).flexShrink, '0', 'long titles must not squeeze Decisions mid-word');
+  assert.equal(w.getComputedStyle($(w, '#btn-shot-attach')).minHeight, '26px', 'composer defaults must respect btn-xs');
   assert.equal(card.querySelector('.saved-card-spend').textContent, '· $2.73');
   assert.equal(card.querySelector('.saved-card-seat').textContent, '· claude · claude-opus-5-5');
   assert.equal(w.getComputedStyle(card.querySelector('.saved-card-foot')).flexWrap, 'nowrap');
@@ -91,7 +125,7 @@ test('Saved Plan cards show stage badges, spend, model, non-wrapping footer rule
   // Archived card keeps Unarchive + non-wrapping Open -> and labeled Archived badge.
   $(w, '#plan-filter-Archived').click();
   const archCard = $(w, `.saved-card:has(#plan-title-${archived.id})`);
-  assert.equal(archCard.querySelector('.cat-pill').textContent, 'Archived');
+  assert.equal(archCard.querySelector('.saved-card-head > .chip-quiet:not(.cat-pill)').textContent, 'Archived');
   assert.equal(archCard.querySelector('.saved-card-spend').textContent, '· $1.50');
   assert.equal(archCard.querySelector('.saved-card-seat').textContent, '· codex · gpt-6.2-sol');
   assert.equal(w.getComputedStyle(archCard.querySelector('.saved-card-foot')).flexWrap, 'nowrap');
@@ -100,6 +134,7 @@ test('Saved Plan cards show stage badges, spend, model, non-wrapping footer rule
   $(w, '#plan-src-issue').click();
   await settle();
   assert.equal($(w, '#gh-count').textContent, 'Showing 2 open issues');
+  assert.equal(w.getComputedStyle($(w, '#btn-gh-refresh')).minHeight, '30px', 'composer defaults must respect btn-sm');
   type(w, '#gh-search', 'batch');
   assert.equal($(w, '#gh-count').textContent, 'Showing 1 of 2 open issues');
   type(w, '#gh-search', '');

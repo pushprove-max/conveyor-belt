@@ -14,6 +14,7 @@ import stat
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from pylib.tracker import auth
@@ -153,7 +154,7 @@ class TrackerAuthStore(unittest.TestCase):
         for kwargs in bad_calls:
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(auth.AuthError) as ctx:
-                    auth.set_ref(path=self.path, **kwargs)
+                    auth.set_ref(path=self.path, new=False, **kwargs)
                 tok = kwargs.get("token")
                 if tok:
                     self.assertNotIn(tok, str(ctx.exception))
@@ -282,6 +283,30 @@ class TrackerAuthCli(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.tmp.name, "HOME": self.tmp.name}, clear=False)
         self.env.start()
         self.addCleanup(self.env.stop)
+
+    def test_concurrent_new_saves_cannot_replace_the_winner(self):
+        args = ["auth", "set", "shared", "--type", "linear", "--method", "env", "--env-var"]
+        names = ["FIRST_KEY", "SECOND_KEY"]
+        ready = threading.Barrier(2, timeout=5)
+        real_flock = fcntl.flock
+
+        def together(fd, op):
+            # Both saves must reach the lock before either can create the entry.
+            ready.wait()
+            return real_flock(fd, op)
+
+        err = io.StringIO()
+        with mock.patch.object(fcntl, "flock", together), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()), ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(auth.main, [args + [name, "--new"] for name in names]))
+
+        self.assertCountEqual(results, [0, 1], err.getvalue())
+        self.assertIn("a login named shared exists already", err.getvalue())
+        self.assertEqual(auth.get_ref("shared")["envVar"], names[results.index(0)])
+
+        rc, _, error = _capture_main(args + ["REPLACEMENT_KEY"])
+        self.assertEqual(rc, 0, error)
+        self.assertEqual(auth.get_ref("shared")["envVar"], "REPLACEMENT_KEY")
 
     def test_cli_masks_secrets_refuses_argv_token_and_supports_help(self):
         # Bug caught: CLI accepted --token on argv, echoed raw secrets on set/list, or failed --help.

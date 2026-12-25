@@ -254,7 +254,7 @@ t_hc2capdone() {
 
 # Self-heals entry h0fabb44ed2d3. Bug it catches: a split card that recorded its filed slices since the build (its
 # split line, before it closes) lost done.step file (begun() read its last line alone), so Stop now counted it as put
-# back though halt() (lib/run.sh) keeps a card with filed slices running.
+# back though halt() (lib/runjobs.sh) keeps a card with filed slices running.
 t_hc2splitdone() {
   local c=c20261117T100000-r-7 s
   setup '[]'

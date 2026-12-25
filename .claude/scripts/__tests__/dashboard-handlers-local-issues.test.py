@@ -252,7 +252,11 @@ class LocalIssueRoutes(unittest.TestCase):
             held_issue = json.loads(r_held.stdout)['issue']
             self.assertEqual(held_issue['number'], 1)
             self.assertEqual(held_issue['milestone'], {'title': 'v1'})
-            self.assertIn(1, _read_control(repo).get('held', []))
+            # A new local issue used to look like an explicit owner hold.
+            ctl = _read_control(repo)
+            self.assertIn(1, ctl.get('held', []))
+            self.assertIn(1, ctl['startSeen'])
+            self.assertNotIn(1, ctl.get('handHeld', []))
             wake_path = self._seed_stale_wake(repo)
 
             r_queue = _local_driver_exec('create', {

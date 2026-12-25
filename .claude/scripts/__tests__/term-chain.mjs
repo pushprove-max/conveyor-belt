@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { JSDOM } from 'jsdom';
-import { read, settle } from './dashboard-view.helpers.mjs';
+import { installNotifyStub, read, settle } from './dashboard-view.helpers.mjs';
 import { setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const scenario = process.argv[2];
@@ -295,6 +295,7 @@ async function bootRealTerminal(origin, width = 1280) {
   w.eval(read('parts/ct-term-osc52.js'));
   w.eval(read('parts/ct-term-search.js'));
   w.eval(read('parts/ct-term-status.js'));
+  w.eval(read('parts/ct-notify-rules.js'));
   w.eval(read('terminal-touchselect.js'));
   w.eval(read('parts/ct-term.js'));
   const realCT = w.CT_TERM;
@@ -303,7 +304,7 @@ async function bootRealTerminal(origin, width = 1280) {
     ...realCT,
     createTermAdapter: (deps) => realCT.createTermAdapter({ ...deps, ...fakeCore }),
   });
-  for (const name of ['terminal-state.js', 'terminal-ws.js', 'terminal-paste.js', 'terminal-pastebox.js', 'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js', 'terminal.js']) {
+  for (const name of ['terminal-state.js', 'terminal-ws.js', 'terminal-paste.js', 'terminal-pastebox.js', 'terminal-find.js', 'terminal-ui.js', 'terminal-status.js', 'terminal-chrome.js', 'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js', 'terminal.js']) {
     w.eval(read(name));
   }
   await waitForCondition(
@@ -338,6 +339,37 @@ async function run() {
   const page = await bootRealTerminal(origin);
   try {
     const { doc, calls, sockets, wsFactoryLog, adapters, focusLog, eventSources } = page;
+
+    if (scenario === 'rail_wait') {
+      const row = doc.querySelector(`#srail-list .sitem[data-session-id="${sessionId}"]`);
+      assert.ok(row.querySelector('.dot-waiting'));
+      assert.match(row.querySelector('.sitem-sub').textContent, / · Waiting for input$/);
+      return;
+    }
+
+    if (scenario === 'board_wait') {
+      const { v2 } = await import('./dashboard-view.ct2-helpers.mjs');
+      const notify = { enabled: true, events: { terminal: true } };
+      const board = v2({ tab: 'overview', store: { 'conveyor-board-layout-2': JSON.stringify({ notify }) } });
+      try {
+        const stub = installNotifyStub(board, 'granted');
+        await settle();
+        // Exercise both authenticated routes without waiting for the server's four-second activity cache.
+        for (const url of ['/api/terms', '/api/terms?state=1']) {
+          if (url.includes('?')) await rpc('wait_for_input');
+          const response = await page.w.fetch(url);
+          assert.equal(response.status, 200);
+          board.termsReply = response;
+          board.dispatchEvent(new board.Event('focus'));
+          await settle();
+        }
+        assert.equal(board.document.querySelector('#nav-terminal .warn').textContent, '1 waiting');
+        assert.match(board.document.title, /1 waiting/);
+        assert.equal(stub.created.length, 1);
+        assert.match(stub.created[0].opts.body, /sample shell/);
+      } finally { board.close(); }
+      return;
+    }
 
     if (scenario === 'capability_unlock_and_sessions') {
       // Local mode reuses the Board session directly: no unlock prompt, live tmux session shown immediately.

@@ -464,22 +464,23 @@ flakyrun() { # <worktree> [testfails() of the run again, when it failed]
 # ownLimit): a stop by the step's limit alone is no failure of the file (#1927). A second fix round of the card that fails the case again adds no entry (one card is one source:
 # flakyfile()). Such an entry (a card's, with a note) keeps the case off card test steps only once its issue is filed
 # (flakyoff()). The verdicts stay as they are when the record cannot be written: the card's log gets one line.
-flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units main's run names passed: [{file, case}]> <main's commit> <last run: testfails(), or null>
-  local chg cand e err n=${1##*-} w=()
-  [ -n "$5" ] && [ "$4" != '[]' ] || return 0
+# A slow verdict already checks the test file. It needs no pass on main or check of the files it reads.
+flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units main's run names passed: [{file, case}]> <main's commit> <last run: testfails(), or null> <staged files>
+  local chg=$7 cand e err n=${1##*-} w=()
+  [ "$chg" != null ] || return 0
   [[ $n =~ ^[1-9][0-9]*$ ]] || n=null
-  chg=$(cardstaged "$2") || return 0
   # The run's result goes in by file, not as an argument: one argument over 128 KiB fails to start jq on Linux.
   cand=$(jq -c --slurpfile p <(printf '%s' "$4") --slurpfile l <(printf '%s' "${6:-null}") --argjson chg "$chg" "$NOTPASSED"'[$p[0][] | if .case == null then .file else "\(.file): \(.case)" end] as $ok
     | (($l[0] | objects | {failures: ({files: []} + .)} | notpassed) // null) as $np
     | [.[] | select(.verdict == "card" and (.file | strings) and (.file | IN($chg[]) | not) and (.case | IN($ok[])) and (($np != null and .case == .file and (.file | IN($np[]) | not)) | not))]' <<<"$3" 2>/dev/null) || cand='[]'
-  [ "$cand" != '[]' ] || return 0
-  mapfile -t w < <(cardread "$2" "$chg" "$5" "${6:-null}" "$cand")
-  [ ${#w[@]} != 0 ] || return 0
+  if [ "$cand" != '[]' ] && [ -n "$5" ]; then
+    mapfile -t w < <(cardread "$2" "$chg" "$5" "${6:-null}" "$cand")
+  fi
   # A case the record already has from this card (an earlier fix round) is left out: it is no new sighting.
   e=$(jq -cn --arg k "$1" --argjson n "$n" --arg s "${5:0:12}" --slurpfile r <(jq -ce objects "$FLAKY" 2>/dev/null || echo '{}') '[$r[0].entries[]? | select(.source == $k) | .case] as $had
-    | [$ARGS.positional[] | select(IN($had[]) | not)
-    | {case: ., card: $k, issue: $n, note: "failed in the card, passed on main at \($s); the card does not change its file"}]' --args "${w[@]}") || e=''
+    | [($ARGS.positional[] | {case: ., note: "failed in the card, passed on main at \($s); the card does not change its file"}),
+       (inputs[] | select(.verdict == "slow") | {case, note: "ran out of time; the card does not change its file"})]
+    | map(select(.case | IN($had[]) | not) + {card: $k, issue: $n})' --args "${w[@]}" <<<"$3") || e=''
   [ "$e" != '[]' ] || return 0
   # flaky()'s own line for a record it could not lock or write ("; nothing added") is replaced by the card's one line;
   # what it says of an issue it could not file, after the entries were written, is kept as it is.

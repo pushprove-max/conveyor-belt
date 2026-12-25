@@ -54,9 +54,7 @@ t_ovlrestart() {
     fail "a fresh loop skipped the second check: $(cat "$ST/overlap.jsonl")"
 }
 
-# A DEPENDS wait discarded partial evidence when the last belt card landed.
-t_ovlwaitbrief() {
-  local id=c20261101T000000-p-0
+ovlwaitpick() { # <covering card's last step>
   setup '[]'
   cardrecline "$id" 0 picked 2026-11-01T00:00:00Z '{"title":"Cover","noIssue":"Card"}'
   ppcards <<<"cQ 2026-11-01T00:00:01Z"
@@ -67,12 +65,31 @@ t_ovlwaitbrief() {
     asking=1 urgent= red= building=1 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick
     [ "$started" = 0 ] || exit 1
-    cardrecline "'"$id"'" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}"
+    if [ "'"$1"'" = landed ]; then
+      cardrecline "'"$id"'" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}"
+    else
+      cardrecline "'"$id"'" 0 blocked 2026-11-01T00:05:00Z "{\"result\":\"blocked\",\"reason\":\"tests: failed\"}"
+    fi
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; wait
     [ "$started" = 1 ] && brief cQ "$(testcardissue cQ)" build'
+}
+
+# A DEPENDS wait discarded partial evidence when the last belt card landed.
+t_ovlwaitbrief() {
+  local id=c20261101T000000-p-0
+  ovlwaitpick landed
   [ "$RC" = 0 ] && grep -q "$id.*large.*shared parser" "$T/$CASE/run.out" &&
     jq -es 'length == 1 and .[0].verdicts[0].did == "told"' "$ST/overlap.jsonl" >/dev/null ||
     fail "cQ lost the partial match across its wait for $id: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+
+# A blocked dependency left a false instruction to skip work in the picked line and brief.
+t_ovlwaitblocked() {
+  local id=c20261101T000000-p-0
+  ovlwaitpick blocked
+  [ "$RC" = 0 ] && jq -es 'any(.[]; .card == "cQ" and .step == "picked" and (has("overlap") | not))' "$ST/cards.jsonl" >/dev/null &&
+    ! grep -q 'shared parser' "$T/$CASE/run.out" ||
+    fail "cQ should start without crediting blocked $id: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
 }
 
 # Before the now pick can start, the check must omit that card. A refused parent wait must log started.

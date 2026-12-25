@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A belt card's done.step (beltrow(), pylib/snapshot/snapbelt.py): the step it has begun that Stop now lets it finish
-(halt(), lib/run.sh), which the Board's and /units's Stop now count reads (stays). A whole snapshot, assembled from a
+(halt(), lib/runjobs.sh), which the Board's and /units's Stop now count reads (stays). A whole snapshot, assembled from a
 state folder and a cards folder (asmfix.py). Run by conveyor/unit/unit.sh when a module named below changes, or from
 the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_landwait.py."""
 # unit: conveyor/pylib/snapshot/snapbelt.py

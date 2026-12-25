@@ -270,13 +270,14 @@ test('v2 Setup: Next on Belt & lanes stays when the host refuses a cap that cuts
 // so Next sent cap off and cut the lanes kept.
 test('v2 Setup: Keep as shown and Next wait while a row shows a change not saved', async () => {
   const d = snap(null), r = d.panels.rules.data;
-  r.control.rules.pick = 'shadow';
+  r.control.rules.pick = 'on';
   r.packPick = { lists: {}, efforts: { claude: ['low', 'medium', 'high'] } };
   Object.assign(r.control, { cap: 8, lanes: [[], [], [], [], [], [], [], ['test']] });
   const w = rulesPage();
   deliver(w, d);
   const note = () => box(w).querySelector('.rules-note').textContent;
   toStep(w, 'Models & AI');
+  assert.equal(act(rowOf(w, 'pick'), 'pick-shadow'), null, 'Setup must not offer the retired Shadow choice');
   const add = act(rowOf(w, 'pick'), 'pick-add-builder');
   add.value = add.options[1].value; add.dispatchEvent(new w.Event('change', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-pick').click()), [], 'onboard-keep-pick with a model added sends nothing');

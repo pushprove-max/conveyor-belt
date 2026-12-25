@@ -9,6 +9,27 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat(): a time in UTC, as the record keeps it
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/startrule.sh"
+
+# A failed history query after a good list erased the owner's saved approval.
+t_ibqueuehistory() {
+  out5
+  edits5 '[["n5","body of 5"],["o","body of 5\nVisible change approved: yes"]]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'asked >/dev/null || exit 1
+    saved=$(<"$ISSUES")
+    [[ $(jq -r ".[].queueYes.extra" "$ISSUES") == *"Visible change approved: yes"* ]] || exit 2
+    gh() {
+      if [[ $* == *userContentEdits* ]]; then echo history >&2; return 1; fi
+      command gh "$@"
+    }
+    ! asked >/dev/null && [ "$saved" = "$(<"$ISSUES")" ] || exit 3
+    ! relrev 5 "$RELBODIES/5.md"'
+  [ "$RC" = 0 ] && grep -q "who wrote its approval lines" "$T/$CASE/run.out" &&
+    grep -q "the issue reader tries again" "$T/$CASE/run.out" ||
+    fail "failed history refresh replaced #5 or named the wrong retry: $(cat "$T/$CASE/run.out")"
+}
 
 # Bug it catches (#3202): flakyclosed() read the issue of each case with one `gh issue view` after the other under the
 # flaky-test record's lock. Sightings of two cases whose issues #9 and #10 closed ask GitHub one question naming both,
@@ -66,6 +87,8 @@ t_ibrelnotes() {
     && git -C "$R" commit -q --allow-empty -m $'fix: c\n\nCloses #9' || fail "the fixture could not be written"
   # shellcheck disable=SC2016 # $HERE and $iss are expanded in fx_in's shell
   fx_in 'eval "$(sed -n -e "/^relnotes() {/,/^}/p" -e "/^relissues() {/,/^}/p" "$HERE/commands/release-prep.sh")"
+    # Release notes must ignore an old queue that disagrees with the tracker.
+    echo "[{\"number\":7,\"title\":\"old\",\"body\":\"old\"}]" > "$ISSUES" && touch -d "1 hour ago" "$ISSUES" || exit 3
     relstyle() { printf "%s\n" "$iss"; return 1; }; relissues "$(printf "7\n5\n9")" > "'"$out"'.direct" || exit 3
     cd "'"$R"'" && relnotes 1.1.0 rb0 HEAD "'"$out"'"'
   [ "$RC" = 1 ] || fail "relnotes did not stop at the replaced relstyle (rc $RC): $(cat "$T/$CASE/run.out")"

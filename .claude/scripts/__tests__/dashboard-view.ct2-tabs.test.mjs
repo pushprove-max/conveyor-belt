@@ -10,6 +10,34 @@ import { v2, live, two, $ } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const query = (w) => new URL(w.location.href).searchParams;
 
+test('returning to AI CLIs before Check now finishes must not leave stale versions beside the new badge', async () => {
+  const d = full(), pending = Promise.withResolvers();
+  const codex = { state: 'up-to-date', version: '1.0', latest: '1.0', busyCards: [], busyProcesses: [] };
+  const cached = { twoMachine: true, checkedAt: new Date(Date.parse(d.updatedAt) - 7 * 3600000).toISOString(),
+    host: { clis: { codex } }, local: { error: 'Local probe failed', clis: {} }, drift: { clis: {} }, history: [] };
+  d.panels.health.data.cliVersions = cached;
+  const w = live({ list: ['health'], query: '?tab=overview&view=health' }, d);
+  const fetch = w.fetch;
+  w.fetch = async (url, options) => {
+    if (url === 'api/clis') return { ok: true, json: async () => cached };
+    if (url === 'api/clis/check') return pending.promise;
+    return fetch(url, options);
+  };
+  $(w, '#sub-clis').click();
+  await settle();
+  $(w, '.health-clis button').click();
+  $(w, '#sub-health').click();
+  $(w, '#sub-clis').click();
+  await settle();
+  assert.match($(w, '.cli-versions tbody').textContent, /Up to date/);
+  pending.resolve({ ok: true, json: async () => ({ ...cached, checkedAt: d.updatedAt,
+    host: { clis: { codex: { ...codex, state: 'update-available', latest: '3.0' } } } }) });
+  await settle();
+  assert.equal($(w, '#sub-clis .sub-count')?.textContent, '1');
+  assert.match($(w, '.cli-versions tbody').textContent, /codex.*1\.0 → 3\.0.*Update available/);
+  assert.equal($(w, '.health-clis time').dateTime, d.updatedAt);
+});
+
 // Bug it catches: Back and Forward set the address but never reopened a feed lost before them, so the browser's own
 // retry asked for the project of the address the feed was opened with, not the project in view.
 test('Back or Forward with the feed lost reopens it for the project of the address now in view', () => {

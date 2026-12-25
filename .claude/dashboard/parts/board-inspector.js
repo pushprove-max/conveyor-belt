@@ -114,7 +114,7 @@
         p.append(waitingChip(issues(r.waitsFor), item.url, item.waitsOn, false), '. Picks automatically once the blocker closes.');
         box.append(p);
       } else if (kind === 'you') {
-        p.append(h('strong', null, youGuidance(r, text[i], releaseWarning(rs, text))));
+        p.append(h('strong', null, isSplit ? text[i] : youGuidance(r, text[i], releaseWarning(rs, text))));
         box.append(p);
       } else if (kind === 'label') {
         p.append(h('strong', null, `${text[i]}. `), 'Remove the label below.');

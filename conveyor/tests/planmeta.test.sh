@@ -73,7 +73,7 @@ t_planlistpending() {
   local d edit
   pf_setup
   d=$ST/plans/$PFID
-  edit=$(jq -c --slurpfile b "$d/artifacts/decision/batch" '{id,target:(.planRev+1),markdown:"# Updated",
+  edit=$(jq -c --slurpfile b "$d/artifacts/decision/batch" '{id,target:(.planRev+1),markdown:"# Updated",draftPoints:[],
     batch:($b[0] | .issues[0].title="Updated")}' "$d/plan.json") || fail "edit input"
   printf '%s\n%s\n' "$(p_sha256 <<<"$edit")" "$edit" > "$d/.edit.pending"
   loop plan list --all | jq -e --argjson rev "$(jq .target <<<"$edit")" '.[0] |
@@ -126,10 +126,7 @@ t_plantitle() {
   printf '# Drafted heading\n' > "$p" && pf_put decision plan "$p"
   loop plan list | jq -e '.[0] | .name == "Custom name" and .title == "Drafted heading"' >/dev/null || fail "manual name lost"
 }
-# Bug it catches (#3891 D3): plan move left the plan behind in the source, dropped messages or spend lines,
-# allowed moving a plan with a filed issue, running review, unfinished filing or run in progress, or skipped locking both records' index.lock.
-t_planmove() {
-  local src tgt tplans rev slk tlk mp msg='{"run":1,"role":"user","text":"move me","time":"2026-12-01T00:00:00Z"}'
+pl_move_setup() {
   pl_bare
   src=$ST/plans/$PFID
   tgt=$T/$CASE/beta
@@ -137,6 +134,39 @@ t_planmove() {
   mkdir -p "$tgt/.conveyor" "$tplans" "$XDG_CONFIG_HOME/conveyor" && git init -q "$tgt" && cp "$R/.conveyor/project.json" "$tgt/.conveyor/project.json" || fail "target dir failed"
   jq -n --arg a "$R" --arg b "$tgt" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' \
     > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "host file failed"
+}
+# A move left screenshots pointing into the deleted source, even when the copy lacked an image.
+t_planmoveshots() {
+  local src tgt tplans rev png jpg image=$T/$CASE/image dst
+  pl_move_setup
+  dst=$tplans/$PFID
+  printf '\211PNG\r\n\032\n' > "$image"
+  png=$(loop plan shots add "$PFID" screen "$image") || fail "PNG upload failed"
+  # An older move left this image in attachments but its path in the previous project.
+  jq --arg old "$T/$CASE/old/plans/$PFID/attachments/$png.png" '.shots[0].path = $old' \
+    "$src/plan.json" > "$src/plan.json.tmp" && mv "$src/plan.json.tmp" "$src/plan.json" || fail "legacy path setup failed"
+  printf '\377\330\377\340' > "$image"
+  jpg=$(loop plan shots add "$PFID" photo "$image") || fail "JPEG upload failed"
+  rev=$(pl_rec "$PFID" .planRev)
+  rm "$src/attachments/$jpg.jpg" || fail "could not remove second image"
+  loop plan move "$PFID" --to beta --rev "$rev" 2>"$T/$CASE/error" && fail "moved without second image"
+  grep -q screenshot "$T/$CASE/error" && [ ! -e "$dst" ] && [ -f "$src/attachments/$png.png" ] \
+    || fail "missing screenshot did not leave the plan in place"
+  cp "$image" "$src/attachments/$jpg.jpg" || fail "could not restore second image"
+  loop plan move "$PFID" --to beta --rev "$rev" && [ ! -e "$src" ] || fail "move left source behind"
+  CONVEYOR_MAIN=$tgt CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" plan shots list "$PFID" \
+    | jq -e --arg a "$dst/attachments/$png.png" --arg b "$dst/attachments/$jpg.jpg" \
+      'map(.path) == [$a, $b]' >/dev/null || fail "moved screenshots still point to source"
+  fx_in ". \"\$HERE/lib/planshots.sh\" && planshotcopy '$dst/plan.json' '$R'"
+  [ "$RC" = 0 ] && [ -s "$R.rv/shots/$png.png" ] && cmp "$image" "$R.rv/shots/$jpg.jpg" \
+    || fail "planner lost moved screenshots"
+  chmod -R u+w "$R.rv" || fail "could not unlock planner copies for cleanup"
+}
+# Bug it catches (#3891 D3): plan move left the plan behind in the source, dropped messages or spend lines,
+# allowed moving a plan with a filed issue, running review, unfinished filing or run in progress, or skipped locking both records' index.lock.
+t_planmove() {
+  local src tgt tplans rev slk tlk mp msg='{"run":1,"role":"user","text":"move me","time":"2026-12-01T00:00:00Z"}'
+  pl_move_setup
   printf '%s\n' "$msg" > "$src/messages.jsonl" || fail "messages write failed"
   printf '{"plan":"%s","run":1,"usd":2.94}\n{"plan":"%s","review":1,"seat":1,"usd":0.50}\n{"plan":"otherplan123","run":1,"usd":1.25}\n' \
     "$PFID" "$PFID" > "$ST/plans/spend.jsonl" || fail "source spend write failed"

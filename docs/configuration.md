@@ -1386,10 +1386,10 @@ Conveyor does not count the files of a follow-up or of a fix card that has no is
 
 ## Pick settings
 
-The rule **Pick settings** on the Rules tab records a group and a builder for each card. It has three settings: Off,
-Shadow and On. Off is the default. `conveyor.sh control rules pick=off`, `pick=shadow` or `pick=on` also sets it.
+Set **Pick settings** to **Off** or **On** on the Rules tab. Off is the default. You can also run
+`conveyor.sh control rules pick=off` or `conveyor.sh control rules pick=on`.
 
-Conveyor picks one time for each card, after the split check and before the build. Each slice of a split issue gets
+With On, Conveyor picks once per card, after the split check and before the build. Each slice of a split issue gets
 its own pick. Fix cards that have no issue get no pick. Code puts the card in a group, and no model is asked:
 
 - **small**, **medium** or **large**: small when the issue is under all the `split` limits in `.conveyor/project.json`.
@@ -1403,12 +1403,11 @@ setting, and the pick says `owner`. Each step line of the card from then on, up 
 `group`, `choice` (model and effort), `by` (`owner` or `auto`) and `mode`. A retry or restart keeps the group.
 
 - **Off**: Conveyor records no pick, and asks the judge nothing.
-- **Shadow**: Conveyor records the pick and the judge's choice of seats (below). The card uses the project's seats.
 - **On**: Conveyor records the pick and uses the judge's seats unless you set them for the issue.
 
 ### The judge's choice of seats
 
-With Shadow or On, Conveyor asks the project's judge one time before each card, as Pick for me does
+With On, Conveyor asks the project's judge one time before each card, as Pick for me does
 ([Settings for one card](#settings-for-one-card)). The judge chooses a model and an effort for the builder, the
 reviewer and the judge of the card. You can set a pick list for each seat: the models that the judge can give the
 seat, each with its own effort range. The judge sees only the models of the list and the efforts in each range.
@@ -2549,11 +2548,12 @@ history and keeps the place of its newest version, which must have the text that
 only from that place, also when that version or an earlier one is deleted from the history. It does not use a clock, so a clock
 on your host that is slow or fast does not change the result. When Conveyor cannot read the whole edit history, or
 the text changed before Conveyor read it, your release and the `Depends on: #N` line still keep the text, but no
-place. Each pick then reads the place again, also after you add your yes: the place is the newest version with the
+place. The issue reader tries again when it updates the queue, also after you add your yes. The place is the newest version with the
 kept text, and no place when a version after it was deleted. Until Conveyor has a place, no line counts. If the
 place stays unknown, release the issue again. When the edit history has more than 100 versions, Conveyor keeps no place and does not read it again, and no
-line counts. When the edit history grows past 100 versions after Conveyor keeps the place, or Conveyor cannot read
-it whole, no line counts, and the run's output says why. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
+line counts. When the edit history grows past 100 versions after Conveyor keeps the place, no line counts.
+If the reader cannot get the history to check an approval, it keeps the saved queue and reports why.
+No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
 each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
 removes a copy of your line, also a copy that was in the text you released, your copies still count while the text has that many copies. When a version after the kept place is deleted
 from the edit history, Conveyor reads it and the next version with text as one save. If only you or the Board saved

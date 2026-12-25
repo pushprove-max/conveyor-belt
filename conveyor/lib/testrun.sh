@@ -20,6 +20,7 @@
 # Only the lines the jq of testfails() acts on reach it, so a log of millions of lines of noise (a loop, a stuck retry)
 # costs it no more than the same output without them: a `== ` line, a result line (`FAIL [`, `ok`, `not ok`, `✔`,
 # `✖`), the `---` of a TAP block (only straight after a result line, as tapyaml reads it) and its `...`, the
+# `failureType: ` line of a failed TAP block and the
 # `expected: ` and `actual: ` lines at the indent of a failed TAP case's block (a bare `expected:` or `actual:` there
 # with the lines below it that are two spaces further in, node's TAP reporter so printing an array or an object's
 # value, and the line after them, which ends the value), a `FAIL: ` line, a stack frame
@@ -70,32 +71,23 @@
 # (wtline()), trimmed and cut to 120 characters. A failed file whose failure names no case (python3 on a unittest
 # file) has at, `<file>:<line>: <text>`, of the first stack after its `== ` line that no case took. So a failure that
 # prints no message of its own (node's assert.ok(false) under TAP: only actual and expected) still shows the assertion.
-testfails() { # <test output file> <exit> [the pack's field of the run's command: test.command]; prints {of, files: [{file, cases: [{name, line, at, expected, actual}], at, fail, output, sec}], timeout, passed, okcases: [{file, cases}], passcases: [{file, cases}], stopped, waiting, ownLimit, notRun, host}
+testfails() { # <test output file> <exit> [the pack's field of the run's command: test.command]; prints {of, files: [{file, cases: [{name, line, at, expected, actual, timedOut}], at, fail, output, sec}], timeout, passed, okcases: [{file, cases}], passcases: [{file, cases}], stopped, waiting, ownLimit, notRun, host}
   local logs=() log cmd='' out own wd=${1%.test} wdr=''
   [ -d "$wd" ] && wd=$(cd "$wd" && pwd) && wdr=$(cd "$wd" && pwd -P) || wd=''
-  # A file's name may have spaces, at its end too, and words may follow it on a line that is not its beginning in the
-  # logs (a duration, the cases run): the file such a line names is the longest of the files it can be that the line's
-  # words begin with. An end can be only of a file begun and not ended: never of a file that is done, whose name the
-  # line may begin with too, and never of a file of another runner's log: a log's end lines are of its own files. A
-  # `== ` line of the output is of the longest of all the run's files: one that names again a file that is done goes
-  # back, and is never the beginning of a later file whose name its name begins with: named() (NAMEDJQ, lib/failat.sh).
   own=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | jq -cRn '[inputs | capture("^conveyor: (?<f>.*\\S) timed out: it ran past its time limit, (?<n>[0-9]+) s, and it was stopped there(; .*)?$") | {key: .f, value: (.n | tonumber)}] | from_entries') || own='{}'; mapfile -t logs < <(testlogs "${1%.test}"); [ ! -d "${1%.test}.testlog" ] || packget "${3:-test.command}" cmd 2>/dev/null || cmd=''
-  # Each log begins on a line of its own: a log that ends without a newline would else join the next log's mark.
-  log=$(for log in "${logs[@]}"; do printf '\n\001\n'; cat "$log" 2>/dev/null; done | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r' | jq -cRn "$NAMEDJQ"'
-    (reduce inputs as $l ({n: null, files: [], order: [], failed: [], open: [], ended: [], notrun: [], host: [], limit: [], waiting: [], sec: {}};
-      . as $s | ([$l | capture("^TESTRUN sec\t(?<f>[^\t]+)\t(?<s>[0-9]+(\\.[0-9]+)?)(\t[0-9]+(\\.[0-9]+)?)?$")][0]) as $sc | ([$l | capture("^== (?<f>.*\\S.*)")][0].f) as $b | ([$l | capture("^-- notrun (?<f>.*\\S.*)")][0].f) as $x | ([$l | capture("^-- timeout (?<f>.*\\S.*)")][0].f) as $lf | ([$l | capture("^TESTRUN host\t(?<f>[^\t]*\\S[^\t]*)\t")][0].f) as $hf | ([$l | capture("^TESTRUN (?<k>wait|start)\t(?<f>.*\\S.*)")][0]) as $w
-      | ([$l | capture("^-- (?<r>ok|FAIL) (?<f>.*\\S.*)") | .f |= (named($s.open[-1]) // (sub("^ +"; "") | named($s.open[-1]) // named($s.order[-1]) // sub(" .*"; "")))][0]) as $e
-      | ([$l | capture("^TESTRUN files=(?<n>[0-9]+)")][0].n) as $n
-      | if $l == "\u0001" then .order += [[]] | .open += [[]] | .ended += [[]] elif $sc then .sec[$sc.f] = ($sc.s | tonumber)
-        elif $b then .files |= (. + [$b] | unique) | (if .order[-1] | index($b) then . else .order[-1] += [$b] end) | .open[-1] += [$b]
-        elif $e then .files |= (. + [$e.f] | unique) | .open[-1] -= [$e.f] | .ended[-1] += [$e.f] | if $e.r == "FAIL" and (.failed | index($e.f) | not) then .failed += [$e.f] else . end
-        elif $w then (if $w.k == "wait" then .waiting |= (. + [$w.f] | unique) else .waiting -= [$w.f] end)
-        elif $x then .notrun |= (. + [$x] | unique) elif $lf then .limit |= (. + [$lf] | unique) elif $hf then .host |= (. + [$hf] | unique) elif $n then .n += ($n | tonumber) else . end) | .failed -= .host | .notrun -= .host)') || return 1
-  out=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | awk '{ k = /== / || /^[[:space:]]*(not ok |ok |✔|✖)/ || /^FAIL \[/ || /^ *[.][.][.]$/ || (/^ *---$/ && prev ~ /^ *(not )?ok /) || /\/[^():]*:[0-9]+:[0-9]+\)?([[:space:]]*[{])?[[:space:]]*$/ || /^[[:space:]]*File "\//; if (py && /^[^[:space:]]/ && !/^Traceback /) { k = 1; py = 0 }; if (/^[[:space:]]*File "\//) py = 1; if (/^FAIL: /) k = 1; if (deep != "") { k = 1; if (index($0, deep) != 1) deep = "" }; if (blk != "" && ($0 == blk "expected:" || $0 == blk "actual:")) { k = 1; deep = blk "  " }; if (blk != "" && index($0, blk) == 1 && substr($0, length(blk) + 1) ~ /^(expected|actual): /) k = 1; if (/^ *[.][.][.]$/) blk = ""; if (/^ *---$/ && prev ~ /^ *not ok /) blk = substr($0, 1, length($0) - 3); prev = $0; if (k) print }' | jq -cRn --arg rc "$2" --arg sec "$(cat "${1%.test}.limit" 2>/dev/null || echo "${TEST_TIMEOUT:-}")" --arg cmd "$cmd" --argjson own "$own" --slurpfile log <(printf '%s' "$log") --slurpfile rec <(cat "${1%.test}.testlog"/results/* 2>/dev/null | jq -cR 'fromjson? // empty') \
+  log=$(testfilelog "${logs[@]}") || return 1
+  out=$(sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | awk '{ k = /== / || /^[[:space:]]*(not ok |ok |✔|✖)/ || /^FAIL \[/ || /^ *[.][.][.]$/ || (/^ *---$/ && prev ~ /^ *(not )?ok /) || /\/[^():]*:[0-9]+:[0-9]+\)?([[:space:]]*[{])?[[:space:]]*$/ || /^[[:space:]]*File "\//; if (py && /^[^[:space:]]/ && !/^Traceback /) { k = 1; py = 0 }; if (/^[[:space:]]*File "\//) py = 1; if (/^FAIL: /) k = 1; if (deep != "") { k = 1; if (index($0, deep) != 1) deep = "" }; if (blk != "" && ($0 ~ /^ *failureType: / || $0 == blk "expected:" || $0 == blk "actual:")) { k = 1; deep = blk "  " }; if (blk != "" && index($0, blk) == 1 && substr($0, length(blk) + 1) ~ /^(expected|actual): /) k = 1; if (/^ *[.][.][.]$/) blk = ""; if (/^ *---$/ && prev ~ /^ *not ok /) blk = substr($0, 1, length($0) - 3); prev = $0; if (k) print }' | jq -cRn --arg rc "$2" --arg sec "$(cat "${1%.test}.limit" 2>/dev/null || echo "${TEST_TIMEOUT:-}")" --arg cmd "$cmd" --argjson own "$own" --slurpfile log <(printf '%s' "$log") --slurpfile rec <(cat "${1%.test}.testlog"/results/* 2>/dev/null | jq -cR 'fromjson? // empty') \
+    --slurpfile late <(cat "${1%.test}.testlog"/cases/timedout/* 2>/dev/null) \
     --arg rx "${FRAMERX:-}" --arg pyrx "${PYFRAMERX:-}" --arg wd "$wd" --arg wdr "$wdr" '$log[0] as $log | '"$NAMEDJQ ${FRAMEJQ:-def frame: null; def pyend(\$l): false;} ${RECJQ:-def recs(\$r; \$l): .;} $(tapjq 2>/dev/null || printf %s 'def tapname: .; def tapyaml: .;')"'
     '"$CUTJQ $(partjq 2>/dev/null || printf %s 'def tapvals: {}; def faillines($fs; $f): {};')"'
     def failcase: [capture("^FAIL \\[(?<c>[^\\]]+)\\]: "), (capture("^\\s*not ok [0-9]+ (- )?(?<c>.*\\S)") | tapname), capture("^\\s*✖ (?<c>.+) \\([0-9.]+ms\\)$")][0].c;
-    (if $log.files == [] and $cmd != "" then $cmd else null end) as $only | (if ($log.failed | length) == 1 then $log.failed[0] else "" end) as $one
+    # Only narrow a file stop to cases when every selected case has a result or a timeout.
+    ($log | .failed += [(.limit - .notrun - .host - .failed)[] as $f
+      | [$late[] | select(.file == $f)] as $stops
+      | ($stops[0].selected // []) as $sel
+      | select($sel != [] and ($sel - [$stops[].case, ($rec[] | select(.file == $f and IN(.result; "ok", "fail")) | .case)]) == [])
+      | $f]) as $log
+    | (if $log.files == [] and $cmd != "" then $cmd else null end) as $only | (if ($log.failed | length) == 1 then $log.failed[0] else "" end) as $one
     | ([inputs] | tapyaml) as $ls | ($log.order | map(length)) as $ns | ($ls | tapvals) as $ea | ($ls | faillines($log.order | flatten; $only)) as $fl
     # $at: of each failing case, [file, line] of the first place a stack after its failure line names in the worktree
     # (FRAMEJQ); a passed case line or a `== ` line of a file of the run (not the `=== ` of an assertion node prints before
@@ -149,16 +141,24 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
       | (if $o and $of then .oks[$of] += [$o] else . end)
       | ($l | failcase) as $c
       | (if $c and ($l | test("^\\s*not ok .*# *(TODO|SKIP)"; "i") | not) then
-          (if $whole | not then [.cur | if . == "" then $one else . end | select(. == "" or IN($log.failed[]))]
+          # Output-only runners: the shell timeout result or the failure type in this TAP block.
+          (($l | test("^FAIL \\[[^\\]]+\\]: timed out after [0-9]+ s \\(.+\\); the case and its process group were stopped$")) or
+           (($l | test("^ *not ok ")) and (($l | match("^ *") | .string + "  ") as $i |
+             $ls[$k+1] == ($i + "---") and $ls[$k+2] == ($i + "failureType: \u0027testTimeoutFailure\u0027")))) as $lateLine
+          | (if $whole | not then [.cur | if . == "" then $one else . end | select(. == "" or IN($log.failed[]))]
            elif all($pre[$k][]; . == 0) then [$only // $one] # $one: a line no `== ` line gives a file is of the one failed file, when there is one; after recs, a case a file has is not also one with no file (issue 1639)
            else .seen as $seen | [range(0; $ns | length) as $r | range(([$ns[$r] - $suf[$k][$r] - 1, 0] | max); $pre[$k][$r]) as $j
              | $seen["\($r) \($j)"] as $t | select(all(range(0; $ns | length); . == $r or $pre[$t + 1][.] + $suf[$k][.] >= $ns[.]))
              | $log.order[$r][$j] | select(IN($log.failed[]))] end) as $own
           | reduce $own[] as $file (.; (if any(.files[]; .file == $file) then . else .files += [{file: $file, cases: []}] end)
-            | .files |= map(if .file == $file and (any(.cases[]; .name == $c) | not) and ($c == $file or ($c | endswith("/" + $file)) or ($file | endswith("/" + $c)) | not) then .cases += [{name: $c, line: ($l | sub("^\\s+"; "") | cut)}] else . end))
+            | .files |= map(if .file == $file and (any(.cases[]; .name == $c) | not) and ($c == $file or ($c | endswith("/" + $file)) or ($file | endswith("/" + $c)) | not) then .cases += [{name: $c, line: ($l | sub("^\\s+"; "") | cut)} + (if $lateLine then {timedOut:true} else {} end)] else . end))
         else . end)
       | reduce $hs[$k][] as [$r, $i] (.; .seen["\($r) \($i)"] = $k | if $i > .at[$r] then .cur = $log.order[$r][$i] | .at[$r] = $i else . end))
-    | recs($rec; $log) | .files |= ([.[] | select(.file != "") | .cases[].name] as $fc | map(if .file == "" then .cases |= map(select(IN(.name; $fc[]) | not)) else . end) | map(select(.file != "" or .cases != []))) | (($log.open | flatten) - $log.notrun - $log.host) as $open | ([range(0; $log.open | length) as $r | $log.open[$r][] | select(. as $f | any(range(0; $log.ended | length); . != $r and IN($log.ended[.][]; $f)))] - $log.limit) as $shut | ($log.files - $log.failed - ($open - $shut) - $log.notrun - $log.host) as $passed | .files as $fs
+    | recs($rec; $log)
+    | .files |= map(.file as $f | [$late[] | select(.file == $f) | .case | strings | select(length > 0)] as $names
+        | .cases |= (map(if .name | IN($names[]) then .timedOut = true else . end)
+          + [($names - [.[].name])[] | {name:., line:"ran out of time", timedOut:true}]))
+    | .files |= ([.[] | select(.file != "") | .cases[].name] as $fc | map(if .file == "" then .cases |= map(select(IN(.name; $fc[]) | not)) else . end) | map(select(.file != "" or .cases != []))) | (($log.open | flatten) - $log.notrun - $log.host) as $open | ([range(0; $log.open | length) as $r | $log.open[$r][] | select(. as $f | any(range(0; $log.ended | length); . != $r and IN($log.ended[.][]; $f)))] - $log.limit) as $shut | ($log.files - $log.failed - ($open - $shut) - $log.notrun - $log.host) as $passed | .files as $fs
     | {of: ($log.n // ($log.files | length | if . == 0 then null else . end)),
        files: (.files | map((.cases |= map(. + (if $at[.name] then {at: $at[.name]} else {} end) + ($ea[.name] // {}))) + (if .cases == [] and $fat[.file] then {at: $fat[.file]} else {} end) + (if .cases == [] and $fl[.file] then {fail: $fl[.file]} else {} end) + (if $log.sec[.file] then {sec: $log.sec[.file]} else {} end))),
        timeout: (if $rc == "124" then ($only // ($open - $shut - $log.waiting | last)) as $tf | {sec: (if $tf and ($log.limit | index($tf)) then $own[$tf] else null end // ($sec | tonumber? // $sec)), file: $tf} else null end),
@@ -174,6 +174,27 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
 # the output's lines gave it, each failure with its line of the output when it has one. With no RECJQ (no globals of
 # this file) the records are not read.
 RECJQ='def recs($rec; $log): [$rec[] | objects | select((.case | type) == "string" and IN(.file; $log.files[]) and IN(.result; "ok", "fail"))] as $rd | reduce ([$rd[].file] | unique)[] as $f (.; .oks[$f] = [$rd[] | select(.file == $f and .result == "ok") | .case] | [.files[].cases[]] as $tc | .files |= map(if .file == $f then .cases = ([$rd[] | select(.file == $f and .result == "fail") | .case] | unique | map(. as $c | {name: $c, line: ([$tc[] | select(.name == $c) | .line][0] // "FAIL [\($c)]: its record says it failed")})) else . end));'
+
+testfilelog() { # <runner logs...>
+  local log
+  # A file's name may have spaces, at its end too, and words may follow it on a line that is not its beginning in the
+  # logs (a duration, the cases run): the file such a line names is the longest of the files it can be that the line's
+  # words begin with. An end can be only of a file begun and not ended: never of a file that is done, whose name the
+  # line may begin with too, and never of a file of another runner's log: a log's end lines are of its own files. A
+  # `== ` line of the output is of the longest of all the run's files: one that names again a file that is done goes
+  # back, and is never the beginning of a later file whose name its name begins with: named() (NAMEDJQ, lib/failat.sh).
+  # Each log begins on a line of its own: a log that ends without a newline would else join the next log's mark.
+  for log in "$@"; do printf '\n\001\n'; cat "$log" 2>/dev/null; done | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r' | jq -cRn "$NAMEDJQ"'
+    (reduce inputs as $l ({n: null, files: [], order: [], failed: [], open: [], ended: [], notrun: [], host: [], limit: [], waiting: [], sec: {}};
+      . as $s | ([$l | capture("^TESTRUN sec\t(?<f>[^\t]+)\t(?<s>[0-9]+(\\.[0-9]+)?)(\t[0-9]+(\\.[0-9]+)?)?$")][0]) as $sc | ([$l | capture("^== (?<f>.*\\S.*)")][0].f) as $b | ([$l | capture("^-- notrun (?<f>.*\\S.*)")][0].f) as $x | ([$l | capture("^-- timeout (?<f>.*\\S.*)")][0].f) as $lf | ([$l | capture("^TESTRUN host\t(?<f>[^\t]*\\S[^\t]*)\t")][0].f) as $hf | ([$l | capture("^TESTRUN (?<k>wait|start)\t(?<f>.*\\S.*)")][0]) as $w
+      | ([$l | capture("^-- (?<r>ok|FAIL) (?<f>.*\\S.*)") | .f |= (named($s.open[-1]) // (sub("^ +"; "") | named($s.open[-1]) // named($s.order[-1]) // sub(" .*"; "")))][0]) as $e
+      | ([$l | capture("^TESTRUN files=(?<n>[0-9]+)")][0].n) as $n
+      | if $l == "\u0001" then .order += [[]] | .open += [[]] | .ended += [[]] elif $sc then .sec[$sc.f] = ($sc.s | tonumber)
+        elif $b then .files |= (. + [$b] | unique) | (if .order[-1] | index($b) then . else .order[-1] += [$b] end) | .open[-1] += [$b]
+        elif $e then .files |= (. + [$e.f] | unique) | .open[-1] -= [$e.f] | .ended[-1] += [$e.f] | if $e.r == "FAIL" and (.failed | index($e.f) | not) then .failed += [$e.f] else . end
+        elif $w then (if $w.k == "wait" then .waiting |= (. + [$w.f] | unique) else .waiting -= [$w.f] end)
+        elif $x then .notrun |= (. + [$x] | unique) elif $lf then .limit |= (. + [$lf] | unique) elif $hf then .host |= (. + [$hf] | unique) elif $n then .n += ($n | tonumber) else . end) | .failed -= .host | .notrun -= .host)'
+}
 
 # A test output that is no run's (the loop's own words for why nothing ran): the logs and times of the run before are not its.
 norun() { rm -rf "$1.testlog" "$1.first" "$1.testlist" "$1.noresult" "$1.zerocase" "$1.uncovered"; TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; printf '%s\n' "$2" > "$1.test"; } # <worktree> <text>

@@ -295,9 +295,9 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
-        return self._control_reply(action, args, user, said, run, results)
+        return self._control_reply(action, args, user, said, run, results, body.get('repo'))
 
-    def _control_reply(self, action, args, user, said, run, results):
+    def _control_reply(self, action, args, user, said, run, results, repo):
         # Compare's answer is the whole comparison (totals, the tasks, each flipped task's facts); a Start's and a check's
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
@@ -322,7 +322,7 @@ class Handler(_pages.Pages, _term.Terms, _projects.Projects, _plans.Plans, _upda
         # the change; the Board keeps the answer until such a snapshot comes.
         answered = {'X-Answered-At': str(math.ceil(time.time()))}
         try:  # the ruling row names the Board user who did it, as /answer's does
-            _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user)
+            _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user, repo=repo)
         except OSError:
             return self.reply(500, f'{said}; ruling NOT logged', answered)
         if results is not None:

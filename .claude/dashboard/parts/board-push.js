@@ -656,10 +656,10 @@
   // pressing one filters the page to the issues it counts (S.count, counted()), pressing All or the active bucket shows
   // all again. A bucket of 0 is disabled (tilesOf). Numbers reflect the snapshot plus holds and releases made on the
   // Board since (countNow), regardless of other active filters. With no split known the chip hides and splitNote() says why.
-  const COUNTS = [
+  const counts = () => [
     ['count', 'All', 'open'],
     ['queued', 'Up Next', 'queued'],
-    ['you', 'Held by you', 'held by you'],
+    ...Object.entries(SHARED.holdTitles).map(([key, title]) => [key, title, title.toLowerCase()]),
     ['labelOrRule', 'Held by a label or skipped by a rule', 'held by a label or skipped by a rule'],
     ['belt', 'On the belt', 'on the belt'],
   ];
@@ -667,7 +667,7 @@
   // Show button does, so the issues it counts show.
   const pickCount = (k) => {
     S.count = k; draw();
-    const el = k === 'you' || k === 'labelOrRule' ? elOf(PART) : null, fold = el && el.querySelector('.board-col[data-col="held"]:not(.open) .board-fold');
+    const el = Object.hasOwn(SHARED.holdTitles, k) || k === 'labelOrRule' ? elOf(PART) : null, fold = el && el.querySelector('.board-col[data-col="held"]:not(.open) .board-fold');
     if (fold) fold.click();
   };
   const pressed = () => (S.count && S.d.open && typeof S.d.open === 'object' && S.d.open.split ? S.count : null);
@@ -715,7 +715,7 @@
       }
       return;
     }
-    const raw = unshaped(), activeKey = pressed(), cur = COUNTS.find(([k]) => k === activeKey) || COUNTS[0];
+    const raw = unshaped(), activeKey = pressed(), options = counts(), cur = options.find(([k]) => k === activeKey) || options[0];
     const n = cur[0] === 'count' ? o.count : countNow(cur[0], raw);
     S.statusWrap.hidden = false;
     S.statusBtn.classList.toggle('is-active', Boolean(activeKey));
@@ -764,33 +764,33 @@
   }
   let countsOf = null, countsBy = new Map();  // countMap() of the open part last read (S.d.open)
   const countBy = () => { if (countsOf !== S.d.open) { countsOf = S.d.open; countsBy = countMap(countsOf); } return countsBy; };
-  // The count issue x of column col is in: the snapshot's count while x is in that count's column. An issue that a hold
-  // or a release on the Board moved between Held and Queue since (its column is the control reply's) is in the count of
-  // the column it is in now, until the next snapshot says: queued in Queue, held by you in Held (the owner's own hold).
-  // Else none.
-  const MOVED_TO = { queue: 'queued', held: 'you' };
+  // Use the visible hold origin even when the snapshot counts a split on the belt or a second reason under labels.
   const countOf = (col, x) => {
+    if (col === 'held') {
+      const hold = SHARED.holdGroup(x);
+      if (hold) return hold;
+    }
     const k = countBy().get(x.issue), from = COUNT_COL.get(k);
     if (from === col) return k;
-    return from === 'held' || from === 'queue' ? MOVED_TO[col] : undefined;
+    return from === 'held' && col === 'queue' ? 'queued' : undefined;
   };
-  // How many open issues count k of the split holds now: the snapshot's number, with each issue of Held or Queue in raw
-  // (unshaped) that a hold or a release on the Board moved (countOf) taken from the count it was in and put in the one it
-  // is in now. A number the snapshot does not give stays as it is.
+  // Count hold origins from the unfiltered rows. Adjust the other snapshot totals for rows that changed groups.
   const countNow = (k, raw) => {
-    const n = S.d.open.split[k], seen = new Set();
+    const origin = Object.hasOwn(SHARED.holdTitles, k);
+    const n = origin ? 0 : S.d.open.split[k], seen = new Set();
     if (num(n) === null) return n;
     let d = 0;
     ['held', 'queue'].forEach((col) => issues(raw[col]).forEach((x) => {
       if (!isObj(x) || seen.has(x.issue)) return;
       seen.add(x.issue);
       const was = countBy().get(x.issue), now = countOf(col, x);
-      if (was !== now && now !== undefined) d += (now === k) - (was === k);
+      if (origin) d += Number(now === k);
+      else if (was !== now && now !== undefined) d += (now === k) - (was === k);
     }));
     return n + d;
   };
   // Status filter buckets for fillStatusPop(), as data: {k, label, n, active, pressed}.
-  const tilesOf = (raw) => COUNTS.map(([k, label]) => {
+  const tilesOf = (raw) => counts().map(([k, label]) => {
     const n = k === 'count' ? S.d.open.count : countNow(k, raw);
     return { k, label, n, active: num(n) > 0, pressed: k === 'count' ? !S.count : S.count === k };
   });
@@ -805,22 +805,22 @@
   // drawer. Its Show its card carries the card as the drawer shows it (data-card): a card that changed changes the
   // button, so the row kept through a redraw (rows()) gets a new one, which opens the card now.
   function countLine() {
-    const k = pressed(), c = COUNTS.find(([x]) => x === k);
+    const k = pressed(), c = counts().find(([x]) => x === k);
     if (!c) return [];
     const h = S.ctx.h, p = h('p', 'board-from board-count-line');
     p.dataset.figure = 'count-line';
     p.append(`Showing ${countNow(k, unshaped())} ${c[2]} `,button('Show all', 'btn-quiet', 'count-all', 'Show every open issue', () => pickCount(null)));
     if (k !== 'belt') return [p];
-    const xs = shape('belt', issues(S.d.open.issues).filter((x) => x && countBy().get(x.issue) === 'belt'));
+    const raw = unshaped(), held = new Set(issues(raw.held).filter(SHARED.holdGroup).map((x) => x.issue));
+    const xs = shape('belt', issues(S.d.open.issues).filter((x) => x && !held.has(x.issue) && countBy().get(x.issue) === 'belt'));
     if (!xs || !xs.length) return [p];
-    const raw = unshaped(), ul = h('ul', 'board-parent-parts board-count-belt');
+    const ul = h('ul', 'board-parent-parts board-count-belt');
     ul.setAttribute('aria-label', 'On the belt');
     ul.append(...xs.map((x) => {
       const st = partState(`#${x.issue}`, [], raw), li = h('li', 'board-part'), open = drawerButton(st);
       li.dataset.issue = String(x.issue); li.dataset.state = st.state;
       if (open) open.dataset.card = JSON.stringify(st.card);
-      const split = issues(st.card?.reasons).some((r) => r?.kind === 'split');
-      li.append(S.ctx.issueLink(x), window.DASH_APP.text.fill(h('span', 'board-part-title'), x.title || 'untitled', null, new Set(), 'title'), split ? SHARED.splitChip(st.card, 'quiet') : partChip(st), ...(open ? [open] : []));
+      li.append(S.ctx.issueLink(x), window.DASH_APP.text.fill(h('span', 'board-part-title'), x.title || 'untitled', null, new Set(), 'title'), partChip(st), ...(open ? [open] : []));
       return li;
     }));
     return [p, ul];

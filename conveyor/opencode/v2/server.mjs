@@ -10,12 +10,11 @@
 // settings covers is allowed with no spawn of guard.sh (unguarded, ../screen.mjs). A tool this file does not map to
 // one of Claude's is refused, as is any call that goes to guard.sh when the guards cannot run (a settings file
 // unguarded() cannot read sends the call to guard.sh, which refuses it).
-import { abs, patchcalls, screen, unguarded } from "../screen.mjs"
+import { abs, laneTool, patchcalls, screen, unguarded } from "../screen.mjs"
 
 // OpenCode 2.x's tools by Claude's name for them, each with the input a Claude hook reads (a path made absolute from
 // the worktree). patch (2.x's apply_patch, the same patch text) is screened file by file below (patchcalls,
-// ../screen.mjs). subagent, question, skill, the media, session, worktree, automation and MCP tools are not here: a
-// card session runs no subagent and asks nobody, and the rest are refused.
+// ../screen.mjs). laneTool adds subagent, todowrite and todoread only in a research lane.
 const TOOLS = {
   shell: ["Bash", (a) => ({ command: a.command, timeout: a.timeout, run_in_background: a.background === true })],
   edit: ["Edit", (a, d) => ({ file_path: abs(d, a.path), old_string: a.oldString, new_string: a.newString, replace_all: a.replaceAll === true })],
@@ -31,17 +30,20 @@ const TOOLS = {
 // The worktree is the one the engine names (CONVEYOR_PROJECT_DIR or CLAUDE_PROJECT_DIR), else OpenCode's folder.
 function before(call) {
   const dir = process.env.CONVEYOR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd()
-  const tool = call && call.tool, map = TOOLS[tool]
-  if (!map && tool !== "patch") throw new Error(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}, patch): refused`)
+  const tool = call && call.tool
   const settings = process.env.CONVEYOR_GUARD_SETTINGS
-  if (!settings) throw new Error("conveyor: no card settings file is named (CONVEYOR_GUARD_SETTINGS), so no guard can run: refused")
+  if (!settings) throw new Error("conveyor: no guard settings file is named (CONVEYOR_GUARD_SETTINGS), so no guard can run: refused")
   const input = (call && call.input) || {}
-  if (!map) {
+  if (tool === "patch") {
     // Every file of the patch is screened; one refused refuses the patch, and a rewrite cannot be put back into it.
     for (const [t, i] of patchcalls(input.patchText, dir))
-      if (screen(settings, dir, dir, call.sessionID, t, i)) throw new Error(`conveyor: a card guard rewrote the ${t} of ${i.file_path} in this patch call, and only a command's rewrite can be applied here: refused`)
+      if (screen(settings, dir, dir, call.sessionID, t, i)) throw new Error(`conveyor: a guard rewrote the ${t} of ${i.file_path} in this patch call, and only a command's rewrite can be applied here: refused`)
     return
   }
+  const map = TOOLS[tool] ?? laneTool(settings, tool, {
+    subagent: "Agent", todowrite: "TodoWrite", todoread: "TodoRead",
+  })
+  if (!map) throw new Error(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}, patch): refused`)
   // A command run in another folder (shell's workdir) is screened from that folder, as Claude Code's cwd.
   const cwd = map[0] === "Bash" && typeof input.workdir === "string" && input.workdir !== "" ? abs(dir, input.workdir) : dir
   const mapped = map[1](input, dir)
@@ -51,7 +53,7 @@ function before(call) {
   if (!rewrite) return
   // Only a command's rewrite can be put back into OpenCode's call as it was meant; any other is refused.
   if (map[0] === "Bash" && typeof rewrite.command === "string") call.input = { ...input, command: rewrite.command }
-  else throw new Error(`conveyor: a card guard rewrote this ${tool} call, and only a command's rewrite can be applied here: refused`)
+  else throw new Error(`conveyor: a guard rewrote this ${tool} call, and only a command's rewrite can be applied here: refused`)
 }
 
 // One default export, {id, setup}: the shape OpenCode 2.x's loader takes as a server plugin.

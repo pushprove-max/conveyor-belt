@@ -1,10 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, $, LIST, read } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+// jsdom does not paint keyboard outlines or measure the prose column.
+test('invalid brief borders leave the keyboard ring visible and embedded prose stays readable', () => {
+  assert.equal(cssRule(':focus-visible').outline, '2px solid var(--focus)');
+  assert.equal(cssRule('.composer-textarea:focus').outline, undefined);
+  const invalid = cssRule('.composer-textarea.is-invalid');
+  assert.equal(invalid.outline, undefined);
+  assert.equal(invalid['border-color'], 'var(--bad)');
+  const prose = cssRule('.plan-md');
+  assert.equal(prose['font-size'], 'var(--fs-md)');
+  assert.equal(prose['max-inline-size'], '74ch');
+  assert.equal(cssRule('h3.plan-md-h')['font-size'], 'var(--fs-lg)', '## sections must stand out above ### subsections');
+  for (const level of [4, 5, 6]) {
+    assert.equal(cssRule(`h${level}.plan-md-h`)['font-size'], prose['font-size'], 'shifted headings must not shrink below prose');
+  }
+});
 const key = (w, k) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 const dest = (w) => w.document.documentElement.dataset.ctDest;
 const dockShown = (w) => !$(w, '#action-dock').hidden;
@@ -478,6 +494,7 @@ test('a capped plan opens a blank draft without starting another paid run', asyn
     const start = $(w, '#plan-at-cap');
     assert.equal(start.textContent, 'New plan');
     start.click();
+    assert.ok($(w, 'details[open] #plan-brief'), 'New plan at the cost limit must reveal the form');
     assert.equal($(w, '#plan-brief').value, '');
   assert.deepEqual(w.planPosts, []);
 });
@@ -502,6 +519,7 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
 // A selected issue must survive navigation and count towards the brief limit.
 test('Back keeps the source and brief while Discard clears them without sending a plan', async () => {
   const w = await page('?tab=plan');
+  assert.ok($(w, 'section.new-plan #plan-brief'), 'the first brief needs no disclosure');
   w.issues = [{ number: 81, title: 'Keep the queue filter' }];
   $(w, '#plan-src-issue').click();
   await settle();
@@ -887,6 +905,10 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   await settle(); await settle();
   assert.equal($(w, '#plan-brief').getAttribute('aria-label'), 'Plan brief');
   assert.match($(w, '#plan-brief').placeholder, /plan brief/i);
+  const composer = () => $(w, '#plan-brief').closest('details');
+  assert.equal(composer().open, false, 'an empty composer must not push saved plans down');
+  $(w, '#plan-new').click();
+  assert.equal(composer().open, true);
   assert.equal($(w, '#plan-start').disabled, true, 'Start Planning disabled while New Idea brief is blank');
   assert.match($(w, '#plan-start').title, /plan brief/i);
   type(w, '#plan-brief', '   \n ');
@@ -896,19 +918,27 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   const cardActs = [...$(w, '.saved-card .card-icon-acts').querySelectorAll('button')].map((b) => b.textContent);
   assert.deepEqual(cardActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
   $(w, `#plan-resume-${PLAN.id}`).click();
-  const headerActs = [...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent);
-  assert.deepEqual(headerActs, ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
+  const headerActs = () => {
+    assert.ok($(w, '#plan-header-more-panel').hidden);
+    $(w, '#plan-header-more').click();
+    assert.equal($(w, '#plan-header-more-panel').hidden, false);
+    return [...$(w, '#plan-header-more-panel').querySelectorAll('button')].map((b) => b.textContent);
+  };
+  assert.deepEqual(headerActs(), ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
   // Archive and Unarchive work directly from the open-plan header.
   $(w, `#plan-archive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/archive`, { repo: 'sample', rev: 1 }]]);
-  assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
+  assert.deepEqual(headerActs(),
     ['Rename', 'Move to…', 'Duplicate', 'Unarchive', 'Delete']);
   $(w, `#plan-unarchive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/unarchive`, { repo: 'sample', rev: 2 }]]);
-  assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
+  assert.deepEqual(headerActs(),
     ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
+  $(w, '#plan-back').click();
+  assert.ok(composer().open, 'returning to a typed draft must reveal it');
+  assert.equal($(w, '#plan-brief').value, 'Unify empty states');
 });
 
 // Bug it catches: after POST api/plans returns 202 and before reread() resolves, Plan flashed "No plan open yet"
@@ -1454,7 +1484,7 @@ test('loaded GitHub issue body renders formatted Markdown safely in #gh-sel-body
   const body = $(w, '#gh-sel-body');
   assert.equal(body.tagName, 'DIV');
   assert.ok(body.classList.contains('plan-md'));
-  assert.equal(body.querySelector('h2.plan-md-h').textContent, 'Summary');
+  assert.equal(body.querySelector('h3.plan-md-h').textContent, 'Summary');
   assert.equal(body.querySelector('blockquote strong').textContent, 'bold');
   assert.equal(body.querySelector('blockquote del').textContent, 'old');
   assert.equal(body.querySelector('input.plan-md-check').checked, true);

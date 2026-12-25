@@ -19,6 +19,7 @@ case "$name $*" in
   "codex debug models") echo '{"models":[{"slug":"gpt-6.2-sol"}]}'; exit 0 ;;
   "claude -p --input-format stream-json "*) echo '{"type":"control_response","response":{"request_id":"1","response":{"models":[{"resolvedModel":"m"}]}}}'; exit 0 ;;
   "opencode models") echo p/model; exit 0 ;;
+  "opencode --auto") cd "$ASK_LINK" && exec bash -c "$ASK_WRAPPED" ;;
   "agy models") echo gemini-4-neon-high; exit 0 ;;
 esac
 if [ "$name" = claude ] && [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
@@ -35,6 +36,25 @@ if [ "$name" = codex ] && [ "$*" = 'features list' ]; then exit 0; fi
 if [ "$name" = opencode ] && [ "${1:-}" = --version ]; then echo 'opencode v2.4.4'; exit 0; fi
 if [ "$name" = opencode ] && [ "$*" = 'run --help' ]; then printf '%s\n' '  --standalone' '  --archived'; exit 0; fi
 prompt=$(cat)
+if [ -n "${ASK_LINK:-}" ]; then
+  # A serial broker deadlocks here. No sleeps or assumptions about which CLI starts first.
+  case $name in
+    claude) read -r _ < "$STUB/ready" ;;
+    codex) echo ready > "$STUB/ready" ;;
+    agy)
+      # find does not descend into a symlink given as its starting folder.
+      root=$(jq -er '.message.content | split("\n")[0] | capture("^The project is in (?<path>.*)[.] Read files there[.]$").path' <<<"$prompt")
+      [ "$root" -ef "$ASK_LINK" ] && [[ " $* " != *" --add-dir "* ]] || exit 1
+      find "$root" -name a.txt | grep -Fx "$root/a.txt" >/dev/null || exit 1
+      hook=$(jq -er '.[].PreToolUse[].hooks[].command' .agents/hooks.json)
+      for call in "$(jq -cn --arg p "$ASK_LINK/a.txt" '{toolCall:{name:"read_file",args:{Path:$p}}}')" \
+        "$(jq -cn --arg d "$ASK_LINK" '{toolCall:{name:"run_command",args:{Cwd:$d,CommandLine:"ls a.txt"}}}')"; do
+        answer=$(bash -c "$hook" <<<"$call")
+        [ "$answer" = '{"decision":"auto_approve"}' ] || { echo "$hook refused or rewrote $call: $answer" >&2; exit 1; }
+      done ;;
+  esac
+  [ "$XDG_CONFIG_HOME" = "$ASK_HOME" ] && [ -z "${CONVEYOR_GUARD_SETTINGS:-}" ] || exit 1
+fi
 python3 -I -c '
 import json, os, sys
 name, rec, prompt = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -199,16 +219,16 @@ t_researchaskclis() {
     and .prompt == "review oc"' "$STUB/ask-opencode.json" >/dev/null \
     || fail "opencode wrong read-only config: $(cat "$STUB/ask-opencode.json")"
 
-  # 4. Antigravity: suffixed model omits --effort, runs --sandbox with --add-dir $wt without creating $wt/.agents.
+  # 4. Antigravity: adding the worktree as a workspace also loads the lane hook.
   out=$(cd "$w" && PATH=$STUB/ask-bin:$PATH ASK_REPLY='agy ok' \
     bash "$SRC/lanes/research-ask" --cli antigravity --model gemini-4-neon-high <<<'review agy' 2>"$STUB/a.err") \
     || fail "antigravity ask failed: $(cat "$STUB/a.err")"
   [ "$out" = 'agy ok' ] && [ ! -e "$w/.agents" ] || fail "antigravity answer wrong or touched worktree: $out"
-  jq -e --arg w "$(cd "$w" && pwd -P)" '.args as $a | ($a | index("--sandbox") != null)
-    and ($a | index("--add-dir") as $i | $i != null and $a[$i+1] == $w)
+  jq -e '.args as $a | ($a | index("--sandbox") != null)
+    and ($a | index("--add-dir") == null)
     and ($a | index("--model") as $i | $i != null and $a[$i+1] == "gemini-4-neon-high")
     and ($a | index("--effort") == null)
-    and (.prompt | fromjson | .message.content == "review agy")' "$STUB/ask-agy.json" >/dev/null \
+    and (.prompt | fromjson | .message.content | endswith("\n\nreview agy"))' "$STUB/ask-agy.json" >/dev/null \
     || fail "antigravity wrong read-only argv: $(cat "$STUB/ask-agy.json")"
 
   # 5. Non-zero exit code and stderr are forwarded faithfully.
@@ -227,7 +247,7 @@ t_researchaskclis() {
   chmod u+w "$w" "$w/a.txt"
 }
 
-# Verify research.sh guard() allowlists $HERE/research-ask, denies reports/research/research-ask and mutating git, and start() documents it.
+# Check research-ask routing, tracked Write refusal and start instructions.
 researchask_check_guard() { # <worktree> <lane dir>
   local w=$1 ld=$2 ver raq out wrapped
   ver=$T/$CASE/ver; mkdir -p "$ver/conveyor/lanes" "$ver/conveyor/lib"
@@ -242,21 +262,18 @@ researchask_check_guard() { # <worktree> <lane dir>
     bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex --model cx-rev <<<'ok'" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")
   wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command // empty' <<<"$out") || fail "codex guard did not allow/wrap research-ask: $out"
   [[ $wrapped == *"research-bash"* ]] || fail "codex guard did not wrap research-ask in research-bash: $wrapped"
-  for out in \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" '{cwd:$d,tool_name:"Bash",tool_input:{command:"reports/research/research-ask --cli codex"}}')")" \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg c "$raq --cli codex <<<'ok'; git commit -m x" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')")" \
-    "$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")"; do
-    jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed forbidden action: $out"
-  done
+  out=$(CLAUDE_CODE_SHELL=$ver/conveyor/lanes/research-bash CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
+    bash "$ver/conveyor/lanes/research.sh" guard <<<"$(jq -cn --arg d "$w" --arg f "$w/a.txt" '{cwd:$d,tool_name:"Write",tool_input:{file_path:$f,content:"x"}}')")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "guard allowed Write to $w/a.txt: $out"
   out=$(CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_REPORTS=$w/reports/research CONVEYOR_RESEARCH_DIR=$ld \
     bash "$ver/conveyor/lanes/research.sh" start <<<'{"source":"compact"}')
-  [[ $out == *"research-ask"* && $out == *"conveyor.sh lane ask"* && $out != *"Bash runs in a sandbox"* && $out != *"Bash has no network"* ]] \
+  [[ $out == *"research-ask"* && $out == *"in parallel"* && $out == *"conveyor.sh lane ask"* && $out != *"Bash runs in a sandbox"* && $out != *"Bash has no network"* ]] \
     || fail "start() missing research-ask docs or leaked sandbox wording: $out"
 }
 
 # Bug caught (#3880 slice 1): research-ask must run outside research-bash over the fd 7/6 broker alongside
-# research-file (held-issue filing and --tell unchanged), conveyor.sh lane ask must not create state files, and
-# research.sh writable()/guard()/start() must allowlist only $HERE/research-ask while keeping a-w, git, and report guards.
+# research-file (held-issue filing and --tell unchanged), conveyor.sh lane ask must not create state files,
+# and the guard must route research-ask through the sandbox while protecting tracked files.
 t_researchaskbroker() {
   local w ld bin f calls startf out wake pin=9234567890123456789012345678901234567890 tmp pd
   setup '[]'
@@ -334,4 +351,74 @@ EOF
 
   researchask_check_guard "$w" "$ld"
   chmod u+w "$w" "$w/a.txt"
+}
+
+# Shared pipes mixed replies or serialized asks. A second workspace also ran the lane hook on linked paths.
+t_researchaskparallel() {
+  local w G lane target model cmd out wrapped pin=4234567890123456789012345678901234567890
+  setup '[]'
+  researchask_stubs
+  . "$SRC/tests/helpers/research.sh"
+  local -x XDG_DATA_HOME=$STUB/data
+  researchver "$XDG_DATA_HOME/conveyor/versions/$pin"
+  tune --arg pin "$pin" '.plugin = {commit:$pin} | .lanes.research = {cli:"opencode", model:"opencode:p/model", effort:"high"}'
+  G=$STUB/ask-bin
+  w=$R-research
+  git -C "$R" worktree add -q --detach "$w" HEAD || fail "worktree add failed"
+  local -x ASK_LINK=$STUB/link ASK_HOME=$XDG_CONFIG_HOME TMPDIR=$STUB/tmp PATH=$G:$STUB/sandbox:$PATH
+  local -x CONVEYOR_RESEARCH_REPORTS=$ASK_LINK/reports/research CONVEYOR_RESEARCH_DIR=$ST/lanes/research
+  local -x CLAUDE_CODE_SHELL=$SRC/lanes/research-bash CONVEYOR_RESEARCH_CLI
+  ln -s "$w" "$ASK_LINK" && mkfifo "$STUB/ready" &&
+    mkdir -p "$CONVEYOR_RESEARCH_REPORTS" "$CONVEYOR_RESEARCH_DIR" "$TMPDIR" "$w/.agents" || fail "linked lane"
+  echo '*' > "$CONVEYOR_RESEARCH_REPORTS/.gitignore"
+  echo '{"lane":{}}' > "$w/.agents/hooks.json"
+  for lane in claude codex antigravity opencode; do
+    CONVEYOR_RESEARCH_CLI=$lane
+    cmd=''
+    for target in claude codex opencode antigravity; do
+      case $target in
+        claude) model=m ;;
+        codex) model=cx-rev ;;
+        opencode) model=opencode:p/model ;;
+        antigravity) model=gemini-4-neon-high ;;
+      esac
+      cmd+="$(printf '%q --cli %s --model %s <<<review >%q &' "$SRC/lanes/research-ask" "$target" "$model" "$TMPDIR/$lane-$target") "
+    done
+    cmd+='wait'
+    out=$(bash "$SRC/lanes/research.sh" guard <<<"$(jq -cn --arg d "$ASK_LINK" --arg c "$cmd" '{cwd:$d,tool_name:"Bash",tool_input:{command:$c}}')") || fail "$lane guard: $cmd"
+    if [ "$lane" = claude ]; then
+      [ -z "$out" ] || fail "$lane refused $cmd: $out"
+      wrapped="$(printf '%q -c %q' "$CLAUDE_CODE_SHELL" "$cmd")"
+    else
+      wrapped=$(jq -er '.hookSpecificOutput.updatedInput.command' <<<"$out") || fail "$lane refused $cmd: $out"
+    fi
+    if [ "$lane" = opencode ]; then
+      # Only the real launch can show that asks recover the host config from OpenCode's private home.
+      ASK_WRAPPED=$wrapped loop lane research exec --cli opencode || fail "OpenCode lane parallel asks"
+    else
+      (cd "$ASK_LINK" && timeout "$(loadlimit 30)" bash -c "$wrapped") || fail "$lane parallel asks: $wrapped"
+    fi
+    for target in claude codex opencode antigravity; do
+      [ "$(cat "$TMPDIR/$lane-$target")" = "${target/antigravity/agy} review ok" ] || fail "$lane to $target: missing or mixed reply"
+    done
+  done
+  grep -qxF '{"lane":{}}' "$w/.agents/hooks.json" || fail "ask replaced the lane hook"
+
+  # Leave a request pending when the shell exits. An inherited stderr holds the caller's pipe open.
+  python3 -IS - "$(loadlimit 10)" <<'PY' || fail "pending ask held the lane shell's output open"
+import os, socket, subprocess, sys
+
+send = """import os, socket
+channel = socket.socket(fileno=int(os.environ["CONVEYOR_ASK_FD"]))
+socket.send_fds(channel, [b"?"], [0])
+"""
+client, server = socket.socketpair()
+with client, server:
+    subprocess.run([os.environ["CLAUDE_CODE_SHELL"], "-c", 'exec python3 -IS -c "$1"', "bash", send],
+                   cwd=os.environ["ASK_LINK"], stdin=server, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                   check=True, timeout=int(sys.argv[1]))
+    server.close()
+    client.sendall(b'{"ask":{"check":true}}\n')
+    assert b"research-ask ready" in client.makefile("rb").readline()
+PY
 }

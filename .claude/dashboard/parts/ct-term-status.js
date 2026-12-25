@@ -52,7 +52,45 @@
     return null;
   }
 
+  function resolveSessionAgentStatus(session, entry, effStatus) {
+    if (session.dead || (effStatus !== 'idle' && effStatus !== 'connected')) return null;
+    const live = effStatus === 'connected' && entry && entry.programStatus;
+    if (live && PROGRAM_STATUS_STATES.has(live.state)) {
+      const state = live.state === 'blocked' ? 'waiting' : live.state === 'done' ? 'idle' : live.state;
+      return { ...live, state };
+    }
+    const state = session.agentState;
+    if (!['idle', 'working', 'waiting'].includes(state)) return null;
+    return { state, label: sanitizeProgramLabel(session.agentDetail) };
+  }
+
+  function sessionActivity(sessions, tabs) {
+    const waitingSessions = [];
+    const attached = [];
+    for (const session of sessions) {
+      const { id, label, agentUpdatedAt } = session;
+      const entry = tabs.get(id);
+      const status = entry ? entry.status : 'idle';
+      // Keep the server's wait during a handshake and between socket error and close.
+      const pending = status === 'connecting' || (status === 'error' && entry.ws);
+      const agent = resolveSessionAgentStatus(session, entry, pending ? 'idle' : status);
+      const row = { id, label, agentState: agent?.state ?? null, agentUpdatedAt };
+      const detail = agent?.kind || agent?.label;
+      if (row.agentState === 'waiting' && detail) row.agentDetail = detail;
+      if (status === 'connected') attached.push(row);
+      if (row.agentState === 'waiting') waitingSessions.push(row);
+    }
+    return { waitingCount: waitingSessions.length, waitingSessions, attached };
+  }
+
+  function countWaitingSessions(sessions, tabs) {
+    return sessionActivity(sessions, tabs).waitingCount;
+  }
+
   window.CT_TERM_STATUS = Object.freeze({
+    countWaitingSessions,
+    sessionActivity,
     normalizeProgramStatus,
+    resolveSessionAgentStatus,
   });
 })();

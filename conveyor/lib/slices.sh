@@ -179,9 +179,13 @@ splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {rea
 # `retry` reads them (ownwho(), lib/paths.sh), read only when the issue has a comment.
 splitread() { # <issue>
   local r
-  issue=$(gh_run issue view "$1" --json number,title,body,labels,milestone,comments 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  if [ -n "${CARDISSUE:-}" ]; then issue=$CARDISSUE
+  else issue=$(gh_run issue view "$1" --json number,title,body,labels,milestone,comments 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  fi
   who=${PACKOWNERS:-[]}
-  ! jq -e '.comments | arrays | length > 0' <<<"$issue" >/dev/null 2>&1 || { r=$(relhist "$1") && who=$(jq -c --argjson ow "$who" "$OWNCOMMENTS"'ownwho($ow)' <<<"$r"); } || return 1
+  if [ -n "${CARDISSUE:-}" ]; then who=$(jq -c --argjson ow "$who" '.commentOwners // $ow' <<<"$issue") || return 1
+  else ! jq -e '.comments | arrays | length > 0' <<<"$issue" >/dev/null 2>&1 || { r=$(relhist "$1") && who=$(jq -c --argjson ow "$who" "$OWNCOMMENTS"'ownwho($ow)' <<<"$r"); } || return 1
+  fi
   issue=$(relbody "$1" "$issue") && ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 && size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") \
     && h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 2
 }
@@ -319,7 +323,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       w=''; [ -z "$res" ] || w=$(splitend "$old" "$2" "$sf" "$made") || { splitstop "$1" "$2" "${w#. }"; return 1; }
       split=$(jq -c --arg r "$x" --arg w "$w" '.why += ". \($r[0:1] | ascii_upcase)\($r[1:]), so no slice is filed and the issue is built whole\($w)"' <<<"$split")
     else
-      # stop (halt(), lib/run.sh) leaves the card to finish from here: its slices are being filed. Its start line holds
+      # stop (halt(), lib/runjobs.sh) leaves the card to finish from here: its slices are being filed. Its start line holds
       # the plan (the split and whether its slices are cards) before the first slice is filed, for splitplan(), on disk
       # (RECSYNC, append(), lib/records.sh: a line that is not ends the card). Bug: a power cut after a slice was
       # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open. Again once they are filed, before the split line: a card given back leaves its plan unrecorded, which holds its slices until the issue's next card (jq/upnext.jq). Bug: #6 added as the first slice was filed let it build. The judge's usage (w) goes on a judge line then. Bug: it was on no line.
@@ -704,7 +708,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
       g=$(jq -c --arg r "$u" '.why += "; no slice is filed, so the change is kept whole: \($r)"' <<<"$g")
     elif [ -z "$part" ] && ! x=$(growwait "$2" "$(jq -c 'map(.n)' <<<"$u")"); then
       g=$(jq -c --arg r "$x" '.why += "; no slice is filed, so the change is kept whole: \($r)"' <<<"$g")
-    # stop (halt(), lib/run.sh) leaves the card to finish from here: its slices are being filed. Its start line names
+    # stop (halt(), lib/runjobs.sh) leaves the card to finish from here: its slices are being filed. Its start line names
     # the slices it files in place of, on disk (replaces, RECSYNC: growgone() reads it after a stop): those it closes
     # (open), and those a stopped card closed for the files its slices take, as growafter() hands them (bugs: a stop
     # before growafter() left the replacement unheld; an edited slice of other files, or a file moved out of the slice

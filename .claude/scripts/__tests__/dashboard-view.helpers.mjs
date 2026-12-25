@@ -15,6 +15,28 @@ import { Worker, parentPort, threadId, workerData } from 'node:worker_threads';
 import { createRequire, enableCompileCache, syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+export function installNotifyStub(w, permission = 'default', onRequest = null) {
+  const created = [];
+  let requested = 0;
+  function FakeNotification(title, opts) {
+    this.title = title;
+    this.opts = opts;
+    this.closed = false;
+    this.onclick = null;
+    this.close = () => { this.closed = true; };
+    created.push(this);
+  }
+  FakeNotification.permission = permission;
+  FakeNotification.requestPermission = () => {
+    requested += 1;
+    if (onRequest) return onRequest(FakeNotification);
+    FakeNotification.permission = 'granted';
+    return Promise.resolve('granted');
+  };
+  w.Notification = FakeNotification;
+  return { created, requested: () => requested, ctor: FakeNotification };
+}
+
 // cases(import.meta.url) -- the `test` a file registers its cases with. Each case runs in one of a few worker threads,
 // side by side, each with its own jsdom; node:test still reports every case by name, in the file's order, and a case
 // fails with the error its body threw. A case's body is found in the worker by its place in the file and checked by
@@ -557,7 +579,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.openJson || { openAtStart: true }) });
     }
-    if (url === '/api/terms') {
+    if (url === '/api/terms?state=1') {
       assert.equal(opt, undefined, 'terminal capability is read with a plain GET');
       return Promise.resolve(w.termsReply || { ok: true, status: 200, json: () => Promise.resolve({ mode: 'off', enrolled: false, unlocked: false }) });
     }
@@ -844,7 +866,7 @@ export function full(now = T0) {
       } },
       // The Board: the loop on the host's main, as dashboard.sh cuts it from that record's snapshot.
       board: { error: null, data: {
-        repo: 'sample', state: 'running', loop: true, commit: 'abc1234def5678abc1234def5678abc1234def56', control: clone(CONTROL), cap: 3,
+        repo: 'sample', state: 'running', loop: true, commit: 'abc1234def5678abc1234def5678abc1234def56', control: { ...clone(CONTROL), handHeld: [76] }, cap: 3,
         guard: { at: 90, reading: 44, readAt: iso(now - 60000), missing: false }, modelSettings: clone(MODELS), limit: { pct: 44, from: 'loop' },
         held: [{ repo: 'sample', card: null, issue: 76, title: 'Split the PROD stack', url: `${P}/76` }],
         queue: [

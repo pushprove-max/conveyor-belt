@@ -7,7 +7,7 @@ or wrong-owner directories and files, and replace tracker-auth.json atomically a
 pylib.nofollow.replace_atomic and pylib.tables.flushed.
 
 CLI (invoked by conveyor/commands/tracker.sh with sys.path[0] stripped):
-  auth set <ref> --type <type> --method <cli|env|token> [--host <h>] [--org <o>] [--env-var <NAME>] [--token-stdin]
+  auth set <ref> --type <type> --method <cli|env|token> [--host <h>] [--org <o>] [--env-var <NAME>] [--token-stdin] [--new]
   auth list [--json]
   auth remove <ref>
 """
@@ -42,7 +42,7 @@ _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _USAGE = (
     "usage: conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local>"
-    " --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin]\n"
+    " --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin] [--new]\n"
     "       conveyor.sh tracker auth list [--json]\n"
     "       conveyor.sh tracker auth remove <ref>"
 )
@@ -300,9 +300,10 @@ def set_ref(
     org: str | None = None,
     env_var: str | None = None,
     token: str | None = None,
+    new: bool = False,
     path: str | None = None,
 ) -> dict:
-    """Create or replace an auth ref under an exclusive flock; returns the masked entry."""
+    """Save under an exclusive flock, refusing replacement if new is set."""
     clean_ref = _validate_ref(ref)
     raw: dict = {"type": tracker_type, "method": method}
     if host is not None:
@@ -317,6 +318,8 @@ def set_ref(
     target, folder, name = _resolve_target(path)
     with _open_dir(folder, create=True, label=target) as dir_fd, _lock(dir_fd, target):
         doc = _read_store(dir_fd, name, target)
+        if new and clean_ref in doc["refs"]:
+            raise AuthError(f"a login named {clean_ref} exists already")
         doc["refs"][clean_ref] = entry
         _write_store(dir_fd, name, doc, target)
     return mask_entry(entry)
@@ -407,14 +410,14 @@ def _read_token_stdin() -> str:
     return _validate_token(text)
 
 
-def _validate_set_opts(opts: dict, token_stdin: bool) -> dict:
+def _validate_set_opts(opts: dict) -> dict:
+    token_stdin = opts["token_stdin"]
     if opts["tracker_type"] is None or opts["method"] is None:
         raise _UsageError("auth set requires --type and --method")
     if opts["method"] == "token" and not token_stdin:
         raise _UsageError("--method token requires --token-stdin")
     if opts["method"] != "token" and token_stdin:
         raise _UsageError("--token-stdin is only valid with --method token")
-    opts["token_stdin"] = token_stdin
     return opts
 
 
@@ -422,17 +425,19 @@ def _parse_set_args(args: list[str]) -> dict:
     if not args:
         raise _UsageError("auth set requires <ref>")
     opts: dict = {"ref": args[0], "tracker_type": None, "method": None, "host": None, "org": None, "env_var": None}
-    token_stdin = False
+    opts["token_stdin"] = False
+    switches = {"--token-stdin": "token_stdin", "--new": "new"}
     value_flags = {"--type": "tracker_type", "--method": "method", "--host": "host", "--org": "org", "--env-var": "env_var"}
     idx = 1
     while idx < len(args):
         flag = args[idx]
         if flag == "--token":
             raise _UsageError("--token is not accepted on the command line; pass --token-stdin instead")
-        if flag == "--token-stdin":
-            if token_stdin:
-                raise _UsageError("--token-stdin may be given only once")
-            token_stdin = True
+        if flag in switches:
+            key = switches[flag]
+            if opts.get(key):
+                raise _UsageError(f"{flag} may be given only once")
+            opts[key] = True
             idx += 1
         elif flag in value_flags:
             key = value_flags[flag]
@@ -441,7 +446,7 @@ def _parse_set_args(args: list[str]) -> dict:
             opts[key], idx = _take_value(args, idx, flag)
         else:
             raise _UsageError(f"unknown option {flag!r}")
-    return _validate_set_opts(opts, token_stdin)
+    return _validate_set_opts(opts)
 
 
 def _format_entry(item: dict) -> str:

@@ -15,10 +15,22 @@ win.DASH_APP.use = (name, shared) => parts[name](shared);
 vm.runInContext(load('heals-quotes.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
+vm.runInContext(load('heals-fallbacks.js'), cx);
 const ssot = parts['heals-ssot']();
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const RUN = '0123456789ab';
+
+test('fallback filters use their own severity order, tones and filing priorities', () => {
+  const audit = parts['heals-fallbacks']();
+  const rows = ['Silent degrade', 'Masks missing', 'Hides failure'].map((condition, i) => ({ condition, pairId: String(i) }));
+  assert.deepEqual(plain(audit.sortOpen(rows).map(({ condition }) =>
+    [condition, audit.condTone(condition), audit.defaultPrio(condition)])), [
+    ['Hides failure', 'bad', 'P1'],
+    ['Masks missing', 'warn', 'P2'],
+    ['Silent degrade', 'quiet', 'P3'],
+  ]);
+});
 
 test('a held-only audit cannot queue or change SSOT priorities and filing mode', () => {
   const other = parts['heals-codeaudit']({ cfg: {

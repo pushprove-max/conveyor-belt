@@ -102,6 +102,29 @@ EXPECT = {
 
 
 class Health(unittest.TestCase):
+    def test_stale_queue_fault_reaches_board(self):
+        """A running loop hid ten minutes of failed reads from the Board."""
+        asmfix = importlib.import_module("pylib.tests.asmfix")
+        panels = importlib.import_module("pylib.snapshot.panels")
+        with tempfile.TemporaryDirectory() as tmp:
+            asmfix.putback(self)
+            st, args = asmfix.fixture(tmp)
+            queue = os.path.join(st, "issues.json")
+            asmfix.write(queue, "[]")
+            saved = asmfix.NOW - 600
+            os.utime(queue, (saved, saved))
+            asmfix.write(queue + ".err", "HTTP 503\n")
+            run = importlib.import_module("pylib.snapshot.healthrun")
+            self.assertIsNone(run.queue_error(queue, asmfix.NOW - 1))
+            with mock.patch.object(healthin, "loopruns", return_value=True):
+                rc, out, err = asmfix.run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            record = panels._health_record({"snap": json.loads(out)})
+            self.assertIn("2026-11-10T11:50:00Z", record["queueError"])
+            self.assertIn("HTTP 503", record["queueError"])
+            os.rename(queue, queue + ".waiting")
+            self.assertIn("first queue", run.queue_error(queue, asmfix.NOW))
+
     def test_killed_postcheck_reaches_health(self):
         # A killed worker leaves no error of its own. Its PID can belong to another process now.
         run = importlib.import_module("pylib.snapshot.healthrun")

@@ -416,10 +416,9 @@ failed test files, bundled by area: one card holds at most 10 failed test files 
 Done-when line for each file, and has the line `Release fix: <version>`. The command files no card for a file that
 an open fix card of that version names. So you can run it again. A fix card that waits
 for your release does not count, such as an issue from someone outside the project that you have not released. An
-issue that you hold with `conveyor.sh control hold` does not count either, unless `release-run fixcards` filed it and
-you held it before it was released or recorded as a held new issue (for example, when new issues start held and the
-loop or a snapshot reads open issues). Once you release it, or once Conveyor records it as a held new issue, holding
-it with `conveyor.sh control hold` makes it stop counting. A failed check that is not a test file, such as a
+issue that `release-run fixcards` filed still counts while it waits for your approval. If you run
+`conveyor.sh control hold` on a fix card, it stops counting at once, even before its first release.
+A failed check that is not a test file, such as a
 privacy hit, gets a fix card of its own: put the line `Release fix: <version>` in its body. The Foreman does all
 this for you when the `release-check` kind of standing yes is on.
 With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`conveyor.sh card --release <version> <title> <body>`). Conveyor reads its `Release fix: <version>` line, and the record of the run lists it by its card id.

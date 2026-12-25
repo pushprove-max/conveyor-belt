@@ -73,15 +73,44 @@
   function moveButton(h, ctx, api, p, dr) {
     const ms = window.PLAN_ACTIONS.moveState(p, api.repo, api.hostRepos, { locked: api.locked, inFlight: api.inFlight(p) });
     const btn = api.button(h, 'Move to…', 'btn btn-quiet', `plan-move-${p.id}`, ms.disabled,
-      (event) => moveDialog(h, ctx, api, p, event.currentTarget, ms, dr));
+      () => moveDialog(h, ctx, api, p, document.getElementById('plan-header-more'), ms, dr));
     if (ms.title) btn.title = ms.title;
     return btn;
   }
+  function openPlan(api, p) {
+    api.screen('work', p.id, p.draftPoints || p.recoverable || p.recoveryError ? 'document' : 2);
+  }
   function actions(row, api, p, h, ctx, dr) {
-    row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), moveButton(h, ctx, api, p, dr),
+    function menu(id, label, fill) {
+      const wrap = h('div', 'plan-menu'), panel = h('div', 'ct-pop');
+      panel.hidden = true;
+      panel.id = id + '-panel';
+      const toggle = api.button(h, label, 'btn btn-quiet', id, false, () => window.CT_OVERLAYS.popover(toggle, panel, fill));
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.setAttribute('aria-controls', panel.id);
+      panel.addEventListener('click', (e) => {
+        if (e.target.closest('button') && !panel.hidden) window.CT_OVERLAYS.close(false);
+      });
+      wrap.append(toggle, panel);
+      row.append(wrap);
+      return panel;
+    }
+    const saved = menu('plan-switch', 'Saved plans ▾', () => {
+      saved.replaceChildren();
+      for (const other of api.read.list) {
+        if (other.deletedAt) continue;
+        const item = api.button(h, '', 'btn btn-quiet', 'plan-switch-' + other.id, false, () => openPlan(api, other));
+        ctx.text.fill(item, window.PLAN_ACTIONS.titleOf(other), '', new Set(), 'title');
+        if (other.archivedAt) item.append(ctx.chip('Archived', 'quiet'));
+        if (other.id === p.id) item.setAttribute('aria-current', 'true');
+        saved.append(item);
+      }
+    });
+    const more = menu('plan-header-more', 'More');
+    more.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), moveButton(h, ctx, api, p, dr),
       api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
       api.archive(p), api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
-    if (api.inFlight(p)) lockRun(row);
+    if (api.inFlight(p)) lockRun(more);
   }
   function editForm(h, api, p, edit, off, cancel, save) {
     const form = h('div', 'edit-form'), buttons = h('div', 'plan-name-actions');
@@ -104,6 +133,7 @@
   }
   function planRow(h, ctx, api, { p, title, badge, spend, seat, shots, tone, label, when, locked }, state, change, blocked) {
     const row = h('article', 'plan-resume-row saved-card' + (p.archivedAt && !p.deletedAt ? ' archived' : ''));
+    row.classList.toggle('is-selected', p.id === api.selected);
     const off = blocked || locked;
     const edit = state.edits.get(p.id);
     if (edit && !p.deletedAt) {
@@ -115,12 +145,11 @@
       return row;
     }
     const head = h('div', 'saved-card-head'), info = h('div', 'plan-list-info');
-    const open = () => api.screen('work', p.id, p.draftPoints || p.recoverable || p.recoveryError ? 'document' : 2);
     const name = h('strong', 'plan-title');
     name.id = `plan-title-${p.id}`;
     info.append(ctx.text.fill(name, title, '', new Set(), 'title'));
     if (p.issueNum) info.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
-    head.append(info, h('span', `cat-pill chip-${tone}`, badge));
+    head.append(info, ctx.chip(badge, tone));
     row.append(head);
     if (typeof p.description === 'string' && p.description) row.append(ctx.text.fill(h('p'), p.description, '', new Set(), 'reason'));
     const meta = h('div', 'saved-card-meta'), foot = h('div', 'saved-card-foot'), acts = h('div', 'card-icon-acts');
@@ -147,7 +176,7 @@
       if (p.archivedAt) action('unarchive', 'Unarchive');
       else action('archive', 'Archive');
       action('delete', 'Delete');
-      foot.append(api.button(h, 'Open →', 'btn btn-primary btn-xs saved-card-open', `plan-resume-${p.id}`, false, open));
+      foot.append(api.button(h, 'Open →', 'btn btn-primary btn-xs saved-card-open', `plan-resume-${p.id}`, false, () => openPlan(api, p)));
     }
     row.append(meta, foot);
     return row;
@@ -317,10 +346,10 @@
       ctx.focusQuiet(named && !field.disabled ? field : cancel);
     }
   }
-  function confirm(h, ctx, button, repo, dr, p, reread, from, act, openPlan) {
+  function confirm(h, ctx, button, repo, dr, p, reread, actionLabel, act, openPlan) {
     const copy = act === 'copy', named = copy || act === 'rename', remove = act === 'delete';
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
-    const heading = h('h2', null, `${from.textContent} plan`), label = h('label', 'plan-name', 'Plan name · 1–80 characters');
+    const heading = h('h2', null, `${actionLabel} plan`), label = h('label', 'plan-name', 'Plan name · 1–80 characters');
     const field = h('input', 'field'), error = h('div'), actions = h('div', 'plan-name-actions');
     heading.id = `plan-${act}-heading`;
     dialog.setAttribute('aria-labelledby', heading.id);
@@ -329,7 +358,7 @@
     label.append(field);
     function close() {
       dialog.remove();
-      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-query'));
+      ctx.focusQuiet(document.getElementById('plan-header-more') || document.getElementById('plan-query'));
     }
     const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
     const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);

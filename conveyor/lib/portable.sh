@@ -516,6 +516,9 @@ p_execsid() { # <command> [args]
 # Every process, one line each: "<pid> <its parent's pid> <its command line>".
 p_procs() { ps -A -ww -o pid=,ppid=,args= 2>/dev/null; }
 
+# One snapshot for all the card trees, without reading command arguments.
+p_children() { LC_ALL=C ps -A -o pid= -o ppid=; }
+
 # <pid>'s arguments, each one ended by a NUL byte, where the system gives them apart: Linux. Nothing on macOS, where ps
 # gives only the line p_procs has, an argument with a space in it reading as two.
 p_argv() { p_darwin || cat "/proc/$1/cmdline" 2>/dev/null; } # <pid>

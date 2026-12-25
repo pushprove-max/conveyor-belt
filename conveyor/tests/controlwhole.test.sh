@@ -8,6 +8,20 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A retired rule must neither be set again nor survive the next write of an old record.
+t_controlretiredrule() {
+  local rc=0 c
+  setup '[]'
+  c=$ST/control.json
+  loop control rules hiddenauthor=on >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] || fail "control rules hiddenauthor=on returned $rc instead of a usage error"
+  echo '{"rules":{"hiddenauthor":true,"P2":false}}' > "$c"
+  loop control | jq -e '.rules | (has("hiddenauthor") | not) and .P2 == false' >/dev/null || fail "control read the wrong rules"
+  jq -e '.rules.hiddenauthor' "$c" >/dev/null || fail "control changed the file on read"
+  loop control pause >/dev/null && jq -e '.mode == "pause" and (.rules | (has("hiddenauthor") | not) and .P2 == false)' "$c" >/dev/null \
+    || fail "control pause did not retire just hiddenauthor"
+}
+
 # Bug it catches: with {"rules":{"healbatch":"on"}} in control.json, `conveyor.sh control` refused the record but named
 # only the file, so the operator could not tell which entry to fix. It names rules.healbatch, and with a second bad
 # entry (cap 0) beside it, both; a file that is not a JSON object says so.

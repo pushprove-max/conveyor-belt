@@ -153,6 +153,11 @@ window.DASH_APP.panel({
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + oldMs);
+      if (r.queueError) {
+        check(`Issue queue${of}`, ctx.chip('Read failed', 'bad'),
+          ctx.text.fill(h('span', 'detail'), r.queueError, r.repoUrl || null, new Set(), 'why')).next =
+          "If GitHub's limit is used up, picks wait for the reset. Otherwise, ready cards can still start from the saved queue. Check the issue reader on the build machine.";
+      }
       if (r.postCheckError) {
         check(`Checks after landing${of}`, ctx.chip('Stopped', 'bad'),
           ctx.text.fill(h('span', 'detail'), r.postCheckError, r.repoUrl || null, new Set(), 'why')).next =
@@ -563,7 +568,7 @@ window.DASH_APP.panel({
     }
     out.push(keyed(healthWorkView(ctx, d), 'work'));
     // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's. The checks failing (faults and warnings) are v2's Telemetry badge (parts/ct-shell.js healthFaults).
-    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, d.host.local === true)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
+    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, d.host.local === true, d.cliVersions)); el.dataset.faults = String(rows.filter((r) => rank(r) < 2).length);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;

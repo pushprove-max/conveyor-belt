@@ -598,25 +598,24 @@
   }
   function rulesPick(el, d, r) {
     const h = S.ctx.h;
-    // Auto-pick models by card group (the pack's pick): Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
-    // on the builder as before. On uses the Judge's seats. Off (the default) records none. An engine
-    // whose record has no rules.pick is sent none of them.
-    const pickAt = ['off', 'shadow', 'on'].includes(r.pick) ? r.pick : null;
+    // On uses the Judge’s seats. Off (the default) records no pick.
+    // Send no change to an engine whose record has no rules.pick.
+    const pickAt = ['off', 'on'].includes(r.pick) ? r.pick : null;
     const pickTo = (v, label) => {
       const b = choice(label, `pick-${v}`, `${ROWCOPY.pick[0]}: ${label.toLowerCase()}`, pickAt === v, () => { if (pickAt !== v) send('rules', [`pick=${v}`], null, ['rules', [`pick=${pickAt}`]]); });
       b.disabled = pickAt === null;
       return b;
     };
-    // Each seat's pick list (the pack's pick.<seat>, pickShown()), under the switch while the setting is Shadow or On:
+    // Each seat's pick list (the pack's pick.<seat>, pickShown()), under the switch while the setting is On:
     // see pickSeats. Efforts are in each model's own program (packPick.efforts; an OpenCode builder takes none); Any is
     // no bound on that side. A snapshot with no packPick shows none.
     const lists = pickShown(), ms = d.modelSettings && typeof d.modelSettings === 'object' ? d.modelSettings : {};
     const effs = d.packPick && typeof d.packPick === 'object' && d.packPick.efforts && typeof d.packPick.efforts === 'object' ? d.packPick.efforts : {};
     el.append(row('pick', ...ROWCOPY.pick,
-      seg(ROWCOPY.pick[0], pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
+      seg(ROWCOPY.pick[0], pickTo('off', 'Off'), pickTo('on', 'On')),
       pickAt === null ? newer(false) : pickAt === 'off' ? offLine(false, 'no pick is recorded')
-        : h('span', 'board-from rules-off', pickAt === 'shadow' ? 'shadow: the pick is recorded, and the card builds on its builder as before'
-          : 'on: the card builds and is reviewed on the Judge\'s seats. A seat you set for a card always wins'),
+        : h('span', 'board-from rules-off',
+          'on: the card builds and is reviewed on the Judge\'s seats. A seat you set for a card always wins'),
       lists === null || pickAt === 'off' || pickAt === null ? null : pickSeats(lists, ms, effs)));
   }
   const rangeText = (g) => (g.min && g.max ? `${g.min} to ${g.max}` : g.min ? `${g.min} or higher` : g.max ? `${g.max} or lower` : 'any effort');

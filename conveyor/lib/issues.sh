@@ -895,16 +895,23 @@ openissues() { # <json fields> [gh issue list arguments]
     [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then
     a=$(gh_run api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
-      repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number body authorAssociation author { login } editor { login }
+      viewer { login } repository(owner: $owner, name: $repo) { owner { login } nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number body authorAssociation author { login } editor { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
         pageInfo { hasNextPage endCursor } } } }') \
-      && a=$(jq -cse '[.[].data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {body, repoOwner: ($me | split("/")[0]), authorAssociation, author: (.author | if . == null then null else {login} end), editor: (.editor.login? // null),
+      && a=$(jq -cse --argjson ow "${PACKOWNERS:-[]}" "$OWNCOMMENTS"'
+        if (.[-1].data.repository.issues.pageInfo.hasNextPage == false
+            and all(.[:-1][]; .data.repository.issues.pageInfo.hasNextPage == true)
+            and all(.[]; (.errors // []) == [] and (.data.repository.issues.nodes | type) == "array")
+            and all(.[].data.repository.issues.nodes[]; (.number | type) == "number"
+              and (.authorAssociation | type) == "string" and (.subIssues.nodes | type) == "array"))
+        then . else error("incomplete GitHub issue pages or GraphQL errors") end
+        | [.[] | ownwho($ow) as $who | .data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {body, $who, repoOwner: ($me | split("/")[0]), authorAssociation, author: (.author | if . == null then null else {login} end), editor: (.editor.login? // null),
           umbrella: (.parent | if . != null and .repository.nameWithOwner == $me then .number else null end),
           parts: [(.subIssues.nodes // [])[] | (.repository.nameWithOwner == $me) as $here
             | {ref: (if $here then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end), number: (if $here then .number else null end), open: (.state == "OPEN")}]}}]
         | from_entries' <<<"$a") || { echo "conveyor: who opened the open issues could not be read (gh api graphql)" >&2; return 1; }
     # Never credit an earlier body to the editor of a later version.
-    out=$(printf '%s\n' "$a" "$out" | jq -cs '.[0] as $a | .[1] | map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
+    out=$(printf '%s\n' "$a" "$out" | jq -cs '.[0] as $a | .[1] | map($a[.number | tostring] as $x | if (.comments | length) > 0 then .commentOwners = $x.who else . end | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.editor != null and .body == $x.body then .editor = $x.editor | .repoOwner = $x.repoOwner else del(.editor) end
       | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)') && out=$(benefityes "$out") || return 1
   fi
@@ -937,32 +944,16 @@ farstates() { # <open issues json>
   rm -f "$e"
   jq -c --argjson s "$s" "$DEPS"'map(([farneeds[] | {key: ., value: $s[.]}] | from_entries) as $f | if $f == {} then . else .far = $f end)' <<<"$1"
 }
-# The list ONLY is at a turn of a run limited by --only that asks for the open issues (turnask(), lib/run.sh): the
-# issues the run names (ONLYNAMED, given) and the closed GitHub sub-issues of this repository under them now, at any
-# depth, printed. The pick grows ONLY from the open issues alone (jq/upnext.jq, testpick(): the parts of an open one,
-# and each whose parent, its umbrella, is in ONLY), so a closed part gave no follow-up and no part of its own. Read
-# again at each turn: a part that closes during the run (landed and closed by its push) is taken in, and one moved to
-# another parent is let go. An open part is left to that pick, which reads its parent as GitHub has it then. A deleted
-# issue (gh fails, its answer on stdout: the repository, the issue NOT_FOUND) has no parts, so the others are still read;
-# any other read that fails prints nothing and fails, so ONLY stays as it is, and says so.
-onlyparts() { # <the named issues json>
-  local n p r i=0 walk=$1 only=$1
-  # The walk, by index: the named issues and each part found under them, open or closed, read in turn and none twice.
-  while n=$(jq -r --argjson i "$i" '.[$i] // empty' <<<"$walk") && [ -n "$n" ]; do i=$((i + 1))
-    r=$(gh_run api graphql -F owner='{owner}' -F repo='{repo}' -F n="$n" -f query='query onlyParts($owner: String!, $repo: String!, $n: Int!) {
-      repository(owner: $owner, name: $repo) { nameWithOwner issue(number: $n) { subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } } } }' 2>/dev/null) || :
-    p=$(jq -ce --argjson q "$walk" 'if (.errors // []) == [] then .data.repository | .nameWithOwner as $me | [.issue.subIssues.nodes[] | select(.repository.nameWithOwner == $me and (.number | numbers | IN($q[]) | not)) | {number, state}] elif (.data.repository.nameWithOwner | strings) and .data.repository.issue == null and all(.errors[]; .type == "NOT_FOUND") then [] else empty end' <<<"$r" 2>/dev/null) \
-      && walk=$(jq -c --argjson p "$p" '. + [$p[].number]' <<<"$walk") \
-      && only=$(jq -c --argjson p "$p" '. + [$p[] | select(.state == "CLOSED") | .number]' <<<"$only") \
-      || { echo "conveyor: the parts of #$n could not be read: the run keeps the parts it read before" >&2; return 1; }
-  done
-  printf '%s\n' "$only"
-}
 # Publish the control values last. A turn reads them first, so it never treats a request
 # made during or after the GitHub read as one the saved list could have answered.
 asked() {
   local i seen closedparents='' mode=${now:-running}
-  seen=$(ctl | jq -ce --argjson began "${EPOCHREALTIME//[!0-9]/}" '{held,startSeen,released,order,nowAsked,forced,$began}') && i=$(openissues "$FIELDS") || return 1
+  seen=$(ctl | jq -ce --argjson began "${EPOCHREALTIME//[!0-9]/}" '{held,startSeen,released,order,nowAsked,forced,$began}') && i=$(queueissues "$seen") || return 1
+  if [ -n "${ONLYNAMED:-}" ]; then
+    local parts
+    parts=$(onlyparts "$ONLYNAMED") &&
+      seen=$(jq -c --argjson named "$ONLYNAMED" --argjson parts "$parts" '. + {$named, $parts}' <<<"$seen") || return 1
+  fi
   # Keep the time of the answer even if filing follow-ups takes time.
   printf '%s\n' "$seen" > "$ISSUES.seen.new" || return 1
   [ -z "${loopid:-}" ] || mode=$(jq -er '.state' "$SAYS") || return 1

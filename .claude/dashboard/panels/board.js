@@ -15,7 +15,7 @@
 // at once, and the loop's own state replaces it in about a minute. Cards glide to their new place when the board
 // changes; never under reduced motion.
 // Every open issue is on the Board. One that is not queued is in Held
-// with why, one chip a reason: held by you (the control record), the label that holds it back, the rule that skips
+// with why, one chip a reason: the origin of a control hold, the label that holds it back, the rule that skips
 // it, a standing rule of the loop, an issue it waits on, a card of it, a parent not landed yet. The four an owner
 // changes have one name each, everywhere (issue 415): Held by you, Held by a label, Skipped by a rule (a standing rule
 // that names a rule too) and Waiting on #N; "Why an issue is held, and how to free it", in the ? Why held popover, says where each is changed.
@@ -37,7 +37,7 @@
 // Overview's On the belt, Needs you and Landed today show a card's own lines from this part (DASH_APP.cardFoot: its
 // Done-when check, stalls, split and seats, and on the belt "Waiting behind #N" and the slot beyond the cap, foot() in
 // parts/board-cards.js): a blocked card's seats are set before its Retry.
-// The head says how the open issues split: open, queued, held by you, held by a label or skipped by a rule, on the belt; each a filter (counted()).
+// The head filters open issues by queue, hold origin, label or rule, and work on the belt (counted()).
 // Under it, each open parent issue is one row of its parts (parents(), parts/board-push.js).
 // Its part (dashboard.sh, board): {repo (null: no record is on the host's main), state, reason (why it picks nothing | null), loop, control, cap, guard,
 // modelSettings, limit, held, queue (room on the one the machine holds back: why, as "waiting for a machine slot: ..."), skipped, waits (issues waiting on another, with waitsFor), issuesError,
@@ -67,9 +67,9 @@
   };
   const COLS = [['queue', 'Up Next (build order)'], ['held', 'Held Back']];
   const STEP = { brief: 'getting ready', build: 'building', fix: 'fixing', tests: 'testing', landing: 'landing', push: 'pushing', issue: 'closing the issue' };
-  // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group (landedOpen: groupOf()).
+  // Held groups in display order. A hold's origin takes priority over other reasons (groupOf()).
   // approve: it waits for the owner's yes before its build, answered in Needs you.
-  const KINDS = ['split', 'you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
+  const KINDS = ['parents', 'new', 'you', 'changed', 'held', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
   const S = { d: null, ctl: null, kept: new Map(), at: new Map(), shown: new Set(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, issuesNow: null, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
     dep: null, depText: '', depSaid: new Map(), selected: null, idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
@@ -605,13 +605,17 @@
     };
     return cx(PART).more('held', shown, paint, PAGE, was);
   }
-  // "Why an issue is held, and how to free it", shown in the ? Why held popover: the four reasons an issue is not
+  // "Why an issue is held, and how to free it", shown in the ? Why held popover: the reasons an issue is not
   // being built, each with where it is changed, then its help line: the rules that skip issues.
   function meanings() {
     const h = S.ctx.h, box = h('div', 'board-meanings'), dl = h('dl', null);
     box.append(h('h4', 'board-meanings-title', 'Why an issue is held, and how to free it'));
     const item = (term, ...said) => { const dd = h('dd', null); dd.append(...said); dl.append(h('dt', null, term), dd); };
-    item('Held by you', 'You held it. Release it here: Release hold in the Issue Inspector, or drag it to Up Next (build order).');
+    item(groupTitle('parents'), 'Conveyor closes the parent when its parts land.');
+    item(groupTitle('new'), 'Release the issue to let Conveyor build it.');
+    item(groupTitle('you'), 'You held it. Release it here: Release hold in the Issue Inspector, or drag it to Up Next (build order).');
+    item(groupTitle('changed'), 'Someone changed the issue after you released it. Read it again before you release it.');
+    item(groupTitle('held'), 'The record does not say who held it.');
     item('Held by a label', 'A label on the issue holds it. Remove the label here: "Remove the label and queue it" in the Issue Inspector.');
     item('Skipped by a rule', 'A rule skips it. Change the rule in ', rulesLink(), '.');
     item('Waiting on #N', 'It waits for that card. Conveyor picks it when that card closes. Follow the link to see that card.');

@@ -29,10 +29,12 @@ const ctx = {
   },
 };
 const issues = (xs) => (Array.isArray(xs) ? xs : []);
-const { waitingChip, chipsOf } = parts['board-cards']({ S: { ctx, d: {} }, issues, slicesOf: () => [], partChip: (x) => ({ part: x }) });
-// The Board filters part (parts/board-filters.js), for its Held groups (groupOf, groupTitle).
 vm.runInContext(read('parts/board-filters.js'), sandbox);
-const { groupOf, groupTitle } = parts['board-filters']({ S: { ctx, d: {} }, issues });
+vm.runInContext(read('parts/board-push.js'), sandbox);
+const S = { ctx, d: { control: { handHeld: [8], planHeld: [9] } } };
+const shared = { S, issues, ctl: () => S.d.control, num: (x) => Number.isFinite(x) ? x : null };
+for (const name of ['board-filters', 'board-push', 'board-cards']) Object.assign(shared, parts[name](shared));
+const { waitingChip, chipsOf, groupOf, groupTitle, tilesOf, counted } = shared;
 
 // Bug it catches: a same-owner reference that issueRef cannot read ("tools #0": GitHub rejects issue 0, and the wait
 // stays) was drawn as a card chip, as if it named a card. A card id stays a card chip and a read issue a link.
@@ -90,11 +92,30 @@ test('groupOf and chipsOf: unknown, other, and unnamed rule reasons show Held: r
   assert.deepEqual(Array.from(chipsOf(standing)), ['Skipped by a rule: no live benefit']);
 });
 
-// Bug it catches: a new issue the pick held because no one released it (the snapshot's you reason with new) showed
-// "Held by you", as a hold the owner made. Your own hold keeps its chip.
-test('chipsOf: a new issue held at the pick says New, not released; your own hold says Held by you', () => {
-  assert.deepEqual(Array.from(chipsOf({ issue: 7, reasons: [{ kind: 'you', new: true }] })), ['New, not released']);
-  assert.deepEqual(Array.from(chipsOf({ issue: 8, reasons: [{ kind: 'you' }] })), ['Held by you']);
+test('Queue groups, tags and Status filters must not count plan, parts --new, new or unknown holds as yours', () => {
+  const held = [
+    { issue: 7, reasons: [{ kind: 'you', new: true }] },
+    { issue: 8, reasons: [{ kind: 'you' }] },
+    { issue: 9, reasons: [{ kind: 'you' }], umbrella: [12] },
+    { issue: 10, reasons: [{ kind: 'you', new: true }], umbrella: [13, 14] },
+    { issue: 11, reasons: [{ kind: 'you' }] },
+    // Outside issues and edits after release have known origins even without new or handHeld.
+    { issue: 15, reasons: [{ kind: 'you', outside: true }] },
+    { issue: 16, reasons: [{ kind: 'you', outside: true, changed: 'login' }] },
+  ];
+  S.d.open = { count: held.length, split: { you: held.length, queued: 0, labelOrRule: 0, belt: 0 },
+    issues: held.map(({ issue }) => ({ issue, countIn: 'you' })) };
+  const tiles = tilesOf({ held, queue: [] });
+  const tags = { 15: 'Opened by someone outside the project: release it to build it', 16: 'Changed by @login after your yes: read it again to build it' };
+  for (const [title, ids] of [['Parents of parts', [9, 10]], ['New, not released', [7, 15]], ['Held by you', [8]], ['Held again after an edit', [16]], ['Held', [11]]]) {
+    const group = held.filter((x) => groupTitle(groupOf(x)) === title);
+    assert.deepEqual(group.map((x) => x.issue), ids, title);
+    for (const row of group) assert.deepEqual(Array.from(chipsOf(row)), [title === 'Parents of parts' ? 'Parent: closes when its parts land' : tags[row.issue] || title]);
+    const tile = tiles.find((t) => t.label === title);
+    assert.equal(tile.n, ids.length, title);
+    S.count = tile.k;
+    assert.deepEqual(held.filter((x) => counted('held', x)), group, title);
+  }
 });
 
 // The part's Start now line and pick state on a project's data (d) and the control record the host just answered (ctl).

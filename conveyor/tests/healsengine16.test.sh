@@ -9,6 +9,20 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Format 2 did not distinguish a case timeout from a failure on main.
+t_h16oldtimeout() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8
+    jq -cn --arg s "$(git rev-parse "refs/heads/$BRANCH")" --arg d "$(depkey; echo "format 2")" \
+      "{sha: \$s, deps: \$d, hits: [], files: {\"a.test\": {ctl: [], res: {file: \"a.test\", cases: [{name: \"one\", line: \"FAIL [one]: timed out after 5s\"}]}, ok: []}}}" > "$MAINPROBE" || exit 8
+    probeout() { return 0; }
+    tests() { echo "fresh probe"; : > "$1.test"; }
+    mainprobe c7 "[{\"file\": \"a.test\", \"case\": \"one\"}]" "[]" "[]" ""
+    jq -e ".files == []" <<<"$mf"'
+  [ "$RC" = 0 ] && grep -qx 'fresh probe' "$T/$CASE/run.out" || fail "reused an old timeout on main: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the key of mainprobe()'s kept results held the engine's commit (RAN), which samecode() moves on a
 # plugin commit that changes no engine code, so after a documentation-only update every card ran main's tests again on
 # an unchanged main. A result kept under one RAN is read under another: no run on main, the kept verdict taken.

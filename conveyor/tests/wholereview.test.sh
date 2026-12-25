@@ -211,13 +211,13 @@ t_wholereviewoffmain() {
     || fail "#7 closed while its follow-up #20 landed off main (calls: $(cat "$STUB/wr.calls" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
-# A slow review used to hold the new list of issues back from the pick. A competing reader must leave the
+# A slow review used to hold back new issues for the whole review. A competing reader must leave the
 # parent open, and a restart after publication must consume the one saved result without another review.
 t_wholereviewpick() {
   setup "[$(issue 10 2026-01-01)]"; wrparts
   jq --argjson parent "$WR7" '. + $parent' "$STUB/issues.json" > "$STUB/open.json"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'openissues() { cat "$STUB/open.json"; }
+  WR7=$WR7 fx_in 'openissues() { echo "$WR7"; }
     reviewed() {
       echo x >> "$STUB/wr.calls"
       ev_signal reviewing && ev_wait release || return 1
@@ -229,6 +229,10 @@ t_wholereviewpick() {
     building=0 others=0 cap=1 left=1 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve="" pusher="" started=0 waits="" ctl=$(ctl) issues=""
     idles=0 self= why= blockrun=0 rev=0 tst=0 said= issueafter=1
     ev_open release && asked >/dev/null && ev_wait reviewing || exit 1
+    # Five minutes into the review, only the next answer contains #10.
+    touch -d "@$((EPOCHSECONDS - 300))" "$ISSUES" || exit 1
+    openissues() { cat "$STUB/open.json"; }
+    asked >/dev/null && p_newer "$ISSUES" "$SAMPLE" || exit 1
     ( umbrellas "$(openissues)" )
     turnask
     [ "$asking" = 1 ] && [ "$waits" = 1 ] && turnpicks
@@ -244,7 +248,7 @@ t_wholereviewpick() {
     || fail "the restart repeated the review or left #7 open: $(cat "$T/$CASE/run.out")"
 }
 
-# Marking a review pending must not let issuesaved accept a list that expired during follow-up filing.
+# A pending review must preserve the old sample time without preventing a pick.
 t_wholereviewage() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded in the engine shell
@@ -254,8 +258,8 @@ t_wholereviewage() {
       : & wrpid=$!
     }
     asked >/dev/null && wait "$wrpid" && jq -e .wholePending "$ISSUES.seen" || exit 1
-    ! issuesaved && [[ $issuewhy == *"too old"* ]]'
-  [ "$RC" = 0 ] || fail "a pending review refreshed the expired issue list: $(cat "$T/$CASE/run.out")"
+    issuesaved && ! p_newer "$ISSUES" "$SAMPLE"'
+  [ "$RC" = 0 ] || fail "a pending review refreshed the sample or stopped a pick: $(cat "$T/$CASE/run.out")"
 }
 
 # A restart before publication must stop the reader's worker, release its lock and retry the missing review.

@@ -543,7 +543,8 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
     decisions,
     shots: [{ id: '111111111111', name: 'before.png' }] };
   const w = await page(plan);
-  assert.equal($(w, '.plan-doc h1').textContent, plan.name);
+  assert.equal($(w, '.subbar h1').textContent, plan.name);
+  assert.equal($(w, '.plan-doc-head').textContent.includes(plan.name), false, 'draft actions must not repeat the plan title');
   assert.equal($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').textContent, 'Re-draft Paid run');
   assert.equal($(w, '.plan-summary .chosen').textContent, 'Option B: Grid');
   assert.equal($(w, '.plan-thumb img').alt, 'before.png');
@@ -838,11 +839,11 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   assert.equal(preview.hidden, false);
   assert.equal(splitWrap.classList.contains('is-split'), true);
   assert.equal(w.getComputedStyle(splitWrap).gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))');
-  assert.equal(preview.querySelector('.plan-md h1').textContent, 'Saved');
+  assert.equal(preview.querySelector('.plan-md h2').textContent, 'Saved');
 
   planTa.value = '## Live heading\n\nUse `code` and **bold**.';
   planTa.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.equal(preview.querySelector('.plan-md h2').textContent, 'Live heading');
+  assert.equal(preview.querySelector('.plan-md h3').textContent, 'Live heading');
   assert.equal(preview.querySelector('.plan-md code.why-code').textContent, 'code');
   assert.equal(preview.querySelector('.plan-md strong').textContent, 'bold');
 
@@ -850,7 +851,7 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   bodyTa.dispatchEvent(new w.Event('input', { bubbles: true }));
   const bodyPreview = $(w, '#plan-edit-preview-body-0');
   assert.equal(bodyPreview.hidden, false);
-  assert.equal(bodyPreview.querySelector('.plan-md h2').textContent, 'Cause');
+  assert.equal(bodyPreview.querySelector('.plan-md h3').textContent, 'Cause');
   assert.match(bodyPreview.querySelector('.plan-md').textContent, /Updated issue body\./);
 
   planTa.value = '   ';
@@ -863,7 +864,7 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   planTa.value = '# Edited in write';
   planTa.dispatchEvent(new w.Event('input', { bubbles: true }));
   splitBtn.click();
-  assert.equal(preview.querySelector('.plan-md h1').textContent, 'Edited in write');
+  assert.equal(preview.querySelector('.plan-md h2').textContent, 'Edited in write');
 
   // Plain Enter must not submit; Ctrl+Enter saves and surfaces errors; in-flight Cmd+Enter does not double-post; Cmd+Enter saves and closes.
   planTa.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -1494,7 +1495,7 @@ test('issue disclosures, ambiguous receipts, and task summaries render formatted
   assert.equal(disclosures.length, 2);
   assert.equal(w.document.querySelector('pre.plan-file-body'), null);
   const filedBox = disclosures[0].querySelector('div.plan-file-body');
-  assert.ok(filedBox.querySelector('.plan-md h2.plan-md-h'));
+  assert.ok(filedBox.querySelector('.plan-md h3.plan-md-h'));
   assert.ok(filedBox.querySelector('.plan-md blockquote'));
   assert.equal(filedBox.querySelector('.plan-md input.plan-md-check').checked, true);
   assert.ok(filedBox.querySelector('.plan-md .plan-md-table-wrap table.cmp-table'));
@@ -1508,7 +1509,7 @@ test('issue disclosures, ambiguous receipts, and task summaries render formatted
 
   // Ambiguous filing receipt renders formatted Markdown inside div.plan-file-body.
   const receiptBox = $(w, '.plan-file-receipt div.plan-file-body');
-  assert.ok(receiptBox.querySelector('.plan-md h2.plan-md-h'));
+  assert.ok(receiptBox.querySelector('.plan-md h3.plan-md-h'));
   assert.equal(receiptBox.querySelector('.plan-md strong').textContent, 'bold');
 
   // Disclosure open state survives a polling redraw through hold().

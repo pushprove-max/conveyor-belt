@@ -74,7 +74,6 @@ def rulesok(r):
              ("mutmin", lambda: within(r.get("mutmin"), 1, 100, True)),
              ("reviewsmax or reviewsmin", lambda: all(nullor(r.get(k), lambda v: within(v, 1, 50, True)) for k in ("reviewsmax", "reviewsmin"))),
              ("minorstop", lambda: nullor(r.get("minorstop"), lambda v: isinstance(v, bool))),
-             ("hiddenauthor", lambda: nullor(r.get("hiddenauthor"), lambda v: isinstance(v, bool))),
              ("quiet", lambda: nullor(r.get("quiet"), quietok)))
     return next((name for name, t in tests if not t()), None)
 

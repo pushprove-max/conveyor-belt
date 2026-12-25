@@ -28,9 +28,9 @@
 #   everRun (a run on record at all, one before the history start too: the Board's Never run has none), wholeOnly (its test.files entry's wholeOnly), failedSteps (the test steps
 #   that failed with it among the failed files, or with a case it defines that its runner named, or timed out in it;
 #   a step that went again counts with the failures of its first run too: failedrun, FAILURE),
-#   failures (those steps, newest first, each {card, issue, time, verdict: main, flaky, card or null, cases, caseVerdicts, tail}
+#   failures (those steps, newest first, each {card, issue, time, verdict: main, slow, flaky, card or null, cases, caseVerdicts, tail}
 #   (FAILURE); tail is null past the newest TESTKEEP), caught and changedToPass (those of them whose card landed: caught when the landed commit left the file as it was,
-#   so the fix went into the code; changedToPass when that commit changed the file; neither for a failure whose cases in the file have the verdict main or flaky and none card),
+#   so the fix went into the code; changedToPass when that commit changed the file; neither for a failure whose cases in the file have the verdict main, slow or flaky and none card),
 #   flaky (its entries in the flaky-test record, its cases' too, a runner's name for them as well), flakyAgain (the
 #   issue of its earlier fix when it is flaky again: entries from two different sources within FLAKY_DAYS days, FLAKYAGAIN in lib/flaky.sh; else null), issue (the issue last filed for it, the highest number of the slow-test record's, the test rules' log's and the Board's filings ($TAFILED), else null; the Board's Close its issue as done closes it), slowOnPurpose (its reason, else null), usual (the median of
 #   its runs before its last slower.runs runs; null with fewer than slower.minRuns runs on record) and slower; a wholeOnly
@@ -95,7 +95,7 @@ OWNERS='$defs[0] as $defs | $refs[0] as $refs | def owners($f; $c): ($defs[$c //
         | if (.cases | arrays | length) > 0 then .cases[] | owners($f; .name | strings)[] else $f end), (.failures.timeout.file? | strings), (.failures.ownLimit? | arrays | .[] | strings)] | unique;'
 # One failed test line, as a failure of the file $f it counts for (failedfiles), read with OWNERS: {card, issue, time,
 # verdict, cases, caseVerdicts, tail}. verdict: the test line's verdicts (verdicts(), lib/mainred.sh) of the cases that count for $f,
-# main when one of them failed on main too, else flaky when one failed and then passed when run again, else card (the
+# main when one of them failed on main too, else slow for a timeout, else flaky when one failed and then passed when run again, else card (the
 # card's own change made it fail: the test did its job); null when the line has none for it (a line written before
 # verdicts were kept). cases: the names of its failing cases that count for $f ([] for a file that failed naming no
 # case). caseVerdicts: each of those cases with a verdict, its own ({<case>: <verdict>}): a step whose cases' verdicts differ is a catch of the card for its card cases and a failure to fix for the rest (the Board's caughtOf() and fixable(); R323: one verdict for the step hid the catch).
@@ -110,7 +110,7 @@ FAILURE='def failedrun: if .result == "fail" then (if (.rerun.failures | type) =
       elif .result == "pass" and (.rerun.failures | type) == "object" then .failures = (.rerun.failures | del(.timeout)) | .tail = .rerun.tail
       else empty end;
     def fverdicts($f): [.verdicts | arrays | .[] | objects | select(any((.case | strings | caseowners[]); . == $f)) | .verdict | strings];
-    def notown($f): fverdicts($f) | any(.[]; IN("main", "flaky")) and (any(.[]; . == "card") | not); def fverdict($f): fverdicts($f) as $v | if any($v[]; . == "main") then "main" elif any($v[]; . == "flaky") then "flaky" elif any($v[]; . == "card") then "card" else null end;
+    def notown($f): fverdicts($f) | any(.[]; IN("main", "slow", "flaky")) and (any(.[]; . == "card") | not); def fverdict($f): fverdicts($f) as $v | if any($v[]; . == "main") then "main" elif any($v[]; . == "slow") then "slow" elif any($v[]; . == "flaky") then "flaky" elif any($v[]; . == "card") then "card" else null end;
     def failure($f): {card, issue, time, verdict: fverdict($f),
        cases: [.failures.files | arrays | .[] | objects | (.file | strings) as $x | .cases | arrays | .[] | (.name | strings) as $n
          | select(any(owners($x; $n)[]; . == $f)) | $n] | unique,
@@ -572,7 +572,7 @@ testspart() { # <the first day of the 7 days, YYYY-MM-DD>
     | ($ls | startlines($st)) as $lf
     | (reduce ($lf | reverse[] | failedrun) as $l ({}; reduce ($l | failedfiles[]) as $f (.; .[$f] += [$l | failure($f)]))) as $failed
     # Each failed test step of a card that landed, for each file it failed in: caught when the landed commit left the
-    # file as it was (the fix went into the code), changed to pass when it changed the file. A failure on main too, or a flaky one, with no case of the card'"'"'s own beside it in the file (notown), is no card change'"'"'s: neither.
+    # file as it was (the fix went into the code), changed to pass when it changed the file. A failure on main too, a slow case or a flaky one, with no case of the card'"'"'s own beside it in the file (notown), is no card change'"'"'s: neither.
     | (reduce ($cr[] | select(.step == "landed" and (.card | type == "string"))) as $l ({}; .[$l.card] = $l.sha)) as $land
     | (reduce ($lf[] | select(.result == "fail" and (.card | type == "string")) | ($ch[0][$land[.card] | strings] // null) as $d | select($d != null)
         | . as $ln | failedfiles[] | select(. as $f | $ln | notown($f) | not) | [., IN($d[])]) as [$f, $ed] ({}; if $ed then .[$f].changed += 1 else .[$f].caught += 1 end)) as $catch

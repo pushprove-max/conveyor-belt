@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: research-file edit and release (#3890 slice 1).
+# Engine cases: research-file view, edit and release.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -44,7 +44,8 @@ case "${1:-}:${2:-}" in
       jq -cn --argjson n "$n" '{number:$n, url:"https://github.com/other/beta/issues/\($n)"}'
       exit 0
     fi
-    jq -cn --argjson n "$n" '{number:$n, url:"https://github.com/example/alpha/issues/\($n)"}'
+    jq -cn --argjson n "$n" '{number:$n, url:"https://github.com/example/alpha/issues/\($n)",
+      title:"Task", state:"OPEN", labels:[{name:"bug"}], body:"Details", comments:[{body:"One"},{body:"Two"}]}'
     ;;
   issue:edit)
     n=${3:-}
@@ -83,6 +84,11 @@ t_researchfileedit() {
   local -x PATH="$RF_PATH"
   local -x CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> \"$RF_ASKLOG\""
 
+  # A view must read the full project thread even with a foreign GH_REPO, and reject a transferred issue below.
+  resp=$(cd "$RF_W" && GH_REPO=other/evil CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD bash "$SRC/lanes/research-file" --view 5) || fail "view 5 failed: $resp"
+  grep -qxF 'issue view 5 -R example/alpha --json number,url,title,state,labels,body,comments' "$RF_GHLOG" || fail "wrong view request: $(cat "$RF_GHLOG")"
+  jq -e '[.title,.state,.labels[].name,.body,.comments[].body] == ["Task","OPEN","bug","Details","One","Two"]' <<<"$resp" >/dev/null || fail "incomplete view: $resp"
+
   # 1. {edit: 5, body: "x"} runs gh issue edit 5 --body-file ... -R example/alpha, triggers control refresh 5, and logs ruling.
   resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
     bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"x"}')
@@ -100,6 +106,8 @@ t_researchfileedit() {
   # 2. Foreign issue URL from gh issue view is refused before gh issue edit runs, with no new ruling logged.
   : > "$RF_GHLOG"; : > "$RF_RL"
   echo 5 > "$RF_FOREIGN"
+  resp=$(cd "$RF_W" && CONVEYOR_RESEARCH_CLI=codex CONVEYOR_RESEARCH_DIR=$RF_LD bash "$SRC/lanes/research-file" --view 5 2>&1) && fail "foreign view succeeded: $resp"
+  [[ $resp == *'not issue #5 of example/alpha'* ]] || fail "wrong foreign view refusal: $resp"
   resp=$(cd "$RF_W" && CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$RF_FILER \
     bash "$SRC/lanes/research-file" --serve <<<'{"edit":5,"body":"x"}')
   jq -e '.ok == false and (.out | contains("other/beta"))' <<<"$resp" >/dev/null \
@@ -163,8 +171,9 @@ t_researchfileedit() {
   grep -q '^issue edit 5 ' "$RF_GHLOG" || fail "gh issue edit did not run before log failure: $(cat "$RF_GHLOG")"
   jq -cn --arg m "$R" '{records:[{repo:"alpha", main:$m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
 
-  # 6. research.sh start names both --edit and --release commands.
+  # 6. research.sh start tells the lane how to read and change issues.
   start_out=$(CONVEYOR_RESEARCH_CLI=claude bash "$SRC/lanes/research.sh" start <<<'{"source":"compact"}')
+  [[ $start_out == *'Read an issue'*'research-file --view <issue>'* ]] || fail "start text missing issue read: $start_out"
   [[ $start_out == *'research-file --edit <issue>'* && $start_out == *'research-file --release <issue>...'* ]] \
     || fail "start text missing edit or release command: $start_out"
 }

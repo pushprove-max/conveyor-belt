@@ -122,7 +122,10 @@
       row.append(h('strong', 'plan-title', 'No plan open yet'));
       return sec;
     }
-    row.append(ctx.text.fill(h('strong', 'plan-title'), titleOf(plan), '', new Set(), 'title'));
+    row.append(h('span', 'subbar-crumb-label', plan.archivedAt ? 'Archived:' : 'Open:'));
+    const title = h('h1', 'plan-title');
+    title.id = 'plan-subbar-target';
+    row.append(ctx.text.fill(title, titleOf(plan), '', new Set(), 'title'));
     const proj = projectChip(api?.repo, api?.hostRepos);
     if (proj) {
       const chip = h('span', `chip ${proj.missing ? 'chip-warn' : 'chip-quiet'} plan-project-chip`, proj.text);
@@ -267,9 +270,9 @@
     return plan.run && plan.mockupRun === plan.run && CT().planResumable(plan) && plan.cli !== 'codex';
   }
   function barTone(dr) {
-    if (!dr?.note) return null;
+    if (!dr?.note) return dr?.busy ? 'info' : null;
     const t = dr.note.tone;
-    return t === 'ok' || t === 'bad' || t === 'warn' ? t : 'warn';
+    return t === 'ok' || t === 'bad' || t === 'info' ? t : 'warn';
   }
   const barDismissible = (dr) => Boolean(dr?.note && !dr.busy);
   function barOffScreen(rect, viewportHeight) {
@@ -364,7 +367,7 @@
     row.append(
       api.button(h, 'Raise limit & continue', 'btn btn-primary', 'plan-budget-continue', contOff,
         () => api.openBudget(plan, 'continue', 'plan-budget-continue')),
-      api.button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list')));
+      api.button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('list', null, 'new')));
     return [
       h('strong', null, 'Cost limit reached'),
       h('span', null, `${spent}. Raise the cost limit to continue this plan, or start a new plan.`),

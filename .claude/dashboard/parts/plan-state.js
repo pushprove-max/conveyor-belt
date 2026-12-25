@@ -102,11 +102,10 @@
     ];
     return { cur, doneStep: stepDone(plan, list, done), steps };
   }
-  function subbarCrumb(h, ctx, dr, plan) {
+  function subbarCrumb(h, ctx, plan) {
     const full = window.PLAN_ACTIONS.titleOf(plan);
-    const crumb = h('span', 'subbar-crumb' + (dr.screen === 'work' ? ' open' : ''));
-    const label = dr.screen === 'work' ? (plan.archivedAt ? 'Archived:' : 'Open:') : 'Plan:';
-    crumb.append(h('span', 'subbar-crumb-label', label));
+    const crumb = h('span', 'subbar-crumb');
+    crumb.append(h('span', 'subbar-crumb-label', 'Plan:'));
     const target = h('span', 'subbar-target');
     target.id = 'plan-subbar-target';
     target.title = full;
@@ -114,8 +113,8 @@
     crumb.append(target);
     return crumb;
   }
-  function subbar(h, ctx, dr, plan, planner, button, screen) {
-    const bar = h('section', 'subbar'), inner = h('div', 'subbar-inner'), nav = h('div', 'subbar-nav'), tabs = h('nav', 'subtabs');
+  function subbar(h, ctx, dr, plan, planner, button, screen, tools) {
+    const bar = h('header', 'subbar'), inner = h('div', 'subbar-inner'), nav = h('div', 'subbar-nav'), tabs = h('nav', 'subtabs');
     tabs.setAttribute('aria-label', 'Plan workflow');
     const { cur, doneStep, steps } = workflowSteps(dr, plan);
     steps.forEach((s, i) => {
@@ -140,8 +139,9 @@
       tabs.append(b);
     });
     nav.append(tabs);
-    if (plan) nav.append(subbarCrumb(h, ctx, dr, plan));
+    if (!tools && plan) nav.append(subbarCrumb(h, ctx, plan));
     inner.append(nav, planner);
+    if (tools) inner.append(tools);
     bar.append(inner);
     return bar;
   }

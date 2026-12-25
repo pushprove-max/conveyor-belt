@@ -34,7 +34,7 @@ t_hc3mapfailed() {
 
 # Review finding of entry h0fabb44ed2d3. Bug it catches: a fresh build's row log keeps no split line's split
 # (rowsview.logline()), and begun() (pylib/snapshot/snapbelt.py) read only the log, so a split card that filed its
-# slices and has not closed got done.step null, and Stop now counted it as put back though halt() (lib/run.sh) keeps
+# slices and has not closed got done.step null, and Stop now counted it as put back though halt() (lib/runjobs.sh) keeps
 # it running.
 t_hc3splitfresh() {
   local c=c20261117T100000-r-7 s

@@ -9,6 +9,17 @@ import { fileURLToPath } from "node:url"
 
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "guard.sh")
 
+// Only the Research launcher writes this setting. Child calls reach the same hook as the parent.
+export const researchLane = (settings) =>
+  settings !== "--readonly" && JSON.parse(readFileSync(settings, "utf8")).conveyorLane === "research"
+
+export function laneTool(settings, tool, names) {
+  if (!researchLane(settings)) return null
+  if (typeof tool !== "string" || !Object.hasOwn(names, tool))
+    throw new Error(`conveyor: the research lane does not allow the tool ${tool}`)
+  return [names[tool], (input) => input]
+}
+
 // A path made absolute from the worktree, as a Claude hook reads it.
 export const abs = (dir, p) => (typeof p === "string" && p !== "" && !isAbsolute(p) ? resolve(dir, p) : p)
 
@@ -179,9 +190,9 @@ export function screen(settings, dir, cwd, sessionID, tool, input) {
     input: JSON.stringify(payload), encoding: "utf8", cwd: dir, maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, CONVEYOR_PROJECT_DIR: dir, CLAUDE_PROJECT_DIR: dir },
   })
-  if (r.status === 2) throw new Error((r.stderr || "").trim() || "conveyor: refused by a card guard, with no reason given")
-  if (r.status !== 0) throw new Error(`conveyor: the card guards could not run (${r.error ? r.error.message : `exit ${r.status}`}): refused. ${(r.stderr || "").trim().slice(-400)}`)
+  if (r.status === 2) throw new Error((r.stderr || "").trim() || "conveyor: refused by a guard, with no reason given")
+  if (r.status !== 0) throw new Error(`conveyor: the guards could not run (${r.error ? r.error.message : `exit ${r.status}`}): refused. ${(r.stderr || "").trim().slice(-400)}`)
   const out = (r.stdout || "").trim()
   if (!out) return null
-  try { return JSON.parse(out).updatedInput || null } catch { throw new Error("conveyor: the card guards answered with what is not JSON: refused") }
+  try { return JSON.parse(out).updatedInput || null } catch { throw new Error("conveyor: the guards answered with what is not JSON: refused") }
 }

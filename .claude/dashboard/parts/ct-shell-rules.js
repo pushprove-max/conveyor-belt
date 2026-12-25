@@ -29,9 +29,11 @@
       ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['reset', 'Suite Reset', ['tests']],
       ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
     selfheals: [['areas', 'Overview & Areas', ['selfheals']], ['entries', 'Entries', ['selfheals']], ['docs', 'Docs', ['selfheals']],
-      ['ssot', 'SSOT Drift', ['selfheals']], ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
+      ['ssot', 'SSOT Drift', ['selfheals']], ['fallbacks', 'Silent Fallbacks', ['selfheals']],
+      ['guards', 'Guard Conflicts', ['selfheals']],
+      ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
-    telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
+    telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
     rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
       ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']], ['add-project', 'Add project', []]],
@@ -137,14 +139,20 @@
     return !(AUTO_TERM_EXCLUDE.some((k) => q.has(k)) || (u.hash && u.hash !== '#'));
   }
   // Parse an /api/terms response; missing or invalid data clears on and count instead of leaving stale state.
-  function termCapability(data) {
+  function termCapability(data, attached = new Map()) {
     const valid = Boolean(obj(data) && typeof data.mode === 'string' && data.mode);
     const explicitOff = valid && data.mode === 'off';
     const on = valid && !explicitOff;
-    const count = on && data.unlocked === true && Array.isArray(data.sessions) ? data.sessions.length : 0;
-    return { valid, explicitOff, on, count };
+    if (!on || data.unlocked !== true || !Array.isArray(data.sessions)) return { valid, explicitOff, on, count: 0 };
+    const sessions = new Map(data.sessions.filter(s => obj(s) && typeof s.id === 'string' && s.id).map(s => [s.id, s]));
+    for (const [id, row] of attached) {
+      if (!sessions.get(id)?.dead) sessions.set(id, row);
+    }
+    const live = [...sessions.values()].filter(s => !s.dead);
+    const waitingSessions = live.filter(s => s.agentState === 'waiting');
+    return { valid, explicitOff, on, count: sessions.size, live: live.length, waitingSessions, waitingCount: waitingSessions.length };
   }
-  const termRefreshDue = (now, lastAt) => num(now) && (!num(lastAt) || now - lastAt >= TERM_REFRESH_MS);
+  const termRefreshDue = (now, lastAt, interval = TERM_REFRESH_MS) => num(now) && (!num(lastAt) || now - lastAt >= interval);
   // Whether the shell is still waiting on the first /api/terms response before showing Live Floor.
   const termWaiting = (known, moved, dest, autoOpen) => !known && !moved && (dest === 'terminal' || Boolean(autoOpen));
   // Whether a transient /api/terms failure keeps Terminal accessible because its frame is already mounted.
@@ -159,10 +167,8 @@
     const home = mates[0] === dest && firstSub(dest) === sub;
     return ids.filter((id) => s[2].includes(id) || (home && !named.has(id)));
   }
-  // The tab of the Health panel (parts/health-tuning.js) that view sub of dest shows: Telemetry's Performance and
-  // Machine Tuning views show those tabs, and every other view (Health Status, or a view where the panel is hidden)
-  // shows Status, so Performance's live reads stop when its view is left.
-  const healthTab = (dest, sub) => (dest === 'telemetry' && (sub === 'perf' || sub === 'tuning') ? sub : 'status');
+  // Return to Status when Health is hidden so the other tabs stop their live reads.
+  const healthTab = (dest, sub) => (dest === 'telemetry' && ['clis', 'perf', 'tuning'].includes(sub) ? sub : 'status');
   // The parts of the Tests panel that each of the Tests views showing it draws (parts/tests-rows.js reads the view
   // from the page's root): table (the figures, the table and the bar of the files selected), patterns (Commit
   // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize, Deleted from main
@@ -205,7 +211,8 @@
     const out = {}, put = (k, n, tone) => { if (num(n) && n > 0) out[k] = [n, tone]; };
     const projects = Array.isArray(f.projects) ? f.projects.filter((p) => obj(p)) : [];
     const files = Array.isArray(f.files) ? f.files.filter((x) => activeTestFile(x) && ((num(x.flaky) && x.flaky > 0) || x.slower === true)) : [];
-    put('terminal', f.terms, 'info');
+    if (f.waitingCount > 0) put('terminal', f.waitingCount, 'warn');
+    else put('terminal', f.terms, 'info');
     put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
     put('tests', files.length, 'warn');
     put('selfheals', f.heals, 'info');
@@ -245,7 +252,7 @@
     },
     get selfheals() { return heals.figures; },
     benchmarks: { run: (x) => { const b = obj(x.read('bench')); if (!b) return null; const l = obj(obj(b.bench) && b.bench.live); return l && l.state === 'running' ? 'LIVE' : 'Idle'; } },
-    telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), projects: (x) => x.count('machine') },
+    telemetry: { health: (x) => (num(x.faults) && x.faults > 0 ? x.faults : null), clis: (x) => x.cliUpdates || null, projects: (x) => x.count('machine') },
     rules: {
       projects: (x) => { const m = obj(x.read('machine')); return !m ? null : num(m.dayUsd) && m.dayUsd > 0 ? x.money(m.dayUsd) : 'Off'; },
       rules: (x) => x.rules('rules'), presets: (x) => x.rules('presets'), setup: (x) => x.rules('setup'), prices: (x) => x.rules('prices'),

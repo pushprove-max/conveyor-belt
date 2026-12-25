@@ -41,7 +41,8 @@ declare -F closefds > /dev/null || . "${BASH_SOURCE[0]%/*}/slots.sh" || return 1
 # line's own seconds and the factor. Its log keeps it begun with no `-- ok|FAIL` line, and a `-- timeout <file>` line
 # in the log alone (testclock() reads it, so the run's limit is never said to have stopped it, and testfails() names
 # the file in ownLimit), and the run, once its other files ran, exits 124, as a run that ran out of time does: testfails() names it as
-# the run's timeout, not as a failed file (which the check on main, mainred.sh verdicts(), would count as main's), and
+# the run's timeout. It lists failed cases when every selected case has a result or a timeout. A timeout alone
+# on main does not count as a failure there (mainred.sh verdicts()). Both
 # the mutation check and the Board's Run action read the exit as timed out. A file with no such line has the run's
 # limit (testTimeout: testlist.sh testclock()). When the run itself is ended (TERM, as at that limit), each file still
 # running is ended with it, its process group too, and every file begun is printed with no end line, then the run

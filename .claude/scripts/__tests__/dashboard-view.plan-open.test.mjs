@@ -2,7 +2,7 @@
 // Control Tower v2's Plan destination (parts/plan-page.js): the plan the stepper shows once Start plan is taken.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, seen, cssAt, read, $, frames, panel } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, seen, cssAt, cssRule, read, $, frames, panel } from './dashboard-view.helpers.mjs';
 import { v2, key, resizeTo, snap as liveSnap, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -239,6 +239,17 @@ test('a failed read after a pick blocks another pick and sending stale choices',
   assert.ok($(w, '#plan-send-choices').disabled);
 });
 
+// jsdom has no layout or pseudo-elements, so check the card and step marker rules directly.
+test('the brief stays left aligned and only a drag shows a dashed outline, with check marks on completed steps', () => {
+  const box = cssRule('.new-plan');
+  assert.equal(box['text-align'], 'left');
+  assert.match(box.border, /solid/);
+  const card = cssRule('.composer-card');
+  assert.doesNotMatch([card.border, card.outline].join(' '), /dashed/);
+  assert.match(cssRule('.composer-card.drag-over').outline, /dashed/);
+  assert.match(cssRule('.subtab.done::before').content, /✓/);
+});
+
 test('Saved plans isolates projects and opens each saved plan and the inline draft without a write', async () => {
   const d = full(), rules = d.panels.rules.data, w = v2({ query: '?tab=plan' });
   const names = ['Remember queue filters', 'Show why a card waits', 'Group the build log by step', 'Keep the last search',
@@ -283,7 +294,9 @@ test('Saved plans isolates projects and opens each saved plan and the inline dra
     const layout = w.document.querySelectorAll('.composer-card, .plans-toolbar, .plans-grid');
     assert.deepEqual(Array.from(layout, (el) => el.matches('.composer-card') ? 'composer' : el.matches('.plans-toolbar') ? 'toolbar' : 'grid'),
       ['composer', 'toolbar', 'grid']);
-    assert.equal($(w, '.plan-resume h1, #plan-new, #plan-empty-new'), null);
+    assert.equal($(w, '.plan-resume h1, .plan-resume #plan-new, #plan-empty-new'), null);
+    assert.equal(Boolean($(w, 'details:not([open]) > #plan-new')), rows[repo].length > 0,
+      'only projects with saved plans fold the blank composer');
     assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-resume-row .plan-title'), (b) => b.textContent), rows[repo].map((p) => p.title));
     for (const p of rows[repo]) {
       $(w, `#plan-resume-${p.id}`).click();
@@ -435,7 +448,7 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
   round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
     manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }],
     findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
-test('the panel frees the fixed dock, the canvas excludes the subbar and decision categories keep distinct pills', async () => {
+test('the panel frees the fixed dock, the canvas excludes the subbar and categories stay quiet', async () => {
   const labels = ['Technical', 'Visual', 'Information Architecture', 'Interaction', 'Other'];
   const decisions = labels.map((category, i) => ({ ...DECIDED.decisions[1], id: 'D-0' + (i + 1), category }));
   const w = await onPlan([{ ...PLAN, decisions }]);
@@ -447,17 +460,15 @@ test('the panel frees the fixed dock, the canvas excludes the subbar and decisio
   assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
   assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
-  const tones = labels.map((label, i) => {
+  labels.forEach((label, i) => {
     $(w, '#plan-dec-' + (i + 1)).click();
     const pill = $(w, '.plan-decisions .cat-pill');
     assert.equal(pill.textContent, label);
-    assert.equal(pill.className, ['cat-pill cat-tech', 'cat-pill cat-visual', 'cat-pill cat-ia', 'cat-pill cat-int', 'cat-pill'][i]);
-    return w.getComputedStyle(pill).color;
+    assert.equal(w.getComputedStyle(pill).color, 'rgb(74, 82, 98)');
   });
-  assert.equal(new Set(tones).size, labels.length);
 });
 test('All Plans keeps phone padding and Decisions highlights the saved column and wraps Clear pick', async () => {
-  const choice = { ...DECIDED.decisions[0], comparison: [['Storage', 'Directory', 'Database']] };
+  const choice = { ...DECIDED.decisions[0], recommended: 'B', comparison: [['Storage', 'Directory', 'Database']] };
   const w = await onPlan([{ ...PLAN, decisions: [choice] }]);
   // jsdom has no layout. Apply the media rules at the phone breakpoint to the rendered controls.
   const style = w.document.createElement('style');
@@ -475,7 +486,9 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
   const row = w.getComputedStyle($(w, '#plan-clear').parentElement);
   const chosen = css('.cmp-table td');
   assert.deepEqual(padding, ['10px', '10px']);
-  assert.notEqual(chosen.backgroundColor, css('.cmp-table td:last-child').backgroundColor);
+  assert.equal(chosen.backgroundColor, 'rgb(224, 243, 232)');
+  assert.equal(css('.cmp-table td:last-child').backgroundColor, 'rgba(0, 0, 0, 0)');
+  assert.equal(css('.badge-rec').backgroundColor, 'rgb(229, 235, 253)');
   assert.equal(chosen.fontWeight, '700');
   assert.deepEqual([row.display, row.flexWrap, row.gap], ['flex', 'wrap', row.getPropertyValue('--sp-2').trim()]);
 });
@@ -523,7 +536,7 @@ test('long names and four choices wrap without losing the comparison, note or re
     assert.equal(css('.topbar').display, 'flex');
     assert.equal($(w, '#plan-back').tabIndex, 0);
     click('#plan-back', '1. Brief');
-    assert.equal(w.document.activeElement.id, 'plan-brief');
+    assert.equal(w.document.activeElement.id, 'plan-new', 'focus stays outside the folded composer');
     assert.equal($(w, '.plan-title').textContent, p.name);
     assert.equal(css('.plan-title').overflowWrap, 'anywhere');
     assert.equal(css('.plan-list-info').minWidth, '0px');
@@ -696,9 +709,14 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
     return Promise.resolve({ ok: true, status: 200 });
   };
   for (const dismiss of ['plan-cancel', 'plan-close']) {
+    click('plan-header-more');
     click('plan-delete-' + p.id);
+    const dialog = $(w, 'dialog');
+    assert.equal(w.document.getElementById(dialog.getAttribute('aria-labelledby')).textContent, 'Delete plan',
+      'the dialog must announce the action instead of the More menu');
     click(dismiss);
     assert.equal(w.document.querySelector('dialog'), null);
+    assert.equal(w.document.activeElement.id, 'plan-header-more');
   }
   assert.deepEqual(posts, []);
   w.listNow = [{ ...p, planRev: 8 }];
@@ -709,6 +727,7 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
   click('plan-confirm-trash'); await settle(); await settle();
   assert.match(w.plansAsks.at(-1), /&includeTrash=1/);
   assert.match($(w, '.plan-trash-status').textContent, /Moved to Trash/);
+  assert.ok($(w, 'section.new-plan #plan-brief'), 'moving the last plan to Trash must reveal the composer');
   assert.equal(w.document.querySelector('.plan-resume-row'), null);
   click('plan-filter-Trash');
   assert.equal($(w, '.plan-resume-row .plan-title').textContent, p.title);
@@ -1258,6 +1277,11 @@ test('optimistic pick highlights option card and quick-pick immediately before /
   };
   $(w, '#plan-opt-B').click();
   assert.ok($(w, '#plan-opt-B').closest('.opt-card').classList.contains('chosen'), 'card B highlights immediately before /pick resolves');
+  assert.match($(w, '#plan-bar').textContent, /Working…/);
+  assert.equal($(w, '#plan-bar').dataset.tone, 'info', 'a pending pick is not a warning');
+  const notice = cssRule('.plan-bar[data-tone="info"]');
+  assert.equal(notice.background, 'var(--info-bg)');
+  assert.equal(notice['border-color'], 'var(--info)');
   assert.equal($(w, '#quick-B').getAttribute('aria-pressed'), 'true', 'quick-pick B highlights immediately');
   assert.equal($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), false, 'card A clears immediately');
   finishPick(false, 409, 'rev mismatch');
@@ -1558,7 +1582,7 @@ test('Decisions support Cmd/Ctrl+Enter customize, guarded ArrowLeft/ArrowRight s
   };
 
   // Subtle shortcut hint on Decisions stage.
-  const decHint = $(w, '.plan-decisions .plan-key-hint');
+  const decHint = $(w, '.plan-decisions .plan-dec-footer .plan-key-hint');
   assert.ok(decHint, 'Decisions shows subtle shortcut hint');
   assert.match(decHint.textContent, /Alt\+1.*Alt\+8.*←.*→.*⌘Enter.*Ctrl\+Enter/);
   assert.match($(w, '#plan-apply').title, /Cmd\+Enter or Ctrl\+Enter/);

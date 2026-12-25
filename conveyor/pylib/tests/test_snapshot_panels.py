@@ -216,6 +216,7 @@ def _rich_fixture():
         drift={"ok": True},
         health={
             "postCheckError": "post-check worker stopped",
+            "queueError": "Last queue read at 2026-11-10T11:50:00Z. HTTP 503",
             "time": "2026-12-09T11:59:00Z", "dayEnds": "2026-12-10T05:00:00Z",
             "loop": True, "state": "running", "runState": "run", "nowMax": 2, "newest": AT,
             "blocked": [], "waiting": [], "stuck": [], "builderCap": 3, "waitingCount": 1,

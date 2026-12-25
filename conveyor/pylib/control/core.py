@@ -157,6 +157,16 @@ def defaults(path):
     return d
 
 
+def old_picks(record):
+    """Include the applied preset and both sets of values available through Undo."""
+    for path in ((), ("preset", "set"), ("preset", "was"), ("preset", "was", "preset", "set")):
+        obj = record
+        for key in (*path, "rules"):
+            obj = obj.get(key) if isinstance(obj, dict) else None
+        if isinstance(obj, dict) and obj.get("pick") == "shadow":
+            yield obj
+
+
 def read(path, d, facts):
     """(the record at path as ctlread() reads it, the held list of the file's own text, which ctlput() counts the holds
     it drops from), d the defaults; Refused naming what does not read. facts: the engine's (checks.py)."""
@@ -179,6 +189,10 @@ def parse(raw, path, d, facts):
         r.pop("picks", None)
         r.pop("pickBack", None)
         r.pop("noMockup", None)
+        if isinstance(r.get("rules"), dict):
+            r["rules"].pop("hiddenauthor", None)
+        for rules in old_picks(r):
+            rules["pick"] = "off"
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)
@@ -190,6 +204,7 @@ def parse(raw, path, d, facts):
         raise Refused(f"conveyor: {path} is not a whole control record; nothing is picked while it stands: it is not UTF-8: {e}") from e
     except Refused as e:
         raise Refused(f"conveyor: {path} is not a whole control record; nothing is picked while it stands: {e}") from e
+    migrate_parents(c, os.path.dirname(path), facts.get("repo"))
     return c, r.get("held") or []
 
 
@@ -271,7 +286,7 @@ def write(path, old, rec, held, log, err, lockheld=False):
     Returns the record printed; Refused when it cannot be written, and the record is then unchanged.
     The write is made under the control record's own lock (ctllocked(), lib/control.sh; not taken again when the
     caller holds it: lockheld, the key ctlheld, as the daemon has not the caller's CTLHELD), and keeps the mode on disk as ctlput() does (keepmode())."""
-    if isinstance(rec, dict) and "handHeld" in rec:
+    if isinstance(rec, dict) and ("handHeld" in rec or "planHeld" in rec):
         handheld(rec)
     new = dump(rec)
     if new == old:
@@ -292,7 +307,7 @@ def write(path, old, rec, held, log, err, lockheld=False):
 def keepmode(path, was, rec):
     """The mode and pauseUntil on disk put in rec, when they differ from the record as read (was) and rec keeps the
     ones read: a `control pause` saved after the writer's read (it takes no card records' lock) is not undone. A writer
-    that sets the mode or pauseUntil itself wins. A file that does not read keeps rec as it is."""
+    that sets the mode or pauseUntil itself wins. Return the disk record for migration reporting."""
     try:
         disk = json.loads(readfile(path))
     except (OSError, ValueError):
@@ -300,17 +315,18 @@ def keepmode(path, was, rec):
     if not isinstance(was, dict) or not isinstance(disk, dict):
         return
     if rec.get("mode") != was.get("mode"):
-        return
+        return disk
     dm, dp = disk.get("mode"), disk.get("pauseUntil")
     if isinstance(dm, str) and dm != was.get("mode"):
         rec["mode"] = dm
     if (dp is None or isinstance(dp, str)) and dp != was.get("pauseUntil") and rec.get("pauseUntil") == was.get("pauseUntil"):
         rec["pauseUntil"] = dp
+    return disk
 
 
 def written(path, old, was, rec, held, log, err):
     """write() under the control record's lock."""
-    keepmode(path, was, rec)
+    disk = keepmode(path, was, rec)
     new = dump(rec)
     if not isinstance(was, dict) or holdlists(was) != holdlists(rec):
         stamp(path, log[2])
@@ -324,6 +340,8 @@ def written(path, old, was, rec, held, log, err):
         os.replace(path + ".new", path)
     except OSError as e:
         raise Refused(f"conveyor: cannot write {path}; the control record is unchanged") from e
+    if any(old_picks(disk)):
+        print(f"conveyor: {path}: Pick settings was Shadow. Conveyor reads it as Off.", file=err)
     if dropped:
         holdlog(log[0], dropped, log[1], log[2], err)
     return new
@@ -461,34 +479,74 @@ def guard(c, a, args, o):
 def hold(c, a, args, o):
     """The issues held; their entries of released go, unless a split holds them as its umbrella (o's holdby is split)
     or a card's question does (ask): the entry keeps the sum of the text the owner said yes to, which the split's parts,
-    and the card given back after the answer, read (relbody(), lib/pick.sh). Of the owner's hold (not a split's or a
-    question's), each one startSeen has joins handHeld (handheld()), held already or not: a hold again corrects a
-    record from before handHeld. For a plan filing's parent hold (holdby is plan), each issue joins held, startSeen
-    and handHeld in one write, so a parent no pick has seen yet is not called new once its parts are queued."""
+    and the card given back after the answer, read (relbody(), lib/pick.sh). A plan parent joins held, startSeen
+    and planHeld in one write so the Board never calls it new."""
     v = issues(a, args)
-    hand = []
     c["held"] = sorted({*c["held"], *v})
-    if o.get("holdby") == "plan":
+    if o.get("holdby") in ("split", "ask"):
+        return
+    c["released"] = {k: x for k, x in c["released"].items() if k not in args}
+    if o.get("holdby") in ("plan", "tracker"):
         c["startSeen"] = sorted({*c["startSeen"], *v})
-    if o.get("holdby") not in ("split", "ask"):
-        c["released"] = {k: x for k, x in c["released"].items() if k not in args}
-        hand = v if o.get("holdby") == "plan" else [n for n in v if n in c["startSeen"]]
-    handheld(c, hand)
+    if o.get("holdby") == "plan":
+        handheld(c, plan=v)
+    elif o.get("holdby") == "tracker":
+        handheld(c, new=v)
+    elif o.get("holdby") == "owner":
+        handheld(c, hand=v)
 
 
-def handheld(c, add=()):
-    """handHeld (the comment at the head of lib/control.sh): the held issues of startSeen the owner held with `control
-    hold`, and the parent issues `plan file --queue` held (`holdby` is `plan`, which also puts them in startSeen), so
-    not a hold of the start rule, which holds an issue only at its first sight. Bug: an issue released before the
-    pick first saw it (no hold dropped, so no line in the hold log) and then held showed as "New, not released" on the
-    Board (yourhold(), pylib/snapshot/snapopen.py). Kept to the issues c still holds, with add; the key is left out
-    when none is left, so a record with no such hold is written as before. write() runs it on each record, and
-    ctlwrite(), lib/control.sh, does the same: a writer that drops a hold (a closed issue, a split) drops it here too."""
-    h = sorted({*(c.get("handHeld") or []), *add} & set(c.get("held") or []))
-    if h:
-        c["handHeld"] = h
-    else:
-        c.pop("handHeld", None)
+def handheld(c, hand=(), plan=(), new=()):
+    """Keep one origin per hold. Like ctlwrite(), forget both origins on release or closure."""
+    held = set(c.get("held") or [])
+    for key, add, remove in (("handHeld", hand, plan), ("planHeld", plan, hand)):
+        nums = sorted(({*(c.get(key) or []), *add} - set(remove) - set(new)) & held)
+        # An empty planHeld distinguishes current owner holds from legacy mixed holds.
+        if nums or (key == "planHeld" and c.get("handHeld") and (hand or key in c)):
+            c[key] = nums
+        else:
+            c.pop(key, None)
+
+
+def owner_holds(path, repo):
+    """Count legacy rulings without a project and scoped rulings for this project."""
+    for line, raw in enumerate(readfile(path).splitlines(), 1):
+        try:
+            row = json.loads(raw)
+        except ValueError as e:
+            raise Refused(f"conveyor: {path} line {line}: {e}") from e
+        if not isinstance(row, dict):
+            raise Refused(f"conveyor: {path} line {line}: expected a ruling object")
+        if row.get("repo", repo) != repo or row.get("source") != "dashboard" or row.get("void"):
+            continue
+        words = str(row.get("question")).split()
+        if words[:3] == ["Board", "control:", "hold"]:
+            yield from (int(n) for n in words[3:] if ISSUE.fullmatch(n))
+
+
+def migrate_parents(c, folder, repo, opened=None):
+    """Older plan filings used handHeld. Snapshot adoption sees parts before issues.json is updated."""
+    if not c.get("handHeld") or "planHeld" in c:
+        return
+    path = os.path.join(folder, "issues.json")
+    try:
+        if opened is None:
+            raw = readfile(path)
+            if not raw:
+                return
+            opened = json.loads(raw)
+            if not isinstance(opened, list) or not all(isinstance(x, dict) and isnum(x.get("number")) for x in opened):
+                raise ValueError("expected a list of numbered issues")
+        parents = {x["number"] for x in opened if isinstance(x.get("parts"), list) and x["parts"]}
+        parents.intersection_update(c["handHeld"])
+        if not parents:
+            return
+        path = os.environ.get("CONVEYOR_RULING_LOG") or os.path.expanduser("~/.claude/rulings/conveyor.jsonl")
+        parents.difference_update(owner_holds(path, repo))
+    except (OSError, ValueError) as e:
+        raise Refused(f"conveyor: cannot read parent holds from {path}: {e}") from e
+    if parents:
+        handheld(c, plan=parents)
 
 
 def dated(c, v, o):

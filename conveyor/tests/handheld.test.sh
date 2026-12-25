@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Engine cases: the control record's handHeld, the issues of startSeen the owner held with `control hold` (handheld(),
+# Engine cases: the control record's handHeld, the issues the owner held with `control hold` (handheld(),
 # pylib/control/core.py), which the Board shows as "Held by you", not "New, not released" (yourhold(),
 # pylib/snapshot/snapopen.py). The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and
 # runs its cases; run alone, this file runs its own cases through the runner.
@@ -17,6 +17,14 @@ handstart() {
 }
 closeissue() { jq -c --argjson n "$1" 'map(select(.number != $n))' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"; } # <issue>
 
+# A hold from Up Next lost its owner when the default queue start left the issue out of startSeen.
+t_handheldqueue() {
+  startsetup
+  ctl hold 4 >/dev/null || fail "control hold 4 exited non-zero"
+  jq -e '.held == [4] and .handHeld == [4] and .startSeen == []' "$C" >/dev/null \
+    || fail "control hold 4 lost the owner of the queued issue: $(cat "$C")"
+}
+
 # Bug: `control hold 6` of #6, held already with no handHeld (as a record from before handHeld keeps an issue released
 # and then held), left it out of handHeld, so the Board still showed "New, not released"; the owner could not correct it.
 # #5, which the owner did not hold, stays new.
@@ -27,6 +35,33 @@ t_handheldagain() {
   [ "$(jq -c '[.open.held[] | select(.issue == 5 or .issue == 6) | [.issue, (.reasons[] | select(.kind == "you") | .new)]]' <<<"$out")" = '[[5,true],[6,null]]' ] \
     || fail "after control hold 6 of a held #6, #6 is not held by you or #5 is not new: $(jq -c '.open.held' <<<"$out"); record $(cat "$C")"
 }
+# Bug: migration lost owner holds from before Board rulings named a project.
+t_handheldparents() {
+  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  local out
+  handstart
+  jq '.handHeld = .held' "$C" > "$C.old" && mv "$C.old" "$C" || fail "cannot seed legacy holds"
+  jq 'map(if .number == 5 or .number == 6 then .parts = [{number: 7}] else . end)' "$STUB/issues.json" > "$ST/issues.json"
+  printf '%s\n' '{"source":"dashboard","question":"Board control: hold 15 6"}' \
+    '{"source":"dashboard","repo":"other","question":"Board control: hold 5"}' > "$CONVEYOR_RULING_LOG"
+  out=$(ctl) || fail "reading legacy holds: $out"
+  jq -e '.held == [5,6,7] and .handHeld == [6,7] and .planHeld == [5]' <<<"$out" >/dev/null \
+    || fail "control misclassified a parent or an ordinary hold: $out"
+  # A cache hit must not start another migration for an unchanged record.
+  fx_in 'ctlread && { python3() { return 1; }; ctlread; }'
+  [ "$RC" = 0 ] || fail "ctlread repeated the migration on a cache hit"
+  ctl guard 40 >/dev/null || fail "cannot save migrated holds"
+  jq -e '.handHeld == [6,7] and .planHeld == [5]' "$C" >/dev/null || fail "Python writer lost migrated holds: $(cat "$C")"
+  closeissue 5
+  fx_in 'locked adopt "$(cat "$STUB/issues.json")" "$(cat "$CONTROL")"'
+  [ "$RC" = 0 ] && jq -e '.planHeld == [] and .handHeld == [6,7]' "$C" >/dev/null || fail "closed parent kept its plan hold: $(cat "$C")"
+  # A fresh owner hold on a parent must survive without a local Board ruling, including over SSH.
+  echo '[{"number":6,"parts":[{"number":7}]}]' > "$ST/issues.json"
+  : > "$CONVEYOR_RULING_LOG"
+  ctl release 6 7 >/dev/null && ctl hold 6 >/dev/null && out=$(ctl) && jq -e '.handHeld == [6] and .planHeld == []' <<<"$out" >/dev/null \
+    || fail "owner hold on a parent became a plan hold: $out"
+}
+
 # Bug: a hold dropped by another writer than `control release` stayed in handHeld. #6, held by the owner, then closed
 # (#7 open, higher): the shell's adopt() (readopen) drops its hold, and its handHeld entry too. #5 the same, through
 # the snapshot's fresh read (adopted(), pylib/snapshot/records.py).

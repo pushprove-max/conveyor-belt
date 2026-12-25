@@ -535,7 +535,7 @@ def totals(cs, smp, pu, every, waits, t0, t1):
             "followupRate": share(ld, lambda c: jcmp(g(c, "metrics", "followups"), 0) > 0), "blockRate": share(cs, lambda c: c.get("step") == "blocked"),
             "blocks": {x[0]["metrics"]["blockClass"]: len(x) for x in group_by(bk, lambda c: g(c, "metrics", "blockClass"))},
             "rebuildRate": share(cs, lambda c: jcmp(g(c, "metrics", "rebuilds"), 0) > 0),
-            "testFailures": {"card": v.count("card"), "main": v.count("main"), "flaky": v.count("flaky"),
+            "testFailures": {"card": v.count("card"), "main": v.count("main"), "slow": v.count("slow"), "flaky": v.count("flaky"),
                              "mainSec": alt(add([y.get("mainSec") for c in cs for y in each(g(c, "x", "log")) if isnum(y.get("mainSec"))]), 0)},
             "perLanded": perlanded(ld),
             "waitMaxSec": alt(add([min(w["to"], t1) - max(w["from"], t0) for w in waits if min(w["to"], t1) > max(w["from"], t0)]), 0),

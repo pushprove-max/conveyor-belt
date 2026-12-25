@@ -138,10 +138,10 @@
         ['Follow-up rate', (t) => pct(t && t.followupRate)],
         ['Block rate', (t) => (t && num(t.blockRate) ? facts(M('Block rate', pct(t.blockRate), '%'), ...blocks(t)) : NONE)],
         ['Rebuild rate', (t) => pct(t && t.rebuildRate)],
-        // Each test failure's verdict (the card's, main's or flaky) and the time its cases took to run on main.
+        // Each test failure's verdict (card, main, slow or flaky) and the time its cases took to run on main.
         ['Test failures', (t) => {
           const f = t && t.testFailures;
-          return f ? facts(N(f.card, 'the card\'s (to fix)', 'bad'), N(f.main, 'failing on main too (waited)', 'bad'), N(f.flaky, 'flaky', 'warn'), M('Running them on main', sec(f.mainSec))) : NONE;
+          return f ? facts(N(f.card, 'the card\'s (to fix)', 'bad'), N(f.main, 'failing on main too', 'bad'), N(f.slow, 'ran out of time', 'warn'), N(f.flaky, 'flaky', 'warn'), M('Running them on main', sec(f.mainSec))) : NONE;
         }],
         ['Per landed card', (t) => (t && t.perLanded ? facts(...spent(t.perLanded)) : NONE)],
         ['Per landed card, by model', (t) => byModel(t)],

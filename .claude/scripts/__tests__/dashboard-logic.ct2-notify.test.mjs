@@ -223,12 +223,32 @@ test('master toggle and per-category preferences suppress disabled event kinds',
   assert.deepEqual(onlySuite.map((e) => e.category), ['suite']);
 });
 
+test('terminal alerts skip existing waits and foreground sessions, and only rearm after a wait ends', () => {
+  const prefs = R.toggleTerminal(ON);
+  assert.equal(R.samePrefs(prefs, ON), false);
+  const seen = new Set(['other']);
+  const next = [{ id: 'a', agentState: 'waiting', label: 'a\n`shell`' }, { id: 'b', agentState: 'waiting' }];
+  const diff = prev => plain(R.terminalDiff(prev, next, prefs, seen, 'b'));
+  assert.deepEqual(diff(null), []);
+  assert.deepEqual(diff(next), []);
+  assert.deepEqual(plain(R.terminalDiff([], next, ON, seen, null)), []);
+  const [event] = diff([]);
+  assert.equal(event.key, 'conveyor-term-waiting:a');
+  assert.equal(event.body, 'a shell');
+  seen.add(event.key);
+  R.rearmTerminalSeen(next, seen);
+  assert.deepEqual(diff([]), []);
+  R.rearmTerminalSeen([next[1]], seen);
+  assert.deepEqual([...seen], ['other']);
+  assert.deepEqual(diff([]), [event]);
+});
+
 // Bug it catches: backticks, control characters, or malformed prefs leaking into notification state or text.
 test('cleanText removes code formatting and normalizePrefs/samePrefs reject invalid shapes', () => {
   assert.equal(R.cleanText('Fix `rm\n-rf\tfoo` now', 16), 'Fix rm -rf foo…');
   assert.deepEqual(plain(R.normalizePrefs({ enabled: 'yes', sound: true, events: { needs: false, idle: '1' } })), {
     enabled: false,
-    events: { needs: false, suite: true, idle: false },
+    events: { needs: false, suite: true, idle: false, terminal: false },
     sound: true,
   });
   assert.equal(R.samePrefs({ enabled: true, sound: false, events: { needs: true, suite: false, idle: true } }, { enabled: true, sound: false, events: { needs: true, suite: false, idle: true } }), true);

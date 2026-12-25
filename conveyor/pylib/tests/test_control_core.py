@@ -216,14 +216,23 @@ class Actions(Base):
             with self.subTest(args=args, keys=keys):
                 self.assertEqual(self.act(*args, keys=keys)[0], 2)
 
-    def test_holdby_plan_marks_seen_and_handheld_in_one_write(self):
-        """Bug caught: holdby=plan did not add an unseen parent to startSeen and handHeld in one write, so a parent
-        held by plan file --queue showed as new until a pick saw it, or rewrote the file on a second hold."""
+    def test_write_before_issue_refresh_keeps_legacy_parents_eligible_for_migration(self):
+        self.put({"held": [8], "startSeen": [8], "handHeld": [8]})
+        self.rec("guard", "40")
+        with open(os.path.join(self.dir, "issues.json"), "w", encoding="utf-8") as f:
+            json.dump([{"number": 8, "parts": [{"number": 9}]}], f)
+        with mock.patch.dict(os.environ, CONVEYOR_RULING_LOG=os.path.join(self.dir, "rulings.jsonl")):
+            self.assertEqual(self.rec("guard", "41", keys=["repo=sample"])["planHeld"], [8])
+
+    def test_holdby_plan_marks_seen_without_claiming_an_owner_hold(self):
+        """Bug caught: a plan parent appeared new or owner-held, or a second hold rewrote the file."""
         r = self.rec("hold", "8", "9", keys=["holdby=plan"])
-        self.assertEqual((r["held"], r["startSeen"], r["handHeld"], r["released"]), ([3, 5, 8, 9], [8, 9], [8, 9], {"5": "x"}))
+        self.assertEqual((r["held"], r["startSeen"], r["planHeld"], r["released"]), ([3, 5, 8, 9], [8, 9], [8, 9], {"5": "x"}))
+        self.assertNotIn("handHeld", r)
         before = self.file()
         self.rec("hold", "8", "9", keys=["holdby=plan"])
         self.assertEqual(self.file(), before)
+        self.assertEqual(self.rec("release", "8", keys=["sums={}"])["planHeld"], [9])
 
     def test_dropped_holds_are_logged_with_who_dropped_them(self):
         """Bug caught: a hold the write drops (one of the file's own held list) has no line in the hold log, or one
@@ -381,14 +390,29 @@ class Actions(Base):
                 core.keepmode(self.path, was, got)
                 self.assertEqual((got.get("mode"), got.get("pauseUntil")), want)
 
+    def test_retired_pick(self):
+        """Shadow must not be set again or restored by preset Undo after the next write."""
+        rc, _, err = self.act("rules", "pick=shadow", keys=["prefix=area:"])
+        self.assertEqual(rc, 2)
+        self.assertIn("pick=off or pick=on", err)
+        old = {"rules": {"pick": "shadow", "split": "shadow"}}
+        self.put({**old, "preset": {"id": "mine", "version": 1, "at": "t", "set": old, "was": old}})
+        rc, _, err = self.act("pause")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(err.count("Pick settings was Shadow"), 1)
+        saved = json.loads(self.file())
+        for source in (saved, saved["preset"]["set"], saved["preset"]["was"]):
+            self.assertEqual((source["rules"]["pick"], source["rules"]["split"]), ("off", "shadow"))
+        self.assertNotIn("Pick settings was Shadow", self.act("resume")[2])
+
     def test_rules(self):
         """Bug caught: a rule set otherwise than control() sets it (an area rule in never, a number, a dollar limit
         off as 0, the Serena roles sorted, retired keys kept), a rule it does not take changed the record, or
         a pair of test rules that cannot hold together was saved."""
         r = self.rec("rules", "area:old=on", "area:new=off", "healsdays=7", "batchsize=5", "cardusd=off", "pushbatchwhen=02:30",
-                     "serena=review,build,review", "P2=on", "pick=shadow", keys=["prefix=area:"])
+                     "serena=review,build,review", "P2=on", "pick=on", keys=["prefix=area:"])
         self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "batchsize", "cardusd", "pushbatchwhen", "serena", "P2", "pick")],
-                         [["area:new"], 7, 5, 0, "02:30", ["build", "review"], True, "shadow"])
+                         [["area:new"], 7, 5, 0, "02:30", ["build", "review"], True, "on"])
         self.assertNotIn("pickBack", r)
         self.assertNotIn("noMockup", r)
         for args in (("P4=off",), ("healsdays=3651",), ("batchsize=21",), ("serena=all",), ("area:x y=on",)):
@@ -430,15 +454,15 @@ class Actions(Base):
         self.assertIn("control rules: reviewsmin 3 is more than reviewsmax 2", err)
         self.assertEqual(self.rec("rules", "minorstop=on", keys=["prefix=area:"])["rules"]["minorstop"], True)
 
-    def test_hiddenauthor_rule(self):
-        """Bug caught: rules.hiddenauthor could not be toggled via control rules or accepted a non-boolean value."""
-        k = ["prefix=area:"]
-        self.assertEqual(self.rec("rules", "hiddenauthor=on", keys=k)["rules"]["hiddenauthor"], True)
-        self.assertEqual(self.rec("rules", "hiddenauthor=off", keys=k)["rules"]["hiddenauthor"], False)
-        self.put({"rules": {"hiddenauthor": "on"}})
-        rc, _, err = self.act("pause")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("field rules", err)
+    def test_retired_rule_cannot_be_set_or_copied_to_the_next_record(self):
+        self.put({"rules": {"hiddenauthor": True, "P2": False}})
+        rc, _, err = self.act("rules", "hiddenauthor=on", keys=["prefix=area:"])
+        self.assertEqual(rc, 2, err)
+        self.assertIn("is not a rule", err)
+        self.assertNotIn("hiddenauthor", self.rec("pause")["rules"])
+        rules = json.loads(self.file())["rules"]
+        self.assertNotIn("hiddenauthor", rules)
+        self.assertIs(rules["P2"], False)
 
 
 class RuleBoundaries(Base):
@@ -873,10 +897,10 @@ class Parity(Base):
                    ("guard 40", "2552fb79eb6df646"), ("guard off", "a17efcc3537d9aa0"), ("pause", "09d3ccaf83e78010"),
                    ("stop", "ec8c42f174f9650c"), ("resume", "6664eeffc2f172d7"),
                    ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "84f55122395d1ed0"),
-                   ("rules pick=shadow teststeponly=on", "95b28d33aac8d226"), ("rules teststeponly=on testskip=on", "dbb67f54548653ad"),
-                   ("rules teststep=solo", "dbb67f54548653ad"), ("rules teststeponly=off", "341f686588c3e221"),
-                   ("CTLSYNC=1 hold 6", "fadc0ddb3f7f872c"), ("order --was '[\"1\"]' 4", "ecb3f130f597224c"), ("cap 0", "ecb3f130f597224c"),
-                   ("hold 0", "ecb3f130f597224c"), ("rules P4=on", "ecb3f130f597224c"), ("order x", "ecb3f130f597224c")]
+                   ("rules pick=on teststeponly=on", "70dd91470bf1aa28"), ("rules teststeponly=on testskip=on", "651b0a97bca0bfa4"),
+                   ("rules teststep=solo", "651b0a97bca0bfa4"), ("rules teststeponly=off", "0d5d6a6f0983737c"),
+                   ("CTLSYNC=1 hold 6", "f1beb5c3dcba52ab"), ("order --was '[\"1\"]' 4", "6fec57a1b8848ef3"), ("cap 0", "6fec57a1b8848ef3"),
+                   ("hold 0", "6fec57a1b8848ef3"), ("rules P4=on", "6fec57a1b8848ef3"), ("order x", "6fec57a1b8848ef3")]
         # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}

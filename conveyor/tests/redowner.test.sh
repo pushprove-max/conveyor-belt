@@ -9,6 +9,23 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A GO with only main verdicts could land despite fail-fast or a timeout hiding the card's own failure.
+t_mainreviewincomplete() {
+  ckpt ready_to_land
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'c=c7 n=7 br="" wt=$FXWT res=GO own="" sec=1 mainsec=0 sprompt="" issue=""
+    depsblame() { :; }; voidrun() { return 1; }; failline() { echo "{}"; }; testrulespass() { :; }
+    testfails() { jq -cn "{files:[{file:\"a.test\",cases:[]}],$gap}"; }
+    verdicts() { jq -cn "{mainRun:{sha:\"abc\"},verdicts:[{case:\"a.test\",verdict:\"main\"}]}"; }
+    mainwaited() { echo "wait $2 $3"; }; redbrief() { :; }; settle() { return 1; }
+    for gap in "notRun:[\"b.test\"]" "timeout:{sec:30}" "ownLimit:[\"a.test\"]"; do
+      rc=1
+      cardfailed || :
+    done'
+  [ "$(grep -cx "wait abc a.test" "$T/$CASE/run.out")" = 3 ] ||
+    fail "a reviewed card did not wait for main after an incomplete run: $(tail "$T/$CASE/run.out")"
+}
+
 # A title denylist let a released Foreman Speed up card both open and take the extra slot.
 t_redspeedup() {
   setup "[$(issue 7 2026-01-01)]"

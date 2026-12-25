@@ -1178,6 +1178,9 @@ test('plan notice helpers, briefValidation, and running preflightSummary return 
   const { barTone, barDismissible, barOffScreen } = ctx.window.PLAN_ACTIONS;
   const { briefValidation } = ctx.window.PLAN_START;
   assert.equal(barTone({ note: null }), null);
+  assert.equal(barTone({ busy: true }), 'info', 'working alone must not show a warning');
+  assert.equal(barTone({ note: { tone: 'info' } }), 'info');
+  assert.equal(barTone({ busy: true, note: { tone: 'bad' } }), 'bad', 'working must not mask a failure');
   assert.equal(barTone({ note: { tone: 'ok', word: 'started', text: 'Started' } }), 'ok');
   assert.equal(barTone({ note: { tone: 'bad', word: 'refused', text: 'Bad' } }), 'bad');
   assert.equal(barTone({ note: { tone: 'warn', word: 'not kept', text: 'Warn' } }), 'warn');

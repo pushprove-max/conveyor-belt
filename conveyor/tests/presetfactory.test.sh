@@ -9,6 +9,20 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A saved Shadow choice must read as Off and leave no Shadow value on the next save.
+t_presetpick() {
+  setup '[]'
+  local out f
+  f=$(loop preset list | jq -er .file) || fail "preset list gave no file"
+  mkdir -p "${f%/*}" || fail "could not create the presets folder"
+  echo '{"conveyorPreset":1,"presets":[{"id":"old","name":"Old","version":1,"set":{"rules":{"pick":"shadow"}}}]}' > "$f"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset list) && jq -e '.presets[] | select(.id == "old") | .set.rules.pick == "off"' <<<"$out" >/dev/null \
+    || fail "preset list did not read the old pick as off: $out"
+  out=$(loop preset save New --set '{"rules":{"pick":"shadow"}}' 2>&1) && fail "preset save accepted a new Shadow pick: $out"
+  out=$(loop preset save New --set '{"rules":{"pick":"on"}}' 2>&1) && [[ $out == *"Pick settings was Shadow"* ]] \
+    && jq -e '[.presets[].set.rules.pick] == ["off","on"]' "$f" >/dev/null || fail "preset save did not migrate the old pick: $out"
+}
+
 # Bugs it catches: Factory default version 2 does not set the rules Conveyor recommends for a new project (cards at
 # once 8, the 8 lanes in order, new issues held, push on, Land as pr, Merge PR release, the usage guard off), or its
 # apply changes a seat or an account; a record with no cap and no start reads other than 6 and queue (the engine's

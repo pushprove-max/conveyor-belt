@@ -213,15 +213,19 @@ export async function bootTerminalPage({
   w.eval(read('focus.js'));
   const origQuiet = w.DASH_FOCUS.focusQuiet;
   w.DASH_FOCUS = Object.freeze({
+    ...w.DASH_FOCUS,
     focusQuiet(el) { focusLog.push(el); origQuiet(el); },
     focusInto(el) { focusLog.push(el); origQuiet(el); },
   });
+  w.eval(read('parts/ct-term-status.js'));
+  w.eval(read('parts/ct-notify-rules.js'));
   w.eval(read('terminal-state.js'));
   w.eval(read('terminal-ws.js'));
   w.eval(read('terminal-paste.js'));
   w.eval(read('terminal-pastebox.js'));
   w.eval(read('terminal-find.js'));
   w.eval(read('terminal-ui.js'));
+  w.eval(read('terminal-status.js'));
   w.eval(read('terminal-chrome.js'));
   w.eval(read('terminal-research-setup.js'));
   w.eval(read('terminal-modals.js'));

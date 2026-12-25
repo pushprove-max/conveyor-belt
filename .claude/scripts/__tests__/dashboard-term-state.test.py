@@ -22,6 +22,19 @@ class TerminalState(unittest.TestCase):
             self.assertEqual(observe(anchor, state=''),
                              {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'permission'}, anchor)
 
+    def test_codex_approval_stays_waiting_past_idle_timeout(self):
+        screen = '1. Yes, proceed\nPress enter to confirm or esc to cancel'
+        self.assertEqual(ds.term_agent_state('lane-fast', 'working', '', '99', 'codex', '100',
+                                             screen=screen, now=161),
+                         {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'permission'})
+
+    def test_approved_claude_command_resumes_before_post_tool_hook(self):
+        hook = ('foreman', 'waiting', 'permission', '100', 'claude')
+        self.assertEqual(ds.term_agent_state(*hook, '100', now=103)['agentState'], 'waiting')
+        self.assertEqual(ds.term_agent_state(*hook, '101', screen='Running', now=104),
+                         {'agentState': 'working', 'agentSource': 'pane'})
+        self.assertEqual(ds.term_agent_state(*hook, '101', screen='Yes, allow', now=104)['agentState'], 'waiting')
+
     def test_interrupted_hook_goes_idle_only_when_both_hook_and_output_are_stale(self):
         def observe(at, activity, screen='Thinking'):
             return ds.term_agent_state('foreman', 'working', '', at, 'cli', activity, screen=screen, now=161)

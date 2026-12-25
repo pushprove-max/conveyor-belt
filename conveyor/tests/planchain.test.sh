@@ -233,7 +233,7 @@ t_planchaindraftrevise() {
 }
 # A missing mockup or a trailing invalid version made draft exit 1 before it started its runner.
 t_planchaindraftnomock() {
-  local d v
+  local d
   pc_setup
   pc_restore choices_picked
   d=$ST/plans/$PCID
@@ -247,9 +247,7 @@ t_planchaindraftnomock() {
     || fail "the draft and batch did not both record a null mockup"
   pf_bodies
   pc_answer "$PFB3"
-  for v in v1 v9bad; do
-    loop plan artifact "$PCID" mockup "$v" "$T/$CASE/ui.html" > /dev/null || fail "could not store $v"
-  done
+  pf_put --id "$PCID" mockup v1 "$T/$CASE/ui.html" mockup v9bad "$T/$CASE/ui.html"
   loop plan draft "$PCID" || fail "plan draft failed with v9bad beside v1"
   pl_wait "$PCID" 'done'
   [ "$(pl_rec "$PCID" .draftFrom.mockup)" = v1 ] || fail "draft did not use v1 beside v9bad"
@@ -465,20 +463,25 @@ t_planchaindraftwhy() {
   grep -qF "Your last draft failed this check: ${w%.}." "$STUB/pl-prompt" || fail "the planner was not given the reason: $(cat "$STUB/pl-prompt")"
   [ -f "$ST/plans/$PCID/artifacts/decision/batch" ] || fail "the draft after the reason did not save its batch: $(pl_rec "$PCID" .)"
 }
-# Run a new draft for each answer since a readable draft now ends done.
+# Give each faulty UI body its own issue so the draft checks them in one turn.
 pc_formturn() {
-  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$1" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  local issues
+  pf_batch_write "$PFB2" "$1"
+  shift
+  issues=$(jq -c --args '.issues + [$ARGS.positional[] | {title:"Start button", body:.}]' "$@" < "$T/$CASE/batch.json") ||
+    fail "could not prepare the form examples"
+  pl_draft "$issues"
   loop plan draft "$PCID" || fail "plan draft failed"
   # The detached runner writes the points only at the end of the turn.
   pl_wait "$PCID" 'done'
 }
 # Issue 3265. Bug it catches: the draft's message gave few of the filing checks' rules of form, so each draft met the
 # next check (a live plan failed 6 drafts in a row). The mockup draws the heading "Saved plans" and the button "Start".
-# The draft's prompt must hold the text of lib/plan-issue-form.md after the draft's message. A draft with each of 5
+# The draft's prompt must hold the text of lib/plan-issue-form.md after the draft's message. Each of 5
 # faults must save a point in the words of a rule. The example itself must pass.
 t_planchainform() {
   local form ex b3 f k
-  local -a bad=() says=()
+  local -a bad=() says=() issue=(null 3 4 5 6)
   pl_setup_nohost; pf_bodies
   form=$(<"$SRC/lib/plan-issue-form.md") && [ "${#form}" -le 6000 ] || fail "the rules of form could not be read, or are over 6,000 characters: ${#form}"
   pc_restore picked
@@ -488,18 +491,19 @@ t_planchainform() {
   ex=$(sed -n '/^## Example of a part/,$p' <<<"$form" | sed -n '/^```text$/,/^```$/{/^```/d;p}')
   [[ $ex == *'Mockup lines:'* ]] || fail "the rules of form have no example of a part: $ex"
   b3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\n'"$ex"
-  bad=("$b3" "${b3/'Mockup lines: M1-6'/'Mockup lines: M1-M6'}" "${b3/$'- "Saved plans": no action\n'/}"
+  bad=("${b3/'Mockup lines: M1-6'/'Mockup lines: M1-M6'}" "${b3/$'- "Saved plans": no action\n'/}"
     "${b3/'A test clicks "Start" and sees'/'A test sees "Start" and'}" "${b3/$'## Data\n- the plan batch (M3-M4): written by part 2; read again: page load only\n'/}")
   says=('names no item of the plan by its exact text' 'M<a>-<b> or M<a>' 'is the label of no "## Controls" bullet' 'no "## Done when" bullet operates it' 'names no writer')
   # Fault 1 is in the plan: a "## Not filed" bullet that is no item of it.
   cp "$T/$CASE/plan.md" "$T/$CASE/plan.good" && printf '\n## Not filed\n- Export the plans as CSV.\n' >> "$T/$CASE/plan.md" || fail "the plan could not be written"
-  for k in 0 1 2 3 4; do
-    pc_formturn "${bad[k]}"
-    [ "$k" != 0 ] || { cp "$T/$CASE/plan.good" "$T/$CASE/plan.md" || fail "the plan could not be put back"
-      [[ $(<"$STUB/pl-prompt") == *'from the decisions as chosen'*$'\n\n'"$form"* ]] || fail "the draft's prompt did not hold the rules of form after its message: $(cat "$STUB/pl-prompt")"; }
-    f=$(pl_rec "$PCID" '.draftPoints[].text')
+  pc_formturn "${bad[@]}"
+  cp "$T/$CASE/plan.good" "$T/$CASE/plan.md" || fail "the plan could not be put back"
+  [[ $(<"$STUB/pl-prompt") == *'from the decisions as chosen'*$'\n\n'"$form"* ]] || fail "the draft's prompt did not hold the rules of form after its message: $(cat "$STUB/pl-prompt")"
+  # The plan point has no issue. The four UI examples follow the parent and writer.
+  for k in "${!says[@]}"; do
+    f=$(pl_rec "$PCID" ".draftPoints[] | select(.issue == ${issue[k]}) | .text")
     [[ $f == *"${says[k]}"* && $form == *"${says[k]}"* ]] ||
-      fail "draft $((k + 1)) or the rules omitted ${says[k]}: $f"
+      fail "fault $((k + 1)) or the rules omitted ${says[k]}: $f"
   done
   pc_formturn "$b3"
   [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] && [ -f "$ST/plans/$PCID/artifacts/decision/batch" ] \
@@ -511,8 +515,7 @@ t_planchainmockpick() {
   pc_restore started
   printf '<html><body><p>page %s</p></body></html>\n' one > "$T/$CASE/v1" && printf '<html><body><p>page %s</p></body></html>\n' two > "$T/$CASE/v2" \
     || fail "the pages could not be written"
-  loop plan artifact "$PCID" mockup v1 "$T/$CASE/v1" > /dev/null \
-    && loop plan artifact "$PCID" mockup v2 "$T/$CASE/v2" > /dev/null || fail "the mockups could not be stored"
+  pf_put --id "$PCID" mockup v1 "$T/$CASE/v1" mockup v2 "$T/$CASE/v2"
   touch "$STUB/pl-read"
   printf '<!-- From: a.txt --><html><body><p>page one, larger</p></body></html>\n' > "$STUB/pl-answer" \
     && printf 'Update mockup v1 (Desktop, light theme) from these open pins:\n- #1 on "page one": make it larger\n' > "$T/$CASE/pins" || fail "the turn could not be written"
@@ -531,8 +534,7 @@ t_planchainaccepted() {
   pc_restore picked
   # Valid plan and batch artifacts without a setup-only draft turn (no draftOf, so planbatchfresh() is true).
   pf_batch_write "$PFB2" "$PFB3" '.mockup = "v1"'
-  loop plan artifact "$PCID" decision plan "$T/$CASE/plan.md" > /dev/null \
-    && loop plan artifact "$PCID" decision batch "$T/$CASE/batch.json" > /dev/null || fail "the plan and batch could not be stored"
+  pf_put --id "$PCID" decision plan "$T/$CASE/plan.md" decision batch "$T/$CASE/batch.json"
   PFID=$PCID pf_round '[{"id": "F-1", "seat": 1, "severity": "P1", "title": "No undo of a pick", "detail": "A pick made by mistake cannot be taken back."},
     {"id": "F-2", "seat": 1, "severity": "P2", "title": "Labels too long", "detail": "The labels wrap."}]'
   # Keep the virtual clock at or after the restored checkpoint's last assistant reply, then advance 1 s before

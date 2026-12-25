@@ -22,7 +22,7 @@ ARCHEVERY=3600
 # The selection, of the card records' text (jq -n -R, each line an input; $off: the landed commits origin's default
 # branch does not hold, one a line; read only for a card pushed to a pull request): {left, cards: {<card>: <month>}, landed: [the landed list's lines]}. A line that is no
 # object with a card stays live. A card whose lines name a follow-up issue (followups) that has not ended stays live
-# too: the readers of the live records alone (the dependency checks of onlyreport(), lib/run.sh, and of the views)
+# too: the readers of the live records alone (the dependency checks of onlyreport(), lib/issuereader.sh, and of the views)
 # find a follow-up through its parent's lines (control's deps reads the ended list too, as the pick does), and its own
 # follow-ups through its lines (ups(), DEPS in lib/prompts.sh). A follow-up has ended once a card of it landed or was pushed, in the records or in $gone (the
 # issues of the landed list and of the ended list's landed and pushed lines, one a line), or GitHub says its issue is

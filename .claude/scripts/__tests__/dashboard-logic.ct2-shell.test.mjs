@@ -316,12 +316,14 @@ test('a queued audit overrides the open count before it starts running', () => {
 
 // Bug it catches (#3667): Self-heals lacked SUBS.selfheals, dropped ?list=docs compatibility, or miscounted ribbon
 // badges across projects and running check/fix tools.
-test('SUBS.selfheals: six views, ?list=docs -> ?view=docs routing, and scoped live ribbon figures', () => {
+test('SUBS.selfheals: eight views, ?list=docs -> ?view=docs routing, and scoped live ribbon figures', () => {
   assert.deepEqual(plain(CT.subsOf('selfheals')).map(([k, label]) => [k, label]), [
     ['areas', 'Overview & Areas'],
     ['entries', 'Entries'],
     ['docs', 'Docs'],
     ['ssot', 'SSOT Drift'],
+    ['fallbacks', 'Silent Fallbacks'],
+    ['guards', 'Guard Conflicts'],
     ['tools', 'Checks & Auto-Fix'],
     ['dropped', 'Dropped & Harm'],
   ]);
@@ -341,6 +343,7 @@ test('SUBS.selfheals: six views, ?list=docs -> ?view=docs routing, and scoped li
         docs: { entries: [{ id: 'd1' }, { id: 'd2' }] },
         dropped: [{ id: 'x1', dropped: { why: 'harm', time: '2026-12-16T00:00:00Z' } }],
         check: { state: 'running' },
+        fallbacks: { run: { state: 'queued' } },
       },
       {
         repo: 'other',
@@ -348,13 +351,14 @@ test('SUBS.selfheals: six views, ?list=docs -> ?view=docs routing, and scoped li
         docs: { entries: [] },
         dropped: [{ id: 'y1', dropped: { why: 'expired', time: '2026-12-15T00:00:00Z' } }, { id: 'y2', dropped: { why: 'fixed', time: '2026-12-15T00:00:00Z' } }],
         check: { state: 'done' },
+        fallbacks: { open: [{}], openTotal: 12 },
       },
     ],
   };
   const allFigs = CT.subFigures('selfheals', { count: () => null, read: (id) => (id === 'declined' ? declined : null), one: null });
-  assert.deepEqual(plain(allFigs), { areas: '3', entries: '4', docs: '2', tools: 'LIVE', dropped: '3' });
+  assert.deepEqual(plain(allFigs), { areas: '3', entries: '4', docs: '2', fallbacks: 'LIVE', tools: 'LIVE', dropped: '3' });
   const oneFigs = CT.subFigures('selfheals', { count: () => '1', read: (id) => (id === 'declined' ? declined : null), one: 'other' });
-  assert.deepEqual(plain(oneFigs), { areas: '1', entries: '1', docs: '0', dropped: '2' });
+  assert.deepEqual(plain(oneFigs), { areas: '1', entries: '1', docs: '0', fallbacks: '12', dropped: '2' });
   assert.deepEqual(plain(CT.subFigures('selfheals', { count: () => null, read: () => ({}), one: null })), {});
 
   // SSOT Drift ribbon badge: open count across scoped projects, or LIVE when an ssot-audit run is running/queued.
@@ -381,7 +385,10 @@ test('Terminal shell rules: shouldAutoOpenTerm, termCapability, and termRefreshD
   assert.deepEqual(plain(CT.termCapability({})), { valid: false, explicitOff: false, on: false, count: 0 });
   assert.deepEqual(plain(CT.termCapability({ mode: 'off', unlocked: true, sessions: [{ id: '1' }] })), { valid: true, explicitOff: true, on: false, count: 0 });
   assert.deepEqual(plain(CT.termCapability({ mode: 'local', unlocked: false, sessions: [{ id: '1' }] })), { valid: true, explicitOff: false, on: true, count: 0 });
-  assert.deepEqual(plain(CT.termCapability({ mode: 'local', unlocked: true, sessions: [{ id: '1' }, { id: '2' }] })), { valid: true, explicitOff: false, on: true, count: 2 });
+  const waiting = { id: '1', agentState: 'waiting' };
+  const cap = CT.termCapability({ mode: 'local', unlocked: true, sessions: [waiting, { ...waiting, id: '2', dead: true }] });
+  assert.deepEqual(plain(cap), { valid: true, explicitOff: false, on: true, count: 2, live: 1, waitingCount: 1, waitingSessions: [waiting] });
+  assert.deepEqual(plain(CT.badges({ terms: cap.count, waitingCount: cap.waitingCount }).terminal), [1, 'warn'], 'dead waits must not inflate the badge');
   assert.equal(CT.termRefreshDue(1000, null), true);
   assert.equal(CT.termRefreshDue(29999, 0), false);
   assert.equal(CT.termRefreshDue(30000, 0), true);

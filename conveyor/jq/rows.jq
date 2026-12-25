@@ -122,7 +122,7 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                # A filed line's outside findings, each {finding, issue}: the Board names the follow-up of each under its review.
                outside: (if .step == "filed" then .outside else null end),
                failures: (if .step == "test" and .result != "pass" then .failures else null end),
-               # A test line's failures' verdicts (card, main or flaky) and the seconds its run of them on main took (mainred.sh verdicts());
+               # A test line's failures' verdicts (card, main, slow or flaky) and the seconds its run of them on main took (mainred.sh verdicts());
                # mainSec also on a start line of the test step after a wait for main, the seconds of the runs on main that wait took (card.sh mainwaited()).
                verdicts: (if .step == "test" then .verdicts else null end), mainSec: (if .step == "test" or .step == "start" then .mainRun.sec else null end),
                # The card whose landing turned main red, on a test line that found it (verdicts()); a blocked line's class (block()).

@@ -6,9 +6,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const win = { DASH_APP: { use: () => ({}), panel: () => {} } };
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
-vm.runInNewContext(readFileSync(new URL('../../dashboard/panels/landed.js', import.meta.url), 'utf8'), { window: win, Map });
+const win = { document: {} };
+win.window = win;
+const load = (file) => vm.runInNewContext(readFileSync(new URL('../../dashboard/' + file + '.js', import.meta.url), 'utf8'), win);
+for (const file of ['app', 'parts/app-text', 'parts/needs-actions', 'parts/belt-rules']) load(file);
+Object.assign(win.DASH_APP, { use: () => ({}), panel: () => {} });
+load('panels/landed');
 const { committed, fileable, releaseNotesOf, buildSummary } = win.DASH_LANDED_RULES;
 const landed = { step: 'landed', sha: 'abc123', issue: 0 };
 
@@ -37,10 +40,11 @@ test('Build details omits absent counts and shows partial Done when progress', (
 
 // Bug it catches: a landed card whose record tcput() dropped (the snapshot gives it no body) showed File on GitHub,
 // and `conveyor.sh cardissue` refused it (exit 2: no card the record keeps), so the button could never work.
-test('fileable: a card whose record was dropped has no File on GitHub; one whose record is kept has it', () => {
+test('fileable: File on GitHub needs a kept record and no split parent', () => {
   assert.equal(fileable(landed), false, 'record dropped: no body given');
   assert.equal(fileable({ ...landed, body: '' }), true, 'record kept, its text empty');
   assert.equal(fileable({ ...landed, body: 'the words' }), true, 'record kept');
+  assert.equal(fileable({ ...landed, body: 'the words', name: 'Split part of #42' }), false, 'filing would duplicate the parent');
 });
 
 // Bug it catches: a card that landed no commit (already fixed, or shut as done on main) offered File on GitHub,

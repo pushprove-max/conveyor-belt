@@ -25,6 +25,25 @@ brief_parentbrief() { # <file>
   [ "$RC" = 0 ] || fail "brief() of $1 failed (exit $RC), so its card would block: $(cat "$T/$CASE/run.out")"
 }
 
+# A queued slice lost its parent's ruling and the yes up its follow-up chain when GitHub stopped answering.
+t_parentqueue() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq '.body = "Follow-up to #6 (Conveyor card c0-6).\nOwner ruling: keep X"') \
+    <(issue 6 2026-01-01 | jq '.body = "Visible change approved: yes"'))"
+  slice_parentbrief 5
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'asked >/dev/null && issuesaved || exit 1
+    gh_run() { echo "$*" >> "$STUB/asked"; return 1; }
+    card() {
+      local SLICEP SLICEJ j
+      j=$(<"$STUB/slice.5.json")
+      slicepre "$j" "$1"
+      [[ $SLICEJ == *"Owner ruling: keep X"* ]] && inherit "$j" > "$STUB/yes"
+    }
+    startpicked c2 0 "$issues"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] && jq -e '.from == 6 and .line == "Visible change approved: yes"' "$STUB/yes" >/dev/null ||
+    fail "queued slice lost #5 or #6 or asked GitHub: $(cat "$T/$CASE/run.out" "$STUB/asked" 2>/dev/null)"
+}
+
 # Parent discovery must reuse the one read and cannot crowd a slice out of either list.
 t_parentdiscovery() {
   local i b

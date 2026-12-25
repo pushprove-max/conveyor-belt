@@ -43,7 +43,7 @@ def line(step, result="ok", **kw):
 # One whole line of each record kind the record check checks, each with the fields that kind carries.
 GOOD = [
     line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, dependsOn=[6, "o/r#2", "c20261101T000000-r-7"], entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
-         beyond="control now", pick={
+         queueReadAt="2026-01-01T00:00:00Z", beyond="control now", pick={
              "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "judged": True,
              "seats": {"reviewer": {"model": "m", "effort": "high"}},
              "asked": {"model": "j", "guard": None,
@@ -221,7 +221,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "landed": "-diff -rollout -testedits -waitSec -passedOn",
     "lint": "-lint.gate",
     "odd": "firstTry judge kept leftover of product stats title usage",
-    "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -pick -pick.asked -pick.judged -pick.seats -repo -testFile -tip",
+    "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -pick -pick.asked -pick.judged -pick.seats -queueReadAt -repo -testFile -tip",
     "pushed": "-check -flaky -kind -log -pr",
     "rebase": "-port",
     "review": "-alsoUsed -alsoUsed.stats -answers -bookSec -cacheFirst -counts -diag -diag.cli -diag.compactions -diag.serviceTier"
@@ -244,13 +244,13 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
-           "dependsOn", "overlap", "key", "offService", "filing", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes"}
+           "queueReadAt", "dependsOn", "overlap", "key", "offService", "filing", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
-            "dependsOn", "overlap", "key", "url", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
+            "queueReadAt", "dependsOn", "overlap", "key", "url", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",
             "timedOut", "passedOn", "releaseNotes"}
 
 
@@ -703,6 +703,58 @@ class Daemon(Folder):
         finally:
             go.set()
             t.join()
+
+    def test_serve_keeps_running_after_py39_socket_timeout(self):
+        """Bug caught: on Python 3.9 and older, socket.timeout is not TimeoutError, so accept() timing out after 5 s
+        with no request left serve() uncaught and removed the socket. With socket.timeout not a TimeoutError, serve()
+        keeps accepting connections and exits cleanly when its parent pid changes."""
+        class Py39Timeout(OSError):
+            pass
+
+        sock_path = os.path.join(self.folder, "d.sock")
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        timeouts = []
+        calls = 0
+
+        class FakeServer:
+            def bind(self, p):
+                with open(p, "w"):
+                    pass
+
+            def listen(self, n):
+                pass
+
+            def settimeout(self, t):
+                timeouts.append(t)
+
+            def accept(self):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise Py39Timeout("timed out")
+                return b, ""
+
+            def close(self):
+                pass
+
+        ppids = iter([100, 100, 1])
+        ready = io.StringIO()
+        a.sendall(rpchelp.frames(*self.call_of("cards", "c1", module=b"records")))
+        with mock.patch.object(socket, "timeout", Py39Timeout), \
+             mock.patch.object(socket, "socket", return_value=FakeServer()), \
+             mock.patch.object(os, "getppid", side_effect=lambda: next(ppids)), \
+             mock.patch("signal.signal"), \
+             mock.patch.object(sys, "__stdout__", ready):
+            daemon.serve(sock_path, parent=100)
+        with a.makefile("rb") as f:
+            a.settimeout(10)
+            self.assertEqual(rpchelp.answer(f.read()), (0, "", ""))
+        self.assertEqual(timeouts, [5])
+        self.assertEqual(calls, 2)
+        self.assertEqual(ready.getvalue(), "ready\n")
+        self.assertFalse(os.path.exists(sock_path))
 
 
 class Load(unittest.TestCase):

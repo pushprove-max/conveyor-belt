@@ -9,7 +9,7 @@
   const TERMINAL_SUITES = new Set(['passed', 'failed', 'flaky']);
   const DEFAULTS = Object.freeze({
     enabled: false,
-    events: Object.freeze({ needs: true, suite: true, idle: false }),
+    events: Object.freeze({ needs: true, suite: true, idle: false, terminal: false }),
     sound: false,
   });
 
@@ -52,6 +52,7 @@
         needs: typeof ev.needs === 'boolean' ? ev.needs : DEFAULTS.events.needs,
         suite: typeof ev.suite === 'boolean' ? ev.suite : DEFAULTS.events.suite,
         idle: typeof ev.idle === 'boolean' ? ev.idle : DEFAULTS.events.idle,
+        terminal: typeof ev.terminal === 'boolean' ? ev.terminal : DEFAULTS.events.terminal,
       },
       sound: typeof src.sound === 'boolean' ? src.sound : DEFAULTS.sound,
     };
@@ -62,7 +63,53 @@
     const nb = normalizePrefs(b);
     return na.enabled === nb.enabled && na.sound === nb.sound
       && na.events.needs === nb.events.needs && na.events.suite === nb.events.suite
-      && na.events.idle === nb.events.idle;
+      && na.events.idle === nb.events.idle && na.events.terminal === nb.events.terminal;
+  }
+
+  function toggleTerminal(raw) {
+    const prefs = normalizePrefs(raw);
+    if (!prefs.enabled) {
+      prefs.enabled = true;
+      prefs.events = { needs: false, suite: false, idle: false, terminal: true };
+    } else {
+      prefs.events.terminal = !prefs.events.terminal;
+    }
+    return prefs;
+  }
+
+  // A failed host read says nothing about which remote sessions ended.
+  function keepRemoteSessions(rows, previous) {
+    for (const session of previous) {
+      const id = session?.id;
+      if (typeof id === 'string' && id.startsWith('host-') && !rows.has(id)) rows.set(id, session);
+    }
+  }
+
+  const terminalPrefix = 'conveyor-term-waiting:';
+  const waiting = s => !s.dead && s.agentState === 'waiting';
+  const terminalKey = s => terminalPrefix + s.id + (s.agentUpdatedAt ? ':' + s.agentUpdatedAt : '');
+
+  function terminalDiff(prevSessions, nextSessions, prefs, seen, activeSessionId) {
+    const p = normalizePrefs(prefs);
+    if (!prevSessions || !p.enabled || !p.events.terminal) return [];
+    const prior = new Set(prevSessions.filter(waiting).map(s => s.id));
+    const events = [];
+    for (const s of nextSessions) {
+      if (!waiting(s) || s.id === activeSessionId || prior.has(s.id)) continue;
+      prior.add(s.id);
+      const key = terminalKey(s);
+      if (!seen.has(key)) {
+        events.push({ key, title: 'Waiting for input', body: cleanText(s.label || s.id), sessionId: s.id });
+      }
+    }
+    return events;
+  }
+
+  function rearmTerminalSeen(nextSessions, seen) {
+    const current = new Set(nextSessions.filter(waiting).map(terminalKey));
+    for (const key of seen) {
+      if (key.startsWith(terminalPrefix) && !current.has(key)) seen.delete(key);
+    }
   }
 
   function partData(part) {
@@ -362,6 +409,10 @@
     cleanText,
     normalizePrefs,
     samePrefs,
+    toggleTerminal,
+    keepRemoteSessions,
+    terminalDiff,
+    rearmTerminalSeen,
     activeCount,
     queueReadyCount,
     rearmSeen,

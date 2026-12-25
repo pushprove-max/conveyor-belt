@@ -13,6 +13,43 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+sessionturn() {
+  setup '[]'
+  fx_in 'declare -A mine=([900001]="c7 7") took=() ranon=() kids=()
+    p_children() { echo "900001 1"; if [ -n "${session:-}" ]; then echo "900002 900001"; fi; }
+    p_started() { echo started; }
+    '"$1"
+}
+
+# A session started during revive used to escape TERM when halt reused the turn's process list.
+t_haltfresh() {
+  sessionturn 'now=stopped
+    stuckcard() { return 1; }
+    revive() { session=1; }
+    kill() {
+      if [ "$1" = -TERM ]; then echo "$*" > "$STUB/term"; else [ ! -e "$STUB/term" ]; fi
+    }
+    stopped() { :; }
+    clean() { :; }
+    moveout() { :; }
+    stdbkeeps() { :; }
+    turnended'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/term")" = "-TERM 900001 900002" ] \
+    || fail "halt missed the session started during revive: $(tail "$T/$CASE/run.out")"
+}
+
+# The replacement loop must inherit sessions started while the old worker drains.
+t_restartfresh() {
+  sessionturn 'FOLLOW="" RAN=abc123 self=x new=$STUB/adopt
+    echo "echo \"\$CONVEYOR_KIDS\"" > "$new"
+    pushjoin() { session=1; }
+    cardcode() { echo abc123; }
+    turnlog() { :; }
+    turnrestart'
+  [ "$RC" = 0 ] && grep -qx "900001 900002 started" "$T/$CASE/run.out" \
+    || fail "restart lost the session started during pushjoin: $(tail "$T/$CASE/run.out")"
+}
+
 # Self-heals entry hd22841eec916. Bug it catches: the loop's card c7 started a session after the turn that last listed
 # what ran under it, then its own process died. turnended() ended only the processes of that older list, blocked the
 # card, and left the session running in its worktree; `retry` then skips a blocked card, so nothing ever ended it.

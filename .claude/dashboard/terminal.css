@@ -373,7 +373,22 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 .dot-bad { background: var(--bad); }
 .dot-muted { background: var(--chrome-muted); }
 
-/* Main body: collapsible 206px rail + edge-to-edge xterm.js viewport */
+.dot-idle, .dot-working, .dot-waiting { width: 8px; height: 8px; }
+.dot-idle { opacity: .55; }
+.dot-working {
+  background: transparent;
+  border: 1.8px solid color-mix(in srgb, var(--info) 30%, transparent);
+  border-top-color: var(--info);
+  animation: agent-spin 1s linear infinite;
+}
+.dot-waiting { animation: agent-pulse 1.6s ease-out infinite; }
+@keyframes agent-spin { to { transform: rotate(360deg); } }
+@keyframes agent-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn) 60%, transparent); }
+  60% { box-shadow: 0 0 0 5px transparent; }
+}
+
+/* Main body: collapsible rail + edge-to-edge xterm.js viewport */
 .tbody {
   flex: 1;
   min-height: 0;
@@ -383,7 +398,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 .srail {
-  width: 206px;
+  width: 254px;
   flex-shrink: 0;
   background: var(--chrome-bg);
   border-right: 1px solid var(--chrome-border);
@@ -395,11 +410,11 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 .srail-list { display: flex; flex-direction: column; gap: 12px; }
-.srail-sec { display: flex; flex-direction: column; gap: 3px; }
+.srail-sec { display: flex; flex-direction: column; gap: 6px; }
 
 .srail-head {
-  padding: 0 6px 3px;
-  font-size: 10.5px;
+  padding: 0 6px;
+  font-size: 9.5px;
   font-weight: 700;
   letter-spacing: .07em;
   text-transform: uppercase;
@@ -474,28 +489,39 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 
 .sitem:hover { background: var(--chrome-2); }
 .sitem.active { background: var(--chrome-2); border-color: var(--accent); }
-.sitem-top { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.sitem.is-waiting {
+  background: var(--warn-bg);
+  border-left: 3px solid var(--warn);
+}
+.sitem.is-waiting:not(.active) {
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  border-left-color: var(--warn);
+}
+.sitem.is-waiting .sitem-sel { padding-left: 6px; }
+.sitem-close { position: absolute; right: 4px; top: 4px; }
+.sitem-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding-right: 20px;
+  font: 600 11.5px/1.35 var(--font);
+  overflow-wrap: anywhere;
+}
+.sitem-top .dot { margin-top: 4px; }
 .sitem-top .chip { margin-left: auto; flex-shrink: 0; }
 .sitem-dead { color: var(--chrome-muted); }
-.sitem-sub { font: 11px var(--mono); color: var(--chrome-muted); padding-left: 13px; }
-.sitem-pstatus {
-  font-size: 11px;
+.sitem-sub {
+  font: 10.5px/1.35 var(--mono);
+  letter-spacing: -.15px;
   color: var(--chrome-muted);
-  padding-left: 13px;
+  padding-left: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gtab-pstatus {
-  max-width: 14ch;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--chrome-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pstatus-badge { flex-shrink: 0; }
+.sitem-state.is-working { color: var(--info); }
+.sitem-state.is-waiting, .gtab.is-waiting { color: var(--warn); }
+.sitem-state.is-error { color: var(--bad); }
 
 .term-progress {
   position: absolute;
@@ -530,6 +556,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .dot-working, .dot-waiting { animation: none; }
   .term-progress.is-indeterminate .term-progress-fill {
     animation: none;
     transform: scaleX(1);
@@ -731,6 +758,9 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   border-bottom: 1px solid var(--chrome-border);
 }
 .pane-head strong { color: var(--chrome-text); }
+.pane-head .dot { margin-right: 7px; }
+.pane-head > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-head > span:last-child { flex-shrink: 0; max-width: 75%; }
 .shell-app.split-mode .pane-head { display: flex; }
 .shell-app.split-mode .pane-first { order: 1; }
 .shell-app.split-mode .pane-second { order: 2; border-left: 1px solid var(--chrome-border); }

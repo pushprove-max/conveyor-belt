@@ -1,32 +1,188 @@
 // SPDX-License-Identifier: Apache-2.0
 // jsdom tests for Board-wide opt-in notifications, Preferences UI, Web Audio chime, background evaluation, and click navigation.
 import assert from 'node:assert/strict';
-import { cases, full, clone, settle } from './dashboard-view.helpers.mjs';
+import { cases, full, clone, deliver, installNotifyStub, settle, tick } from './dashboard-view.helpers.mjs';
 import { v2, live, snap, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
-function installNotifyStub(w, permission = 'default', onRequest = null) {
-  const created = [];
-  let requested = 0;
-  function FakeNotification(title, opts) {
-    this.title = title;
-    this.opts = opts;
-    this.closed = false;
-    this.onclick = null;
-    this.close = () => { this.closed = true; };
-    created.push(this);
+const layoutKey = 'conveyor-board-layout-2';
+
+async function terminalBoard(agentState, terminal, permission = 'granted') {
+  const notify = { enabled: true, events: { terminal } };
+  const w = v2({ width: 1380, tab: 'overview', store: { [layoutKey]: JSON.stringify({ notify }) },
+    before: `window.sessionRow = { id: 'ct-1', label: 'Build', agentState: '${agentState}' };
+      window.polls = 0;
+      window.termsReply = { ok: true, json: async () => {
+        window.polls++;
+        return { mode: 'local', unlocked: true, sessions: [{ ...sessionRow }], ...window.pollOverrides };
+      } };` });
+  const alerts = installNotifyStub(w, permission);
+  await settle();
+  assert.equal(w.polls, 1);
+  async function poll(state) {
+    w.sessionRow.agentState = state;
+    const before = w.polls;
+    tick(w, 5000);
+    if (w.document.hidden) w.intervals.find(t => t.ms === 5000).fn();
+    await settle();
+    assert.equal(w.polls, before + 1);
   }
-  FakeNotification.permission = permission;
-  FakeNotification.requestPermission = () => {
-    requested += 1;
-    if (onRequest) return onRequest(FakeNotification);
-    FakeNotification.permission = 'granted';
-    return Promise.resolve('granted');
-  };
-  w.Notification = FakeNotification;
-  return { created, requested: () => requested, ctor: FakeNotification };
+  return { w, alerts, poll };
 }
+
+test('an initial wait appears in navigation and title without alerting or blocking Terminal', async () => {
+  const { w, alerts, poll } = await terminalBoard('waiting', true);
+  assert.equal(alerts.created.length, 0);
+  assert.equal($(w, '#top-nav #nav-terminal .nav-badge.warn').textContent, '1 waiting');
+  assert.equal($(w, '#nav-terminal').getAttribute('aria-label'), 'Terminal: 1 waiting for input');
+  assert.equal(w.document.title, '(1 waiting) Conveyor Board');
+  $(w, '#btn-mobile-menu').click();
+  assert.equal($(w, '[data-act="menu-terminal"]').textContent, 'Terminal (1 waiting)');
+  $(w, '#btn-mobile-menu').click();
+  $(w, '#nav-terminal').click();
+  assert.equal($(w, '#term-view').hidden, false);
+  await poll('working');
+  assert.equal($(w, '#nav-terminal .nav-badge.info').textContent, '1');
+  assert.equal(w.document.title, 'Conveyor Board');
+  w.pageHidden = true;
+  await poll('waiting');
+  assert.equal($(w, '#nav-terminal .warn').textContent, '1 waiting');
+  assert.equal(w.document.title, '(1 waiting) Conveyor Board');
+  assert.equal(alerts.created.length, 1);
+});
+
+test('a desktop wait keeps the Overview count and opens the exact session in an existing frame', async () => {
+  const { w, alerts, poll } = await terminalBoard('working', true);
+  deliver(w, full());
+  const overview = w.document.title;
+  assert.match(overview, /^\([1-9]\d*\) Conveyor Board$/);
+  $(w, '#nav-terminal').click();
+  const frame = $(w, '#term-frame');
+  $(w, '#nav-live').click();
+  let opened, focused = false;
+  w.focus = () => { focused = true; };
+  frame.contentWindow.postMessage = (msg, origin) => { opened = [msg.session, origin]; };
+  await poll('waiting');
+  assert.equal(w.document.title, overview.replace(')', ' · 1 waiting)'));
+  alerts.created[0].onclick();
+  assert.equal(focused, true);
+  assert.equal($(w, '#term-view').hidden, false);
+  assert.deepEqual(opened, ['ct-1', w.location.origin]);
+  await poll('working');
+  assert.equal(w.document.title, overview);
+});
+
+test('a host timeout keeps the remote wait without alerting again on recovery', async () => {
+  const { w, alerts, poll } = await terminalBoard('working', true);
+  w.sessionRow.id = 'host-a';
+  await poll('working');
+  await poll('waiting');
+  assert.equal(alerts.created.length, 1);
+  w.pollOverrides = { sessions: [], hostError: 'Host timed out' };
+  await poll('waiting');
+  assert.equal($(w, '#nav-terminal').title, 'Host timed out');
+  assert.equal($(w, '#nav-terminal .warn').textContent, '1 waiting');
+  assert.equal(w.document.title, '(1 waiting) Conveyor Board');
+  // A failed poll before another host timeout must not forget the wait or re-arm its alert.
+  w.termsReply.ok = false;
+  tick(w, 5000);
+  await settle();
+  assert.equal($(w, '#nav-terminal').hidden, true);
+  w.termsReply.ok = true;
+  tick(w, 30000);
+  await settle();
+  assert.equal($(w, '#nav-terminal').title, 'Host timed out');
+  assert.equal($(w, '#nav-terminal .warn').textContent, '1 waiting');
+  assert.equal(w.document.title, '(1 waiting) Conveyor Board');
+  w.pollOverrides = {};
+  await poll('waiting');
+  assert.equal($(w, '#nav-terminal').title, '');
+  assert.equal(alerts.created.length, 1);
+});
+
+function openTerminalFrame(w) {
+  $(w, '#nav-terminal').click();
+  const frame = $(w, '#term-frame');
+  w.document.hasFocus = () => true;
+  const row = { ...w.sessionRow, agentState: 'waiting' };
+  const send = (attached, activeSessionId = 'other', origin = w.location.origin) => {
+    w.dispatchEvent(new w.MessageEvent('message', { source: frame.contentWindow, origin,
+      data: { type: 'conveyor-term-agent-state', attached, activeSessionId } }));
+  };
+  return { frame, row, send };
+}
+
+test('unlocking in the frame before the next Board poll preserves the attached wait', async () => {
+  const { w, alerts, poll } = await terminalBoard('working', true);
+  w.pollOverrides = { mode: 'admin-mfa', unlocked: false, sessions: undefined };
+  await poll('working');
+  const { row, send } = openTerminalFrame(w);
+  send([row], row.id);
+  w.pollOverrides = { mode: 'admin-mfa' };
+  w.dispatchEvent(new w.Event('focus'));
+  await settle();
+  assert.equal($(w, '#nav-terminal .warn').textContent, '1 waiting');
+  assert.equal(alerts.created.length, 0);
+});
+
+test('five working polls cannot clear or repeat an attached wait before detach or reload', async () => {
+  const { w, alerts, poll } = await terminalBoard('working', true);
+  const { frame, row, send } = openTerminalFrame(w);
+  send([row], 'other', 'https://example.com');
+  assert.equal($(w, '#nav-terminal .info').textContent, '1');
+  send([row]);
+  for (let i = 0; i < 5; i++) {
+    await poll('working');
+    assert.equal($(w, '#nav-terminal .warn').textContent, '1 waiting');
+    assert.equal(w.document.title, '(1 waiting) Conveyor Board');
+  }
+  assert.equal(alerts.created.length, 1);
+  send([]);
+  assert.equal($(w, '#nav-terminal .info').textContent, '1');
+  send([row], row.id);
+  assert.equal($(w, '#nav-terminal .warn').textContent, '1 waiting');
+  assert.equal(alerts.created.length, 1, 'no alert for the active foreground session');
+  frame.dispatchEvent(new w.Event('load'));
+  assert.equal($(w, '#nav-terminal .info').textContent, '1');
+});
+
+test('existing browser opt-in stays quiet until Agent waiting for input is enabled and Open targets the session', async () => {
+  const { w, alerts, poll } = await terminalBoard('working', undefined, 'default');
+  await poll('waiting');
+  assert.equal($(w, '#toast-stack').children.length, 0);
+  assert.equal(alerts.created.length, 0);
+  $(w, '#customize-open').click();
+  const toggle = $(w, '#notify-terminal');
+  assert.equal(toggle.parentNode.textContent, 'Agent waiting for input');
+  toggle.click();
+  await settle();
+  assert.equal(alerts.requested(), 1);
+  assert.deepEqual(JSON.parse(w.localStorage.getItem(layoutKey)).notify.events,
+    { needs: true, suite: true, idle: false, terminal: true });
+  await poll('working');
+  w.sessionRow.agentDetail = 'Allow\n\u0001once';
+  await poll('waiting');
+  await poll('waiting');
+  assert.equal(alerts.created.length, 1);
+  assert.equal(alerts.created[0].title, 'Agent waiting for input');
+  assert.equal(alerts.created[0].opts.body, 'Build · Allow once');
+  const stack = $(w, '#toast-stack');
+  assert.equal(stack.children.length, 1);
+  const open = stack.querySelector('.warn button');
+  assert.equal(open.textContent, 'Open');
+  open.click();
+  assert.equal($(w, '#term-view').hidden, false);
+  assert.equal(new URL($(w, '#term-frame').src).searchParams.get('session'), 'ct-1');
+  for (const api of [Object.assign(alerts.ctor, { permission: 'denied' }), undefined]) {
+    w.Notification = api;
+    await poll('working');
+    await poll('waiting');
+    assert.equal(alerts.created.length, 1);
+    assert.equal(stack.children.length, 1);
+    stack.querySelector('button').click();
+  }
+});
 
 function installAudioStub(w, shouldThrow = false) {
   let started = 0;
@@ -86,7 +242,7 @@ test('Preferences displays and persists Notifications toggles, requests permissi
   await settle();
 
   const saved = JSON.parse(w.localStorage.getItem('conveyor-board-layout-2'));
-  assert.deepEqual(saved.notify, { enabled: true, sound: true, events: { needs: true, suite: true, idle: true } });
+  assert.deepEqual(saved.notify, { enabled: true, sound: true, events: { needs: true, suite: true, idle: true, terminal: false } });
 
   // Simulate another tab updating theme only; saving density here must keep notify intact.
   const other = { ...saved, theme: 'light' };

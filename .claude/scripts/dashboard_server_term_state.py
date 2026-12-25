@@ -24,7 +24,8 @@ _STATE_LOCK = threading.Lock()
 _STATE_CACHE = {}
 _AGENTS = ('foreman', 'lane-fast', 'lane-research')
 _SHELL_COMMAND = re.compile(r'-?(?:sh|bash|zsh|fish|dash|ksh|tcsh|csh)')
-_PERMISSION = re.compile(r'\b(?:Allow once|Allow always|Yes, allow)\b|\bDo you want to proceed\?')
+_PERMISSION = re.compile(r'\b(?:Allow once|Allow always|Yes, allow|Yes, proceed|Press enter to confirm or esc to cancel)\b'
+                         r'|\bDo you want to proceed\?')
 _PROMPT = re.compile(r'\[Y/n\]|\[y/N\]|\(y/n\)|\b(?:Esc to cancel|Enter to confirm|Press Enter to continue|Take over / Leave it)\b')
 
 
@@ -36,14 +37,20 @@ def _term_epoch(value):
     return None
 
 
+def _term_permission_output(item, updated, active):
+    return (item.get('agentState') == 'waiting' and item.get('agentDetail') == 'permission'
+            and updated is not None and active is not None and active > updated)
+
+
 def term_agent_state(kind, state, detail, at, command, activity, *, screen=None, now=None):
     """List reads pass only tmux fields. A pane read also supplies the screen and observation time."""
     shell = kind in ('shell-local', 'shell-host')
     interactive = shell and _SHELL_COMMAND.fullmatch(command)
     updated = _term_epoch(at)
     active = _term_epoch(activity)
-    stale = interactive and updated is not None and active is not None and active > updated
-    if state in ('idle', 'working', 'waiting') and not stale:
+    if interactive and updated is not None and active is not None and active > updated:
+        return {'agentState': 'idle', 'agentSource': 'shell'}
+    if state in ('idle', 'working', 'waiting'):
         result = {'agentState': state, 'agentSource': 'hook'}
         if detail in ('permission', 'question', 'auth', 'prompt'):
             result['agentDetail'] = detail
@@ -56,17 +63,29 @@ def term_agent_state(kind, state, detail, at, command, activity, *, screen=None,
     else:
         return {}
 
-    if (result['agentState'] == 'working' and screen is not None and active is not None
-            and now - active >= TERM_QUIET_PANE_SEC):
-        lines = deque((line.strip() for line in screen.splitlines() if line.strip()), maxlen=12)
-        for line in reversed(lines):
-            permission = _PERMISSION.search(line)
-            if permission or _PROMPT.search(line):
-                return {'agentState': 'waiting', 'agentSource': 'pane',
-                        'agentDetail': 'permission' if permission else 'prompt'}
-        if (result['agentSource'] == 'hook' and updated is not None
-                and now - max(updated, active) > TERM_STALE_WORKING_SEC):
-            return {'agentState': 'idle', 'agentSource': 'pane'}
+    if screen is None or active is None or now is None:
+        return result
+    return _term_pane_state(result, screen, updated, active, now)
+
+
+def _term_pane_state(result, screen, updated, active, now):
+    # A permission redraw can be the prompt itself. Keep the hook timestamp until it disappears.
+    permission_wait = _term_permission_output(result, updated, active)
+    if not permission_wait and (result['agentState'] != 'working' or now - active < TERM_QUIET_PANE_SEC):
+        return result
+    lines = deque((line.strip() for line in screen.splitlines() if line.strip()), maxlen=12)
+    for line in reversed(lines):
+        permission = _PERMISSION.search(line)
+        if permission or _PROMPT.search(line):
+            if permission_wait:
+                return result
+            return {'agentState': 'waiting', 'agentSource': 'pane',
+                    'agentDetail': 'permission' if permission else 'prompt'}
+    if (result['agentSource'] == 'hook' and updated is not None
+            and now - max(updated, active) > TERM_STALE_WORKING_SEC):
+        return {'agentState': 'idle', 'agentSource': 'pane'}
+    if permission_wait:
+        return {'agentState': 'working', 'agentSource': 'pane'}
     return result
 
 
@@ -96,8 +115,9 @@ def _term_capture_targets(panes, now):
     for key, item in panes.items():
         active = _term_epoch(key[-1])
         working = item.get('agentState') == 'working' or ('agentState' not in item and item['kind'] in _AGENTS)
-        if (working and active is not None
-                and now - active >= TERM_QUIET_PANE_SEC and _term.TERM_SESSION_ID.fullmatch(item['id'])):
+        if ((working and active is not None and now - active >= TERM_QUIET_PANE_SEC
+             or _term_permission_output(item, _term_epoch(key[-3]), active))
+                and _term.TERM_SESSION_ID.fullmatch(item['id'])):
             targets.append(key)
     return targets
 
@@ -191,7 +211,7 @@ def term_status_read():
             # A missing host list cannot end a wait. Only remote keys include (target, socket, created).
             panes.update((key, state) for key, state in _STATE_CACHE.get('panes', {}).items()
                          if isinstance(key[1], tuple))
-        response = {'sessions': [{k: v for k, v in row.items() if k in ('id', 'dead') or k.startswith('agent')}
+        response = {'sessions': [{k: v for k, v in row.items() if k in ('id', 'label', 'dead') or k.startswith('agent')}
                                  for row in sessions + remote]}
         if error:
             response['hostError'] = error

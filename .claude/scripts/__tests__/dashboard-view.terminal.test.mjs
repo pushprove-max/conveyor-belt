@@ -3,7 +3,7 @@
 // and WS stream rendering at end of ws open, rail toggle (Full Width), ?open= preselection without
 // auto-spawning, modal inert + DASH_FOCUS restore, and F6/Ctrl+Shift+Escape focus escape.
 import assert from 'node:assert/strict';
-import { cases, cssAt, read, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, installNotifyStub, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -2297,6 +2297,7 @@ test('embedded pop-out preserves active session and focus escape notifies parent
     assert.equal(popout.getAttribute('href'), '/terminal?open=foreman&repo=api&session=s-2');
 
     // Focus escape from topbar (Ctrl+Shift+Escape) notifies parent with origin check.
+    posted.length = 0;
     doc.getElementById('btn-rail').focus();
     doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
     assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ msg: { type: 'conveyor-term-focus-escape' }, origin: 'https://localhost:8443' }]);
@@ -5543,11 +5544,449 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
   }
 });
 
-// Bug it catches (#3848): OSC 7501 program status was not rendered safely via textContent on .gtab and .sitem,
-// leaked HTML into badges/labels, replaced Connected on the status bar, stayed visible after disconnect/exit,
-// or left a stale entry.programStatus that reappeared on reconnect after ws close, Disconnect, or ws error.
-test('program status badges render via textContent on tabs and rail while connected and clear on disconnect, error, and exit', async () => {
-  const sessions = [{ id: 's-ps', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+// jsdom cannot run CSS animations. Both activity markers must respect reduced motion.
+test('reduced motion stops working spin and waiting pulse', () => {
+  const css = read('terminal.css');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.dot-working,\s*\.dot-waiting\s*\{\s*animation:\s*none;/);
+});
+
+const boardKey = 'conveyor-board-layout-2';
+
+async function alertsPage(layout, parent) {
+  const sessions = [{ id: 'a', agentState: 'working' }, { id: 'b', agentState: 'working' }];
+  const full = makeLastSessionFetch(() => structuredClone(sessions));
+  let alerts;
+  const page = await bootTerminalPage({
+    setup(w) {
+      captureActivityTimer(w);
+      if (parent) {
+        Object.defineProperty(w, 'self', { configurable: true, value: {} });
+        Object.defineProperty(w, 'parent', { configurable: true, value: parent });
+      }
+      if (layout) w.localStorage.setItem(boardKey, JSON.stringify(layout));
+      alerts = installNotifyStub(w, layout?.notify.enabled ? 'granted' : 'default');
+      w.focus = () => {};
+    },
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? jsonResp({ sessions }) : full(url, opts),
+  });
+  const button = page.doc.querySelector('.tbar-right #btn-alerts');
+  const read = () => JSON.parse(page.w.localStorage.getItem(boardKey));
+  return { ...page, alerts, sessions, button, read };
+}
+
+test('Alerts opts into terminal alone, requests permission and opens one tagged background wait', async () => {
+  const { close, button, w, read, sessions, alerts, doc, sockets } = await alertsPage();
+  try {
+    assert.equal(button.hidden, false);
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    assert.equal(doc.querySelector('.gtab.active').dataset.sessionId, 'a');
+    button.click();
+    assert.equal(alerts.requested(), 1);
+    assert.equal(read().notify.enabled, true);
+    assert.deepEqual(read().notify.events, { terminal: true, needs: false, suite: false, idle: false });
+    Object.assign(sessions[1], { agentState: 'waiting', agentUpdatedAt: '2026-12-01T12:00:00Z' });
+    await w.activityTimer.fn();
+    await w.activityTimer.fn();
+    assert.equal(alerts.created.length, 1);
+    assert.equal(alerts.created[0].opts.tag, 'conveyor-term-waiting:b:2026-12-01T12:00:00Z');
+    // Opening and reconnecting in the background must not rearm the same wait.
+    doc.hasFocus = () => false;
+    alerts.created[0].onclick();
+    await settle();
+    assert.equal(doc.querySelector('.gtab.active').dataset.sessionId, 'b');
+    const socket = sockets.at(-1);
+    socket.open();
+    socket.close(1000, 'session detached');
+    await settle();
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    assert.notEqual(sockets.at(-1), socket);
+    sockets.at(-1).open();
+    assert.equal(alerts.created.length, 1);
+    // A network drop fires error before close and must not rearm the same background wait.
+    const dropped = sockets.at(-1);
+    dropped.dispatchEvent(new Event('error'));
+    dropped.close(1006, 'connection failed');
+    await settle();
+    assert.equal(alerts.created.length, 1);
+  } finally { close(); }
+});
+
+test('Alerts restores terminal-only opt-in on reload and tracks other tabs without overwriting Board choices', async () => {
+  const events = { terminal: true, needs: false, suite: false, idle: false };
+  const first = await alertsPage({ notify: { enabled: false, events: { needs: true, suite: true, idle: true } } });
+  let saved;
+  try {
+    first.button.click();
+    saved = first.read();
+  } finally { first.close(); }
+  const { close, button, w, read } = await alertsPage(saved);
+  try {
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.equal(read().notify.enabled, true);
+    assert.deepEqual(read().notify.events, events);
+    const layout = { theme: 'dark', notify: { enabled: true, sound: true, events: { ...events, terminal: false, idle: true } } };
+    w.localStorage.setItem(boardKey, JSON.stringify(layout));
+    w.dispatchEvent(new w.StorageEvent('storage', { key: boardKey, newValue: JSON.stringify(layout) }));
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    button.click();
+    layout.notify.events.terminal = true;
+    assert.deepEqual(read(), layout);
+    button.click();
+    layout.notify.events.terminal = false;
+    assert.deepEqual(read(), layout);
+  } finally { close(); }
+});
+
+test('Alerts in /terminal updates open Board preferences and both pages tag the same wait alike', async () => {
+  const { v2 } = await import('./dashboard-view.ct2-helpers.mjs');
+  const { close, button, w, sessions, alerts } = await alertsPage();
+  const board = v2({ tab: 'overview' });
+  try {
+    const desktop = installNotifyStub(board, 'granted');
+    await settle();
+    board.termsReply = jsonResp({ mode: 'local', unlocked: true, sessions: structuredClone(sessions) });
+    board.dispatchEvent(new board.Event('focus'));
+    await settle();
+    board.document.getElementById('customize-open').click();
+    button.click();
+    const newValue = w.localStorage.getItem(boardKey);
+    board.localStorage.setItem(boardKey, newValue);
+    board.dispatchEvent(new board.StorageEvent('storage', { key: boardKey, newValue }));
+    assert.equal(board.document.getElementById('notify-terminal').checked, true);
+    Object.assign(sessions[1], { agentState: 'waiting', agentUpdatedAt: '2026-12-01T12:00:00Z' });
+    await w.activityTimer.fn();
+    board.termsReply = jsonResp({ mode: 'local', unlocked: true, sessions });
+    board.dispatchEvent(new board.Event('focus'));
+    await settle();
+    assert.equal(desktop.created.length, 1);
+    assert.equal(alerts.created.length, 1);
+    assert.ok(alerts.created[0].opts.tag);
+    assert.equal(desktop.created[0].opts.tag, alerts.created[0].opts.tag);
+    board.document.getElementById('notify-terminal').click();
+    assert.equal(JSON.parse(board.localStorage.getItem(boardKey)).notify.events.terminal, false);
+  } finally {
+    board.close();
+    close();
+  }
+});
+
+test('embedded terminal sends waiting and attached state only to its origin without duplicate alerts', async () => {
+  const messages = [];
+  const parent = { postMessage: (message, origin) => messages.push({ message, origin }) };
+  const { close, button, w, alerts, doc, sockets, sessions } = await alertsPage(
+    { notify: { enabled: true, events: { terminal: true } } }, parent);
+  try {
+    assert.equal(button.hidden, true);
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    sessions[1].agentState = 'waiting';
+    await w.activityTimer.fn();
+    assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), {
+      origin: w.location.origin,
+      message: { type: 'conveyor-term-agent-state', activeSessionId: 'a', waitingCount: 1, waitingSessions: [sessions[1]], attached: [sessions[0]] },
+    });
+    // A socket close detaches the pane without telling the Board the wait ended.
+    doc.querySelector('.sitem[data-session-id="b"] .sitem-sel').click();
+    await settle();
+    sockets[1].open();
+    // The attached row replaces the polled row in Board alerts and must carry the wait reason.
+    sessions[1].agentDetail = 'permission';
+    await w.activityTimer.fn();
+    assert.equal(messages.at(-1).message.attached.find(row => row.id === 'b').agentDetail, 'permission');
+    sockets[1].close(1000, 'session detached');
+    assert.equal(messages.at(-1).message.waitingCount, 1);
+    assert.equal(messages.at(-1).message.attached.some(row => row.id === 'b'), false);
+    // The error render before close(1006) must not tell the Board that the wait ended.
+    doc.getElementById('btn-reconnect').click();
+    await settle();
+    const dropped = sockets.at(-1);
+    assert.notEqual(dropped, sockets[1]);
+    dropped.open();
+    dropped.dispatchEvent(new Event('error'));
+    assert.equal(messages.at(-1).message.waitingCount, 1);
+    dropped.close(1006, 'connection failed');
+    assert.equal(messages.at(-1).message.waitingCount, 1);
+    assert.equal(alerts.created.length, 0);
+    assert.equal(doc.title.includes('waiting'), false);
+  } finally { close(); }
+});
+
+function captureActivityTimer(w) {
+  w.setInterval = (fn, ms) => {
+    w.activityTimer = { fn, ms };
+    return 1;
+  };
+  w.clearInterval = id => { if (id === 1) w.activityTimer = null; };
+}
+
+test('a poll that finds terminals disabled stops polling without cancelling the admin policy button', async () => {
+  const full = makeLastSessionFetch(() => []);
+  const me = Promise.withResolvers();
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler(url, opts) {
+      if (url === '/api/terms?state=1') return jsonResp({ mode: 'off', enrolled: false, unlocked: false });
+      if (url === '/me') return me.promise;
+      return full(url, opts);
+    },
+  });
+  try {
+    const { w, doc } = page;
+    const pending = w.activityTimer.fn();
+    await settle();
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.getElementById('empty-text').textContent, 'Checking account permissions…');
+    me.resolve(jsonResp({ role: 'admin' }));
+    await pending;
+    assert.equal(doc.getElementById('btn-empty-policy').hidden, false);
+  } finally { page.close(); }
+});
+
+test('a slow host does not reload the rail or drop focus while local activity changes', async () => {
+  const local = { id: 'local', agentState: 'working' };
+  const remote = { id: 'host-busy', agentState: 'working', host: 'buildbox' };
+  let sessions = [local, remote];
+  const full = makeLastSessionFetch(() => sessions);
+  let reply = { sessions: [{ id: local.id, agentState: 'waiting' }], hostError: 'Host timed out' };
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? jsonResp(reply) : full(url, opts),
+  });
+  try {
+    const { w, doc, calls } = page;
+    const button = doc.querySelector('[data-session-id="host-busy"] .sitem-sel');
+    button.focus();
+    await w.activityTimer.fn();
+    assert.equal(calls.filter(c => c.url === '/api/terms').length, 1);
+    assert.equal(doc.activeElement, button);
+    assert.ok(button.querySelector('.dot-working'));
+    assert.ok(doc.querySelector('.sitem.is-waiting[data-session-id="local"]'));
+    assert.match(doc.getElementById('term-notice-text').textContent, /Host timed out/);
+    // A complete list with the same omission really does mean the session ended.
+    sessions = reply.sessions;
+    reply = { sessions };
+    await w.activityTimer.fn();
+    assert.equal(button.isConnected, false);
+    assert.equal(doc.querySelector('[data-session-id="host-busy"]'), null);
+    assert.equal(calls.filter(c => c.url === '/api/terms').length, 2);
+  } finally { page.close(); }
+});
+
+test('5 s activity polls preserve rail focus, update all markers and ignore replies after pagehide', async () => {
+  const session = { id: 'a', cli: 'claude', agentState: 'working' };
+  let sessions = [session];
+  const full = makeLastSessionFetch(() => sessions);
+  let reply = jsonResp({ sessions: [{ ...session }] });
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? reply : full(url, opts),
+  });
+  try {
+    const { w, doc, sockets, calls } = page;
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    const button = doc.querySelector('.sitem-sel');
+    const dot = button.querySelector('.dot-working');
+    button.focus();
+    assert.equal(w.activityTimer.ms, 5000);
+    const tick = w.activityTimer.fn;
+    await tick();
+    assert.equal(doc.querySelector('.sitem-sel'), button);
+    assert.equal(doc.activeElement, button);
+    assert.equal(button.querySelector('.dot-working'), dot);
+    assert.equal(button.querySelector('.sitem-sub').textContent, 'Claude Code · Working');
+
+    const late = Promise.withResolvers();
+    reply = late.promise;
+    const pending = tick();
+    await tick();
+    assert.equal(calls.filter(c => c.url === '/api/terms?state=1').length, 2);
+    late.resolve(jsonResp({ sessions: [{ id: 'a', agentState: 'waiting', agentDetail: 'approve' }] }));
+    await pending;
+    assert.equal(doc.activeElement, button);
+    assert.equal(button.querySelector('.sitem-sub').textContent, 'Claude Code · Waiting for input');
+    for (const selector of ['.sitem.is-waiting', '.gtab.is-waiting', '.pane-head']) {
+      assert.equal(doc.querySelector(selector + ' .dot-waiting').title, 'Waiting for input: approve');
+    }
+    assert.equal(doc.title, '(1 waiting) Terminals · Conveyor');
+    reply = jsonResp({ sessions: [{ id: 'a' }] });
+    await tick();
+    assert.equal(doc.title, 'Terminals · Conveyor');
+    assert.equal(doc.querySelector('.is-waiting'), null);
+    assert.equal(doc.querySelector('.sitem').title, '');
+
+    sessions = [session, { id: 'b', label: 'new shell' }];
+    reply = jsonResp({ sessions });
+    await tick();
+    assert.equal(calls.filter(c => c.url === '/api/terms').length, 2);
+    assert.equal(doc.querySelectorAll('.sitem').length, 2);
+    const last = Promise.withResolvers();
+    reply = last.promise;
+    const unloading = tick();
+    w.dispatchEvent(new w.Event('pagehide'));
+    last.resolve(jsonResp({ sessions: [{ id: 'a' }, { id: 'b', agentState: 'waiting' }] }));
+    await unloading;
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.title, 'Terminals · Conveyor');
+    assert.equal(doc.querySelector('.dot-waiting'), null);
+  } finally { page.close(); }
+});
+
+test('older reads cannot prune a new terminal, revive an ended one or undo a lock', async () => {
+  const first = { id: 'first', label: 'first shell' };
+  const created = { id: 'new', repo: 'api', label: 'new shell' };
+  const capability = { mode: 'admin-mfa', enrolled: true, unlocked: true, targets: [{ kind: 'shell-local', repo: 'api' }] };
+  const full = makeLastSessionFetch(() => [first], [], () => jsonResp({}));
+  let read;
+  const poll = Promise.withResolvers();
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler(url, opts) {
+      if (url === '/api/terms?state=1') return poll.promise;
+      if (url === '/api/terms/lock') return jsonResp({});
+      if (url === '/api/terms' && opts.method === 'POST') return jsonResp(created);
+      if (url === '/api/terms') return read ? read.promise : jsonResp({ ...capability, sessions: [first] });
+      return full(url, opts);
+    },
+  });
+  try {
+    const { doc, w, sockets } = page;
+    function startRead() {
+      read = Promise.withResolvers();
+      w.dispatchEvent(new w.Event('focus'));
+    }
+    async function answer(sessions) {
+      read.resolve(jsonResp({ ...capability, sessions }));
+      await settle();
+    }
+    doc.querySelector('.sitem-sel').click();
+    await settle();
+    sockets[0].open();
+    // Both the focus refresh and the closed socket read the list before creation.
+    startRead();
+    sockets[0].close(1006);
+    assert.equal(page.calls.filter(c => c.url === '/api/terms').length, 3);
+    doc.getElementById('btn-new').click();
+    doc.getElementById('new-project').value = 'api';
+    findButton(doc, 'Start terminal').click();
+    await settle();
+    await answer([first]);
+    assert.ok(doc.querySelector('.gtab.active[data-session-id="new"]'));
+    sockets[1].open();
+    startRead();
+    doc.getElementById('btn-sbar-end').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    await answer([first, created]);
+    assert.equal(doc.querySelector('.sitem[data-session-id="new"]'), null);
+
+    const pending = w.activityTimer.fn();
+    startRead();
+    assert.equal(doc.getElementById('btn-lock-toggle').disabled, false);
+    doc.getElementById('btn-lock-toggle').click();
+    await settle();
+    await answer([first]);
+    poll.resolve(jsonResp({ sessions: [{ id: 'first', agentState: 'waiting' }] }));
+    await pending;
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.querySelector('.sitem'), null);
+    assert.equal(doc.getElementById('empty-title').textContent, 'Terminals locked');
+    assert.equal(doc.title, 'Terminals · Conveyor');
+  } finally { page.close(); }
+});
+
+test('a failed activity read reports the error without dropping sessions, and an expired grant stops polling', async () => {
+  const full = makeLastSessionFetch(() => [{ id: 'a', agentState: 'waiting' }]);
+  let reply = jsonResp('tmux unavailable', 503);
+  const page = await bootTerminalPage({
+    setup: captureActivityTimer,
+    fetchHandler: (url, opts) => url === '/api/terms?state=1' ? reply : full(url, opts),
+  });
+  try {
+    const { w, doc } = page;
+    await w.activityTimer.fn();
+    assert.match(doc.getElementById('term-notice-text').textContent, /tmux unavailable/);
+    assert.ok(doc.querySelector('.sitem.is-waiting'));
+    reply = jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: false });
+    await w.activityTimer.fn();
+    assert.equal(doc.getElementById('term-notice').hidden, true);
+    assert.equal(doc.querySelector('.sitem'), null);
+    assert.equal(w.activityTimer, null);
+    assert.equal(doc.title, 'Terminals · Conveyor');
+  } finally { page.close(); }
+});
+
+test('server agent indicators survive rail activation and split without exposing detail as HTML', async () => {
+  const detail = '<img src=x onerror=1> approve';
+  const sessions = [
+    { id: 'a', cli: 'claude', label: 'conveyor-belt foreman (claude)', agentState: 'idle' },
+    { id: 'b', cli: 'antigravity', label: 'research', agentState: 'working' },
+    { id: 'c', cli: 'claude', label: 'app foreman', agentState: 'waiting', agentDetail: detail },
+    { id: 'd', cli: 'claude', label: 'second foreman', agentState: 'waiting' },
+  ];
+  const page = await bootTerminalPage({ width: 1280, fetchHandler: makeLastSessionFetch(() => sessions) });
+  try {
+    const { doc, sockets } = page;
+    const style = doc.createElement('style');
+    style.textContent = read('terminal.css');
+    doc.head.append(style);
+    const get = (surface, id) => doc.querySelector(`.${surface}[data-session-id="${id}"]`);
+    const railStyle = id => doc.defaultView.getComputedStyle(get('sitem', id));
+    const check = (id, state, subtitle, open) => {
+      const row = get('sitem', id);
+      const tab = get('gtab', id);
+      assert.equal(row.querySelector('.sitem-sub').textContent, subtitle);
+      assert.ok(row.querySelector('.sitem-state.is-' + state));
+      assert.ok(row.querySelector('.sitem-close'));
+      for (const el of [row, tab]) {
+        assert.ok(el.querySelector('.dot-' + state));
+        assert.equal(el.classList.contains('is-waiting'), state === 'waiting');
+        if (state === 'waiting') assert.equal(el.title, 'Waiting for input: ' + detail);
+      }
+      if (open) {
+        const head = get('pane', id).querySelector('.pane-head');
+        assert.ok(head.querySelector('.dot-' + state));
+        assert.ok(head.textContent.includes(subtitle));
+      }
+      assert.equal(doc.querySelector('.sitem img, .gtab img, .pane-head img'), null);
+    };
+    assert.equal(sockets.length, 0);
+    check('a', 'idle', 'Claude Code · Idle', false);
+    check('b', 'working', 'Antigravity · Working', false);
+    check('c', 'waiting', 'Claude Code · Waiting for input', false);
+    const foreman = get('sitem', 'a').querySelector('.sitem-sel');
+    assert.equal(foreman.querySelector('.sitem-top').textContent, 'conveyor-belt foreman (claude)');
+    foreman.click();
+    await settle();
+    sockets[0].open();
+    assert.equal(get('gtab', 'a').querySelector('.gtab-sel').getAttribute('aria-selected'), 'true');
+    const accent = railStyle('a').borderTopColor;
+    doc.getElementById('btn-split').click();
+    await settle();
+    sockets[1].open();
+    assert.ok(doc.querySelector('.shell-app.split-mode'));
+    check('a', 'idle', 'Claude Code · Idle', true);
+    check('b', 'working', 'Antigravity · Working', true);
+    get('sitem', 'c').querySelector('.sitem-sel').click();
+    await settle();
+    sockets[2].open();
+    check('c', 'waiting', 'Claude Code · Waiting for input', true);
+    // Waiting must not erase the selection border when two sessions need input.
+    assert.equal(railStyle('c').borderTopColor, accent);
+    assert.notEqual(railStyle('d').borderTopColor, accent);
+    assert.equal(railStyle('c').borderLeftColor, railStyle('d').borderLeftColor);
+  } finally {
+    page.close();
+  }
+});
+
+// A stale OSC report must not override a fault or return on reconnect.
+test('OSC 7501 renders literal details and clears on close, disconnect, error and exit', async () => {
+  const sessions = [{ id: 's-ps', kind: 'shell-local', repo: 'api', label: 'api shell', agentState: 'idle' }];
   let ticketSeq = 0;
   const page = await bootPage('https://localhost:8443/terminal?session=s-ps', (url, opts) => {
     const method = (opts && opts.method) || 'GET';
@@ -5565,13 +6004,14 @@ test('program status badges render via textContent on tabs and rail while connec
   });
   try {
     const { doc, sockets, adapters } = page;
-    const assertNoProgramStatus = () => {
-      const t = doc.querySelector('#tab-list .gtab[data-session-id="s-ps"]');
-      const i = doc.querySelector('#srail-list .sitem[data-session-id="s-ps"]');
-      assert.equal(t.querySelector('.pstatus-badge'), null);
-      assert.equal(i.querySelector('.pstatus-badge'), null);
-      assert.equal(t.querySelector('.gtab-pstatus'), null);
-      assert.equal(i.querySelector('.sitem-pstatus'), null);
+    const surfaces = () => ['.gtab', '.sitem', '.pane-head'].map((sel) => doc.querySelector(sel));
+    const assertNoProgramStatus = (fault) => {
+      for (const el of surfaces()) {
+        assert.equal(el.querySelector('.dot').className, fault ? 'dot dot-' + fault : 'dot dot-ok dot-idle');
+        assert.equal(el.querySelector('.sitem-state')?.textContent, fault || el.matches('.gtab') ? undefined : 'Idle');
+        assert.equal(el.matches('.is-waiting'), false);
+      }
+      const [t, i] = surfaces();
       return { t, i };
     };
     const ws = sockets[0];
@@ -5582,31 +6022,28 @@ test('program status badges render via textContent on tabs and rail while connec
     // Emitting working status with HTML-like label renders literal text with no injected elements.
     const xssLabel = '<img src=x onerror=1> running task';
     adapter.emitProgramStatus({ state: 'working', progress: 42, label: xssLabel });
-    const tab = doc.querySelector('#tab-list .gtab[data-session-id="s-ps"]');
-    const item = doc.querySelector('#srail-list .sitem[data-session-id="s-ps"]');
-    assert.ok(tab.querySelector('.dot').classList.contains('dot-info'));
-    assert.ok(item.querySelector('.dot').classList.contains('dot-info'));
-    assert.equal(tab.querySelector('.pstatus-badge').textContent, 'working 42%');
-    assert.equal(item.querySelector('.pstatus-badge').textContent, 'working 42%');
-    assert.equal(tab.querySelector('.gtab-pstatus').textContent, xssLabel);
-    assert.equal(item.querySelector('.sitem-pstatus').textContent, xssLabel);
-    assert.equal(tab.querySelector('img'), null);
-    assert.equal(item.querySelector('img'), null);
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
-
-    // Blocked state switches dot and badge to warning style with kind label.
+    const assertLive = (classes, word, tip) => {
+      for (const el of surfaces()) {
+        const dot = el.querySelector('.dot');
+        assert.equal(dot.className, 'dot ' + classes);
+        assert.equal(dot.title, tip);
+        assert.equal(dot.getAttribute('aria-label'), tip);
+        if (!el.matches('.gtab')) assert.equal(el.querySelector('.sitem-state').textContent, word);
+        assert.equal(el.querySelector('img'), null);
+      }
+      assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    };
+    assertLive('dot-info dot-working', 'Working 42%', 'Working 42%: ' + xssLabel);
+    adapter.emitProgramStatus({ state: 'blocked', kind: 'permission', label: xssLabel });
+    assertLive('dot-warn dot-waiting', 'Waiting for input', 'Waiting for input (permission): ' + xssLabel);
     adapter.emitProgramStatus({ state: 'blocked', kind: 'permission' });
-    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-ps"] .dot').classList.contains('dot-warn'));
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'blocked (permission)');
-    assert.equal(doc.querySelector('#srail-list .pstatus-badge').textContent, 'blocked (permission)');
-    assert.equal(doc.querySelector('#tab-list .gtab-pstatus'), null);
-    assert.equal(doc.querySelector('#srail-list .sitem-pstatus'), null);
+    assertLive('dot-warn dot-waiting', 'Waiting for input', 'Waiting for input (permission)');
 
     // WebSocket close clears entry.programStatus (checked after reconnect before any new status arrives).
     ws.close(1000, 'session detached');
     await settle();
     await settle();
-    assertNoProgramStatus();
+    assertNoProgramStatus('warn');
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
 
     doc.getElementById('btn-reconnect').click();
@@ -5622,12 +6059,12 @@ test('program status badges render via textContent on tabs and rail while connec
 
     // Disconnect via End modal clears entry.programStatus (closeEntryWs suppresses the ws close handler).
     adapter.emitProgramStatus({ state: 'working', progress: 60, label: 'before disconnect' });
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working 60%');
+    assertLive('dot-info dot-working', 'Working 60%', 'Working 60%: before disconnect');
     doc.getElementById('btn-sbar-end').click();
     doc.getElementById('end-disconnect').click();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5642,11 +6079,11 @@ test('program status badges render via textContent on tabs and rail while connec
 
     // WebSocket error (setEntryError) clears entry.programStatus (Retry calls closeEntryWs, suppressing close handler).
     adapter.emitProgramStatus({ state: 'working', progress: 70, label: 'before error' });
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working 70%');
+    assertLive('dot-info dot-working', 'Working 70%', 'Working 70%: before error');
     ws3.dispatchEvent(new Event('error'));
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
-    assertNoProgramStatus();
+    assertNoProgramStatus('bad');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5663,9 +6100,9 @@ test('program status badges render via textContent on tabs and rail while connec
     doc.getElementById('btn-sbar-disconnect').click();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
     adapter.emitProgramStatus({ state: 'working', label: 'stale' });
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5680,10 +6117,10 @@ test('program status badges render via textContent on tabs and rail while connec
 
     // Session exit clears program status display and keeps exited authoritative.
     adapter.emitProgramStatus({ state: 'working', label: 'building' });
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working');
+    assertLive('dot-info dot-working', 'Working', 'Working: building');
     ws5.receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
     await settle();
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
     assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (0)');
   } finally {
     page.close();

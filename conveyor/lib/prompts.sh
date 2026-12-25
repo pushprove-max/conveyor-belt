@@ -432,7 +432,7 @@ conditional() { # <issue json>
 # owner's newest yes: the Board adds one at the end of the body, its condition with it), its section
 # headed `## What customers or staff will see` ("" when none: a split parent's card ends before any review, so it has no review sentence), and the
 # USER-VISIBLE sentence of its last review that gave one (the card records; "" when none is there). Nothing when the
-# issue has its own line, is no follow-up, no issue up its chain has a line, or GitHub does not answer.
+# issue has its own line, is no follow-up, no issue up its chain has a line, or a parent cannot be read.
 inherit() { # <issue json>
   local body p i=0 j l s sec pn
   body=$(jq -r '.body // ""' <<<"$1") && pn=$(jq -r '.number // 0' <<<"$1") || return 0
@@ -441,7 +441,10 @@ inherit() { # <issue json>
     j=$(jq -cn --arg b "$body" '{body: $b}'); p=$(fuparent "$j"); s=''; [ -n "$p" ] || { p=$(sliceparent "$j"); s=1; }
     [ -n "$p" ] || return 0
     i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh), for the part pn, the issue whose body was read (a card with no issue: as cardopen() read it, SLICEP)
-    if [ -n "$s" ]; then j=$(sliceget "$p" "$pn"); else j=$(gh_run --timeout 60 issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) && pn=$(jq -r '.number // 0' <<<"$j") || return 0
+    if [ -n "$s" ]; then j=$(sliceget "$p" "$pn")
+    elif [ -n "${CARDQUEUE:-}" ]; then j=$(ghissue "$p")
+    else j=$(gh_run --timeout 60 issue view "$p" --json number,body 2>/dev/null)
+    fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) && pn=$(jq -r '.number // 0' <<<"$j") || return 0
     l=$(grep '^Visible change approved:' <<<"$body" | tail -n 1 | tr -d '\r')
     [ -z "$l" ] || break
   done

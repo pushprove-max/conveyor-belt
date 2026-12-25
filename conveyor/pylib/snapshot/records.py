@@ -534,12 +534,14 @@ def adoptnow(f, c, issues, err, fresh=False, orderfresh=False):
                                          for x in [e.get("id"), e.get("card"), *(e.get("was") or [])] if isinstance(x, str)]
         else:
             tc = []
-    return adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc, fresh, fp, orderfresh)
+    new = adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc, fresh, fp, orderfresh)
+    core.migrate_parents(new, f.st, f.repo, issues)
+    return new
 
 
 def ctlfacts(f):
     """The engine's facts the control record is read with (ctlread(), lib/control.sh)."""
-    return {"lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
+    return {"repo": f.repo, "lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
 
 
 def listnewer(path, issues):
@@ -588,11 +590,8 @@ def adopt(f, issues, err):
 
     try:
         c, _ = core.read(ctl, d, facts)
-    except core.Refused:
-        return False
-    if core.dump(make(c)) == core.dump(c):
-        return True
-    try:
+        if core.dump(make(c)) == core.dump(c):
+            return True
         with waited(f.state, f.locklimit):
             c, held = core.read(ctl, d, facts)
             new = make(c)
@@ -602,7 +601,8 @@ def adopt(f, issues, err):
         print(f"conveyor: the snapshot's adopt ran out of time: the card records' lock was not free within {f.locklimit} s; "
               "the new issues are not held, and the next snapshot tries again", file=err)
         return False
-    except core.Refused:
+    except core.Refused as e:
+        print(e, file=err)
         return False
 
 

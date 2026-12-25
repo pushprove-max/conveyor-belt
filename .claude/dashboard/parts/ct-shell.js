@@ -110,7 +110,7 @@
     p.ctx.redraw();
     testsBody = now; testsDraws = p.draws;
   }
-  // The Self-heals panel draws one of its six subribbon panes (parts/heals-page.js reads the view from the page's root
+  // The Self-heals panel draws one of its subribbon panes (parts/heals-page.js reads the view from the page's root
   // and records it on p.body.dataset.healsView): draw it again when the view changes, including after a failed read.
   function healsView() {
     const now = cur.dest === 'selfheals' ? cur.sub : null, p = app.panels.get('selfheals');
@@ -125,7 +125,7 @@
     const now = CT.healthTab(cur.dest, cur.sub), p = app.panels.get('health');
     if (now === healthWas) return;
     healthWas = now;
-    // Drawn in its every state: with no Health reading, or one that failed, Performance and Machine Tuning still read
+    // Drawn in its every state: with no Health reading, or one that failed, AI CLIs, Performance and Machine Tuning still read
     // their own data (panels/health.js empty and error draw the tabs too).
     if (p && p.ctx) p.ctx.redraw();
   }
@@ -231,6 +231,7 @@
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
       steer: (repo) => { if (typeof repo === 'string' && app.repoNames().includes(repo)) steer(repo); },
       terminalsOn: () => term.isOn(),
+      termsWaiting: () => term.waitingCount(),
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
@@ -313,7 +314,7 @@
   }
   function drawNav() {
     const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
-    const got = CT.badges({ terms: term.count(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
+    const got = CT.badges({ terms: term.count(), waitingCount: term.waitingCount(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
       files: t && t.tests && t.tests.files, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
     const density = document.documentElement.dataset.density || '', isNarrow = narrow(1100);
     if (!keyed(nav, [cur.dest, got, term.isOn(), term.count(), density, isNarrow, window.innerWidth])) return;
@@ -323,9 +324,10 @@
       b.classList.toggle('active', k === cur.dest);
       app.setAttr(b, 'aria-current', k === cur.dest ? 'page' : null);
       app.setAttr(badge, 'class', `nav-badge ${tone}`);
-      app.setText(badge, n ? String(n) : '');
+      const waiting = k === 'terminal' && n && tone === 'warn';
+      app.setText(badge, waiting ? `${n} waiting` : n ? String(n) : '');
       app.setHidden(badge, !n);
-      app.setAttr(b, 'aria-label', n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
+      app.setAttr(b, 'aria-label', waiting ? `Terminal: ${n} waiting for input` : n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
     });
     navFit(isNarrow);
   }
@@ -408,7 +410,8 @@
     const el = byId('subribbon'), subs = subsOf(cur.dest).filter(([k]) => !(cur.dest === 'rules' && k === 'add-project')), repos = app.repoNames(), one = app.projectOnly(), m = app.machinePart();
     // Rules with no view in the address: the view parts/rules-studio.js shows.
     const on = cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
-    const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount, faults: healthFaults(), money: app.money, one });
+    const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
+      cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
     app.setHidden(el, !subs.length);
     if (!keyed(el, [cur.dest, on, figs, repos, one, m && m.host])) return;
     if (!subs.length) { el.replaceChildren(); return; }
@@ -827,16 +830,16 @@
   const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
     if (!started) return;
     draw();
-    const hp = app.panels.get('health');
-    if (hp && hp.ctx && hp.state === 'ready' && !hp.body.hidden && !hp.el.hasAttribute('data-ct-off')) hp.ctx.redraw();
-    const mp = app.panels.get('machine-all');
-    if (mp && mp.ctx && mp.state === 'ready' && !mp.body.hidden && !mp.el.hasAttribute('data-ct-off')) mp.ctx.redraw();
-    const mc = app.panels.get('machine');
-    if (mc && mc.ctx && mc.state === 'ready' && !mc.body.hidden && !mc.el.hasAttribute('data-ct-off')) mc.ctx.redraw();
+    for (const id of ['health', 'machine-all', 'machine']) {
+      const p = app.panels.get(id);
+      if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
+      if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
+    }
     if (OV.shows(byId('scope-pop'))) drawScopePop();
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
   } });
   DA.update = upd;
+  DA.redrawSub = drawSub;
   DA.openAddProject = () => {
     const reset = DA.projectWizard && typeof DA.projectWizard.resetIfJob === 'function' ? DA.projectWizard.resetIfJob() : false;
     go('rules', 'add-project', true, false, null, reset ? { job: null } : null);

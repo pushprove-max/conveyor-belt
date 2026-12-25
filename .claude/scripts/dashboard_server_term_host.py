@@ -502,9 +502,12 @@ def _term_host_state(target, host, active_sock, deadline, observations):
             deadline, argv, parse,
             lambda run: _term_host_list_error(run, target, active_sock, require_service=False, from_cold=cold),
             prefix=TERM_HOST_SESSION_PREFIX, capture=not cold and probing)
-    except (subprocess.TimeoutExpired, OSError):
-        # The shared poll deadline says nothing about availability under the full list's SSH timeout.
-        return []
+    except subprocess.TimeoutExpired:
+        raise _term_grants._term_refuse(
+            f'Terminal activity on {host} timed out.', 504, 'service-unavailable') from None
+    except OSError as exc:
+        raise _term_grants._term_refuse(
+            f'Could not read terminal activity on {host}: {exc}', 503, 'service-unavailable') from exc
     observations.update(seen)
     return sessions
 

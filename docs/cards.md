@@ -4,6 +4,17 @@ Each open issue becomes one card. The card goes through Pick, Build, Review, Tes
 sends it to a fix session and then to review again. A card that needs a person stops on the Board's Needs you, with
 its work kept, until you retry or close it.
 
+The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
+the open issues at intervals set by `tunables.poll` and `tunables.idle` in the project pack.
+A release, `control now` or an issue filed through Conveyor wakes the reader.
+A pick and the start of a card use the saved copy without asking GitHub,
+even if GitHub does not answer. An issue that you edited or closed since the last read can still start
+from that copy. The card's `picked` line shows when the reader began that read in `queueReadAt`.
+If the queue is missing or unreadable, the loop says why it waits for the first read.
+After 10 minutes without a save, the Board shows a fault under Health. It gives the time of the last
+read and any error from GitHub. Ready cards can still start from the saved queue. If GitHub's limit
+is used up, picks wait until the limit resets.
+
 A card that is blocked with its work kept also shows as an open decision on the Board, once. The recommended option is
 "Retry keeping the work": the loop gives the card back as `conveyor.sh retry <issue>` does. For a held issue, your own
 answer on the Board or with `decision.sh answer <id> <answer> --by owner` releases the hold. When auto or the Foreman
@@ -134,7 +145,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
   For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
   Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
-  repeating that work. `control now` skips this check.
+  repeating that work. If the other card ends without landing before the pick, the brief omits that note.
+  `control now` skips this check.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
 - **On a block**: Conveyor tries the card again one time, with its work kept. It does not retry automatically when the
@@ -1453,10 +1465,10 @@ from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A fi
 the map's `other` area. When the finding names no file, or the pack has no map, the entry gets the area label of its
 issue. When that issue has no area label, the entry has no area, and the Board shows it under "No area".
 
-The list is fixed in batches, by area. The Board's Self-heals tab splits into six subribbon sections with live counts:
-**Overview & Areas**, **Entries**, **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm**
+The list is fixed in batches, by area. The Board's Self-heals tab splits into eight subribbon sections with live counts:
+**Overview & Areas**, **Entries**, **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 ([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
-and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Checks & Auto-Fix**, and **Dropped & Harm**
+and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet
@@ -1868,19 +1880,6 @@ the change that lands with the `patchId` of the card's last hidden run. When the
 Board shows each run in the Card Inspector's Tests row as a **Hidden tests** pill
 ([The Board](board.md)).
 
-To test automatic hidden-test authorship on bug cards, turn on the opt-in pilot rule with
-`conveyor.sh control rules hiddenauthor=on`. It is off by default. Before a fresh build starts on a bug card that has
-Done-when criteria and no stored hidden files yet, one independent agent reads only the issue body, its Done-when
-criteria, and a baseline checkout of `main`. It submits candidate test files through `conveyor.sh hidden put`. Any
-candidate that passes on `main`, fails identically to an empty file, or breaks another `hidden put` check is rejected
-without blocking the card from building. Pilot yield metrics (candidates submitted, accepted, rejected, defects caught
-beyond the builder's tests, false positives, and incremental cost) go to `kept/<card>/<card>.hiddenauthor.json` in the
-state folder, so `hidden drop` keeps them. `defectsCaught` counts only authored files (matched by path and sha256),
-including when a retried card of the same issue fails them. `falsePositives` stays `null` until you drop the store with
-`conveyor.sh hidden drop <issue> --false-positive`, which counts the authored files still in that store. Conveyor also
-records a `hiddenauthor` step line in the card records so card, issue and daily dollar limits count the author call's
-cost. Files written by the author stay inspectable by a determined builder, just like hidden files stored by hand.
-
 Each failing case shows where it failed when the output has a stack trace after its failure line. Its line ends with
 `(at <file>:<line>: <that line's text>)`. For a JavaScript stack, this is the first frame of the stack that is in a
 file of the checkout. For a Python traceback, it is the last such frame. So an assertion with no message of its own,
@@ -1962,6 +1961,19 @@ The whole test on main runs only for a project whose pack names `test.main` (`co
 main).
 
 ## Landing
+
+With a GO, a card lands in the same Test step if each failed case has one of two verdicts.
+`main` means the case also fails on main. `slow` means the case only ran out of time and the card did not change
+its test file. Conveyor adds a flaky sighting for each `slow` case. If the card changed the file, it must fix the timeout.
+A file limit counts only when the runner reports a result or a timeout for every case it selected.
+An unnamed stop, a Test step timeout
+or a file left untested prevents this landing.
+The same applies if the last allowed review leaves no P0 or P1. The card skips the wait and a second review.
+If only main's cases failed but the run timed out or left files untested, the card waits for main to change.
+The landed record and the pull request name each case, for example
+`Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
+Main's fix card must pass the cases it repairs. If the change also breaks a case, the card goes to a fix round
+for its own failure. A release still needs every test to pass.
 
 Every card lands alone, with its own commit on main ([One card at a time](#one-card-at-a-time)). Cards that share a
 file land in turn. A card whose change still applies

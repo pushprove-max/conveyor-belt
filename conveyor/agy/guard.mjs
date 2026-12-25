@@ -28,7 +28,7 @@ import { execFileSync } from "node:child_process"
 import { lstatSync, readFileSync, readlinkSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { dirname, isAbsolute, resolve } from "node:path"
-import { abs, screen, settingsclear } from "../opencode/screen.mjs"
+import { abs, laneTool, researchLane, screen, settingsclear } from "../opencode/screen.mjs"
 import { ismcp, mcpwhy } from "./mcp.mjs"
 
 // An answer ends decide() at once: no() refuses the call, yes() approves it (with its overwrite).
@@ -37,10 +37,9 @@ const no = (why) => { throw new Answer({ decision: "deny", reason: String(why).t
 const yes = (overwrite) => { throw new Answer(overwrite ? { decision: "auto_approve", overwrite } : { decision: "auto_approve" }) }
 
 // agy's tools (its hooks page names them and their arguments) by Claude's name for them, each with the input a Claude
-// hook reads: the file tools agy has now (read_file, write_file, edit_file) and the older names it had for them. A
-// subagent, a schedule, a message, a permission asked for, a task's input and the rest are not here, and are refused:
-// a card session runs no subagent and asks nobody. Each is given at, which makes a path of the call the path a hook
-// reads (absolute), or keeps it as the call gave it (for lead()).
+// hook reads: the file tools agy has now (read_file, write_file, edit_file) and the older names it had for them.
+// laneTool adds subagent, message and step-list tools only in a research lane.
+// Each mapping here gets at, which makes a path absolute for the hook or keeps it as given (for lead()).
 const TOOLS = {
   run_command: ["Bash", (a) => ({ command: a.CommandLine })],
   read_file: ["Read", (a, at) => ({ file_path: at(a.Path) })],
@@ -257,7 +256,7 @@ const promptfile = (tool, cwd, root, forms) => {
 // {decision: "deny", reason}, an approval {decision: "auto_approve"[, overwrite]}, or null, a call the card's guards
 // allowed.
 export const decide = (settings, dir, read) => { try {
-  if (!settings) no("conveyor: no card settings file is named for the agy guard hook, so no guard can run: refused")
+  if (!settings) no("conveyor: no guard settings file is named for the agy guard hook, so no guard can run: refused")
   if (!dir) no("conveyor: no worktree is named for the agy guard hook: refused")
   let call
   try { call = JSON.parse(read()) } catch { no("conveyor: the call agy gave the guard hook is not JSON: refused") }
@@ -270,7 +269,10 @@ export const decide = (settings, dir, read) => { try {
     if (!why) yes()
     no(`conveyor: ${why}`)
   }
-  const map = TOOLS[tool]
+  const map = TOOLS[tool] ?? laneTool(settings, tool, {
+    invoke_subagent: "Agent", manage_subagents: "Agent", send_message: "SendMessage",
+    wait: "TaskOutput", update_steps: "TodoWrite",
+  })
   if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}): refused`)
   // A command run in another folder (its Cwd) is screened from that folder, as Claude Code's cwd.
   const cwd = abs(dir, tool === "run_command" && typeof args.Cwd === "string" && args.Cwd !== "" ? args.Cwd : dir)
@@ -312,14 +314,14 @@ export const decide = (settings, dir, read) => { try {
     no("conveyor: unknown command path record: refused")
   }) : [input.file_path, input.path, given.file_path, given.path].some((p) => typeof p === "string" && p !== "" && inhooks(p))
   if (blocked)
-    no("conveyor: this call names .agents/, which holds the card's guard hook (.agents/hooks.json): refused")
+    no(`conveyor: this call names .agents/, which holds the ${researchLane(settings) ? "research lane" : "card"}'s guard hook (.agents/hooks.json): refused`)
   if (settingsclear(settings, dir, map[0], input)) yes()
   const rewrite = screen(settings, dir, cwd, call.conversationId, map[0], input)
   if (!rewrite) return null
   // A command a guard rewrote (bounded, or wrapped, as a guard that counts its runs records it) runs as rewritten:
   // agy merges overwrite into the call's arguments before it runs it.
   if (map[0] === "Bash" && typeof rewrite.command === "string") yes({ CommandLine: rewrite.command })
-  no(`conveyor: a card guard rewrote this ${tool} call, and only a command's rewrite can be given back here: refused`)
+  no(`conveyor: a guard rewrote this ${tool} call, and only a command's rewrite can be given back here: refused`)
 } catch (e) {
   if (e instanceof Answer) return e.a
   return { decision: "deny", reason: String(e && e.message ? e.message : `conveyor: the agy guard hook failed (${e}): refused`).trim() }

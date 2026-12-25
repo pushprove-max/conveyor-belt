@@ -605,9 +605,10 @@ landpr() { # <"card issue sha" of each card this push carries>...
           ($dl.doneLines // [] | .[] | strings | "  - \(.[0:300] | noclose)"),
           ($d.failed // [] | .[] | "  - not met: \(.[0:300] | noclose)"),
           "- Fix rounds: \([$c[] | select(.step == "fix")] | length)",
-          (if $x == null then "- Tests: none ran"
-           elif $x.result == "skipped" and $x.skipped == "owner" then "- Tests: skipped by the owner"
-           else "- Tests: \($x.ended // $x.result)\($x.tests // {} | to_entries | map(select(.value != null) | ", \(.value) \(.key)") | join(""))",
+          (if $x.result == "skipped" and $x.skipped == "owner" then "- Tests: skipped by the owner"
+           else (if ($l.reason // "" | startswith("Tests: landed with ")) then "- \($l.reason | noclose)"
+                 elif $x == null then "- Tests: none ran"
+                 else "- Tests: \($x.ended // $x.result)\($x.tests // {} | to_entries | map(select(.value != null) | ", \(.value) \(.key)") | join(""))" end),
              ([$r[] | (.ran // [] | arrays | .[] | strings), (.times, .clocks, .ranCases | objects | keys[])] | unique[]
                | . as $f | "  - `\($f)`\([$r[] | .ranCases | objects | .[$f] | arrays | .[] | strings] | unique
                  | if . == [] then "" else ": " + join(", ") end)") end), "")' --args "${@%% *}" <<<"$all") \
@@ -993,7 +994,7 @@ checkheld() {
   pushcheck || on=false
   pushall || all=false
   local held
-  held=$(recordask checkheld "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" </dev/null) || return 2
+  held=$(recordask checkheld "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
   [ "$held" = true ]
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
@@ -1111,7 +1112,7 @@ relheld() {
 # release", which the Board shows) and brought up to date as it waits, and <worktree>.idle standing, as for a red main
 # (mainwait(), lib/mainred.sh). It goes on to land once the run has ended. Its wait opens with a start line of the land
 # step marked as this wait (waitFor: release): the snapshot shows a card's live record only after a start line of its
-# step, and stop (halt(), lib/run.sh) ends a card that waits, as nothing of its landing has begun. The landing itself
+# step, and stop (halt(), lib/runjobs.sh) ends a card that waits, as nothing of its landing has begun. The landing itself
 # opens with its own start line (began(), card()), which holds the wait's seconds (waitnote() release).
 releasewait() { # <card> <issue> <worktree>
   local at v ws
@@ -1138,13 +1139,13 @@ releasewait() { # <card> <issue> <worktree>
 owed() {
   local o
   [ "$(ctl 2>/dev/null | jq -r '.rules.push')" != false ] || return 1
-  o=$(recordask owed </dev/null) || return 2
+  o=$(recordask owed </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
   [ -n "$o" ] && git merge-base --is-ancestor "${o##* }" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "${o##* }" && echo "$o"
 }
 # Only status 1 means there is nothing to push. Leave the previous answer alone on failure.
 readowed() {
   local answer
-  answer=$(owed) || [ "$?" = 1 ] || return 1
+  answer=$(owed) || case $? in 1) ;; 69) return 69 ;; *) return 1 ;; esac
   owed=$answer
 }
 runpushed() { # [push held for a batch]
@@ -1223,10 +1224,10 @@ pushfillturn() {
 }
 PUSHRESTART='the loop restarts on new code first, and the new loop starts the push'
 pushturn() {
-  local why='' c n failed='' batchdelay='' attempt=''
+  local why='' c n failed='' batchdelay='' attempt='' status
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
-  readowed || { pushstep=owed; return 1; }
+  readowed || { status=$?; pushstep=owed; return "$status"; }
   if [ -n "$owed" ]; then
     if [ -n "$new" ]; then why="$PUSHRESTART"
     elif pushbatch && ! batchdue && ! pushfixowed; then
@@ -1237,7 +1238,7 @@ pushturn() {
       if [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
-      if checkheld; then failed=1; elif [ "$?" != 1 ]; then pushstep=checkheld; return 1; fi
+      if checkheld; then failed=1; else status=$?; [ "$status" = 1 ] || { pushstep=checkheld; return "$status"; }; fi
       # Both modes skip turn messages during a push. Publish before serve's last pin check.
       : > "$PUSHSTATE.busy" || { pushstep=busy; return 1; }
       if [ -n "${serve:-}" ]; then
@@ -1255,7 +1256,7 @@ pushturn() {
       fi
     fi
     if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then
-      readowed || { pushstep=owed; return 1; }
+      readowed || { status=$?; pushstep=owed; return "$status"; }
       [ -n "$owed" ] || why=''
     fi
     if [ -n "$attempt" ]; then tried=$attempt; triedat=$SECONDS; triedwhy=''; fi
@@ -1341,12 +1342,12 @@ pushjoin() {
 # One decision after the last card of a finite run. A restart instead drains the current push and stops.
 pushworker() {
   local input msg=start marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
-  local pushstep previous=''
+  local pushstep previous='' turnrc
   local deadline='' heldwhy='' pushturnat=$EPOCHSECONDS
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do
-    pushstep=''
+    pushstep='' turnrc=0
     marks=$(p_mtimens "$STATE" "$CONTROL" "$PACK" "$PUSHLOOP" "$PUSHED" "$MAINRED" "$CARDS/release/run.json")
     # Only a new loop turn counts toward health's three-turn warning.
     if [[ $msg == turn\ * ]]; then
@@ -1365,7 +1366,7 @@ pushworker() {
         if check; then
           packturn
           restartdue
-          pushturn || pushstep=${pushstep:-save}
+          pushturn || { turnrc=$?; pushstep=${pushstep:-save}; }
         else
           pushstep=check
         fi
@@ -1377,6 +1378,13 @@ pushworker() {
         [ "$msg" = finish ] || msg=ended
       fi
       if [ -e "$PUSHSTATE.busy" ]; then rm -f "$PUSHSTATE.busy" || pushstep=busy; fi
+      # Clear busy before waiting for the loop's turn and retry even if no file changed.
+      if [ "$turnrc" = 69 ] && [ "$pushstep" != busy ] && [ -n "${recorddir:-}" ] && [ "$msg" != finish ]; then
+        last=''
+        IFS= read -r -u "$input" msg || return 1
+        [ "$msg" != stop ] || return 0
+        continue
+      fi
       if [ -z "$pushstep" ]; then pushsave || pushstep=save; fi
       if [ -n "$pushstep" ]; then
         [ "$msg" != finish ] || { echo "conveyor: the push worker's pass failed at $pushstep" >&2; return 1; }
