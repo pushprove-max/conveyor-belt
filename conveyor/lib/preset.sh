@@ -137,7 +137,7 @@ presetpy() { # <file> <hold log> <action> [args]
 presetcall() { # <file> <hold log> <commands not installed> <newest issue or ""> <collaborators' open issues or ""> <devboxes or ""> <action> [args]
   local rv
   rv=$(reviewrules '{"rules": {}}') || rv=''
-  ctlrun preset "$1" "$CODE/lib/control-defaults.json" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
+  ctlrun preset "$1" "$CODE/lib/control-defaults.json" repo="$REPO" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
     cardidre="$CARDIDRE" holdlog="$2" clock="${CONVEYOR_NOW:-}" presets0="$PRESETS0" presets="$PRESETS" presettop="$PRESETTOP" \
     presetrules="$PRESETRULES" efforts="$EFFORTS" clinames="$CLINAMES" missing="$3" host="$HOST" suitetag="$(suitetag)" \
     ${CONVEYOR_PRESET_MEMBER:+member=1} ${4:+"top=$4"} ${5:+"collab=$5"} ${6:+"boxes=$6"} ${rv:+"reviews=${rv% *}"} -- "${@:7}"

@@ -888,7 +888,7 @@ def undo_auto(rows, repo):
     return inverse
 
 
-def log_ruling(question, answer, user):
+def log_ruling(question, answer, user, *, repo=None):
     """One row in ruling-log.sh's shape, so ruling-id.sh and the cite gate read it like any other, and the Board user
     who answered."""
     now = datetime.datetime.now(datetime.timezone(datetime.timedelta(0))).replace(microsecond=0)  # Python 3.9+; ruff 0.17 enables UP017 by default
@@ -897,6 +897,8 @@ def log_ruling(question, answer, user):
            'utc': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'et': et.strftime('%Y-%m-%d %H:%M:%S %Z'),
            'session': None, 'cwd': None, 'source': 'dashboard', 'question': question, 'answer': answer,
            'annotations': None, 'pick': 'dashboard', 'user': user}
+    if repo is not None:
+        row['repo'] = repo
     with open(RULINGS, 'a') as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps(row) + '\n')

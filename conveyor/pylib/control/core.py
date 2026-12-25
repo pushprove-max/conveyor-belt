@@ -190,6 +190,7 @@ def parse(raw, path, d, facts):
         raise Refused(f"conveyor: {path} is not a whole control record; nothing is picked while it stands: it is not UTF-8: {e}") from e
     except Refused as e:
         raise Refused(f"conveyor: {path} is not a whole control record; nothing is picked while it stands: {e}") from e
+    migrate_parents(c, os.path.dirname(path), facts.get("repo"))
     return c, r.get("held") or []
 
 
@@ -271,7 +272,7 @@ def write(path, old, rec, held, log, err, lockheld=False):
     Returns the record printed; Refused when it cannot be written, and the record is then unchanged.
     The write is made under the control record's own lock (ctllocked(), lib/control.sh; not taken again when the
     caller holds it: lockheld, the key ctlheld, as the daemon has not the caller's CTLHELD), and keeps the mode on disk as ctlput() does (keepmode())."""
-    if isinstance(rec, dict) and "handHeld" in rec:
+    if isinstance(rec, dict) and ("handHeld" in rec or "planHeld" in rec):
         handheld(rec)
     new = dump(rec)
     if new == old:
@@ -461,34 +462,70 @@ def guard(c, a, args, o):
 def hold(c, a, args, o):
     """The issues held; their entries of released go, unless a split holds them as its umbrella (o's holdby is split)
     or a card's question does (ask): the entry keeps the sum of the text the owner said yes to, which the split's parts,
-    and the card given back after the answer, read (relbody(), lib/pick.sh). Of the owner's hold (not a split's or a
-    question's), each one startSeen has joins handHeld (handheld()), held already or not: a hold again corrects a
-    record from before handHeld. For a plan filing's parent hold (holdby is plan), each issue joins held, startSeen
-    and handHeld in one write, so a parent no pick has seen yet is not called new once its parts are queued."""
+    and the card given back after the answer, read (relbody(), lib/pick.sh). A plan parent joins held, startSeen
+    and planHeld in one write so the Board never calls it new."""
     v = issues(a, args)
-    hand = []
     c["held"] = sorted({*c["held"], *v})
+    if o.get("holdby") in ("split", "ask"):
+        return
+    c["released"] = {k: x for k, x in c["released"].items() if k not in args}
     if o.get("holdby") == "plan":
         c["startSeen"] = sorted({*c["startSeen"], *v})
-    if o.get("holdby") not in ("split", "ask"):
-        c["released"] = {k: x for k, x in c["released"].items() if k not in args}
-        hand = v if o.get("holdby") == "plan" else [n for n in v if n in c["startSeen"]]
-    handheld(c, hand)
-
-
-def handheld(c, add=()):
-    """handHeld (the comment at the head of lib/control.sh): the held issues of startSeen the owner held with `control
-    hold`, and the parent issues `plan file --queue` held (`holdby` is `plan`, which also puts them in startSeen), so
-    not a hold of the start rule, which holds an issue only at its first sight. Bug: an issue released before the
-    pick first saw it (no hold dropped, so no line in the hold log) and then held showed as "New, not released" on the
-    Board (yourhold(), pylib/snapshot/snapopen.py). Kept to the issues c still holds, with add; the key is left out
-    when none is left, so a record with no such hold is written as before. write() runs it on each record, and
-    ctlwrite(), lib/control.sh, does the same: a writer that drops a hold (a closed issue, a split) drops it here too."""
-    h = sorted({*(c.get("handHeld") or []), *add} & set(c.get("held") or []))
-    if h:
-        c["handHeld"] = h
+        handheld(c, plan=v)
     else:
-        c.pop("handHeld", None)
+        handheld(c, hand=[n for n in v if n in c["startSeen"]])
+
+
+def handheld(c, hand=(), plan=()):
+    """Keep one origin per hold. Like ctlwrite(), forget both origins on release or closure."""
+    held = set(c.get("held") or [])
+    for key, add, remove in (("handHeld", hand, plan), ("planHeld", plan, hand)):
+        nums = sorted(({*(c.get(key) or []), *add} - set(remove)) & held)
+        # An empty planHeld distinguishes current owner holds from legacy mixed holds.
+        if nums or (key == "planHeld" and c.get("handHeld") and (hand or key in c)):
+            c[key] = nums
+        else:
+            c.pop(key, None)
+
+
+def owner_holds(path, repo):
+    """Count legacy rulings without a project and scoped rulings for this project."""
+    for line, raw in enumerate(readfile(path).splitlines(), 1):
+        try:
+            row = json.loads(raw)
+        except ValueError as e:
+            raise Refused(f"conveyor: {path} line {line}: {e}") from e
+        if not isinstance(row, dict):
+            raise Refused(f"conveyor: {path} line {line}: expected a ruling object")
+        if row.get("repo", repo) != repo or row.get("source") != "dashboard" or row.get("void"):
+            continue
+        words = str(row.get("question")).split()
+        if words[:3] == ["Board", "control:", "hold"]:
+            yield from (int(n) for n in words[3:] if ISSUE.fullmatch(n))
+
+
+def migrate_parents(c, folder, repo):
+    """Older plan filings used handHeld. Only a live Board control ruling identifies an owner's parent hold."""
+    if not c.get("handHeld") or "planHeld" in c:
+        return
+    path = os.path.join(folder, "issues.json")
+    try:
+        raw = readfile(path)
+        if not raw:
+            return
+        opened = json.loads(raw)
+        if not isinstance(opened, list) or not all(isinstance(x, dict) and isnum(x.get("number")) for x in opened):
+            raise ValueError("expected a list of numbered issues")
+        parents = {x["number"] for x in opened if isinstance(x.get("parts"), list) and x["parts"]}
+        parents.intersection_update(c["handHeld"])
+        if not parents:
+            return
+        path = os.environ.get("CONVEYOR_RULING_LOG") or os.path.expanduser("~/.claude/rulings/conveyor.jsonl")
+        parents.difference_update(owner_holds(path, repo))
+    except (OSError, ValueError) as e:
+        raise Refused(f"conveyor: cannot read parent holds from {path}: {e}") from e
+    if parents:
+        handheld(c, plan=parents)
 
 
 def dated(c, v, o):

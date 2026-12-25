@@ -23,7 +23,7 @@ The keys, each a value the caller has (the daemon has not the caller's environme
                                                        (CONVEYOR_HOLDBY=ask), or plan when plan file --queue
                                                        holds its parent (CONVEYOR_HOLDBY=plan); split and ask
                                                        keep its released entry, plan also adds startSeen and
-                                                       handHeld
+                                                       planHeld
   sums                                                 for the owner's release and now (no releaseby): relsums()'s
                                                        JSON object
   umbrellas                                            for the owner's release: the umbrellas of splits into cards
@@ -90,7 +90,7 @@ PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog"
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
 KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "catalog", "host", "ctlheld",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes",
-        "umbrellas")
+        "umbrellas", "repo")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
          "-- <action> [<arg>...] | ask <question> <key>=<value>...")
 

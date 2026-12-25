@@ -496,7 +496,7 @@ pfrels() {
   done <<<"$cands"
 }
 # <id> <benefits json>: for a batch of two or more issues, first record the parent as held on purpose
-# (CONVEYOR_HOLDBY=plan: held, startSeen and handHeld in one write, so nothing calls it new once the parts are queued);
+# (CONVEYOR_HOLDBY=plan: held, startSeen and planHeld in one write, so nothing calls it new once the parts are queued);
 # then release the batch's single issue or all non-parent children (including those with Depends on:) whose live
 # benefit is ok, in one control-record write as `control release` does; leave the parent and any issue with no live
 # benefit held. Record queued in the journal once done; on refusal, stop the filing with the reason.

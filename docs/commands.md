@@ -1388,7 +1388,7 @@ Plans:
   ignores examples in fenced code blocks. With `--queue`, after all issues are ready, attached and have their mockups,
   the command releases the batch's single issue, or all children (including those with `Depends on:`), in one write as
   `control release` does. For a batch of two or more issues, it first holds the parent on purpose before it releases
-  any child. The parent stays held, the Board shows it as **Held by you**, and the Foreman gets no wake for it. An
+  any child. The parent stays held. The Board does not mark it as new, and the Foreman gets no wake for it. An
   issue with no live benefit stays held and is named in the receipt.
   The plan's `filing/journal.json` records each issue's link, its digest (sha256), `queue` (true or false), `queued`
   (the UTC time of the release, or null) and each step done. A journal with neither field reads as `queue` false and

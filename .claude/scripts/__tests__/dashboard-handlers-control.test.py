@@ -17,6 +17,18 @@ from fixture_dir import fixture_dir
 
 
 class ForemanControls(unittest.TestCase):
+    def test_hold_ruling_identifies_the_project_for_same_numbered_parents(self):
+        h.fresh()
+        h.control_setup()
+        _, jar = h.login()
+        request = h.act('hold', '12')
+        reply = h.ctl(request, jar)
+        self.assertEqual(reply.status, 200, reply)
+        with patch.object(sys, 'path', [os.path.join(h.ROOT, 'conveyor'), *sys.path]):
+            from pylib.control.core import owner_holds
+        self.assertEqual(list(owner_holds(h.RULINGS, request['repo'])), [12])
+        self.assertEqual(list(owner_holds(h.RULINGS, 'other')), [])
+
     def test_unlogged_standing_save_still_dates_the_change_for_stale_snapshots(self):
         h.fresh()
         h.control_setup()

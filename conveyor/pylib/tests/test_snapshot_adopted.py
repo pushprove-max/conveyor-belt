@@ -299,6 +299,7 @@ class ReadStart(unittest.TestCase):
 
         class F:
             st, state, code, locklimit, now = tmp, os.path.join(tmp, "cards.jsonl"), CONVEYOR, 5, "1000000002"
+            repo = "sample"
             lanekinds, lanesmax, nowmax, cardidre = ["issue"], 100, 3, "^c[0-9]+$"
 
             def path(self, name):

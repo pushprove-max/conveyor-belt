@@ -22,9 +22,8 @@
 # openedby, lib/paths.sh; an outside issue always starts held), startHeld the spans it was held ({from, to}: the newest issue number at each switch;
 # to is null for the one in force, the last), startSeen the issues this setting has had its say on: held by adopt(),
 # held as a plan's parent (`CONVEYOR_HOLDBY=plan`), or released.
-# handHeld (absent when none) is the held issues of startSeen the owner held with `control hold`, and the parent issues
-# `plan file --queue` held (`CONVEYOR_HOLDBY=plan`, which also puts them in startSeen), so not held by the
-# start rule: the Board does not call them new (handheld(), pylib/control/core.py). It keeps only issues held still.
+# Of startSeen, handHeld lists the owner's `control hold` issues and planHeld the parents held by `plan file --queue`.
+# Both omit released issues. The Board does not call either kind new (handheld(), pylib/control/core.py).
 # released is when the owner last released each issue the record or a label held (`control release`, the Board's
 # Queue, its "Remove the label and queue it"), keyed
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
@@ -95,8 +94,13 @@ ctlread() { # sets CTL_V to the control record, as ctl prints it
   [ -s "$CONTROL" ] || { CTL_V=$CTL0; return; }
   { IFS= read -r -d '' t; a=$?; } 2>/dev/null <"$CONTROL"
   [ "$a" = 1 ] && [ "${#CTL_K[@]}" = 2 ] && [ "${CTL_K[0]}" = "$t" ] && { CTL_V=${CTL_K[1]}; return 0; }
-  if [ "$a" = 1 ]; then CTL_V=$(ctlcheck <<<"$t") && CTL_K=("$t" "$CTL_V"); else CTL_V=$(ctlcheck "$CONTROL"); fi \
+  if [ "$a" = 1 ]; then CTL_V=$(ctlcheck <<<"$t"); else CTL_V=$(ctlcheck "$CONTROL"); fi \
     || { echo "conveyor: $(notwhole)" >&2; return 1; }
+  if [[ $CTL_V == *'"handHeld"'* && $CTL_V != *'"planHeld"'* ]]; then
+    [ -s "${CONTROL%/*}/issues.json" ] || return 0
+    CTL_V=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.control.__main__ parents "${CONTROL%/*}" "$REPO" <<<"$CTL_V") || return 1
+  fi
+  if [ "$a" = 1 ]; then CTL_K=("$t" "$CTL_V"); fi
 }
 # A card id in the control record's order (`control order`, testpick(), lib/testaction.sh): c<date>T<time>-<project>-<issue>.
 CARDIDRE='^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$'
@@ -138,6 +142,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       and (.pushCheck == null or (.pushCheck | type == "boolean"))
       and (.start | IN("queue", "held")) and (.startCollaborator | IN("queue", "held")) and (.startSeen | type == "array" and all(type == "number"))
       and (.handHeld == null or (.handHeld | type == "array" and all(type == "number")))
+      and (.planHeld == null or (.planHeld | type == "array" and all(type == "number")))
       and (.filing == null or (.filing | type == "number"))
       and (.startHeld | type == "array" and all(type == "object" and keys == ["from", "to"] and (.from | type == "number") and (.to == null or (.to | type == "number"))))
       and ((.start == "held") == (.startHeld | length > 0 and (last.to == null)))
@@ -2500,7 +2505,10 @@ CTLPY='^(pause|resume|stop|cap|guard|guard-5h|hold|release|now|order|unpin|rules
 # name to its file.
 ctlrun() { # <apply | preset | ask> [args]
   local run=(python3 -S -c "$PYMOD" pylib.control.__main__)
-  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc control "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
+  # The daemon cannot see the caller's ruling log override when it migrates parent holds.
+  if [[ -n ${CONVEYOR_STDB_SOCK:-} && -z ${CONVEYOR_STDB_DIRECT:-} && ($1 == ask || -z ${CONVEYOR_RULING_LOG:-}) ]]; then
+    run=(stdbrpc control "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
+  fi
   PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null
 }
 # pylib.control's answer to <question> (part 2 of its port: the seats, routes and accounts a session runs on, which the
@@ -2525,7 +2533,7 @@ ctlpy() { # <file> <hold log> <by> [args]
     card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   [ -z "${CTLHELD:-}" ] || k+=("ctlheld=1") # the daemon that may run it has not this shell's environment
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
-    cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
+    repo="$REPO" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
     holdlog="$2" by="$3" clock="${CONVEYOR_NOW:-}" releaseby="${CONVEYOR_RELEASEBY:-}" unlabeled="${CONVEYOR_UNLABELED:-}" "${k[@]}" \
     -- "$a" "${@:4}"
 }
@@ -2713,11 +2721,12 @@ ctlwrite() { # ctlput()'s write, under the control record's lock: <the record as
       end' "$CONTROL" 2>/dev/null); then
     new=$(jq -c --argjson p "$mp" '. + $p' <<<"$2") || return 1
   fi
-  # handHeld keeps only the issues held still, as handheld() (pylib/control/core.py) does: a writer that drops a hold
+  # Keep only the issues held still, as handheld() (pylib/control/core.py) does: a writer that drops a hold
   # (adopted()'s closed issue, splitplace()) drops it there too.
-  [[ $new != *'"handHeld"'* ]] \
-    || new=$(jq -c '(.held // []) as $h | if .handHeld | type != "array" then . else .handHeld |= map(select(IN($h[])))
-      | if .handHeld == [] then del(.handHeld) else . end end' <<<"$new") \
+  [[ $new != *'"handHeld"'* && $new != *'"planHeld"'* ]] \
+    || new=$(jq -c '(.held // []) as $h | reduce ("handHeld", "planHeld") as $k (.;
+      if .[$k] | type != "array" then . else .[$k] |= map(select(IN($h[])))
+      | if .[$k] == [] and ($k == "handHeld" or .handHeld == null) then del(.[$k]) else . end end)' <<<"$new") \
     || return 1
   set -- "$1" "$new" "${@:3}"
   d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" --argjson d "$CTL0" "\$o[0] as \$o | $f" 2>/dev/null) \

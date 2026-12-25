@@ -196,7 +196,7 @@ t_planfilinglegacyready() {
 
 # D1. Bug it catches: `plan file <id> --queue` released before all issues were held, attached and had mockups, released
 # children in separate writes, skipped a child with Depends on:, released the parent umbrella, or left the parent out of
-# startSeen and handHeld so the snapshot and watcher called it a new issue.
+# startSeen and planHeld, so it looked new or appeared in the owner's handHeld list.
 t_planfilequeue() {
   local out=$T/$CASE/out snap got snapf=$T/$CASE/snap.json rows=$T/$CASE/rows now
   pf_setup
@@ -207,15 +207,15 @@ echo "\$*" >> "\$STUB/rel-list"
 sub=\$(cat "\$STUB/subs" 2>/dev/null || :)
 mk=false; [ ! -f "$ST/mockups/100103.html" ] || mk=true
 jq -cn --slurpfile c "$ST/control.json" --slurpfile f "\$STUB/filed" --arg s "\$sub" --argjson m "\$mk" \
-  '{held: \$c[0].held, startSeen: \$c[0].startSeen, handHeld: \$c[0].handHeld, filed: (\$f | map(.number)), subs: (\$s | split("\n") | map(select(. != ""))), mockup: \$m}' >> "\$STUB/rel-snap"
+  '{held: \$c[0].held, startSeen: \$c[0].startSeen, planHeld: \$c[0].planHeld, handHeld: \$c[0].handHeld, filed: (\$f | map(.number)), subs: (\$s | split("\n") | map(select(. != ""))), mockup: \$m}' >> "\$STUB/rel-snap"
 EOF
   loop plan file "$PFID" --queue > "$out" 2>&1 || fail "plan file --queue failed: $(cat "$out")"
   [ "$(wc -l < "$STUB/rel-list")" = 1 ] || fail "control release did not run in one write: $(wc -l < "$STUB/rel-list")"
   snap=$(cat "$STUB/rel-snap")
-  jq -e '(.filed == [100101, 100102, 100103]) and (([100101, 100102, 100103] - .held) == []) and (.startSeen == [100101]) and (.handHeld == [100101]) and (.subs == ["100101 100102", "100101 100103"]) and .mockup' <<<"$snap" > /dev/null \
-    || fail "release ran before parent was held in startSeen/handHeld and all issues were created held, attached and had mockups: $snap"
+  jq -e '(.filed == [100101, 100102, 100103]) and (([100101, 100102, 100103] - .held) == []) and (.startSeen == [100101]) and (.handHeld == null) and (.planHeld == [100101]) and (.subs == ["100101 100102", "100101 100103"]) and .mockup' <<<"$snap" > /dev/null \
+    || fail "release ran before parent was held in startSeen/planHeld and all issues were created held, attached and had mockups: $snap"
   rm -f "$STUB/list-cmd"
-  got=$(jq -c '[.held, (.released | keys), (.released["100102"] == .released["100103"]), (([100101, 100102, 100103] - .startSeen) == []), .handHeld]' "$ST/control.json")
+  got=$(jq -c '[.held, (.released | keys), (.released["100102"] == .released["100103"]), (([100101, 100102, 100103] - .startSeen) == []), .planHeld]' "$ST/control.json")
   [ "$got" = '[[100101],["100102","100103"],true,true,[100101]]' ] || fail "control record after --queue is wrong: $got ($(cat "$ST/control.json"))"
   got=$(jq -sc '[map([.issue, .by])]' "$ST/holds-dropped.jsonl")
   [ "$got" = '[[[100102,"owner"],[100103,"owner"]]]' ] || fail "holds-dropped.jsonl did not record both children released by owner: $got"
@@ -227,8 +227,8 @@ EOF
   for step in "before adopt" "after adopt"; do
     if [ "$step" = "after adopt" ]; then
       readopen
-      got=$(jq -c '[.held, (([100101, 100102, 100103] - .startSeen) == []), .handHeld]' "$ST/control.json")
-      [ "$got" = '[[100101],true,[100101]]' ] || fail "control record after adopt() lost parent handHeld/startSeen: $got"
+      got=$(jq -c '[.held, (([100101, 100102, 100103] - .startSeen) == []), .planHeld]' "$ST/control.json")
+      [ "$got" = '[[100101],true,[100101]]' ] || fail "control record after adopt() lost parent planHeld/startSeen: $got"
     fi
     loop snapshot --fresh > "$snapf" 2>&1 || fail "snapshot --fresh ($step) failed: $(cat "$snapf")"
     got=$(jq -c '[.open.held[] | select(.issue == 100101) | .reasons[] | select(.kind == "you")]' "$snapf")
@@ -237,13 +237,16 @@ EOF
     needsrows "$snapf" "$now" > "$rows" || fail "needsrows ($step) failed: $(cat "$rows")"
     ! grep -q $'^newheld:100101\t' "$rows" || fail "watcher emitted newheld for parent ($step): $(cat "$rows")"
   done
-  # A second parent hold when already in handHeld changes nothing.
+  # A second parent hold when already in planHeld changes nothing.
   cp "$ST/control.json" "$T/$CASE/c0"
   [ ! -f "$ST/control.json.heldat" ] || cp "$ST/control.json.heldat" "$T/$CASE/h0"
   fx_in 'CONVEYOR_HOLDBY=plan locked control hold 100101'
   [ "$RC" = 0 ] || fail "second CONVEYOR_HOLDBY=plan hold failed (exit $RC): $(cat "$T/$CASE/run.out")"
   cmp -s "$T/$CASE/c0" "$ST/control.json" || fail "second parent hold changed control.json"
   if [ -f "$T/$CASE/h0" ]; then cmp -s "$T/$CASE/h0" "$ST/control.json.heldat" || fail "second parent hold changed heldat"; fi
+  loop control hold 100102 >/dev/null || fail "owner could not hold a released child"
+  jq -e '.handHeld == [100102] and .planHeld == [100101]' "$ST/control.json" >/dev/null \
+    || fail "owner hold and plan parent share an origin: $(cat "$ST/control.json")"
 }
 
 # Bug it catches: a single-issue batch filed with --queue was treated as a parent umbrella and stayed held, or was put
@@ -339,7 +342,7 @@ t_planfilequeueholdfail() {
   [ "$got" = '[[100101,100102,100103],{},null]' ] || fail "parent hold failure released a part or mutated handHeld: $got"
   loop plan file "$PFID" > "$out" 2>&1 || fail "second run after parent hold failure failed: $(cat "$out")"
   [ "$(wc -l < "$STUB/filed")" = 3 ] || fail "second run filed issues again: $(wc -l < "$STUB/filed")"
-  got=$(jq -c '[.held, (.released | keys), (([100101, 100102, 100103] - .startSeen) == []), .handHeld]' "$ST/control.json")
+  got=$(jq -c '[.held, (.released | keys), (([100101, 100102, 100103] - .startSeen) == []), .planHeld]' "$ST/control.json")
   [ "$got" = '[[100101],["100102","100103"],true,[100101]]' ] || fail "second run did not record parent and release parts: $got"
   got=$(pf_journal '[.state, .queue, (.queued != null), .reason]')
   [ "$got" = '["done",true,true,null]' ] || fail "journal not done after second run: $got"

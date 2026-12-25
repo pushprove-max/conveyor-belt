@@ -539,7 +539,7 @@ def adoptnow(f, c, issues, err, fresh=False, orderfresh=False):
 
 def ctlfacts(f):
     """The engine's facts the control record is read with (ctlread(), lib/control.sh)."""
-    return {"lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
+    return {"repo": f.repo, "lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
 
 
 def listnewer(path, issues):

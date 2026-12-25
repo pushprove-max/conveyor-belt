@@ -216,14 +216,23 @@ class Actions(Base):
             with self.subTest(args=args, keys=keys):
                 self.assertEqual(self.act(*args, keys=keys)[0], 2)
 
-    def test_holdby_plan_marks_seen_and_handheld_in_one_write(self):
-        """Bug caught: holdby=plan did not add an unseen parent to startSeen and handHeld in one write, so a parent
-        held by plan file --queue showed as new until a pick saw it, or rewrote the file on a second hold."""
+    def test_write_before_issue_refresh_keeps_legacy_parents_eligible_for_migration(self):
+        self.put({"held": [8], "startSeen": [8], "handHeld": [8]})
+        self.rec("guard", "40")
+        with open(os.path.join(self.dir, "issues.json"), "w", encoding="utf-8") as f:
+            json.dump([{"number": 8, "parts": [{"number": 9}]}], f)
+        with mock.patch.dict(os.environ, CONVEYOR_RULING_LOG=os.path.join(self.dir, "rulings.jsonl")):
+            self.assertEqual(self.rec("guard", "41", keys=["repo=sample"])["planHeld"], [8])
+
+    def test_holdby_plan_marks_seen_without_claiming_an_owner_hold(self):
+        """Bug caught: a plan parent appeared new or owner-held, or a second hold rewrote the file."""
         r = self.rec("hold", "8", "9", keys=["holdby=plan"])
-        self.assertEqual((r["held"], r["startSeen"], r["handHeld"], r["released"]), ([3, 5, 8, 9], [8, 9], [8, 9], {"5": "x"}))
+        self.assertEqual((r["held"], r["startSeen"], r["planHeld"], r["released"]), ([3, 5, 8, 9], [8, 9], [8, 9], {"5": "x"}))
+        self.assertNotIn("handHeld", r)
         before = self.file()
         self.rec("hold", "8", "9", keys=["holdby=plan"])
         self.assertEqual(self.file(), before)
+        self.assertEqual(self.rec("release", "8", keys=["sums={}"])["planHeld"], [9])
 
     def test_dropped_holds_are_logged_with_who_dropped_them(self):
         """Bug caught: a hold the write drops (one of the file's own held list) has no line in the hold log, or one

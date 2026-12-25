@@ -62,10 +62,10 @@ def yourhold(s, x, rel):
     # the pick) and it was never released, so the Board says "New, not released", not a hold you made. A release
     # also puts an issue in startSeen, and `control hold` takes its released entry out again, so never released is
     # no drop of its hold in the hold log (i's hd: parts.dropped()). A release of an issue not held yet drops no hold, so
-    # a `control hold` after it is told by handHeld (handheld(), pylib/control/core.py). An outside one keeps its own
-    # reason (outside) alone.
+    # handHeld marks a later owner hold and planHeld marks a plan parent. Neither is new.
     elif (rel is None and "outside" not in y and jin(x.get("number"), alt(g(alt(s.ctl, {}), "startSeen"), []))
-          and not jin(x.get("number"), alt(s.i.get("hd"), [])) and not jin(x.get("number"), alt(g(alt(s.ctl, {}), "handHeld"), []))):
+          and not jin(x.get("number"), alt(s.i.get("hd"), []))
+          and not any(jin(x.get("number"), alt(g(alt(s.ctl, {}), key), [])) for key in ("handHeld", "planHeld"))):
         y["new"] = True
     return y
 
