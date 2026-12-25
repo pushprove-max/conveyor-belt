@@ -324,11 +324,15 @@ def withlive(allrows, old, models, live, proof, away, capoff, red, movedout=""):
             v = alt(r.get("name"), r.get("title"))
             if isinstance(v, str) and v != "":
                 named[r["card"]] = v
+    # Release can move just the closing line from the ended list. Keep the full archived history as retried.
+    reopened = {r["card"] for r in old if r.get("step") == "closed"}
     out = []
     for r in allrows:
         c = r.get("card")
         v, p = live.get(c), proof.get(c)
         r = dict(r)
+        if c in reopened and r.get("step") == "closed":
+            r["x"] = {**r["x"], "retried": True}
         r["title"] = alt(red.get(c), r.get("title"))
         a = away.get(c)
         to = a.get("to") if isinstance(a, dict) else None
