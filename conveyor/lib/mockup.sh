@@ -35,7 +35,7 @@ cardmockup() { # <worktree> <issue number> <issue json>
     [ -n "$n" ] || return 0
     [ ! -f "$MOCKUPS/$n.html" ] || break
     i=$((i + 1)); [ "$i" -lt "$FUDEPTHMAX" ] || return 0
-    if [ -n "${SLICEP:-}" ] && [ "$n" = "$SLICEP" ] && [ -n "${SLICEJ:-}" ]; then j=$SLICEJ rc=0; else j=$(ghissue "$n"); rc=$?; fi # SLICEP, SLICEJ: the slice's parent, read as the card started (slicepre(), lib/paths.sh), not read again; a parent that read did not get (SLICEJ "") is read as any issue up the chain is (bug: its mockup search stopped there)
+    if [ -n "${SLICEP:-}" ] && [ "$n" = "$SLICEP" ] && [ -n "${SLICEJ:-}" ]; then j=$SLICEJ rc=0; else j=$(ghissue "$n" parent); rc=$?; fi # SLICEP, SLICEJ: the slice's parent, read as the card started (slicepre(), lib/paths.sh), not read again; a parent that read did not get (SLICEJ "") is read as any issue up the chain is (bug: its mockup search stopped there)
     [ "$rc" != 0 ] || [ "$n" != "${SLICEP:-}" ] || [ -n "${SLICEJ:-}" ] || j=$(ownedtext "$n" "$j") || rc=1 # as the owner approved its text (ownedtext(), lib/paths.sh), as sliceget() reads it: one held after the yes, or never released and not the owner's, is refused. Bug: its text now, which the owner never approved, chose the mockup
     [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$n, which this card follows up, to find its approved mockup" >&2; printf '%s\n' "$n"; return 3; }
     [ "$rc" = 0 ] && [ -n "$j" ] || { echo "conveyor: issue #$n, which this card follows up, could not be read, so the card has no mockup from it" >&2; return 0; }

@@ -44,6 +44,27 @@ t_parentqueue() {
     fail "queued slice lost #5 or #6 or asked GitHub: $(cat "$T/$CASE/run.out" "$STUB/asked" 2>/dev/null)"
 }
 
+# A review follow-up of a closed issue blocked at its start, as the picked queue holds open issues only: its Chain
+# paragraph, its yes and the mockup above it were lost. The card's own issue is still read from the queue alone.
+t_parentclosed() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq '.body = "Follow-up to #6 (Conveyor card c0-6)."') \
+    <(issue 6 2026-01-01 | jq '.body = "Follow-up to #7 (Conveyor card c0-7).\n\nVisible change approved: yes\n\n## Chain\n- the plan -> the Board shows it"'))"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'asked >/dev/null && issuesaved || exit 1
+    issues=$(jq -c "map(select(.number != 6))" <<<"$issues") && printf "%s\n" "$issues" > "$ISSUES" || exit 1
+    mkdir -p "$MOCKUPS" && echo "<p>plan</p>" > "$MOCKUPS/7.html" || exit 1
+    card() {
+      local j; j=$(ghissue 5) || return 1
+      inherit "$j" > "$STUB/yes"; chainbrief "$j" > "$STUB/chain" || return 1
+      cardmockup "$STUB/wt" 5 "$j" || return 1
+      ! ghissue 6 2>/dev/null
+    }
+    startpicked c2 0 "$issues"'
+  [ "$RC" = 0 ] && jq -e '.from == 6' "$STUB/yes" >/dev/null && [ -s "$STUB/chain" ] ||
+    fail "the follow-up of the closed #6 lost its yes or its Chain paragraph (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -Fxq '<p>plan</p>' "$STUB/wt.mockup.html" || fail "the follow-up lost the mockup of #7 through closed #6"
+}
+
 # Parent discovery must reuse the one read and cannot crowd a slice out of either list.
 t_parentdiscovery() {
   local i b
