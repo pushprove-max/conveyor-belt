@@ -596,12 +596,14 @@ treediff() { # <worktree> <from> <to>
 # one begun after it.
 testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT, scaled>
   local s=$SECONDS w wt=${2%.turnwait} f open l=() lim=${3:-${TEST_TIMEOUT:-3600}} p
-  local ROOM_ACTION='' now=$s
+  local ROOM_ACTION='' now=$s look=$s prev
   local -A at=() # at: the last look before each file was seen begun (p: the look before this one), for its own seconds
   closefds
   exec </dev/null >/dev/null 2>&1
   while sleep 1; do
-    p=$now
+    prev=$now
+    p=$look
+    look=$SECONDS # A file can start after the log read but before the poll ends.
     # A file waiting for room must not stop the clock of a sibling holding the share it needs.
     if testroom "$wt" || [ -n "${TEST_LATE:-}" ]; then
       mapfile -t l < <(testlogs "$wt"); [ ${#l[@]} != 0 ] || l=("$wt.test")
@@ -617,7 +619,7 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
         END { for (i = 1; i <= n; i++) if ((b[i] in o) && !(b[i] in x) && !(b[i] in waiting)) print b[i] }')
     fi
     now=$SECONDS
-    if [ -n "$ROOM_ACTION" ] && [ -z "$open" ]; then s=$((s + now - p)); continue; fi
+    if [ -n "$ROOM_ACTION" ] && [ -z "$open" ]; then s=$((s + now - prev)); continue; fi
     w=$(cat "$2" 2>/dev/null); [[ $w =~ ^[0-9]{1,9}$ ]] || w=0
     [ $((SECONDS - s)) -ge $((lim + w)) ] || continue
     [ -z "${TEST_LATE:-}" ] || [ -z "$open" ] || printf '%s\t%s\t%s\n' "$((SECONDS - ${at[$open]:-$s}))" "$open" "$lim" > "$wt.late"

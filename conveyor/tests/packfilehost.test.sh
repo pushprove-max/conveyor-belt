@@ -193,6 +193,35 @@ t_hostroomclock() {
   grep -qx 14 "$R.alarm" || fail "the 4 s limit must exclude exactly the 10 s room wait: $(cat "$R.alarm" "$T/$CASE/run.out" 2>&1)"
 }
 
+# A file starting just after an empty read lost a second when the clock saved the time after the read.
+t_hostlateclock() {
+  setup '[]'
+  # shellcheck disable=SC2016 # evaluated by fx_in
+  fx_in '(
+    unset SECONDS
+    SECONDS=0
+    : > "$R.test"
+    sleep() {
+      case $SECONDS in
+        0) SECONDS=10 ;;
+        11) SECONDS=20 ;;
+        *) return 1 ;;
+      esac
+    }
+    read() {
+      builtin read "$@" && return 0
+      if [ "$SECONDS" = 10 ]; then
+        echo "== a.test.sh" >> "$R.test"
+        SECONDS=11
+      fi
+      return 1
+    }
+    kill() { [ "$1" = -ALRM ]; }
+    TEST_LATE=1 testclock "$BASHPID" "$R.turnwait" 20
+  )'
+  [ "$(cat "$R.late")" = $'10\ta.test.sh\t20' ] || fail "a.test.sh ran for 10 s: $(cat "$R.late" "$T/$CASE/run.out" 2>&1)"
+}
+
 # A waiting file froze testTimeout for the file holding its share. Only the parallel runner exercises both clocks.
 t_hostroomhung() {
   local d=$T/$CASE f
