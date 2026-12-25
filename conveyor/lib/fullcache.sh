@@ -146,7 +146,7 @@ cardtrace() { # <worktree>
 }
 # After each run of a card's tests under the tracer (tests(), which gives traced after cardtrace()), each file it
 # passed whole is kept in the test cache (fullstore()), under test.fileCommand's key, as fullcached() keeps a file run
-# alone, so sharedtests() (lib/claim.sh) keeps its pass once main moves. Not kept: a file of the pack's noCache, one the
+# alone, so sharedtests() (lib/claim.sh) checks its pass after a fix or a move of main. Not kept: a file of the pack's noCache, one the
 # run ran only some cases of (testrec()'s ranCases, but those of its ranWhole: a runner logs each case of a file it
 # runs whole too) and one its list (<worktree>.rerun) keeps, fails or keeps off cases of
 # (`ok`, `fail` and `off` lines). The manifests then go, so a run again keeps none of this run's; what this run kept

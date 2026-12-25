@@ -271,7 +271,7 @@ testrec() { # <worktree> <exit> <seconds>
 # (testlist.sh passlist()). A card's run is told to keep the cases the flaky-test record keeps off card runs as passed (flakyoff()),
 # and its run again is told the same. Any run but the full
 # test suite and a run alone is told to keep off the files that passed before with the same inputs (testcache.sh cacheoff()), its
-# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()). With test.cache "manifest", a card's run runs each file under the read-manifest tracer (fullcache.sh cardtrace()), keeps each file it passed whole in the test cache (fullcache.sh cardstore()), and on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()).
+# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()). With test.cache "manifest", a card's run runs each file under the read-manifest tracer (fullcache.sh cardtrace()), keeps each file it passed whole in the test cache (fullcache.sh cardstore()), and after a fix or a move of main keeps passes whose reads have not changed (claim.sh sharedtests()).
 # With alone, the command is told what to run by <worktree>.rerun as the caller wrote it (fulltest()'s run of one
 # failed case alone: every other file listed as passed).
 # A full run (the owner, 2026-11-14; README.md, When a full test run is allowed): a card's run whose list cannot be
@@ -408,7 +408,7 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
     # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
-    # test suite, which runs whole. A card's run on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()), or changed with no conflict after a fast resolver merge (RERUN_FF, #2172).
+    # test suite, which runs whole. After a fix or a move of main, sharedtests() checks saved passes too (claim.sh).
     [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"; [ -n "${2:-}" ] || sharedtests "$1" "${RERUN_FF:-}"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
 }
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).

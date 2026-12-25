@@ -1536,7 +1536,14 @@ that run's failures, so one lucky pass cannot land a new flaky test. A card gets
 `main` commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), and blocks
 when a case still does not pass after the third. A fix session that leaves the
 card's staged change as it was is followed by a run of only the cases that had not passed, not the whole selection.
-A fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
+With `test.cache` set to `"manifest"` and `test.fileCommand` set in the pack, the tracer lets Conveyor check
+whole files that passed after a fix on the same main or a move of main. This includes the Card Spine, even with
+`test.changed` set. If the inputs still match a saved pass, Conveyor skips the file. The test line's `why` says
+`kept from the run at <sha>`. A changed input or a missing or unreadable pass makes the file run again.
+The first Test step runs the whole Spine. If the merge is in doubt, Conveyor runs the whole list. This check
+does not apply to failures, partial runs or `noCache` files.
+
+For case selection, a fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
 last run (failed, killed or timed out) and the tests the command selects for the files the session changed: the files
 whose content differs between the staged change last tested and the staged change now (the two trees are compared,
 not the two patches). A change to only comments, blank lines outside string literals, trailing spaces or indentation in

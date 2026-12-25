@@ -278,7 +278,7 @@ selnot() { # <json>
 testonly() {
   testpaths | jq -Rr "$SHAREDJQ"'select(. != "" and (notest | not))'
 }
-# test.cardSpine (the Card Spine, docs/configuration.md): the test files a card's Test step always runs, in place of the
+# test.cardSpine (the Card Spine, docs/configuration.md): the test files a card's Test step always lists, in place of the
 # files the test map, the links, the last passes and the changed-tests command give (listcmd()). Sets TEST_SPINE, one a
 # line, read by testlist.sh runfiles(); none when the pack sets none. With one, listcmd()'s list (fs) is its own files
 # (own), each whole, then the Spine, each file once, by "spine"; listcmd() adds no map, link, reader, main link or
