@@ -206,6 +206,7 @@ class Timed(Shape):
 class FailCase(Shape):
     line: str
     name: str
+    timedOut: bool = ABSENT
     actual: str = ABSENT
     expected: str = ABSENT
 
@@ -250,7 +251,7 @@ def mutscored(v):
 
 class Verdict(Shape):
     case: str
-    verdict: Literal["card", "main", "machine", "flaky"]
+    verdict: Literal["card", "main", "machine", "flaky", "slow"]
     why: AStr = ABSENT  # a selection error's (verdicts(), lib/mainred.sh): #3109, a test line with one was refused and its card blocked
 
 class MainRun(Shape):

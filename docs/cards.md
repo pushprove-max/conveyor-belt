@@ -1975,10 +1975,16 @@ main).
 
 ## Landing
 
-With a GO, a card lands in the same Test step if all files ran to the end and every failed case also fails on main.
+With a GO, a card lands in the same Test step if each failed case has one of two verdicts.
+`main` means the case also fails on main. `slow` means the case only ran out of time and the card did not change
+its test file. Conveyor adds a flaky sighting for each `slow` case. If the card changed the file, it must fix the timeout.
+A file limit counts only when the runner reports a result or a timeout for every case it selected.
+An unnamed stop, a Test step timeout
+or a file left untested prevents this landing.
 The same applies if the last allowed review leaves no P0 or P1. The card skips the wait and a second review.
 If only main's cases failed but the run timed out or left files untested, the card waits for main to change.
-The landed record and the pull request name each case, for example `Tests: landed with a.test: one (fails on main too)`.
+The landed record and the pull request name each case, for example
+`Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
 Main's fix card must pass the cases it repairs. If the change also breaks a case, the card goes to a fix round
 for its own failure. A release still needs every test to pass.
 

@@ -25,9 +25,11 @@
 #   runs them too, on the same slot (CONVEYOR_TEST_ONESLOT: a runner of the command runs its workers one at a time on
 #   the run's slot, slot_take), each named `fail` in its list. With no control that could run, nothing tells the
 #   machine from main, and a failure whose inputs changed is main's, as before issue 221.
-# - card: it passed on main, or main's run did not run it (its worktree could not be made, the command did not
+# - slow: a case or file timer stopped a named case in an unchanged file. It adds a flaky sighting (flakycard()).
+# - card: any other case that passed on main, or main's run did not run it (its worktree could not be made, the command did not
 #   select it, the pack sets no test.fileCommand and its test command cannot be given one file (#1275), or its file
-#   is one the card's own change adds, which main does not have: issue 323): the card's to fix, as before. A file the change edits runs on main in main's version: failing there too, it is main's. A
+#   is one the card's own change adds, which main does not have: issue 323). A timeout in a file the card edits
+#   belongs to the card even when main fails the case too. A
 #   document (#367) is no test file and does not run on main: its failure is the card's, with why "no test file: a
 #   selection error"; a file its runner found no tests in (#3095, notests()), with why "the runner found no tests in it: a selection error". One that passed on main, in a file the card does not change and reads none it changes, is a flaky sighting (flakycard(), cardread()), but not one the step's time limit alone stopped in the card's run (testfails() stopped, not NOTPASSED: #1927).
 # - flaky: it failed on the first run and passed on the run again (PASSEDAGAIN; flakyrun() records it).
@@ -43,8 +45,9 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
   # The units that still did not pass, each {file, case}: case null for a file that failed naming no case or ran out of
   # time (each file the time limit stopped: testfails() stopped; timeout names only the last). The test command itself
   # with no case (testfails()'s name for a run that logged no file) is none: it names no test.
-  u=$(jq -c --arg cmd "$cmd" '[.files[] | .file as $f | if .cases == [] then {file: $f, case: null} else .cases[] | {file: $f, case: .name} end]
-    + [(.stopped // [])[], (.timeout.file // empty) | {file: ., case: null}] | unique | map(select(.case != null or .file != $cmd))' <<<"$3" 2>/dev/null) || u='[]'
+  u=$(jq -c --arg cmd "$cmd" '[.files[] | select(any(.cases[]; .timedOut)) | .file] as $named
+    | [.files[] | .file as $f | if .cases == [] then {file: $f, case: null} else .cases[] | {file: $f, case: .name} end]
+    + [(.stopped // [])[], (.timeout.file // empty) | select(IN($named[]) | not) | {file: ., case: null}] | unique | map(select(.case != null or .file != $cmd))' <<<"$3" 2>/dev/null) || u='[]'
   # The files the card's own change (staged) adds (issue 323): main has no such file, so it cannot run there. Such a
   # unit is the card's (card) and does not run on main. When the change cannot be read, no unit runs on main: each is
   # the card's.
@@ -63,17 +66,26 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
     mainprobe "${2##*/}" "$um" "$u" "$k" "$(git -C "$2" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || :
   fi
   fst=$(jq -ce objects "$2.first" 2>/dev/null) || fst=null
+  local staged
+  staged=$(cardstaged "$2") || { echo "conveyor: card $1: cannot read staged files to check test timeouts" >&2; staged=null; }
   v=$(jq -cn --slurpfile u <(printf '%s' "$u") --slurpfile um <(printf '%s' "$um") --slurpfile m <(printf '%s' "${mf:-null}") --slurpfile l <(printf '%s' "${3:-null}") \
+    --slurpfile staged <(printf '%s' "$staged") \
     --slurpfile fst <(printf '%s' "$fst") --slurpfile h <(printf '%s' "$hits") --slurpfile ctl <(printf '%s' "${ctl:-[]}") --slurpfile cf <(printf '%s' "$cf") --argjson nt "$nt" --argjson nf "$nf" \
     '$u[0] as $u | $um[0] as $um | $m[0] as $m | $l[0] as $l | $fst[0] as $fst | $h[0] as $h | $ctl[0] as $ctl | $cf[0] as $cf
-    | [($l.stopped? // [])[], ($l.timeout.file? // empty)] as $lt | '"$NOTPASSED$PASSEDAGAIN"'
+    | [($l.stopped? // [])[], ($l.timeout.file? // empty)] as $lt
+    # A timeout on retry cannot excuse an assertion on the first run.
+    | def units(keep): .files[]? | .file as $f | .cases[] | select(keep) | {file: $f, case: .name};
+      ([$l | units(.timedOut == true)] - [$fst.failures, $l | units(.timedOut != true)]) as $late
+    | '"$NOTPASSED$PASSEDAGAIN"'
     [($fst | select(. != null) | passedagain($l)[] | {case: ., verdict: "flaky"}),
      ($u[] | . as $x | {case: (if .case == null then .file else "\(.file): \(.case)" end), file,
-       # A file the card ran out of time in names no case: main failing it with any case is main red. Main running out
-       # of time there too is not (issue 1688): a slow file is no failure, and the time-out stays with the card.
-       verdict: (if $m != null and ($x | IN($um[])) and any($m.files[]?; .file == $x.file and (if $x.case == null then .cases == [] or ($x.file | IN($lt[]))
-           else any(.cases[]; .name == $x.case) end))
-         then (if $x.file | IN($h[]) then "machine" elif $ctl == [] or $ctl - $cf != [] then "main" else "controls" end) else "card" end)}
+       # An unnamed stop can match any failure in that file on main, but never another timeout.
+       verdict: (if ($x | IN($late[])) and ($staged[0] == null or ($x.file | IN($staged[0][]?))) then "card"
+         elif $m != null and ($x | IN($um[])) and any($m.files[]?; .file == $x.file and
+           ((.cases == [] and $x.case == null) or any(.cases[]; .timedOut != true and
+             (.name == $x.case or ($x.case == null and ($x.file | IN($lt[])))))))
+         then (if $x.file | IN($h[]) then "machine" elif $ctl == [] or $ctl - $cf != [] then "main" else "controls" end)
+         elif $x.file != "" and ($x | IN($um[]) and IN($late[])) then "slow" else "card" end)}
        + if $x.file | IN($nt[]) then {why: "no test file: a selection error"} elif $x.file | IN($nf[]) then {why: "the runner found no tests in it: a selection error"} else {} end)]') || v='[]'
   # A case that failed beside controls that all failed is judged by itself (issue 1613): main's when a change to main
   # explains it (mainchanged()), else the machine's. Bug: every such case was the machine's, so a control that failed
@@ -83,7 +95,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
     ! mainchanged "$f" "$sha" "$2" "$k" || mc+=("$c")
   done < <(jq -r '.[] | select(.verdict == "controls") | [.case, .file] | @tsv' <<<"$v")
   v=$(jq -c 'map(if .verdict == "controls" then .verdict = (if .case | IN($ARGS.positional[]) then "main" else "machine" end) else . end)' --args "${mc[@]}" <<<"$v") || v='[]'
-  flakycard "$1" "$2" "$v" "$mp" "$sha" "${3:-null}" # a card case that passed on main, in a file the card does not change (issue 1829)
+  flakycard "$1" "$2" "$v" "$mp" "$sha" "${3:-null}" "$staged"
   while IFS=$'\t' read -r c f; do mainred "$1" "$c" "$f" "$sha" || :; done < <(jq -r '.[] | select(.verdict == "main") | [.case, .file] | @tsv' <<<"$v")
   probelet # the entries are made: the run's kept output (probeout()) is theirs to hold now
   # A machine verdict holds the loop (machinehold()) until the controls that failed, and the files that failed with
@@ -268,7 +280,7 @@ depkey() {
 # to how testfails() reads a run or to what mainkeep() keeps: a kept result of the old format is then never read. Not
 # the engine's commit (RAN): samecode() (lib/install.sh) moves it on a commit that changes no engine code, and a
 # documentation-only update would run main's tests again for nothing.
-probekey() { depkey; printf 'format 2\n'; }
+probekey() { depkey; printf 'format 3\n'; }
 # The machine hold (issue 221): a case that failed on main as on the card, though its inputs did not change since it
 # last passed (testcache.sh cachehits()), or while every control (verdicts()) that ran beside it on the same slot failed
 # and no change to main explains it (mainchanged(), issue 1613), is the machine's (verdicts(): machine), not main's. $MACHINEHOLD keeps
@@ -835,7 +847,7 @@ mainwaitsay() { # <worktree> <at> <cases joined> <on> <case>...
 # the project's checks at the start of the step, it prints block (2: they could not run), checkfix (1: they failed,
 # so one fix session follows) or nothing (another exit, 0 when they pass: the tests run). Called as
 # `testroute verdicts <mainred.sh verdicts() json>`, for a test run that failed, it prints machine (the machine is at fault
-# and no failure is the card's: the repair lane, then the machine hold), main (every failure is main's: cardfailed()
+# and no failure is the card's: the repair lane, then the machine hold), main (only main or slow failures: cardfailed()
 # checks the review and repair ownership) or nothing (a failure is the card's, or no verdict was read, and the
 # failure is then taken as the card's). For that failure, called as `testroute <worktree> [<testfails() json>] [<verdicts() json>]`, it prints nothing
 # (the repair lane passed this test step: repaired), moved (main moved since the card's commit, and it was not
@@ -845,8 +857,8 @@ testroute() {
   if [ "$1" = checks ]; then
     case $2 in 1) echo checkfix ;; 2) echo block ;; esac
   elif [ "$1" = verdicts ]; then
-    if jq -e '[.verdicts[] | select(.verdict != "flaky")] | length > 0 and all(.verdict | IN("main", "machine")) and any(.verdict == "machine")' <<<"$2" >/dev/null; then echo machine
-    elif jq -e '[.verdicts[] | select(.verdict != "flaky")] | length > 0 and all(.verdict == "main")' <<<"$2" >/dev/null; then echo main
+    if jq -e '[.verdicts[] | select(.verdict != "flaky")] | length > 0 and all(.verdict | IN("main", "slow", "machine")) and any(.verdict == "machine")' <<<"$2" >/dev/null; then echo machine
+    elif jq -e '[.verdicts[] | select(.verdict != "flaky")] | length > 0 and all(.verdict | IN("main", "slow"))' <<<"$2" >/dev/null; then echo main
     fi
   elif [ -n "$repaired" ]; then :
   elif [ -z "$tmain" ] && [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)" ]; then echo moved

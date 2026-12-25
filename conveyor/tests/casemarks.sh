@@ -8,7 +8,13 @@
 # case_keep's $T/<case>.late; its file's: <late> given) is named in cases/timedout too, before it is named failed: a
 # release's result says "timed out" for it (fulltest.sh suiteprog()). It sets run_case's `end` (its record's result).
 case_named() { # <mark> [late]
-  [ -z "${2:-}" ] && [ ! -e "$T/$CASE.late" ] || { mkdir -p "${1%/*}/timedout" && : > "${1%/*}/timedout/$CASE"; }
+  if [ -n "${2:-}" ] || [ -e "$T/$CASE.late" ]; then
+    # The file timer can stop the worker before other selected cases even start.
+    local selected=$SEL
+    [ -z "${PFR:-}" ] || selected=${PFR_CASES[${PFR_OF[$CASE]}]}
+    mkdir -p "${1%/*}/timedout" && jq -cn --arg f "$CASE_RUNFILE" --arg c "$CASE" --arg sel "$selected" \
+      '{file:$f, case:$c, selected:($sel | [scan("[^[:space:]]+")])}' > "${1%/*}/timedout/$CASE"
+  fi
   end=failed; [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || end=ok
   mkdir -p "${1%/*}/$end" && : > "${1%/*}/$end/$CASE"; rm -f "$1"
 }

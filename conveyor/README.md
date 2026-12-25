@@ -1730,12 +1730,13 @@ failure gets a verdict:
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its
   list when main changed `<file>` since the card last ran. `<file>` can hold `*` and `**` as other keys do
-  (`main:src/x/**` names a file under `src/x` at any depth). When every failure is main's and all files ran
-  to the end, a card with a GO lands in the same Test step. The same applies after the last allowed review
+  (`main:src/x/**` names a file under `src/x` at any depth). When each failed case
+  has a verdict of `main` or `slow`, a card with a GO lands in the same Test step. The same applies after the last allowed review
   if no P0 or P1 remains.
   The card runs its tests even if main is already red. It needs no wait for main or second review.
-  The landed record and the pull request list each case, for example `Tests: landed with a.test: one (fails on main too)`.
-  Main's fix card still gets those cases. A release still needs every test to pass.
+  The landed record and the pull request list each case, for example
+  `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
+  Main's fix card still gets the `main` cases. A release still needs every test to pass.
   Before review or with a P0 or P1 left, the card gives way and waits for main to change. It also waits
   if only main's cases failed but the run timed out or left files untested. Conveyor then fits the change
   onto main and tests it again.
@@ -1800,13 +1801,18 @@ failure gets a verdict:
   card that does not pass gives up the lane and waits for the machine. A card that finds the lane in use waits, its
   live record saying "waiting for the repair lane", until the process of the card in the lane ends. Then its test
   step runs again.
-- **card**: it passed on main, or main's run did not run it (its worktree could not be made, or the command did not
+- **slow**: the case ran out of time at its own limit or its file's limit and the card did not change its test file.
+  Conveyor records a flaky sighting for that case. If the card changed the test file, the timeout goes to a fix round.
+  At a file limit, the runner must report a result or a timeout for every case it selected.
+  An unnamed stop, a Test step timeout or a file left untested
+  prevents landing with failed tests.
+- **card**: any other case that passed on main or that main's run did not run (its worktree could not be made, or the command did not
   select it). A failure in a test file that the card's change adds is always the card's: main does not have that
   file, so it does not run on main. A test file that the change edits runs on main in main's version. The card goes
   to its fix session.
 - **flaky**: it failed on the first run and passed on the run again (Flaky tests, below).
 
-When main has moved since the card's commit, a card with a failure that is not main's does not go to its fix session
+When main has moved since the card's commit, a card with a `card` verdict does not go to its fix session
 yet. The card is brought onto current main first, as a card whose main moved during its tests is (its change fitted
 there, or brought there by a session when it no longer applies), and the failed cases run again there: main may have
 fixed them since the card was built. A pass there lands with no fix session. Only a failure on current main goes to
@@ -1818,7 +1824,7 @@ The test line keeps them: `verdicts` (`[{case, verdict, why}]`, with `why` on a 
 exit}`: main's commit, the seconds that run took, its slot wait included, and its exit). A pass on re-run's line has a
 flaky verdict for each case that had not passed. A file that the step's time limit stopped while it ran did not fail:
 the reason names it, but it gets no verdict and no flaky entry, and the Board does not count it as a failure. The Board's Metrics (All numbers, "Test failures") count the card,
-main and flaky verdicts, with the seconds spent running them on main.
+main, slow and flaky verdicts, with the seconds spent running them on main.
 
 The card's test line records both runs: `rerun` holds the first run's exit and failing files and cases, and a pass on
 re-run has the reason `passed on re-run: <file>: <case>, ...`. The Board draws such a card's Test step as "Test passed
@@ -1859,7 +1865,12 @@ ignores the file runs its whole selection again; one that reads `pass` lines but
 may have broken. Files and cases are read from the logs the command writes to the folder `CONVEYOR_TEST_LOG` names:
 `== <file>` as a file begins, `-- ok|FAIL <file>` as it ends. A runner can also write a record of each case it runs:
 one JSON line `{"file": "<file>", "case": "<case>", "result": "ok"|"fail", "sec": <seconds>}`, in a file of its own
-in the folder `results` of that folder, and a line `{"file": "<file>"}` there as it starts. For a file with records,
+in the folder `results` of that folder, and a line `{"file": "<file>"}` there as it starts.
+When a timer stops a case, the runner can write `{"file": "<file>", "case": "<case>"}` in a file of its own
+under `CONVEYOR_TEST_LOG/cases/timedout`. At a file limit, include `"selected": ["one", "two"]` with the names
+of all cases selected for that file. Without a result or timeout for each, Conveyor treats the file as unfinished.
+Conveyor also reads Node's TAP failure type `testTimeoutFailure`.
+For a file with records,
 Conveyor reads which cases failed and passed from the records, not from the output. For a file with none, it reads
 the output. The engine's own runner writes these records. When a pack sets no `test.fileCommand` and a Node file's
 filter runs no case, Conveyor's own runner writes the line `{"file": "<file>"}` and no case record for that file.
@@ -3288,7 +3299,7 @@ and files no issue (or runs the file by hand, with no session: `testaction run`,
   what it protects through a proxy: it runs other test files or the suite runner, runs the real loop, or waits for a
   real process with a poll. The session names each proxy part on a line
   `DIRECT: <what it protects> | <the direct check> | <the cases that must keep passing>`. Stabilise is for a file whose failures with the
-  verdict flaky or main have a cause in the test: shared state, timing, order, environment or a fixture. The session
+  verdict flaky, slow or main have a cause in the test: shared state, timing, order, environment or a fixture. The session
   names the cause of each failing case on a line `CAUSE: <case> | <kind> | <one-line reason>`. The kind is
   `shared state`, `timing`, `order`, `environment` or `fixture`. Before that line it names each hollow case of the file, a case
   that passes but proves nothing, on a line `HOLLOW: <case> | <kind> | <one-line reason>`. The kind is `mock-echo`
@@ -3310,7 +3321,7 @@ command starts no session and says why (exit 2).
 
 The session is given the file; its recorded times, from the test lines of the card records (`times`, `timed` and
 `slow`); the cards that ran it; its entries on the flaky-test record; and its 5 newest failed test steps, each with
-its verdict (card, main, flaky, or none on record), its card, its failing cases and the end of the step's output. It may read the repo: it runs in a copy of
+its verdict (card, main, slow, flaky, or none on record), its card, its failing cases and the end of the step's output. It may read the repo: it runs in a copy of
 main as it is at the ask (a worktree under the cards folder, removed when the session ends), whose files it cannot
 write. It may not write to the repo, file an issue or change state: a Claude session has only Read, Grep and Glob, a
 Codex one its read-only sandbox, an OpenCode one the review's read-only agent, an Antigravity one only the tools that

@@ -3969,13 +3969,14 @@ The Caught column shows how often a test file caught a real bug. Conveyor counts
 Test step failed in the file, the card landed, and its landed change did not change the file. So the fix went into
 the code. When the landed change did change the file, the file was changed to pass. Point at the count to see how
 often that happened. A step of a card that did not land counts neither way. A step whose failed cases in the file
-all have the verdict Main or Flaky (see Fails often below) also counts neither way, as the card's change did not make
+all have the verdict Main, Slow or Flaky (see Fails often below) also counts neither way, as the card's change did not make
 them fail. A file with 20 runs on record or more and no catch shows "Never caught anything" in grey text, which is not a status chip. A file that never fails may
 check nothing.
 
 A file shows "Fails often" when 2 or more card Test steps failed in it for a reason outside the card's own change.
 Conveyor gives each failure a verdict. Flaky: the case failed, then passed when it ran again. Main: the case failed on
-main too. Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky and main
+main too. Slow means the case ran out of time in a file the card did not change.
+Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky, slow and main
 failures, and the failures from before Conveyor kept verdicts ("no verdict on record"). It never counts a card
 failure. The status of the file says the kinds as count tiles after "Failed:", for example **1** flaky and **1**
 failed on main too. A flaky count is amber and a failed on main too count is red.
@@ -4105,7 +4106,7 @@ Overview starts with a box that says what state the file is in: its CPU seconds 
 cards and by how much each one changed it, and whether its runs are slower or faster than usual. Under it is the
 verdict of Judge as a chip with its reason in one line, and **Full report**, which opens the Judge tab. Then come the
 buttons for the next step: Judge, Optimize (**Optimize again** after an Optimize landed), **Fix failures** (on a file
-with a flaky or main failure), **Fix hollow cases** (on a Hollow file), **Fix the waiting** (on a file that Waits),
+with a flaky, slow or main failure), **Fix hollow cases** (on a Hollow file), **Fix the waiting** (on a file that Waits),
 **Make it run** and **Delete it** (on a file Never run), **Make it run alone** (on a Whole suite only file), **Rewrite as a direct check** (when the verdict is indirect, on a file that is not Whole suite only), **Split it**
 (when the newest verdict is split, on a file that is not Whole suite only), Run and More. The step that the Board suggests is the primary
 button. Six tiles follow: the CPU seconds now with the median, the last 4 runs as bars, the last Optimize as a

@@ -15,23 +15,39 @@
 # Run the failed Test step from a reviewed tree. Only the probe on main decides which failures it shares.
 redreview() {
   ckpt ready_to_land
-  [ "$1" != land ] || la_prstub
+  case $1 in land|slow|both) la_prstub ;; esac
   # shellcheck disable=SC2016 # expanded by fx_in
   fx_in 'kind='"$1"'
     c=c7 n=7 br="" wt=$FXWT rc=1 own="" sec=1 go=end last="" res=GO fileup="" dec="" left="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready")
     issue=$(jq -c ".[0]" "$STUB/issues.json") sprompt="" tmain="" tfix="" repaired="" fixed=0 mainsec=0 waitsec=0 behind="[]"
     failures=$(jq -cn "{files:[{file:\"a.test\",cases:[{name:\"one\"},{name:\"two\"}]}]}")
-    depsblame() { :; }; voidrun() { return 1; }; testfails() { echo "$failures"; }; failline() { echo "{}"; }; testrulespass() { :; }
+    depsblame() { :; }; voidrun() { return 1; }; testrulespass() { :; }
+    case $kind in slow|both|edited|slowrepair|assertion)
+      file=a.test
+      # Use a tracked file so a check of additions alone cannot catch the edit.
+      if [ "$kind" = edited ]; then file=.gitignore; echo changed >> "$wt/$file"; git -C "$wt" add "$file" || exit 1; fi
+      mkdir -p "$wt.testlog"
+      printf "%s\n" "== $file" "-- FAIL $file" > "$wt.testlog/files"
+      echo "== $file" > "$wt.test"
+      [ "$kind" != both ] || echo "FAIL [one]: mismatch" >> "$wt.test"
+      [ "$kind" != assertion ] || jq -cn "{failures:{files:[{file:\"a.test\",cases:[{name:\"two\",line:\"FAIL [two]: mismatch\"}]}]}}" > "$wt.first"
+      scale=""; [ "$kind" != both ] || scale=", 20 s, times the load factor 1.50"
+      echo "FAIL [two]: timed out after 30 s (its file'\''s # timeout: line$scale); the case and its process group were stopped" >> "$wt.test"
+      failline() { echo "$5"; }
+      ;;
+    *) testfails() { echo "$failures"; }; failline() { echo "{}"; }
+    esac
     mainprobe() {
       sha=$(git rev-parse HEAD); mf=$failures
-      [ "$kind" != mixed ] || mf=$(jq -c ".files[0].cases |= .[:1]" <<<"$mf")
-      m=$(jq -cn --arg s "$sha" "{sha:\$s}")
+      case $kind in mixed|both) mf=$(jq -c ".files[0].cases |= .[:1]" <<<"$mf") ;; slow|edited|slowrepair|assertion) mf=null ;; esac
+      m=$(jq -cn --arg s "$sha" --argjson f "$mf" "{sha:\$s,sec:1,exit:(if \$f then 1 else 0 end)}")
     }
     mainwaited() { echo waited; }; settle() { return 1; }
     session() { echo "$3 $4" > "$STUB/fix"; echo "{}"; }; checked() { :; }; mutsession() { echo "{}"; }
-    if [ "$kind" = repair ]; then
+    if [[ $kind = @(repair|slowrepair) ]]; then
       n=0
-      jq -cn --arg s "$(git rev-parse HEAD)" "{reds:[{sha:\$s,card:\"c7\",cases:[{case:\"a.test: one\",file:\"a.test\"}]}]}" > "$MAINRED"
+      name=one; [ "$kind" != slowrepair ] || name=two
+      jq -cn --arg s "$(git rev-parse HEAD)" "{reds:[{sha:\$s,card:\"c7\",cases:[{case:\"a.test: $name\",file:\"a.test\"}]}]}" > "$MAINRED"
     elif [ "$kind" = unreadable ]; then
       n=0
       mainred() { return 1; }
@@ -40,7 +56,7 @@ redreview() {
     fi
     cardfailed || [ "$kind" = unreadable ] || exit 1
     echo "route=$route go=$go"
-    if [ "$kind" = land ] && [ -z "$go" ]; then
+    if [[ $kind = @(land|slow|both) ]] && [ -z "$go" ]; then
       reading() { :; }
       cardland
       [ "$go" = landed ] && landpr "c7 7 $(git rev-parse HEAD)"
@@ -50,11 +66,51 @@ redreview() {
 
 # A GO used to wait for main. The landing and the PR must name both failures on that same pass.
 t_mainreviewland() {
-  local why='Tests: landed with a.test: one (fails on main too), a.test: two (fails on main too)'
   redreview land
+  redreason 'Tests: landed with a.test: one (fails on main too), a.test: two (fails on main too)'
+}
+redreason() {
+  local why=$1
   jq -es --arg r "$why" '[.[] | select(.card == "c7" and .step == "landed") | .reason] == [$r]' "$ST/cards.jsonl" >/dev/null &&
     jq -e --arg r "- $why" '.body | split("\n") | any(. == $r)' "$STUB/pr.7" >/dev/null ||
     fail "missing landing or PR reason: $(tail "$T/$CASE/run.out")"
+}
+
+# A case that only ran out of time used to send a GO to a fix round.
+t_mainreviewslow() {
+  redreview slow
+  redreason 'Tests: landed with a.test: two (ran out of time)'
+  jq -e '[.entries[] | select(.source == "c7").case] == ["a.test: two"]' "$ST/flaky.json" >/dev/null || fail "missing slow sighting"
+}
+
+# Main's failure must not hide the slow case on either landing line.
+t_mainreviewboth() {
+  redreview both
+  redreason 'Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)'
+}
+
+# A timeout in a test the card changes still needs a fix.
+t_mainreviewedited() {
+  redreview edited
+  [ "$(cat "$STUB/fix")" = 'fix testFix' ] &&
+    jq -es 'any(.step == "test" and .verdicts == [{case:".gitignore: two", verdict:"card"}])' "$ST/cards.jsonl" >/dev/null ||
+    fail "edited test escaped its fix round: $(tail "$T/$CASE/run.out")"
+}
+
+# The case a main-red card repairs must pass even when its only failure is a timeout.
+t_mainreviewslowrepair() {
+  redreview slowrepair
+  [ "$(cat "$STUB/fix")" = 'fix testFix' ] &&
+    jq -es 'any(.step == "test" and .verdicts == [{case:"a.test: two", verdict:"slow"}])' "$ST/cards.jsonl" >/dev/null ||
+    fail "repair escaped its timed-out case: $(tail "$T/$CASE/run.out")"
+}
+
+# A timeout on retry must not hide the first run's assertion.
+t_mainreviewassertion() {
+  redreview assertion
+  [ "$(cat "$STUB/fix")" = 'fix testFix' ] &&
+    jq -es 'any(.step == "test" and .verdicts == [{case:"a.test: two", verdict:"card"}])' "$ST/cards.jsonl" >/dev/null ||
+    fail "timeout hid an assertion: $(tail "$T/$CASE/run.out")"
 }
 
 # A shared failure must not excuse the second, card-only failure or send it to main's fix card.

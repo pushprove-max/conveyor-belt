@@ -315,9 +315,13 @@ mainreviewed() {
 }
 # A failure on main cannot account for files or cases the card never finished.
 redcomplete() {
-  jq -e '(.notRun // []) == [] and .timeout == null and (.ownLimit // []) == []' <<<"$1" > /dev/null
+  jq -e '[.files[]? | select(any(.cases[]; .timedOut)) | .file] as $named
+    | (.notRun // []) == [] and (.waiting // []) == [] and
+      ((.ownLimit // []) - $named == []) and
+      (.timeout == null or (.timeout.file != null and
+        ([.timeout.file, .stopped[]?] - (.ownLimit // []) == [])))' <<<"$1" > /dev/null
 }
-# A main-red fix card (issue 0, including a hand landing) whose failed run's verdicts (mainred.sh verdicts()) are all main's, each
+# A main-red fix card (issue 0, including a hand landing) must pass its own cases, even a slow one. Each remaining main failure must be
 # a case another entry of the main-red record holds, and none a case of its own entry: those cases are other entries',
 # for their fix cards to fix (mainred() gives a case that fails on a commit no open entry holds it for an entry of its
 # own). Were it to wait for main, two fix cards that each fail only the other's cases would wait for good, with
@@ -332,9 +336,8 @@ redcomplete() {
 # failure the fix card's own to fix, for a case of its own entry, for a case no open other entry holds (one it found
 # itself on its own entry's commit is for it to fix), for a run that stopped before some files ran (testfails()
 # notRun: rules.failfast, which a fix card's run does not keep: cardlist.sh listcmd()), whose cases no verdict names,
-# and for a run in which a file ran out of time (testfails() timeout or ownLimit: the time-out is the card's, though
-# its file, named as the case, fails on main and another entry holds that file's name; testfails() gives stopped only
-# with a timeout). A run in which a file did not start for a problem of the host (testfails() host) never comes here:
+# and for a step limit or a file limit without a named timeout.
+# A run in which a file did not start for a problem of the host (testfails() host) never comes here:
 # it has no result (voidrun(), lib/testrun.sh: hostonly()), and cardfailed() returns before its verdicts.
 redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
   local o=() l owner=false
@@ -342,14 +345,16 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
     owner=$(jq -r --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED") && [ -n "$owner" ] || return 3
   fi
   if [ "$owner" = false ]; then
-    jq -r '.verdicts[]? | select(.verdict == "main") | .case' <<<"${4:-null}" 2>/dev/null | redtacard "$1" && return 2; return 1
+    jq -r '.verdicts[]? | select(.verdict | IN("main", "slow")) | .case' <<<"${4:-null}" 2>/dev/null | redtacard "$1" && return 2; return 1
   fi
   redcomplete "${5:-null}" || return 2
   while IFS= read -r l; do ! redopen "$l" || o+=("$l"); done < <(jq -r --arg c "$1" '[.reds[] | select(.card != $c) | .card // ""] | unique[]' "$MAINRED" 2>/dev/null)
   jq -re --arg c "$1" --slurpfile v <(printf '%s' "$4") --argjson o "$(jq -cn '$ARGS.positional' --args "${o[@]}")" '[.reds[] | select(.card == $c) | .cases[] | select(.by != $c) | .case] as $own
     | [.reds[] | select(.card != $c and ((.card // "") | IN($o[]))) | .cases[].case] as $held
-    | [$v[0].verdicts[] | select(.verdict == "main") | .case] | select(length > 0 and all(.[]; IN($held[]) and (IN($own[]) | not)))
-    | "every case it still fails fails on main too, and each is a case of another entry, none a case it fixes (\(join(", "))): it does not wait for main; their own fix cards fix them"' "$MAINRED" 2>/dev/null || return 2
+    | [$v[0].verdicts[] | select(.verdict | IN("main", "slow"))]
+    | select(length > 0 and all(.[]; (.case | IN($own[]) | not) and (.verdict == "slow" or (.case | IN($held[])))))
+    | map(.case)
+    | "each remaining failure belongs to another repair or ran out of time (\(join(", "))). This card passed the cases it repairs."' "$MAINRED" 2>/dev/null || return 2
 }
 # Only repair cards need another open entry to hold their remaining failures at landing.
 mainfailure() {
@@ -364,7 +369,7 @@ mainfailure() {
   elif [ "$redrc" = 2 ]; then
     route=$(testroute "$wt" "${out:-null}" "$t")
     # Where it goes is testroute()'s: a fix round, else a run on main as it is now (moved, below), else a block once its fix rounds are used or its failure repeats.
-    echo "conveyor: card $c: every case it still fails fails on main too, but it is the fix card of main, or its run timed out or left a file not run: it does not wait for main, and $(case $route in fix) echo 'its failure goes to a fix round' ;; moved) echo 'main moved, so what failed runs again on main as it is now' ;; repeat) echo 'its failure repeats one from before a fix round, so it is blocked' ;; *) echo 'its fix rounds are used up, so it is blocked' ;; esac)"
+    echo "conveyor: card $c: this repair must pass its cases and finish its run. $(case $route in fix) echo 'Its failure goes to a fix round' ;; moved) echo 'Main moved, so what failed runs again on main as it is now' ;; repeat) echo 'Its failure repeats one from before a fix round, so it is blocked' ;; *) echo 'Its fix rounds are used up, so it is blocked' ;; esac)"
     return 0
   elif ! mainreviewed || ! redcomplete "$out"; then
     echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
@@ -374,8 +379,9 @@ mainfailure() {
     mainwaited "$wt" "${mwon[@]}"; held=1
     return 0
   fi
-  mainreason=$(jq -er '[.verdicts[] | select(.verdict == "main") | "\(.case) (fails on main too)"]
-    | "Tests: landed with " + join(", ")' <<<"$t") || { block "$c" "$n" "$wt" "could not list the cases that failed on main"; return 1; }
+  mainreason=$(jq -er '[.verdicts[] | if .verdict == "main" then "\(.case) (fails on main too)"
+      elif .verdict == "slow" then "\(.case) (ran out of time)" else empty end]
+    | "Tests: landed with " + join(", ")' <<<"$t") || { block "$c" "$n" "$wt" "could not list the failed cases"; return 1; }
   repaired=${repaired:-$mainreason}
   rc=0
   tmain=''
@@ -543,6 +549,10 @@ cardfailed() {
   # failure the card's: its test line is `held`, not `fail` (the card's test step is not counted as failed), and it
   # waits for the machine hold (below).
   route=$(testroute verdicts "$t")
+  # A timeout alone gives an unreviewed or incomplete run no failure on main to wait for.
+  if [ "$route" = main ] && jq -e 'any(.verdicts[]; .verdict == "slow")' <<<"$t" >/dev/null; then
+    mainreviewed && redcomplete "$out" || route=''
+  fi
   record "$c" "$n" test "$([ "$route" = machine ] && echo held || echo fail)" "$(failline "$wt" "$rc" "$sec" "${out:-null}" "$t" "$cr" | beforemark | mutmark | zeromark "$wt" | jq -c --argjson o "${ownfix:-0}" 'if $o == 1 then . + {skipped: "owner"} else . end')"
   testrulespass > /dev/null
   # A failure that is the card's, or one whose verdicts could not be read (the empty list above), taken as the card's:

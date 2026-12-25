@@ -638,6 +638,8 @@ caserec() { # <file> <case> <end> <microseconds>
 # the keeper's group or carries the case's mark (slot_watch).
 run_case() {
   local k='' s w mark='' end t0 z0 sub=() CASE_WORKER=$BASHPID CASE_MARK=CONVEYOR_TEST_CASE_ID=$BASHPID.$RANDOM$RANDOM
+  local CASE_RUNFILE=$CASE_RUNFILE
+  [ -z "${PFR:-}" ] || CASE_RUNFILE=${PFR_FILES[${PFR_OF[$CASE]}]}
   local CASE_LIMIT=${CASE_LIMITS[$CASE]:-} # its file's `# timeout:` line (the runner), for its keeper (case_keep)
   local CASE_OWN=$CASE_LIMIT # that line's seconds; CASE_LIMIT is them times the run's load factor (CASE_LOAD), rounded up
   [ -z "$CASE_LIMIT" ] || [ "$CASE_LOAD" = 1 ] || CASE_LIMIT=$(loadlimit "$CASE_LIMIT")
@@ -688,8 +690,7 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # Its record, which the loop reads before the output's lines (testrun.sh testfails()): {file, case, result, sec},
   # its file CASE_RUNFILE (in a --per-file-report run, its case file as named, the name of its `== <file>` block:
   # pfr_report()), in a file of its own under results/, so no other worker's output can mix with it or take its case.
-  local rf=$CASE_RUNFILE; [ -z "${PFR:-}" ] || rf=${PFR_FILES[${PFR_OF[$CASE]}]}
-  [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$rf" "$CASE" "$end" "$(cat "$T/$CASE.sec" 2>/dev/null)" >"$CONVEYOR_TEST_LOG/results/$CASE"; }
+  [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$CASE_RUNFILE" "$CASE" "$end" "$(cat "$T/$CASE.sec" 2>/dev/null)" >"$CONVEYOR_TEST_LOG/results/$CASE"; }
   [ -e "$T/$CASE.rc" ] || echo "FAIL [$CASE]: the case's keeper did not start, or was ended before the case was: $(cat "$T/$CASE.keeper" 2>/dev/null)" >> "$T/$CASE.out"
   [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || { echo "ok $CASE" >> "$T/$CASE.out"; chmod -R u+w "$T/$CASE" 2>/dev/null; rm -rf "${T:?}/${CASE:?}"; } # a passed case's folder goes now: a run of every case file kept thousands until its end, past its temp share (testTmpMB); a failed one's stays to be read
   # Told to end from here, it prints the output once, here, and then ends as told: the trap above would print it again

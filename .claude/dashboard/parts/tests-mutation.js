@@ -426,7 +426,7 @@
     return { kind: 'issue', repo: S.d.repo, file, title: `Optimize the test file ${file}`, body, verdict: v ? v.verdict : null };
   }
   // A Fix failures issue's draft (#188): the title the engine knows it by (FIXFAILS, lib/speedproof.sh), what to do, its
-  // failures that no card's change caused (flaky or main) with their failing cases, the cause lines of a judge (the one
+  // failures that no card's change caused (flaky, slow or main) with their failing cases, the cause lines of a judge (the one
   // given, else the file's newest with a verdict), the end of each failure's output as far as the body holds (quoted), and the
   // Done-when that the card's check (speedproof.sh steadyproof()) holds it to. Each line is printable, as in draftIssue().
   function draftFix(f, given) {
@@ -441,7 +441,7 @@
       : '- The file succeeds in 10 runs in a row alone on a test slot.',
     `- ${names.length ? 'They succeed' : 'It succeeds'} in a run beside the other files of the suite.`];
     const head = ['Make this test file succeed reliably, and keep what it tests. Fix the cause of its failures, in the test or in the code it tests; do not delete, skip or weaken a case so that it succeeds.',
-      '', 'Its failures that no card\'s change caused, newest first (flaky: it failed, then passed when run again; failed on main too: it failed on main as well):'];
+      '', 'Its failures that no card\'s change caused, newest first (flaky: it failed, then passed when run again; slow: it ran out of time; failed on main too: it failed on main as well):'];
     // A list of items: as many as the body holds with the Done-when, with room for a line that counts the rest.
     const add = (items, said) => {
       const at = items.findIndex((x) => { const l = line(said(x)); if (head.concat(l, done).join('\n').length + 40 > BODY_MAX) return true; head.push(l); return false; });

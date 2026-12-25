@@ -268,14 +268,14 @@ class Owners:
                 and isinstance(x.get("verdict"), str)]
 
     def fverdict(self, l, fl):
-        """FAILURE's fverdict($f): the verdict of one failed step for the file fl: main, flaky, card or None."""
+        """FAILURE's fverdict($f): the verdict of one failed step for the file fl: main, slow, flaky, card or None."""
         v = self.fverdicts(l, fl)
-        return next((w for w in ("main", "flaky", "card") if w in v), None)
+        return next((w for w in ("main", "slow", "flaky", "card") if w in v), None)
 
     def notown(self, l, fl):
-        """FAILURE's notown($f): the step failed in fl on main too or flaky, with no case of the card's own there."""
+        """FAILURE's notown($f): the step failed in fl on main too, slow or flaky, with no case of the card's own there."""
         v = self.fverdicts(l, fl)
-        return any(w in ("main", "flaky") for w in v) and "card" not in v
+        return any(w in ("main", "slow", "flaky") for w in v) and "card" not in v
 
     def failure(self, l, fl):
         """FAILURE's failure($f): one failed step as a failure of the file fl."""

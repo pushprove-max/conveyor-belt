@@ -398,12 +398,13 @@
 
   // ---- its failures (#188): the snapshot's failures, its failed test steps, newest first, each with its verdict ----
   // A failure the card's own change made (verdict card) is the test doing its job: it never counts for Fails often.
-  // flaky (it failed, then passed when run again) and main (it failed on main too) do, and so does one with no verdict
+  // flaky (it failed, then passed when run again), slow (it ran out of time) and main (it failed on main too) do, and so does one with no verdict
   // on record (a step from before verdicts were kept).
-  const failsOf = (f) => list(f.failures).filter((x) => obj(x) && (x.verdict === null || ['card', 'main', 'flaky'].includes(x.verdict)));
+  const verdictOrder = ['main', 'slow', 'flaky', 'card'];
+  const failsOf = (f) => list(f.failures).filter((x) => obj(x) && (x.verdict === null || verdictOrder.includes(x.verdict)));
   // A failure with only its cases of the verdicts vs, by each case's own verdict (caseVerdicts, machine too; a case with
-  // none has the step's), and the verdict of those cases (main before flaky before card); null when none has one of vs.
-  // A step whose cases' verdicts differ is a catch for its card cases, a failure to fix for its main and flaky cases
+  // none has the step's), and the verdict of those cases (in verdictOrder); null when none has one of vs.
+  // A step whose cases' verdicts differ is a catch for its card cases, a failure to fix for its main, slow and flaky cases
   // (fixable()) and a build machine fault for its machine cases, which no fix card is for. Bug (R323): the
   // step's one verdict (main) hid the card's catch and put its card case under Fix failures.
   const casesOf = (x) => list(x.cases).filter((c) => typeof c === 'string');
@@ -411,23 +412,23 @@
   const partOf = (x, vs) => {
     const cs = casesOf(x), mine = cs.filter((c) => vs.includes(caseVerdict(x, c)));
     if (!cs.length) return vs.includes(x.verdict) ? x : null;
-    return mine.length ? { ...x, verdict: ['main', 'flaky', 'card'].find((v) => mine.some((c) => caseVerdict(x, c) === v)) || caseVerdict(x, mine[0]), cases: mine } : null;
+    return mine.length ? { ...x, verdict: verdictOrder.find((v) => mine.some((c) => caseVerdict(x, c) === v)) || caseVerdict(x, mine[0]), cases: mine } : null;
   };
-  // A failure split by its cases' verdicts (main, flaky, card, then the others), so a list puts each case under its own
+  // A failure split by its cases' verdicts (main, slow, flaky, card, then the others), so a list puts each case under its own
   // kind. Bug: the step's one verdict put its card case, and a machine case, under the step's kind.
-  const partsOf = (x) => (casesOf(x).length ? [...new Set(['main', 'flaky', 'card', ...casesOf(x).map((c) => caseVerdict(x, c))])].map((v) => partOf(x, [v])).filter(Boolean) : [x]);
+  const partsOf = (x) => (casesOf(x).length ? [...new Set([...verdictOrder, ...casesOf(x).map((c) => caseVerdict(x, c))])].map((v) => partOf(x, [v])).filter(Boolean) : [x]);
   const caughtOf = (f) => failsOf(f).map((x) => partOf(x, ['card'])).filter(Boolean);
   const notCard = (f) => failsOf(f).filter((x) => x.verdict !== 'card');
   // The failures Fix failures acts on: those with a cause outside a card's change, with only those cases.
-  const fixable = (f) => failsOf(f).map((x) => partOf(x, ['flaky', 'main'])).filter(Boolean);
-  const KIND = { flaky: 'flaky', main: 'failed on main too', card: 'caught a card change', machine: 'a build machine fault' }; // machine (mainred.sh verdicts()): a case's own verdict only; a step's is never machine.
+  const fixable = (f) => failsOf(f).map((x) => partOf(x, ['flaky', 'slow', 'main'])).filter(Boolean);
+  const KIND = { flaky: 'flaky', slow: 'ran out of time', main: 'failed on main too', card: 'caught a card change', machine: 'a build machine fault' }; // machine (mainred.sh verdicts()): a case's own verdict only; a step's is never machine.
   const kindSaid = (v) => KIND[v] || 'no verdict on record';
   const casesSaid = (x) => (list(x.cases).filter((c) => typeof c === 'string').join(', ') || 'no case named');
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // Its failures that count for Fails often, by kind, [count, word, tile kind] each above 0: [[2, 'flaky', 'warn']].
   function failKinds(f) {
     const xs = notCard(f), n = (v) => xs.filter((x) => x.verdict === v).length;
-    return [[n('flaky'), 'flaky', 'warn'], [n('main'), 'failed on main too', 'bad'], [n(null), 'with no verdict on record', '']].filter(([k]) => k > 0);
+    return [[n('flaky'), 'flaky', 'warn'], [n('slow'), KIND.slow, 'warn'], [n('main'), 'failed on main too', 'bad'], [n(null), 'with no verdict on record', '']].filter(([k]) => k > 0);
   }
   // ---- Whole suite only and Wall only (#190) ----
   // What a wholeOnly file costs: a card's Test step never runs it, so a change to it is tested by a whole-suite run
