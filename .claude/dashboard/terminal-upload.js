@@ -28,6 +28,7 @@
       uploadInput: byId('term-upload-input'),
       uploadBar: byId('term-upload-bar'),
       uploadText: byId('term-upload-text'),
+      uploadInsert: byId('btn-upload-insert'),
       uploadAction: byId('btn-upload-action'),
     };
   }
@@ -41,12 +42,13 @@
       term.isEntryConnected(entry) && !entry.disposed && Boolean(entry.adapter);
   }
 
-  function sameTarget(ctx, batch) {
-    const { state, ui } = ctx;
-    const { targetId, entry, ws, adapter } = batch;
-    return ui.upload === batch && state.activeId === targetId && state.tabs.get(targetId) === entry &&
-      !entry.disposed && state.unlocked && !state.unloading && entry.ws === ws &&
-      entry.adapter === adapter && window.DASH_TERM_UI.isEntryConnected(entry);
+  function ownsUpload({ state, ui }, { targetId, entry, seq }) {
+    return ui.upload?.seq === seq && state.activeId === targetId && state.tabs.get(targetId) === entry &&
+      !entry.disposed && state.unlocked && !state.unloading;
+  }
+
+  function canPaste(ctx, batch) {
+    return ready(ctx) && batch.entry.ws === batch.ws && batch.entry.adapter === batch.adapter && !batch.interrupted;
   }
 
   function resetUpload(ctx) {
@@ -54,22 +56,34 @@
     ctx.ui.upload = null;
     if (batch) batch.controller.abort();
     ctx.els.uploadBar.hidden = true;
+    ctx.els.uploadInsert.hidden = true;
     ctx.els.uploadText.textContent = '';
   }
 
   function syncUpload(ctx) {
     const { els, ui, state } = ctx;
-    if (!state.unlocked || (ui.upload && !sameTarget(ctx, ui.upload))) resetUpload(ctx);
+    const batch = ui.upload;
+    if (!state.unlocked || state.unloading) {
+      // A revoked grant locks the page without disposing the tabs.
+      for (const entry of state.tabs.values()) entry.pendingUpload = null;
+      resetUpload(ctx);
+    } else if (batch && !ownsUpload(ctx, batch)) resetUpload(ctx);
+    // Let the current POST return its path, but never resume automatic input after an interruption.
+    else if (batch?.busy && !canPaste(ctx, batch)) batch.interrupted = true;
+    const pending = window.DASH_TERM_UI.activeEntryOf(state)?.pendingUpload;
+    if (pending && ready(ctx)) show(ctx, 'warn', pending.text, true);
+    else if (!els.uploadInsert.hidden) resetUpload(ctx);
     const session = window.DASH_TERM_UI.activeSessionOf(state);
-    const disabled = Boolean(ui.upload?.busy) || !ready(ctx);
+    const disabled = Boolean(ui.upload?.busy || pending) || !ready(ctx);
     for (const button of [els.btnUpload, els.touchUpload]) {
       button.disabled = disabled;
       button.title = session && !supportedSession(session) ? 'This Foreman cannot read uploaded files.' : 'Upload files';
     }
   }
 
-  function show(ctx, kind, text) {
-    const { uploadBar, uploadText, uploadAction } = ctx.els;
+  function show(ctx, kind, text, insert = false) {
+    const { uploadBar, uploadText, uploadAction, uploadInsert } = ctx.els;
+    uploadInsert.hidden = !insert;
     uploadBar.className = 'tbanner ' + kind;
     uploadText.textContent = text;
     uploadAction.textContent = kind === 'info' ? 'Cancel' : 'Dismiss';
@@ -77,27 +91,32 @@
   }
 
   function openFilePicker(ctx) {
-    if (!ready(ctx) || ctx.ui.upload?.busy) return;
     const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
-    // The batch object itself is the generation token, even for two picks on the same socket.
+    if (!ready(ctx) || ctx.ui.upload?.busy || entry.pendingUpload) return;
+    ctx.ui.uploadSeq = (ctx.ui.uploadSeq || 0) + 1;
     ctx.ui.upload = {
+      seq: ctx.ui.uploadSeq,
       targetId: ctx.state.activeId, entry, ws: entry.ws, adapter: entry.adapter,
       controller: new window.AbortController(), busy: false,
     };
     ctx.els.uploadInput.click();
   }
 
-  function finishUpload(ctx, paths, warnings, stopped) {
+  function finishUpload(ctx, batch, paths, warnings, stopped) {
     let success = '';
-    if (stopped) warnings.push('Upload stopped.');
-    else if (!ready(ctx)) warnings.push('Upload stopped. The terminal is not ready for input.');
+    const paste = canPaste(ctx, batch);
+    if (stopped || !paste) warnings.push('Upload stopped.');
     else if (paths.length) {
-      if (ctx.ui.upload.adapter.paste(paths.join(''))) {
+      if (batch.adapter.paste(paths.join(''))) {
         success = 'Uploaded ' + paths.length + (paths.length === 1 ? ' file. Path pasted.' : ' files. Paths pasted.');
       } else warnings.push('Could not paste the uploaded paths.');
     }
     if (paths.length && !success) warnings.push('Uploaded but not pasted: ' + paths.join(''));
-    show(ctx, warnings.length ? 'warn' : 'ok', [success, ...warnings].join(' ').trim());
+    const text = [success, ...warnings].join(' ').trim();
+    if (!stopped && paths.length && !success) {
+      batch.entry.pendingUpload = { text, paths: paths.join('') };
+      ctx.els.uploadBar.hidden = true;
+    } else show(ctx, warnings.length ? 'warn' : 'ok', text);
   }
 
   async function uploadFiles(ctx, batch, files) {
@@ -124,28 +143,28 @@
             body: file,
             signal: batch.controller.signal,
           });
-          if (!sameTarget(ctx, batch)) return;
+          if (!ownsUpload(ctx, batch)) return;
           paths.push(formatUploadPaths([data?.path]));
         } catch (err) {
-          if (!sameTarget(ctx, batch)) return;
+          if (!ownsUpload(ctx, batch)) return;
           warnings.push(file.name + ': ' + err.message);
           if ([401, 403, 404, 409].includes(err.status)) {
-            return finishUpload(ctx, paths, warnings, true);
+            return finishUpload(ctx, batch, paths, warnings, true);
           }
         }
-        if (!ready(ctx)) break;
+        if (!canPaste(ctx, batch)) break;
       }
-      finishUpload(ctx, paths, warnings);
+      finishUpload(ctx, batch, paths, warnings);
     } finally {
-      if (ctx.ui.upload === batch) {
-        if (sameTarget(ctx, batch)) ctx.ui.upload = null;
+      if (ctx.ui.upload?.seq === batch.seq) {
+        ctx.ui.upload = null;
         syncUpload(ctx);
       }
     }
   }
 
   function wireUploadEvents(ctx) {
-    const { btnUpload, uploadAction, uploadInput } = ctx.els;
+    const { btnUpload, uploadAction, uploadInput, uploadInsert } = ctx.els;
     btnUpload.addEventListener('click', () => openFilePicker(ctx));
     uploadInput.addEventListener('cancel', () => {
       if (!ctx.ui.upload?.busy) ctx.ui.upload = null;
@@ -155,14 +174,27 @@
       uploadInput.value = '';
       const batch = ctx.ui.upload;
       if (!files.length || batch?.busy || !ctx.state.unlocked || ctx.state.unloading) return;
-      if (!batch || !sameTarget(ctx, batch) || !ready(ctx)) {
+      if (!batch || !ownsUpload(ctx, batch) || !canPaste(ctx, batch)) {
         resetUpload(ctx);
         show(ctx, 'warn', 'The terminal changed or is unavailable. Select Upload again when connected.');
         return;
       }
       uploadFiles(ctx, batch, files);
     });
+    uploadInsert.addEventListener('click', () => {
+      const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
+      if (uploadInsert.hidden || !entry?.pendingUpload || !ready(ctx)) return;
+      if (!entry.adapter.paste(entry.pendingUpload.paths)) {
+        entry.pendingUpload.text = 'Could not paste the uploaded paths. ' + entry.pendingUpload.paths;
+      } else {
+        entry.pendingUpload = null;
+        show(ctx, 'ok', 'Paths pasted.');
+      }
+      syncUpload(ctx);
+    });
     uploadAction.addEventListener('click', () => {
+      const entry = window.DASH_TERM_UI.activeEntryOf(ctx.state);
+      if (entry) entry.pendingUpload = null;
       resetUpload(ctx);
       syncUpload(ctx);
     });
@@ -170,7 +202,7 @@
   }
 
   window.DASH_TERM_UPLOAD = Object.freeze({
-    MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAFE_PATH_RE, formatUploadPaths, supportedSession,
+    MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, SAFE_PATH_RE, formatUploadPaths, supportedSession, ownsUpload,
     collectUploadEls, syncUpload, resetUpload, openFilePicker, wireUploadEvents,
   });
 })();

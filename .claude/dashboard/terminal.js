@@ -622,7 +622,7 @@
   }
 
   function disposeEntry(entry) {
-    entry.disposed = true;
+    Object.assign(entry, { disposed: true, pendingUpload: null });
     window.DASH_TERM_WS.clearReconnectTimer(entry);
     entry.connectSeq += 1;
     entry.mountPromise = null;

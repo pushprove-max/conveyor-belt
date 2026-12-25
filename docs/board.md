@@ -185,6 +185,10 @@ local and remote sessions, the rail header shows each label separated by a comma
 - Select **Upload** to send up to 20 files to the active terminal on this machine or a build host. Each file must
   contain data and be 25 MiB or smaller. Conveyor lists files it skips and pastes the saved paths into the prompt.
   It adds quotes where needed and a space at the end. **Cancel** stops the upload and leaves saved files in place.
+  If the terminal reconnects, the page goes into the background or you open **Find** or a dialog during an upload,
+  Conveyor stops after the current file. Return to the same session and close **Find** or the dialog.
+  Select **Insert path** to paste the saved paths or **Dismiss** to forget them. Locking the terminal, closing
+  the session or leaving the page also clears the paths.
   Uploads remove files older than 24 hours from inactive sessions only. Of the managed Foremen, only Claude can
   read upload paths.
 - Press `Ctrl+V` (or `Cmd+V` on macOS) or `Ctrl+Shift+V` to paste clipboard text or images into the active terminal.

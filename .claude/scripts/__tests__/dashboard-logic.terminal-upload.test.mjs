@@ -6,7 +6,19 @@ import vm from 'node:vm';
 
 const window = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/terminal-upload.js', import.meta.url), 'utf8'), { window });
-const { formatUploadPaths, supportedSession } = window.DASH_TERM_UPLOAD;
+const { formatUploadPaths, supportedSession, ownsUpload } = window.DASH_TERM_UPLOAD;
+
+test('a reused session ID or newer upload cannot inherit a late response', () => {
+  const entry = {};
+  const batch = { targetId: 's1', entry, seq: 1 };
+  const state = { unlocked: true, activeId: 's1', tabs: new Map([['s1', entry]]) };
+  const ui = { upload: batch };
+  assert.ok(ownsUpload({ state, ui }, batch));
+  ui.upload = { ...batch, seq: 2 };
+  assert.equal(ownsUpload({ state, ui }, batch), false);
+  state.tabs.set('s1', {});
+  assert.equal(ownsUpload({ state, ui }, ui.upload), false);
+});
 
 test('upload paths stay separate shell arguments even with apostrophes and command substitutions', () => {
   assert.equal(formatUploadPaths(['/tmp/A_1.+-b', "/a b/c'd", '/$(id)']), "/tmp/A_1.+-b '/a b/c'\\''d' '/$(id)' ");
