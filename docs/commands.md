@@ -832,9 +832,7 @@ Tests:
   ended. The files are a pilot and not a security
   boundary: a builder can read the state folder, and the pilot only marks that read.
 - `hidden list <issue>` prints each stored file of the issue as `<path>: <says>`.
-- `hidden drop <issue> [--false-positive]` deletes the issue's hidden test files and keeps any pilot author record
-  under `kept/<card>/`. With `--false-positive`, it first marks each authored file still in the store in that record's
-  `falsePositives` count.
+- `hidden drop <issue>` deletes the issue's hidden test files.
 - `shots <mockup.html> <page.html> [--data <snapshot.json>]` takes pictures of a mockup and of a page in a browser,
   to show spacing, colour and wrapping. Run it in a card's worktree. It writes PNG files to `<worktree>.shots.d/shots/`,
   beside the worktree: the mockup and the page, each 1280, 660 and 390 CSS pixels wide and the full page up to 6,000 pixels

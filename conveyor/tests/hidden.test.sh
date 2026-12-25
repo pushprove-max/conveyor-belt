@@ -33,7 +33,7 @@ hiddenno() { # <reason> <put argument>...
 # a file, a folder of a file, or the same with case left out); a put with too few arguments that stops on an unbound
 # one, not with its usage; a list that leaves out the says of any file.
 t_hiddenput() {
-  local out d f=$T/$CASE/files long ran
+  local out d f=$T/$CASE/files long ran was
   setup '[]'
   # Each file runs alone through test.fileCommand: bash on it, so its exit is its result.
   tune '.test.fileCommand = "bash"'
@@ -90,6 +90,10 @@ t_hiddenput() {
   out=$(cd "$R" && loop hidden list 7 2>&1) && [ "$out" = "$(printf '%s\n' 'tests/one.test.sh: The count is right.' 'tests/p.test.sh/n.test.sh: In a folder.' \
     'tests/n3.test.sh: Says 3.' 'tests/n4.test.sh: Says 4.' 'tests/n5.test.sh: Says 5.')" ] \
     || fail "hidden list 7 did not print the 5 stored files with their says: $out"
+  # The retired writer option must not delete hand-stored files.
+  was=$(hiddenstore)
+  out=$(cd "$R" && loop hidden drop 7 --false-positive 2>&1)
+  [ "$?" = 2 ] && [ "$(hiddenstore)" = "$was" ] || fail "hidden drop 7 --false-positive did not refuse and preserve the store: $out"
   out=$(cd "$R" && loop hidden drop 7 2>&1) && [ ! -e "$d" ] || fail "hidden drop 7 did not delete the issue's store: $out"
   # A failed write of hidden.json (a folder in the way of hidden.json.new, as a full disk) after the file is moved in
   # leaves files/tests/q.test.sh a folder with no entry; a later put of tests/q.test.sh must store a file there, not

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh hidden put <issue> <path> <file> --says <sentence> | hidden list <issue> | hidden drop <issue> [--false-positive]`
+# `conveyor.sh hidden put <issue> <path> <file> --says <sentence> | hidden list <issue> | hidden drop <issue>`
 # (docs/commands.md): the store of an issue's hidden test files, test files written apart from the card's builder.
 # $HIDDEN/<issue>/hidden.json is {files: [{path, says, sha256}]}: path, the place in the repository the file is put for
 # a run; says, one sentence of the behaviour it checks; sha256, of the stored file, which is $HIDDEN/<issue>/files/<path>.
@@ -16,7 +16,7 @@
 # writes (put's write, drop) hold the lock $HIDDEN/.lock, so two puts at once cannot pass HIDDENFILES.
 . "$HERE/lib/hidden.sh" || exit 1 # HIDDEN, HIDDENFILES, HIDDENSAYS, and the parts the Test step's run shares: hiddenpath(), hiddenlinked(), hiddenone()
 HIDDENMAX=$((1024 * 1024)) # the largest file put stores, in bytes (1 MB)
-hiddenusage() { echo "usage: conveyor.sh hidden put <issue> <path> <file> --says <sentence> | hidden list <issue> | hidden drop <issue> [--false-positive]" >&2; exit 2; }
+hiddenusage() { echo "usage: conveyor.sh hidden put <issue> <path> <file> --says <sentence> | hidden list <issue> | hidden drop <issue>" >&2; exit 2; }
 hiddenno() { echo "conveyor: hidden put: $1: nothing stored" >&2; return 1; } # <reason>
 # The one rule of where a new path can go (jq): an entry {path, file} clashes with the path $p when, with case left out
 # (a filesystem that ignores case, as macOS's, takes both as one), they are the same path, or the entry is a file and
@@ -128,17 +128,11 @@ hiddenlist() { # <issue>
   jq -r 'if (.files | type) == "array" then .files[] | "\(.path): \(.says)" else error("no files list") end' "$HIDDEN/$1/hidden.json" 2>/dev/null \
     || { echo "conveyor: hidden list: $HIDDEN/$1/hidden.json could not be read" >&2; return 1; }
 }
-hiddendrop() { # <issue> [--false-positive]
-  local n=$1 fp=${2:-}
+hiddendrop() { # <issue>
+  local n=$1
   [ -e "$HIDDEN/$n" ] || { echo "conveyor: issue $n has no hidden test files; nothing dropped"; return 0; }
   (
     flock 9 || exit 1
-    if [ "$fp" = --false-positive ] && [ -e "$HIDDEN/$n/hidden.json" ]; then
-      local j
-      j=$(jq -ce 'select(type == "object" and (.files | type) == "array") | .files' "$HIDDEN/$n/hidden.json" 2>/dev/null) \
-        || { echo "conveyor: hidden drop: $HIDDEN/$n/hidden.json could not be read" >&2; exit 1; }
-      hiddenauthormark "$n" "$j" fp || exit 1
-    fi
     rm -rf "${HIDDEN:?}/$n"
   ) 9>>"$HIDDEN/.lock" || { echo "conveyor: hidden drop: $HIDDEN/$n could not be deleted" >&2; return 1; }
   echo "conveyor: the hidden test files of issue $n are deleted"
@@ -146,10 +140,7 @@ hiddendrop() { # <issue> [--false-positive]
 case ${2:-} in
   put) hiddenput "${@:3}" ;;
   list) [ $# = 3 ] && [[ $3 =~ ^[1-9][0-9]{0,8}$ ]] || hiddenusage; hiddenlist "$3" ;;
-  drop)
-    if [ $# = 3 ]; then [[ $3 =~ ^[1-9][0-9]{0,8}$ ]] || hiddenusage; hiddendrop "$3"
-    elif [ $# = 4 ] && [ "$4" = --false-positive ]; then [[ $3 =~ ^[1-9][0-9]{0,8}$ ]] || hiddenusage; hiddendrop "$3" --false-positive
-    else hiddenusage; fi ;;
+  drop) [ $# = 3 ] && [[ $3 =~ ^[1-9][0-9]{0,8}$ ]] || hiddenusage; hiddendrop "$3" ;;
   *) hiddenusage ;;
 esac
 exit
