@@ -240,6 +240,8 @@ local and remote sessions, the rail header shows each label separated by a comma
   A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
   The CLI subtitle shows the state beside the CLI name. The rail highlights waiting sessions in amber.
   Hover over the marker for details.
+  A Codex approval prompt shows **Waiting for input** after three quiet seconds.
+  When Claude Code prints new output after approval, the session shows **Working**.
   On the Board, an amber **Terminal** badge shows how many agents need input. **Menu** shows the same count.
   The browser tab title shows **(1 waiting)** for one agent, or **(2 · 1 waiting)** if two Overview items also need attention.
   When no agent needs input, the blue badge shows the session count.
@@ -247,6 +249,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
+  The alert includes the reason, such as **permission** or **question**, when the session reports one.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off.

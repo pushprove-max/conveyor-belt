@@ -75,6 +75,8 @@
       const pending = status === 'connecting' || (status === 'error' && entry.ws);
       const agent = resolveSessionAgentStatus(session, entry, pending ? 'idle' : status);
       const row = { id, label, agentState: agent?.state ?? null, agentUpdatedAt };
+      const detail = agent?.kind || agent?.label;
+      if (row.agentState === 'waiting' && detail) row.agentDetail = detail;
       if (status === 'connected') attached.push(row);
       if (row.agentState === 'waiting') waitingSessions.push(row);
     }

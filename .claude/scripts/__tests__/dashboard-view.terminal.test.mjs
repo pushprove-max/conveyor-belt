@@ -5692,6 +5692,10 @@ test('embedded terminal sends waiting and attached state only to its origin with
     doc.querySelector('.sitem[data-session-id="b"] .sitem-sel').click();
     await settle();
     sockets[1].open();
+    // The attached row replaces the polled row in Board alerts and must carry the wait reason.
+    sessions[1].agentDetail = 'permission';
+    await w.activityTimer.fn();
+    assert.equal(messages.at(-1).message.attached.find(row => row.id === 'b').agentDetail, 'permission');
     sockets[1].close(1000, 'session detached');
     assert.equal(messages.at(-1).message.waitingCount, 1);
     assert.equal(messages.at(-1).message.attached.some(row => row.id === 'b'), false);

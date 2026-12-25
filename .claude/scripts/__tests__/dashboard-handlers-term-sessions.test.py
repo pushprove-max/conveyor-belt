@@ -20,10 +20,10 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import AU, PORT, PW, H, U, ds
+from term_tmux_helpers import REAL_TMUX, TmuxTestCase
 
 REQ_FILE = os.path.join(dh.SCRIPTS, 'requirements.txt')
 TERM_SVC = os.path.join(dh.SCRIPTS, 'dashboard_term_service.sh')
-REAL_TMUX = shutil.which('tmux')
 
 
 def audit_rows():
@@ -34,52 +34,9 @@ def unlock_local(jar):
     return dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar)
 
 
-class TerminalWsprotoAndSessions(unittest.TestCase):
+class TerminalWsprotoAndSessions(TmuxTestCase):
     def setUp(self):
         dh.fresh()
-
-    def _start_tmux_fixture(self):
-        """Start an isolated 0700 tmux server and wrap REAL_TMUX to record every term_tmux() invocation."""
-        if not REAL_TMUX:
-            self.skipTest('tmux not installed')
-        # Keep socket path short (< 85 bytes) for Unix domain socket sun_path limits on macOS and Linux.
-        sock_dir = tempfile.mkdtemp(prefix='ct.')
-        os.chmod(sock_dir, 0o700)
-        sock = os.path.join(sock_dir, 'tmux.sock')
-        cfg = os.path.join(sock_dir, 'term.conf')
-        log = os.path.join(sock_dir, 'tmux.log')
-        wrap = os.path.join(sock_dir, 'tmux-wrap')
-        dh.write(cfg, 'set-option -s exit-empty off\nset-option -s exit-unattached off\n', mode=0o600)
-        dh.write(
-            wrap,
-            '#!/usr/bin/env bash\n'
-            f'printf "TMUX=%s\\t" "${{TMUX-<unset>}}" >> "{log}"\n'
-            f'printf "%s\\n" "$*" >> "{log}"\n'
-            f'exec "{REAL_TMUX}" "$@"\n',
-            mode=0o755,
-        )
-        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
-        res = subprocess.run([REAL_TMUX, '-S', sock, '-f', cfg, 'start-server'],
-                             env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(res.returncode, 0, f'tmux start-server failed: {res.stderr!r}')
-
-        saved = {k: os.environ.get(k) for k in ('CONVEYOR_TERM_SOCKET_DIR', 'CONVEYOR_TERM_SOCKET', 'CONVEYOR_TERM_TMUX_BIN')}
-        os.environ['CONVEYOR_TERM_SOCKET_DIR'] = sock_dir
-        os.environ.pop('CONVEYOR_TERM_SOCKET', None)
-        os.environ['CONVEYOR_TERM_TMUX_BIN'] = wrap
-
-        def cleanup():
-            subprocess.run([REAL_TMUX, '-N', '-S', sock, 'kill-server'],
-                           env=env, capture_output=True, check=False)
-            for k, v in saved.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-            shutil.rmtree(sock_dir, ignore_errors=True)
-
-        self.addCleanup(cleanup)
-        return sock_dir, sock, log, env
 
     def test_wsproto_pinned_and_server_starts_without_wsproto_503_only_on_ws(self):
         # Bug: eager wsproto import crashing Board startup on older venvs, breaking ordinary routes without wsproto,
@@ -525,6 +482,34 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
                 full = dh.get('/api/terms', jar).json()['sessions'][0]
                 self.assertEqual({k: full[k] for k in waiting}, waiting)
                 self.assertNotIn('source-file', dh.lines(log)[-1])
+
+    def test_permission_redraw_keeps_wait_time_and_cancel_eventually_goes_idle(self):
+        jar, _, tmux = self._setup_sample_fixture()
+        # Only a status read through tmux proves we capture even before three quiet seconds.
+        tmux('new-session', '-d', '-s', 'busy', 'bash', '-c',
+             'echo "Yes, allow"; tmux wait-for -S drawn; read -r; '
+             r'printf "\033[2J\033[H> "; tmux wait-for -S cancelled; read -r')
+        tmux('wait-for', 'drawn', timeout=5)
+        tmux('set-option', '-t', '=busy:', '@conveyor_agent_state', 'waiting', ';',
+             'set-option', '-t', '=busy:', '@conveyor_agent_detail', 'permission', ';',
+             'set-option', '-t', '=busy:', '@conveyor_agent_at', '100')
+        with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
+                ds, 'term_host_status_sessions', return_value=([], None)), mock.patch.object(
+                ds._term_state, 'time', wraps=time) as clock:
+            def poll(now, activity):
+                clock.time.return_value = clock.monotonic.return_value = now
+                fmt = ds.TERM_TMUX_LIST_FMT.replace('#{window_activity}', str(activity))
+                with mock.patch.object(ds, 'TERM_TMUX_LIST_FMT', fmt):
+                    return dh.get('/api/terms?state=1', jar).json()['sessions'][0]
+
+            waiting = poll(102, 101)
+            self.assertEqual(waiting['agentState'], 'waiting')
+            self.assertEqual(waiting['agentUpdatedAt'], ds.stamp(100))
+            self.assertEqual(poll(110, 101), waiting)
+            tmux('send-keys', '-t', '=busy:', 'Enter')
+            tmux('wait-for', 'cancelled', timeout=5)
+            self.assertEqual(poll(120, 119)['agentState'], 'working')
+            self.assertEqual(poll(1000, 119)['agentState'], 'idle')
 
     def test_new_output_preserves_unhooked_working_state_and_time_on_both_reads(self):
         jar, _, tmux = self._setup_sample_fixture()

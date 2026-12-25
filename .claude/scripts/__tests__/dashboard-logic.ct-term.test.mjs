@@ -61,6 +61,18 @@ test('embedded activity reports connected OSC overrides without counting disconn
   });
 });
 
+test('attached alerts keep the OSC 7501 wait reason with or without a program title', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const { normalizeProgramStatus, sessionActivity } = window.CT_TERM_STATUS;
+  const session = { id: 'a', agentState: 'waiting', agentDetail: 'permission' };
+  for (const title of [undefined, 'Deploy']) {
+    const programStatus = normalizeProgramStatus([{ state: 'blocked', kind: 'permission', title }]);
+    const tabs = new Map([['a', { status: 'connected', programStatus }]]);
+    assert.equal(sessionActivity([session], tabs).attached[0].agentDetail, 'permission');
+  }
+});
+
 function dispatchTouch(env, term, type, x, y, id = 1) {
   const ev = new env.window.Event(type, { cancelable: true });
   ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
