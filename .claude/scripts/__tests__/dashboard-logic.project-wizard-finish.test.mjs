@@ -21,16 +21,21 @@ test('folder spaces cannot leave a login name that setup will reject', () => {
   }
 });
 
-test('a suffix must fit inside the store limit even when the first 64 characters are taken', () => {
+test('the suffix must fit within 64 characters even when another tracker owns the name', () => {
   const project = 'x'.repeat(64);
-  const st = { draft: { type: 'github' }, logins: [{ ref: 'github-' + project.slice(0, 57), type: 'github' }] };
-  const { proposal } = state.loginOptions(st, project);
-  assert.equal(proposal, 'github-' + project.slice(0, 55) + '-2');
-  assert.equal(state.loginError({ ...st, authMethod: 'env', authRef: proposal }), '');
+  for (const type of ['github', 'linear']) {
+    const st = { draft: { type: 'github' }, logins: [{ ref: 'github-' + project.slice(0, 57), type }] };
+    const { proposal } = state.loginOptions(st, project);
+    assert.equal(proposal, 'github-' + project.slice(0, 55) + '-2', type);
+    assert.equal(state.loginError({ ...st, authMethod: 'env', authRef: proposal }), '', type);
+  }
 });
 
-test('a restored saved login cannot be used after removal or a tracker change', () => {
-  const st = { draft: { type: 'linear' }, authMethod: 'saved', authRef: 'shared', logins: [] };
+test('a restored login must show load failures and reject removed or wrong-tracker logins', () => {
+  const st = { draft: { type: 'linear' }, authMethod: 'saved', authRef: 'shared' };
+  const loginFailure = 'Could not load saved logins. Access denied.';
+  assert.equal(state.loginError({ ...st, loginFailure }), loginFailure);
+  st.logins = [];
   assert.match(state.loginError(st), /Choose a saved login/);
   st.logins.push({ ref: 'shared', type: 'github' });
   assert.match(state.loginError(st), /Choose a saved login/);
