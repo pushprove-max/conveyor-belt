@@ -950,7 +950,7 @@ idlequeue() {
   u=$(RELONLY=$rel upnext "$IDLEOPEN" 2>/dev/null) && jq -e 'length == 0' <<<"$u" > /dev/null || return 1
   [ -n "${IDLENOREL:-}" ] || trel=$rel
   [ "$tc" = '[]' ] || { [ -n "$trel" ] && jq -e '.cards == []' <<<"$trel" > /dev/null 2>&1; } \
-    || { k=$(LOCKHELD='' NOWCARDS='' TCKEPT='' TCKEEP='' PICKPASS='' RELONLY=$trel TCPROBE=1 testpick "$IDLEOPEN" 2>/dev/null) && [ -z "$k" ]; }
+    || { k=$(LOCKHELD='' NOWCARDS='' TCKEPT='' TCKEEP='' RELONLY=$trel TCPROBE=1 testpick "$IDLEOPEN" 2>/dev/null) && [ -z "$k" ]; }
 }
 idlecard() {
   stdb ask lines cards | jq -rs 'map(select(.step == "landed")) | last // empty | "\(.card) \(.issue)"'
@@ -1772,7 +1772,7 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   while [[ $shown == *"$fence"* ]]; do fence+='`'; done
   [ -z "$shown" ] || body+=$'\n\n'"<details><summary>Last output</summary>"$'\n\n'"$fence"$'\n'"$shown"$'\n'"$fence"$'\n\n'"</details>"
   # A card that waits for the owner (ownerwait(), lib/donewhen.sh) holds its issue. The Board's Queue alone leaves it
-  # blocked, and the picker skips an issue with a blocked card (jq/upnext.jq); the owner's Retry gives the card back
+  # blocked, and the picker skips an issue with a blocked card (upnext.py); the owner's Retry gives the card back
   # and releases the issue (retry.sh). A card a Foreman gave back already is in Held, where its release is enough.
   if [[ $4 == *": $ASKSOWNER"* || $4 == *": $NEEDSOWNER"* ]]; then
     next="Answer in this issue, then click Retry on its card in Needs you on the Board: that gives the card back and releases the issue, which is held until then. When the card is no longer in Needs you, release the issue in Held."

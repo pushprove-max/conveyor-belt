@@ -15,7 +15,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # pylib/snapshot/parts.py).
 # Once the result is kept, none or failed, the parent's card (its newest card, else whole-<parent>) gets a whole line in
 # the card records, with the review's cost and the GitHub follow-ups it filed: the card page draws it as the step
-# Whole review (track.py lname()), and the pick takes those follow-ups as it takes a landed card's (jq/upnext.jq $ready).
+# Whole review (track.py lname()), and the pick takes those follow-ups as it takes a landed card's (upnext.py, Ctx.ready).
 # The most bytes of a brief: over it, each part's body is cut to its `## What to build` and `## Done when` sections,
 # and then the cut bodies of the parts that landed first are left out one at a time (wrbrief()).
 WRMAX=60000

@@ -86,7 +86,7 @@ recorded() { # <card> <split json>
 # Bug caught (self-heals): #7 got `Depends on: #6` after its first slice was filed; splitcheck() read the dependency
 # only before the filing, recorded the split and held #7, so the first slice, which names no dependency of #7, could
 # build while #6 was open. The stub's issue create adds the line as the first slice is filed: the card is given back
-# after the filing, and the next pick (upnext.jq's splitwait) takes no slice while #6 is open. Once a card of #7 records
+# after the filing, and the next pick (upnext.py's splitwait) takes no slice while #6 is open. Once a card of #7 records
 # the plan, the pick takes the first slice: the hold was the unrecorded plan's.
 t_splitdepsfiling() {
   slices on "$SPLIT2" "[$(big 7)]"
@@ -102,8 +102,8 @@ t_splitdepsfiling() {
 # Bugs caught (self-heals from #1724, h671e9b63eaad): after a restart moved c6's unrecorded plan to the retried records
 # with #100101 and #100102 filed, holding parent #7 and closing #100101 as not planned left only the closed dependency on
 # #100102, so the pick ($filing alone) could start #100102 before recovery filed #100103 and edited #100102; after
-# recovery recorded split.resumed, a stale read from before the edit could still start #100102; the Board's HEALTHLINE
-# summaries must enforce the same hold; an issue that only quotes the slice note in a fence or blockquote stays free.
+# recovery recorded split.resumed, a stale read from before the edit could still start #100102. The Board must show
+# the same hold. An issue that only quotes the slice note in a fence or blockquote stays free.
 t_splitresumeheld() {
   local open stale quote held='"the split of #7 that card c6 stopped filing, until a card of #7 records it or withdraws this slice"'
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
@@ -113,12 +113,17 @@ t_splitresumeheld() {
   # Each opened by the owner (the stub's have no author, and the pick holds those): only the split's hold keeps one back.
   quote=$(jq -c '{number: 100200, title: "Quotes a slice", body: ("```\n" + .body + "\n```\n> " + .body), labels: []}' <<<"$(sed -n 2p "$STUB/filed")")
   stale=$(jq -sc --argjson q "$quote" 'map(select(.number == 100102) | .body = "Owner note.\n" + .body) + [$q] | map(. + {authorAssociation: "OWNER"})' "$STUB/filed")
-  # The pick's records (recs, olds) and the Board's (their HEALTHLINE summaries, as snapshot() gives them: UPREC, UPOLD).
-  local rows="upnext '$stale' '' all | jq -c 'map([.number, .rule]) | sort'; recs | jq -cR \"\$HEALTHLINE\" > '$T/$CASE/hrec'; olds | jq -cR \"\$HEALTHLINE\" > '$T/$CASE/hold'
-    UPREC='$T/$CASE/hrec' UPOLD='$T/$CASE/hold' upnext '$stale' '' all | jq -c 'map([.number, .rule]) | sort'"
-  fx_in "$rows"
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[[100102,$held],[100200,null]]"$'\n'"[[100102,$held],[100200,null]]" ] \
-    || fail "upnext of $stale (pick, then Board), with #7 held and #100101 closed as not planned, does not hold #100102 and leave #100200 free (exit $RC): $(cat "$T/$CASE/run.out")"
+  splitboard() {
+    local board expected="[[100102,$held],[100200,null]]"
+    fx_in "upnext '$stale' '' all | jq -c 'map([.number, .rule]) | sort'"
+    [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$expected" ] || fail "pick expected $expected: $(cat "$T/$CASE/run.out")"
+    # Give the Board the same pre-edit feed even after recovery changes the live issue.
+    printf '%s\n' "$stale" > "$T/$CASE/issues" || fail "could not save the stale issue list"
+    board=$(CONVEYOR_GITHUB=$T/$CASE loop snapshot --fresh) || fail "snapshot of the stale issues failed"
+    board=$(jq -c '.queue | (.skipped + .order) | map([.issue, .rule]) | sort' <<<"$board")
+    [ "$board" = "$expected" ] || fail "Board expected $expected: $board"
+  }
+  splitboard
   fx_in "ONLY='[100102]' locked pick '' '' '$stale'"
   [ "$RC" = 0 ] && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
     || fail "pick of #100102 while #7 is held and #100101 is closed as not planned started it before recovery (exit $RC): $(cat "$T/$CASE/run.out") $(st 'select(.step == "picked") | .issue')"
@@ -130,9 +135,7 @@ t_splitresumeheld() {
   [ "$RC" = 0 ] && [ -z "$(st 'select(.step == "picked") | .issue')" ] \
     || fail "pick of #100102 with $stale, read before c7-7 made it wait on #100103, started it (exit $RC): $(cat "$T/$CASE/run.out") $(st 'select(.step == "picked") | .issue')"
   held='"the split that a later card finished, until this issue'"'"'s Depends on: lines name #100103"'
-  fx_in "$rows"
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "[[100102,$held],[100200,null]]"$'\n'"[[100102,$held],[100200,null]]" ] \
-    || fail "upnext of $stale (pick, then Board), read before c7-7's edit, does not hold #100102 until it names #100103 (exit $RC): $(cat "$T/$CASE/run.out")"
+  splitboard
   open=$(jq -sc 'map(select(.number != 100101))' "$STUB/filed")
   fx_in "upnext '$open' '' all | jq -c 'map([.number, .waits, .rule])'"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[100103,[],null],[100102,[100103],null]]' ] \

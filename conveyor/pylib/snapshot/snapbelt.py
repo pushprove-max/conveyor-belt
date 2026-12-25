@@ -211,7 +211,7 @@ def boardpicks(s, cs):
                                        offcap, others)
     return upnext.pickorder(i["ua"], cs or [], repairs, s.ctl, i["fu"], i["rw"], i["cap0"], i["lmax"],
                             pause=pause if pause and pause.startswith(("paused", "stopped")) else None,
-                            **priority)
+                            nobenefit=i["nobenefit"], **priority)
 
 
 def queue(s):

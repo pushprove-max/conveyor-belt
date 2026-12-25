@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: retired and ended history index in state.db for picks (pylib/pickhist.py, upread(), turnpicks()).
+# The server reads ended and retried histories. Other readers use the state.db index.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -26,15 +26,11 @@ with open(ret_path, "w", encoding="utf-8") as fr, open(end_path, "w", encoding="
 PY
 }
 
-# Bug it catches (#3929 D1): upread() and turnpicks() opened and parsed all 50,000 lines of retried.jsonl and
-# archive/ended.jsonl on every pick. After state.db indexes them, both history files are made unreadable (chmod 000)
-# and turnpicks() must still pick all three ready issues with no permission error.
+# An unreadable history must stop selection even with an older index. A fresh read must still see all three issues.
 t_pickhistunreadable() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
   loop control cap 3 > /dev/null || fail "cap 3 was refused"
   phseed
-  # Include a picked card with no GitHub issue in testactions/cards.json (E2): planstamp(), testpick(),
-  # planlinesas(), and tcback() must all avoid opening retried.jsonl and archive/ended.jsonl.
   mkdir -p "$ST/testactions" || fail "could not create testactions dir"
   jq -cn '{cards: [{id: "c20260101T000000-main-0", card: "c20260101T000000-main-0", title: "done", body: "Do it."}]}' > "$ST/testactions/cards.json" \
     || fail "could not write testactions/cards.json"
@@ -45,6 +41,10 @@ t_pickhistunreadable() {
   fx_in 'CONVEYOR_STDB_DIRECT=1 stdb pickindex all rebuild > /dev/null || exit 1'
   [ "$RC" = 0 ] || fail "could not build pick index: $(cat "$T/$CASE/run.out")"
   chmod 000 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || fail "could not chmod history files"
+  fx_in 'upnext "$(cat "$STUB/issues.json")"'
+  local failed=$RC why; why=$(cat "$T/$CASE/run.out")
+  chmod 600 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || fail "could not restore history files"
+  [ "$failed" != 0 ] && grep -q 'Permission denied' <<<"$why" || fail "the server used unreadable history: $why"
   # shellcheck disable=SC2016 # expanded in the engine shell
   fx_in 'CONVEYOR_STDB_DIRECT=1; cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"; overlap() { OVL=$1; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
@@ -52,16 +52,13 @@ t_pickhistunreadable() {
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
   local out rc_in=$RC
   out=$(cat "$T/$CASE/run.out")
-  chmod 600 "$ST/retried.jsonl" "$ST/archive/ended.jsonl" || :
-  [ "$rc_in" = 0 ] && ! grep -q 'did not ask' <<<"$out" || fail "turnpicks failed with unreadable history files (exit $rc_in): $out"
-  ! grep -qiE 'Permission denied|PermissionError|rebuilt the' <<<"$out" || fail "turnpicks tried to open unreadable history files: $out"
+  [ "$rc_in" = 0 ] && ! grep -q 'did not ask' <<<"$out" || fail "turnpicks failed after restoring history: $out"
   [ "$(grep -c '^started: issue ' <<<"$out")" = 3 ] || fail "expected 3 picked cards, got $(grep -c '^started: issue ' <<<"$out"): $out"
   grep -qx 'started: issue 7' <<<"$out" && grep -qx 'started: issue 8' <<<"$out" && grep -qx 'started: issue 9' <<<"$out" \
     || fail "did not pick issues 7, 8, and 9: $out"
 }
 
-# Bug it catches (#3929 D2): when the pick history index in state.db was deleted, the next pick failed or missed
-# archived/retried issues instead of rebuilding the index once, logging it, and choosing the same issue.
+# Dropping the index must not make an archived issue eligible again.
 t_pickhistrebuild() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
   mkdir -p "$ST/archive" || fail "could not create archive dir"
@@ -88,12 +85,10 @@ PY
   local out; out=$(cat "$T/$CASE/run.out")
   second=$(grep '^second: ' <<<"$out" | sed 's/^second: //')
   [ "$second" = 8 ] || fail "after deleting pick index, expected #8 again, got: $out"
-  grep -q 'rebuilt the ended pick index' <<<"$out" && grep -q 'rebuilt the retried pick index' <<<"$out" \
-    || fail "expected rebuild log lines for ended and retried, got: $out"
+  ! grep -q 'rebuilt the .* pick index' <<<"$out" || fail "the record server ran the retired index reader: $out"
 }
 
-# Bug it catches: when retried.jsonl changed outside stdb (line count differs from pickmeta), the next pick used stale
-# index rows instead of rebuilding from the file once and logging it.
+# A pick must see an external append to the retried file without rebuilding an index.
 t_pickhistdrift() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
   : > "$ST/retried.jsonl" || fail "could not create retried.jsonl"
@@ -106,7 +101,7 @@ t_pickhistdrift() {
   fx_in 'i=$(cat "$STUB/issues.json"); echo "after: $(upnext "$i" retried | jq -c "map(.number)")"'
   local out; out=$(cat "$T/$CASE/run.out")
   grep -qx 'after: \[8\]' <<<"$out" || fail "expected retried queue to include #8 after external append: $out"
-  grep -q 'rebuilt the retried pick index' <<<"$out" || fail "expected rebuild log after line count drift: $out"
+  ! grep -q 'rebuilt the retried pick index' <<<"$out" || fail "the pick still ran the old index reader: $out"
 }
 
 # Bug it catches (E1): when cX's start (replaces, no plan) and grown (filed + slices[].files) lines moved to

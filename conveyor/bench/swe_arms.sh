@@ -364,7 +364,7 @@ swe_pack() { # <task json> <sb> <engine's conveyor.sh> <arm json>
   f=$(jq -r --argjson e "$e" '[("fix", "testFix") as $k | select(.[$k] != null and ($e | has($k) | not)) | $k] | join(" and ")' "$SWE_SST/control.json") \
     || { echo "the task's control record could not be read"; return 1; }
   [ -z "$f" ] || { echo "the card's $f seat is set (by the arm or the project), and the engine version it runs on has no such seat, so its card would repair on the builder: run the arm on a newer engine"; return 1; }
-  # The rules P0 to P3 also keep an issue of that level off the queue (upnext.jq), and the task's issue has no
+  # The rules P0 to P3 also keep an issue of that level off the queue (upnext.py), and the task's issue has no
   # priority label, so the engine reads it as P3: an arm with P3 off (its P3 findings minor) never got its card
   # picked. The issue takes no label while its level's rule is on, else the pack's least urgent priority whose level's
   # rule is on (LEVEL, lib/prompts.sh); an arm whose rules, over the project's control record (swe_ctl), leave no such

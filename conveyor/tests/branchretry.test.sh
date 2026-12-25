@@ -41,14 +41,13 @@ t_branchretry() {
 }
 
 # #1673 review. What must stay true: the loop's pick commits only under the records' lock (`lockedfor pick`,
-# lib/pickplan.sh), and `retry` adds the "Branch: lb" entry (branchback()) and moves the card's blocked lines out
+# lib/pickserver.sh), and `retry` adds the "Branch: lb" entry (branchback()) and moves the card's blocked lines out
 # (moveout()) in one hold of it (`locked retryagain`, commands/retry.sh). Bug it catches: a retry without that lock let
 # a pick between the two take the entry while the blocked line was still live, or a pick whose commit stopped taking
 # the lock took it there. A python3 stand-in, at its first call with the entry in TACARDS and that line still in
 # the records, stops retry on a FIFO; the case runs the loop's own pick there (`pick` with an issue list, as run.sh
 # calls it, the lock not held), with a flock stand-in on PATH. It logs each fd lock another holds (the records' is
-# fd 9) with the pick's pass, and refuses it at once, so the pick never waits on the stopped retry; the plan pass's
-# own holds step alone it lets on, so the pick reaches its commit. Then the case lets retry on.
+# fd 9) and refuses it immediately so the test can release the retry.
 t_branchretrylock() {
   local s=$T/$CASE a g p rc
   brsetup keep
@@ -57,8 +56,8 @@ t_branchretrylock() {
 #!/usr/bin/env bash
 [[ $# = 1 && $1 =~ ^[0-9]+$ ]] || exec "$BL_FLOCK" "$@"
 "$BL_FLOCK" -n "$1" && exit 0
-echo "held $1 ${PICKPASS:-}" >> "$BL_S/flocked"
-[ "$1 ${PICKPASS:-}" = "9 plan" ]
+echo "held $1" >> "$BL_S/flocked"
+exit 1
 EOF
   cat > "$s/bin/python3" <<'EOF' || fail "the python3 stand-in could not be written"
 #!/usr/bin/env bash
@@ -80,7 +79,7 @@ EOF
   else echo "retry never came between the entry and the move of the blocked line" > "$s/run.out"; fi
   echo go >&"$g"; wait "$p"; rc=$?; exec {a}>&- {g}>&-
   [ "$rc" = 0 ] || fail "retry $BRC of the blocked land-branch card failed: $(cat "$s/retry.out")"
-  [ "$(grep -v ' plan$' "$s/flocked" 2>&1 | sed -n 1p)" = "held 9 commit" ] && grep -q 'picked nothing$' "$s/run.out" \
+  [ "$(head -1 "$s/flocked" 2>&1 | sed -n 1p)" = "held 9" ] && grep -q 'picked nothing$' "$s/run.out" \
     || fail "the pick's commit between retry $BRC's new Branch: lb entry and the move of its blocked line did not meet a held records' lock (flock log: $(cat "$s/flocked" 2>&1)), or picked a card: $(cat "$s/run.out")"
 }
 

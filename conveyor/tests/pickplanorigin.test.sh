@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine case: the origin on the picked line of a card with no GitHub issue (the pick of a Tests page entry,
-# lib/pickplan.sh, its origin from cardorigin(), lib/cardlanes.sh), which Metrics counts the cards and dollars of
+# lib/testaction.sh, its origin from cardorigin(), lib/cardlanes.sh), which Metrics counts the cards and dollars of
 # (jq/metrics.jq) with the lanes on or off.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -10,7 +10,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppcards()
 
-# Bug it catches: the picked line of an entry lost its origin (cardorigin() dropped from the pick, lib/pickplan.sh),
+# Bug it catches: the picked line of an entry lost its origin (cardorigin() dropped from the pick, lib/testaction.sh),
 # and no case failed: Metrics then counted a release fix and a split part as `other`. Here, with the lanes off (the
 # default record), the pick takes entry cR, a release fix, then entry cS, a split part of #3, and each picked line
 # names its origin. pick() is called as the turn calls it, as only its picked line is under test.

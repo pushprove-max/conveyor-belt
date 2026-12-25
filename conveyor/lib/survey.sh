@@ -15,7 +15,7 @@
 # that hour. A filing GitHub did not take keeps nothing, and is tried again at the next look within the hour. A loop
 # not running in that hour of the day files none that period. One look at a time (a lock).
 SURVEY=${STATE%/*}/survey.json
-# The start of every survey issue's title (upnext.jq reads the same start).
+# The start of every survey issue's title (upnext.py reads the same start).
 SURVEYTITLE='Test-speed survey, '
 # The filing rules survey() and surveystate() share, as jq: surveynow is now in local time (CONVEYOR_NOW when set),
 # broken down; surveyday($on), of a broken-down day, is the period a survey filed that day keeps ("<ISO year>-W<ISO

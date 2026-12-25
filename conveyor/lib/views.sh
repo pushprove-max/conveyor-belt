@@ -462,7 +462,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # What health reads of each line of the records (linesum(), lib/records.sh): every field it reads below, the cycles
 # (DEPS) and the issues before their build (SEE) take of a line, and none other: a line's tail, review and token counts
 # were most of the bytes it read. A test line's times only as whether they are an object (untimed). The pick order
-# (upnext.jq) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
+# (upnext.py) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
 # slices are cards and the slices' dependsOn: without them the Board listed a slice of a plan not recorded as ready, which the pick does not take.
 # It reads a picked line's entry too: without it the Board's order did not tie a card picked again for an entry (retry
 # --fresh, then land-branch) to that entry, so an issue whose Depends on: line names the entry waited there for good. A landed line's filing too (landed(), DEPS).

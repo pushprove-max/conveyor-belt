@@ -331,6 +331,7 @@ laneturn() { # <urgent> [<lanes>]
   fi
   fx_in 'CONVEYOR_OVERLAP_CMD=${LANECMD:-$(asknone)}; cardrun() { echo "started: $2"; }
     ONLY='"${TURNONLY:-}"' asking=1 urgent='"$1"' red="" building=1 cap=2 left=5 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    if [ -n "$urgent" ]; then live() { echo "{\"cA\":{\"waits\":{\"on\":\"retry-5\"}}}"; }; fi
     declare -A mine=('"$m"'); stdb pickindex retried rewrite; turnpick; wait'
   kill "$a" $b 2>/dev/null
 }
@@ -395,7 +396,7 @@ t_lanesprobe() {
 # under the lock gave back a Tests page card due for its retry and so read one. Card 2 (test fixes, then GitHub issues)
 # then went to the test card, Card 3 started the release fix #7, and the check had judged the plain #5. The check now
 # reads the card due for its retry as given back: Card 2 starts it, and the check judges #7, the issue the pick starts.
-# Bug it catches too: the pick's plan (lib/pickplan.sh), outside the lock, read that card as it was, not given back, so
+# Bug it catches too: the pick's plan (lib/pickserver.sh), outside the lock, read that card as it was, not given back, so
 # its commit gave Card 2 to GitHub issues and started #5, which the check never judged. The loop's pick starts the
 # card on Card 2, and its lines move out after.
 t_lanesretry() {
@@ -523,8 +524,9 @@ t_lanefirstcount() {
     <(issue 7 2026-02-01 | jq -c '.title = "Flaky test: a.test.sh fails at random"'))"; : > "$ST/cards.jsonl"
   ctlset '.cap = 2 | .lanes = [["issue"], ["test"]]'
   local got
-  got=$(LANESHELD='[]' lanefn laneovl "$(cat "$ST/control.json")" '[]' "$(cat "$STUB/issues.json")" '' 2 | tail -n +2 | tr '\n' ' ')
-  [ "$got" = '5 7 ' ] || fail "laneovl ... 2 on #5 (issue), #8 (release), #6 (issue), #7 (test) with one issue and one test lane free gave '$got', not #5 and #7; $(cat "$T/$CASE/err")"
+  batch() { local answer; PICKBATCH=2 pickquery "$1" "" "$2" && jq -c .batch <<<"$answer"; }
+  got=$(lanefn batch "$(cat "$STUB/issues.json")" "$(cat "$ST/control.json")")
+  [ "$got" = '[5,7]' ] || fail "the server chose $got for one issue and one test lane: $(cat "$T/$CASE/err")"
 }
 
 # <command> [<arg>...] with each reading of the queue of cards with no GitHub issue (testpick() reads it with one
@@ -557,8 +559,8 @@ t_lanesdepsonce() {
   [ "$(pickline 'lane, testFile')" = '{"lane":2,"testFile":"a.test.sh"}' ] \
     || fail "b.test.sh waits on $d-12 (not landed), a.test.sh on $d-11 (landed): the pick took $(pickline 'lane, testFile'), not a.test.sh on Card 2; $(cat "$T/$CASE/err")"
   [ "$(wc -l < "$T/$CASE/reads")" = 1 ] || fail "one pick with the lanes narrow read the queue of cards with no GitHub issue $(wc -l < "$T/$CASE/reads") times, not once"
-  asks=$(grep -e "$d-1[1-5]" "$T/$CASE/asks")
-  [ "$asks" = "ask card $d-11 -- card $d-12 -- card $d-13" ] || fail "the pick asked for the cards the \`Depends on:\` lines name in these asks, not in one ask without the held card's $d-14 and the picked card's $d-15: $asks"
+  asks=$(grep -e "$d-1[1-5]" "$T/$CASE/asks" || :)
+  [ -z "$asks" ] || fail "the pick reread card dependencies outside the server: $asks"
 }
 # Bug it catches (#2096): with the lanes narrow and no GitHub issue queued, the same-file check read the queue of cards
 # with no GitHub issue for the lanes (lanequeue(), testpick()) before it knew that it had no issue to judge. Since
@@ -584,13 +586,13 @@ t_lanesovllive() {
   setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Fix it.\n\nDepends on: #9"') <(issue 8 2026-01-01) <(issue 9 2026-01-01))"; : > "$ST/cards.jsonl"
   ctlset '.cap = 2 | .lanes = [[], ["issue"]]'; heldline cA 8 1; heldline cB 9 1
   # The turn keeps its records (stdbkeeps, as run() does), then #9's card lands; its issue is still open.
-  # Each read of the issue queue (upread(), lib/pick.sh) is a line of $T/$CASE/reads.
+  # Count actual server questions after the landing.
   kept() { stdbkeeps; landed 9 | jq -c '.card = "cB"' >> "$ST/cards.jsonl"
-    eval "upread0() $(declare -f upread | tail -n +2)"; upread() { echo read >> "$T/$CASE/reads"; upread0 "$@"; }; "$@"; }
+    eval "pickquery0() $(declare -f pickquery | tail -n +2)"; pickquery() { echo read >> "$T/$CASE/reads"; pickquery0 "$@"; }; "$@"; }
   CONVEYOR_OVERLAP_CMD=$(asknone) LANESHELD='[1]' lanefn kept overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
   grep -q '^#5 ' "$T/$CASE/asked" \
     || fail "#9 landed after the turn kept its records: the same-file check did not judge #5 beside #8: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
-  # Bug it catches: laneovl() did not key its queue (upkey UPKEY), so lanequeue() read the issue queue again.
+  # A lane check must not read the queue twice.
   [ "$(wc -l < "$T/$CASE/reads")" = 1 ] || fail "the same-file check with the lanes narrow read the issue queue $(wc -l < "$T/$CASE/reads") times, not once"
   # #5 is judged against #8: the prompt's belt section shows #8, still on the belt.
   beltpart=$(sed -n '/^# The cards on the belt$/,$p' "$T/$CASE/asked")

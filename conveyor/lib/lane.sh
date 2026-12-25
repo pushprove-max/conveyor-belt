@@ -23,7 +23,7 @@ branchissue() { # <branch> <tip> [no area] [base]
 # you reads from it what the card was picked to land, branchon(), lib/snapshot.sh). Prints the card id. An issue with
 # an open card is refused: that card (in flight in the loop, or stopped mid-card) is building the same issue.
 # With <slice>, the card lands as that slice of a split (slicetake()), and its picked line names the slice's entry
-# (entry), as testpick()'s does: the pick (upnext.jq) counts the entry done once this card lands. Bug: with none, an
+# (entry), as testpick()'s does: the pick (upnext.py) counts the entry done once this card lands. Bug: with none, an
 # issue whose `Depends on:` line named a card the slice had before (given back by `retry --fresh`) waited with no end.
 # With <tip>, the line names the branch's commit the card lands (tip), which branchkepttip() reads.
 pickbranch() ( # <branch> <issue> <title> <main's commit> [<slice: its card id>] [<tip>]
@@ -77,7 +77,7 @@ offmain() { # <main's commit>
   printf '%s\n%s' "$miss" "$off"
 }
 # Of the card records on stdin (JSON lines), the landed commits of the cards with no GitHub issue that main ($BRANCH)
-# does not hold (offmain()): the pick (upread(), lib/pick.sh) and the Tests page's pick (testpick(), lib/testaction.sh)
+# does not hold (offmain()): the pick (upnext.py) and the Tests page's pick (testpick(), lib/testaction.sh)
 # count such a card not done. Main unread, or a read that fails: a status other than 0, and the caller reads none.
 offlanded() {
   local b

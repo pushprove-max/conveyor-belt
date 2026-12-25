@@ -243,7 +243,7 @@ askedfiled() { # <card> <issue>
 # The cards of the same work as <card> of GitHub issue <issue> (0 for none), <card> with them, one a line: for an issue,
 # each card of it since another card of it landed; else each card its entry of TACARDS was (tcentry(), lib/partwait.sh).
 # With no such entry (the trim of tcput(), lib/testaction.sh, dropped it, as it may while a landed card's filing step
-# has yet to block it), each card whose picked line names the same entry as the card's (tctake(), lib/pickplan.sh).
+# has yet to block it), each card whose picked line names the same entry as the card's (tctake(), lib/testaction.sh).
 # Bug: `retry <card>` of such a card filed only its own FILE answers' issues, not those of the cards before it.
 # For askedfiled() and askfiled(). Fails, with the cause on stdout, when the records do not read.
 askwork() { # <card> <issue>

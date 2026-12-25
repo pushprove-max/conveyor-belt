@@ -2,6 +2,21 @@
 # Case helpers for the case files that read the control record after an action, or set it: each file that uses one
 # sources this file.
 
+# The locked lane case asks for all kinds an open lane takes, including those absent from the queue.
+lanejq() { # <control record> <held lanes> <queued kinds or null>
+  PYTHONPATH="$SRC" python3 -S -c '
+import json, sys
+from pylib.snapshot.upnext import assignments, lanes
+ctl, held, queued, kinds, cap, maximum = map(json.loads, sys.argv[1:])
+slots = lanes(ctl, cap, maximum)
+free = [names for n, names in enumerate(slots, 1) if n not in held]
+of = assignments(ctl, slots, held, (queued or []) + [None])
+other = of.pop(None, None)
+take = [k for k in kinds if k in of or other]
+print(json.dumps(dict(of={k: of.get(k, other) for k in take}, take=take, narrow=any(free or slots))))
+' "$1" "$2" "$3" "$LANEKINDS" "$CAP0" "$LANESMAX"
+}
+
 # `control <action>`, then the record as it now stands (`control`, no action): an action prints only its one line. A
 # refused action keeps its exit code and stderr, and no record is read.
 ctlrec() { # <action> [arguments]

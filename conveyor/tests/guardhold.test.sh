@@ -77,9 +77,8 @@ t_guardleaders() {
   # The minute sample dropped the wait cause when the queue called it the usage guard.
   fx_in 'asked >/dev/null && sample 0 4 running; stdb ask samples'
   jq -se 'last.wait == {"10":"guard"}' "$T/$CASE/run.out" >/dev/null || fail "sample lost the reviewer guard wait"
-  fx_in 'GHPLAN=$T/$CASE/plan; mkdir -p "$GHPLAN/reads"; c=$(ctl); PICKPASS=plan planput ctl "$c"
-    planissue 10 "$c"'
-  grep -qxF '#10: held by the usage guard' "$T/$CASE/plan/failed" || fail "plan blamed a weekly guard that was off"
+  fx_in 'upnext "$(asked)" "" all | jq -r ".[] | select(.number == 10) | .rule"'
+  grep -qxF 'the usage guard' "$T/$CASE/run.out" || fail "the server blamed a weekly guard that was off"
 }
 
 # Clearing a burst while the weekly guard is on recorded the weekly reading against the wrong window.

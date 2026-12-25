@@ -103,7 +103,7 @@ t_lintcalledslice() {
     || fail "a split part whose parent names the policy file stopped for the yes: $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: the owner wrote a line above a split part's note; the pick reads the note on any line of the part's
-# own text (jq/upnext.jq splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
+# own text (upnext.py splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
 # parent #5, which names the policy file, and stopped for the yes.
 t_lintcalledsliceprose() {
   calledsetup 'body of 7' 'echo t1 >> .conveyor/lint-traps.sh' "$(issue 5 2026-01-01 | jq -c '.body = "Add a check to .conveyor/lint-traps.sh"')"
@@ -296,6 +296,8 @@ yesstop() {
     || fail "#7 did not stop for the yes to its change of .lintrc after one test run and a review: $(ran 1): $(st '"\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
   jq -c '.[0].body += "\n\nVisible change approved: o, 2026-01-03 (Board user o)"' "$STUB/issues.json" > "$STUB/issues.new" \
     && mv "$STUB/issues.new" "$STUB/issues.json" || fail "the approval line"
+  # Wait for the edited issue on the next pick. A stale pick blocks again and archives the retry's lint record.
+  rm "$ST/issues.json" || fail "could not clear the saved list from before the approval"
   loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
 }
 # The records of #7's card after the yes (`retry` takes the stopped card's lines out of the records): <step> <reason>,

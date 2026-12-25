@@ -375,7 +375,7 @@ followups() { # <card> <issue json> <review file>
   rel=$(unfencedkind "$2") || { echo "cannot read the parent issue's kind"; return 1; }
   n=$(jq -r .number <<<"$2") && from=$(fromtext "$n") && mapfile -t more < <(jq -r '.milestone.title // empty | "--milestone", .' <<<"$2") || { echo "cannot read the parent issue's milestone"; return 1; } # its area label is each follow-up's fa (filearea(), below); from names the parent's author (fromtext(), lib/paths.sh)
   # Issue 0's parent is the issue its card follows up, if any (--only takes its follow-ups). pn names it in a follow-up card: #<issue>, else the branch,
-  # else the card id (bug: "Review follow-up of #"); a follow-up issue keeps "Follow-up to #<n>" (#0 with no parent), the only form jq/upnext.jq and snapshot.sh read.
+  # else the card id (bug: "Review follow-up of #"); a follow-up issue keeps "Follow-up to #<n>" (#0 with no parent), the only form upnext.py and snapshot.sh read.
   [ "$n" != 0 ] || n=$(tcparent "$1"); pn=$(revparent "$1" "$n")
   rm -f "${3%.review}.fulow"; f=$(commitout "$3") || { echo "a finding about the landed commit's message could not be written to $cof"; return 1; }; mapfile -t found < <(printf '%s' "$f")
   rm -f "$fc" "$ofc"; [ "$(ctl 2>/dev/null | jq -r '.rules.followupissues' 2>/dev/null)" != false ] || nocard=1; [ -n "$nocard" ] || pn="#$n"

@@ -29,8 +29,6 @@ ovlcsetup() { # <answer>
 # the turn's shell.
 ovlcturns() { # <between> [<building>]
   fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $1"; }
-    # jqran normally reads the committed queue program. Exercise the worktree copy.
-    JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") || exit 1
     asking=1 urgent= red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 1: $?"; '"$1"'
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 2: $?"; wait'
@@ -47,18 +45,18 @@ ovlcadd() { # <id> <title> <time> [<fields>]
 # cQ's entry, as the check left it.
 ovlcentry() { jq -c '.cards[] | select(.id == "cQ") | {body, ovlDeps}' "$ST/testactions/cards.json"; }
 
-# With all free lanes open, overlap preloaded the queue and testpick parsed it again for the judge.
+# With all free lanes open, overlap preloaded the queue and pickentries parsed it again for the judge.
 t_ovlcardsreadonce() {
   ovlcsetup 'echo NONE'
   ovlcadd cF 'Review follow-up of #4' 2026-10-31T00:00:00Z '{"label":"Review follow-up of #4","labels":["conveyor-followup"]}'
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) || exit 1
     jq() {
-      if [ "${FUNCNAME[1]}" = testpick ] && [ "${!#}" = "$TACARDS" ]; then echo read >> "$STUB/reads"; fi
+      if [ "${FUNCNAME[1]}" = pickentries ] && [ "${!#}" = "$TACARDS" ]; then echo read >> "$STUB/reads"; fi
       command jq "$@"
     }
     LANESHELD="[1]" overlap "$is" "" "$c" 2'
   [ "$RC" = 0 ] && grep -qx 'cF Review follow-up of #4' "$STUB/asked" || fail "the judge missed cF: $(grep '^c' "$STUB/asked") $(cat "$T/$CASE/run.out")"
-  [ "$(cat "$STUB/reads")" = read ] || fail "testpick read the queue $(wc -l < "$STUB/reads") times with open lanes"
+  [ "$(cat "$STUB/reads")" = read ] || fail "pickentries read the queue $(wc -l < "$STUB/reads") times with open lanes"
 }
 
 # Bug it catches: the check read only GitHub issues, so cQ started beside OVB, which changes the same function, and the

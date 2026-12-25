@@ -125,7 +125,7 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
   local sl="its finding names"; [ $# = 1 ] || sl="its $# findings name"; [ "$fre" = $# ] || sl="$fre of its $# findings name"
   sl="was not held: $sl only files of that card's change: $frf"
   if [ -n "$nocard" ]; then
-    # It is filed once its parent's card has landed (landfile(), lib/cardland.sh); it names that card's id, as an issue waits on its parent's landed line (jq/upnext.jq).
+    # It is filed once its parent's card has landed (landfile(), lib/cardland.sh); it names that card's id, as an issue waits on its parent's landed line (upnext.py).
     # It has the area label the follow-up issue has (fa), so an area set to Never build holds it too.
     # It starts held, each one: its parent has landed, so its Depends on: line no longer stops a pick, and followups()
     # releases it (tcrel) only once every follow-up is filed. Bug: a pick took it while a later one was filed, and that

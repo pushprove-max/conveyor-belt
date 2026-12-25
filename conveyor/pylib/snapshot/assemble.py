@@ -189,7 +189,7 @@ def build(f, err):
 
 
 def guarded(f, c, iss, lines):
-    """upread()'s guarded: each open issue with seats of its own whose accounts are at the guard (cardheld())."""
+    """The server's guarded list: each open issue with seats of its own whose accounts are at the guard (cardheld())."""
     if (c.get("guard") or c.get("guard5h")) is None or not isinstance(c.get("cards"), dict):
         return []
     open_ = {tostring(x.get("number")) for x in iss}

@@ -2,7 +2,7 @@
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # The benefit hold of the pick (BENEFIT, jq: benefitwait; its rule NOBENEFIT and its place in the pick, lib/pick.sh),
 # the owner's yes that releases it (benefityes(), which lib/issues.sh runs for openissues()) and the fences the hold
-# reads (benefitmarked(), which lib/pick.sh runs for upread()). Each reads fixed shapes only: no wording, no typo fix
+# reads (benefitmarked()). Each reads fixed shapes only: no wording, no typo fix
 # and no risk named in a sentence is read, and an issue whose shape is not one of these stays held.
 # A claim (benefitclaim): a line of the text that starts `Benefit:` or `Guards:` and a space, outside a code fence,
 # and that says `Not measured` or `No live case` (in any case). An issue with a claim waits for the owner's yes
@@ -124,7 +124,7 @@ _benefityes_nohist() { # <space-separated issue numbers>
   done
   jq -cn --arg v "$viewer" --argjson rep "$entries" '{data: {viewer: {login: (if $v == "" then null else $v end)}, repository: ({owner: {login: null}} + $rep)}}'
 }
-# The code fences in the text the benefit hold reads (benefitwait, which upread() in lib/pick.sh gives the issues this
+# The code fences in the text the benefit hold reads (benefitwait, which benefitmarked() gives the issues this
 # way): each issue with a claim in its text (benefitclaims) gets benefitmarked, that text as unfenced()
 # (lib/issueform.sh, which runs pylib/fences.py, the one reader of code fences) marks it: \001 before each line
 # in a block, \002 before its opening fence, so no line there starts `Benefit:` or `Guards:`. Each line end is first

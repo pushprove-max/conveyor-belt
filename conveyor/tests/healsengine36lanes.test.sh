@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine (36), its review's findings on the lanes, each by a direct call of
-# the function that had the fault: the now pick (pickrun(), lib/pick.sh), the pick after a lower cap
+# the function that had the fault: the now pick (pick(), lib/pickserver.sh), the pick after a lower cap
 # (lanesame(), lib/cardlanes.sh) and the same-file check (overlap(), ovlqa(), lib/pick.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -22,7 +22,7 @@ h36redsetup() {
 # Both lanes are free, but a red-only plan would steal Card 1 from the ready issue.
 t_h36nowredpriority() {
   h36redsetup '[["issue","red"],["test"]]'
-  fx_in 'cd "$R" && NOWONLY=1 LANESHELD="[]" pick "" "" "$(asked)" "$(ctl)"'
+  fx_in 'cd "$R" && TURNBUILDING=0 pick "" "" "$(asked)" "$(ctl)"'
   jq -se '[.[] | select(.step == "picked") | [.issue, .lane]] == [[7, null]]' "$ST/cards.jsonl" > /dev/null \
     || fail "expected #7 without a lane ahead of the fix: $(cat "$ST/cards.jsonl")"
 }
@@ -34,7 +34,7 @@ t_h36nowredlane() {
   h36redsetup '[["issue"], ["red"]]'
   loop control now 8 > /dev/null || fail "control now 8 was refused"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'cd "$R" && NOWONLY=1 LANESHELD="[2]" pick "" "" "$(asked)" "$(ctl)" && NOWONLY=1 LANESHELD="[1]" pick "" "" "$(asked)" "$(ctl)"'
+  fx_in 'cd "$R" && LANESHELD="[2]" pick "" "" "$(asked)" "$(ctl)" && LANESHELD="[1]" pick "" "" "$(asked)" "$(ctl)"'
   [ "$(jq -sc '[.[] | select(.step == "picked") | {issue, lane, red: (.mainRed != null)}]' "$ST/cards.jsonl")" = '[{"issue":7,"lane":null,"red":false},{"issue":0,"lane":2,"red":true}]' ] \
     || fail "the now pick with Card 2 (fixes) held did not take #7, or with Card 2 free did not take the fix card on it (exit $RC): $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $(cat "$T/$CASE/run.out")"
 }

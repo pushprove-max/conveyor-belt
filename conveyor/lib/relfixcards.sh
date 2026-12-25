@@ -39,7 +39,7 @@ relfixopen() { # <version> <the run's record> <relfixkept()'s list>
 }
 # The issues of <issues json> but each one the pick holds until the owner releases it: not released (released,
 # lib/control.sh), and held: one the control record's held list has, whoever opened it (`control hold`), as the pick
-# reads it (upnext.jq), but one of <relfixkept()'s list>, a card this command filed held for the owner's yes, which
+# reads it (upnext.py), but one of <relfixkept()'s list>, a card this command filed held for the owner's yes, which
 # still names its files unless handHeld has it (the owner ran `control hold`, even before its first release);
 # or a new one (startSeen does not have it) opened by an outside contributor, or by a
 # collaborator while startCollaborator is not queue (heldnew(), OPENEDBY, lib/paths.sh). Who opened it is its

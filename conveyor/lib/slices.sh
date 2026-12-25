@@ -29,7 +29,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # first answer when the judge was asked twice)}, and model (the judge's) when
 # the judge was asked. Before the first slice is filed, the start line of the filing holds the plan: {split, cards
 # (whether the slices are cards with no GitHub issue)}. A card that stops after that and before its split line leaves
-# the plan unrecorded, and the pick holds its slices until each waits as it should (splitwait, upnext.jq). While the
+# the plan unrecorded, and the pick holds its slices until each waits as it should (splitwait, upnext.py). While the
 # rule is On and the issue's text is the plan's, the next card of the issue files the slices it lacks (splitmade()),
 # keeps those it filed, picked or not, where they are, and records the split as its own line with resumed, with no new
 # judge call. Else (the rule is Shadow, or the issue was edited) it ends the plan: it gives the issue back the slices'
@@ -326,7 +326,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       # stop (halt(), lib/runjobs.sh) leaves the card to finish from here: its slices are being filed. Its start line holds
       # the plan (the split and whether its slices are cards) before the first slice is filed, for splitplan(), on disk
       # (RECSYNC, append(), lib/records.sh: a line that is not ends the card). Bug: a power cut after a slice was
-      # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open. Again once they are filed, before the split line: a card given back leaves its plan unrecorded, which holds its slices until the issue's next card (jq/upnext.jq). Bug: #6 added as the first slice was filed let it build. The judge's usage (w) goes on a judge line then. Bug: it was on no line.
+      # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open. Again once they are filed, before the split line: a card given back leaves its plan unrecorded, which holds its slices until the issue's next card (upnext.py). Bug: #6 added as the first slice was filed let it build. The judge's usage (w) goes on a judge line then. Bug: it was on no line.
       w=''; [ -z "$use" ] || w=$(jq -c --arg m "$model" '{of: "split"} + del(.model) + (if $m != "" then {model: $m} else {} end)' <<<"$use") || w=''; depsback "$1" "$2" "$CARDS/$1" "$w" || return 1; x=''; [ -n "$res" ] || x=$(jq -c --arg sf "$sf" '{plan: {split: ., cards: ($sf == "splitcards")}}' <<<"$split")
       RECSYNC=1 began "$1" "$2" file "$x" || { made='' nums='the plan of the split could not be recorded'; }
       if [ -z "$made" ]; then :
@@ -615,7 +615,7 @@ JUDGELINE='{($k): .} + (if $m != "" and .verdict != "under" then {model: $m} els
 # issue that waits on an earlier slice the new ones replace is made to wait on the issue too (growwait()), those earlier
 # slices are closed (growclose()), then the slices are filed as follow-ups of the issue (splitfile(), held or
 # queued as the issue is, and each held when one it replaces was; an open issue that waited on one of those waits on
-# the new ones that take its files too, growafter(); a run limited by --only to the issue takes them too, jq/upnext.jq),
+# the new ones that take its files too, growafter(); a run limited by --only to the issue takes them too, upnext.py),
 # their files are put back to what HEAD has (a file the change added is removed), and one fix session (GROWFIX) makes
 # what is left work alone; the card then goes on to its review, unless open slices a stopped filing left take files of
 # what is left (growbeside(), lib/grow.sh): then it is blocked. Slices that cannot be filed, earlier slices that cannot

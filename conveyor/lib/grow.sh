@@ -24,7 +24,7 @@ PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | 
 # above them, and an issue that quotes a slice is not that slice. Bug: an open issue that quoted a grown slice in a code
 # block was taken for it, and closed; one that pasted a slice's note as indented code was held as that slice; a slice
 # whose owner indented its note under a line of text, or in a list item, lost its split hold. Here, not in lib/slices.sh: testpick() (lib/testaction.sh,
-# which sources this file) and the pick (jq/upnext.jq, through upread(), lib/pick.sh) read the notes too. An issue
+# which sources this file) and the pick (upnext.py) read the notes too. An issue
 # whose body has a slice note ("Follow-up of #") and no ownbody did not go through ownbodied(): an error, never a guess.
 BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | test("Follow-up of #"))
     then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/grow.sh)") else "" end
@@ -94,11 +94,11 @@ ghissues() { # <state> <fields> [gh issue list arguments]
 # A jq def on a list of card lines (the live and the retried records): unrecorded, {<card>: true} for each card whose
 # plan of a split (on the start line of its filing, splitcheck(), lib/slices.sh) no split line records, neither its own
 # nor that of a card that finished it (split.resumed), as splitplan() reads them. The slices such a card filed or made
-# wait until the parent's next card records the plan or ends it: splitwait (jq/upnext.jq) for issues, testpick()
+# wait until the parent's next card records the plan or ends it: splitwait (upnext.py) for issues, testpick()
 # (lib/testaction.sh) for cards with no GitHub issue. Bug: a card given back after it made its slices (depsback(),
 # lib/pick.sh) left its slice cards free to build while the parent waited on an open dependency. splitnote, on a line of
 # a body: {p: the parent, c: the card its split note names, null for a grown slice's note}, nothing for another line.
-# shellcheck disable=SC2034 # used in lib/pick.sh (upread()) and lib/testaction.sh (testpick())
+# shellcheck disable=SC2034 # used in lib/testaction.sh (testpick())
 SPLITUNREC=$SLICENOTE'def unrecorded: ([.[] | select(.step == "split") | .card, (.split.resumed? // empty) | strings] | map({key: ., value: true}) | from_entries) as $recorded
   | reduce (.[] | select(.step == "start" and .plan != null and (.card | type == "string")) | .card | select($recorded[.] | not)) as $c ({}; .[$c] = true);
   def splitnote: slicenote | {p, c: (if (.rest // "" | startswith("split #")) then .c else null end)};'

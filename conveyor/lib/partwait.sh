@@ -78,7 +78,7 @@ partfree() { # <the record's cards json> <the card lines read, one a line> [look
   printf '%s' "$f"
 }
 # A jq def: cardends, the last end line (landed, closed, blocked or pushed) of each card of the card lines on jq's
-# input, by card (tcfirst() and umbrellagate(), below; tcback(), lib/pickplan.sh); cardendsof($l), the same of the
+# input, by card (tcfirst() and umbrellagate(), below; tcback(), lib/testaction.sh); cardendsof($l), the same of the
 # card lines $l (splitflight(), below).
 CARDENDS='def cardendsof($l): [$l[] | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries;
   def cardends: cardendsof([inputs | fromjson? | objects]); '
@@ -160,7 +160,7 @@ tcparentskeep() { # <tcparents()'s record>
 }
 # parentdeps($s; f): the record's cards with their parent's lines: each entry without pdeps and punread, and a review
 # follow-up whose parent issue $s has a value for (by its number as text) with the fields f makes of that value. The
-# one rule of which entries take their parent's lines, for tcparents() above and tcback() (lib/pickplan.sh).
+# one rule of which entries take their parent's lines, for tcparents() above and tcback() (lib/testaction.sh).
 PARENTDEPS='def parentdeps($s; f): map(del(.pdeps, .punread) | (.parent | tostring) as $k
   | if ((.label | strings) // "" | startswith("Review follow-up of ")) and ($s | has($k)) then . + ($s[$k] | f) else . end); '
 # A review follow-up of issue #N fixes findings in the files that #N's cards changed, which a split part of #N changes

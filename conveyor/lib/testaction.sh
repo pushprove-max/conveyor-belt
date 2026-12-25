@@ -274,25 +274,25 @@ tcfree() { # <the record's cards json>
 # 0 for a card of no issue) that has not landed or ended as already done (TADONE): the card of that id, or the card now of the entry
 # that id is or was, and no issue (#N) that is open and has not landed, or still files its follow-ups (waitsof() and filingnow(), as upnext() reads it), and that has none of
 # its labels set to never build (rules.never). A review follow-up's body names its parent card so, so it waits for its parent to land; it also waits on each open issue its parent issue's `Depends on:` lines name, read at each pick (tcparents(), lib/partwait.sh). Any size: no split
-# check reads it (card()). A split part whose note names a card with a plan no split line records (unrecorded, SPLITUNREC in lib/grow.sh: a card given back as it filed, depsback(), lib/pick.sh) waits, as splitwait (jq/upnext.jq) holds such an issue. Bug: the first part built while its parent waited on an open dependency. It is picked as its own id the first time, under a new id after that. Its picked line has
+# check reads it (card()). A split part whose note names a card with a plan no split line records (unrecorded, SPLITUNREC in lib/grow.sh: a card given back as it filed, depsback(), lib/pick.sh) waits, as splitwait (upnext.py) holds such an issue. Bug: the first part built while its parent waited on an open dependency. It is picked as its own id the first time, under a new id after that. Its picked line has
 # the action's title and its test file (testFile), which the Board shows it by, and its entry's id (entry: the snapshot's queue.cards drops the entry a card started since the build took, commands/snapshot.sh). Beyond the cap (BEYOND, REDFILES: pick.sh redtests()), only a Foreman fix matching TAREDFIX, its line saying why (beyond). Prints "<card> 0 false", `wait` when
 # the machine holds it back, nothing when no card waits. With the lanes (pick(), lib/cardlanes.sh) only a card of a kind a free lane starts (LANETAKE), its line naming its kind and lane (LANEOF); asked to look only (TCPROBE), the kind of each ready card, picking none. A card whose lines left the card records (`retry <card id>`,
 # lib/issues.sh, or a stop of the loop, lib/run.sh) is given back: its entry is picked again, the card it was added
 # to was, so the new card starts from its kept work (resumeplan(), lib/card.sh). First, a card blocked the first time
 # is given back so, with no one asked (TCRETRY, lib/partwait.sh, on its blocked line; TACARDSHELD tells retry() this holds TACARDS.lock); blocked again, it stays blocked, for the owner in
 # Needs you (a card blocked only waiting on a shut sibling, in its entry's depBlocks, lib/partwait.sh, was no try). Not one stopped for the owner's yes, nor one whose session asks the owner or waits for the owner's decision (ASKSOWNER, NEEDSOWNER: ownerwait(), lib/donewhen.sh): each waits on the owner, not on a second try. With the records of
-# issue 0 unread, nothing is retried, nor outside the records' lock (LOCKHELD unset), as retry() rewrites the card records and a line another card adds meanwhile would be lost: a look (TCPROBE: overlap(), lib/pick.sh) reads each card due for its retry as given back, as the pick under the lock gives it back, so the same-file check judges the queue that pick reads; the pick's plan (PICKPASS, lib/pickplan.sh) reads it so too, its commit under the lock, which does not call this but takes the plan's reading (tcplanned(), lib/pickplan.sh), may pick it again, and tcback() moves its lines out after that commit; and only a card not picked yet is picked. A commit that lacked a GitHub read (ghmissed()) picks nothing: its answer is `again`, and the pick plans once more. A ready card's place in the control record's order (`control order`) is the first position that holds its id (its entry's id, card or a card given back, was), the issue it follows up (parent) or that issue's umbrella (its GitHub parent, or the umbrella it names); the ready cards with a place go first, lowest first, then the others, oldest first. Given the first ready issue (pick()) and that issue in the order as this reads it, only a card placed before the issue is picked. With NOWCARDS (the control record's now list, given by the now pick: pick(), lib/pick.sh), only a ready card whose entry it names (its id, card or a card given back) is picked. A picked card's names leave now, whichever pick took it (nowpicked(), lib/control.sh).
+# issue 0 unread, nothing is retried, nor outside the records' lock (LOCKHELD unset), as retry() rewrites the card records and a line another card adds meanwhile would be lost. A probe reads cards due for retry as given back. The loop uses pickbacks() for that reading and tcback() to move their lines after the pick.
 # A run limited by --only (ONLY, a json list of issues) takes only the cards that follow up one of them (parent: a review follow-up
 # or a split part), as it takes their issues': an issue it names grows to its GitHub parts (an open parent's, and each open issue whose umbrella it is) and the follow-ups of its cards, as
-# upnext() grows it (jq/upnext.jq), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part
-# is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. Under a pause (PAUSEONLY: pausepick(), lib/relfix.sh; pickrun(), lib/pick.sh, for a red release's fix cards) it gives back only the cards of its release limit (the notes card or a fix card, blocked on its first build) and blocks no part: the other cards wait. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (jq/upnext.jq). Start with the last start line that saw the slice open, or the first if none did (growgone()).
+# upnext() grows it (upnext.py), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part
+# is taken, as no follow-up issue is (upnext.py): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. Under a pause (PAUSEONLY: pick(), lib/pickserver.sh; pick(), lib/pickserver.sh, for a red release's fix cards) it gives back only the cards of its release limit (the notes card or a fix card, blocked on its first build) and blocks no part: the other cards wait. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (upnext.py). Start with the last start line that saw the slice open, or the first if none did (growgone()).
 # A grown slice ($gl) counts as a replacement only if it takes a file listed for the closed slice on that filing card's own start line.
 # A handoff ($nh) must name the closed slice and share a file with it across those start lines combined ($o). growresume() records the targets in to.
 # For older handoffs without to, growto() in lib/grow.sh finds the open slices filed in its place. A card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw), as growwait() and growafter() move the waits of GitHub issues only. Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open. The queue is read once a pick (pick(), lib/pick.sh): with TCKEEP set, this prints its reading (a key, the order, the record and the cards it can take, before the order's first ready issue and the lanes are applied), which pick() keeps in TCKEPT; a later call with the same key (upkey() of the issues, PAUSEONLY, the record and the control record as read then) reads TCKEPT, not the queue. TCKEPT ends with the pick.
 testpick() { # <the open issues json> [the first ready issue]
   local lock rec i k card have h=1 old fuoff never open at iss cards gone c far parts ord rl keep key='' rows dl look='' off
   [ -s "$TACARDS" ] || return 0
-  if [ "${PICKPASS:-}" = commit ] || { [ -z "${LOCKHELD:-}" ] && [ -n "${TCPROBE:-}${TCKEEP:-}" ]; }; then look=1; fi; tcbackfile || return 1 # a look, and the pick's plan and commit: each card due to be given back is read as given back; the commit asks for its give-backs after it (tcbackfile(), lib/pickplan.sh)
+  if [ -z "${LOCKHELD:-}" ] && [ -n "${TCPROBE:-}${TCKEEP:-}" ]; then look=1; fi
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && { { [ -n "${TCKEEP:-}" ] && [ -z "${LOCKHELD:-}${TCPROBE:-}" ]; } || flock "$lock"; } || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; } # the pick's plan writes nothing and takes no lock: its commit reads the record again
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
   c=$(ctl 2>/dev/null) || c=null
@@ -305,9 +305,7 @@ testpick() { # <the open issues json> [the first ready issue]
     # The unheld cards not picked yet are read as an issue is: the state of each issue of another repository their `Depends on:` lines name is asked now (farstates()), a review follow-up's parent issue's lines with its own (pdeps, punread: tcparents(), lib/partwait.sh); a card with a `Depends on:` line that is neither a list of #N nor one card id (baddeps, DEPS in lib/prompts.sh: `repo #12oops`, `#2 3`) is not picked, as such an issue is not; the record and its far states go to jq on its input, as Linux refuses an argument over 128 KiB. A card given back (card set, its lines gone) is picked again, so it is asked as one not picked yet is; one that landed is not picked again, so it is not asked. The ended list's lines (endedrecs(), lib/records.sh) count as the records': a card whose lines went to the archive ended, and is not given back; a parent card that landed so is landed.
     have=$(stdb ask issue cards 0 && echo && pickended) || h=0; rec=$(tcparents "$rec" "${1:-[]}" "$have") || { exec {lock}>&-; echo "conveyor: the review follow-ups' parent issues could not be read; the Tests page's cards wait" >&2; return 1; }
     tcparentskeep "$rec" # the parents' lines for the idle turn's check (pickfar(), lib/turns.sh)
-    far=$(farstates "$(printf '%s\n%s\n' "$rec" "$have" | jq -Rcn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
-      | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
-      | $r | map(if (.held | not) and $landed[.card // ""] == null then {body: ((.body // "") + "\n" + (.pdeps // ""))} else {} end)')") \
+    far=$(tcfar "$rec" "$have") \
       && rec=$(printf '%s\n%s\n' "$rec" "$far" | jq -cs 'transpose | map(.[0] + (.[1] | if .far then {far} else {} end))') \
       || { exec {lock}>&-; echo "conveyor: the issues of other repositories the Tests page's cards depend on could not be read; its cards wait" >&2; return 1; }
     cards=$(recs) && gone=$(pickretried) || { exec {lock}>&-; return 1; }
@@ -320,7 +318,7 @@ testpick() { # <the open issues json> [the first ready issue]
     mapfile -t dl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --argjson h "$h" "$DEPS"'input | fromjson as $r | ([inputs | fromjson? | objects | .card | strings] | INDEX(.)) as $have | [$r[] | select((.held | not) and (.card == null or ($h == 1 and $have[.card] == null))) | .body = (.body // "") + "\n" + (.pdeps // "") | carddeps[] | select(test("-[1-9][0-9]*$"))] | unique | map("card", ., "--") | .[:-1][]'); [ ${#dl[@]} = 0 ] || have+=$'\n'$(stdb ask "${dl[@]}" 2>/dev/null)
     declare -F offlanded >/dev/null || { exec {lock}>&-; echo "conveyor: the pick of the Tests page's cards needs offlanded() (lib/lane.sh), which this command did not load" >&2; return 1; }; off=$(offlanded <<<"$have") || off='' # off: read once, for partfree() and below
     [ "$h" = 0 ] || [ -n "${PAUSEONLY:-}" ] || [ -z "${LOCKHELD:-}$look" ] || { have=$(partfree "$rec" "$have" "$look" "$off"); [ -n "$look" ]; } || rec=$(partshut "$rec" "$have") # a card blocked on a shut sibling now done is given back; one waiting on a sibling still shut is blocked once, not picked (lib/partwait.sh); a look and the pick's passes read the first as given back, and block none (tcback())
-    # The cards it can take, as "<index> <place in the order, or null> <kind>" lines, in order; a review follow-up of an issue waits while a split part of that issue is in flight or can be taken now (splitwait(), lib/partwait.sh).The record and the lines go to jq on its input: Linux refuses an argument over 128 KiB. A landed commit of a card with no GitHub issue that main does not hold (off: offmain(), lib/lane.sh) is not done, as upnext() (lib/pick.sh), slicetake() and umbrellas() read it, so a card whose `Depends on:` names it waits (bug: with push off and defaultBranch set to a branch from before a split part landed, its sibling started). Main unread, or a read that fails: none. A command that did not load lib/lane.sh is refused, as upread() refuses it.
+    # The cards it can take, as "<index> <place in the order, or null> <kind>" lines, in order; a review follow-up of an issue waits while a split part of that issue is in flight or can be taken now (splitwait(), lib/partwait.sh).The record and the lines go to jq on its input: Linux refuses an argument over 128 KiB. A landed commit of a card with no GitHub issue that main does not hold (off: offmain(), lib/lane.sh) is not done, as upnext() (lib/pick.sh), slicetake() and umbrellas() read it, so a card whose `Depends on:` names it waits (bug: with push off and defaultBranch set to a branch from before a split part landed, its sibling started). Main unread, or a read that fails: none. A command that did not load lib/lane.sh is refused, as the pick needs the landing check.
     rows=$(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --argjson h "$h" --argjson only "${ONLY:-null}" --argjson rf "${REDFILES:-null}" --argjson rel "${RELONLY:-null}" --argjson fuoff "${fuoff:-false}" --argjson never "${never:-[]}" --argjson open "${open:-[]}" --argjson at "${at:-null}" --argjson parts "$parts" \
     --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$gone") --arg fu "$FOLLOWUP" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson ord "${ord:-[]}" --rawfile off <(printf '%s' "$off") \
     --slurpfile iss <(printf '%s' "$iss") --argjson ow "${PACKOWNERS:-[]}" "$DEPS$CARDKIND$BODYLINES$OPENEDBY$GROWSLICE$GROWTO$SPLITUNREC$SPLITWAIT$TALANDED$TADEPLANDED$TAREDFIX"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
@@ -343,9 +341,43 @@ testpick() { # <the open issues json> [the first ready issue]
   fi; [ -z "${TCKEEP:-}" ] || { [ -z "$key" ] || printf '%s\n' "$key" "$ord" "$rec" "$rows"; exec {lock}>&-; return 0; }
   rows=$(tcready "$rows" "$rec" "$ord" "${2:-}") || { exec {lock}>&-; return 0; }
   while read -r i k; do
-    [ -n "$i" ] || continue; [ -z "${TCPROBE:-}" ] || { [ "$TCPROBE" != id ] || printf 'c:%s ' "$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$rec")"; echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue # TCPROBE id: "c:<entry id> <kind>" (lanequeue(), lib/cardlanes.sh)
-    tctake "$rec" "$i" "$k" "$lock"; return # lib/pickplan.sh
+    [ -n "$i" ] || continue; [ -z "${TCPROBE:-}" ] || { [ "$TCPROBE" != id ] || printf 'c:%s ' "$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$rec")"; echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue
+    tctake "$rec" "$i" "$k" "$lock"; return
   done <<<"$rows"; exec {lock}>&-
+}
+tctake() { # <the record's cards json> <index> <kind> <lock>
+  local rec=$1 i=$2 k=$3 lock=$4 card l note entry
+  roomwait 0 || { exec {lock}>&-; echo wait; return 0; }
+  entry=$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$rec") && note=$(ovlnote "$entry") || { exec {lock}>&-; return 1; }
+  card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
+  if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ]; then card=$(tcfree "$rec"); fi
+  jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
+    && l=$(line "$card" 0 picked ok "$(jq -c --argjson note "$note" --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | $note + {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$(lockstamp "$l")" \
+    || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
+  exec {lock}>&-; nowpicked "$(jq -c --argjson i "$i" --arg c "$card" '.[$i] | [.id, .card, (.was // [])[], $c] | map(strings)' <<<"$rec")" "$card"; echo "$card 0 false"
+}
+upkey() { # <variable> <upnext()'s arguments>
+  printf -v "$1" '%s\n' "${ONLY:-}" "${RELONLY:-}" "${READ:-}" "${UPREC:-}" "${UPOLD:-}" "${3:-}" "${4:-}" "${5:-}" "$2"
+}
+tckept() { [ -n "$1" ] && [ "${TCKEPT%%$'\n'*}" = "$1" ] && printf '%s\n' "${TCKEPT#*$'\n'}"; } # <key>: the reading of the cards with no GitHub issue pick() keeps (TCKEPT, testpick()) less its key line, when its key is <key>; else false
+tcback() { # <keep: tcfirst()'s, a json list or null> [entries with parent dependencies]
+  local lock rec have c k l p
+  [ -s "$TACARDS" ] || return 0
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards due to be given back wait for a later pick" >&2; return 1; }
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(stdb ask issue cards 0) && have=$l$'\n'$(pickended) || { exec {lock}>&-; return 1; }
+  while read -r c k; do
+    [ -n "$c" ] || continue
+    if [ -z "$k" ]; then tcretry "$c"; elif DEPBACK=1 retry "$c" > /dev/null 2>&1; then partfreed "$c"; fi
+  done < <(printf '%s\n%s\n' "$rec" "$l" | jq -Rrn "$CARDENDS"'input | fromjson as $r | cardends as $end
+    | $r[] | (.depBlocks // []) as $d | (.was // [])[] | strings | select($end[.].step == "blocked") | if IN($d[]) then "\(.) dep" else . end')
+  [ -n "${ONLY:-}" ] || for c in $(tcfirst "$rec" "$have" "$1"); do tcretry "$c"; done
+  [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && pickended) && have=$(partfree "$rec" "$have") \
+    && { p=$(printf '%s\n%s\n' "$rec" "${2:-}" | jq -cen "$PARENTDEPS"'input as $r | input | arrays
+        | (map(objects | select(.pdeps != null or .punread != null) | {key: (.parent | tostring), value: ({pdeps, punread} | with_entries(select(.value != null)))}) | from_entries) as $s
+        | $r | parentdeps($s; .)' 2>/dev/null) \
+      || { p=$rec; echo "conveyor: the pick has no reading of the review follow-ups' parent issues; a follow-up that waits on a shut sibling by them is not blocked yet" >&2; }; } \
+    && partshut "$p" "$have" > /dev/null; }
+  exec {lock}>&-
 }
 # The rows of testpick()'s reading ("<index> <place in the order, or null> <kind>", of <the record's cards json>) that
 # may be picked, as "<index> <kind>" lines: given the order's first ready issue, only a card placed before it in <the
@@ -364,7 +396,7 @@ testcardwas() { # <card>
   [ -n "$1" ] && jq -r --arg c "$1" 'first(.cards[]? | select(.card == $c)) | (.was // [])[]' "$TACARDS" 2>/dev/null
 }
 # The issue a card with no GitHub issue follows up (its entry's parent: a review follow-up or a split part), 0 for any other card, one with no entry too
-# (bug: "Follow-up to # (", unread by jq/upnext.jq). A follow-up of such a card follows up that issue too, so its body names it, and its brief reads that issue's yes (inherit()).
+# (bug: "Follow-up to # (", unread by upnext.py). A follow-up of such a card follows up that issue too, so its body names it, and its brief reads that issue's yes (inherit()).
 tcparent() { # <card>
   [ -n "$1" ] && jq -r --arg c "$1" '(first(.cards[]? | select(.card == $c)) | .parent) // 0' "$TACARDS" 2>/dev/null || echo 0
 }

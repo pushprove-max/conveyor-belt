@@ -638,7 +638,7 @@ SAIDFILE=$(mktemp) || { echo "conveyor: a temporary file could not be made; noth
 [ -z "${CONVEYOR_RETRYYES:-}" ] || { packget owner.name RYOWNER && yesforms "$RYOWNER"; } \
   || { echo "conveyor: the pack's owner.name could not be read; nothing changed" >&2; rm -f "$SAIDFILE"; exit 1; }
 # The `Depends on:` line that holds the issue (cardbaddeps | badrule: DEPS, lib/prompts.sh), as the pick and the
-# snapshot's held list name it (jq/upnext.jq): an empty one among them. Read of GitHub before the lock, and said on
+# snapshot's held list name it (upnext.py): an empty one among them. Read of GitHub before the lock, and said on
 # stderr before the retry, whatever the retry does: a card given back is not picked while that line stands. A refusal
 # stays the last stderr line, the one the Board shows (dashboard_server_handler.py). Nothing when no such line holds
 # it, or the issue cannot be read. Bug (#2731): retry named a card's process, not that line. A retry that succeeds says
