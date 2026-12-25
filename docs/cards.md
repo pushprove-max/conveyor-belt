@@ -1053,7 +1053,8 @@ match makes a rule stricter, so it does not stop.
 
 A policy file that the card's issue names needs no yes. The issue names it when its body gives the file's path from
 the repository root as a whole word, outside a fenced code block. For a split part or a review follow-up, the body of
-the issue it comes from counts too, as you released it. The pack's `lint` field counts as named when one body
+the issue it comes from counts too, even after that issue closes. Conveyor uses the text you released. If you
+never released the issue, its text counts only if you opened it. The pack's `lint` field counts as named when one body
 names both `.conveyor/project.json` and the word `lint`. The card then goes on in each round, also when a fix round changes the
 file again, and its log gets the line `lint policy: called for by the issue: <files>`. If the change also holds a
 policy file that the issue does not name, the card stops, and the reason names only that file. A card with no issue,

@@ -102,6 +102,9 @@ ghresetsay() { # [<zone> [rest]]
 }
 # Keeps <ISO time> as GHLIMIT's until, written whole (a reader never sees half a file).
 ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$f" && mv -f "$f" "$GHLIMIT"; } # <ISO time>
+ghpicked() { # <issue> from the picked queue, including who opened it
+  [ -n "${CARDQUEUE:-}" ] && jq -ce --argjson n "$1" 'first(.[] | select(.number == $n and (.body | type) == "string"))' <<<"$CARDQUEUE"
+}
 # The issue a card's brief is built from (cardissueof(), lib/card.sh), with {number, title, body, labels, milestone} and
 # optional key (when non-empty): from the open issues the pick read (ISSUES, asked() in lib/issues.sh) when that list
 # holds its body, else from tracker_call get_issue for a non-GitHub tracker or from GitHub (gh issue view), error on
@@ -114,7 +117,7 @@ ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$
 ghissue() { # <issue> [fresh | queue | parent]
   local v f rc err a tt=github
   if [ -n "${CARDQUEUE:-}" ] && [[ ${2:-} =~ ^(parent)?$ ]]; then
-    jq -ce --argjson n "$1" 'first(.[] | select(.number == $n and (.body | type) == "string"))' <<<"$CARDQUEUE" && return 0
+    ghpicked "$1" && return 0
     [ "${2:-}" = parent ] || { echo "conveyor: cannot read #$1 from the picked queue" >&2; return 1; }
   fi
   [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone} + (if (.key | type) == "string" and .key != "" then {key} else {} end)' "$ISSUES" 2>/dev/null) \

@@ -737,14 +737,14 @@ wasfiled() { # <parent number> <follow-up issue number> <follow-up card>
 # Issue <n> as the owner approved its text (sliceget(), above, says how): fails when it cannot be read or is refused.
 ownedget() { # <issue number>
   local v source=fresh
-  [ -z "${CARDQUEUE:-}" ] || source=''
+  [ -z "${CARDQUEUE:-}" ] || source=parent
   v=$(ghissue "$1" "$source") && ownedtext "$1" "$v"
 }
 # <issue json> of issue <n>, read already, as the owner approved its text (sliceget() says how): fails when it is refused.
 ownedtext() { # <issue number> <issue json>
-  local v c a=$2; v=$(relbody "$1" "$2" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
+  local v c a; v=$(relbody "$1" "$2" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
     && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
-      || { { [ -n "${CARDQUEUE:-}" ] || a=$(relissue "$1" 2>/dev/null); } && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
+      || { a=$(ghpicked "$1" || relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
     && printf '%s\n' "$v"
 }
 # 0 when the records hold a split or grown line of #<n> that split it (its own card's change split for its size, too):
