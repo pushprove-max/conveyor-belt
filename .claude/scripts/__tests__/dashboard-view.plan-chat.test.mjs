@@ -160,9 +160,9 @@ test('Decisions rereads each pick and clear, focuses questions and keeps unsent 
     if (!same) assert.deepEqual(picks(w).at(-1), [plan.decisionNames[i], option || 'none', n + 1]);
     assert.deepEqual(pressed(w), option ? [option] : []);
   };
-  focus('2 Where should Clear filter go?', 1);
+  focus('#2 Where should Clear filter go?', 1);
   assert.match($(w, '#plan-opt-B').closest('.opt-card').textContent, /Leaves room for more cards.*Watch out for A filter can be easy to miss/);
-  focus('1 How long should a filter last?', 0);
+  focus('#1 How long should a filter last?', 0);
   await save('Option A Only this tab Recommended Clears when the tab closes. Watch out for No shared settings.', 0, 'A');
   assert.ok($(w, '#plan-send-choices').disabled);
   focus('Next Decision →', 1);
@@ -171,13 +171,13 @@ test('Decisions rereads each pick and clear, focuses questions and keeps unsent 
   const f = $(w, '#plan-dec-custom');
   assert.equal(f.maxLength, 800);
   f.value = 'Keep it visible.'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
-  focus('✓ How long should a filter last?', 0);
+  focus('#1 ✓ How long should a filter last?', 0);
   assert.equal($(w, '#plan-dec-custom').value, '');
   await save('Option B This device Keeps the filter after a restart. Watch out for Other users here see it.', 0, 'B');
-  focus('✓ Where should Clear filter go?', 1);
+  focus('#2 ✓ Where should Clear filter go?', 1);
   assert.equal($(w, '#plan-dec-custom').value, 'Keep it visible.');
   await save(menu.replace('menu', 'menu Chosen'), 1, 'B');
-  click('+ 4 More Paid run');
+  click('Get 4 more options Paid run');
   assert.match(barText(w), /Ask the planner for 4 more visual options of D2/);
   assert.match(barText(w), /Final cost unknown/);
   $(w, '#plan-cancel').click();
@@ -202,14 +202,14 @@ test('Quick picks target the visible decision and planner steps replace stale pr
   };
   assert.equal($(w, '.plan-head .issue-pill').textContent, 'Refining #42');
   titles.forEach((title, i) => {
-    click((i === 2 ? '3 ' : '✓ ') + title);
+    click(`#${i + 1} ` + (i === 2 ? '' : '✓ ') + title);
     assert.equal($(w, '#plan-question').textContent, title);
     assert.equal($(w, '.eyebrow').textContent, `DECISION ${i + 1} OF 5`);
   });
   click('View Plan →');
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
-  click('3 ' + titles[2]);
+  click('#3 ' + titles[2]);
   const d = decisions[2];
   w.plansReply = () => ({ ok: true, json: async () => [structuredClone(plan)] });
   for (const id of 'ABCD') {
@@ -223,7 +223,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
   const input = $(w, '#plan-dec-custom');
   input.value = 'Snooze one hour';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
-  for (const [label, message, ids] of [['Apply', /D3.*Option D.*Snooze one hour/, 'ABCD'], ['+ 4 More', /4 more visual options.*D3/, 'ABCDEFGH']]) {
+  for (const [label, message, ids] of [['Send note', /D3.*Option D.*Snooze one hour/, 'ABCD'], ['Get 4 more options', /4 more visual options.*D3/, 'ABCDEFGH']]) {
     click(`${label} Paid run`);
     w.nextRun = plan.run + 1;
     w.logReply = { events: [], cursor: plan.planRev, more: false };
@@ -737,6 +737,7 @@ test('Full size preview button opens a sandboxed modal without picking, blocks s
   assert.equal($(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe'), frameA, 'card iframe survives patch');
   assert.equal($(w, '#plan-opt-preview-modal'), modal, 'open modal survives poll');
   assert.equal($(w, '#plan-opt-zoom-A').disabled, false, 'Full size stays enabled while a run is in flight');
+  assert.ok($(w, '#plan-preview-choose').disabled, 'a live run locks Choose in an already open preview');
 
   const livePlan2 = make({ planRev: 3, state: 'running', run: 2, live: { kind: 'plan', run: 2, startedAt: '2026-12-08T05:01:00Z', usd: 0.2 } }, 'Files `v3`');
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([livePlan2]) });
@@ -786,6 +787,7 @@ test('Full size preview works in read-only mode and closes when the workspace di
   assert.equal(zoomA.disabled, false, 'read-only lock leaves Full size enabled');
   zoomA.click();
   assert.ok($(w, '#plan-opt-preview-modal'), 'Full size opens modal in read-only mode');
+  assert.ok($(w, '#plan-preview-choose').disabled, 'read-only preview cannot save a pick');
 
   // Navigating away disconnects the Plan workspace, closing and removing the modal.
   $(w, '#nav-live').click();

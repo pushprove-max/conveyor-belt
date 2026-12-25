@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule, cssAt } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -701,6 +701,13 @@ test('document paste attaches image items once on All Plans and leaves text and 
   assert.equal(paste([item], [file]), true);
   await settle(); await settle(); await settle();
   assert.equal(w.document.querySelectorAll('.plan-thumb img').length, 2);
+  // jsdom has no layout. Check that the small remove button and Brief get the phone rules.
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(700);
+  w.document.head.append(style);
+  const remove = w.getComputedStyle($(w, '.shot-remove'));
+  assert.deepEqual([remove.minWidth, remove.minHeight], ['44px', '44px']);
+  assert.equal(w.getComputedStyle($(w, '#plan-brief')).fontSize, '16px');
   $(w, '.saved-card .btn-primary').click();
   assert.equal(paste([item]), false);
 });

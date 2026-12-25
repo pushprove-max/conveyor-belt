@@ -25,6 +25,30 @@ async function page(plan) {
   $(w, '.saved-card .btn-primary').click();
   return w;
 }
+test('Full size skips missing previews and Choose saves the displayed option, not the opener', async () => {
+  const w = await page({ ...PLAN, decisionNames: ['store'], decisions: [{ id: 'D1', title: 'Store', options: [
+    { id: 'A', name: 'Files', visualHtml: '<b>Files</b>' }, { id: 'B', name: 'Table' },
+    { id: 'C', name: 'Cache', visualHtml: '<b>Cache</b>' },
+  ] }] });
+  $(w, '#plan-opt-zoom-A').click();
+  const dialog = $(w, 'dialog.opt-preview-modal[open]'), frame = dialog.querySelector('iframe');
+  const prev = $(w, '#plan-preview-prev'), next = $(w, '#plan-preview-next');
+  assert.ok(prev.disabled);
+  next.click();
+  assert.ok(next.disabled && frame.srcdoc.endsWith('<b>Cache</b>'));
+  assert.equal(frame.getAttribute('sandbox'), '');
+  prev.click();
+  assert.ok(frame.srcdoc.endsWith('<b>Files</b>'));
+  next.click();
+  const key = new w.KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true });
+  dialog.dispatchEvent(key);
+  assert.equal(key.defaultPrevented, false, 'shell navigation must ignore the preview');
+  assert.equal(w.planPosts.length, 0);
+  $(w, '#plan-preview-choose').click();
+  await settle();
+  assert.equal(dialog.isConnected, false);
+  assert.deepEqual(w.planPosts.map(({ body }) => [body.decision, body.option]), [['store', 'C']]);
+});
 test('run end refreshes the reply before the list changes without replacing the preview or losing typing', async () => {
   const w = await page({ ...PLAN, state: 'running', decisionNames: ['d1'],
     live: { kind: 'talk', run: PLAN.run, startedAt: new Date(T0).toISOString(), alive: true },
@@ -219,6 +243,8 @@ test('structural redraw on Decisions patches in place so unchanged preview ifram
   const frameA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
   const frameB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
   assert.ok(frameA && frameB, 'both preview iframes mounted');
+  $(w, '#plan-opt-zoom-B').click();
+  assert.equal($(w, '#plan-preview-choose').disabled, false);
 
   const mutations = [];
   const obs = new w.MutationObserver((recs) => mutations.push(...recs));
@@ -233,6 +259,7 @@ test('structural redraw on Decisions patches in place so unchanged preview ifram
   await settle(); await settle();
   mutations.push(...obs.takeRecords());
   obs.disconnect();
+  assert.ok($(w, '#plan-preview-choose').disabled, 'an old preview cannot save a replacement option after refresh');
 
   const reusedA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
   const updatedB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');

@@ -158,7 +158,7 @@
   function unsentText(unsent) {
     if (!unsent?.length) return '';
     const ids = unsent.map((u) => u.id).join(', '), one = unsent.length === 1;
-    return `This draft does not include your unsent ${one ? 'note' : 'notes'} on ${ids}. Cancel and click Apply or Send choices in Decisions first to send ${one ? 'it' : 'them'}.`;
+    return `This draft does not include your unsent ${one ? 'note' : 'notes'} on ${ids}. Cancel and use Customize then Send note or Send choices in Decisions first to send ${one ? 'it' : 'them'}.`;
   }
   function confirmDetail(h, ctx, repo, plan, a, file, api) {
     const fill = (tag, cls, text) => ctx.text.fill(h(tag, cls), text, '', new Set(), 'why');

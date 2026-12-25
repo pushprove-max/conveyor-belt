@@ -206,5 +206,11 @@
       b.setSelectionRange(saved.caret[1], saved.caret[2], saved.caret[3]);
     }
   }
-  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, holdActivity, captureFocus, restoreFocus };
+  function centerDecision(el) {
+    const active = el.querySelector('.plan-dec-rail [aria-current="step"]');
+    if (!active) return;
+    const rail = active.parentElement;
+    rail.scrollLeft = window.CT_SHELL.navLeft(rail.getBoundingClientRect(), active.getBoundingClientRect(), rail.scrollLeft);
+  }
+  window.PLAN_PATCH = { liveSigOf, patchLive, patchDecisionsInPlace, holdActivity, captureFocus, restoreFocus, centerDecision };
 })();

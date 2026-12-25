@@ -902,7 +902,7 @@
     const savedScroll = window.DASH_APP.holdScroll?.();
     bindPaste(null);
     const studio = studioEl(ctx, repo, dr, r, plan);
-    const previous = el.querySelector('[data-choice]'), comparison = studio.querySelector('[data-choice]');
+    const previous = el.querySelector('.compare-wrap'), comparison = studio.querySelector('.compare-wrap');
     const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
     const left = same && previous.scrollLeft;
     if (!patch.patchDecisionsInPlace(el, studio)) el.replaceChildren(studio);
@@ -913,6 +913,7 @@
     }
     restoreDrawer(); restoreIssues(); restoreActivity();
     if (same) comparison.scrollLeft = left;
+    patch.centerDecision(el);
     patch.restoreFocus(ctx, el, savedFocus);
     window.DASH_APP.putScroll?.(savedScroll);
     scrollBar(dr);

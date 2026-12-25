@@ -879,7 +879,7 @@
   // Before app.js's own keys (capture): 1 to 9 open the destinations, and app.js's 1 to 6 then do nothing. A modal or
   // a drawer stops them (parts/ct-overlays.js prevents the key's default before this runs).
   function onKey(e) {
-    if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || document.querySelector('dialog[open]')) return;
     const frame = byId('term-frame');
     if (cur.dest === 'terminal' && frame && (e.target === frame || document.activeElement === frame)) { e.stopPropagation(); return; }
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;

@@ -834,8 +834,8 @@ Keys on the page:
 
 The single-key shortcuts do nothing while you type in a field, while a modal or a drawer is open, or with Ctrl, Alt or
 Meta. Plan decision shortcuts (`Alt+1` to `Alt+8`, `ArrowLeft` and `ArrowRight`) also do nothing in a text field or
-while a modal, dialog or drawer is open. `⌘K` (or `Ctrl+K`) still opens the command palette from text fields and open
-overlays (unless a busy modal is running), and `Esc` closes an open modal, drawer or popover.
+while a modal, dialog or drawer is open. `⌘K` (or `Ctrl+K`) opens the command palette from text fields and overlays
+unless a native dialog is open or a modal is busy. `Esc` closes an open modal, drawer or popover.
 
 The **Up Next (build order)** section of **Held and queued issues** lists the issues that Conveyor builds next, in order. Under them is
 the group **Built, waiting for your PROD deploy**, with its count: the open issues labelled `awaiting-deploy`, which
@@ -1113,8 +1113,8 @@ On the right of the strip:
   project (or all projects) with an **Undo** toast, jump to **Push landed** on **Push & Checks** with focus on its
   confirm button (no push runs on one press), switch project scope, open a Foreman, Fast lane or Research lane
   terminal when terminals are enabled, open **Pulse** in a new tab, toggle the theme or density, or open **Account**.
-  Use `↑` and `↓` to move and `↵` to run. `⌘K` or `Ctrl+K` opens it from any place on the page, unless a busy modal
-  such as Bulk Optimize while filing is open.
+  Use `↑` and `↓` to move and `↵` to run. `⌘K` or `Ctrl+K` does nothing while a native dialog such as the full-size
+  preview is open or a modal such as Bulk Optimize is busy filing issues.
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
@@ -1128,8 +1128,8 @@ On the right of the strip:
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock), `/` (the Queue filter), `⌘K`, `t` (Dark or Light
-  theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note at the bottom right says what `t` or
-  `d` changed.
+  theme), `d` (Comfortable or Compact density), `?` (this list) and `Esc`. A note says what `t` or `d` changed.
+  It appears at the top right while the decision dock is visible and at the bottom right otherwise.
 
 On a narrower desktop window, the top destinations use tighter spacing, scroll sideways when they overflow, and fade on each edge that has hidden items.
 At 1380 pixels wide or less, **Show** gives only the project's name, and **Machine Pulse** gives only the machine's state (click it for the rest).
@@ -1162,7 +1162,7 @@ destination.
 
 One popover, modal or drawer shows at a time: the one you open closes the one before it. While a modal or a drawer
 is open, `Tab` stays in it, the page behind it does not take a click, and the single-key shortcuts do nothing. `⌘K`
-(or `Ctrl+K`) still opens the command palette unless the open modal is busy. A popover
+(or `Ctrl+K`) opens the command palette unless a native dialog is open or a modal is busy. A popover
 under a button of the strip does not do this. `Esc` closes what is open (unless it is busy), and the focus goes back
 to the button that opened it. When you open an overlay from inside one that it replaces, `Esc` sends the focus back to
 the button that opened the earlier overlay. For example, when you open **Live Activity** from the Card Inspector's
@@ -1376,7 +1376,7 @@ the cards. Through a Claude proxy, the planner uses the builder's account, and t
 The build machine sets the spending cap. Late costs can exceed it.
 
 Check the Planner and the screenshots. Click **Start Planning →** (or press Cmd+Enter or Ctrl+Enter in the brief) to send the plan brief and images and start a paid run.
-Each button that runs a model shows a cost cue: **Start Planning →**, **Apply**, **+ 4 More**, **Send choices**, **Send reply**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
+Each button that runs a model shows a cost cue: **Start Planning →**, **Send note**, **Get 4 more options**, **Send choices**, **Send reply**, **Draft Plan →**, **Draft Plan & Issues**, **Re-draft**, **Re-draft with N accepted findings**, **Draft again**, **Revise plan**, **Ask the planner to send it again**, **Retry last turn** and **Run Optional Review**. On planner actions, the cue shows the plan's estimated run cost, such as `~$0.08`, when the plan has priced planner runs on the selected Planner seat. On **Run Optional Review**, it shows the build machine's estimated review cost for the selected reviewer seat when that seat has priced reviews. Otherwise the cue shows **Paid run**. Free actions show no cost cue.
 
 The Board keeps **Start Planning →** off while the plan brief is blank, and refuses a plan brief over the limit. The refusal tells you how many
 characters to cut. When you clear the plan brief or leave it blank, the Board highlights the brief box and shows an error beside **Start Planning →**. After a start, the plan brief is empty again, unless you changed it while the start was sent: then it keeps your text.
@@ -1436,7 +1436,7 @@ Open **Earlier conversation** to read previous turns. Type in **Reply to the pla
 or press Cmd+Enter or Ctrl+Enter. Click **Confirm and run** to start the paid turn.
 If the host refuses the reply or the request fails, your text stays in the box.
 
-Click a question to open it. A check mark means you picked an option.
+Scroll the row of numbered questions and click a title to open it. A check mark means you picked an option.
 If the planner gives a category, its label appears in gray below the question.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
 It does not count as decided.
@@ -1448,6 +1448,7 @@ In a narrow window, the cards and each card's tradeoffs form one column. A card 
 The preview uses the Board’s light or dark theme and keeps the styles the planner supplied.
 Cards with a supplied visual preview show a **Full size** button in the corner of the preview.
 Click **Full size** to open the preview in a large modal without changing your pick. It stays available in read-only mode and while a run is active.
+Use **Previous** and **Next** to see the other full-size previews for this decision. **Choose** saves the option on display when you can make a pick.
 Choose **Close**, press `Esc`, or click outside the modal to close it and return focus to that card's **Full size** button.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
 The blue **Recommended** label marks the planner's suggestion. Only your pick has a green column.
@@ -1465,8 +1466,8 @@ On narrow screens the buttons wrap to the next line. Use **1. Brief** above the 
 If the host refuses the pick, the highlight reverts and the bar shows the reason.
 If a draft exists, changing a pick or typing a note marks the draft stale. If a review exists, it marks the review stale. A new plan with no draft or review shows no stale warning.
 
-To tweak a decision, type up to 800 characters in the bottom dock. Click **Apply** (or press Cmd+Enter or Ctrl+Enter) and confirm to send a paid planner turn for that decision. **Apply** works with or without a chosen option.
-**+ 4 More** carries a dashed amber cost cue and asks the planner for four more visual options after you confirm, up to eight in all.
+To change a decision, open **Customize** and type up to 800 characters in the bottom dock. Click **Send note** (or press Cmd+Enter or Ctrl+Enter) and confirm to send a paid planner turn for that decision. **Send note** works with or without a chosen option.
+**Get 4 more options** asks the planner for four more visual options after you confirm, up to eight in all.
 Point to the button to see the paid-run notice and the mean cost of the plan's runs so far when a run has a price.
 Click **← Previous** to return to the previous question. It stays disabled on the first question.
 Click **Next Decision →** to open the next question. It uses neutral styling until the current decision has a pick, then turns green. On the last question, **View Plan →** opens **3. Draft & Review** without starting a draft. When an idle plan has all picks saved, no draft and budget left, the button says **Draft Plan →**. Click it to open **3. Draft & Review** and confirm the first draft.
@@ -1494,7 +1495,7 @@ if the answer is unreadable and you have not saved an edit since. After an edit 
 If the planner gave no answer to a draft request, it resumes that request.
 If a draft already exists, **Re-draft Plan & Issues** and **Re-draft** do the same.
 While a non-draft turn has no answer, those draft buttons stay off with "Retry the unanswered turn first."
-If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and click **Apply** or **Send choices** in **Decisions** first to send it.
+If a decision has an unsent customization note, the confirmation warns you, and **Revise plan** asks you to confirm too. Cancel and use **Customize** then **Send note** or **Send choices** in **Decisions** first to send it.
 While a draft runs, the running bar reports that the planner is drafting the plan and issues, and **Implementation Tasks** shows that the draft is running.
 The draft shows your attached screenshots, settled decisions and numbered tasks.
 Click any row under **Settled Decisions** to open that decision directly in **Decisions**.
@@ -1529,7 +1530,7 @@ marks the finding **Accepted**. Accepting a finding marks the round stale, but t
 checkboxes, **Accept finding** and **Dismiss** buttons until you change the plan, a decision, a mockup or a note.
 The drawer keeps its scroll position after an accept. Click **Reopen** on an accepted, dismissed or deferred
 finding to take back your decision while the round still takes changes. If you clear an unsent decision note,
-the finding controls return unless another change still blocks them. If you clear a note while **Apply** waits
+the finding controls return unless another change still blocks them. If you clear a note while **Send note** waits
 for a reply, the review still becomes stale when the planner takes the note.
 
 Each open finding has a checkbox before its title. A bar stays at the top of the drawer while the findings scroll,
