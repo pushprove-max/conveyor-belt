@@ -46,11 +46,11 @@ t_laneskinds() {
 }
 
 # Bug: a free lane took a card its kinds do not name, or one of a later kind in its order while one of its first was
-# queued. laneplan() is called with the record, the lanes held and the kinds queued, as the pick calls it.
-t_laneplan() {
+# queued. lanejq calls assignments() in conveyor/pylib/snapshot/upnext.py with the held lanes and queued kinds.
+t_laneassignments() {
   eval "$(grep '^LANE' "$SRC/lib/control.sh")"; export CAP0=6; . "$SRC/lib/cardlanes.sh" # CAP0: the seed's cap, read by lanejq()
   local r rec
-  lplan() { r=$(lanejq "$1" "$2" "$3" | jq -c "$4") || fail "laneplan failed for $1 $2 $3"; }
+  lplan() { r=$(lanejq "$1" "$2" "$3" | jq -c "$4") || fail "lanejq failed for $1 $2 $3"; }
   rec='{"cap":3,"lanes":[[],["test","red"]]}'
   # A kind a lane names starts there, not on the open lane 1; the lane's first kind queued goes before its second.
   lplan "$rec" '[]' '["issue","red","test"]' '[.of.test, .of.red, .of.issue, .take]'
@@ -322,7 +322,7 @@ t_lanesredpushed() {
 laneturn() { # <urgent> [<lanes>]
   local a b='' m lanes=${2:-'[["issue"], ["test"]]'}
   ctlset ".cap = 2 | .lanes = $lanes"; heldline cA 9 1; heldline c20261101T000000-p-5 5 1 "$ST/retried.jsonl"
-  sleep 60 & a=$! # sleep: a live process stands in for cA (lanestaken() asks kill -0); it is killed, not waited on
+  sleep 60 & a=$! # sleep: a live cA keeps lane 1 held for assignments(); it is killed, not waited on
   m="['$a']='cA 9'"
   if [ -n "${LANDING:-}" ]; then
     heldline cC 8 2; mkdir -p "$T/$CASE/cards" && echo land > "$T/$CASE/cards/cC.nocap"

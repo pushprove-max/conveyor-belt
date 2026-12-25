@@ -727,7 +727,6 @@ class Daemon(Folder):
             ("revivefiling", (), None, ["filing\t4\t41\tpast"]),
             ("filingopen", ("filing",), None, ["true"]),
             ("cardsother", (), None, ["c1\t1\t22\tadopted", "split\t3\t31\tthen"]),
-            ("lanestaken", ("split", "c1"), None, ["[2,3]"]),
             ("owed", (), None, ["done 5 bbb"]),
             ("checkheld", ("bbb", "ran ", "all: ", "true", "true"), None, ["true"]),
             ("checkheld", ("bbb", "ran ", "all: ", "true", "false"), None, ["false"]),

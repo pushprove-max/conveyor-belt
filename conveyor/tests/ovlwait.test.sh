@@ -93,7 +93,7 @@ t_ovlwaitblocked() {
     fail "cQ should start without crediting blocked $id: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
 }
 
-# Before the now pick can start, the check must omit that card. A refused parent wait must log started.
+# The now card must start before any check. The next check must log started for a refused parent wait.
 t_ovlqueuednow() {
   local id=c20261101T000001-p-0
   setup "[$(issue 5 2000-01-01T00:00:00Z P1)]"
@@ -104,7 +104,12 @@ cR 2026-11-01T00:00:03Z"
   local file=$ST/testactions/cards.json
   jq '.cards[1] += {parent:5, label:"Split part of #5"}' "$file" > "$file.new" && mv "$file.new" "$file" || fail "cannot set cQ's parent"
   loop control now "$id" >/dev/null || fail "control now $id was refused"
-  export CONVEYOR_OVERLAP_CMD="printf '%s\n' 'cQ DEPENDS #5: pick.sh' 'cR DEPENDS #5: pick.sh' 'cQ OUTCOME none: distinct' 'cR OUTCOME none: distinct'"
+  export CONVEYOR_OVERLAP_CMD="cat > \"$STUB/asked\"; printf '%s\n' 'cQ DEPENDS #5: pick.sh' 'cR DEPENDS #5: pick.sh' 'cQ OUTCOME none: distinct' 'cR OUTCOME none: distinct'"
+  ovlcheck
+  [ ! -e "$STUB/asked" ] || fail "the same-file check ran before $id started"
+  fx_in 'cd "$R" && is=$(asked) && pick "" "" "$is"'
+  [ "$RC" = 0 ] && jq -es --arg id "$id" '.[-1] | .step == "picked" and .entry == $id' "$ST/cards.jsonl" >/dev/null ||
+    fail "the now card $id did not start: $(cat "$T/$CASE/run.out")"
   ovlcheck
   jq -e '.queuedCards == ["cQ","cR"] and [.verdicts[].did] == ["started","waits"]' "$ST/overlap.jsonl" >/dev/null ||
     fail "the check judged $id or logged an unapplied wait: $(cat "$ST/overlap.jsonl")"

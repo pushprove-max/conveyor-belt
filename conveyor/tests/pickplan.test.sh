@@ -501,7 +501,7 @@ t_pickplanpausefix() {
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
   loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
   heldline cB 9 1
-  sleep 60 & local b=$! # sleep: a live process stands in for cB on lane 1 (lanestaken() asks kill -0); it is killed, not waited on
+  sleep 60 & local b=$! # sleep: a live cB keeps lane 1 held for assignments(); it is killed, not waited on
   fx_in "$PPTURN"'turnask > /dev/null 2>&1; echo "asked: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}")"; cardrun() { :; }; mine['"$b"']="cB 9"
     CONVEYOR_OVERLAP_CMD=$(asknone) building=1 red="" turnpick; wait; for h in "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
   kill "$b"

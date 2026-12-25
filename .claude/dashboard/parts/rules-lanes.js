@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules tab's lanes, in the Capacity set under Cards at once: each card at once is a lane, and a lane names the
 // kinds of card it may start, in order (1 starts first); a lane with no kinds is open and runs every kind. Under the
-// lanes, the queue now in pick order, with where each card would start. The rule is the engine's (laneplan(),
-// conveyor/lib/cardlanes.sh, which pick() follows), worked out here from the snapshot's queue (queue.red, queue.cards
+// lanes, the queue now in pick order, with where each card would start. The rule is the engine's (assignments(),
+// conveyor/pylib/snapshot/upnext.py), worked out here from the snapshot's queue (queue.red, queue.cards
 // and queue.order, each with its cardKind), the lanes the cards on the belt hold (lanesHeld) and how many cards are on
 // it (building): no engine call. Each change sends `control lanes` at once, with its Undo.
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads it before
