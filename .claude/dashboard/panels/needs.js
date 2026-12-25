@@ -228,7 +228,10 @@ window.DASH_APP.panel({
   rows: 5, // the step of its blocked list (ctx.more)
   // The Overview tab's count ("Overview · 4"): the cards stopped for the owner (held, waiting, blocked or asking a decision), as the head's Needs you tile counts
   // them (head.js), so the two never disagree, with one for each project's item of issues from others (openedRepos).
-  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length + OWN.asks(d).length + OWN.heldCards(d).length + openedRepos(d).length : 0),
+  attention: (d) => {
+    const stopped = window.DASH_APP.stoppedOf(d);
+    return stopped ? stopped.length + openedRepos(d).length : 0;
+  },
   count(d) {
     return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },

@@ -108,6 +108,8 @@ def idlerow(v, held=()):
         names = ", ".join(held)
         text = PAUSEDHELD.format(n, len(held), names) if n else HELD.format(len(held), names)
     waiting = len(each(g(v, "needsYou", "heldCards"), optional=True))
+    # Covered issues still count through open.held below.
+    waiting += sum(1 for row in each(g(v, "needsYou", "covered"), optional=True) if g(row, "card"))
     for issue in each(g(v, "open", "held"), optional=True):
         reasons = each(g(issue, "reasons"), optional=True)
         # Exclude a split umbrella even when heldwhy still shows an owner hold from before the split: the idle total

@@ -68,6 +68,7 @@ NOW = calendar.timegm((2026, 12, 3, 10, 0, 0))  # two hours after T: past each w
 H = {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "unpushed": [], "time": "2026-12-03T09:00:00Z",
      "pushFailingSince": None}
 CARD = {"card": "c1", "issue": 7, "since": T, "step": "build"}
+COVERED = {"card": "cQ", "title": "t", "reason": "Already done", "sha": "abc123"}
 REL = {"kind": "release", "version": "1.0.0", "step": "release-prep", "state": "failed", "since": T,
        "fixes": [{"issue": 9, "state": "landed"}]}
 
@@ -147,6 +148,7 @@ PROBLEM = (
     ("unserved:x\t", snap(queue={"next": [], "unserved": [{"kind": "x", "count": 1}]})),
     ("pipeline:7\t", snap(needsYou={"pipeline": [{"issue": 7, "title": "t"}]})),
     ("heldCards:c1\theld card, not released", snap(needsYou={"heldCards": [{"card": "c1", "title": "t"}]})),
+    ("covered:cQ\tcovered", snap(needsYou={"heldCards": [], "covered": [COVERED]})),
     ("farDeps:7:o/r#1\t", snap(needsYou={"farDeps": [{"issue": 7, "ref": "o/r#1", "reason": "r"}]})),
     ("shutDeps:7\t", snap(needsYou={"shutDeps": [{"issue": 7, "reason": "r"}]})),
     ("whole:7\t", snap(needsYou={"whole": [{"issue": 7, "title": "The whole-feature review of #7 did not run: r"}]})),
@@ -177,6 +179,14 @@ ARGS = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "
 
 
 class Idle(unittest.TestCase):
+    def test_idle_counts_a_covered_card_once_and_does_not_recount_a_held_issue(self):
+        needs = {"heldCards": [], "covered": [COVERED]}
+        self.assertEqual(idle.idleline(snap(needsYou=needs)), idle.IDLETEXT + "; 1 held card(s) waiting for release")
+        both = {"heldCards": [], "covered": [COVERED, {"issue": 5}]}
+        held = [{"issue": 5, "reasons": [{"kind": "you"}]}]
+        self.assertEqual(idle.idleline(snap(needsYou=both, open={"held": held})),
+                         idle.IDLETEXT + "; 2 held card(s) waiting for release")
+
     def test_idle_counts_only_cards_and_issues_waiting_for_owner_release(self):
         from pylib.foreman import idle_fresh
         issues = [{"issue": 7, "reasons": [{"kind": "you"}]}, {"issue": 8, "reasons": [{"kind": "split"}]}]

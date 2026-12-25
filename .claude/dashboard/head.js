@@ -243,6 +243,13 @@
   window.DASH_APP.asksOf = asksOf;
   const heldCardsOf = (d) => (Array.isArray(d.entries?.heldCards) ? d.entries.heldCards.filter((x) => x && typeof x.card === 'string' && x.card) : []);
   window.DASH_APP.heldCardsOf = heldCardsOf;
+  const stoppedOf = (d) => {
+    const c = d?.cards;
+    if (!Array.isArray(c?.waiting) || !Array.isArray(c.blocked)) return null;
+    const covered = Array.isArray(d.entries?.covered) ? d.entries.covered.filter((x) => x && typeof x === 'object') : [];
+    return c.waiting.concat(c.blocked, asksOf(d), heldCardsOf(d), covered);
+  };
+  window.DASH_APP.stoppedOf = stoppedOf;
   window.DASH_APP.head({
     label: 'At a glance',
     // set(read): the state the host took the machine to, while the state read is still the one it was sent in, or null
@@ -315,7 +322,7 @@
           // With one item a project of the held issues a collaborator or someone outside opened (cards.opened), as
           // the Needs you panel shows them.
           const asks = c && Array.isArray(c.opened) ? Array.from(new Set(c.opened.filter((x) => x && typeof x.repo === 'string').map((x) => x.repo))) : [];
-          const stopped = c && Array.isArray(c.waiting) && Array.isArray(c.blocked) ? c.waiting.concat(c.blocked, asksOf({ cards: c }), heldCardsOf(part('needs'))) : null;
+          const stopped = stoppedOf(part('needs'));
           const cards = stopped === null ? null : stopped.length;
           const k = cards === null ? null : cards + asks.length;
           const repos = part('board') && Array.isArray(part('board').repos) ? part('board').repos : [];
