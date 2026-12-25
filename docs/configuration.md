@@ -2068,6 +2068,11 @@ secrets.
 - Output flow control: 16 KiB binary frames, pause PTY reads at 256 KiB unacknowledged, resume at 64 KiB, detach after
   30 seconds stalled.
 
+For live sessions, `GET /api/terms` reports `agentState` (`idle`, `working` or `waiting`) when activity is known.
+When `agentSource` is `hook`, the response can include `agentUpdatedAt` in UTC and `agentDetail` (`permission`,
+`question`, `auth` or `prompt`). For a shell without a current hook state, `agentSource` is `shell`. The shell
+is idle at its own prompt and working while it runs a command. Exited sessions have no activity fields.
+
 ### The conveyor-term service
 
 Terminal sessions run inside a dedicated per-user foreground `tmux` service named `conveyor-term`

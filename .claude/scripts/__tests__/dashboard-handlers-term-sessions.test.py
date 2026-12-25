@@ -484,10 +484,11 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         tmux_ok('set-option', '-t', '=dead-one:', 'remain-on-exit', 'on')
         tmux_ok('respawn-pane', '-k', '-t', '=dead-one:', 'true')
         tmux_ok('set-option', '-t', '=mixed-panes:', 'remain-on-exit', 'on')
-        tmux_ok('split-window', '-d', '-t', '=mixed-panes:', 'true')
+        # A dead active pane must not hide the live sibling's hook state.
+        tmux_ok('split-window', '-t', '=mixed-panes:', 'true')
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
-            dead_out = tmux_ok('list-panes', '-a', '-F', '#{session_name} #{pane_dead}').stdout.splitlines()
+            dead_out = tmux_ok('list-sessions', '-F', '#{session_name} #{pane_dead}').stdout.splitlines()
             dead_set = {line for line in dead_out if line.endswith(' 1')}
             if 'dead-one 1' in dead_set and 'mixed-panes 1' in dead_set:
                 break
@@ -495,8 +496,19 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
         self.assertIn('dead-one 1', dead_set)
         self.assertIn('mixed-panes 1', dead_set)
 
+        # A dead session must not retain a hook badge, and arbitrary detail must never reach the client.
+        for name, detail in (('live-old', 'permission'), ('live-a', 'private text'),
+                             ('mixed-panes', 'permission'), ('dead-one', 'auth')):
+            tmux_ok('set-option', '-t', f'={name}:', '@conveyor_agent_state', 'waiting', ';',
+                    'set-option', '-t', f'={name}:', '@conveyor_agent_detail', detail, ';',
+                    'set-option', '-t', f'={name}:', '@conveyor_agent_at', '1700000000')
+
         # GET /api/terms reports dead/exitStatus and history captures dead-pane output (including visible lines).
         sessions_before = {s['id']: s for s in dh.get('/api/terms', jar).json()['sessions']}
+        hook = {'agentState': 'waiting', 'agentSource': 'hook', 'agentUpdatedAt': '2023-11-14T22:13:20Z'}
+        permission = dict(hook, agentDetail='permission')
+        for name, expected in (('live-old', permission), ('mixed-panes', permission), ('live-a', hook), ('dead-one', {})):
+            self.assertEqual({k: v for k, v in sessions_before[name].items() if k.startswith('agent')}, expected, name)
         self.assertEqual((sessions_before['dead-one']['dead'], sessions_before['dead-one']['exitStatus']), (True, 0))
         self.assertEqual((sessions_before['live-old']['dead'], sessions_before['live-old']['exitStatus']), (False, None))
         dead_hist = dh.get('/api/terms/dead-one/history', jar)

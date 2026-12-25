@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Terminal activity rules with fixed tmux and observation times."""
+import unittest
+
+from dashboard_handlers import ds
+
+
+class TerminalState(unittest.TestCase):
+    def test_only_recent_visible_prompts_after_three_quiet_seconds_can_interrupt_work(self):
+        def observe(screen, now=103, state='working'):
+            return ds.term_agent_state('foreman', state, '', '99', 'cli', '100', screen=screen, now=now)
+
+        self.assertEqual(observe('Esc to cancel', 102.99)['agentState'], 'working')
+        self.assertEqual(observe('Thinking…\nWhich file?')['agentState'], 'working')
+        self.assertEqual(observe('Allow once\n' + 'Thinking…\n' * 12)['agentState'], 'working')
+        self.assertEqual(observe('Allow once', state='idle')['agentState'], 'idle')
+        for anchor in ('[Y/n]', '[y/N]', '(y/n)', 'Esc to cancel', 'Enter to confirm',
+                       'Press Enter to continue', 'Take over / Leave it'):
+            self.assertEqual(observe(anchor + '\n' + ' \nline\n' * 11),
+                             {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'prompt'}, anchor)
+        for anchor in ('Allow once', 'Allow always', 'Yes, allow', 'Do you want to proceed?'):
+            self.assertEqual(observe(anchor, state=''),
+                             {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'permission'}, anchor)
+
+    def test_only_a_return_to_shell_after_the_hook_clears_its_state_and_detail(self):
+        for kind in ('shell-local', 'shell-host'):
+            idle = {'agentSource': 'shell', 'agentState': 'idle'}
+            for command in ('sh', '-bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh'):
+                self.assertEqual(ds.term_agent_state(kind, '', '', '', command, '100'), idle, command)
+            self.assertEqual(ds.term_agent_state(kind, '', '', '', 'make', '100'),
+                             {'agentSource': 'shell', 'agentState': 'working'})
+            hook = (kind, 'waiting', 'question', '100')
+            self.assertEqual(ds.term_agent_state(*hook, 'cli', '101')['agentSource'], 'hook')
+            self.assertEqual(ds.term_agent_state(*hook, '-bash', '100')['agentDetail'], 'question')
+            self.assertEqual(ds.term_agent_state(*hook, '-bash', '101'), idle)
+
+
+if __name__ == '__main__':
+    unittest.main()

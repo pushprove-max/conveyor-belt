@@ -26,6 +26,7 @@ import dashboard_server_term_host as _term_host
 import dashboard_server_term_image as _term_image
 import dashboard_server_term_lane as _term_lane
 import dashboard_server_term_policy as _term_policy
+import dashboard_server_term_state as _term_state
 import dashboard_server_term_upload as _term_upload
 import dashboard_server_term_ws as _term_ws
 import dashboard_server_term_ws_proto as _term_ws_proto
@@ -42,7 +43,9 @@ TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
-    '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}'
+    '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}\t'
+    '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
+    '#{pane_current_command}\t#{window_activity}'
 )
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
@@ -129,9 +132,8 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line):
-    parts = line.split('\t', 11)
-    if len(parts) < 12:
-        parts += [''] * (12 - len(parts))
+    parts = line.split('\t', 16)
+    parts += [''] * (17 - len(parts))
     sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
     if not sid:
         return None
@@ -152,6 +154,7 @@ def _term_parse_session_line(line):
         item['cli'] = cli
     if mode:
         item['mode'] = mode
+    item.update(_term_state.term_agent_state(kind, *parts[12:]))
     attach_cmd = term_attach_command(sock_path, sid) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
@@ -175,6 +178,9 @@ def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
         if raw_sid in live:
             s['dead'] = False
             s['exitStatus'] = None
+        else:
+            for key in ('agentState', 'agentDetail', 'agentUpdatedAt', 'agentSource'):
+                s.pop(key, None)
     return sessions
 
 
