@@ -137,7 +137,7 @@ test('closing the drawer must not hide review progress, results or failure on th
   const w = await page(plan);
   $(w, '#plan-document').click();
   await settle();
-  const strip = () => $(w, '#plan-document-view .plan-doc-head + .plan-review-status');
+  const strip = () => $(w, '#plan-document-view .plan-doc-head ~ .plan-review-status');
   const check = (pattern) => {
     assert.match($(w, '#btn-open-drawer').textContent, pattern);
     assert.match(strip().textContent, pattern);

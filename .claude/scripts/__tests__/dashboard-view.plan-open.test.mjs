@@ -1558,7 +1558,7 @@ test('Decisions support Cmd/Ctrl+Enter customize, guarded ArrowLeft/ArrowRight s
   };
 
   // Subtle shortcut hint on Decisions stage.
-  const decHint = $(w, '.plan-decisions .plan-key-hint');
+  const decHint = $(w, '.plan-decisions .plan-dec-footer .plan-key-hint');
   assert.ok(decHint, 'Decisions shows subtle shortcut hint');
   assert.match(decHint.textContent, /Alt\+1.*Alt\+8.*←.*→.*⌘Enter.*Ctrl\+Enter/);
   assert.match($(w, '#plan-apply').title, /Cmd\+Enter or Ctrl\+Enter/);
