@@ -97,8 +97,11 @@ worktrees and stashes, and write reports with here-documents. Only run scripts y
 The sandbox protects local files. A command with credentials can still push to a remote repository.
 
 Every CLI runs shell commands through `research-bash` and checks issue filing. The guard blocks
-edits outside the writable folders and edits to tracked files. To file held issues or message the Foreman,
-sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
+edits outside the writable folders and edits to tracked files. To read an issue, file held issues or message
+the Foreman, sessions use `research-file` through the filer outside the sandbox.
+`research-file --view <issue>` prints the title, state, labels, body and comments as JSON.
+Use an issue number from this project. The filer refuses issues from other repositories.
+To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
 `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or
 `conveyor.sh lane ask` with the same flags. `research-ask` checks that the model name is well formed and that the CLI

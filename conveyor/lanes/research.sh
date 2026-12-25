@@ -606,6 +606,7 @@ start() {
   echo "# Shell commands can reach the network. Put each git clone in a new folder under $REPORT_DIR/."
   echo "# Work you want built: file it as an issue with $f <title> < <body file>. It starts held, and is built only once the owner says yes."
   echo "# Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build."
+  echo "# Read an issue in this project: $f --view <issue> prints its title, state, labels, body and comments as JSON."
   echo "# Edit an issue in this project: $f --edit <issue> [--title <title>] < <body file> (bodies up to 65,536 characters)."
   echo "# Release held issues in this project: $f --release <issue>... (at most 20 issues at a time)."
   echo "# A message for the project's Foreman (a finding, a question, a card to file or watch): send it with $f --tell '<message>'. It reaches the Foreman in its next wake, named as the research lane's; for a long finding, write a report and send its path."

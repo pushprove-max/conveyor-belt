@@ -1459,7 +1459,9 @@ Lanes and the Foreman:
   it uses `/tmp/claude-<hex id>-cwd`. Bash and the Edit tools can write in the session's scratch folder.
   If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
-  branch. In a research lane, `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
+  branch. In a research lane, `research-file --view <issue>` reads one issue by number from the project
+  repository and prints its title, state, labels, body and comments as JSON.
+  `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,
   `research-file --release <issue>...` releases up to 20 held issues in the project record, refusing missing or
   foreign issues.
