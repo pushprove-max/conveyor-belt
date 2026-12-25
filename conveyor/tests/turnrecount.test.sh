@@ -246,6 +246,56 @@ t_issuereaderpace() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/gap")" -le 7 ] || fail "reader slept too long after a 52 s read: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#4146): a pick checked the age of the turn's copy of the open issues, so a turn whose same-file check
+# took longer than the age limit started no card, though the reader had saved a new list. With no new list, no card starts.
+picklistage() { # saved|stale|closed|label|empty
+  local extra=''
+  [ "$1" != closed ] || extra=",$(issue 8 2026-01-02)"
+  setup "[$(issue 7 2026-01-01)$extra]"
+  [ "$1" != label ] || echo "[$(issue 7 2026-01-01 awaiting-deploy)]" > "$STUB/labelled"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  HOW=$1 fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
+    overlap() {
+      OVL=$1; issueuntil=$((EPOCHSECONDS - 1))
+      case $HOW in
+        stale) touch -d "@$((EPOCHSECONDS - ISSUESMAX - 1))" "$ISSUES" ;;
+        closed|empty) issuesdrop "[7]" || exit 8 ;;
+        label) cp "$STUB/labelled" "$STUB/issues.json" && asked >/dev/null || exit 8 ;;
+      esac
+    }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=1 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= # as run() sets them: turnsay() reads them after each start
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait
+    echo "end: $TURNEND"
+    if [ "$HOW" = empty ]; then echo "probe: $(NOISSUE=1 PICKEMPTY=1 pick "" "" "$issues" "$ctl")"; fi'
+  out=$(cat "$T/$CASE/run.out")
+  ! grep -q 'did not ask' <<<"$out" || fail "$1: the turn did not reach its picks: $out"
+}
+t_picklistsaved() {
+  local out; picklistage saved
+  grep -qx 'started: issue 7' <<<"$out" || fail "the turn's copy expired beside a newly saved list, and no card started: $out"
+}
+# A fresh list used to let the turn start #7 after it closed during the same-file check.
+t_picklistclosed() {
+  local out; picklistage closed
+  grep -qx 'started: issue 8' <<<"$out" || fail "the pick did not pass over closed #7 for open #8: $out"
+}
+# The number alone still matched after the reader saved a label the owner never builds.
+t_picklistlabel() {
+  local out; picklistage label
+  grep -qx 'end: empty' <<<"$out" && ! grep -q '^started:' <<<"$out" || fail "the pick kept newly labelled #7 ready: $out"
+}
+# A closed last issue left the turn at none and sent the next NOISSUE probe back to overlap().
+t_picklistempty() {
+  local out; picklistage empty
+  grep -qx 'end: empty' <<<"$out" && grep -qx 'probe: empty' <<<"$out" || fail "the turn or probe kept closed #7 ready: $out"
+}
+t_pickliststale() {
+  local out; picklistage stale
+  ! grep -q '^started:' <<<"$out" || fail "a saved list that is too old started a card: $out"
+  grep -q 'saved list of open issues is too old' <<<"$out" || fail "nothing said why no card started: $out"
+}
+
 # Bug it catches: a pause saved in the middle of a turn did not stop the picks the turn still made. Here the turn has 3
 # issues to pick at cap 3, and `control pause` is saved after its first pick (in stdbkeeps(), which turnpicks() runs
 # between two picks): 1 card is picked, not 3.

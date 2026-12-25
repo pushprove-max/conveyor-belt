@@ -646,13 +646,20 @@ readyrm() { # <worktree>
   { exec {lock}>>"$1.ready.lock"; } 2>/dev/null && flock "$lock" || { rm -f "$1.ready"; return; }
   rm -f "$1.ready"; exec {lock}>&-
 }
+# A retry in the same review needs the message and trailers so tested() can mark the next pass.
+untested() { # <worktree>
+  readyput "$1" 'del(.tested)' || {
+    echo "conveyor: cannot clear the test pass in $1.ready; removing the file" >&2
+    readyrm "$1"
+  }
+}
 # A merge in doubt (a session that brought the change onto main edited it outside the conflicts: settle(), docsdoubt()
 # in lib/cardland.sh): <worktree>.whole holds <why>, so tests() runs whole, and no pass of the change stands until a
 # run passes on it. Its pass comes off <worktree>.ready here, as fastapply's does (untested(), pylib/claim/settle.py),
 # and tested() writes none while .whole is there: tests() takes .whole away as its run starts, so a run that gave no
 # result leaves its retry no pass to keep (testedhere(): the patch-id has no line numbers, so it cannot tell).
 indoubt() { # <worktree> <why>
-  readyput "$1" 'del(.tested)' || readyrm "$1"
+  untested "$1"
   printf '%s\n' "$2" > "$1.whole"
 }
 # Whether they passed on the change it holds now: the same staged change, on whatever commit (owner, 2026-11-13: a

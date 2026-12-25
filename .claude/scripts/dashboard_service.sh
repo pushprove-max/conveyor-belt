@@ -218,6 +218,7 @@ restart() {
 # to it needs no restart.
 RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh .claude/scripts/dashboard_panels_history.sh .claude/scripts/dashboard_service.sh .claude/scripts/dashboard_ssh.sh
   .claude/scripts/dashboard_hostcache.py .claude/scripts/dashboard_clis.py
+  .claude/scripts/dashboard_server_term_state.py
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_bundle.py .claude/scripts/dashboard_server_ssh.py .claude/scripts/dashboard_server_pages.py
   .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_notes.py .claude/scripts/dashboard_server_patterns.py .claude/scripts/dashboard_server_spine.py

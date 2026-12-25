@@ -391,7 +391,7 @@ The loop:
   A release, `control now` or an issue filed through Conveyor wakes the reader. GitHub's rate limit can delay
   the read. Before an empty pick ends a `run`, Conveyor checks a list read after the run started and its last
   card ended. While GitHub takes time to answer, Conveyor can
-  start cards from the saved list. When the list reaches the age set by `tunables.sample` in seconds, picks
+  start cards from the saved list. When the list is 10 minutes old, picks
   stop and the Board says why. They resume when the reader saves a new list.
   Conveyor checks a fresh answer from GitHub before it closes a parent issue. A read that began before you
   released an issue cannot put it back on hold for an edit.
@@ -746,8 +746,17 @@ Tests:
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
-  a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit` or
-  `fallback-audit` before `stop`.
+  a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
+  `fallback-audit` or `guard-audit` before `stop`.
+- `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>]` checks a pinned commit for
+  guard conflicts. The judge checks the project rules and quotes both sides of each conflict.
+  Use `testaction guard-audit stop <id>` to stop it.
+- `guard-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the selected cards. If a fix relaxes a hook, sandbox, CSP, CORS or authentication rule or adds an
+  exception to one, Conveyor holds the selection for owner review and refuses `--queue`.
+- `guard-audit dismiss <pair id> --why <reason>` dismisses a finding. `guard-audit restore <pair id>` opens it again.
+- `guard-audit verify [<pair id>]` checks landed fixes on the default branch. The guard must accept the
+  original inputs and the current ones. A missing guard or a finding without saved inputs gives `Could not verify`.
 - `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` checks a pinned commit for code
   that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
   each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.

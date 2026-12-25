@@ -25,9 +25,11 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -38,6 +40,39 @@
 static char root[PATH_MAX], tmp[PATH_MAX], out[PATH_MAX];
 static int ready;
 static __thread int busy;
+static char *failed;
+
+// A fork can lose access to the entire trace directory and close every fd. Keep a shared byte, never an fd.
+static void trace_status(void) {
+  char path[sizeof out + sizeof ".status"];
+  snprintf(path, sizeof path, "%s.status", out);
+  int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW;
+  int fd = syscall(SYS_openat, AT_FDCWD, path, flags | O_CREAT | O_EXCL, 0600);
+  // Allocate the byte before mapping it. A sparse page can fault on a full disk.
+  if (fd >= 0) {
+    if (syscall(SYS_write, fd, "0", 1) != 1) {
+      syscall(SYS_close, fd);
+      return; // tc_complete rejects an empty status
+    }
+  } else if (errno == EEXIST) fd = syscall(SYS_openat, AT_FDCWD, path, flags);
+  if (fd >= 0) {
+    struct stat st;
+    if (!fstat(fd, &st) && st.st_size == 1) {
+      void *p = mmap(NULL, 1, PROT_WRITE, MAP_SHARED, fd, 0);
+      if (p != MAP_FAILED) failed = p;
+    }
+    syscall(SYS_close, fd);
+  }
+  if (!failed) {
+    snprintf(path, sizeof path, "%s.failed", out);
+    mkdir(path, 0700);
+    return;
+  }
+  // Bubblewrap can remount the trace read-only, then exec drops this mapping.
+  char exe[PATH_MAX];
+  ssize_t n = syscall(SYS_readlinkat, AT_FDCWD, "/proc/self/exe", exe, sizeof exe);
+  if (n >= 6 && !memcmp(exe + n - 6, "/bwrap", 6)) *failed = '1';
+}
 
 static void real_path(const char *in, char *res) { // the path with links followed, else as given
   if (!realpath(in, res)) snprintf(res, PATH_MAX, "%s", in);
@@ -48,6 +83,7 @@ __attribute__((constructor)) static void deps_init(void) {
   char cwd[PATH_MAX];
   if (!o || !*o) return;
   snprintf(out, sizeof out, "%s", o);
+  trace_status();
   if (r && *r) real_path(r, root);
   else if (getcwd(cwd, sizeof cwd)) real_path(cwd, root);
   else return;
@@ -133,6 +169,24 @@ static int allowed(const char *p) {
          || under(p, "/var/lib/crypto-config") || runtime_probe(p);
 }
 
+// Exact matches only. A collision, a long line or a busy slot costs another append.
+static int repeated(const char *line, size_t n) {
+  static struct slot { atomic_int busy; pid_t pid; char text[256]; } seen[256];
+  if (n > sizeof seen[0].text) return 0;
+  unsigned h = 0;
+  for (size_t i = 0; i < n; i++) h = h * 31 + (unsigned char)line[i];
+  struct slot *s = &seen[h % 256];
+  if (atomic_exchange(&s->busy, 1)) return 0;
+  pid_t pid = getpid();
+  int same = s->pid == pid && !memcmp(s->text, line, n); // only the last byte can be a newline
+  if (!same) {
+    memcpy(s->text, line, n);
+    s->pid = pid;
+  }
+  atomic_store(&s->busy, 0);
+  return same;
+}
+
 static void emit(char kind, const char *p) {
   char line[2 * PATH_MAX + 4];
   size_t n = 0;
@@ -143,11 +197,13 @@ static void emit(char kind, const char *p) {
     else line[n++] = *p;
   }
   line[n++] = '\n';
+  if (repeated(line, n)) return;
   int fd = (int)syscall(SYS_openat, AT_FDCWD, out, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
-  if (fd < 0) return;
-  ssize_t w = syscall(SYS_write, fd, line, n); // one write of O_APPEND: lines of processes side by side stay whole
-  (void)w;
-  syscall(SYS_close, fd);
+  if (fd >= 0) {
+    ssize_t w = syscall(SYS_write, fd, line, n); // one append keeps lines from different processes whole
+    if (syscall(SYS_close, fd) == 0 && w == (ssize_t)n) return;
+  }
+  if (failed) *failed = '1';
 }
 
 // Records the absolute path <a> after a call that succeeded (<ok>) or failed with errno <err>; busy is set. <listed>:

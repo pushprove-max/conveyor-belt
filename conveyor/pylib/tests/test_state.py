@@ -6,6 +6,7 @@ unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/
 # unit: conveyor/lib/control.sh
 # unit: conveyor/pylib/controlrecord.py
 # unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/recordserver.py
 # unit: conveyor/pylib/hiddenrec.py
 # unit: conveyor/pylib/tables.py
 # unit: conveyor/pylib/tests/rpchelp.py
@@ -537,6 +538,54 @@ class Daemon(Folder):
         self.assertEqual(rc, 2, f"ask -o rel through the daemon: {err}")
         self.assertIn("not an absolute path outside /dev and /proc: rel", err)
 
+    def test_record_server_refresh(self):
+        """An append must decode only the new line. A rewrite between unchanged edges must drop stale steps."""
+        daemon.start()
+        ask = self.call_of("cards", "c1", module=b"records")
+        edge = state.dumps(line("picked", card="other", reason="x" * state.tables.EDGE)) + "\n"
+        first = state.dumps(line("picked")) + "\n"
+        last = state.dumps(line("landed")) + "\n"
+        initial = (edge + first + edge).encode()
+        self.assertEqual(self.rpc(*self.call_of("rewrite", "cards", data=initial)), (0, "", ""))
+        self.assertEqual(self.rpc(*ask), (0, first, ""))
+        with mock.patch.object(schema, "load", wraps=schema.load) as decode:
+            self.assertEqual(self.rpc(*self.call_of("append", "cards", data=last.encode())), (0, "", ""))
+            decode.reset_mock()
+            self.assertEqual(self.rpc(*ask), (0, first + last, ""))
+            self.assertEqual(decode.call_count, 1)
+        replacement = (edge + last + edge + last).encode()
+        self.assertEqual(self.rpc(*self.call_of("rewrite", "cards", data=replacement)), (0, "", ""))
+        self.assertEqual(self.rpc(*ask), (0, last + last, ""))
+
+    def test_record_server_bad_append(self):
+        """A bad append must name the file line and never leave half the batch in memory."""
+        daemon.start()
+        ask = self.call_of("cards", "c1", module=b"records")
+        first = state.dumps(line("picked")) + "\n"
+        last = state.dumps(line("landed")) + "\n"
+        path = os.path.join(self.folder, state.TABLES["cards"])
+        with open(path, "w") as f:
+            f.write(first)
+        self.assertEqual(self.rpc(*ask), (0, first, ""))
+        with open(path, "a") as f:
+            f.write(last + "{}\n")
+        rc, out, err = self.rpc(*ask)
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn(f"{path}: line 3", err)
+        with open(path, "w") as f:
+            f.write(first + last)
+        self.assertEqual(self.rpc(*ask), (0, first + last, ""))
+
+    def test_record_server_history(self):
+        """A legacy card without a repo must remain visible in both retried and archived history."""
+        daemon.start()
+        old = state.dumps(line("blocked")) + "\n"
+        os.mkdir(os.path.join(self.folder, "archive"))
+        for source in ("retried", "ended"):
+            with open(state.pickhist.source_path(self.folder, source), "w") as f:
+                f.write(old)
+            self.assertEqual(self.rpc(*self.call_of(source, "c1", module=b"records")), (0, old, ""))
+
     def test_refuses_a_module_it_does_not_serve(self):
         """Bug caught: a call that names a module no card has added yet (or an empty name) runs as a state call, or
         hangs; the daemon refuses it with 2 at its 'M' frame, before it reads one more, names the module and the ones
@@ -546,7 +595,7 @@ class Daemon(Folder):
         for name in (b"routes", b""):
             rc, out, err = self.rpc((b"M", name))
             self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
-            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim control snapshot state views", err)
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim control records snapshot state views", err)
         self.assertEqual(os.listdir(self.folder), [])
 
     def test_serves_a_module_a_later_card_registers(self):

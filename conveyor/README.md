@@ -380,8 +380,11 @@ Each turn calls these functions in this order:
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
   loop after the turn read its list of issues. A slow reply from GitHub leaves the saved list available for
-  picks until its age in seconds reaches the pack's `tunables.sample`. Then picks wait for a new list and
-  the Board says why. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
+  picks until its age in seconds reaches 600 (`ISSUESMAX`). Then picks wait for a new list and
+  the Board says why. Each pick checks the age of the list that is saved at that time, not of the copy that the turn
+  read. A pick skips an issue if it left the saved list or its labels changed. A turn that takes longer than that limit
+  still starts cards while the reader saves new lists. When the picks started a card, the loop writes `loop.json`
+  again, with those cards counted.
   In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
   GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
@@ -2531,8 +2534,11 @@ the parse check of a merge onto main (`parses`), before the product checks and t
 ratchet run, from the commit the worktree is on after the merge, the same read-only check, `lint` line,
 execution-error block and rule Lint check. After a pass at the review gate or the landing gate, a card that passed review
 unchanged, or was fitted onto a newer main, runs no command at its next landing gate while `lintstands` holds: the
-card's change and the pack's `lint` field are the same as at that pass, and main changed none of the change's files that a command's `files` match, no command's triggers or size exempt file, and no file that a
-command without `{files}` reads (`<worktree>.linted` keeps the pass). That pass stays the card's result, with no new
+card's change and the pack's `lint` field are the same as at that pass. Main changed none of the card's files that a
+command's `files` match and no command's triggers or size exempt file. If the card changed a command's triggers or
+the pack's `lint` field, main must leave all files that command reads unchanged. For a command without `{files}`,
+the same rule applies if the card changed one of its files or the command sets `ratchet: false`.
+`<worktree>.linted` keeps the pass. That pass stays the card's result, with no new
 `lint` line. The card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
 `Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
@@ -3278,7 +3284,7 @@ Each action keeps two files in `testactions/` of the state folder, which stay af
 
 `conveyor.sh testaction stop <id>` can also stop one of those actions while it runs.
 For any other action, the command exits with code 2. To stop a suite plan, a pattern scan or a code audit,
-put `suite-plan`, `pattern-scan`, `ssot-audit` or `fallback-audit` before `stop`.
+put `suite-plan`, `pattern-scan`, `ssot-audit`, `fallback-audit` or `guard-audit` before `stop`.
 On the Board, only an admin can stop a suite plan. One time
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
@@ -4187,6 +4193,12 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 `waiter.lock` is free or when the session process of the waiter that holds it has ended.
 
 ## Python modules
+
+The daemon's record server (`recordserver.py`) keeps decoded card lines in memory for each state folder.
+Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
+The server checks the file before each answer. It decodes new lines after an append and reads the lines
+again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
+the call fails and names the file.
 
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
 in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by

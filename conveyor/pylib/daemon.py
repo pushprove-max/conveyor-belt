@@ -13,7 +13,7 @@ SIGTERM or SIGINT; the socket file is removed then. A path it is given (the fold
 module checks with mine()) must be absolute, and not under /dev or /proc: it has not the caller's working folder or
 files.
 
-Modules (MODULES): state, the state database (pylib/state.py: see its usage); control, the control record's
+Modules (MODULES): records, a card's lines (pylib/recordserver.py); state, the state database (pylib/state.py: see its usage); control, the control record's
 actions (pylib/control/: see its usage), which reads no stdin; views, the views of the card records
 (pylib/views.py: see its usage; stdb_rpc -m views); claim, the merge at a card's landing claim
 (pylib/claim/settle.py: see its usage), which reads no stdin either: its folder is the cards folder; snapshot, the
@@ -258,6 +258,14 @@ def viewsrun(folder, args):
 
 # Each view reads the card lines on its stdin.
 register("views", viewsrun, lambda args: True)
+
+
+def recordsrun(folder, args):
+    from . import recordserver
+    return recordserver.run(folder, args)
+
+
+register("records", recordsrun)
 
 
 def claimrun(folder, args):

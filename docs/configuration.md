@@ -932,13 +932,15 @@ landed run each test file under a read tracer one time. The tracer records each 
 reads, each path that it looks for and does not find, and each folder that it lists. When the test passes, Conveyor
 keeps that list and hashes the test's inputs into a cache key. The key covers the test file, those listed paths, and
 the test command. It also covers the system and Bash version, the versions of `git`, `jq`, `node`, `python3`, `ruff`
-and `shellcheck`, and the values of `LANG`, `LC_ALL`, `LC_CTYPE` and `TZ`. In a later run, a test file whose key
-matches a kept pass is not run again. Its line in the output is `-- ok <file> (cached)`, and it counts as passed. An
-edit to a file that no test reads makes no test run.
+and `shellcheck`, and the values of `LANG`, `LC_ALL`, `LC_CTYPE` and `TZ`. Conveyor checks up to 8 passes per test
+file, starting with the one it used last. It ignores passes from earlier versions of the trace format. If a key
+matches, Conveyor skips the file, prints `-- ok <file> (cached)` and counts it as passed. If only an older pass
+matches, Conveyor runs the file again.
 
 These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
+- a file that starts Bubblewrap (`bwrap`). Conveyor cannot check that the trace includes every read inside the sandbox.
 - a file that reads or looks for a path outside your checkout, outside `$TMPDIR` and outside the system folders
   (`/usr`, `/lib`, `/proc`, `/dev` and `/tmp`) and system files (`/bin/sh`, `/etc/ssl`, `/etc/ubuntu-fips` and
   `/var/lib/crypto-config`). Conveyor cannot see a change there, so it keeps no pass of that file.
@@ -2067,6 +2069,11 @@ secrets.
 - History capture sizes: 2,000 or 10,000 plain-text lines.
 - Output flow control: 16 KiB binary frames, pause PTY reads at 256 KiB unacknowledged, resume at 64 KiB, detach after
   30 seconds stalled.
+
+For live sessions, `GET /api/terms` reports `agentState` (`idle`, `working` or `waiting`) when activity is known.
+When `agentSource` is `hook`, the response can include `agentUpdatedAt` in UTC and `agentDetail` (`permission`,
+`question`, `auth` or `prompt`). For a shell without a current hook state, `agentSource` is `shell`. The shell
+is idle at its own prompt and working while it runs a command. Exited sessions have no activity fields.
 
 ### The conveyor-term service
 

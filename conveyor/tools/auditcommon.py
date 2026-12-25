@@ -370,6 +370,7 @@ class AuditSpec:
     secondary_optional: bool = False
     parse_skip: Callable[[str], dict] | None = None
     text_fields: tuple = (('SUMMARY', 'summary'),)
+    extra_exts: frozenset = frozenset()
 
     @property
     def labels(self):

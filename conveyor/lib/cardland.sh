@@ -123,7 +123,7 @@ cardlanding() {
   if [ -z "$away" ]; then
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
     [ $rc != 1 ] || return
-    [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+    [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
   fi
   merged=''
   while :; do
@@ -131,7 +131,7 @@ cardlanding() {
     if [ -n "$trc" ]; then
       # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
       # red run (cardtest(): tmain): that is the run's result. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
-      rc=$trc; trc=''; own=''; tskip=''; MUTLINE='[]' MUTWHY=''; rm -f "$wt.ready"
+      rc=$trc; trc=''; own=''; tskip=''; MUTLINE='[]' MUTWHY=''; untested "$wt"
     else
       go=end; cardtest; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
@@ -177,14 +177,14 @@ cardlanding() {
       old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); away=''
       redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue" passed; rc=$?
       [ $rc != 1 ] || return
-      [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+      [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
       [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || continue
     fi
     go=end; cardland; sx=$?
     if [ "$go" = again ] && [ "${t:-}" = "$STALE" ]; then
       settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
       [ $rc != 1 ] || { go=end; return; }
-      [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+      [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
     fi
     case $go in again) go=end; continue ;; end) return $sx ;; *) return ;; esac
   done
@@ -303,7 +303,7 @@ mainredhold() {
   away=''; caught=''
   redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
   [ $rc != 1 ] || return 1
-  [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return 0; }
+  [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return 0; }
   go=again; return 0
 }
 # A main-red fix card (issue 0, including a hand landing) whose failed run's verdicts (mainred.sh verdicts()) are all main's, each
@@ -522,7 +522,7 @@ cardfailed() {
     else
       if [ $lane = 2 ]; then echo "conveyor: card $c: a case it still fails is the machine's: it waits for the repair lane, which another card holds"
       else echo "conveyor: card $c: a case it still fails is the machine's, not main's, and the repair lane did not pass it ($REPAIRED): it waits until the machine passes its controls again"; fi
-      rm -f "$wt.ready"; locked giveway "$c" "$wt"; began "$c" "$n" test
+      untested "$wt"; locked giveway "$c" "$wt"; began "$c" "$n" test
       holdwaited "$wt" "$([ $lane != 2 ] || echo lane)"; held=1
     fi
   elif [ "$route" = main ] && repaired=$(redelse "$c" "$n" "$br" "$t" "${out:-null}"); then echo "conveyor: card $c: $repaired"; rc=0; tmain=''; redt=$t redout=${out:-null}
@@ -532,7 +532,7 @@ cardfailed() {
   elif [ "$route" = main ]; then
     echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
     # A card at the give-way limit gives its files way too (giveway() red): the main-red fix card may need them.
-    rm -f "$wt.ready"; locked giveway "$c" "$wt" red; began "$c" "$n" test
+    untested "$wt"; locked giveway "$c" "$wt" red; began "$c" "$n" test
     mapfile -t mwon < <(jq -r '.mainRun.sha, (.verdicts[] | select(.verdict == "main") | .case)' <<<"$t")
     mainwaited "$wt" "${mwon[@]}"; held=1
   fi
@@ -540,7 +540,7 @@ cardfailed() {
     away=''; caught=''
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" "$(tstep)" "$issue"; rc=$?
     [ $rc != 1 ] || return
-    [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+    [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
     go=again; return
   fi
   # Main moved since the card's commit (#582: it may have fixed what failed there, which the card's run did not
@@ -551,16 +551,17 @@ cardfailed() {
   # Fitted there (settle() claims its files again), it gives way for that run, as for a fix round (fixing).
   if [ "$route" = moved ]; then
     echo "conveyor: card $c: main moved since its commit: its change goes onto main as it is now, and what failed runs again there"
-    tmain=1; rm -f "$wt.ready"; away=''; caught=''
+    tmain=1; untested "$wt"; away=''; caught=''
     redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" "$(tstep)" "$issue"; rc=$?
     [ $rc != 1 ] || return
-    [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+    [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
     # Away now, it claims its files again (settle()) once that run passes, before it lands, main moved or not.
     locked giveway "$c" "$wt" fixing; claimflag test away; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || away=1; go=again; return
   fi
   if [ "$route" = block ] || [ "$route" = repeat ] || [ "$route" = fix ]; then # repeat: the run repeats one before an earlier fix round (testroute(), attempts.sh testsigseen()), and blocks with its own reason
     tmain=''
     [ "$route" = fix ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again $(if [ "$route" = repeat ]; then testrepeatwhy "${tfix:-}"; else printf 'after their %s fix rounds' "$tfix"; fi) (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
+    readyrm "$wt"
     tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix; tfixbefore "$wt" "${out:-}" || :; testsigkeep "$wt" "${out:-null}" || : # testsigkeep(): this run's signature, which a run after the fix round that repeats it blocks on (testroute()); tfixbefore(): the tree before the first of the test-fix rounds in a row, and what failed, for the review after them (lib/failat.sh): with no base it gets no section
     # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt and its warm delta have the shots line (sh: mockupshots(), lib/mockup.sh) after the card prompt, as cardfix() puts it. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's. t: the run's verdicts (above), for the prompt's notes (failnotes(), lib/failat.sh); td: the prompt without the card prompt, which session1() tells a warm session it resumes that did not compact and holds the card prompt.
     # bugdecided(): the owner's answer kept since the block of the card whose work this one took up unlocks the proved test files it names (lib/bugproof.sh).
@@ -667,7 +668,7 @@ cardland() {
       old=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
       redbrief "$c" "$n" "$br"; settle "$c" "$n" "$wt" "$sprompt" land "$issue"; rc=$?
       [ $rc != 1 ] || return
-      [ $rc = 0 ] || { rm -f "$wt.ready"; locked giveway "$c" "$wt"; go=next; return; }
+      [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return; }
       [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$old" ] || { go=again; return; }
     fi
     # A last NO-GO's findings, and the findings the judge found outside the card's change (<worktree>.outside,

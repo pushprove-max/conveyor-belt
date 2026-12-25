@@ -726,7 +726,7 @@ issuesaved() {
   # A list saved before the first background read proves no control request predates it.
   issueseen='{}'
   if ! stamp=$(p_stat "$ISSUES"); then issuewhy="Waiting for the first list of open issues."
-  elif issueuntil=$((${stamp##* } + SAMPLE)); (( EPOCHSECONDS >= issueuntil )); then
+  elif issueuntil=$((${stamp##* } + ISSUESMAX)); (( EPOCHSECONDS >= issueuntil )); then
     issuewhy="The saved list of open issues is too old. Picks wait for a new list."
   elif [ -e "$ISSUES.seen" ] && ! issueseen=$(jq -cse 'select(length == 1) | .[0] | objects' "$ISSUES.seen"); then
     issuewhy="Conveyor cannot read the control values saved with the open issues."

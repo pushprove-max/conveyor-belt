@@ -23,9 +23,9 @@ lintfound() { # <worktree> [<lintrun's output file>]
 # The session can write the file, so each line must be the one object lintfound writes: exactly n (a whole number from
 # 1), file (a path), code and text (strings), and at (a whole number from 1, or null when reading found or old). Any
 # other line fails the read, its number and text on stdout.
-lintfoundread() { # <worktree> [found | old | base]
-  local kind=${2:-found} f=$1.briefs/lint.${2:-found}
-  [ -e "$f" ] || { echo '[]'; return 0; }
+lintfoundread() { # <worktree> [found | old | base] [required cache file]
+  local kind=${2:-found} f=${3:-$1.briefs/lint.${2:-found}}
+  [ -n "${3:-}" ] || [ -e "$f" ] || { echo '[]'; return 0; }
   jq -Rnr --arg f "$f" --arg kind "$kind" '[inputs] as $l
     | def ok: type == "object" and (keys == ["at", "code", "file", "n", "text"]) and (.n | type == "number" and . >= 1 and . == floor)
         and (.file | type == "string" and . != "") and (.code | type == "string") and (.text | type == "string")
@@ -116,9 +116,57 @@ lintbaseprune() { # <worktree> <dir> <keep key> <lhash>
   done
 }
 
+# Compare each pathspec group separately so a source exclusion cannot mask a trigger or policy change.
+lintbaseclean() { # <worktree> <prior> <base> <pathspec array>
+  local -a paths
+  mapfile -d '' -t paths < <(jq -j '.[] + "\u0000"' <<<"$4") && wait $! || return 1
+  [ ${#paths[@]} = 0 ] || git -C "$1" diff --quiet --no-renames "$2" "$3" -- "${paths[@]}"
+}
+
+# Under the writer lock, select the newest compatible list. A failed comparison leaves the command in the build.
+lintbaselist() { # <worktree> <base> <key> <scratch dir> <lint field>
+  local wt=$1 base=$2 key=$3 t=$4 l=$5 file prior='' old policy e fs tr
+  for file in "$CARDS/lintbase/"*-"${key#*-}"; do
+    [[ -f $file && ! -L $file && ( -z $prior || $file -nt $prior ) ]] || continue
+    prior=$file
+  done
+  old=${prior##*/} old=${old%-*}
+  if [[ ! $old =~ ^[0-9a-f]+$ || ${#old} -ne ${#base} ]] ||
+    ! policy=$(jq -c '.policy // []' <<<"$l") || ! lintbaseclean "$wt" "$old" "$base" "$policy" ||
+    ! lintfoundread "$wt" base "$prior" > "$t/old"; then
+    [ ! -s "$t/old" ] || cat "$t/old" >&2
+    lintbasebuild "$wt" "$base" "$key" "$t/entries" "$t/list"
+    return
+  fi
+  : > "$t/dirty" || return 1
+  while IFS= read -r e; do
+    if fs=$(jq -c '.c.files' <<<"$e") && lintbaseclean "$wt" "$old" "$base" "$fs" &&
+      tr=$(jq -c '.c.triggers // []' <<<"$e") && lintbaseclean "$wt" "$old" "$base" "$tr"; then
+      continue
+    fi
+    printf '%s\n' "$e" >> "$t/dirty" || return 1
+  done < "$t/entries" || return 1
+  if [ ! -s "$t/dirty" ]; then
+    cp "$prior" "$t/list"
+    return
+  fi
+  lintbasebuild "$wt" "$base" "$key" "$t/dirty" "$t/new" || return 1
+  jq -c --slurpfile dirty "$t/dirty" --slurpfile new "$t/new" '
+    ($dirty | map(.n)) as $ns | (map(select(.n | IN($ns[]) | not)) + $new) | sort_by(.n)[]' "$t/old" > "$t/list"
+}
+
+# Opening the immutable list pins it through a concurrent prune. A lost open races back through the locked recheck.
+lintbasecopy() { # <cache> <brief file> <key>
+  local f=$2 tmp=$2.tmp.$BASHPID
+  [ -f "$1" ] || return 1
+  cat < "$1" > "$tmp" && printf '%s\n' "$3" > "$tmp.hash" &&
+    mv -f "$tmp" "$f" && mv -f "$tmp.hash" "$f.hash" ||
+    { rm -f "$tmp" "$tmp.hash"; return 1; }
+}
+
 # Writes main's complexity findings at <worktree>'s HEAD to <worktree>.briefs/lint.base in lintfound()'s form and
 # <base>-<lint field hash> to <worktree>.briefs/lint.base.hash, cached per (base commit, lint field hash) under
-# $CARDS/lintbase/. One lock ($CARDS/lintbase/lock) guards cache reads, builds, writes, and pruning of stale lists
+# $CARDS/lintbase/. One lock ($CARDS/lintbase/lock) guards builds, writes, and pruning of stale lists
 # (lintbaseprune). Only commands with a complexity list, ratchet on, and no size entry run. On any error or skipped
 # command, writes no cache entry and removes lint.base and lint.base.hash so conveyor.sh lint lets the gate decide.
 # Never writes to stdout (session() callers capture stdout as JSON).
@@ -133,22 +181,18 @@ lintbaseprep() { # <worktree>
   lhash=$(git -C "$wt" hash-object --stdin <<<"$l" 2>/dev/null) || { rm -f "$f" "$f.hash"; return 0; }
   dir=$CARDS/lintbase key=$base-$lhash cache=$dir/$key lock=$dir/lock
   mkdir -p "$wt.briefs" "$dir" 2>/dev/null || { rm -f "$f" "$f.hash"; return 0; }
+  lintbasecopy "$cache" "$f" "$key" && return 0
   (
     exec 9>"$lock" && flock 9 || exit 1
     if [ ! -f "$cache" ]; then
-      tmp=$(mktemp -d) || exit 1
-      printf '%s\n' "$cxs" > "$tmp/entries"
-      if lintbasebuild "$wt" "$base" "$key" "$tmp/entries" "$tmp/list"; then
-        cp -f "$tmp/list" "$cache.tmp.$$" && mv -f "$cache.tmp.$$" "$cache" || { rm -f "$cache.tmp.$$"; rm -rf "$tmp"; exit 1; }
-      else
-        rm -rf "$tmp"; exit 1
-      fi
-      rm -rf "$tmp"
+      tmp=$(mktemp -d "$dir/.build.XXXXXXXX") || exit 1
+      trap 'rm -rf "$tmp"' EXIT
+      printf '%s\n' "$cxs" > "$tmp/entries" || exit 1
+      lintbaselist "$wt" "$base" "$key" "$tmp" "$l" || exit 1
+      mv -f "$tmp/list" "$cache" || exit 1
+      lintbaseprune "$wt" "$dir" "$key" "$lhash"
     fi
-    cp -f "$cache" "$f.tmp.$$" && printf '%s\n' "$key" > "$f.hash.tmp.$$" \
-      && mv -f "$f.tmp.$$" "$f" && mv -f "$f.hash.tmp.$$" "$f.hash" \
-      || { rm -f "$f.tmp.$$" "$f.hash.tmp.$$" "$f" "$f.hash"; exit 1; }
-    lintbaseprune "$wt" "$dir" "$key" "$lhash"
+    lintbasecopy "$cache" "$f" "$key" || exit 1
   ) || rm -f "$f" "$f.hash"
   return 0
 }

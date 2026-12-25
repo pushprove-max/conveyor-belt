@@ -422,6 +422,7 @@ class TerminalHttpRoutes(unittest.TestCase):
         tracked = set(res.stdout.splitlines())
         self.assertIn('.claude/scripts/dashboard_server_term_policy.py', tracked)
         self.assertIn('.claude/scripts/dashboard_server_term.py', tracked)
+        self.assertIn('.claude/scripts/dashboard_server_term_state.py', tracked)
 
     def test_audit_records_unlock_lock_ticket_and_refusals_without_secrets(self):
         # Bug: missing audit entries for terminal actions/refusals, or leaking passwords, TOTP codes, cookies, or tickets.

@@ -263,8 +263,9 @@ t_lintbaseprune() {
   [ "$(ls -1 "$dir" | wc -l | tr -d ' ')" = 3 ] \
     || fail "expected lock and 2 live base cache files (got: $(ls -1 "$dir" | sort | paste -sd, -))"
 
-  # Once w2 is gone, the next prep prunes the old base's list.
+  # Once w2 is gone, the next publication prunes the old base's list. Hits take no writer lock.
   git -C "$R" worktree remove --force "$w2" || fail "remove w2"
+  git -C "$R" commit -qm newer --allow-empty && git -C "$W" reset -q --hard "$(git -C "$R" rev-parse HEAD)" || fail "advance base"
   lb_prep
   [ "$(ls -1 "$dir" | wc -l | tr -d ' ')" = 2 ] && grep -qxF lock <<<"$(ls -1 "$dir")" \
     || fail "expected stale base cache file to be pruned (got: $(ls -1 "$dir" | sort | paste -sd, -))"
@@ -274,4 +275,89 @@ t_lintbaseprune() {
   lb_prep
   [ "$(ls -1 "$dir" | wc -l | tr -d ' ')" = 2 ] && grep -qxF lock <<<"$(ls -1 "$dir")" \
     || fail "expected old lint-field cache file to be pruned (got: $(ls -1 "$dir" | sort | paste -sd, -))"
+}
+
+# Both cards reach the writer lock before either builds. Without the locked recheck both run the linter.
+t_lintbaserace() {
+  local w2=$T/$CASE/cards/c8
+  lintsetup
+  lintcmds '[{"files":["*.c"],"complexity":["C901"],"run":"$L {files}"}]'
+  lintwt a.c BIG
+  git -C "$R" worktree add -q --detach "$w2" || fail "second worktree"
+  # shellcheck disable=SC2016 # expanded in lintin
+  lintin 'mkdir -p "$CARDS/lintbase" && ev_open miss || exit 1
+    exec 8>"$CARDS/lintbase/lock"
+    flock 8 || exit 1
+    flock() { ev_signal miss && command flock "$@"; }
+    lintbaseprep "$W" 8>&- & first=$!
+    lintbaseprep "$w2" 8>&- & second=$!
+    ev_wait miss 10 && ev_wait miss 10 && both=1
+    exec 8>&-
+    wait "$first" && wait "$second" && [ "${both:-}" = 1 ]'
+  [ "$RC" = 0 ] && [ "$(lintargs)" = 'run a.c' ] && [ -s "$W.briefs/lint.base" ] &&
+    cmp "$W.briefs/lint.base" "$w2.briefs/lint.base" && cmp "$W.briefs/lint.base.hash" "$w2.briefs/lint.base.hash" ||
+    fail "racing misses did not share one build: $(lintargs) $(cat "$T/$CASE/out")"
+}
+
+# A hit must finish from its open file even when another pack's writer prunes that file during the copy.
+t_lintbasereader() {
+  local w2=$T/$CASE/cards/c8 key
+  lintsetup
+  lintcmds '[{"files":["*.c"],"complexity":["C901"],"run":"$L {files}"}]'
+  lintwt a.c BIG
+  lb_prep
+  key=$(cat "$W.briefs/lint.base.hash")
+  git -C "$R" worktree add -q --detach "$w2" || fail "second worktree"
+  # shellcheck disable=SC2016 # expanded in lintin
+  lintin 'ev_open opened && ev_open resume || exit 1
+    (
+      flock() { exit 1; }
+      cat() {
+        if [ /dev/stdin -ef "$CARDS/lintbase/$key" ]; then ev_signal opened && ev_wait resume 15 || exit 1; fi
+        command cat "$@"
+      }
+      lintbaseprep "$w2"
+    ) & reader=$!
+    if ev_wait opened 10; then
+      lintcmds "[{\"files\":[\"*.c\"],\"complexity\":[\"E3\"],\"run\":\"true\"}]"
+      lintbaseprep "$W"
+      [ ! -e "$CARDS/lintbase/$key" ] && pruned=1
+    fi
+    ev_signal resume
+    wait "$reader" && [ "${pruned:-}" = 1 ]'
+  [ "$RC" = 0 ] && [ "$(cat "$w2.briefs/lint.base.hash")" = "$key" ] &&
+    jq -e '.code == "C901"' "$w2.briefs/lint.base" >/dev/null && [ -s "$w2.briefs/lint.base" ] ||
+    fail "exact read locked or lost its list during prune: $(cat "$T/$CASE/out")"
+}
+
+# Reusing a stale command, losing its duplicates, or appending fresh findings out of order differs from a full build.
+t_lintbasereuse() {
+  local f
+  lintsetup
+  lintcmds '[{"files":["*.c",":(exclude)tool.c"],"triggers":["tool.c"],"complexity":["C901"],"run":"$L {files}"},
+    {"files":["*.js"],"complexity":["C901"],"run":"$L {files}"}]'
+  tune '.lint.policy = ["policy"]'
+  lintwt a.c one b.js $'BIG\nBIG' tool.c one policy one
+  f=$W.briefs/lint.base
+  lb_prep
+  echo BIG > "$W/a.c"
+  git -C "$W" commit -qam source || fail "source change"
+  lb_prep
+  [ "$(lintargs)" = 'run a.c|run b.js|run a.c' ] && [ "$(wc -l < "$f")" -eq 3 ] || fail "partial build: $(lintargs)"
+  cp "$f" "$STUB/partial" || fail "save partial"
+  # Use a fresh cache so even a live older worktree cannot supply findings for the reference build.
+  # shellcheck disable=SC2016 # expanded in lintin
+  lintin 'CARDS=$STUB/reference; lintbaseprep "$W"'
+  cmp "$f" "$STUB/partial" && [ "$(lintargs)" = 'run a.c|run b.js|run a.c|run a.c|run b.js' ] || fail "full build differs"
+  echo two > "$W/tool.c"
+  git -C "$W" commit -qam trigger || fail "trigger change"
+  lb_prep
+  echo two > "$W/policy"
+  git -C "$W" commit -qam policy || fail "policy change"
+  lb_prep
+  [ "$(lintargs)" = 'run a.c|run b.js|run a.c|run a.c|run b.js|run a.c|run a.c|run b.js' ] || fail "trigger or policy missed: $(lintargs)"
+  git -C "$W" commit -qm unrelated --allow-empty || fail "advance base"
+  # shellcheck disable=SC2016 # expanded in lintin
+  lintin 'lintbasewt() { exit 1; }; lintbaseprep "$W"'
+  grep -q "^$(git -C "$W" rev-parse HEAD)-" "$f.hash" && cmp "$f" "$STUB/partial" || fail "clean commands needed a worktree"
 }

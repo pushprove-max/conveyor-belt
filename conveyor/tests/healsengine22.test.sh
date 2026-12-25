@@ -213,7 +213,7 @@ the card must keep the engine and Board passes and log the outside read: $(cat "
 # place at the line's start), so each path is cut to its file name, and the place and the `cachedeps: ` of each line
 # dropped, to keep the cause in those 200.
 h22why() { # <case folder>
-  local m=() s rc dep=()
+  local m=() s rc dep=() f
   rc=$(grep -x 'rc [0-9]*' "$1/run.out" 2>/dev/null | paste -sd, -)
   mapfile -t dep < <(sed '1,/^cachedeps:$/d' "$1/run.out")
   if [ "${#dep[@]}" -gt 0 ] && [[ ${dep[-1]} =~ ^deps\ rc\ ([0-9]+)$ ]]; then
@@ -222,9 +222,22 @@ h22why() { # <case folder>
   [ "${#dep[@]}" -gt 0 ] || dep=(none)
   s="no keep: $rc; cachedeps $(printf '%s\n' "${dep[@]}" | sed -E 's#^cachedeps: ##; s#^/[^ ]*: ##; s#(/[^/ :]+)+/##g' | paste -sd' ' -);"
   if [ ! -d "$1/deps.seen" ]; then echo "$s no traced run reached cardstore()"; return 0; fi
-  m=("$1/deps.seen"/*)
-  if [ ! -e "${m[0]}" ]; then echo "$s no manifest was written"; return 0; fi
+  for f in "$1/deps.seen"/*; do
+    [[ -f $f && $f != *.status && $f != *.failed ]] && m+=("$f")
+  done
+  if [ "${#m[@]}" -eq 0 ]; then echo "$s no manifest was written"; return 0; fi
   echo "$s ${#m[@]} manifest(s), X: $(grep -h '^X ' "${m[@]}" | sort -u | head -40 | cut -c3- | paste -sd' ' -)"
+}
+# A tracer status file hid a missing manifest and doubled the count when the manifest existed.
+t_h22whystatus() {
+  local d="$T/$CASE/deps.seen" w
+  mkdir -p "$d" && printf 'rc 0\ncachedeps:\ndeps rc 0\n' > "$T/$CASE/run.out" \
+    && printf 0 > "$d/a.test.sh.status" || fail "could not write the trace status"
+  w=$(h22why "$T/$CASE")
+  [[ $w == *'no manifest was written' ]] || fail "status counted as a manifest: $w"
+  printf 'X /outside\n' > "$d/a.test.sh" || fail "could not write the manifest"
+  w=$(h22why "$T/$CASE")
+  [[ $w == *'1 manifest(s), X: /outside' ]] || fail "wrong manifest count or outside read: $w"
 }
 # Bug it catches: h22why() kept only the first line of a multiline gcc error from cachedeps() (the release share full
 # while GCC writes the tracer) and took the tracer's `rc 1` for the card run's rc, so the FAIL line, cut to 200
