@@ -3127,7 +3127,8 @@ beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now"
 
 **Start now** skips the same-file check. In the queue, if a card on the belt covers the whole change,
 the issue or card waits. Conveyor checks it again when the card lands. If the card ends without landing,
-the wait ends.
+the wait ends. For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
+Its brief names the work that covers part of the change and gives the evidence.
 
 ### Select several issues
 

@@ -193,6 +193,27 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
       }' < "$f"
 }
 
+# A DEPENDS wait can outlast the belt that was judged. Keep the note by target
+# until the next check of that target, even if that check fails.
+declare -gA OVL_TOLD=()
+ovlnote() { # <#issue or entry id>
+  if [ -n "${NOWONLY:-}" ] || [ -z "$1" ]; then echo null
+  else printf '%s\n' "${OVL_TOLD[$1]-null}"; fi
+}
+ovltell() {
+  local target note notes
+  notes=$(jq -r '
+    .verdicts |= map(if .verdict | IN("large","marginal") then .did = "told"
+      elif .target | IN($ARGS.positional[]) then .did = "waits" else . end)
+    | tojson, (.verdicts[] | select(.did == "told") |
+      "\(.target) " + ({overlap: "Do not repeat the work covered by \(.ref) (\(.verdict) overlap): \(.evidence)"} | tojson))' \
+    --args "$@" <<<"${OVLARGS[5]}") || return 1
+  {
+    IFS= read -r 'OVLARGS[5]'
+    while read -r target note; do OVL_TOLD[$target]=$note; done
+  } <<<"$notes"
+}
+
 # Appends one overlap outcome line to OVLLOG (lib/paths.sh). Warns on stderr on failure
 # without affecting admission control.
 ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use json> <error>
@@ -212,7 +233,7 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
       history: ($hist | map(.card)),
       admission: $p.admission,
       depends: $p.depends,
-      verdicts: ($p.verdicts | map(.did = (if .target | IN($ARGS.positional[]) then "waits" else "started" end))),
+      verdicts: ($p.verdicts | map(.did //= "started")),
       refused: $p.refused,
       latencyMs: $ms,
       sec: $sec,
@@ -224,7 +245,7 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
       usage: ($u.usage // null),
       unread: ($u.unread // null),
       error: (if $err == "" then null else $err end)
-    }' --args "${@:12}" 2>/dev/null) || { echo "conveyor: overlap outcome log entry could not be formatted" >&2; return 0; }
+    }' 2>/dev/null) || { echo "conveyor: overlap outcome log entry could not be formatted" >&2; return 0; }
   local logdir=${log%/*}
   { { [ "$logdir" = "$log" ] || mkdir -p "$logdir"; } && printf '%s\n' "$row" >> "$log"; } 2>/dev/null \
     || echo "conveyor: overlap outcome log $log could not be written" >&2

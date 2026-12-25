@@ -132,7 +132,9 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   correct it. The card is not shown as ready, and its rule names the line.
 - **Work already on the belt**. If a card on the belt covers the whole change, the queued issue or card waits.
   Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
-  `control now` skips this check.
+  For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
+  Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
+  repeating that work. `control now` skips this check.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
 - **On a block**: Conveyor tries the card again one time, with its work kept. It does not retry automatically when the

@@ -257,12 +257,29 @@ t_ovloutcomes() {
     and (.latencyMs | type == "number" and . >= 0) and (.sec | type == "number" and . >= 0)
     and (.history == ["c20261101T000500-p-12", "c20261101T000300-p-13"])
     and (.refused == [])
-    and (all(.verdicts[]; .did == "started")) and (.verdicts | map(del(.did)) == [
+    and ([.verdicts[].did] == ["started","told","started","told"]) and (.verdicts | map(del(.did)) == [
       {target: "#7", targetKind: "issue", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "already implements lock check"},
       {target: "#8", targetKind: "issue", verdict: "large", ref: "#4", evidence: "overlaps pick logic"},
       {target: "#9", targetKind: "issue", verdict: "none", ref: null, evidence: "distinct task"},
       {target: "cQ", targetKind: "card", verdict: "marginal", ref: $ovb, evidence: "touches related helper"}
     ])' "$ST/overlap.jsonl" >/dev/null || fail "unexpected overlap.jsonl record: $(cat "$ST/overlap.jsonl")"
+}
+
+# Partial matches started without telling the builder which work to avoid repeating.
+t_ovlbrief() {
+  ovlcsetup "printf '%s\n' NONE 'cQ OUTCOME marginal BY $OVB: shared helper' '#7 OUTCOME large BY $OVB: shared parser'"
+  printf '[%s]\n' "$(issue 7 2000-01-01T00:00:00Z P1)" > "$STUB/issues.json"
+  ovlcturns ':'
+  [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] && grep -q '^started .*7$' "$T/$CASE/run.out" ||
+    fail "turnpick did not start both partial matches: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl" "$ST/overlap.jsonl")"
+  fx_in 'cd "$R" && q=$(testcardissue cQ) && brief cQ "$q" build > "$STUB/q" &&
+    c=$(jq -r "select(.issue == 7 and .step == \"picked\") | .card" "$ST/cards.jsonl") &&
+    brief "$c" "$(jq -c ".[0]" "$STUB/issues.json")" build > "$STUB/seven"'
+  [ "$RC" = 0 ] && grep -q "$OVB.*marginal.*shared helper" "$STUB/q" &&
+    grep -q "$OVB.*large.*shared parser" "$STUB/seven" ||
+    fail "missing covering work in the picked cards' briefs: $(cat "$T/$CASE/run.out" "$STUB/q" "$STUB/seven")"
+  jq -es '[.[].verdicts[] | select(.did == "told") | .target] | unique == ["#7","cQ"]' "$ST/overlap.jsonl" >/dev/null ||
+    fail "missing told actions: $(cat "$ST/overlap.jsonl")"
 }
 
 # Bug it catches: malformed OUTCOME lines (bad verdict, missing/spurious BY, unknown/self ref, unknown/duplicate target)

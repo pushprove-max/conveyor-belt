@@ -442,8 +442,11 @@ another if it is on the belt or landed a commit.
 
 If a card on the belt covers the whole change (`complete`), the queued issue or card waits for it.
 Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
-An issue or card you start with `control now` skips the check. Each verdict's `did` field says `waits`
-if the check made the item wait, or `started` if the check let it start.
+For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
+Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
+repeating that work. The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
+For other verdicts, it says `waits` if the check made the item wait, or `started` if it let the item start.
+An issue or card you start with `control now` skips the check.
 
 The check records unreadable answers in `refused`. For each refused line,
 the loop logs `conveyor: overlap outcome line <n> refused (<reason>): <text>`. A refused `OUTCOME` line leaves a valid

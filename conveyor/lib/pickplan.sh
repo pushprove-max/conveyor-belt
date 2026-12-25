@@ -386,14 +386,15 @@ planorder() { # <the control record>
 # (nowpicked(), lib/control.sh). Prints "<card> 0 false"; `wait` when the machine holds it back; `again` in a pick's
 # commit that lacked a GitHub read (ghmissed()).
 tctake() { # <the record's cards json> <index> <kind> <lock>
-  local rec=$1 i=$2 k=$3 lock=$4 card l
+  local rec=$1 i=$2 k=$3 lock=$4 card l note entry
   ! ghmissed || { exec {lock}>&-; echo again; return 0; }; roomwait 0 || { exec {lock}>&-; echo wait; return 0; } # the pick's commit lacked a GitHub read: it picks nothing
+  entry=$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$rec") && note=$(ovlnote "$entry") || { exec {lock}>&-; return 1; }
   card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
   if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || [ "$(stdb ask hascard retried "$card")" = true ]; then card=$(tcfree "$rec"); fi
   jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
-    && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$(lockstamp "$l")" \
+    && l=$(line "$card" 0 picked ok "$(jq -c --argjson note "$note" --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | $note + {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$(lockstamp "$l")" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
-  exec {lock}>&-; plantook "c:$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$rec")"; nowpicked "$(jq -c --argjson i "$i" --arg c "$card" '.[$i] | [.id, .card, (.was // [])[], $c] | map(strings)' <<<"$rec")" "$card"; echo "$card 0 false"
+  exec {lock}>&-; plantook "c:$entry"; nowpicked "$(jq -c --argjson i "$i" --arg c "$card" '.[$i] | [.id, .card, (.was // [])[], $c] | map(strings)' <<<"$rec")" "$card"; echo "$card 0 false"
 }
 # testpick() in the pick's commit (lib/testaction.sh), which builds no reading again: of the plan's (tc), each card
 # that may be picked (tcready()), in its order, is checked against the record read here under its lock (plancard()),

@@ -54,6 +54,27 @@ t_ovlrestart() {
     fail "a fresh loop skipped the second check: $(cat "$ST/overlap.jsonl")"
 }
 
+# A DEPENDS wait discarded partial evidence when the last belt card landed.
+t_ovlwaitbrief() {
+  local id=c20261101T000000-p-0
+  setup '[]'
+  cardrecline "$id" 0 picked 2026-11-01T00:00:00Z '{"title":"Cover","noIssue":"Card"}'
+  ppcards <<<"cQ 2026-11-01T00:00:01Z"
+  export CONVEYOR_OVERLAP_CMD="printf '%s\n' 'cQ DEPENDS $id: pick.sh' 'cQ OUTCOME large BY $id: shared parser'"
+  fx_in 'cd "$R" && JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") || exit 1
+    declare -A mine=() ranon=()
+    cardrun() { :; }
+    asking=1 urgent= red= building=1 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
+    ctl=$(ctl) issues=$(asked) waits= picked=; turnpick
+    [ "$started" = 0 ] || exit 1
+    cardrecline "'"$id"'" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}"
+    ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; wait
+    [ "$started" = 1 ] && brief cQ "$(testcardissue cQ)" build'
+  [ "$RC" = 0 ] && grep -q "$id.*large.*shared parser" "$T/$CASE/run.out" &&
+    jq -es 'length == 1 and .[0].verdicts[0].did == "told"' "$ST/overlap.jsonl" >/dev/null ||
+    fail "cQ lost the partial match across its wait for $id: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+
 # Before the now pick can start, the check must omit that card. A refused parent wait must log started.
 t_ovlqueuednow() {
   local id=c20261101T000001-p-0

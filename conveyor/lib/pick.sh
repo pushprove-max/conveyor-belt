@@ -588,11 +588,13 @@ pickslices() { # <issue> <the open issues>
 # present; null when empty or non-string), beyond the cap why (BEYOND), and with the lanes (LANEOF) its kind and lane.
 # Fails when they do not read as JSON.
 pickfields() { # <issue> <the open issues>
-  local sp is
+  local sp is note
+  note=$(ovlnote "#$1") || return 1
   is=$(jq -c --argjson n "$1" 'map(select(.number == $n))' <<<"$2") && is=$(ownbodied "$is") || return 1
   sp=$(pickslices "$1" "$is") || sp='[]'
-  jq -c --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'.[0] | cardkind($fu) as $k
+  jq -c --argjson note "$note" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'.[0] | cardkind($fu) as $k
     | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)}
+      + $note
       + (if (.key | type) == "string" and .key != "" then {key: .key} else {} end)
       + (if has("url") then {url: (if (.url | type) == "string" and .url != "" then .url else null end)} else {} end)
       + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$is" 2>/dev/null
@@ -936,6 +938,8 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   local batch
   batch=$(jq -r 'join(" ")' <<<"$q") || return 0
   if [ -z "$again" ] && [ "$qc" = '[]' ] && ovlseen "$batch" "$bk"; then return 0; fi
+  for n in $batch; do unset 'OVL_TOLD[#$n]'; done
+  for n in "${nq[@]}"; do unset 'OVL_TOLD[$n]'; done
   overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$(ovlhistory "$all" "$q" "$belt" "$qc" "$bc" "$OVL")" defer ||
     { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$OVLANS"; return 0; }
   for n in $batch; do OVL_SEEN[$n $bk]=" $batch "; done
@@ -944,7 +948,8 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   if [ "$OVLANS" != NONE ]; then
     ovlapply "$OVLANS" "$belt" "$rd" "$qa" "$active" || { echo "conveyor: could not apply the overlap waits" >&2; OVLN=0; }
   fi
-  ovllog "${OVLARGS[@]}" "${waited[@]}"
+  ovltell "${waited[@]}" || { echo "conveyor: could not prepare the overlap evidence for the brief" >&2; return 1; }
+  ovllog "${OVLARGS[@]}"
   if [ -n "$again" ]; then
     local next
     next=$(jq -c --arg ids "$again" 'del(.[$ids | split("\n")[]] | select(. == null))' <<<"$OVL_COVER") && ovlsave "$next"
