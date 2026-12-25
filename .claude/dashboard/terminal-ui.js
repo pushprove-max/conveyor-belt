@@ -66,9 +66,20 @@
     Object.fromEntries(CLI_OPTIONS.map((item) => [item.value, item.label])),
   );
 
+  function sessionCli(session) {
+    return typeof session.cli === 'string' ? session.cli.trim() : '';
+  }
+
+  function sessionNameWithSubtitle(session) {
+    const cli = sessionCli(session);
+    const suffix = ` (${cli})`;
+    if (cli && session.label?.endsWith(suffix)) return session.label.slice(0, -suffix.length);
+    return session.label || session.id;
+  }
+
   function sessionCliLabel(session) {
     if (!session) return CLI_LABELS['shell-local'];
-    const cli = typeof session.cli === 'string' ? session.cli.trim() : '';
+    const cli = sessionCli(session);
     const cliKey = cli.toLowerCase();
     if (cli && Object.prototype.hasOwnProperty.call(CLI_LABELS, cliKey)) return CLI_LABELS[cliKey];
     if (cli) return cli;
@@ -952,6 +963,7 @@
     touchBytesForKey,
     ctrlByteForChar,
     sessionCliLabel,
+    sessionNameWithSubtitle,
     isSplitViewport,
     isRailSheetViewport,
     isPhoneViewport,

@@ -5959,7 +5959,8 @@ test('server agent indicators survive rail activation and split without exposing
     check('b', 'working', 'Antigravity · Working', false);
     check('c', 'waiting', 'Claude Code · Waiting for input', false);
     const foreman = get('sitem', 'a').querySelector('.sitem-sel');
-    assert.equal(foreman.querySelector('.sitem-top').textContent, 'conveyor-belt foreman (claude)');
+    assert.equal(foreman.querySelector('.sitem-top').textContent, 'conveyor-belt foreman');
+    assert.equal(get('gtab', 'a').querySelector('.gtab-sel').textContent, 'conveyor-belt foreman (claude)');
     foreman.click();
     await settle();
     sockets[0].open();
@@ -5970,6 +5971,7 @@ test('server agent indicators survive rail activation and split without exposing
     sockets[1].open();
     assert.ok(doc.querySelector('.shell-app.split-mode'));
     check('a', 'idle', 'Claude Code · Idle', true);
+    assert.equal(get('pane', 'a').querySelector('.pane-head strong').textContent, 'conveyor-belt foreman');
     check('b', 'working', 'Antigravity · Working', true);
     get('sitem', 'c').querySelector('.sitem-sel').click();
     await settle();

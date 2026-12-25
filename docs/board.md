@@ -238,7 +238,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
   A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
-  The CLI subtitle shows the state beside the CLI name. The rail highlights waiting sessions in amber.
+  The rail shows the CLI and its state below the session name. It highlights waiting sessions in amber.
   Hover over the marker for details.
   A Codex approval prompt shows **Waiting for input** after three quiet seconds.
   When Claude Code prints new output after approval, the session shows **Working**.

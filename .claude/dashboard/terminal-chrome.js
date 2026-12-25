@@ -303,7 +303,7 @@
     top.className = 'sitem-top';
     const { dot, state: activity } = sessionMarker(session, entry, item);
     const lbl = document.createElement('span');
-    lbl.textContent = name;
+    lbl.textContent = window.DASH_TERM_UI.sessionNameWithSubtitle(session);
     top.append(dot, lbl);
     if (session.dead) {
       const badge = document.createElement('span');
@@ -527,7 +527,7 @@
     if (!session) return;
     entry.headLeft.textContent = '';
     const strong = document.createElement('strong');
-    strong.textContent = session.label || session.id;
+    strong.textContent = window.DASH_TERM_UI.sessionNameWithSubtitle(session);
     entry.headLeft.appendChild(strong);
     if (session.repo) {
       entry.headLeft.appendChild(document.createTextNode(` · ${sessionScopeLabel(session)} · ${session.repo}`));
