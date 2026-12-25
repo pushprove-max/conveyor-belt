@@ -1999,7 +1999,10 @@ The Board records each successful action in the ruling log.
   and `antigravity`. On an SSH setup, compare **Host** and **Local** side by side. **Drift** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
-  reading, including busy cards, other processes and update history.
+  reading, including busy cards, other processes and update history. Members have read-only access.
+  Admins can select **Check now** to refresh the versions, badge and **Checked** time. Only admins
+  can open **Show output** in the history. For a manual update, **Copy command** copies the command
+  for that machine. If Conveyor knows no command, the row shows the reason instead.
 - **Performance** shows six tiles of the
   Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,

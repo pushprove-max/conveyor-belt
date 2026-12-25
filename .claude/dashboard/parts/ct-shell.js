@@ -409,7 +409,7 @@
     // Rules with no view in the address: the view parts/rules-studio.js shows.
     const on = cur.sub || (cur.dest === 'rules' && app.grid.dataset.rulesView) || null;
     const figs = CT.subFigures(cur.dest, { count: panelCount, read, rules: rulesCount,
-      cliUpdates: cur.dest === 'telemetry' && window.HEALTH_CLIS.count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
+      cliUpdates: cur.dest === 'telemetry' && DA.use('health-clis', {}).count(read('health')?.cliVersions), faults: healthFaults(), money: app.money, one });
     app.setHidden(el, !subs.length);
     if (!keyed(el, [cur.dest, on, figs, repos, one, m && m.host])) return;
     if (!subs.length) { el.replaceChildren(); return; }
@@ -828,16 +828,16 @@
   const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
     if (!started) return;
     draw();
-    const hp = app.panels.get('health');
-    if (hp && hp.ctx && hp.state === 'ready' && !hp.body.hidden && !hp.el.hasAttribute('data-ct-off')) hp.ctx.redraw();
-    const mp = app.panels.get('machine-all');
-    if (mp && mp.ctx && mp.state === 'ready' && !mp.body.hidden && !mp.el.hasAttribute('data-ct-off')) mp.ctx.redraw();
-    const mc = app.panels.get('machine');
-    if (mc && mc.ctx && mc.state === 'ready' && !mc.body.hidden && !mc.el.hasAttribute('data-ct-off')) mc.ctx.redraw();
+    for (const id of ['health', 'machine-all', 'machine']) {
+      const p = app.panels.get(id);
+      if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
+      if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();
+    }
     if (OV.shows(byId('scope-pop'))) drawScopePop();
     if (DA.projectWizard && typeof DA.projectWizard.redraw === 'function') DA.projectWizard.redraw();
   } });
   DA.update = upd;
+  DA.redrawSub = drawSub;
   DA.openAddProject = () => {
     const reset = DA.projectWizard && typeof DA.projectWizard.resetIfJob === 'function' ? DA.projectWizard.resetIfJob() : false;
     go('rules', 'add-project', true, false, null, reset ? { job: null } : null);

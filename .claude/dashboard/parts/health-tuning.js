@@ -131,7 +131,7 @@
     const fixed = viewTab();
     if (fixed && fixed !== S.tab) show(ctx, fixed);
     const tabs = fixed ? [] : [keyed(bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id)), 'tabs')];
-    const shown = { clis: () => [keyed(window.DASH_APP.use('health-clis', {}).view(ctx, cache), 'clis')],
+    const shown = { clis: () => [keyed(window.DASH_APP.use('health-clis', {}).view(ctx, cache, button), 'clis')],
       tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el), 'perf')] }[S.tab];
     return [...tabs, ...(shown ? shown() : status)];
   }

@@ -57,6 +57,7 @@
       versions: newer(r) ? `${version} → ${r.latest}` : version,
       notes: [r.latestError, r.manualReason].filter(Boolean),
       copy: admin && !r.canUpdate && typeof r.manualCommand === 'string' && Boolean(r.manualCommand.trim()),
+      manualCommand: r.manualCommand,
     };
   }
   function table(data, me) {

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const rules = window.HEALTH_CLIS;
-  let current;
+  let current, checkedBadge;
   // GET can publish its own reading without admin output before or after the response arrives.
   function readingKey(data) {
     return JSON.stringify(data, (key, value) => {
@@ -11,18 +11,29 @@
       return Object.fromEntries(Object.keys(value).sort().map((k) => [k, value[k]]));
     });
   }
-  function read(ctx, key) {
-    const request = { key, pending: true };
-    current = request;
-    window.fetch('api/clis').then(async (res) => {
+  function read(ctx, check = false) {
+    const request = current;
+    request.pending = true;
+    request.error = null;
+    const reply = check ? ctx.post('api/clis/check', {}) : window.fetch('api/clis');
+    reply.then(async (res) => {
       if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
       const data = await res.json();
       if (!rules.valid(data)) throw new Error('Invalid CLI status');
       request.data = data;
+      if (check && current === request) {
+        request.key = request.cacheKey;
+        // A failed Local probe prevents publication. Keep the count across visits until the feed changes.
+        checkedBadge = { key: request.key, count: rules.count(data) };
+      }
       request.liveKey = readingKey(data);
-    }).catch((e) => { request.error = e.message; }).finally(() => {
+    }).catch((e) => {
+      request.error = [check ? 'Could not check AI CLIs' : 'Could not read api/clis', e.message];
+    }).finally(() => {
       request.pending = false;
-      if (current === request) ctx.redraw();
+      if (current !== request) return;
+      ctx.redraw();
+      if (check) window.DASH_APP.redrawSub();
     });
   }
   function cell(ctx, item) {
@@ -31,6 +42,7 @@
     if (item.error) { td.append(note(item.error)); return td; }
     const line = h('div', 'ct-row-wrap');
     line.append(h('span', 'ct-mono', item.versions), ctx.chip(...item.status));
+    if (item.copy) line.append(ctx.rawButton(item.manualCommand, 'Copy command', 'cli-copy'));
     td.append(line);
     if (item.path) td.append(h('code', 'ct-dim', item.path));
     if (item.stage) td.append(h('div', null, item.stage));
@@ -38,24 +50,43 @@
     for (const s of item.notes) td.append(note(s));
     return td;
   }
-  function view(ctx, cache) {
+  function count(cache) {
+    if (checkedBadge && checkedBadge.key !== readingKey(cache)) checkedBadge = null;
+    return checkedBadge ? checkedBadge.count : rules.count(cache);
+  }
+  function header(ctx, button, live, data) {
+    const h = ctx.h, head = h('div', 'ct-between'), title = h('div', 'ct-row-wrap');
+    title.append(h('strong', null, live ? 'AI CLIs' : 'Cached AI CLIs'));
+    if (data?.checkedAt) {
+      const stamp = h('span', 'ct-dim', 'Checked ');
+      stamp.append(ctx.since(data.checkedAt, ' ago'));
+      title.append(stamp);
+    }
+    head.append(title);
+    if (window.DASH_APP.update?.isAdmin()) {
+      head.append(button(ctx, 'Check now', () => { read(ctx, true); ctx.redraw(); }, current.pending));
+    }
+    return head;
+  }
+  function view(ctx, cache, button) {
     const key = readingKey(cache), h = ctx.h, box = h('div', 'health-clis');
-    if (!current) read(ctx, key);
+    if (!current) {
+      current = { key };
+      read(ctx);
+    }
+    current.cacheKey = key;
     if (current.key !== key) current.key = null;
     const live = current.data && (current.key === key || current.liveKey === key);
     const data = live ? current.data : cache;
     if (current.pending) box.append(h('div', 'ct-dim', 'Reading AI CLIs…'));
-    if (current.error) box.append(ctx.state('error', 'Could not read api/clis', current.error));
+    if (current.error) box.append(ctx.state('error', ...current.error));
+    box.append(header(ctx, button, live, data));
     if (!rules.valid(data)) {
       if (data) box.append(ctx.state('error', 'Invalid CLI cache', 'Health returned an invalid CLI reading.'));
       else if (!current.pending && !current.error) box.append(h('div', null, 'No cached CLI reading.'));
       return box;
     }
     const model = rules.table(data, window.DASH_APP.update?.me());
-    const head = h('div', 'ct-row');
-    head.append(h('strong', null, live ? 'AI CLIs' : 'Cached AI CLIs'));
-    if (data.checkedAt) head.append('Checked ', ctx.since(data.checkedAt, ' ago'));
-    box.append(head);
     const table = h('table', 'metrics-table cli-versions'), tr = table.createTHead().insertRow();
     tr.append(h('th', null, 'CLI'), ...model.columns.map((name) => h('th', null, name)));
     const body = table.createTBody();
@@ -78,5 +109,5 @@
     }
     return box;
   }
-  window.DASH_APP.part('health-clis', () => ({ view, leave() { current = null; } }));
+  window.DASH_APP.part('health-clis', () => ({ view, count, leave() { current = null; } }));
 })();
