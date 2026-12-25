@@ -29,7 +29,7 @@ _USAGE = (
     "       conveyor.sh tracker capabilities [--type <github|gitlab|azure-devops|linear|local>] [--json]\n"
     "       conveyor.sh tracker test [--config <file>] [--token-stdin] [--json]\n"
     "       conveyor.sh tracker auth set <ref> --type <github|gitlab|azure-devops|linear|local>"
-    " --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin]\n"
+    " --method <cli|env|token> [--host <host>] [--org <org>] [--env-var <NAME>] [--token-stdin] [--new]\n"
     "       conveyor.sh tracker auth list [--json]\n"
     "       conveyor.sh tracker auth remove <ref>"
 )
