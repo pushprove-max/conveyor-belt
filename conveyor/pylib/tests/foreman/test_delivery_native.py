@@ -13,7 +13,7 @@ from unittest import mock
 
 from pylib.foreman import common, common_claim, native, run, start
 from pylib.snapshot import wakes
-from pylib.tests.foreman.interactive_fixture import Interactive
+from pylib.tests.foreman.interactive_fixture import Interactive, limit
 
 
 class DeliveryNative(Interactive):
@@ -406,7 +406,7 @@ class DeliveryNative(Interactive):
             payload = dict(conversationId=sid, cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
                                                       env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=root),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         hook("SessionStart", root="s1", rootConversationId="s1")
         self.assertEqual(hook("PreInvocation", invocationNum=1), {})

@@ -884,7 +884,7 @@ redstale() {
   while IFS=$'\t' read -r c why; do
     [ ! -e "$ST/kept/$c/$c.patch" ] && jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 \
       && redtakers "$c" >/dev/null && locked redstaleclose "$c" || true
-  done < <(turncards | redblockedq)
+  done < <(turncards history | redblockedq)
 }
 redstaleclose() { # <card>
   local why

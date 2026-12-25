@@ -53,6 +53,26 @@ t_parentdiscovery() {
     fail "expected one parent read, slice first and 20 distinct files and functions: $b"
 }
 
+# With mapping off, a test can name a function without calling it. Exempt files must not get size warnings.
+t_briefhints() {
+  setup '[]'
+  tune '.test.map = "off" | .tests.patterns = ["*.test.sh"] |
+    .lint = {commands: [{files: ["*.sh"], size: {file: 20, exempt: ".size-exempt"}}]}'
+  printf '# line %s\n' {1..19} > "$R/near.sh"
+  printf '# line %s\n' {1..20} > "$R/free.sh"
+  echo free.sh > "$R/.size-exempt"
+  echo 'echo target' > "$R/name.test.sh"
+  echo 'echo targetExtra' > "$R/other.test.sh"
+  git -C "$R" add near.sh free.sh .size-exempt name.test.sh other.test.sh || fail "track named files"
+  fx_in 'startbrief "$R" "{\"body\":\"near.sh free.sh target()\"}"'
+  local b
+  b=$(<"$T/$CASE/run.out")
+  [[ $RC == 0 && $b == *'`near.sh`: lines left: 1 (limit 20)'* &&
+    $b == *'`target()`: tests naming it (hints only, map off): name.test.sh'* &&
+    $b != *other.test.sh* && $b != *'mapped test files'* ]] &&
+    ! grep -q 'free.sh.*lines left' <<<"$b" || fail "wrong size or test hints: $b"
+}
+
 # A stale landing must not replace a newer off-main commit. Both local dependency forms need usable hints.
 t_briefprevious() {
   local first last off id=c20261101T000000-part-0 b
@@ -73,8 +93,14 @@ t_briefprevious() {
     {issue:3,step:"blocked",sha:$a,time:"2026-11-04"}' >> "$ST/cards.jsonl"
   jq -cn --arg a "$first" '2,4 | {card:"c0-\(.)",issue:.,step:"landed",sha:$a,time:"2026-11-01"}' >> "$ST/retried.jsonl"
   jq -cn --arg id "$id" '{body:"Depends on: #1 #2 #3 #4\nDepends on: \($id)"}' > "$STUB/part"
-  fx_in 'startbrief "$R" "$(<"$STUB/part")"'
+  # Independent split parts must appear once, without an unrelated landing or a sibling ahead of HEAD.
+  jq -cn --arg a "$first" --arg off "$off" '
+    {issue:9,step:"split",result:"split",split:{filed:[1,5,6]}},
+    (5,6,7 | {issue:.,step:"landed",sha:(if . == 6 then $off else $a end),time:"2026-11-04"})' >> "$ST/cards.jsonl"
+  fx_in 'startbrief "$R" "$(<"$STUB/part")" "{\"number\":9}"'
   b=$(<"$T/$CASE/run.out")
+  [[ $b == *"#5 ($(git -C "$R" rev-parse --short "$first"))"* && $b != *'#6'* && $b != *'#7'* && $b != *'#1 ('*'#1 ('* ]] ||
+    fail "wrong landed siblings: $b"
   [[ $b == *'# Landed predecessor changes'*"#1 ($(git -C "$R" rev-parse --short "$last"))"*'functions: before,added'*'tests: lib.test.sh'*'files: lib.sh'*"$id ($(git -C "$R" rev-parse --short "$first"))"* &&
     $b == *"#4 ($(git -C "$R" rev-parse --short "$first"))"* && $b != *'#2'* && $b != *'#3'* && $b != *privateBody* ]] || fail "wrong predecessor hints: $b"
   touch "$R"/another-long-file-name-{1..100}

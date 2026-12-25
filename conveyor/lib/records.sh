@@ -147,11 +147,25 @@ stdb() {
   # with SIGPIPE ignored, so printf then says "write error: Broken pipe", and the loop's log fills with it: say nothing.
   printf '%s' "${ASKED_V[$q]}" 2>/dev/null
 }
-# The answers the loop's turn and the cards it starts read: kept in this shell (stdb, above).
+# Socket questions never retry against the files. Outside the loop use the same reader in this process's code.
+recordask() {
+  local rc m
+  if [ "$1" != owed ] && m=$(checkedunknown "$STATE.checked"); then set -- "$@" "--unknown=$m"; fi
+  if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
+    stdbrpc records "$CONVEYOR_STDB_SOCK" 0 "${STATE%/*}" "$@" && return 0
+    rc=$?
+    echo "conveyor: record server $CONVEYOR_STDB_SOCK failed to answer $1 (exit $rc)" >&2
+    return "$rc"
+  fi
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.recordserver "${STATE%/*}" "$@"
+}
+# Keep open cards for stuck checks and prime the parent shell's cache for history readers.
 stdbkeeps() {
   local a
+  TURNOPEN=$(recordask turncards </dev/null) || { unset TURNOPEN; return 1; }
+  stdb ask lines cards >/dev/null || return 1
   {
-    stdb ask lines cards
     stdb ask lines declined
     if [ -s "${STATE%/*}/limit.jsonl" ]; then
       while IFS= read -r a; do stdb ask limit "$a"; done < <(printf '\n'; acctnames | jq -r '.[]')
@@ -159,13 +173,16 @@ stdbkeeps() {
   } >/dev/null 2>&1
   return 0
 }
-# The card records as the loop's turn kept them (stdbkeeps, run()): read once a turn and passed on to the turn's own
-# readers (run(), reopened(), approved(), overlap(), checkheld(), stuckcard() with turn; only the loop calls them), as one reading for the whole turn. The
-# loop keeps them again after each line it writes in the turn, so those readers see the loop's own lines. Asked anew
-# when none are kept. A reader that stops early gets no "Broken pipe" line in the log (stdb, above). The lines the last
-# check refused only for a name it does not know are left out, as recs() leaves them out.
-# Subshell resets the loop's caught URG trap before the pipeline runs (see checkheld(), lib/push.sh).
-turncards() { ( { if [ -n "${ASKED_K[lines cards ]:-}" ]; then printf '%s' "${ASKED_V[lines cards ]}" 2>/dev/null; else stdb ask lines cards; fi; } | skipunknown ); }
+# The open cards at the start of the turn, updated after writes. Some readers need the whole history.
+turncards() {
+  if [ "${1:-}" = history ]; then
+    ( stdb ask lines cards | skipunknown )
+  elif [ "${TURNOPEN+x}" ]; then
+    printf '%s\n' "$TURNOPEN"
+  else
+    recordask turncards </dev/null
+  fi
+}
 # What the readers read (READ, READ_OLD): the state database's whole lines of the card records and of the retried
 # lines, or the copy a snapshot or another folder gave in their place. A dry pick (DRYPICK, drypick()) reads the
 # files themselves even when its folder is the state folder: the helper would write the database there.
@@ -191,19 +208,24 @@ checkver() {
 # know (checkpart(), lib/views.sh), as `<count> <newest: a JSON text, or null> <lines: comma-separated, or nothing>`;
 # nothing when its second line is not one checkpart() writes with this check's rules (<sum>: checkver()).
 CHECKEDMETA='^\{"check":"([0-9]+ [0-9]+)","unknown":\{"count":([0-9]+),"newest":(null|"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),"lines":\[([1-9][0-9]*(,[1-9][0-9]*)*)?\]\}\}$'
-checkedunknown() { # <checked file> <sum>
+checkedunknown() { # <checked file> [<sum>]: without a sum, just the line numbers, if any
   local meta=''
   { { read -r _; read -r meta; } < "$1"; } 2>/dev/null
-  [[ $meta =~ $CHECKEDMETA ]] && [ "${BASH_REMATCH[1]}" = "$2" ] && echo "${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]}"
+  [[ $meta =~ $CHECKEDMETA ]] || return 1
+  if [ $# = 1 ]; then
+    [ -n "${BASH_REMATCH[4]}" ] && [ "${BASH_REMATCH[1]}" = "$(checkver)" ] && printf '%s' "${BASH_REMATCH[4]}"
+  else
+    [ "${BASH_REMATCH[1]}" = "$2" ] && echo "${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]}"
+  fi
 }
-# The card records on stdin (a reader of $STATE itself: recs(), turncards()), less the lines the last check of them
+# The card records on stdin (a reader of $STATE itself: recs(), turncards history), less the lines the last check of them
 # ($STATE.checked) refused only for a name it does not know, as a reader of a copy drops them (check(), lib/views.sh).
 # A line it names is dropped only while this check still calls it unknown: a rewrite since (`retry`, a put-back) moves
 # lines, and the next check names them again. With none named, stdin passes as it is. A reader that stops early
-# (turncards | head) gets no "Broken pipe" line in the log, as from stdb.
+# (turncards history | head) gets no "Broken pipe" line in the log, as from stdb.
 skipunknown() {
   local m all pick nums drop
-  m=$(checkedunknown "$STATE.checked" "$(checkver)") && m=${m##* } && [ -n "$m" ] || { cat 2>/dev/null; return; }
+  m=$(checkedunknown "$STATE.checked") || { cat 2>/dev/null; return; }
   all=$(cat; echo .) || return 1; all=${all%.}
   pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'
   nums=$(printf '%s' "$all" | awk -v l="$m" "$pick { print FNR }") \
@@ -269,7 +291,7 @@ endedrecs() { local f=${READ_ENDED:-$ENDED}; [ ! -e "$f" ] || cat -- "$f"; }
 # (a line the archive run read after it chose the card stays live). A line of the list begins with its card, as jq -c
 # writes it.
 cardall() { # <card>
-  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see pushunpushed(), lib/push.sh).
   ( endedrecs | grep -F "{\"card\":\"$1\"," || [ $? = 1 ] ) && stdb ask card "$1"
 }
 # Of the cards on the input (one a line), those with a line in the ended list or the card records (as cardall()), as a
@@ -289,10 +311,10 @@ cardsseen() {
     [ "${#h[@]}" = "${#cids[@]}" ] || return 1
     e=''
     for i in "${!cids[@]}"; do [ "${h[i]}" != true ] || e+="${cids[i]}"$'\n'; done
-    # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+    # Subshell resets caught traps before the pipeline runs in bash 5.3 (see pushunpushed(), lib/push.sh).
     ( stdb ask "${o[@]}" | jq -Rcn --rawfile e <(printf '%s' "$e") --args '([inputs | fromjson? | objects | .card | strings] + ($e | split("\n") | map(select(. != ""))) | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${cids[@]}" )
   else
-    # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+    # Subshell resets caught traps before the pipeline runs in bash 5.3 (see pushunpushed(), lib/push.sh).
     ( { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${cids[@]}" )
   fi
 }
@@ -741,8 +763,16 @@ usdstop() { # <worktree>
 dayspent() {
   local l w=- n=${CONVEYOR_NOW:-$(date +%s)} e
   if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi
-  l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "$n" <<<"$l" | stepswork) \
-    && l=$(jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$l" 2>/dev/null) && w=$l
+  if [ "$READ" = "$STATE" ] && [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then
+    local day start end prices
+    if day=$(p_date "@$n" +%F) && start=$(p_date "$day" +%s) && end=$(p_date "$day +1 day" +%s) && packget prices prices; then
+      [ -n "$prices" ] || prices='{}'
+      l=$(recordask dayspent "$REPO" "$start" "$end" <<<"$prices") && w=$l
+    fi
+  else
+    l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "$n" <<<"$l" | stepswork) \
+      && l=$(jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$l" 2>/dev/null) && w=$l
+  fi
   if [ -n "${DAYSPENT:-}" ]; then
     { printf '%s\n' "$w" > "$DAYSPENT.new" && e=$(p_stat "$DAYSPENT.new") \
       && jq -en --argjson t "${e#* }" --argjson n "$n" '($t | strflocaltime("%F")) == ($n | strflocaltime("%F"))' >/dev/null \
@@ -891,7 +921,7 @@ ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the ses
 # of the line (upnext's whole list, less those a rule other than the guard leaves out, that wait for the owner's yes
 # before their build or that are stuck) up to and with the first one the pick would take. Each issue before that one
 # waits on its own cause: "held" (the control record holds it), "guard" (the usage guard holds its seats) or a
-# dependency, "overlap" when this loop's same-file check added its Depends on: line (overlap(), OVL_SEEN; after a
+# dependency, "overlap" for a covering card or when this loop added its Depends on: line (overlap(), OVL_SEEN; after a
 # restart it reads "Depends on"), else "Depends on". The one the pick would take waits on "guard" while the guard
 # pauses the loop (state "paused by guard"), else on "machine hold" while the machine hold stands (a fault of the
 # machine, not a red main: machineheld(), lib/mainred.sh), else on "cap" while every slot is taken or the machine
@@ -908,10 +938,12 @@ sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stan
     ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'
     room=$(jq -r '.issue | numbers' "$ROOMF" 2>/dev/null) || room=''
     full=false; [[ ${2:-} =~ ^[0-9]+$ && $1 =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ] && [ "$1" -ge "$2" ] && full=true
-    w=$(jq -c --argjson ovl "$ovl" --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
+    local cover
+    cover=$(ovlread) || return 1
+    w=$(jq -c --argjson cover "$cover" --argjson ovl "$ovl" --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
       def guarded: .rule | IN("the weekly limit guard", "the usage guard");
       def why: if .hold then "held" elif guarded then "guard"
-        elif .waits != [] and (.forced | not) then (if .number | IN($ovl[]) then "overlap" else "Depends on" end) else null end;
+        elif .waits != [] and (.forced | not) then $cover["#\(.number)"] as $ref | (if (.number | IN($ovl[])) or (.waits | index([$ref])) then "overlap" else "Depends on" end) else null end;
       [.[] | select((.rule == null or guarded) and (.stuck | not) and (.before | not))] as $l
       | ([range($l | length) | select($l[.] | why == null)] | first) as $i
       | [$l[:(if $i == null then ($l | length) else $i + 1 end)][]

@@ -27,15 +27,59 @@ here() {
   git cat-file -e "HEAD:$1" 2>/dev/null || return 1
   echo "$1: the scanner of a check is at HEAD, but this change removes it, so the check cannot run"; return 2
 }
-# run <scanner> <command>...: the command when the scanner is here (here()).
-run() {
-  local s=$1; shift
-  here "$s"; case $? in 0) "$@" || rc=1 ;; 2) rc=1 ;; esac
+declare -A active=()
+buffers=()
+cleanup() {
+  local p scanners
+  trap '' HUP INT TERM
+  # jobs also sees a scanner interrupted between launch and recording $!.
+  scanners=$(jobs -p)
+  if [ -n "$scanners" ]; then
+    # Follow children even across sessions. Give all trees the same TERM grace period.
+    TESTACTS='' source conveyor/lib/testaction.sh
+    for p in $scanners; do taend "$p" & done
+  fi
+  wait 2>/dev/null
+  rm -rf "$tmp"
 }
-[ ${#changed[@]} = 0 ] || run conveyor/unit/unit.sh bash conveyor/unit/unit.sh "${changed[@]}"
-run .conveyor/test-lint.sh bash .conveyor/test-lint.sh
-run .conveyor/no-browser-tests.sh bash .conveyor/no-browser-tests.sh
-run .conveyor/no-records-split.sh bash .conveyor/no-records-split.sh
+tmp=$(mktemp -d) || exit 1
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+reap() {
+  local p st
+  wait -n -p p "${!active[@]}" 2>/dev/null; st=$?
+  # Before Bash 5.3 wait -n can miss jobs that have already exited.
+  if [ -z "${p:-}" ]; then
+    for p in "${!active[@]}"; do break; done
+    wait "$p"; st=$?
+  fi
+  unset "active[$p]"
+  [ "$st" = 0 ] || rc=1
+}
+submit() {
+  local out=$tmp/${#buffers[@]}
+  if [ "${#active[@]}" = 3 ]; then reap; fi
+  buffers+=("$out")
+  # One process group per scanner, including any commands it starts.
+  set -m
+  ( set +m; export TMPDIR="$tmp"; "$@" ) > "$out" 2>&1 </dev/null &
+  active[$!]=1
+  set +m
+}
+scan() {
+  local s=$1; shift
+  here "$s"; case $? in
+    0) if [ "$1" = bash ]; then exec "$@"; else "$@"; fi ;;
+    2) return 1 ;;
+  esac
+}
+[ ${#changed[@]} = 0 ] || submit scan conveyor/unit/unit.sh bash conveyor/unit/unit.sh "${changed[@]}"
+submit scan .conveyor/test-lint.sh bash .conveyor/test-lint.sh
+submit scan .conveyor/no-browser-tests.sh bash .conveyor/no-browser-tests.sh
+submit scan .conveyor/no-records-split.sh bash .conveyor/no-records-split.sh
 fnclash() {
   local out tf=() r=0
   local f all=()
@@ -52,7 +96,7 @@ fnclash() {
   fi
   return $r
 }
-run conveyor/tools/fnclash.sh fnclash
+submit scan conveyor/tools/fnclash.sh fnclash
 spdx() {
   local ff=() f out
   for f in "${changed[@]}"; do [ ! -f "$f" ] || ff+=("$f"); done
@@ -60,14 +104,14 @@ spdx() {
   echo "a source file this change adds or changes does not start with the SPDX-License-Identifier: Apache-2.0 line in its comment form (.conveyor/spdx.sh):"
   echo "$out"; return 1
 }
-run .conveyor/spdx.sh spdx
-for f in readme readme-pages claude-md no-actions contracts; do run ".conveyor/checks/$f.sh" bash ".conveyor/checks/$f.sh"; done
+submit scan .conveyor/spdx.sh spdx
+for f in readme readme-pages claude-md no-actions contracts; do submit scan ".conveyor/checks/$f.sh" bash ".conveyor/checks/$f.sh"; done
 # Check both sides of a move. The release walk reads tracked files only.
 mapfile -d '' -t moved < <(git diff -z --name-only --no-renames HEAD)
 for f in "${moved[@]}"; do
   case $f in
     conveyor/*|hooks/*|.claude/hooks/*|.claude/dashboard/*|.claude/scripts/*|.conveyor/project.json)
-      run conveyor/tools/closure.sh bash conveyor/tools/closure.sh --check-spine
+      submit scan conveyor/tools/closure.sh bash conveyor/tools/closure.sh --check-spine
       break ;;
   esac
 done
@@ -79,9 +123,11 @@ pv=
 for f in "${changed[@]}" "${moved[@]}"; do
   case $f in hooks/*|types/*|.claude-plugin/*) pv=$f; break ;; esac
 done
-if [ -n "$pv" ] && ! command -v claude > /dev/null; then
-  echo "claude plugin validate: could not run, claude is not installed: $pv changed and the plugin is not checked"; rc=1
-elif [ -n "$pv" ]; then
+plugin() {
+  local rc=0
+  if ! command -v claude > /dev/null; then
+    echo "claude plugin validate: could not run, claude is not installed: $pv changed and the plugin is not checked"; return 1
+  fi
   if ! pvout=$(claude plugin validate . 2>&1) || grep -q '✘ Validation failed' <<<"$pvout"; then
     echo "claude plugin validate: the plugin fails Claude Code's check ($pv changed):"
     # Each `✘ Found <n> error(s)` block's lines, under the `Validating` line they are of, and the result line; when
@@ -95,7 +141,8 @@ elif [ -n "$pv" ]; then
   # outside hooks/ and types/), and a type error the change has that HEAD's copy does not (or has more times) fails,
   # named with its file, line and text. Errors are matched by file, TS code and message, not line and column, so moved
   # lines are not new errors.
-  pvhead=$(mktemp -d)
+  pvhead=$tmp/head
+  mkdir "$pvhead" || return 1
   if git archive HEAD | tar -x -C "$pvhead"; then
     pvmain=$(claude plugin validate "$pvhead" 2>&1)
     # tserrs <root> <root>: each `❯ line <l>, column <c>: error TS<n>: <text>` line as <file>\t<line>\t<TS<n>: text>,
@@ -111,6 +158,9 @@ elif [ -n "$pv" ]; then
   else
     echo "claude plugin validate: could not copy HEAD's plugin to compare its type errors ($pv changed)"; rc=1
   fi
-  rm -rf "$pvhead"
-fi
+  return "$rc"
+}
+[ -z "$pv" ] || submit plugin
+while [ "${#active[@]}" -gt 0 ]; do reap; done
+cat "${buffers[@]}" || rc=1
 exit $rc

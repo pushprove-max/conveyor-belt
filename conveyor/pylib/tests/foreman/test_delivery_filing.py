@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 from pylib.foreman import common, common_claim, main
-from pylib.tests.foreman.interactive_fixture import Interactive
+from pylib.tests.foreman.interactive_fixture import Interactive, limit
 
 
 class DeliveryFiling(Interactive):
@@ -53,7 +53,7 @@ class DeliveryFiling(Interactive):
         def hook(event, **fields):
             payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         # 1. IsDaemon: true must be refused in PreToolUse before setting start: held.
         daemon_tool = {"name": "run_command", "id": "bg1", "args": {"CommandLine": cmd, "IsDaemon": True}}
@@ -113,7 +113,7 @@ class DeliveryFiling(Interactive):
         def hook(event, **fields):
             payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         self.assertEqual(hook("PreToolUse", tool_name="Bash", tool_use_id="c1", tool_input={"command": cmd}), {})
         self.assertEqual(start_file.read_text().strip(), "held")
@@ -156,7 +156,7 @@ class DeliveryFiling(Interactive):
         def call(event, **fields):
             payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         denied_cases = [
             ({"name": "run_command", "args": {"CommandLine": "git push --force"}}, "force push"),
@@ -213,7 +213,7 @@ class DeliveryFiling(Interactive):
         def call(event, **fields):
             payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         dep_patch = ("*** Begin Patch\n*** Update File: package.json\n@@\n"
                      '-{"name":"alpha","dependencies":{"existing":"1.0.0"}}\n'
@@ -303,7 +303,7 @@ class DeliveryFiling(Interactive):
         def hook(event, **fields):
             payload = dict(conversationId="s1", cwd=common.CONVEYOR_MAIN, transcriptPath="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         tool = {"name": "run_command", "id": "wd1", "args": {"CommandLine": cmd, "Cwd": "../beta"}}
         self.assertEqual(hook("PreToolUse", toolCall=tool), {"decision": "allow"})
@@ -331,7 +331,7 @@ class DeliveryFiling(Interactive):
         def hook(event, **fields):
             payload = dict(session_id="s1", cwd=common.CONVEYOR_MAIN, transcript_path="", **fields)
             return json.loads(subprocess.check_output([launcher, event], input=json.dumps(payload),
-                                                      cwd=self.t, text=True, timeout=30))
+                                                      cwd=self.t, text=True, timeout=limit(30)))
 
         ti = {"command": cmd, "workdir": "../beta"}
         self.assertEqual(hook("PreToolUse", tool_name="Bash", tool_use_id="wd1", tool_input=ti), {})

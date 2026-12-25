@@ -949,7 +949,10 @@ idlecard() {
 idleone() {
   local sha c n x
   sha=$(pushed) && [ -n "$sha" ] && jq -e --arg s "$sha" '.merged == null and .closed == null and (.merge.result == "refused" and .merge.sha == $s | not)' "$LANDPR" > /dev/null 2>&1 || return 0
-  ! owed > /dev/null && ! checkheld || return 0
+  owed >/dev/null && return 0
+  [ "$?" = 1 ] || return 1
+  checkheld && return 0
+  [ "$?" = 1 ] || return 1
   read -r c n < <(idlecard 2>/dev/null)
   [ -n "$c" ] || return 0
   x=$(prfetch) || { echo "conveyor: Merge PR idle: $x" >&2; return 1; }
@@ -989,12 +992,9 @@ checkheld() {
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
   pushall || all=false
-  # Run the pipeline in a subshell so caught traps (the loop's URG trap) reset before bash 5.3 sets up its pipes: a
-  # signal arriving during pipeline setup leaves the parent waiting on cmd1 while holding the read end, so cmd1 blocks
-  # on a full pipe (64 KiB on Linux) and cmd2 never starts.
-  ( turncards 2>/dev/null | jq -Rne --arg s "$tip" --arg ran "$PUSHRAN " --arg pa "$PUSHALL: " --argjson on "$on" --argjson all "$all" '
-    last(inputs | fromjson? | objects | select(.step == "push")) | (.reason | tostring) as $r
-    | .result == "fail" and .kind == "check" and .sha == $s and (($r | startswith($ran) | not) or ($on and ($all or ($r | contains($pa) | not))))' ) >/dev/null 2>&1
+  local held
+  held=$(recordask checkheld "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" </dev/null) || return 2
+  [ "$held" = true ]
 }
 # Has the pack's remote this commit? Yes when the last push that worked to its branch, or that branch as last seen
 # here, holds it.
@@ -1138,8 +1138,21 @@ releasewait() { # <card> <issue> <worktree>
 owed() {
   local o
   [ "$(ctl 2>/dev/null | jq -r '.rules.push')" != false ] || return 1
-  o=$(stdb ask lines cards 2>/dev/null | jq -r 'select(.step == "landed" and (.sha | type) == "string" and .sha != "") | "\(.card) \(.issue) \(.sha)"' 2>/dev/null); o=${o##*$'\n'}
+  o=$(recordask owed </dev/null) || return 2
   [ -n "$o" ] && git merge-base --is-ancestor "${o##* }" "refs/heads/$BRANCH" 2>/dev/null && ! atorigin "${o##* }" && echo "$o"
+}
+# Only status 1 means there is nothing to push. Leave the previous answer alone on failure.
+readowed() {
+  local answer
+  answer=$(owed) || [ "$?" = 1 ] || return 1
+  owed=$answer
+}
+runpushed() { # [push held for a batch]
+  local owed
+  readowed || return 1
+  [ -n "$owed" ] || return 0
+  echo "conveyor: main (${owed##* }) is not pushed$([ "$owed" = "${1:-}" ] && echo ": $PUSHBATCHWAIT" || echo '; the push line in the card records has the reason')" >&2
+  return 1
 }
 # The rule Push after a combined test run (docs/configuration.md): the control record's rules.pushbatch is true. On, the
 # loop pushes no landing until its run is due (batchdue(), pushturn()); then the landings since the last push go in one
@@ -1163,7 +1176,7 @@ batchdue() {
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
     [ -z "$a" ] || ! a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) || at+=("$a")
   done
-  # Subshell resets the loop's caught URG trap before the pipeline runs (see checkheld()).
+  # Reset the loop's caught URG trap in a subshell before the pipeline starts.
   ( stdb ask lines cards 2>/dev/null | jq -se --rawfile in <(git rev-list "refs/heads/$BRANCH" --not "${at[@]}" 2>/dev/null) \
     --arg w "$w" --arg now "$t" '
     ($in | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $c
@@ -1190,7 +1203,8 @@ batchdue() {
 # Whether any landed card with a commit in the live card records lacks a pushed line (fast local check so pushturn()
 # never fetches origin when every landed card already has its pushed line).
 pushunpushed() {
-  # Subshell resets the loop's caught URG trap before the pipeline runs (see checkheld()).
+  # A subshell resets the loop's caught URG trap before bash 5.3 sets up the pipe. A signal during setup can
+  # leave the parent waiting for the writer with the read end open. The pipe fills and the reader never starts.
   ( stdb ask lines cards 2>/dev/null | jq -se 'map(select(.step == "pushed") | .card) as $have
     | any(.[]; .step == "landed" and (.sha | type) == "string" and .sha != "" and (.card | IN($have[]) | not))' ) > /dev/null 2>&1
 }
@@ -1209,36 +1223,44 @@ pushfillturn() {
 }
 PUSHRESTART='the loop restarts on new code first, and the new loop starts the push'
 pushturn() {
-  local why='' c n failed='' batchdelay=''
+  local why='' c n failed='' batchdelay='' attempt=''
   batchheld=''
-  if [ -z "$pusher" ] && [ -z "$nopack" ] && owed=$(owed 2>/dev/null); then
+  if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
+  readowed || { pushstep=owed; return 1; }
+  if [ -n "$owed" ]; then
     if [ -n "$new" ]; then why="$PUSHRESTART"
     elif pushbatch && ! batchdue && ! pushfixowed; then
       [ -z "$batchdelay" ] || deadline=$((SECONDS + batchdelay))
-      if pushfillturn && ! owed=$(owed 2>/dev/null); then :; else why="$PUSHBATCHWAIT"; batchheld=$owed; fi
+      why="$PUSHBATCHWAIT"
     elif [ "$owed" = "$tried" ] && [ $((SECONDS - triedat)) -lt "$PUSH_RETRY" ]; then
       deadline=$((triedat + PUSH_RETRY))
-      if pushfillturn && ! owed=$(owed 2>/dev/null); then :
-      elif [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
+      if [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
-      checkheld && failed=1
+      if checkheld; then failed=1; elif [ "$?" != 1 ]; then pushstep=checkheld; return 1; fi
       # Both modes skip turn messages during a push. Publish before serve's last pin check.
-      : > "$PUSHSTATE.busy" || return 1
+      : > "$PUSHSTATE.busy" || { pushstep=busy; return 1; }
       if [ -n "${serve:-}" ]; then
         restartdue
         if [ -n "$new" ]; then pushheld "$PUSHRESTART"; return; fi
       fi
-      tried=$owed; triedat=$SECONDS; triedwhy=''; fillat=''
+      attempt=$owed
+      fillat=''
       if [ -n "$failed" ]; then
-        if pushfillturn && ! owed=$(owed 2>/dev/null); then :; else why="its last push failed its check on main's commit; no push starts until main moves"; fi
+        why="its last push failed its check on main's commit; no push starts until main moves"
       else
         read -r c n _ <<<"$owed"
-        rm -f "$PUSHLOOP" || return 1
+        rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
         push "$c" "$n" & pusher=$!
       fi
     fi
-  elif [ -z "$pusher" ] && [ -z "$nopack" ]; then
+    if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then
+      readowed || { pushstep=owed; return 1; }
+      [ -n "$owed" ] || why=''
+    fi
+    if [ -n "$attempt" ]; then tried=$attempt; triedat=$SECONDS; triedwhy=''; fi
+    [ "$why" != "$PUSHBATCHWAIT" ] || batchheld=$owed
+  else
     pushfillturn || :
   fi
   pushheld "$why"
@@ -1318,11 +1340,13 @@ pushjoin() {
 }
 # One decision after the last card of a finite run. A restart instead drains the current push and stops.
 pushworker() {
-  local input msg=start marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat='' rc
+  local input msg=start marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
+  local pushstep previous=''
   local deadline='' heldwhy='' pushturnat=$EPOCHSECONDS
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do
+    pushstep=''
     marks=$(p_mtimens "$STATE" "$CONTROL" "$PACK" "$PUSHLOOP" "$PUSHED" "$MAINRED" "$CARDS/release/run.json")
     # Only a new loop turn counts toward health's three-turn warning.
     if [[ $msg == turn\ * ]]; then
@@ -1330,23 +1354,39 @@ pushworker() {
       msg=''
       if [ -n "$heldsha" ]; then
         heldn=$((heldn + 1))
-        pushheld "$heldwhy" || return 1
+        pushheld "$heldwhy" || pushstep=save
       fi
     fi
-    if [ "$marks" != "$last" ] || [ -n "$msg" ] || [ $((SECONDS - checked)) -ge "$IDLE" ] \
+    if [ -n "$previous$pushstep" ] || [ "$marks" != "$last" ] || [ -n "$msg" ] || [ $((SECONDS - checked)) -ge "$IDLE" ] \
       || { [ -n "$deadline" ] && [ "$SECONDS" -ge "$deadline" ]; }; then
       last=$marks checked=$SECONDS deadline=''
-      packturn
-      restartdue
-      pushturn; rc=$?
+      # The worker can ask about pushes before the loop checks this turn's records.
+      if [ -z "$pushstep" ]; then
+        if check; then
+          packturn
+          restartdue
+          pushturn || pushstep=${pushstep:-save}
+        else
+          pushstep=check
+        fi
+      fi
       if [ -n "$pusher" ]; then
         wait "$pusher" || : # push writes the result, including a refusal, to PUSHLOOP
         pushended
         last=''
         [ "$msg" = finish ] || msg=ended
       fi
-      if [ -e "$PUSHSTATE.busy" ]; then rm -f "$PUSHSTATE.busy" || return 1; fi
-      pushsave && [ "$rc" = 0 ] || return 1
+      if [ -e "$PUSHSTATE.busy" ]; then rm -f "$PUSHSTATE.busy" || pushstep=busy; fi
+      if [ -z "$pushstep" ]; then pushsave || pushstep=save; fi
+      if [ -n "$pushstep" ]; then
+        [ "$msg" != finish ] || { echo "conveyor: the push worker's pass failed at $pushstep" >&2; return 1; }
+        [ "$previous" = "$pushstep" ] || echo "conveyor: the push worker's pass failed at $pushstep; it tries again" >&2
+        previous=$pushstep
+        sleep 1
+        if ! read -r -t 0 -u "$input"; then msg=''; continue; fi
+      else
+        previous=''
+      fi
       [ "$msg" != finish ] || return 0
       # Check the newest landing immediately, unless the loop already sent a command.
       if [ "$msg" = ended ] && ! read -r -t 0 -u "$input"; then msg=wake; continue; fi

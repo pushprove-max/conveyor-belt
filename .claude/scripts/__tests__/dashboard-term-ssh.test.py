@@ -22,6 +22,7 @@ from unittest import mock
 import dashboard_handlers as dh
 from dashboard_handlers import ds
 from fixture_dir import fixture_dir
+from term_ssh_helpers import assert_shared_poll
 
 REAL_TMUX = shutil.which('tmux')
 REQUIRED_SSH_OPTS = (
@@ -247,6 +248,60 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
                 self.assertIn(want, row['opts'], f'SSH call lacked {want}: {row!r}')
             for bad in FORBIDDEN_SSH_OPTS:
                 self.assertNotIn(bad, row['opts'], f'SSH call must not force {bad}: {row!r}')
+
+    def test_shared_state_bounds_slow_ssh_and_keeps_remote_hooks_and_last_prompt(self):
+        base, sock, env = self._start_remote_tmux()
+        log = os.path.join(base, 'ssh.jsonl')
+        self._install_ssh_stub(log, remote_sock=sock)
+        self._write_remote_host([{'repo': 'api', 'main': base}])
+        jar = self._enroll_and_unlock()
+        target = 'ops@buildbox.example.com'
+        path = '/api/terms?state=1'
+        tmux = [REAL_TMUX, '-N', '-S', sock]
+        subprocess.run([*tmux, 'new-session', '-d', '-s', 'busy', 'sh', '-c',
+                        'echo "Allow once"; tmux wait-for -S ready; read answer', ';',
+                        'set-option', '-t', '=busy:', '@conveyor_agent_state', 'working', ';',
+                        'set-option', '-t', '=busy:', '@conveyor_agent_detail', 'auth', ';',
+                        'set-option', '-t', '=busy:', '@conveyor_agent_at', '100'], env=env, check=True)
+        subprocess.run([*tmux, 'wait-for', 'ready'], env=env, timeout=5, check=True)
+        hook = {'id': 'host-busy', 'dead': False, 'agentState': 'working', 'agentDetail': 'auth',
+                'agentUpdatedAt': ds.stamp(100), 'agentSource': 'hook'}
+
+        with mock.patch.object(ds, '_STATE_CACHE', {}) as cache, mock.patch.object(
+                ds._term_state, 'time', wraps=time) as clock:
+            clock.time.return_value = time.time() + 10
+            self.assertEqual(dh.get(path, jar).json(), {'sessions': [hook]})  # Cold socket.
+            cache.clear()
+            waiting = dict(hook, agentState='waiting', agentSource='pane', agentDetail='permission',
+                           agentUpdatedAt=ds.stamp(clock.time()))
+            self.assertEqual(dh.get(path, jar).json(), {'sessions': [waiting]})
+            clock.time.return_value += 10
+            cache.pop('expires')
+            with mock.patch.dict(ds._TERM_HOST_PROBE_BACKOFF, {target: (1, time.monotonic() + 30, ds._TERM_HOST_PROBE_ONLY)}):
+                self.assertEqual(dh.get(path, jar).json(), {'sessions': [hook]})
+            cache.pop('expires')
+            assert_shared_poll(self, path, jar, log, hook)
+            row, = ds.term_host_list_sessions(target, 'buildbox')
+            self.assertEqual({k: row[k] for k in waiting}, waiting)
+            # A timeout before the SSH list arrives must neither block the full list nor restart the wait.
+            read = ds._term_state._term_read_lists
+
+            def slow_list(proc, marker, deadline):
+                return read(proc, marker, 0 if proc.args[0] == 'ssh' else deadline)
+
+            cache.pop('expires')
+            with mock.patch.object(ds._term_state, '_term_read_lists', slow_list):
+                self.assertEqual(dh.get(path, jar).json(), {'sessions': []})
+            self.assertEqual(dh.get('/api/terms', jar).json()['sessions'][0]['agentUpdatedAt'], waiting['agentUpdatedAt'])
+            cache.pop('expires')
+            self.assertEqual(dh.get(path, jar).json(), {'sessions': [waiting]})
+            with mock.patch.object(ds, '_term_batch_state') as batch:
+                self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).status, 201)
+                self._write_default_local_host()
+                with mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=base):
+                    local = dh.post('/api/terms', {'kind': 'shell-local', 'repo': 'project'}, jar)
+                    self.assertEqual(local.status, 201, local.text)
+                batch.assert_not_called()
 
     def test_remote_shell_host_create_list_history_and_kill(self):
         # Bug: shell-host create/list/history/kill failing over isolated SSH, losing host- prefixing,

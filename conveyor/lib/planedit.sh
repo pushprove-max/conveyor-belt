@@ -60,18 +60,21 @@ planeditable() {
   printf '%s\n' "$b"
 }
 
+# Only a full draft save can confirm the original item numbers.
+PLANREPAIRPOINTS='def repairpoints: .draftPoints | map(select(.kind != "planItems"));'
+
 # Use raw issue bodies. The Board preview includes text added for filing.
 planrepairinput() {
   local b input
   planidle "$1" || return
   b=$(planeditable "$1") || return
-  input=$(jq -ce --slurpfile record "$PLANS/$1/plan.json" '
-    $record[0].draftPoints as $points
+  input=$(jq -ce --slurpfile record "$PLANS/$1/plan.json" "$PLANREPAIRPOINTS"'
+    ($record[0] | repairpoints) as $points
     | select(.plan == "plan" and ($points | type == "array" and all(.kind != "unreadable")))
     | {draftPoints:$points, issues:[.issues | to_entries[] | (.key + 1) as $at
         | select(any($points[]; .issue == $at)) | {at:$at} + .value]}
     | select(.issues | length > 0)' <<<"$b") ||
-    { plandie "Check plan list. Repair needs an open point that names a saved issue."; return; }
+    { plandie "Repair needs an issue with a point the planner can fix. Check invalid item numbers and save the draft with plan edit."; return; }
   if [ -n "$2" ]; then
     jq -es 'length == 2 and .[0] == .[1]' <<<"$input $2" >/dev/null ||
       { plandie "The repair request differs from the saved draft. Refresh the plan."; return; }
@@ -96,11 +99,12 @@ planrepairapply() {
       else empty end' <<<"$marked") || { plandie "$error"; return; }
   changes=$(plandraftinput "$error" <<<"$changes") || return 2
   edit=$(jq -ce --argjson max "$PFARGMAX" --arg id "$1" --argjson rev "$rev" --rawfile md "$a/plan" \
-    --slurpfile record "$d/plan.json" --slurpfile old <(printf '%s' "$b") "$PLANEDITFIELD"'
-    select(type == "array" and length > 0 and length == (unique_by(.at) | length)
+    --slurpfile record "$d/plan.json" --slurpfile old <(printf '%s' "$b") "$PLANEDITFIELD $PLANREPAIRPOINTS"'
+    ($record[0] | repairpoints) as $points
+    | select(type == "array" and length > 0 and length == (unique_by(.at) | length)
       and all(.[]; keys == ["at","body","title"] and (.body | field) and (.title | field)
         and (.at | type == "number" and floor == . and . >= 1 and . <= ($old[0].issues | length))
-        and (.at as $at | any($record[0].draftPoints[]; .issue == $at))))
+        and (.at as $at | any($points[]; .issue == $at))))
     | reduce .[] as $row ($old[0]; .issues[$row.at - 1] = ($row | del(.at)))
     | {id:$id, target:($rev + 1), markdown:$md, batch:.}' <<<"$changes") ||
     { plandie "Give changed issues only, each with its original number, title and body."; return; }
@@ -108,11 +112,12 @@ planrepairapply() {
 }
 
 planeditsave() (
-  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b edit
+  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b edit input=$3 mode=full
   planidle "$1" || return
   b=$(planeditable "$1") || return
   if [ "$#" = 4 ]; then
-    local rows input
+    mode=choice
+    local rows
     rows=$(plandraftitems "$(<"$a/plan")") || { plandie "Could not read the plan items."; return; }
     input=$(jq -ce --rawfile md "$a/plan" --slurpfile record "$d/plan.json" --rawfile rows <(printf '%s' "$rows") \
       --argjson line "$3" --arg action "$4" "$PLANPLACE"'
@@ -123,18 +128,22 @@ planeditsave() (
           if $action == "leave" then .markdown += ("\n## Not filed\n- " + $text + "\n")
           else ($action | tonumber) as $n | select($n <= (.issues | length)) | .issues[$n-1] |= place([$text]) end
         elif $row[0] == "N" and ($action | IN("remove","note")) then
-          .markdown |= (split("\n") | del(.[$line-1]) | join("\n"))
-          | if $action == "note" then .markdown = ("Note: " + $text + "\n\n" + .markdown) else . end
+          .markdown |= (split("\n")
+            | (first(range($line; length) as $i
+                | select(.[$i] | test("^[ \\t]+\\S") == false or test("^[ \\t]+(([-*+]|[0-9]+\\.|#+)\\s|```|~~~)"))
+                | $i) // length) as $end
+            | (if $action == "note" then
+                 ["Note: " + ([$text, (.[$line:$end][] | gsub("^\\s+|\\s+$"; ""))] | join(" ")), ""]
+               else [] end) + .[:$line-1] + .[$end:] | join("\n"))
         else empty end' <<<"$b") || { plandie "Check the choice and the open point at plan line $3."; return; }
-    set -- "$1" "$2" "$input"
   fi
   edit=$(jq -ce --argjson max "$PFARGMAX" --arg id "$1" --argjson rev "$2" --slurpfile old <(printf '%s' "$b") "$PLANEDITFIELD"'
     select(keys == ["issues","markdown"] and (.markdown | field) and $old[0].plan == "plan"
       and (.issues | type == "array" and length == ($old[0].issues | length)
         and all(.[]; keys == ["body","title"] and (.title | field) and (.body | field))))
-    | {id: $id, target: ($rev + 1), markdown, batch: ($old[0] + {issues})}' <<<"$3") ||
+    | {id: $id, target: ($rev + 1), markdown, batch: ($old[0] + {issues})}' <<<"$input") ||
     { plandie "Keep the issue count. Give Markdown and each title and body nonblank text without NUL, up to $PFARGMAX bytes each."; return; }
-  planeditstore "$1" "$2"
+  planeditstore "$1" "$2" "$mode"
 )
 
 # Both an edit and a repair hold the locks and supply the checked edit, d and a.
@@ -142,7 +151,9 @@ planeditstore() {
   local b md why digest tmp
   b=$(pfbatch <(jq -c .batch <<<"$edit")) && [ -n "$b" ] || { plandie "The batch must be $PFBATCHFORM."; return; }
   md=$(jq -j '.markdown, "."' <<<"$edit") || return 1
-  why=$(pfdraftcheck "$1" "${md%.}" "$b") || { plandie "Could not check the draft."; return; }
+  local check=pfrecheck
+  if [ "${3:-}" = full ]; then check=pfdraftcheck; fi
+  why=$("$check" "$1" "${md%.}" "$b") || { plandie "Could not check the draft."; return; }
   edit=$(jq -c --slurpfile points <(printf '%s' "$why") '.draftPoints = $points[0]' <<<"$edit") || return 1
   if jq -e --rawfile md "$a/plan" --slurpfile old "$a/batch" '.markdown == $md and .batch == $old[0]' <<<"$edit" >/dev/null; then
     planwrite "$1" '.draftPoints = $points[0]' --slurpfile points <(printf '%s' "$why") || return 1

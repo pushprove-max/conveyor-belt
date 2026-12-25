@@ -176,7 +176,7 @@ HEALSCARDRE='[0-9A-Za-z_.-]{1,80}'
 healsfixedrun() { # <w>
   local w=$1 mark s fl sub l
   mark=$(head -n 1 "$HEALSFIXEDMARK" 2>/dev/null) || mark=''
-  turncards | jq -Rc --arg cre "$HEALSCARDRE" 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.card | strings | test("^" + $cre + "$"))
+  turncards history | jq -Rc --arg cre "$HEALSCARDRE" 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.card | strings | test("^" + $cre + "$"))
     and (.sha | strings | test("^[0-9a-f]{4,64}$")) and (.time | type) == "string") | {card, sha, time}' | jq -sc 'sort_by(.time, .card)' > "$w/landed" || return 1
   if [ -z "$mark" ]; then jq -r 'last.time as $t | if $t == null then "1970-01-01T00:00:00Z" else ([$t, (.[] | select(.time == $t) | .card)] | join(" ")) end' "$w/landed" > "$HEALSFIXEDMARK"; return; fi
   [[ $mark =~ ^[^[:space:]]+( [^[:space:]]+)*$ ]] || { echo "conveyor: line 1 of $HEALSFIXEDMARK is not <time> [<card>...]: $mark" >&2; return 1; }

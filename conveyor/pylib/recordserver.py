@@ -1,47 +1,227 @@
 # SPDX-License-Identifier: Apache-2.0
-"""stdb_rpc -m records <state folder> <cards|retried|ended> <card>: that card's lines in file order."""
+"""Card histories and the loop's questions about the current records."""
+import json
 import os
+import re
 import sys
+from types import SimpleNamespace
 
-from . import pickhist, tables, views
+from . import pickhist, schema, tables, views
 
 SOURCES = {"cards": tables.TABLES["cards"], **pickhist.SOURCES}
 
 
 def refresh(path, cache):
     """Called under tables.turn. A rewrite in place can leave both edges used by state.since unchanged."""
-    stamp, prefix, first, cards = cache.get(path, (None, b"", 1, {}))
+    stamp, prefix, first, cards, lines = cache.get(path, (None, b"", 1, {}, []))
     with open(path, "rb") as f:
         st = os.fstat(f.fileno())
         key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
         if key == stamp:
-            return cards
+            return cards, lines
         data = f.read()
     data = data[:data.rfind(b"\n") + 1]
     if not data.startswith(prefix):
-        prefix, first, cards = b"", 1, {}
+        prefix, first, cards, lines = b"", 1, {}, []
     added = data[len(prefix):]
     for line in views.records(added, first, required=("card",)):
         cards.setdefault(line["card"], []).append(line)
-    cache[path] = key, data, first + added.count(b"\n"), cards
-    return cards
+        lines.append(line)
+    cache[path] = key, data, first + added.count(b"\n"), cards, lines
+    return cards, lines
 
 
-def run(folder, args):
-    if len(args) != 2 or args[0] not in SOURCES or not args[1]:
-        print("records: expected cards, retried or ended and a card ID", file=sys.stderr)
-        return 2
-    source, card = args
+def read(folder, cache, source):
     path = os.path.join(folder, SOURCES[source])
+    try:
+        return refresh(path, cache)
+    except FileNotFoundError:
+        cache.pop(path, None)
+        return {}, []
+    except (OSError, views.Refused) as e:
+        raise views.Refused(f"{path}: {e}") from e
+
+
+END = {"landed", "closed", "blocked"}
+
+
+def filingopen(rows):
+    return (any(r.get("step") == "landed" and r.get("filing") for r in rows)
+            and not any(r.get("step") in ("filed", "closed", "blocked") for r in rows))
+
+
+def openstep(rows, proc):
+    """The last step stuckcard reads, with the process that owns it (STEPLINE and PIDLINE)."""
+    last = next((r for r in reversed(rows) if r.get("step") != "push" and not
+                 (r.get("step") == "start" and r.get("of") in ("fit", "lint"))), None)
+    if last:
+        out = {k: last[k] for k in ("card", "issue", "step", "of", "time", "result") if k in last}
+        if proc:
+            out.update(pid=proc["pid"], started=proc["started"])
+        print(views.enc(out))
+
+
+def processes(cards, question):
+    from .snapshot.acts import tsv
+
+    for card in sorted(cards):
+        rows = cards[card]
+        filing = question == "revivefiling"
+        if filing:
+            if not filingopen(rows):
+                continue
+        elif any(r.get("step") in END for r in rows):
+            continue
+        proc = next((r for r in reversed(rows) if (r.get("step") == "worktree" or
+                     (not filing and r.get("step") == "start" and r.get("of") == "split"))
+                     and r.get("pid") is not None and isinstance(r.get("started"), str)), None)
+        if question == "turncards":
+            if not any(r.get("step") == "pushed" for r in rows):
+                openstep(rows, proc)
+        elif proc:
+            fields = [card, proc["issue"], proc["pid"], proc["started"]]
+            if question == "revive":
+                last = rows[-1]
+                fields.extend([last.get("of") if last.get("step") == "start" else last.get("step"),
+                               any(r.get("step") == "split" and (r.get("split") or {}).get("filed") is not None
+                                   for r in rows)])
+            print("\t".join(map(tsv, fields)))
+
+
+def urgent(cards, live, only):
+    picked = {c for c, rows in cards.items() if any(r.get("step") == "picked" for r in rows)}
+    issues = set()
+    for c in picked.intersection(live):
+        dep = (live[c].get("waits") or {}).get("on")
+        if not dep or dep in picked or any(r.get("step") in END for r in cards[c]):
+            continue
+        match = re.search(r"-([0-9]+)$", dep)
+        if match and (only is None or int(match[1]) in only):
+            issues.add(int(match[1]))
+    if issues:
+        print(views.enc(sorted(issues)))
+
+
+def redfix(cards, ended, reds, live, own):
+    mine = set(own.splitlines()).intersection(r.get("card") for r in reds)
+    waits = [live.get(c, {}).get("mainWait") for c in mine]
+    if None in waits:
+        return
+    cases = {case for w in waits for case in w.get("cases") or []}
+    for red in reds:
+        c = red.get("card")
+        if c not in cards and c not in ended and (not mine or any(x["case"] in cases for x in red.get("cases") or [])):
+            print(red["sha"])
+            return
+
+
+def ovlended(cards, retried, entries, issues):
+    groups = {c: cards.get(c, []) + retried.get(c, []) for c in cards.keys() | retried.keys()}
+    latest = {}
+    for c in sorted(groups):
+        first = groups[c][0]
+        n = first.get("issue")
+        if n not in latest or (first.get("time") or "") >= (groups[latest[n]][0].get("time") or ""):
+            latest[n] = c
+    opened = {x["number"] for x in issues} if issues is not None else None
+    for entry in entries:
+        for dep in entry.get("ovlDeps") or []:
+            number = isinstance(dep, (float, int)) and not isinstance(dep, bool)
+            if not number and not isinstance(dep, str):
+                continue
+            steps = {r.get("step") for r in groups.get(latest.get(dep) if number else dep, ())}
+            if (number and (dep == entry.get("parent") or (opened is not None and dep not in opened))) or (
+                    steps & {"blocked", "closed"} and "landed" not in steps):
+                print(f'{entry["id"]}\t{dep}')
+
+
+def pushes(q, lines, args):
+    if q == "owed":
+        for r in reversed(lines):
+            if r.get("step") == "landed" and r.get("sha"):
+                print(r["card"], r["issue"], r["sha"])
+                break
+        return
+    tip, ran, prefix, on, allchecks = args
+    p = next((r for r in reversed(lines) if r.get("step") == "push"), {})
+    reason = p.get("reason") or ""
+    held = p.get("result") == "fail" and p.get("kind") == "check" and p.get("sha") == tip and (
+        not reason.startswith(ran) or (on == "true" and (allchecks == "true" or prefix not in reason)))
+    print(views.enc(held))
+
+
+def current(folder, cache, unknown):
+    """Like skipunknown, check the marked lines again in case a rewrite moved them."""
+    cards, lines = read(folder, cache, "cards")
+    if unknown:
+        marked = set(map(int, unknown.split(",")))
+        lines = [r for n, r in enumerate(lines, 1)
+                 if n not in marked or schema.good(r) or schema.kind(r) != "unknown"]
+        cards = {}
+        for r in lines:
+            cards.setdefault(r["card"], []).append(r)
+    return cards, lines
+
+
+def answer(folder, cache, args, data, unknown):
+    q, *a = args
+    cards, lines = read(folder, cache, q) if q in SOURCES else current(folder, cache, unknown)
+    if q in ("turncards", "revive", "cardsother", "revivefiling"):
+        processes(cards, q)
+    elif q == "filingopen":
+        print(views.enc(filingopen(cards.get(a[0], ()))))
+    elif q == "lanestaken":
+        print(views.enc(sorted({r["lane"] for c in a for r in cards.get(c, ())
+                                if r.get("step") == "picked" and r.get("lane") is not None})))
+    elif q in ("owed", "checkheld"):
+        pushes(q, lines, a)
+    elif q == "urgent":
+        urgent(cards, json.loads(data), json.loads(a[0]))
+    elif q == "redfix":
+        reds, live = json.loads(data)
+        redfix(cards, read(folder, cache, "ended")[0], reds["reds"], live, a[0])
+    elif q == "ovlended":
+        entries, issues = json.loads(data)
+        ovlended(cards, read(folder, cache, "retried")[0], entries["cards"], issues)
+    elif q == "dayspent":
+        from .snapshot.healthin import dashboard
+        repo, start, end = a
+        steps = views.issue(lines + read(folder, cache, "retried")[1], repo)
+        lo, hi = int(start), int(end)
+        today = [x for x in steps if (t := views.epoch(x.get("time"))) is not None and lo <= t < hi]
+        code = os.path.dirname(os.path.dirname(__file__))
+        work = dashboard(SimpleNamespace(code=code)).work_cost({"steps": today, "live": None, "prices": json.loads(data)})
+        print(views.enc({"usd": work["usd"] or 0, "unpriced": work["unpriced"]}))
+    else:
+        for line in cards.get(a[0], ()):
+            print(views.enc(line))
+
+
+ARITY = {"turncards": 0, "revive": 0, "revivefiling": 0, "filingopen": 1, "cardsother": 0, "owed": 0,
+         "checkheld": 5, "urgent": 1, "redfix": 1, "ovlended": 0, "dayspent": 3}
+
+
+def run(folder, args, data=b""):
+    q = args[0] if args else ""
+    unknown = ""
+    if q in SOURCES:
+        valid = len(args) == 2 and bool(args[1])
+    else:
+        if args and args[-1].startswith("--unknown="):
+            unknown = args[-1].split("=", 1)[1]
+            args = args[:-1]
+        valid = q == "lanestaken" or ARITY.get(q) == len(args) - 1
+    if not valid:
+        print("records: expected a card question or a source and card ID", file=sys.stderr)
+        return 2
     with tables.turn(folder) as cache:
         try:
-            cards = refresh(path, cache)
-        except FileNotFoundError:
-            cache.pop(path, None)
-            return 0
-        except (OSError, views.Refused) as e:
-            print(f"records: {path}: {e}", file=sys.stderr)
+            answer(folder, cache, args, data, unknown)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
+            print(f"records: {args[0]}: {e}", file=sys.stderr)
             return 1
-        for line in cards.get(card, ()):
-            print(views.enc(line))
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1], sys.argv[2:], sys.stdin.buffer.read()))

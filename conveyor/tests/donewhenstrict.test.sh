@@ -159,7 +159,9 @@ dwfix() {
 # truly missing verdicts on attempt 2 must still say no clear verdict, and rc=2 retries must keep instructions unchanged.
 dwreviewholds_retry() {
   # shellcheck disable=SC2016 # expanded in fx_in
-  fx_in 'wt=$FXWT REVIEW_PAUSE=0
+  fx_in 'wt=$FXWT REVIEW_PAUSE=17
+    # A missing hold must skip sleep entirely, even for a promoted GO.
+    sleep() { echo "$1" >> "$wt.pauses"; }
     printf "DECLINED: [P2] a.txt:1 not an issue\nDONE-WHEN: D1 holds\nUSER-VISIBLE: no\nVERDICT: GO\n" > "$wt.review"
     review() {
       printf "%s\n" "$3" > "$wt.ins.prom"
@@ -181,12 +183,16 @@ dwreviewholds_retry() {
     why=$(reviewed "$wt" brief "" "[1,3]" "{\"model\":\"m\"}") && exit 4
     [[ $why == *"the GO is missing DONE-WHEN: D3 holds"*"run again after 0s: the review ended without one clear verdict"* ]] \
       || { echo "no-verdict why: $why"; exit 5; }
+    [ ! -e "$wt.pauses" ] || exit 8
+    reviewed "$wt" brief "" "[1,3]" && exit 9
+    [ "$(cat "$wt.pauses")" = 17 ] || exit 10
     # Non-zero exit (rc=2) on attempt 1 leaves retry instructions unchanged even if stale GO is in $wt.review.
     printf "USER-VISIBLE: no\nDONE-WHEN: D1 holds\nVERDICT: GO\n" > "$wt.review"
     rm -f "$wt.rc1" "$wt.ins.rc.1" "$wt.ins.rc.2"
     review() {
       if [ ! -e "$wt.rc1" ]; then
         : > "$wt.rc1"
+        [ -z "${stall:-}" ] || echo now > "$wt.stalled"
         printf "%s\n" "$3" > "$wt.ins.rc.1"
         echo "review timed out"
         return 2
@@ -196,7 +202,11 @@ dwreviewholds_retry() {
       echo "{}"
     }
     reviewed "$wt" brief "" "[1,3]" >/dev/null || exit 6
-    [ -s "$wt.ins.rc.2" ] && ! grep -qF "The first attempt returned GO" "$wt.ins.rc.2" || { echo "rc=2 ins: $(cat "$wt.ins.rc.2")"; exit 7; }'
+    [ -s "$wt.ins.rc.2" ] && ! grep -qF "The first attempt returned GO" "$wt.ins.rc.2" || { echo "rc=2 ins: $(cat "$wt.ins.rc.2")"; exit 7; }
+    [ "$(paste -sd , "$wt.pauses")" = 17,17 ] || exit 11
+    rm -f "$wt.rc1"
+    stall=1 reviewed "$wt" brief "" "[1,3]" >/dev/null || exit 12
+    [ "$(paste -sd , "$wt.pauses")" = 17,17,17 ] || exit 13'
   [ "$RC" = 0 ] || fail "promoted GO retry, true no-verdict reason, or rc=2 retry instructions (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
@@ -258,7 +268,8 @@ t_dwreviewholds() {
   ckpt after_build
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in "$PREREVIEW"'issue="{\"body\":\"## Done when\\n- Link the page\\n- Mutation score 90%\\n- Check the link\"}"
-    REVIEW_PAUSE=0 vmode="" mode=land
+    REVIEW_PAUSE=17 vmode="" mode=land
+    sleep() { echo "unexpected delay of ${1}s" >> "$o"; }
     review() {
       echo try >> "$o"
       printf "%s\n" "$3" > "$wt.ins.$(grep -cx try "$o")"

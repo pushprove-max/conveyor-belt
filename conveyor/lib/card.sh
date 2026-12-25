@@ -134,10 +134,36 @@ cardprompt() { # <card> <header> <rules> <brief>
   local rhead="Conveyor card $1. $2"$'\n\n'
   printf '%s' $'# Rules\n\n'"$3"$'\n\n'"$rhead${4#"$rhead"}"
 }
+# Only numbered survivors can bring a judge's reason into the fix session.
+fixcontext() { # <worktree> <numbered findings> <review line>
+  local stat reasons locks='' path
+  stat=$(git -C "$1" diff --cached --stat=72,40,3) || return 1
+  reasons=$(jq -rs --slurpfile rv <(printf '%s\n' "${3:-null}") '
+    [.[] as $f | first($rv[0].judge.accepted[]? | objects
+      | select(.finding == $f.line and .cost != null) | .reason | strings | select(length > 0))
+      | {label: "\($f.id) accepted: ", reason: .}]
+    | select(length > 0)
+    | ((1000 - (map(.label) | join("\n") | length)) / length | floor) as $width
+    | if $width < 2 then "Too many judge reasons to show (\(length))."
+      else map(.label + (.reason | if length > $width then .[:($width - 1)] + "…" else . end))
+        | join("\n") end' <<<"$2") || return 1
+  if [ -f "$1/$BUGLOCK" ] && [ ! -L "$1/$BUGLOCK" ] &&
+      ! git -C "$1" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1; then
+    while IFS= read -r path || [ -n "$path" ]; do
+      [ -n "$path" ] && [ "$path" != "$BUGLOCK" ] || continue
+      if (( ${#locks} + ${#path} > 600 )); then locks+=$'\n... see '"$BUGLOCK"; break; fi
+      locks+=$'\n'"$path"
+    done < "$1/$BUGLOCK" || return 1
+  fi
+  printf '\n\n# Staged changes\n%s' "${stat:-None}"
+  [ -z "$locks" ] || printf '\n\n# Tests still locked%s' "$locks"
+  [ -z "$reasons" ] || printf '\n\n# Judge reasons\n%s' "$reasons"
+}
+
 # The prompts of the sessions after the build, each the card's prompt (cardprompt()) with its own part after it: a fix
 # of review findings, a fix of the changed tests (the failing cases, then the last 200 lines of their output), and a rebuild or a port onto main. Each fix's card prompt ends with the latest entries of the attempts record of <key> (attemptsin(), lib/attempts.sh).
-fixprompt() { # <card prompt> <the findings, each led by its id, and what follows them: FIXBACK in the repeat section, cardfix()> [<key>] [<the review's line>: FIXCLASS follows when it has sameClass: true]
-  printf '%s' "$(attemptsin "$1" "${3:-}")"$'\n\n'"$FIX$(jq -e '.sameClass == true' <<<"${4:-null}" >/dev/null 2>&1 && printf '\n%s' "$FIXCLASS")"$'\n'"$2"
+fixprompt() { # <card prompt> <findings with ids and repeat section> [<key>] [<review line for FIXCLASS>] [<fixcontext output>]
+  printf '%s' "$(attemptsin "$1" "${3:-}")${5:-}"$'\n\n'"$FIX$(jq -e '.sameClass == true' <<<"${4:-null}" >/dev/null 2>&1 && printf '\n%s' "$FIXCLASS")"$'\n'"$2"
 }
 # Why a review ends the fix loop, the first that holds: go (a GO), max-reviews (it is review reviewsmax, counting the rounds a retried card carries), rebased (the one review after a landing conflict), test-fix (after a test fix),
 # lint-fix (after the landing gate's lint fix), land (the kept review of a kept patch landed with no review), repeat (a NO-GO that repeats a fixed finding, each P0 or P1 of it a repeat; afterreview() ends the loop so too when a repeated harm one is P0 or P1), new-p2 (from review reviewsmin on, while minorstop is on, a NO-GO with findings that repeats none, none of them P0 or P1 (a finding with no level is P1) but a docs drift one (its effect in <worktree>.effects: issue 2010) and none one the judge gives its one fix round (round1 in <worktree>.effects, judged(), lib/review.sh: issue 3037): the card lands, each harm finding filed as a follow-up and each of another kind sent to its list, issue 1578; afterreview() drops it at the follow-up depth cap, and, once a card, at a review with a P2 harm finding while the build session is warm). Prints nothing when a fix round follows. The review rules (reviewsmax, reviewsmin, minorstop) are reviewsnow()'s line (lib/control.sh).
@@ -743,7 +769,9 @@ cardfix() {
     # (a MINOR line, minor()), a plain opening line (a NOTE line, reviewnotes()), or a rollout action (a ROLLOUT line, no defect), is not its to fix. Each finding it is told is led by its id (donewhen.sh numbered(), fixlines()).
     # It runs on the fix seat (seat(): the builder's unless the control record sets fix). Its round's number is one no round in the folder has (roundno()), and its entry in the attempts record, which the next fix prompt and a retry's brief show (fixattempt(), lib/attempts.sh), is written when it and its mutation check's resumes end, with the last reply: checked() can run a session that replaces that reply, and can block the card.
     ids=$(numbered "$wt") && fl=$(fixlines "$wt" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not give the review's findings their ids"; return; }; bugunlock "$wt" "$ids"; bugdecided "$wt" "$n" "${from:-}" "$issue" # an accepted finding at a proved test unlocks it (bugproof.sh bugunlock()), and so does the owner's answer kept since the block of the card whose work this one took up (bugdecided())
-    local fp fd wct; redbrief "$c" "$n" "$br"; fp=$(willcheck "$c" "$issue" "$ids" times) || { block "$c" "$n" "$wt" "fix: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit fp wct; fd=$(mockupshots "$wt"); [ -z "$fd" ] || fp=$fd${fp:+$'\n\n'$fp}; fd=$(fixprompt "$fp" "$fl$more" "$(attemptkey "$n" "$c")" "$rl"); fd=${fd#"${fd%%[!$'\n']*}"}; [ -z "$fp" ] || fp=$'\n\n'$fp; fp=$(fixprompt "$sprompt$fp" "$fl$more" "$(attemptkey "$n" "$c")" "$rl"); rm -f "$wt.p2cold"; [ -z "${p2warm:-}" ] || { : > "$wt.p2warm"; p2warmed=1; }; t=$(ASSUMEDALL=1 session "$wt" "$fp" fix fix "$fd" "$sprompt") || { [ ! -e "$wt.p2cold" ] || { rm -f "$wt.p2cold" "$wt.p2warm"; echo "conveyor: card $c: $t: review $pass ends the loop as new-p2, its findings filed"; after=last last=1 isfu='' stop=new-p2 mode='' go='' ended=$(jq -cn --argjson p "$pass" --argjson r "$rounds" '{stop: "new-p2", pass: $p, rounds: $r}'); record "$c" "$n" loopend ok "$ended"; return 0; }; rm -f "$wt.p2warm"; block "$c" "$n" "$wt" "fix: $t"; return; }; rm -f "$wt.p2warm" # ASSUMEDALL: its reply's Assumed: lines replace the kept ones it is shown (assumedshown(), lib/donewhen.sh), and a reply with none withdraws them all (assumedkeep(), lib/donewhen.sh); p2warm: a fix round for the warm session only, which session1() runs no session for once that session went cold (lib/session.sh), so the card lands with its findings filed, as afterreview() would have ended it (isfu: new-p2 held under the follow-up depth cap), and a loopend line gives the review's line, written with no stop before the wait, its stop (the Board's reviewStops, the track's and history reviews' loopEnd); fd: the fix's delta, fixprompt() of the shots line (mockupshots(), lib/mockup.sh), the willcheck section and the attempts record as they are now, without the card prompt: session1() tells it in place of fp to a warm session it resumes that did not compact and was told sprompt as it is now, its attempts section aside (fixwarm(), lib/claudelast.sh)
+    local context
+    context=$(fixcontext "$wt" "$ids" "$rl") || { block "$c" "$n" "$wt" "fix: could not read staged changes, test locks or judge reasons"; return; }
+    local fp fd wct; redbrief "$c" "$n" "$br"; fp=$(willcheck "$c" "$issue" "$ids" times) || { block "$c" "$n" "$wt" "fix: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit fp wct; fd=$(mockupshots "$wt"); [ -z "$fd" ] || fp=$fd${fp:+$'\n\n'$fp}; fd=$(fixprompt "$fp" "$fl$more" "$(attemptkey "$n" "$c")" "$rl" "$context"); fd=${fd#"${fd%%[!$'\n']*}"}; [ -z "$fp" ] || fp=$'\n\n'$fp; fp=$(fixprompt "$sprompt$fp" "$fl$more" "$(attemptkey "$n" "$c")" "$rl" "$context"); rm -f "$wt.p2cold"; [ -z "${p2warm:-}" ] || { : > "$wt.p2warm"; p2warmed=1; }; t=$(ASSUMEDALL=1 session "$wt" "$fp" fix fix "$fd" "$sprompt") || { [ ! -e "$wt.p2cold" ] || { rm -f "$wt.p2cold" "$wt.p2warm"; echo "conveyor: card $c: $t: review $pass ends the loop as new-p2, its findings filed"; after=last last=1 isfu='' stop=new-p2 mode='' go='' ended=$(jq -cn --argjson p "$pass" --argjson r "$rounds" '{stop: "new-p2", pass: $p, rounds: $r}'); record "$c" "$n" loopend ok "$ended"; return 0; }; rm -f "$wt.p2warm"; block "$c" "$n" "$wt" "fix: $t"; return; }; rm -f "$wt.p2warm" # ASSUMEDALL: its reply's Assumed: lines replace the kept ones it is shown (assumedshown(), lib/donewhen.sh), and a reply with none withdraws them all (assumedkeep(), lib/donewhen.sh); p2warm: a fix round for the warm session only, which session1() runs no session for once that session went cold (lib/session.sh), so the card lands with its findings filed, as afterreview() would have ended it (isfu: new-p2 held under the follow-up depth cap), and a loopend line gives the review's line, written with no stop before the wait, its stop (the Board's reviewStops, the track's and history reviews' loopEnd); fd: the fix's delta, fixprompt() of the shots line (mockupshots(), lib/mockup.sh), the willcheck section and the attempts record as they are now, without the card prompt: session1() tells it in place of fp to a warm session it resumes that did not compact and was told sprompt as it is now, its attempts section aside (fixwarm(), lib/claudelast.sh)
     fixed=$((fixed + 1)); local fr mt=0 nt fa; fr=$(roundno "$wt" "$((pass + rounds))"); t=$(mutsession "$c" "$n" "$wt" "$fp" fix fix "$t") || mt=1 # mutsession() before fixattempt(): a resume's reply tells the round's final diff
     # fa: the round's last reply; when the last resume failed (mt), only the reply kept before it (<worktree>.mutreply, mutsession()),
     # never <worktree>.out (whose result is the failed resume's error, even when the fix itself left no reply); when it ended well

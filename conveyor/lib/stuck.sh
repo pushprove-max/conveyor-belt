@@ -19,8 +19,10 @@
 # process runs prints "<pid> <step> running" too.
 stuckcard() { # <card> [turn | any | retry] [fresh: with turn, the card's records are asked of the store]
   local c=$1 p t s at m f path anchor=$CARDS/$1.awake last seen now
-  IFS=$'\t' read -r p t s at < <(if [ "${2:-}" = turn ] && [ -z "${3:-}" ]; then turncards; else stdb ask card "$c"; fi 2>/dev/null | jq -rs --arg c "$c" "$STEPLINE$PIDLINE"'map(select(.card == $c and .step != "push" and stepline)) as $l
-    | ($l | pidline) as $w | ($l | last) as $z
+  local compact=false
+  [ "${2:-}" != turn ] || [ -n "${3:-}" ] || compact=true
+  IFS=$'\t' read -r p t s at < <(if "$compact"; then turncards; else stdb ask card "$c"; fi | jq -rs --arg c "$c" --argjson compact "$compact" "$STEPLINE$PIDLINE"'map(select(.card == $c and .step != "push" and stepline)) as $l
+    | ($l | last) as $z | (if $compact then $z | select(.pid != null) else $l | pidline end) as $w
     | select($w != null and all($l[]; .step | IN("landed", "closed", "blocked", "pushed") | not))
     | [$w.pid, $w.started, (if $z.step == "start" then $z.of elif $z.step | IN("build", "fix", "rebase") then "review" elif $z.step | IN("brief", "hiddenauthor") then "build"
         elif $z.step == "review" then (if $z.result == "GO" then "test" else "fix" end) elif $z.step == "test" then (if $z.result == "fail" then "fix" else "land" end)

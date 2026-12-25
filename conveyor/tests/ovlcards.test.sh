@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline(), qrec()
 
 OVB=c20261101T000000-p-0 # the card with no GitHub issue on the belt (a split part), of entry eB
 # No issue queued; card OVB on the belt, picked from entry eB (blocked before as c20261031T000000-p-0, so a block now
@@ -28,6 +29,8 @@ ovlcsetup() { # <answer>
 # the turn's shell.
 ovlcturns() { # <between> [<building>]
   fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $1"; }
+    # jqran normally reads the committed queue program. Exercise the worktree copy.
+    JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") || exit 1
     asking=1 urgent= red= building='"${2:-1}"' cap=4 left=-1 pct= running=0 serve=1 pusher= started=0
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 1: $?"; '"$1"'
     ctl=$(ctl) issues=$(asked) waits= picked=; turnpick; echo "turn 2: $?"; wait'
@@ -174,15 +177,48 @@ t_ovlretrytimeout() {
   [ "$RC" = 0 ] && grep -q '^#2 ' "$STUB/asked" && grep -q '^#4 ' "$STUB/asked" && grep -q '^cQ ' "$STUB/asked" \
     || fail "the next check after timeout missed #2, #4 or cQ (exit $RC): $(cat "$T/$CASE/run.out")"
 }
-# Bug it catches: one queued issue and only a card with no GitHub issue on the belt: no answer line can be valid (an
-# issue never waits on a card id), but the model was still asked, up to its time limit. No call is made now.
-t_ovlcardsnocall() {
-  ovlcsetup 'echo NONE'
+# A lone issue skipped the check when its covering card had no issue. A block must free it even on an empty belt.
+t_ovlissuecover() {
+  ovlcsetup "printf '%s\n' NONE '#5 OUTCOME complete BY $OVB: same fix'"
   jq -c '.cards |= map(select(.id != "cQ"))' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "cQ was not taken out"
   printf '[%s]\n' "$(issue 5 2000-01-01T00:00:00Z P1)" > "$STUB/issues.json"
-  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 1 && echo "ovln ${OVLN:-}"'
-  [ "$RC" = 0 ] && grep -qx 'ovln 1' "$T/$CASE/run.out" || fail "the check failed or did not queue #5 (exit $RC): $(cat "$T/$CASE/run.out")"
-  [ ! -e "$STUB/asked" ] || fail "the check asked the model with #5 queued and only $OVB on the belt: $(cat "$STUB/asked")"
+  ovlcturns 'echo "q1 $started"; upnext "$(asked)" | jq -r "length"
+    cardrecline "$OVB" 0 blocked 2026-11-01T00:05:00Z "{\"result\":\"blocked\",\"reason\":\"tests: failed\"}"'
+  grep -qx 'q1 0' "$T/$CASE/run.out" && grep -qx 0 "$T/$CASE/run.out" &&
+    jq -es 'any(.[]; .issue == 5 and .step == "picked")' "$ST/cards.jsonl" >/dev/null \
+    || fail "#5 did not wait just until $OVB blocked: $(cat "$T/$CASE/run.out")"
+}
+# The last covering card landed and the empty belt shortcut let cQ start without a second judgement.
+t_ovlcoverland() {
+  ovlcsetup "printf '%s\n' NONE 'cQ OUTCOME complete BY $OVB: same fix'"
+  ovlcturns 'echo "q1 $(ovlcq)"; ovlcentry
+    cardrecline "$OVB" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git rev-parse HEAD)\",\"product\":false}"'
+  grep -qx 'q1 0' "$T/$CASE/run.out" && [ "$(ovlcq)" = 1 ] &&
+    grep -Fq "Depends on: $OVB" "$T/$CASE/run.out" &&
+    jq -es --arg c "$OVB" 'map(.verdicts[0].did) == ["waits","started"] and .[1].history == [$c]' "$ST/overlap.jsonl" >/dev/null \
+    || fail "cQ did not wait and get judged again after landing: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+# A matching DEPENDS line must not pin #6 to an open issue after its covering build blocks.
+t_ovlcoverboth() {
+  setup "[$(issue 4 2000-01-01T00:00:00Z P1),$(issue 6 2000-01-02T00:00:00Z P1)]"
+  qrec 4 > "$ST/cards.jsonl"
+  export CONVEYOR_OVERLAP_CMD="printf '%s\n' '#6 DEPENDS #4: pick.sh' '#6 OUTCOME complete BY #4: same fix'"
+  ovlcturns 'echo "q1 $started"
+    cardrecline c0-4 4 blocked 2026-11-01T05:00:00Z "{\"result\":\"blocked\",\"reason\":\"tests: failed\"}"'
+  grep -qx 'q1 0' "$T/$CASE/run.out" && jq -es 'any(.[]; .issue == 6 and .step == "picked")' "$ST/cards.jsonl" >/dev/null &&
+    jq -e '.verdicts[0].did == "waits"' "$ST/overlap.jsonl" >/dev/null \
+    || fail "#6 did not wait only for the build of #4: $(cat "$T/$CASE/run.out")"
+}
+# A ready card on control now must start before the judge can add a wait.
+t_ovlcovernow() {
+  local id=c20261101T000001-p-0
+  ovlcsetup "printf '%s\n' NONE '$id OUTCOME complete BY $OVB: same fix'"
+  jq --arg id "$id" '.cards[1].id = $id' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" &&
+    mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "could not set the card id"
+  loop control now "$id" >/dev/null || fail "control now $id was refused"
+  ovlcturns 'echo "q1 $started"'
+  grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcq "$id")" = 1 ] && [ ! -e "$STUB/asked" ] \
+    || fail "control now $id did not skip the check: $(cat "$T/$CASE/run.out")"
 }
 # Self-heals entry hf5456f97d266. Bug it catches: with the machine full the now pick waited, and the same-file check
 # then judged the queue's first issues, #6 of the now list among them, so #6 could get a Depends on line on #4's card,
@@ -217,16 +253,33 @@ t_ovloutcomes() {
   grep -q '^# Recently finished work$' "$STUB/asked" && grep -q 'c20261101T000500-p-12 #12 (landed' "$STUB/asked" && grep -q 'c20261101T000300-p-13 #13 (already-done' "$STUB/asked" \
     || fail "prompt missing recently finished work section: $(cat "$STUB/asked")"
   jq -e --arg ovb "$OVB" '
-    .mode == "log-only" and .admission == "NONE" and .rc == 0 and .error == null and .cli == "stub"
+    (has("mode") | not) and .admission == "NONE" and .rc == 0 and .error == null and .cli == "stub"
     and (.latencyMs | type == "number" and . >= 0) and (.sec | type == "number" and . >= 0)
     and (.history == ["c20261101T000500-p-12", "c20261101T000300-p-13"])
     and (.refused == [])
-    and (.verdicts == [
+    and ([.verdicts[].did] == ["started","told","started","told"]) and (.verdicts | map(del(.did)) == [
       {target: "#7", targetKind: "issue", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "already implements lock check"},
       {target: "#8", targetKind: "issue", verdict: "large", ref: "#4", evidence: "overlaps pick logic"},
       {target: "#9", targetKind: "issue", verdict: "none", ref: null, evidence: "distinct task"},
       {target: "cQ", targetKind: "card", verdict: "marginal", ref: $ovb, evidence: "touches related helper"}
     ])' "$ST/overlap.jsonl" >/dev/null || fail "unexpected overlap.jsonl record: $(cat "$ST/overlap.jsonl")"
+}
+
+# Partial matches started without telling the builder which work to avoid repeating.
+t_ovlbrief() {
+  ovlcsetup "printf '%s\n' NONE 'cQ OUTCOME marginal BY $OVB: shared helper' '#7 OUTCOME large BY $OVB: shared parser'"
+  printf '[%s]\n' "$(issue 7 2000-01-01T00:00:00Z P1)" > "$STUB/issues.json"
+  ovlcturns ':'
+  [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] && grep -q '^started .*7$' "$T/$CASE/run.out" ||
+    fail "turnpick did not start both partial matches: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl" "$ST/overlap.jsonl")"
+  fx_in 'cd "$R" && q=$(testcardissue cQ) && brief cQ "$q" build > "$STUB/q" &&
+    c=$(jq -r "select(.issue == 7 and .step == \"picked\") | .card" "$ST/cards.jsonl") &&
+    brief "$c" "$(jq -c ".[0]" "$STUB/issues.json")" build > "$STUB/seven"'
+  [ "$RC" = 0 ] && grep -q "$OVB.*marginal.*shared helper" "$STUB/q" &&
+    grep -q "$OVB.*large.*shared parser" "$STUB/seven" ||
+    fail "missing covering work in the picked cards' briefs: $(cat "$T/$CASE/run.out" "$STUB/q" "$STUB/seven")"
+  jq -es '[.[].verdicts[] | select(.did == "told") | .target] | unique == ["#7","cQ"]' "$ST/overlap.jsonl" >/dev/null ||
+    fail "missing told actions: $(cat "$ST/overlap.jsonl")"
 }
 
 # Bug it catches: malformed OUTCOME lines (bad verdict, missing/spurious BY, unknown/self ref, unknown/duplicate target)
@@ -297,7 +350,7 @@ t_ovlhistory() {
   ' "$ST/overlap.jsonl" >/dev/null || fail "history filtering/dedup/bound wrong: $(jq -c .history "$ST/overlap.jsonl")"
 }
 
-# Bug it catches: log-only OUTCOME complete must NOT add Depends on or prevent the queued card from starting in turn 1.
+# A landed card must not create a wait on the belt.
 t_ovloutcomesched() {
   ovlcsetup "printf '%s\n' 'NONE' 'cQ OUTCOME complete BY c20261101T000500-p-12: exact duplicate outcome'"
   echo '{"card":"c20261101T000500-p-12","issue":12,"step":"landed","time":"2026-11-01T00:05:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"abc123","reason":""}' >> "$ST/cards.jsonl"
@@ -305,13 +358,57 @@ t_ovloutcomesched() {
   unset CONVEYOR_OVERLAP_CMD
   [ "$RC" = 0 ] && grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcq)" = 1 ] \
     && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
-    || fail "log-only OUTCOME complete altered scheduling (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
-  jq -e '.admission == "NONE" and .verdicts == [{target: "cQ", targetKind: "card", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "exact duplicate outcome"}]' "$ST/overlap.jsonl" >/dev/null \
+    || fail "cQ waited on a landed card (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
+  jq -e '.admission == "NONE" and .verdicts == [{target: "cQ", targetKind: "card", verdict: "complete", ref: "c20261101T000500-p-12", evidence: "exact duplicate outcome", did:"started"}]' "$ST/overlap.jsonl" >/dev/null \
     || fail "turnpick() did not record OUTCOME complete in overlap.jsonl: $(cat "$ST/overlap.jsonl")"
 }
 
-# Bug it catches: validref() rejected an OUTCOME from a queued card naming an earlier queued card or queued issue (even
-# though the prompt allows "queued before it"), and the prompt contradicted itself with "and nothing else:" / "exactly one line:".
+# A parent on the belt was credited with its own part's work.
+t_ovloutcomeparent() {
+  ovlcparent "printf '%s\n' 'NONE' 'cQ OUTCOME complete BY #5: parent'"
+  ovlcturns 'echo "q1 $(ovlcq)"; mv "$STUB/asked" "$STUB/first"'
+  unset CONVEYOR_OVERLAP_CMD
+  grep -qx 'q1 1' "$T/$CASE/run.out" || fail "cQ did not start beside its parent"
+  jq -es 'any(.[]; .verdicts == [] and .refused[0].text == "cQ OUTCOME complete BY #5: parent"
+    and .refused[0].reason == "invalid covering ref #5")' "$ST/overlap.jsonl" >/dev/null \
+    || fail "parent verdict not refused: $(cat "$ST/overlap.jsonl")"
+  grep -Fq 'cQ (part of #5)' "$STUB/first" && grep -Fq 'Queued work never counts' "$STUB/first" \
+    || fail "prompt omitted the parent of cQ or allowed queued work"
+}
+
+# A landed part can cover its sibling but cannot cover the parent by its card or entry id.
+t_ovloutcomesibling() {
+  ovlcsetup "printf '%s\n' 'NONE' '#7 OUTCOME complete BY cDone: own part' '#7 OUTCOME large BY eDone: same part' '#7 OUTCOME marginal BY $OVB: active part' 'cQ OUTCOME complete BY eDone: sibling' 'cQ OUTCOME large BY cEmpty: no commit' 'cQ OUTCOME marginal BY #9: closed'"
+  printf '[%s]\n' "$(issue 7 2000-01-02T00:00:00Z P1)" > "$STUB/issues.json"
+  printf '%s\n' \
+    '{"card":"cSplit","issue":7,"step":"split","result":"split","split":{"cards":["eDone","eB","cQ"]}}' \
+    '{"card":"cDone","issue":0,"step":"picked","entry":"eDone"}' \
+    '{"card":"cDone","issue":0,"step":"landed","result":"ok","sha":"deadbeef"}' \
+    '{"card":"cEmpty","issue":0,"step":"landed","result":"ok","sha":""}' \
+    '{"card":"cClosed","issue":9,"step":"closed","result":"ok","reason":"ALREADY-DONE: on main"}' >> "$ST/cards.jsonl"
+  # The picker holds a split parent, so give the judge a batch that includes it.
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) &&
+    qc="[\"cQ\"]" && bc=$(jq -cs "[.[0]]" "$ST/cards.jsonl") &&
+    h=$(ovlhistory "$(turncards history)" "[7]" "[]" "$qc" "$bc" "$is") &&
+    overlapcall "[7]" "[]" "$is" "$c" "$qc" "$bc" "$h"'
+  unset CONVEYOR_OVERLAP_CMD
+  jq -e '.queued == [7] and [.verdicts[].ref] == ["eDone"] and [.refused[].reason] ==
+    ["invalid covering ref cDone","invalid covering ref eDone","invalid covering ref '"$OVB"'","invalid covering ref cEmpty","invalid covering ref #9"]' \
+    "$ST/overlap.jsonl" >/dev/null || fail "wrong split verdicts: $(cat "$ST/overlap.jsonl")"
+  grep -Fq 'cDone (part of #7)' "$STUB/asked" && grep -Fq "$OVB (part of #7)" "$STUB/asked" \
+    || fail "prompt lost a finished or active part"
+}
+
+# An unreadable answer used to disappear behind a generic admission error.
+t_ovloutcomeunreadable() {
+  ovlcsetup 'echo "unreadable verdict"'
+  ovlcturns 'echo "q1 $(ovlcq)"'
+  unset CONVEYOR_OVERLAP_CMD
+  grep -qx 'q1 1' "$T/$CASE/run.out" && jq -es '.[0].refused[0].text == "unreadable verdict"' "$ST/overlap.jsonl" >/dev/null \
+    || fail "unreadable answer stopped cQ or lost the refusal: $(cat "$T/$CASE/run.out")"
+}
+
+# A queued card or issue used to cover later work before it even started.
 t_ovloutcomequeued() {
   ovlcsetup "printf '%s\n' 'NONE' 'cF OUTCOME complete BY cQ: same fix' 'cQ OUTCOME large BY #7: matches queued issue' 'cQ OUTCOME marginal BY cF: later card' '#7 OUTCOME marginal BY cQ: later card'"
   ovlcadd cF 'Split part F' 2026-11-01T00:00:02Z
@@ -324,11 +421,8 @@ t_ovloutcomequeued() {
     || fail "prompt still contains contradictory NONE/DEPENDS wording: $(head -n 25 "$STUB/asked")"
   jq -e '
     .queuedCards == ["cQ", "cF"]
-    and .verdicts == [
-      {target: "cF", targetKind: "card", verdict: "complete", ref: "cQ", evidence: "same fix"},
-      {target: "cQ", targetKind: "card", verdict: "large", ref: "#7", evidence: "matches queued issue"}
-    ]
-    and ([.refused[].reason] | length == 2 and any(. == "invalid covering ref cF") and any(. == "invalid covering ref cQ"))
+    and .verdicts == []
+    and ([.refused[].reason] == ["invalid covering ref cQ", "invalid covering ref #7", "invalid covering ref cF", "invalid covering ref cQ"])
   ' "$ST/overlap.jsonl" >/dev/null || fail "queued-card outcome refs wrong: $(cat "$ST/overlap.jsonl")"
 }
 

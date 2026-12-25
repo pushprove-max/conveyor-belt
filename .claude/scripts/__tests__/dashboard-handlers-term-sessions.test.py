@@ -15,6 +15,7 @@ import threading
 import time
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import dashboard_handlers as dh
@@ -475,6 +476,109 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
             return res
 
         return jar, sample_dir, tmux_ok
+
+    def test_state_shares_unattached_output_and_wait_without_restarting_the_wait_clock(self):
+        jar, _, tmux = self._setup_sample_fixture()
+        path = '/api/terms?state=1'
+        # The real server must see output without any attached client or keyboard activity.
+        tmux('new-session', '-d', '-s', 'busy', 'bash', '-c',
+             'echo "Esc to cancel"; tmux wait-for -S ready; '
+             'until read -rt 0.05; do echo "Esc to cancel"; done; '
+             'echo "Esc to cancel"; tmux wait-for -S quiet; read -r')
+        tmux('wait-for', 'ready', timeout=5)
+        tmux('set-option', '-t', '=busy:', '@conveyor_agent_state', 'working', ';',
+             'set-option', '-t', '=busy:', '@conveyor_agent_at', '100')
+        log = os.path.join(os.environ['CONVEYOR_TERM_SOCKET_DIR'], 'tmux.log')
+        gate = threading.Barrier(3)
+
+        def poll():
+            gate.wait(timeout=5)
+            return dh.get(path, jar).json()
+
+        working = {'id': 'busy', 'dead': False, 'agentState': 'working', 'agentSource': 'hook',
+                   'agentUpdatedAt': ds.stamp(100)}
+        with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
+                ds, 'term_host_status_sessions', return_value=([], None)) as host:
+            with mock.patch.object(ds, 'term_repo_catalog') as catalog, mock.patch.object(
+                    ds, 'term_foreman_status_fields') as foreman, ThreadPoolExecutor(3) as pool:
+                replies = [pool.submit(poll) for _ in range(3)]
+                for reply in replies:
+                    self.assertEqual(reply.result(), {'sessions': [working]})
+                catalog.assert_not_called()
+                foreman.assert_not_called()
+                host.assert_called_once()
+                self.assertEqual(len(dh.lines(log)), 1)
+            self.assertEqual(dh.get(path).status, 401)
+            tmux('send-keys', '-t', '=busy:', 'Enter')
+            tmux('wait-for', 'quiet', timeout=5)
+            attached, active = tmux('list-sessions', '-F', '#{session_attached} #{window_activity}').stdout.split()
+            self.assertEqual(attached, '0')
+            with mock.patch.object(ds._term_state, 'time', wraps=time) as clock:
+                start = time.monotonic()
+                for elapsed in (4, 9):
+                    clock.monotonic.return_value = start + elapsed
+                    clock.time.return_value = int(active) + elapsed - 1
+                    waiting = dict(working, agentState='waiting', agentSource='pane', agentDetail='prompt',
+                                   agentUpdatedAt=ds.stamp(int(active) + 3))
+                    self.assertEqual(dh.get(path, jar).json(), {'sessions': [waiting]})
+                self.assertEqual(len(dh.lines(log)), 3)
+                full = dh.get('/api/terms', jar).json()['sessions'][0]
+                self.assertEqual({k: full[k] for k in waiting}, waiting)
+                self.assertNotIn('source-file', dh.lines(log)[-1])
+
+    def test_new_output_preserves_unhooked_working_state_and_time_on_both_reads(self):
+        jar, _, tmux = self._setup_sample_fixture()
+        tmux('new-session', '-d', '-s', 'busy', 'cat', ';',
+             'set-option', '-t', '=busy:', '@conveyor_kind', 'foreman')
+        path = '/api/terms?state=1'
+        # Advance tmux output timestamps without waiting for a wall-clock second.
+        with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
+                ds, 'term_host_status_sessions', return_value=([], None)), mock.patch.object(
+                ds._term_state, 'time', wraps=time) as clock:
+            for now, urls in ((100, [path]), (105, ['/api/terms', path])):
+                clock.time.return_value = clock.monotonic.return_value = now
+                fmt = ds.TERM_TMUX_LIST_FMT.replace('#{window_activity}', str(now))
+                with mock.patch.object(ds, 'TERM_TMUX_LIST_FMT', fmt):
+                    for url in urls:
+                        row = dh.get(url, jar).json()['sessions'][0]
+                        self.assertEqual((row['agentState'], row['agentSource'], row['agentUpdatedAt']),
+                                         ('working', 'pane', ds.stamp(100)))
+
+    def test_slow_capture_keeps_hook_without_erasing_the_last_pane_result(self):
+        jar, _, tmux = self._setup_sample_fixture()
+        tmux('new-session', '-d', '-s', 'slow', 'cat', ';',
+             'set-option', '-t', '=slow:', '@conveyor_agent_state', 'working', ';',
+             'set-option', '-t', '=slow:', '@conveyor_agent_at', '100')
+
+        def stall(proc, data=None, timeout=None):
+            self.assertIn(b'capture-pane -p -J -t =slow:\n', data)
+            self.assertLessEqual(timeout, 1)
+            # Keep stdin open so the real tmux client waits for the capture commands.
+            proc.wait(timeout=timeout)
+
+        with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
+                ds, 'term_host_status_sessions', return_value=([], None)), mock.patch.object(
+                ds._term_state, 'time', wraps=time) as clock:
+            clock.time.return_value = time.time() + 65
+            path = '/api/terms?state=1'
+            idle = dh.get(path, jar).json()['sessions'][0]
+            self.assertEqual(idle['agentState'], 'idle')
+            clock.time.return_value += 5
+            clock.monotonic.return_value = time.monotonic() + 5
+            with mock.patch.object(subprocess.Popen, 'communicate', stall):
+                start = time.monotonic()
+                row = dh.get(path, jar).json()['sessions'][0]
+                self.assertLess(time.monotonic() - start, 2)
+            self.assertEqual((row['agentState'], row['agentSource']), ('working', 'hook'))
+            full = dh.get('/api/terms', jar).json()['sessions'][0]
+            self.assertEqual({k: full[k] for k in idle}, idle)
+            clock.monotonic.return_value += 5
+            self.assertEqual(dh.get(path, jar).json()['sessions'], [idle])
+            # A warm cache must never bypass unlock or off mode.
+            locked = dh.get(path, jar, headers=[('Host', f'evil.example.com:{PORT}')])
+            self.assertEqual(locked.json(), {'mode': 'local', 'enrolled': True, 'unlocked': False})
+            self.assertIsNone(dh.quiet(ds.cli_terminals, ['off']))
+            self.assertEqual(dh.get(path, jar).json(), {'mode': 'off', 'enrolled': False, 'unlocked': False})
 
     def test_dead_and_mixed_pane_sessions_are_listed_and_kept(self):
         # Bug: a multi-pane session with one live pane shown as dead, or a new session ending one that is there.

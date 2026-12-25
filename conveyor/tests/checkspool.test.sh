@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/packrunners.sh"
+
+checksfixture() {
+  setup '[]'
+  packcopy .conveyor/checks.sh
+  tune '.test.checkCommand = "bash .conveyor/checks.sh"'
+  mkdir -p "$R/.conveyor/checks" || fail "cannot make the checks folder"
+  scanners=(.conveyor/test-lint.sh .conveyor/no-browser-tests.sh .conveyor/no-records-split.sh .conveyor/checks/readme.sh)
+}
+
+# Completion order, lost stderr, extra newlines or a later success must not change the serial result.
+t_checkspoolorder() {
+  local d=$T/$CASE s failures status got evp scanners=()
+  checksfixture
+  # The fourth scanner can release the first only after another slot has been reaped.
+  ev_open fourth || fail "cannot open the completion barrier"
+  {
+    printf 'T=%q CASE=%q\n' "$T" "$CASE"
+    declare -f ev_pipe ev_open ev_wait
+    echo 'declare -A EV_FD=()'
+    echo 'if [ -n "$POOL" ]; then ev_wait fourth || exit 2; fi'
+  } > "$R/${scanners[0]}" || fail "cannot hold the first scanner"
+  echo 'if [ -n "$POOL" ]; then echo ready > "$POOL"; fi' > "$R/${scanners[3]}" || fail "cannot release the first scanner"
+  for s in "${scanners[@]}"; do
+    printf '%s\n' 'printf "%s\n" "$0"' 'printf "detail-" >&2' '[[ " $FAILURES " != *" $0 "* ]]' >> "$R/$s" || fail "cannot write $s"
+  done
+  git -C "$R" add -f "${scanners[@]}" || fail "cannot stage scanners"
+  fx_wt 'echo change >> a.txt'
+  for failures in '' "${scanners[1]}" "${scanners[0]} ${scanners[2]}"; do
+    (cd "$FXWT" || exit 2
+      status=0
+      for s in "${scanners[@]}"; do FAILURES=$failures bash "$s" || status=1; done
+      exit "$status") > "$d/serial" 2>&1
+    status=$?
+    POOL=$evp FAILURES=$failures bash "$FXWT/.conveyor/checks.sh" > "$d/actual" 2>&1
+    got=$?
+    [ "$got" = "$status" ] && diff -u "$d/serial" "$d/actual" || fail "failures '$failures' gave $got, expected $status"
+  done
+  # A deleted check between two failures must still occupy its place in treecheck's report.
+  rm "$FXWT/${scanners[1]}" || fail "cannot delete scanner"
+  fx_in "export FAILURES='${scanners[0]} ${scanners[2]}'; treecheck \"$FXWT\""
+  [ "$RC" = 1 ] && diff -u - "$T/$CASE/run.out" <<EOF || fail "treecheck lost or reordered a failure"
+The checks failed (test.checkCommand: bash .conveyor/checks.sh):
+${scanners[0]}
+detail-${scanners[1]}: the scanner of a check is at HEAD, but this change removes it, so the check cannot run
+${scanners[2]}
+detail-${scanners[3]}
+detail-
+EOF
+}
+
+# Only a real signal while the slots are full shows whether checks.sh leaves a scanner or its buffers behind.
+t_checkspoolstop() {
+  local d=$T/$CASE s p evp pid status scanners=() started=() ready=0
+  checksfixture
+  packcopy conveyor/lib/{testaction,grow,issueform,tracker}.sh conveyor/pylib/fences.py
+  mkdir "$d/tmp" && ev_open up || fail "cannot make scanner barrier"
+  for s in "${scanners[@]}"; do
+    cat > "$R/$s" <<'EOF' || fail "cannot write $s"
+mktemp -d || exit 1
+echo "$$" >> "$D/started"
+trap 'wait; echo "$$" >> "$D/ended"; exit' TERM
+python3 -c '
+import os, signal
+os.setsid()
+signal.alarm(int(os.environ["CEILING"]))
+with open(os.environ["D"] + "/children", "a") as children:
+    print(os.getpid(), file=children)
+with open(os.environ["D"] + "/ev/up", "w") as up:
+    print("ready", file=up)
+signal.pause()' &
+wait
+EOF
+  done
+  CEILING=${WAIT_CEILING:-120} D=$d TMPDIR=$d/tmp bash "$R/.conveyor/checks.sh" > "$d/out" 2>&1 & p=$!
+  for s in 1 2 3; do ev_wait up || break; ((++ready)); done
+  # A fourth start before any release would exceed the cap.
+  if ev_wait up 0.2 2>/dev/null; then ((++ready)); fi
+  kill -TERM "$p"
+  wait "$p"; status=$?
+  mapfile -t started < "$d/started"
+  while read -r pid; do
+    if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid"; status=1; fi
+  done < <(cat "$d/started" "$d/children")
+  [ "$status" = 143 ] && [ "$ready" = 3 ] && [ "${#started[@]}" = 3 ] && rmdir "$d/tmp" \
+    && diff <(sort "$d/started") <(sort "$d/ended") \
+    || fail "TERM returned $status with ${#started[@]} scanners or leftover buffers: $(cat "$d/out")"
+}

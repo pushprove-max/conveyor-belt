@@ -11,6 +11,28 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline(), usdcard(), usdsession()
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh" # nocachecheck()
 
+# History readers in subshells used to start a fresh database process for every read.
+t_h25turnhistory() {
+  setup '[]'
+  qrec 6 > "$ST/cards.jsonl"
+  fx_in 'CONVEYOR_STDB_DIRECT=1
+    stdbkeeps || exit 1
+    python3() { return 1; }
+    turncards history'
+  [ "$RC" = 0 ] && jq -es 'map(.issue) == [6]' "$T/$CASE/run.out" >/dev/null \
+    || fail "turncards history could not reuse the parent reading: $(cat "$T/$CASE/run.out")"
+}
+
+# A failed question left the day file empty, so the next reader priced the same day again.
+t_h25dayfailed() {
+  setup '[]'
+  fx_in 'DAYSPENT=$STATE.day
+    recordask() { echo "$1" >> "$T/$CASE/questions"; return 2; }
+    if dayspent || dayspent; then exit 1; fi
+    [ "$(<"$DAYSPENT")" = - ] && [ "$(<"$T/$CASE/questions")" = dayspent ]'
+  [ "$RC" = 0 ] || fail "dayspent did not keep a failed reading for the turn: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: dayspent() chose the day's lines and wrote its reading to the turn's file (DAYSPENT) after it priced
 # them, so pricing that ran past midnight gave yesterday's sum today's file time, and every other project's
 # machinedaywhy() (and the snapshot's health) took it as today's spend: picks paused with nothing spent today. Here the

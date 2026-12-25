@@ -51,9 +51,11 @@ async function page(plan, extra = '', draftReady) {
   await settle();
   return w;
 }
-test('Fix with the planner posts only open points and their raw issues without filing text or the plan', async () => {
+test('Fix with the planner skips manual item checks and posts only raw issues without filing text or the plan', async () => {
   const draftPoints = [{ kind: 'benefit', issue: 3, line: null, text: 'Missing benefit' }];
-  const w = await page({ ...PLAN, batchFresh: true, draftPoints });
+  const w = await page({ ...PLAN, batchFresh: true, draftPoints: [...draftPoints, { kind: 'planItems', issue: 2 }] });
+  assert.equal($(w, '#plan-point-1-edit').disabled, false);
+  assert.equal(w.document.querySelector('#plan-point-1-repair'), null);
   const ask = $(w, '#plan-point-0-repair');
   assert.match(ask.textContent, /Fix with the planner/);
   assert.ok(ask.querySelector('.cost-hint').textContent);

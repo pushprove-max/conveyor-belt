@@ -10,6 +10,32 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The case helpers: pf_setup and pf_bodies.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+
+# Repairing issue 3's benefit must not confirm invalid item numbers in issue 2.
+t_planitemrepair() {
+  pf_generated
+  pl_stubs
+  printf '%s\n' '- Write the schema.' > "$T/$CASE/plan.md"
+  pf_batch_write "$PFB2" "${PFB3N/Benefit:/Gain:}" '.issues[1].planItems=[1,9]'
+  pl_draft "$(jq -c .issues "$T/$CASE/batch.json")"
+  loop plan draft "$PFID" || fail "start draft"
+  # The detached runner publishes the points after each command returns.
+  pl_wait "$PFID" 'done'
+  jq -e 'any(.draftPoints[]; .kind == "benefit" and .issue == 3)' "$ST/plans/$PFID/plan.json" >/dev/null ||
+    fail "missing benefit point for issue 3"
+  jq --arg body "$PFB3N" '[.issues[2] + {at:3, body:$body}]' "$T/$CASE/batch.json" > "$STUB/pl-answer"
+  loop plan repair "$PFID" || fail "start repair"
+  pl_wait "$PFID" 'done'
+  tail -1 "$STUB/pl-prompt" | jq -e '([.draftPoints[].kind] == ["benefit"]) and ([.issues[].at] == [3])' >/dev/null ||
+    fail "repair sent the manual check or issue 2 to the planner"
+  jq -e '.draftPoints | length == 1 and .[0].kind == "planItems" and .[0].issue == 2' "$ST/plans/$PFID/plan.json" >/dev/null &&
+    ! loop plan preflight "$PFID" || fail "repair did not leave only issue 2 blocked"
+  # Another paid turn cannot resolve the remaining item-number warning.
+  local reason
+  reason=$(loop plan repair "$PFID" 2>&1) && fail "started a repair for invalid item numbers alone"
+  [[ $reason == *"plan edit"* ]] || fail "missing manual save instructions: $reason"
+}
 
 # A JSON parse error used to leave the new batch on disk with the old revision and review.
 t_planartifactbadbatch() {

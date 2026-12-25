@@ -14,7 +14,7 @@
 #   home), else <main checkout>-research beside the main checkout; ignores its own report folder and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
 #   lane's shell as CLAUDE_CODE_SHELL (so every Bash call runs where the operating system lets it write only its reports,
-#   the lane's folder and the temp folder; research-bash says how), and its hooks, each run through the shim of the
+#   the lane's folder, the session's scratch folder and Claude's cwd file; research-bash says how), and its hooks, each run through the shim of the
 #   pinned install in exec form (a command and its arguments, which Claude Code runs outside that shell): start at
 #   SessionStart; guard before a Bash, Edit, Write, MultiEdit or NotebookEdit call; and the Foreman's filing (before a
 #   Bash call) and filed (after it, failed or not), so an issue the lane files starts held (foreman/foreman.sh says
@@ -377,8 +377,11 @@ execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--ef
   parse_lane_flags exec "$usage" "$@" || return 2
   prepare exec "$want_cli" "$want_model" "$want_effort" || return $?
   cd "$w" || return 1
+  local scratch
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/research.XXXXXXXX") || return 1
+  export TMPDIR=$scratch CONVEYOR_RESEARCH_SCRATCH=$scratch
   if [ "$cli" = claude ]; then
-    export CLAUDE_CODE_TMPDIR=${TMPDIR:-/tmp}
+    export CLAUDE_CODE_TMPDIR=$scratch
   fi
   exec "${launch[@]}"
 }
@@ -600,7 +603,7 @@ start() {
       esac ;;
     *)
       echo "# Tools: Bash, Read, Write, Edit, Grep, Glob, WebSearch, WebFetch."
-      echo "# Bash runs in a sandbox: it can write only $REPORT_DIR/, the lane's folder and the temp folder; anything else is read-only." ;;
+      echo "# Bash runs in a sandbox. Write in $REPORT_DIR/, the lane's folder or this session's scratch folder. Claude Code can also save the current folder after cd." ;;
   esac
   echo "# Reports: write each to $REPORT_DIR/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to $REPORT_DIR/INDEX.md: \"<date> <path> <what it found, in one line>\"."
   [ ! -f "$top/$OLD_REPORTS/INDEX.md" ] || echo "# Read earlier reports in $OLD_REPORTS/INDEX.md. Leave that index unchanged."
@@ -681,21 +684,24 @@ writable() {
 # A redirection to a file descriptor (2>&1, >&2) is no command, and &> writes as > does.
 REDIRS='gsub("[0-9]*[<>]&[0-9-]*"; "") | gsub("&>"; ">")'
 PLAIN='gsub("\\$?[\"\u0027]|\\\\"; "") | '"$REDIRS"
-# The command with quotes kept (QUOTED): what a pair of quotes or a backslash holds stays one word (`"a b.txt"`), each
-# character in it that splits words moved up by 0xE000; `back` puts them back. A $ in single quotes or after a
-# backslash (rg '\$HOME') is held too: it expands nothing, so it is no expansion. An ANSI-C quote ($'\x2d') is decoded by
+# Keep a literal # from starting a comment in either view, even after empty quotes start a word.
+# In QUOTED, also move quoted word separators up by 0xE000 so `"a b.txt"` stays one word. `back` restores them.
+# A $ in single quotes or after a backslash (rg '\$HOME') is held too: it expands nothing.
+# An ANSI-C quote ($'\x2d') is decoded by
 # the shell, not here, so its word keeps a held backquote: it is read as one made by an expansion.
-QUOTED='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | implode else . end;
-  '"$REDIRS"'
-  | reduce (explode[] | [.] | implode) as $ch ({o: "", q: null, e: false};
-      if $ch == "$" and (.e or (.q != null and .q != "\"")) then .e = false | .o += ($ch | explode | map(. + 57344) | implode)
+SHELLWORDS='def held: if test("[\\s;&|(){}<>=,:`]") then explode | map(. + 57344) | implode else . end;
+  reduce (explode[] | [.] | implode) as $c ({o: "", raw: "", q: null, e: false};
+      (if $c == "#" and (.e or .q != null or (.raw | endswith("\"") or endswith("\u0027"))) then "\ue023" else $c end) as $ch
+      | .raw += $ch
+      | if $ch == "$" and (.e or (.q != null and .q != "\"")) then .e = false | .o += ($ch | explode | map(. + 57344) | implode)
       elif .e then .e = false | .o += ($ch | held)
       elif $ch == "\\" and .q != "\u0027" then .e = true
       elif .q == null and ($ch == "\"" or $ch == "\u0027") then .q = $ch
         | if .o | endswith("$") then .o = .o[:-1] + (if $ch == "\"" then "" else "$\ue060" end) else . end
       elif .q != null and $ch == .q then .q = null
       elif .q != null then .o += ($ch | held)
-      else .o += $ch end) | .o'
+      else .o += $ch end)'
+QUOTED="$REDIRS | $SHELLWORDS | .o"
 BACK='def back: explode | map(if . >= 57344 and . < 57472 then . - 57344 else . end) | implode;'
 # Check each pipeline inside a group separately. Only a pipe or substitution carries the whole
 # body out. Otherwise expose just its runner to the incoming pipe and the group redirections.
@@ -720,8 +726,8 @@ def pipelines:
       | if .reading and ((.docs[0] | test("\\x00")) or
           ($part != "`" and ($part != "(" or (.pipe | endswith("$") | not)))) then
           if $part != "\n" then .pipe += $part
-          # Match the full delimiter line, but check each report pipeline on its own.
-          else .out += [.pipe | splits("[;&]")]
+          # A shell can run this line. Keep groups with their pipeline, apart from the outer stack.
+          else .out += [.pipe | pipelines]
             | if (.docs[0] | startswith("<<-")) then .pipe |= sub("^\\t+"; "") else . end
             | if .pipe == (.docs[0] | sub("^<<-?[ \\t]*\\x00?"; "")) then .docs = .docs[1:] else . end
             | .pipe = "" | .reading = (.docs != [])
@@ -758,7 +764,7 @@ def pipelines:
         end)
   | .out[], .pipe;'
 # writes <path> <dir>: 0 when the path (a relative one taken from dir), its symbolic links followed, is in a folder the
-# lane's shell may write (the reports folder, the lane's folder or the temp folder) and is no file git tracks nor in a
+# lane's shell may write (the reports folder, the lane's folder or the session's scratch folder) and is no file git tracks nor in a
 # git folder. A .. past where the path is there cannot be resolved here, so such a path is in none.
 writes() {
   local e=$1 l x n=0 a rd=''
@@ -777,7 +783,7 @@ writes() {
       "${rd%/*}/research-config" | "${rd%/*}/research-config/"*) return 1 ;;
     esac
   fi
-  for a in "${CONVEYOR_RESEARCH_REPORTS:-}" "${CONVEYOR_RESEARCH_DIR:-}" "${TMPDIR:-/tmp}"; do
+  for a in "${folders[@]}"; do
     [ -n "$a" ] && [ -d "$a" ] && a=$(cd "$a" && pwd -P) && [[ $e == "$a"/* ]] && ! tracked "$e" / && return 0
   done
   return 1
@@ -793,6 +799,15 @@ wrapbash() { # <hook input json>
     '"export CONVEYOR_RESEARCH_REPORTS=\($r | @sh) CONVEYOR_RESEARCH_DIR=\($d | @sh); exec \($j | @sh) -c -- \($c | @sh)"') || return 1
   jq -cn --arg c "$wrapped" --argjson ti "$(jq -c '.tool_input | objects // {}' <<<"$1")" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: ($ti + {command: $c})}}'
+}
+
+guard_edits() { # <hook input json> <dir>
+  local folders t
+  research_folders || { deny "an edit because Claude Code's session scratch folder could not be found or created"; return 0; }
+  while IFS= read -r t; do
+    [ -z "$t" ] || writes "$t" "$2" || { deny "an edit to $t, a tracked file or outside $REPORT_DIR/, the lane's folder and the session's scratch folder"; return 0; }
+  done < <(jq -r '(.tool_input.file_path // .tool_input.notebook_path // empty), (.tool_input.edits? | arrays | .[] | objects | .file_path // empty) | strings' <<<"$1")
+  return 0
 }
 
 guard() {
@@ -872,7 +887,7 @@ guard() {
       [[ $t != */* ]] || ! writable "$t" "${dirs[@]}" || { deny "running $t, a program neither the lane nor the engine tracks"; return 0; }
     done <<<"$cmds"
     if grep -qxE "$RUNNERS" <<<"$cmds"; then
-      words=$(jq -r --arg r "$RUNNERS" "$BACK $PIPELINES def quoted: $QUOTED; def plain: $PLAIN;"'
+      words=$(jq -r --arg r "$RUNNERS" "$BACK $PIPELINES def quoted: $QUOTED; def plain: $SHELLWORDS | .raw | $PLAIN;"'
         .tool_input.command // "" | markdocs | (quoted, plain) | pipelines | select(runner) | gsub("\\x00"; "")
         | splits("[;&|()`\\n]") | sub("^\\s*(([{}]|if|fi|then|else|elif|do|done|esac|while|until|!|time(\\s+-p)?|coproc)\\s+)*"; "")
         | sub("^(for|select|case)\\s+[^<>]*$"; "")
@@ -890,10 +905,7 @@ guard() {
     esac
     return 0
   fi
-  while IFS= read -r t; do
-    [ -z "$t" ] || writes "$t" "$d" || { deny "an edit to $t, a tracked file or outside $REPORT_DIR/, the lane's folder and the temp folder"; return 0; }
-  done < <(jq -r '(.tool_input.file_path // .tool_input.notebook_path // empty), (.tool_input.edits? | arrays | .[] | objects | .file_path // empty) | strings' <<<"$in")
-  return 0
+  guard_edits "$in" "$d"
 }
 
 case ${1:-} in

@@ -121,6 +121,29 @@ t_planrepairresume() {
   jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated the stale repair"
 }
 
+# A changed pick used to trap resume in a repair of a stale draft.
+t_planrepairpick() {
+  local g issues
+  pf_generated
+  pl_stubs
+  issues=$(jq -c '.issues' "$T/$CASE/batch.json") || fail "read original issues"
+  pf_batch_put "${PFB2/Benefit:/Gain:}" "$PFB3"
+  mkfifo "$STUB/pl-gate" || fail "make planner gate"
+  loop plan repair "$PFID" || fail "start repair"
+  # Stop the real run before its answer so resume sees the unanswered repair.
+  exec {g}> "$STUB/pl-gate"
+  loop plan stop "$PFID" || fail "stop repair"
+  exec {g}>&-
+  rm -f "$STUB/pl-gate"
+  loop plan pick "$PFID" D1 B || fail "change the pick"
+  jq -e 'any(.draftPoints[]; .kind == "benefit" and .issue == 2)' "$ST/plans/$PFID/plan.json" >/dev/null ||
+    fail "missing benefit point on issue 2"
+  pl_draft "$issues"
+  loop plan resume "$PFID" || fail "resume blocked after changing a pick"
+  pl_wait "$PFID" 'done'
+  jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated the stale repair"
+}
+
 # A batch replaced during the paid turn can still have the same point at the same number.
 t_planrepairstale() {
   local g broken request rev
@@ -142,6 +165,29 @@ t_planrepairstale() {
   [[ $(pl_rec "$PFID" .reason) == *"changed during repair"* ]] &&
     loop plan read-draft "$PFID" | jq -e '.issues[1].title == "New title"' >/dev/null ||
     fail "stale repair overwrote the new batch"
+}
+
+# Placing a line in issue 3 must not confirm invalid item numbers in issue 2.
+t_planitemconfirm() {
+  local rev
+  pf_generated
+  pl_stubs
+  printf '%s\n' '- Write the schema.' '- Add the reader.' > "$T/$CASE/plan.md"
+  pf_batch_write "$PFB2" "$PFB3N" '.issues[1].planItems=[1,9]'
+  pl_draft "$(jq -c .issues "$T/$CASE/batch.json")"
+  loop plan draft "$PFID" || fail "cannot start draft"
+  # Only the detached runner publishes the saved points.
+  pl_wait "$PFID" 'done'
+  rev=$(pl_rec "$PFID" .planRev)
+  loop plan edit "$PFID" --rev "$rev" 2 3 &&
+    jq -e '.draftPoints | length == 1 and .[0].kind == "planItems" and .[0].issue == 2' "$ST/plans/$PFID/plan.json" >/dev/null &&
+    ! loop plan preflight "$PFID" || fail "line choice cleared the invalid numbers in issue 2"
+  printf '%s\n' 'Updated introduction' "$(<"$T/$CASE/plan.md")" | loop plan artifact "$PFID" decision plan - &&
+    jq -e 'any(.draftPoints[]; .kind == "planItems" and .issue == 2)' "$ST/plans/$PFID/plan.json" >/dev/null ||
+    fail "changing only the plan confirmed issue 2"
+  loop plan read-draft "$PFID" | jq -e 'select(.issues[2].body | endswith("- Add the reader.")) | {markdown,issues}' |
+    loop plan edit "$PFID" --rev "$((rev+2))" - &&
+    loop plan preflight "$PFID" || fail "full save did not confirm issue 2"
 }
 
 # A missing plan block lost the answer. Resending must not re-plan or bless a later pick.

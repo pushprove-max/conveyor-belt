@@ -256,7 +256,8 @@
     }
     return box;
   }
-  function repairRequest(draftPoints, source) {
+  function repairRequest(points, source) {
+    const draftPoints = points.filter((point) => point.kind !== 'planItems');
     const named = new Set(draftPoints.map((point) => point.issue));
     const issues = source?.issues.flatMap(({ title, body }, i) =>
       named.has(i + 1) ? [{ at: i + 1, title, body }] : []);
@@ -298,11 +299,12 @@
       } else {
         actions.append(button(h, 'Edit this issue', 'btn', id + '-edit', off,
           () => editor(h, ctx, api, list.length, deps, point.issue)));
-        const ask = button(h, 'Fix with the planner', 'btn', id + '-repair',
-          off || !repair || plannerOff,
-          () => fix('repair', repair));
-        ask.append(' ', window.PLAN_START.costHintEl(h, ctx, p, p));
-        actions.append(ask);
+        if (repair?.draftPoints.includes(point)) {
+          const ask = button(h, 'Fix with the planner', 'btn', id + '-repair',
+            off || plannerOff, () => fix('repair', repair));
+          ask.append(' ', window.PLAN_START.costHintEl(h, ctx, p, p));
+          actions.append(ask);
+        }
       }
       box.append(row);
     }

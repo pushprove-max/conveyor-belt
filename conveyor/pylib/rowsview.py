@@ -266,7 +266,7 @@ def _firstpass(x):
 def _reasonkept(x):
     s = _step(x)
     return ((s == "issue" and x.get("result") != "ok") or s == "test" or (s == "review" and x.get("result") in ("fail", "stopped"))
-            or (s == "judge" and x.get("result") == "failed") or s in ("blocked", "fix", "worktree", "lint"))
+            or (s in ("judge", "relnotes") and x.get("result") == "failed") or s in ("blocked", "fix", "worktree", "lint"))
 
 
 def _tail(x):

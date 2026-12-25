@@ -22,6 +22,7 @@ fi
 python3 -I -c '
 import json, os, sys
 keys = [
+  "TMPDIR",
   "CLAUDE_CODE_TMPDIR",
   "CONVEYOR_CODEX_RESEARCH_GUARD",
   "XDG_CONFIG_HOME",

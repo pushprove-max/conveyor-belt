@@ -122,7 +122,9 @@
       | select($mode != "retried" or (.number | IN($again[])))
       | select(($l | index($fu) | not) or (.number | IN($ready[])) or (.body // "" | test("^Follow-up to #[0-9]+ \\(Conveyor card ") | not))
       | . + {later: ($l | index($fu) | not), p: level($l; $prio), rank: rank($l; $prio), again: (.number | IN($again[])),
-             waits: (waitsof($fc; $open; $done; $now) +[carddeps[] | select(depdone | not)]), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
+             waits: (waitsof($fc; $open; $done; $now) + [carddeps[] | select(depdone | not)] +
+               [select(.number | IN($ctl.now[]?) | not) | $cover["#\(.number)"] | strings]),
+             before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
     # forced: `control force` lets it past its open dependencies, only while the dependency guard is off.
     # hold: the control record holds it, or someone outside the project opened it (OPENEDBY), or a collaborator while
     # startCollaborator is held, or it is a follow-up filed held (filedheld), and the owner has not released it

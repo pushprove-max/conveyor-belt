@@ -73,7 +73,7 @@ ARCHTAG='. as $l | ((fromjson? | objects | .card | strings) as $c | $m[0][$c]) /
 # The tagged lines of <file> into <folder>/<tag>: one file a month moved, and `-` for those kept. <tag filter>: the
 # jq filter that tags a line, $m its map (ARCHTAG when not given).
 archsplit() { # <file> <map> <folder> [<tag filter>]
-  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see pushunpushed(), lib/push.sh).
   ( mkdir -p "$3" && : > "$3/-" && jq -rR --slurpfile m "$2" "${4:-$ARCHTAG}" "$1" | LC_ALL=C awk -F'\t' -v d="$3" '{ t = $1; sub(/^[^\t]*\t/, ""); print > (d "/" t) }' )
 }
 # Appends the output of <command> to <file>. When it fails (a full disk), <file> is cut back to its size before (dd
@@ -137,7 +137,7 @@ archiverun() {
   mkdir -p "$ARCHIVE" && d=$(mktemp -d) || return 0
   # The records' whole lines as they are now, read outside the lock: what the run moves is chosen from them. The landed
   # commits origin's default branch does not hold, as the last fetch of it (prfetch(), lib/push.sh) has it; every
-  # landed commit when no fetch is kept. Subshells reset the loop's caught URG trap before these pipelines run (see checkheld(), lib/push.sh).
+  # landed commit when no fetch is kept. Subshells reset the loop's caught URG trap before these pipelines run (see pushunpushed(), lib/push.sh).
   k=$(p_filekey "$STATE") && read -r size _ _ ino _ <<<"$k" && head -c "$size" "$STATE" > "$d/part" \
     && head -n "$(wc -l < "$d/part")" "$d/part" > "$d/read" && off=$(($(wc -c < "$d/read"))) \
     && sum=$(tail -c 4096 "$d/read" | cksum) \

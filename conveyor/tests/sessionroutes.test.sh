@@ -14,6 +14,21 @@ cxrefreshsetup() {
   echo '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":3}}' > "$STUB/second"
 }
 
+# A Codex judge that lost its sign-in never tried the fallback proxy.
+t_judgerefresh() {
+  cxrefreshsetup
+  cat > "$STUB/review-cmd" <<'EOF'
+if [ "$(wc -l < "$STUB/reviews")" -eq 1 ]; then
+  echo '{"type":"turn.failed","error":{"message":"Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again."}}'
+  exit 1
+fi
+EOF
+  echo 'F1 ACCEPT' > "$STUB/review.2"
+  fx_in 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"cx-1\",\"effort\":\"low\"}" judgecall "$FXWT" instructions findings'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/reviews")" -eq 2 ] && grep -qx 'F1 ACCEPT' "$FXWT.judge" \
+    || fail "judge missed the proxy answer after a refresh refusal: $(cat "$T/$CASE/run.out")"
+}
+
 # A successful proxy build returned only its own tokens after the subscription lost its sign-in.
 t_buildrefreshspent() {
   cxrefreshsetup

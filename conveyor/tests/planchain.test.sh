@@ -397,11 +397,11 @@ t_planitemchoices() {
     [ "$calls" = "$(<"$STUB/pl-args")" ] || fail "could not place both items without a new run"
 }
 
-# A stray exclusion kept as a note must not become another plan item.
+# Wrapped exclusions left loose lines behind and lost the end of the note.
 t_plannotfiled() {
   local rev
   pl_setup_nohost; pf_bodies
-  printf '%s\n' '## Not filed' '- Drop me.' '* Keep me.' >> "$T/$CASE/plan.md"
+  printf '%s\n' '## Not filed' '* Drop me.' '  Drop this too.' '- Dark mode, because the owner' '  said no.' >> "$T/$CASE/plan.md"
   pc_draft "$PFB2" "$PFB3"
   # The draft is saved by the detached runner after the command returns.
   pl_wait "$PCID" 'done'
@@ -410,8 +410,9 @@ t_plannotfiled() {
     loop plan edit "$PCID" --rev "$rev" 10 remove &&
     loop plan edit "$PCID" --rev "$((rev+1))" 10 note &&
     [ "$(pl_rec "$PCID" .draftPoints)" = '[]' ] &&
-    loop plan read-draft "$PCID" | jq -e '(.markdown | contains("Drop me.") | not) and
-      (.markdown | startswith("Note: Keep me."))' >/dev/null || fail "stray bullets were not removed or kept as a note"
+    loop plan read-draft "$PCID" | jq -e '(.markdown | contains("Drop") | not) and
+      (.markdown | startswith("Note: Dark mode, because the owner said no.\n\n")) and
+      (.markdown | test("## Not filed\\s*$"))' >/dev/null || fail "wrapped bullets were not removed or kept as a note"
 }
 
 # A standalone issue was refused as a batch or treated as an umbrella that never gets its mockup.
@@ -555,7 +556,8 @@ t_planchainaccepted() {
   pl_wait "$PCID" 'done'
   ! grep -qF 'No undo of a pick' "$STUB/pl-prompt" || fail "a turn after the one that had F-1 was given it again: $(cat "$STUB/pl-prompt")"
   # Chat and a rejected answer must both leave the finding for the next draft. Only the runner saves the answer.
-  echo 'Missing blocks.' > "$STUB/pl-ans-draft"
+  # An empty batch forces a full draft retry. Missing blocks request only a format correction.
+  pl_draft '[]' "$STUB/pl-ans-draft"
   loop plan draft "$PCID" || fail "draft after chat did not start"
   pl_wait "$PCID" failed
   grep -qF '### Round 1, F-1 (P1)' "$STUB/pl-prompt" && ! grep -qF 'Labels too long' "$STUB/pl-prompt" \

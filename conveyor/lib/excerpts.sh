@@ -23,11 +23,20 @@
 # there is never stale; the folder lies beside the worktree, as <worktree>.review does. With no folder that can be
 # made, each side is built as before.
 EXCERPTS=20 EXCERPTLINES=20 EXCERPTCITES=3
+excache() { # <file> <lines or empty for no side>
+  # Written whole or not at all: a file cut short would be read as this side's lines.
+  { printf '%s' "$2" > "$1.new" && mv -f "$1.new" "$1"; } 2>/dev/null || rm -f "$1.new"
+}
 excerpts() { # <worktree> [<the tree before the fix round the review follows> [<the findings file, <worktree>.review when not given> [<lines kept before and after the cited ones, 0 when not given>]]]]
+  local exact='' slice entry
   local new old fix=${2:-} p a b at side t got del kept ra rb c=${4:-0} out='[]' k=0 kd cf f
   new=$(git -C "$1" write-tree 2>/dev/null) || { echo '[]'; return 0; }
   old=$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)
   kd=$1.excerpts/w$c/$new; mkdir -p "$kd/${old:--}/${fix:--}" 2>/dev/null || kd='' # k: the excerpts in out
+  if [ -n "$kd" ] && [ "$c" -gt 0 ]; then
+    exact=$1.excerpts/w0/$new
+    mkdir -p "$exact/${old:--}/${fix:--}" 2>/dev/null || exact=''
+  fi
   while IFS=$'\t' read -r p a b; do
     [ "$k" -lt "$EXCERPTS" ] || break
     [[ $p =~ ^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$ ]] && [[ /$p/ != */../* && /$p/ != */./* ]] || continue
@@ -43,20 +52,29 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
       if [ -n "$kd" ] && [ -e "$f" ]; then got=$(<"$f") # '' when this side gave no lines
       else
         got=''
-        if [ -n "$t" ] && [ "$(git -C "$1" cat-file -t "$t:$p" 2>/dev/null)" = blob ]; then
+        # A missing path is cacheable. A failed read also leaves later sides' kept decision unknown.
+        entry=''
+        [ -z "$t" ] || entry=$(git -C "$1" ls-tree "$t" -- "$p") || break
+        if [[ $entry == *" blob "* ]]; then
           del=1
           if [ "$side" != new ] && [ "$kept" = 1 ]; then
             # del: the cited lines, read as this tree's, take in a line the staged tree no longer has (a hunk's old side,
             # -<start>[,<count>]).
-            del=$(git -C "$1" diff --no-ext-diff --no-color --no-renames -U0 "$t" "$new" -- "$p" 2>/dev/null | awk -v a="$a" -v b="$b" '
+            del=$(git -C "$1" diff --no-ext-diff --no-color --no-renames -U0 "$t" "$new" -- "$p" | awk -v a="$a" -v b="$b" '
               /^@@ -/ { split(substr($2, 2), r, ","); n = (2 in r) ? r[2] + 0 : 1; if (n > 0 && r[1] <= b && r[1] + n - 1 >= a) d = 1 }
-              END { print d + 0 }')
+              END { print d + 0 }') || break
           fi
           # awk reads to the end: one that stopped early would end git with SIGPIPE, which pipefail reads as a failure.
-          [ "$del" != 1 ] || got=$(git -C "$1" cat-file blob "$t:$p" | awk -v a="$ra" -v b="$rb" 'NR >= a && NR <= b' | jq -Rnc '[inputs | .[0:300]]') || got='[]'
+          [ "$del" != 1 ] || got=$(git -C "$1" cat-file blob "$t:$p" | awk -v a="$ra" -v b="$rb" 'NR >= a && NR <= b' | jq -Rnc '[inputs | .[0:300]]') || break
         fi
-        # Written whole or not at all: a file cut short would be read as this side's lines.
-        [ -z "$kd" ] || { printf '%s' "$got" > "$f.new" && mv -f "$f.new" "$f"; } 2>/dev/null || rm -f "$f.new"
+        [ -z "$kd" ] || excache "$f" "$got"
+        # Both widths keep a side only if it reaches a. Thus the same deletion check applies to the next side.
+        if [ -n "$exact" ] && [ ! -e "$exact${f#"$kd"}" ]; then
+          slice=''
+          if [ -z "$got" ] || slice=$(jq -c ".[ $((a - ra)) : $((b - ra + 1)) ]" <<<"$got"); then
+            excache "$exact${f#"$kd"}" "$slice"
+          fi
+        fi
       fi
       [ -n "$got" ] && [ "$got" != '[]' ] || continue
       # kept only when the lines take in the cited first line: lines near it alone leave an older tree's line to read.

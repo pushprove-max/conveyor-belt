@@ -469,6 +469,21 @@ t_splitunknownplan() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/resumed")" = c0-7 ] || fail "expected c0-7, not c8: $(cat "$T/$CASE/run.out" "$STUB/resumed")"
 }
 
+# A rewrite can replace a skipped line. A lost socket must fail instead of serving a local copy.
+t_recturncards() {
+  setup '[]'
+  qrec 6 ',"zzzNew":1' > "$ST/cards.jsonl"
+  fx_in 'checkpart || [ "$?" = 4 ] || exit 1
+    stdbkeeps && [ -z "$(turncards)" ] || exit 2
+    qrec 6 > "$STATE"
+    stdbkeeps && turncards | jq -e -s "map(.issue) == [6]" || exit 3
+    unset TURNOPEN CONVEYOR_STDB_DIRECT
+    CONVEYOR_STDB_SOCK=$T/$CASE/missing
+    if turncards 2>"$T/$CASE/err"; then exit 4; fi
+    grep -q "failed to answer turncards" "$T/$CASE/err"'
+  [ "$RC" = 0 ] || fail "turncards lost the checked line after a rewrite or read past a failed socket (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#2062): with no $STATE.checked file (a fresh state folder: no check has run yet), skipunknown() opened the file
 # before its 2>/dev/null was set, so "No such file or directory" reached the stderr of each reader of the card records
 # (recs(), turncards()). It passes its input through and writes nothing to stderr.

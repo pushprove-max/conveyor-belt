@@ -534,7 +534,7 @@ healssweepopen() { # <area> [<list> [self]]
     if [[ $b =~ ^[0-9]+$ ]]; then
       # An issue whose every card has ended (HEALSENDEDJQ: landed, closed or completed whole-feature review) in the card records or the ended list (endedrecs()) has ended,
       # though GitHub has it open: with Push on landing off until a push, or reopened after the archive run moved it.
-      # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+      # Subshell resets caught traps before the pipeline runs in bash 5.3 (see pushunpushed(), lib/push.sh).
       if ! ( { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" "$HEALSENDEDJQ"'map(objects | select(.issue == $n))
         | healscardsended' ) >/dev/null 2>&1; then
         st=$(gh_run --timeout 20 issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''

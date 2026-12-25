@@ -31,15 +31,7 @@ from pylib.foreman import (
     watch_idle,
     watch_limit,
 )
-from pylib.tests.foreman.interactive_fixture import Interactive
-
-
-def limit(seconds):
-    """Scale the timeout by the test run's load factor."""
-    factor = subprocess.check_output(
-        ["bash", "-ec", ". lib/portable.sh; . lib/loadfactor.sh; loadfactor"], cwd=common.CODE, text=True
-    )
-    return seconds * float(factor)
+from pylib.tests.foreman.interactive_fixture import Interactive, limit
 
 
 class Delivery(Interactive):

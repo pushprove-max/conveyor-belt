@@ -130,6 +130,11 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   its files (including open replacements recovered from older handoffs) until each lands or closes. A `Depends on:` line
   that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
   correct it. The card is not shown as ready, and its rule names the line.
+- **Work already on the belt**. If a card on the belt covers the whole change, the queued issue or card waits.
+  Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
+  For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
+  Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
+  repeating that work. `control now` skips this check.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
 - **On a block**: Conveyor tries the card again one time, with its work kept. It does not retry automatically when the
@@ -1762,6 +1767,12 @@ issue, with or without such a line, needs a failing run that shows a test failin
 run stopped by its time limit with a file that was still running. A run that exits non-zero with no test failing is
 no proof, also when its output holds the issue's error text.
 
+Before the first review, Conveyor can count a whole test file that passed with the fix. If the review needs only
+some cases, Conveyor counts those cases and leaves the rest for the Test step. The commit, staged files
+and test command must still match the proof run. After an edit, a rebase or a fit onto a new main, Conveyor runs
+the file again. It also runs the file again if the proof run failed, ran only some cases or the file has
+`noCache` set in the pack's `test.files`. The Test step keeps its usual checks.
+
 When the check proves the card's tests, the test files that failed without the fix, and whose failed cases pass with
 the fix, are locked for the card's fix and test-fix sessions. A test file that passed without the fix is not locked. The paths go in `.claude/bugfix-lock` in the
 card's worktree, and the `bugfix-test-lock.sh` hook refuses an Edit, Write or MultiEdit of them and of the lock file
@@ -1927,7 +1938,8 @@ issue instead, as a comment and a Done-when line. A new issue for a later case o
 it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Flaky tests).
 
 When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
-block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
+block: <reason> (<n> cards in 30 days)". In the reason it compares, Conveyor puts `N` in place of numbers, paths,
+commit ids and card ids.
 For a failed session, Conveyor also compares the full error shown after `session failed (exit <n>):`.
 Blocks from the Done-when check are compared by the first failure listed after the opening words, not by the opening
 words themselves: a missing item line, an unnamed mark, or the start of a not-met reason (`conveyor/README.md`,

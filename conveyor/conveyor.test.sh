@@ -16,7 +16,6 @@
 # tests/, no file, or CONVEYOR_SHELL_TEST_FILE or CONVEYOR_SHELL_TEST_CASE set with it exits 2.
 set -uo pipefail
 . "$(dirname "$0")/tests/lib.sh"
-CASEFILES=("$SRC"/tests/*.test.sh)
 # <path> as a case file of tests/ (a name of lowercase words and digits, one hyphen between two), or an error that names it (after <what>) and the run's exit 2.
 pfr_casefile() { # <what> <path>
   [[ ${2##*/} =~ ^[a-z0-9]+(-[a-z0-9]+)*\.test\.sh$ ]] && [ -f "$2" ] && [ "$(cd "$(dirname "$2")" && pwd -P)" = "$SRC/tests" ] \
@@ -46,6 +45,8 @@ elif [ -n "${CONVEYOR_SHELL_TEST_FILE:-}" ]; then
   f=$CONVEYOR_SHELL_TEST_FILE
   pfr_casefile CONVEYOR_SHELL_TEST_FILE= "$f"
   CASEFILES=("$SRC/tests/${f##*/}")
+else
+  CASEFILES=("$SRC"/tests/*.test.sh)
 fi
 ALL=$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "${CASEFILES[@]}" | tr '\n' ' ')
 for i in "${!PFR_FILES[@]}"; do
@@ -167,5 +168,5 @@ wait
 # A file whose last case never reported it (a case stopped, or not run as the run stopped at its first failure) is
 # reported now, failed.
 for i in "${!PFR_FILES[@]}"; do [ -e "$T/pfr.$i" ] || pfr_report "$i"; done
-[ -z "$TIMES" ] || case_times "$SRC"/tests/*.test.sh > "$TIMES"
+[ -z "$TIMES" ] || case_times "${CASEFILES[@]}" > "$TIMES"
 for CASE in $SEL; do got=; read -r got < "$T/$CASE.rc"; [ "$got" = 0 ] || exit 1; done

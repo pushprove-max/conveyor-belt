@@ -523,7 +523,7 @@ restartnowback() {
   done < <(jq -rs --arg b "$1" --arg g "$GONE" '($b | split("\n")) as $b | [group_by(.card)[] | select(.[0].card | IN($b[]))
       | select(last | .step == "blocked" and (.reason | type) == "string" and (.reason | startswith($g)))
       | select(any(.[]; .step == "split" and (.split.filed // false) != false) | not)
-      | [.[0].card, .[0].issue] | @tsv] | .[]' < <(turncards) 2>/dev/null)
+      | [.[0].card, .[0].issue] | @tsv] | .[]' < <(turncards history) 2>/dev/null)
 }
 # <the cards restartnowcards() gave>: each one that is open no more (blocked and given back, or ended) taken out of
 # the list under the machine's lock, and the file once it is empty. One still open (its process alive, or still

@@ -171,6 +171,7 @@ t_researchexec() {
   loop lane research exec --cli antigravity > "$STUB/exec-agy.out" 2>&1 \
     || fail "antigravity exec failed: $(cat "$STUB/exec-agy.out")"
   rec=$STUB/exec-agy.json
+  researchexec_check_scratch
   jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$rec" >/dev/null \
     || fail "antigravity exec wrong cwd or argv: $(cat "$rec")"
   researchexec_check_yolo
@@ -179,6 +180,16 @@ t_researchexec() {
     || fail "antigravity exec missing hooks.json"
   [[ $hook == *"agy/guard.mjs"* && $hook == *"research.settings"* ]] || fail "antigravity hook missing guard/settings: $hook"
   [ ! -w "$w/a.txt" ] || fail "antigravity exec left tracked file writable"
+}
+
+# Non-Claude launches used to inherit the shared temp folder or have nowhere to write.
+researchexec_check_scratch() {
+  local client scratch
+  for client in claude codex opencode agy; do
+    scratch=$(jq -er '.env.TMPDIR' "$STUB/exec-$client.json") || fail "$client has no TMPDIR"
+    [[ ${scratch%/*} == "$TMPDIR" && -d $scratch && -w $scratch ]] ||
+      fail "$client has no writable private scratch folder under $TMPDIR: $scratch"
+  done
 }
 
 # Bug caught (#3712, #3853): starting from the default pack, `lane research exec` must refuse missing/invalid CLIs,

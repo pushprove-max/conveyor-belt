@@ -94,7 +94,7 @@ t_researchnetwork() {
   # The manual session must run the source shell with the real sandbox.
   ln -sf "$SRC/lanes/research-bash" "$ver/conveyor/lanes/research-bash" || fail "install research shell"
   # A failed refresh must stop Claude before it can use settings through a symlink.
-  echo 'jq ".env.CLAUDE_CODE_TMPDIR = env.CLAUDE_CODE_TMPDIR" .claude/settings.local.json > "$STUB/launch.json"' > "$STUB/build"
+  echo 'jq ".env += {TMPDIR: env.TMPDIR, CLAUDE_CODE_TMPDIR: env.CLAUDE_CODE_TMPDIR, CONVEYOR_RESEARCH_SCRATCH: env.CONVEYOR_RESEARCH_SCRATCH}" .claude/settings.local.json > "$STUB/launch.json"' > "$STUB/build"
   chmod u+w "$w/.claude" && mv "$w/.claude/settings.local.json" "$w/.claude/original" &&
     ln -s original "$w/.claude/settings.local.json" || fail "link research settings"
   out=$(PATH=$STUB:$PATH bash -c "$cmd" </dev/null 2>&1) && fail "printed command accepted linked settings"
@@ -103,28 +103,25 @@ t_researchnetwork() {
     jq '.env.CLAUDE_CODE_SHELL = "/bin/false"' "$w/.claude/original" > "$w/.claude/settings.local.json" &&
     chmod a-w "$w/.claude" || fail "set stale research shell"
   PATH=$STUB/sandbox:$PATH bash -c "$cmd" </dev/null || fail "printed research command failed: $cmd"
+  researchsession "$w"
   researchnetworkweb "$w"
 }
 
 # Run the saved hooks and sandbox with the environment captured at manual launch.
-researchnetworkweb() {
-  local w=$1
-  git -C "$R" update-server-info || fail "prepare fixture for HTTP clone"
-  (cd "$w" && NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 python3 - "$R/.git" "$SRC" "$STUB/launch.json" <<'PY'
-import functools
-import http.server
+researchsession() {
+  (cd "$1" && python3 - "$SRC" "$STUB/launch.json" <<'PY'
 import json
 import os
 import pathlib
-import socket
+import secrets
 import subprocess
 import sys
-import threading
+import tempfile
 
 settings = pathlib.Path(".claude/settings.local.json")
-config = json.loads(pathlib.Path(sys.argv[3]).read_text())
-env = {**os.environ, **config["env"]}
-shell = pathlib.Path(sys.argv[2], "lanes/research-bash")
+config = json.loads(pathlib.Path(sys.argv[2]).read_text())
+env = {**os.environ, **config["env"], "CLAUDE_CODE_SESSION_ID": "launched"}
+shell = pathlib.Path(sys.argv[1], "lanes/research-bash")
 assert shell.samefile(config["env"]["CLAUDE_CODE_SHELL"]), "manual launch kept the offline shell"
 start = config["hooks"]["SessionStart"][0]["hooks"][0]
 subprocess.run([start["command"], *start["args"]], env=env,
@@ -137,11 +134,71 @@ guard = subprocess.check_output([hook["command"], *hook["args"]], env=env,
                                 input=json.dumps(dict(tool_name="Bash", tool_input=dict(command="curl http://127.0.0.1"))),
                                 text=True)
 assert not guard.strip(), guard
-# Claude reported a successful command as failed when its final pwd wrote outside TMPDIR.
-assert env["CLAUDE_CODE_TMPDIR"] == env["TMPDIR"]
-cwd_file = pathlib.Path(env["CLAUDE_CODE_TMPDIR"], "claude-b4c8-cwd")
-subprocess.run([shell, "-c", 'true && pwd -P >| "$1"', "research", cwd_file], env=env, check=True)
-assert cwd_file.read_text().rstrip("\n") == os.getcwd()
+# Sharing the launcher's temp root let one session edit another's scratch files.
+scratch = pathlib.Path(env["CLAUDE_CODE_TMPDIR"])
+assert scratch.samefile(env["TMPDIR"]) and scratch.parent.samefile(os.environ["TMPDIR"])
+edit = next(h for h in config["hooks"]["PreToolUse"] if "Edit" in h["matcher"])["hooks"][0]
+def check_edit(session, allowed, blocked):
+    for folder in (allowed, blocked):
+        event = dict(tool_name="Write", tool_input=dict(file_path=str(folder / "note")))
+        reply = subprocess.check_output([edit["command"], *edit["args"]], env=session, input=json.dumps(event), text=True)
+        if folder == allowed:
+            assert not reply.strip(), reply
+        else:
+            decision = json.loads(reply)["hookSpecificOutput"]
+            assert decision["permissionDecision"] == "deny" and "session's scratch folder" in decision["permissionDecisionReason"], reply
+
+check_edit(env, scratch, scratch.parent)
+# Direct starts use /tmp even when macOS sets TMPDIR elsewhere. Looking there broke both tools.
+sid = secrets.token_hex(16)
+direct = {**os.environ, **saved, "CLAUDE_CODE_SESSION_ID": sid}
+direct.pop("CLAUDE_CODE_TMPDIR", None)
+direct.pop("CONVEYOR_RESEARCH_SCRATCH", None)
+root = pathlib.Path("/tmp", f"claude-{os.getuid()}")
+root.mkdir(mode=0o700, exist_ok=True)
+assert not root.is_symlink() and root.stat().st_uid == os.getuid()
+with tempfile.TemporaryDirectory(dir=root) as project:
+    own = pathlib.Path(project, sid, "scratchpad")
+    other = pathlib.Path(project, "other", "scratchpad")
+    own.parent.mkdir()
+    other.mkdir(parents=True)
+    check_edit(direct, own, other)
+    command = 'mktemp > "$1/note" && ! touch "$2/note"'
+    subprocess.run([shell, "-c", command, "research", own, other], env=direct, check=True)
+    assert pathlib.Path((own / "note").read_text().strip()).parent.samefile(own)
+
+# A refused final pwd changed the exit status and lost cd between Claude Bash calls.
+cwd_file = pathlib.Path("/tmp", f"claude-{secrets.token_hex(8)}-cwd")
+try:
+    command = f"cd reports/research && ! touch {cwd_file}.extra && pwd -P >| {cwd_file}"
+    subprocess.run([shell, "-c", command], env=env, check=True)
+    saved = cwd_file.read_text().rstrip("\n")
+    assert pathlib.Path(saved).samefile("reports/research")
+    result = subprocess.run([shell, "-c", 'pwd -P > "$TMPDIR/note" && exit 17'], cwd=saved, env=env)
+    assert result.returncode == 17
+    assert (scratch / "note").read_text().rstrip("\n") == saved
+finally:
+    cwd_file.unlink(missing_ok=True)
+    cwd_file.with_suffix(".extra").unlink(missing_ok=True)
+PY
+  ) || fail "research launch, scratch or working folder check failed"
+}
+
+researchnetworkweb() {
+  local w=$1
+  git -C "$R" update-server-info || fail "prepare fixture for HTTP clone"
+  (cd "$w" && NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 python3 - "$R/.git" "$STUB/launch.json" <<'PY'
+import functools
+import http.server
+import json
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import threading
+
+env = {**os.environ, **json.loads(pathlib.Path(sys.argv[2]).read_text())["env"]}
 handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, socket.socket(socket.AF_UNIX) as listener:
     listener.bind("reports/research/test.sock")

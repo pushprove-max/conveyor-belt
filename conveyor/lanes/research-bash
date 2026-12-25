@@ -3,7 +3,7 @@
 # research-bash <bash argument>... -- the research lane's shell. The lane's settings name it CLAUDE_CODE_SHELL, so
 # Claude Code runs each Bash call through it (research-bash -c <command>). It runs bash with its arguments where the
 # operating system lets it write only the lane's reports folder (CONVEYOR_RESEARCH_REPORTS), the lane's own folder
-# (CONVEYOR_RESEARCH_DIR) and the temp folder (TMPDIR, else /tmp); every other file, the worktree and its git folder
+# (CONVEYOR_RESEARCH_DIR), private TMPDIR and Claude's cwd file; every other file, the worktree and its git folder
 # among them, is read-only, whatever the command. Linux: bubblewrap, in a session of its own (no terminal to type
 # into), in a process namespace of its own (/proc shows no process outside, whose root it could write through), with a
 # /dev of its own (the host's /dev/shm is out of reach) and with /run/user hidden (its session bus could start a
@@ -17,7 +17,9 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/reports.sh" || exit 126
 no() { echo "conveyor: the research lane's shell runs nothing: $1" >&2; exit 126; }
 w=()
-for d in "${CONVEYOR_RESEARCH_REPORTS:-}" "${CONVEYOR_RESEARCH_DIR:-}" "${TMPDIR:-/tmp}"; do
+declare -a folders
+research_folders || no "cannot locate or create this Claude Code session's scratch folder"
+for d in "${folders[@]}"; do
   [ -n "$d" ] && [ -d "$d" ] || no "a folder it may write (${d:-unnamed}) is not there"
   w+=("$(cd "$d" && pwd -P)")
 done
@@ -52,10 +54,12 @@ f=$(mktemp -d) && mkfifo "$f/q" "$f/a" || no "could not make the filer's pipes"
   < "$f/q" > "$f/a" 2>/dev/null &
 exec 7>"$f/q" 6<"$f/a"
 rm -rf "$f"
+cwd_path='/tmp/claude-[0-9a-fA-F]+-cwd'
 if [ "$(uname -s)" = Darwin ]; then
   command -v sandbox-exec >/dev/null || no "this Mac has no sandbox-exec"
   p='(version 1) (allow default) (deny file-write*) (allow file-write* (literal "/dev/null") (literal "/dev/tty") (subpath "/dev/fd")'
   for d in "${!w[@]}"; do p+=" (subpath (param \"W$d\"))"; done
+  p+=" (regex #\"^/private${cwd_path}$\")"
   p+=') (deny network-outbound (remote unix-socket (subpath "/")))
     (allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))'
   a=(); for d in "${!w[@]}"; do a+=(-D "W$d=${w[$d]}"); done
@@ -65,6 +69,13 @@ command -v bwrap >/dev/null || no "this host has no bubblewrap (bwrap); install 
 a=(--ro-bind / / --dev /dev --unshare-pid --proc /proc)
 [ ! -d /run/user ] || a+=(--tmpfs /run/user)
 for d in "${w[@]}"; do a+=(--bind "$d" "$d"); done
+# Bubblewrap needs an existing file. Never follow a link or reuse another call's file.
+cwd_redirect="pwd -P[[:space:]]+>[|]?[[:space:]]*['\"]?($cwd_path)['\"]?[[:space:]]*$"
+if [[ $* =~ $cwd_redirect ]]; then
+  cwd_file=${BASH_REMATCH[1]}
+  (umask 077 && python3 -IS -c 'import sys; open(sys.argv[1], "x").close()' "$cwd_file") || no "cannot create $cwd_file"
+  a+=(--bind "$cwd_file" "$cwd_file")
+fi
 # The seccomp filter: a call of another architecture (32-bit, x32) and io_uring (which opens sockets by itself) fail,
 # and so do socket(AF_UNIX), a datagram socketpair (which could send to a socket's path) and socketcall (whose
 # arguments it cannot see); a stream pair is kept. Big-endian hosts, and i686 (whose C library makes sockets by

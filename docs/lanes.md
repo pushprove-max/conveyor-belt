@@ -84,13 +84,18 @@ You can still read earlier reports and their index in `reports/`. The lane leave
 
 The shell blocks connections to Unix sockets except for the macOS name service.
 You can search the web and read pages with the CLI's tools or run `curl` and `gh api` in the shell.
-Run `git clone` in the lane's folder, `reports/research/` or the temp folder. The shell can write only there.
+Run `git clone` in the lane's folder, `reports/research/` or a private `TMPDIR`.
+In Claude Code, Bash and the Edit tools can write in the session's scratch folder.
+With the command that `create` prints, Claude Code saves the current folder in
+`$TMPDIR/claude-<hex id>-cwd` in the session's scratch folder. If you start Claude Code directly,
+it uses `/tmp/claude-<hex id>-cwd`. After `cd`, the next Bash call starts in the new folder.
 For a shallow clone, use `--depth 1`. The guard blocks scripts from the clone and options that run
 programs, such as `--template`, `--config` and `--upload-pack`. It also checks scripts you pipe or
 redirect into a shell, even when an `if` statement, a `case` statement or a loop feeds the shell
 in the same command as the clone. This includes a group that sends its output to `>(sh)`.
+The guard still checks the pipe after a here-document, even if a word before it has a quoted or escaped `#`.
 Every CLI runs the shared research-lane guard and filing checks. The guard blocks edits outside
-`reports/research/`, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
+the writable folders, mutating Git commands, inline interpreters and untracked scripts. To file held issues or message the Foreman,
 sessions use `research-file` through the filer outside the sandbox. To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
 `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or

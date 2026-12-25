@@ -131,7 +131,7 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
     return f'{prefix} {_term_shell_quote(sock_path)} attach-session -t {_term_shell_quote("=" + session_name)}'
 
 
-def _term_parse_session_line(line):
+def _term_parse_session_line(line, *, panes=None):
     parts = line.split('\t', 16)
     parts += [''] * (17 - len(parts))
     sid, created_s, attached_s, kind, repo, owner, label, cli, sock_path, pane_dead_s, dead_status_s, mode = parts[:12]
@@ -154,7 +154,11 @@ def _term_parse_session_line(line):
         item['cli'] = cli
     if mode:
         item['mode'] = mode
-    item.update(_term_state.term_agent_state(kind, *parts[12:]))
+    fields = (kind, *parts[12:])
+    key = (sid, created_s, *fields)
+    if panes is not None and not dead:
+        panes[key] = item
+    item.update(_term_state.term_agent_state(*fields))
     attach_cmd = term_attach_command(sock_path, sid) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
@@ -169,7 +173,11 @@ def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
     panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_FMT)
     if panes_run.returncode != 0:
         return on_error(panes_run)
-    rows = [line.split('\t') for line in panes_run.stdout.splitlines()]
+    return _term_apply_dead_sessions(sessions, panes_run.stdout, id_prefix)
+
+
+def _term_apply_dead_sessions(sessions, stdout, id_prefix=''):
+    rows = [line.split('\t') for line in stdout.splitlines()]
     live = {row[0] for row in rows if len(row) >= 2 and row[1] != '1'}
     for s in sessions:
         if not s.get('dead'):
@@ -184,22 +192,24 @@ def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
     return sessions
 
 
+def _term_list_error(run, require_service=False):
+    if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
+        return []
+    if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
+        if not require_service:
+            return []
+        raise _term_grants._term_refuse(_TERM_SERVICE_ABSENT_MSG, 503, 'service-unavailable')
+    print(f'dashboard: term_list_sessions failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
+    raise _term_grants._term_refuse('could not list terminal sessions', 502, 'tmux-failed')
+
+
 def term_list_sessions(*, require_service=False, auto_start=False):
     """List active tmux sessions on the conveyor-term socket via term_tmux() (`tmux -N -S`).
     When require_service is False (GET /api/terms), returns [] only when the conveyor-term service is absent;
     when True (POST /api/terms), fails closed with 503 unless auto_start starts the server once first.
     Other failures (timeout, helper error, socket checks, tmux errors) raise Refused in both modes."""
-    refuse = _term_grants._term_refuse
-
     def _handle_rc(run):
-        if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
-            return []
-        if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
-            if not require_service:
-                return []
-            raise refuse(_TERM_SERVICE_ABSENT_MSG, 503, 'service-unavailable')
-        print(f'dashboard: term_list_sessions failed: {(run.stderr or "").strip()}', file=sys.stderr, flush=True)
-        raise refuse('could not list terminal sessions', 502, 'tmux-failed')
+        return _term_list_error(run, require_service)
 
     run = term_tmux_run('list-sessions', '-F', TERM_TMUX_LIST_FMT)
     if run.returncode != 0:
@@ -207,7 +217,9 @@ def term_list_sessions(*, require_service=False, auto_start=False):
             term_ensure_service()
             return term_list_sessions(require_service=True, auto_start=False)
         return _handle_rc(run)
-    sessions = _term_file.term_local_sessions(run.stdout, _term_parse_session_line)
+    panes = {}
+    sessions = _term_file.term_local_sessions(run.stdout, lambda line: _term_parse_session_line(line, panes=panes))
+    _term_state.term_reuse_panes(panes)
     return _term_reconcile_dead_sessions(sessions, term_tmux_run, on_error=_handle_rc)
 
 
@@ -662,6 +674,8 @@ class Terms:
             return self.json_reply(200, {'mode': state['mode'], 'enrolled': bool(state['enabled']), 'unlocked': False},
                                    {'Cache-Control': 'no-store'})
         try:
+            if urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('state') == ['1']:
+                return self.json_reply(200, _term_state.term_status_read(), {'Cache-Control': 'no-store'})
             sessions = self.term_sessions()
         except _auth.Refused as e:
             self._term_audit('term-status', user, result='refused', status=e.code,

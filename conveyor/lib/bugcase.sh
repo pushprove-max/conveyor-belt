@@ -119,7 +119,8 @@ bugpassed() { # <bugtf() of the run with the fix> <exit> <cases json>
 # locals (mwt, sha, held, stop, fs, tf).
 # shellcheck disable=SC2154 # mwt, sha, fs and tf are bugproof()'s locals (lib/bugproof.sh), read by bash's dynamic scope
 bugwith() { # <card> <worktree> <issue json> <exit of the run without the fix>
-  local u p lk lt uf fx o
+  local u p lk lt uf fx o tree bugcmd='' result whole
+  BUGPASS=()
   u=$(bugcases "$mwt" "$4" "$3" "${fs[@]}"); mapfile -t lk < <(bugfailed "$mwt" "$4" "${#fs[@]}" "${fs[@]}")
   if [ "$u" = '[]' ]; then
     held='' BUGWHY=$UNFIXED; echo "No case of the files it was given failed there, so the run proves nothing." >> "$2.unfixed"; return 0
@@ -129,18 +130,27 @@ bugwith() { # <card> <worktree> <issue json> <exit of the run without the fix>
     { printf '%s\n' "$stop"; cat "$2.unfixed"; } > "$2.unfixed.new" && mv "$2.unfixed.new" "$2.unfixed"; return 0
   fi
   mapfile -t uf < <(jq -r '[.[].file] | unique[]' <<<"$u")
+  tree=$(git -C "$mwt" write-tree)
   scoped TEST_GIVEN "${#uf[@]}" bugrun "$mwt" "${uf[@]}"; fx=$?
   if [ -s "$mwt.stop" ]; then
     held='' stop=$(<"$mwt.stop"); BUGWHY=$stop
     { printf '%s\n' "$stop"; cat "$2.unfixed"; echo "The run with the fix was stopped there, so it proves nothing either way."; } > "$2.unfixed.new" && mv "$2.unfixed.new" "$2.unfixed"; return 0
   fi
-  p=$(bugpassed "$(bugtf "$mwt" "$fx")" "$fx" "$u")
+  result=$(bugtf "$mwt" "$fx")
+  p=$(bugpassed "$result" "$fx" "$u")
   { printf 'The same cases, run again on main'"'"'s code with the fix (exit %s):\n' "$fx"
     jq -r --argjson p "$p" '.[] | "- `\(.name)`: " + (if IN($p[]; .) then "passes with the fix" else "does not pass with the fix" end)' <<<"$u"
     if [ "$p" = '[]' ]; then echo "None of them passes with the fix: $UNPASSED."; echo 'The end of the run with the fix:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; fi; } >> "$2.unfixed"
   [ "$p" != '[]' ] || { held='' BUGWHY=$UNPASSED; return 0; }
   mapfile -t lk < <(printf '%s\n' "${lk[@]}" | grep -xFf <(jq -r '.[].file' <<<"$p"))
   mapfile -t lt < <([ ${#tf[@]} = 0 ] || printf '%s\n' "${lk[@]}" | grep -xFf <(printf '%s\n' "${tf[@]}"))
+  # Keep only proved files. A runner can log individual cases even when it ran the whole file.
+  if [ "$fx" = 0 ] && [ -n "$tree" ] && [ -n "$bugcmd" ] && [ ! -s "$mwt.late" ] &&
+    whole=$(nopass "$mwt" "$result" | jq -r --slurpfile run <(testrec "$mwt" 0 0) --argjson proved "$p" '
+      $run[0] as $r | .passed[]? | . as $f | select(IN($proved[].file) and IN($r.ran[]?)
+        and ($r.ranCases[$f] == null or IN($r.ranWhole[]?)))'); then
+    [ -z "$whole" ] || BUGPASS=("$2" "$sha" "$tree" "$bugcmd" "$whole")
+  fi
   buglock "$2" "${lt[@]}"; bugkeep "$2" "${lk[@]}"
 }
 

@@ -974,12 +974,15 @@ How the files run with the cache:
 - `test.fullPerFile: false`, the default: `test.full` does not run. Each file that the cache does not keep runs alone
   through `test.fileCommand`, under the tracer, on the machine's test slots.
 
-With `"manifest"` and `test.fileCommand` set, a card's test run also runs each test file under the tracer.
-After a fix on the same main or a move of main, Conveyor checks the files that passed in full, including the
-Card Spine even with `test.changed` set. If the inputs still match a saved pass, Conveyor skips the file.
-The test line's `why` says `kept from the run at <sha>`. A changed input or a missing or unreadable pass makes
-the file run again. The first Test step runs the whole Spine. If the merge is in doubt, Conveyor runs the whole
-list. This check does not apply to failures, partial runs or `noCache` files.
+With `"manifest"` and `test.fileCommand` set, Conveyor traces each test file a card runs. Even on its first
+Test step, a card can use another card's pass for a whole file, including a Card Spine file. After it gets a
+test slot, Conveyor checks the inputs again. If they match, it skips the file. The test line's `why` says
+`kept from the run at <sha>` with the commit of the run that passed. If the tracer is unavailable or Conveyor
+cannot verify the pass, the file runs.
+
+Conveyor uses no other card's pass for a test file the card adds or changes, a failed test that must run
+again, a selection of cases or a `noCache` file. If the merge is in doubt, Conveyor runs the whole list.
+After a fix or a move of main, Conveyor also checks the card's own whole passes, even with `test.changed` set.
 With `test.poolCommand` set, the files run on its workers
 and Conveyor keeps no pass of them.
 
@@ -2075,6 +2078,15 @@ When `agentSource` is `hook`, the response can include `agentUpdatedAt` in UTC a
 `question`, `auth` or `prompt`). For a shell without a current hook state, `agentSource` is `shell`. The shell
 is idle at its own prompt and working while it runs a command. Exited sessions have no activity fields.
 
+Use `GET /api/terms?state=1` to check activity. Each session has only its `id`, `dead` flag and activity fields.
+The Board shares the result for four seconds. After three seconds without output, it checks the visible
+pane for a prompt. On a build host, it checks only when it knows the socket path and can retry the connection.
+Local and remote checks share a two-second limit. If a pane check times out, the hook state still shows.
+If the build host takes too long to list sessions, the activity check omits them. You can still request the full list.
+If the Board finds a prompt, it reports `waiting` with `agentSource` set to `pane`. The time in
+`agentUpdatedAt` stays the same until the wait ends. If the last working hook and the last output are both
+over 60 seconds old, a pane without a prompt counts as idle. The full list uses the last pane result.
+
 ### The conveyor-term service
 
 Terminal sessions run inside a dedicated per-user foreground `tmux` service named `conveyor-term`
@@ -2418,7 +2430,8 @@ The `roles` of each route set the route of each role, `builder` (build, fix and 
 
 - `proxy` or `api`, or a role that `roles` does not name: the role's sessions always run on the second route.
 - `fallback`: the role's sessions run on the CLI's own login first. If the login is missing, expired or refused
-  before work starts, Conveyor runs the step again at once on the second route. It also retries a Codex build,
+  before work starts, Conveyor runs the step again at once on the second route. This includes a Codex judge, model
+  call, test action or check that fails because Codex cannot refresh its access token. Conveyor also retries a Codex build,
   fix or review if Codex loses its sign-in during the work. The card counts the tokens from both tries.
   If the Claude route has no key, the session gets a stand-in key, so it does not try the
   failed login again. A step that fails on both routes is blocked, and its reason names both causes.

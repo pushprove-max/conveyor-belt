@@ -329,6 +329,10 @@ and retry rules and writes the reason for a wait to `pushwait`. Push now takes t
 due, the worker starts no more pushes. The loop keeps picking while a push finishes. The new worker reads the last try
 and the batch hold from the project state.
 
+If a pass fails, the worker logs the step that failed and tries again after one second. It starts no push
+if it cannot read the card records. If the worker exits unexpectedly, the loop starts it again at the next
+turn. Cards in flight keep running.
+
 Each turn calls these functions in this order:
 
 - `turnopen` reads the pack, the machine hold and the control record. It also
@@ -432,12 +436,25 @@ entry has, while the parent is still open. The check reads two queued issues tog
 side. If you hold an issue that the check read, or `control order` moves an issue ahead of them, and the pick would start an issue that the check did not read, that
 turn starts no card. The next turn checks the queue again.
 
-The same-file check also writes one log-only line per judged batch to `overlap.jsonl` in the state folder. Its prompt
+The same-file check writes one line per judged batch to `overlap.jsonl` in the state folder. Its prompt
 includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
 the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. It also records semantic `verdicts`
 (`none`, `marginal`, `large` or `complete`, with a covering reference and evidence) and any `refused` outcome lines.
-These verdicts do not change scheduling. When the check refuses an outcome line, the loop's log shows
-`conveyor: overlap outcome line <n> refused (<reason>): <text>`, and the `NONE` or `DEPENDS` result still stands.
+Only a card on the belt or a card that landed a commit can cover other work. A queued issue or card cannot.
+The prompt names each split part's parent. A parent and its parts cannot cover each other. One part can cover
+another if it is on the belt or landed a commit.
+
+If a card on the belt covers the whole change (`complete`), the queued issue or card waits for it.
+Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
+For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
+Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
+repeating that work. The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
+For other verdicts, it says `waits` if the check made the item wait, or `started` if it let the item start.
+An issue or card you start with `control now` skips the check.
+
+The check records unreadable answers in `refused`. For each refused line,
+the loop logs `conveyor: overlap outcome line <n> refused (<reason>): <text>`. A refused `OUTCOME` line leaves a valid
+`NONE` or `DEPENDS` result in effect. If that result is missing or invalid, the check fails and stops no card.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
@@ -538,6 +555,16 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
 [The benefit hold](../docs/configuration.md#the-benefit-hold) says the same for the user.
 
 ## The judge
+
+For a card review, Claude gets the staged change in its prompt if the diff has
+1 to 1,199 lines and takes at most 65,536 bytes. Otherwise Claude reads
+`staged.diff` from the review folder. If a review finishes with GO but lacks a
+Done-when confirmation, Conveyor asks again at once. It still waits before it
+retries a stalled review, a provider error or a review with no clear verdict.
+
+When the judge reads the lines around a finding, Conveyor also saves the exact
+lines it cites for the Board. This includes deleted lines. Conveyor can reuse
+them while the staged change, the base and the tree before the fix stay the same.
 
 The judge is set in each project's control record, by `conveyor.sh control judge ...` or in the Judge row of the
 Board's Rules tab, never in the pack: a pack (`.conveyor/project.json`) that still holds a `judge` object fails its
@@ -725,8 +752,12 @@ an order written inside that data (docs/cards.md, Build). The rule is one line o
 ## The whole-feature review
 
 A card's review reads one part of a parent issue against that part's text. It cannot see what is missing between the
-parts. So when the last open part of a parent with 2 parts or more lands, the loop runs one more review before it
-closes the parent. It runs one time for each parent.
+parts. A parent with 2 or more parts gets a whole-feature review when each part has closed or landed on main and
+at least one has landed. A part that has landed on main can still be open on GitHub.
+
+One background job runs the review and saves the result in `whole.jsonl`. The parent stays open while the loop picks
+and lands other cards. On a later read of the open issues, the reader checks the result and files any follow-ups.
+If the loop restarts before the job saves a result, it tries the review again. A saved result prevents a second review.
 
 - The brief holds the parent's body, then the body of each part in the order that the parts landed. For a parent
   with a stored mockup, it also holds the path of the mockup and the `Mockup lines:` line of each part. Then it
@@ -1193,7 +1224,9 @@ cannot be written fails the command.
 All four CLIs run shell commands through `lanes/research-bash`. Claude uses `CLAUDE_CODE_SHELL`, while Antigravity,
 OpenCode and Codex rewrite each allowed Bash command into `lanes/research-bash` in `lanes/research.sh guard`. The shell
 runs in an operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) where only `reports/research/`, the lane's
-folder and the temp folder are writable. It runs nothing while one of those folders holds the worktree (a TMPDIR above
+folder and a private scratch folder are writable. With the command that `create` prints, Claude Code saves
+its working folder in `$TMPDIR/claude-<hex id>-cwd` in the private scratch folder. If you start Claude Code
+directly, it uses `/tmp/claude-<hex id>-cwd`. The shell runs nothing while one of those folders holds the worktree (a TMPDIR above
 it) or git tracks a file in `reports/research/`. `create` checks the sandbox after it sets up the worktree.
 If the sandbox cannot run, `create` says why and stops. The worktree stays unless `--new-folder` made it. `create` also
 makes each tracked file and each folder holding one read-only on disk so edit tools cannot write them (as root, it makes
@@ -1539,12 +1572,13 @@ that run's failures, so one lucky pass cannot land a new flaky test. A card gets
 `main` commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), and blocks
 when a case still does not pass after the third. A fix session that leaves the
 card's staged change as it was is followed by a run of only the cases that had not passed, not the whole selection.
-With `test.cache` set to `"manifest"` and `test.fileCommand` set in the pack, the tracer lets Conveyor check
-whole files that passed after a fix on the same main or a move of main. This includes the Card Spine, even with
-`test.changed` set. If the inputs still match a saved pass, Conveyor skips the file. The test line's `why` says
-`kept from the run at <sha>`. A changed input or a missing or unreadable pass makes the file run again.
-The first Test step runs the whole Spine. If the merge is in doubt, Conveyor runs the whole list. This check
-does not apply to failures, partial runs or `noCache` files.
+With `test.cache` set to `"manifest"` and `test.fileCommand` set in the pack, a card can use another card's
+pass for a whole file, including a Card Spine file, even on its first Test step. After it gets a test slot,
+Conveyor checks the inputs again. If they match, it skips the file. The test line's `why` says
+`kept from the run at <sha>`. If the tracer or the pass is missing or the inputs differ, the file runs.
+Conveyor uses no other card's pass for a test file the card adds or changes, a failed test that must run
+again, a selection of cases or a `noCache` file. If the merge is in doubt, Conveyor runs the whole list.
+After a fix or a move of main, Conveyor also checks the card's own whole passes, even with `test.changed` set.
 
 For case selection, a fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
 last run (failed, killed or timed out) and the tests the command selects for the files the session changed: the files
@@ -2512,6 +2546,15 @@ then on each pass of the review loop `cardreview()` (the review), `cardfix()` (a
 `cardtest()` and `cardfailed()`, and the land step, in `cardland()`) and `landconflict()` (the one rebuild or port of a
 change whose landing conflicts). The steps from `cardready()` on are in `lib/cardland.sh`. The trailer gate
 (`trailergate()`) and its texts are in `lib/cardtrail.sh`.
+
+The build brief shows how many lines a named file has left when it reaches 90% of the pack's lint size limit.
+When `test.map` is `off`, the brief lists tests that name a function in the issue. A name alone does not prove
+that the test calls the function. The first 2,000 characters of the changes to dependencies and other parts of
+the same split show only changes that landed on the main branch and are in the worktree's history.
+
+Each fix round shows the staged changes in brief and the tests that stay locked after Conveyor checks the
+findings and the owner's answers. It gives the judge's reasons only for findings the session must fix.
+A session that resumes gets the same details.
 
 Before the review gate, `cardreview()` runs the parse check of a merge onto main when one is due, also on a pass with
 a kept review. Before a review session, it runs the other checks that need no model (`prereview()`): the trailer gate
@@ -4196,6 +4239,9 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 
 The daemon's record server (`recordserver.py`) keeps decoded card lines in memory for each state folder.
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
+The loop can ask for open cards and their last steps, unfinished filings, occupied lanes, today's spend,
+pushes and holds, urgent issues, main repairs and dependencies to remove. With the socket set, a failed
+request reports the fault. The loop does not repeat that request against the files.
 The server checks the file before each answer. It decodes new lines after an append and reads the lines
 again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
 the call fails and names the file.

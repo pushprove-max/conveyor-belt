@@ -5,8 +5,8 @@
 # reads beside it: the worktree's HEAD, the staged change, the card's commit trailers and the context files (the
 # engine's writing method rules/ste80.md, kept though a review prompt now gives its writing rule in a few lines of
 # its own (STE, lib/prompts.sh) and names that file nowhere, the worktree's AGENTS.md, the port's difference, the fix
-# rounds), and two paths: the worktree's (the prompt names its staged change at <worktree>.rv/staged.diff) and the
-# engine folder's. A replay whose worktree is at another path reads another prompt. snap keeps those of one review in a folder; compare
+# rounds), and the paths of the worktree and engine folder. A Claude prompt can include a small staged change
+# inline and omit <worktree>.rv/staged.diff. The snap command saves all inputs in a folder. The compare command
 # checks two such folders byte for byte. A patch id (git patch-id) does not count: it reads no whitespace, no
 # binary, no file mode and no context line, so two different reviews can share one.
 # Usage:

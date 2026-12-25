@@ -36,15 +36,10 @@ lineskeep() { # <passes> <tree> <log>...
 # Not for a change to the test file itself: the card's own test files run as before, only the cases the change touches
 # when it touches only some (owncases()). readersin() adds them to a card's list; rerunsince() drops what the card's last
 # run kept of them.
-# An engine case file (conveyor/tests/<name>.test.sh) that changes, or is added or deleted, brings no reader that is an
-# engine case file: the runner sources every case file to find its cases (conveyor.test.sh: `. tests/*.test.sh`), so
-# the trace of each one names every other one, and its folder, as read, and a change to one case file picked every
-# engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). No test file (a path
-# the project's tests.patterns match: cachetests(), below) that changes brings another test file as its reader either: a change to
-# conveyor/e2e.test.sh picked 16 test files whose traces named it, one of them a case file that failed on main. Only
-# the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file. A case file's own read of
-# another (testcountrunner.test.sh's check of function names) cannot be told from the runner's, so it brings no
-# reader either; the full test suite, which does not use the cache, still runs it. A pass that names more inputs than
+# Only the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file
+# (a path the project's tests.patterns match, see cachetests() below). Even when one engine case file reads
+# another directly, that read does not select it. Adding or deleting a case file does not select other engine
+# cases that read the folder either. The full suite still runs them all. A pass that names more inputs than
 # cachewhole() allows (lib/testcache.sh: most of the repository) is not read: it would pick its test file for every
 # change. The changed case file
 # itself still runs: it is the card's own test (listcmd()). An engine library file (conveyor/lib/<name>.sh) that

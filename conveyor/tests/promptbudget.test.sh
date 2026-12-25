@@ -105,6 +105,47 @@ t_promptbudget() {
   promptcount "$dir/judge" 0 "$reply" '## Done when' 'D<n> met:' '# Rules' '# Reviewer findings'
 }
 
+# A fix must not see excluded reasons, stale locks or unstaged changes, even on a warm resume.
+t_fixcontext() {
+  ckpt after_nogo
+  local dir=$T/$CASE file
+  # A long first reason must not crowd the later findings out of either prompt.
+  local extra=('[P2] c.txt:3 missing check' '[P2] d.txt:4 wrong value' '[P2] e.txt:5 stale data')
+  printf '%s\n' "${extra[@]}" 'MINOR: hidden minor' 'SELFHEALS: hidden heals' 'DECLINED: hidden decline' 'OUTSIDE: hidden outside' >> "$FXWT.review"
+  jq -cn --arg f "$(head -1 "$FXWT.review")" --args '{judge:{accepted:[
+    {finding:"hidden minor",reason:"excluded reason",cost:1},
+    {finding:$f,reason:("keep this reason " + ("x" * 3000)),cost:1},
+    ($ARGS.positional[] | {finding:.,reason:("check " + split(" ")[1] + ("y" * 400)),cost:1}),
+    {finding:"hidden heals",reason:"excluded reason",cost:1}],
+    declined:[{finding:$f,reason:"excluded decline"}],outside:[{finding:$f,reason:"excluded outside"}]}}' "${extra[@]}" > "$dir/line"
+  fx_in '
+    c=c7 n=7 wt=$FXWT br="" sprompt="full only" mode="" pass=1 rounds=0 res=NO-GO issue="{}"
+    priv="" p1="" rep="" ended="{}" rline=$(<"$T/$CASE/line")
+    mkdir -p "$wt/.claude" && printf "%s\n" "$BUGLOCK" a.txt owner.test.sh still.test.sh > "$wt/$BUGLOCK" || exit 1
+    echo unstaged >> "$wt/b.txt"
+    afterreview() { after=fix; }
+    reviewlines() { :; }
+    bugdecided() { bugunlock "$1" "{\"at\":\"owner.test.sh:2\"}"; }
+    willcheck() { :; }
+    session() {
+      printf "%s" "$2" > "$T/$CASE/full"
+      printf "%s" "$5" > "$T/$CASE/delta"
+      return 1
+    }
+    block() { echo "$4"; }
+    cardfix'
+  [ "$RC" = 0 ] && [ -s "$dir/delta" ] || fail "cardfix did not send both prompts: $(cat "$dir/run.out")"
+  promptcount "$dir/full" 1 "full only"
+  promptcount "$dir/delta" 0 "full only"
+  for file in "$dir/full" "$dir/delta"; do
+    promptcount "$file" 1 "E1 accepted: keep this reason" "E1 [P1] a.txt:2" "still.test.sh" "1 file changed" "1 insertion"
+    promptcount "$file" 1 "E2 accepted: check c.txt:3" "E3 accepted: check d.txt:4" "E4 accepted: check e.txt:5"
+    promptcount "$file" 0 "excluded" "hidden" "owner.test.sh" ".claude/bugfix-lock" "b.txt"
+    ! grep -qx a.txt "$file" || fail "$file still lists the unlocked test"
+    promptbytes "$file" 2560
+  done
+}
+
 # Bug it catches (#3684): ASSUMEDREVIEW, BUGFIRST or BUGFIRSTSTEP grew past their tightened byte ceilings, dropped
 # contradicting-code/test assumption checks, issue-support finding standard, pre-edit cause verification, test-mode rules
 # or Cause: format, or broke conditional delivery in cardreview() and cardbuild().

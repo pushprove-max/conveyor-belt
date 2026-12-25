@@ -1299,7 +1299,9 @@ Click **Show more** to read a long point or open **Technical details** for the f
 For a plan item in no issue, click the issue that should include it or **Leave it out**.
 For a bullet under **Not filed** that matches no item, click **Remove the bullet** or **Keep it as a note**.
 These choices save the change without a model run. For other points, **Edit this issue** opens **Edit draft** at the issue.
-Click **Fix with the planner** for a paid turn. The planner gets the open points and only the issues they name.
+For invalid item numbers, check the issue against the plan and click **Save draft**.
+For points the planner can fix, click **Fix with the planner** for a paid turn.
+The planner gets those points and only the issues they name.
 Conveyor saves the changed issues and checks the draft again. The plan text and all other issues stay the same.
 Each save updates the list. When it says **Ready to file**, click **Run preflight**. You can file only when all checks pass.
 
@@ -1309,7 +1311,7 @@ For an older draft that failed a filing check, **Recover the draft** saves the a
 The button appears only if Conveyor can read the answer and no newer plan or batch would be lost.
 **Re-draft** replaces the present draft. **Retry last turn** stays hidden for the saved draft.
 If a chat, mockup, re-draft, resend or repair stops before the planner answers, click **Retry last turn**.
-If you fixed all the points that name an issue, retrying a repair replaces the draft with a new one.
+If you changed a decision or fixed all the points that name an issue, retrying a repair replaces the draft with a new one.
 You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
@@ -3124,6 +3126,11 @@ A card with no GitHub issue also has **Start now**, in the group **Held cards wi
 groups of Queue. It shows `Click again to start <card id> now`, and the second click sends `conveyor.sh
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
+
+**Start now** skips the same-file check. In the queue, if a card on the belt covers the whole change,
+the issue or card waits. Conveyor checks it again when the card lands. If the card ends without landing,
+the wait ends. For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
+Its brief names the work that covers part of the change and gives the evidence.
 
 ### Select several issues
 

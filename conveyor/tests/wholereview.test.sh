@@ -29,6 +29,13 @@ wrparts() {
   printf '%s\n' '[{"number": 8, "body": "PART-BODY of 8\n"}, {"number": 9, "body": "PART-BODY of 9\n"}]' > "$STUB/closed-issues.json"
 }
 
+# Advance the reader to the first turn that can act on the saved review.
+wrturns() {
+  local wrpid=''
+  umbrellas "$1"
+  wait "$wrpid" && umbrellas "$1"
+}
+
 # Issue 3214, D1 and D3. Bug it catches: the parent closed when its last part landed, and no review read the parts
 # together. Here one review runs, its brief holds the parent's body, both parts' bodies (#9, which landed first,
 # first) and the fixed question; its kept finding is filed as a follow-up and the parent stays open while that is
@@ -37,7 +44,8 @@ t_wholereviewkept() {
   local fu
   setup '[]'; wrparts
   fx_in "$(wrstub '"[P1] a.txt:1 the page never gets the data. Proof: nothing writes it" "VERDICT: NO-GO"')
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   fu=$(jq -r 'select(.issue == 7) | .followups[0] // empty' "$ST/whole.jsonl" 2>/dev/null)
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && ! grep -qx 7 "$STUB/closed" 2>/dev/null && [[ $fu == '#'[0-9]* ]] \
     || fail "the last part's turn did not run one review and keep #7 open with its finding filed (calls: $(cat "$STUB/wr.calls" 2>/dev/null); closed: $(cat "$STUB/closed" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
@@ -84,7 +92,8 @@ t_wholereviewnocard() {
   setup '[]'; wrparts
   loop control rules followupissues=off >/dev/null || fail "control rules did not take followupissues=off"
   fx_in "$(wrstub '"[P1] a.txt:1 the page never gets the data. Proof: nothing writes it" "VERDICT: NO-GO"')
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   [ "$(jq -r 'select(.issue == 7 and .result == "kept") | .followups[0] // empty' "$ST/whole.jsonl" 2>/dev/null | grep -c '^c')" = 1 ] \
     && [ "$(jq '[.cards[] | select(.body | contains("Follow-up"))] | length' "$ST/testactions/cards.json")" = 1 ] \
     && [ "$(jq -r '.cards[].body' "$ST/testactions/cards.json" | grep -c '^Depends on:')" = 0 ] \
@@ -106,7 +115,8 @@ t_wholereviewfar() {
   setup '[]'; wrparts
   echo 'FAR-BODY of o/r#1' > "$STUB/repo.o_r.1.body"
   fx_in "$(wrstub '"VERDICT: GO"')
-    umbrellas '[{\"number\":7,\"title\":\"t\",\"body\":\"PARENT-BODY of 7\",\"labels\":[],\"parts\":[{\"number\":8,\"open\":false,\"ref\":\"#8\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#1\"}]}]'"
+    $(declare -f wrturns)
+    wrturns '[{\"number\":7,\"title\":\"t\",\"body\":\"PARENT-BODY of 7\",\"labels\":[],\"parts\":[{\"number\":8,\"open\":false,\"ref\":\"#8\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#1\"}]}]'"
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null && grep -qxF '# Part o/r#1' "$STUB/wr.brief" \
     && grep -qF 'PART-BODY of 8' "$STUB/wr.brief" && grep -qxF 'FAR-BODY of o/r#1' "$STUB/wr.brief" \
     || fail "a parent with a part in another repository got no review, or its brief does not hold that part's body (brief: $(cat "$STUB/wr.brief" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
@@ -125,7 +135,8 @@ t_wholereviewfarlong() {
   done
   fx_in "enable -n jq 2> /dev/null; [ \"\$(type -t jq)\" = file ] || echo 'jq is no file'
     $(wrstub '"VERDICT: GO"')
-    umbrellas '[{\"number\":7,\"title\":\"t\",\"body\":\"PARENT-BODY of 7\",\"labels\":[],\"parts\":[{\"number\":8,\"open\":false,\"ref\":\"#8\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#1\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#2\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#3\"}]}]'"
+    $(declare -f wrturns)
+    wrturns '[{\"number\":7,\"title\":\"t\",\"body\":\"PARENT-BODY of 7\",\"labels\":[],\"parts\":[{\"number\":8,\"open\":false,\"ref\":\"#8\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#1\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#2\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#3\"}]}]'"
   ! grep -q 'jq is no file' "$T/$CASE/run.out" || fail "jq stayed a builtin, so the case proves nothing"
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
     && [ "$(grep -cxE '# Part o/r#[123]' "$STUB/wr.brief")" = 3 ] \
@@ -161,7 +172,8 @@ t_wholereviewmock() {
       rm -f \"\$1.judge.marks\"
       git -C \"\$1\" restore -q --worktree -- . && git -C \"\$1\" clean -fdq || return 1
       [[ \$m == \"\$1\"/* ]] && grep -q MOCK \"\$m\" && echo inside > \"\$STUB/wr.mock\"; echo 'VERDICT: GO' > \"\$1.review\"; echo '{}'; }
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   [ ! -e "$STUB/wr.diff" ] && [ "$(cat "$STUB/wr.mock" 2>/dev/null)" = inside ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
     || fail "the review got a staged mockup diff ($(cat "$STUB/wr.diff" 2>/dev/null)) or could not read the stored mockup inside its worktree (calls: $(cat "$STUB/wr.calls" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
@@ -173,7 +185,8 @@ t_wholereviewunfiled() {
   setup '[]'; wrparts
   fx_in "$(wrstub '"[P1] a.txt:1 the page never gets the data. Proof: nothing writes it" "VERDICT: NO-GO"')
     followups() { echo 'GitHub refused the create'; return 1; }
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && ! grep -qx 7 "$STUB/closed" 2>/dev/null && [ "$(jq -r .result "$ST/whole.jsonl")" = unfiled ] \
     && grep -qF 'GitHub refused the create' "$T/$CASE/run.out" && ! grep -q 'did not run' "$T/$CASE/run.out" \
     || fail "a filing failure did not keep #7 open with an unfiled line (line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
@@ -198,13 +211,76 @@ t_wholereviewoffmain() {
     || fail "#7 closed while its follow-up #20 landed off main (calls: $(cat "$STUB/wr.calls" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
-# Issue 3214, D2. Bug it catches: a review with no finding left the parent open. It closes in that turn.
+# A slow review used to hold the new list of issues back from the pick. A competing reader must leave the
+# parent open, and a restart after publication must consume the one saved result without another review.
+t_wholereviewpick() {
+  setup "[$(issue 10 2026-01-01)]"; wrparts
+  jq --argjson parent "$WR7" '. + $parent' "$STUB/issues.json" > "$STUB/open.json"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'openissues() { cat "$STUB/open.json"; }
+    reviewed() {
+      echo x >> "$STUB/wr.calls"
+      ev_signal reviewing && ev_wait release || return 1
+      echo "VERDICT: GO" > "$1.review"; echo "{}"
+    }
+    cardrun() { echo "started: issue $2"; }
+    overlap() { OVL=$1; }
+    declare -A shuts=() took=() mine=() ranon=()
+    building=0 others=0 cap=1 left=1 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve="" pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= issueafter=1
+    ev_open release && asked >/dev/null && ev_wait reviewing || exit 1
+    ( umbrellas "$(openissues)" )
+    turnask
+    [ "$asking" = 1 ] && [ "$waits" = 1 ] && turnpicks
+    for p in "${!mine[@]}"; do wait "$p"; done
+    [ ! -s "$WHOLE" ] && [ ! -s "$STUB/closed" ] || echo "early result"
+    ev_signal release && wait "$wrpid"'
+  [ "$RC" = 0 ] && grep -qx 'started: issue 10' "$T/$CASE/run.out" && ! grep -qx 'early result' "$T/$CASE/run.out" \
+    && [ "$(jq -r .result "$ST/whole.jsonl")" = none ] && [ ! -s "$STUB/closed" ] \
+    || fail "the turn did not pick #10 during review or closed #7 early: $(cat "$T/$CASE/run.out")"
+  fx_in "$(wrstub '"VERDICT: GO"')
+    umbrellas '$WR7'"
+  [ "$(wc -l < "$STUB/wr.calls")" = 1 ] && [ "$(jq -r .result "$ST/whole.jsonl")" = none ] && grep -qx 7 "$STUB/closed" \
+    || fail "the restart repeated the review or left #7 open: $(cat "$T/$CASE/run.out")"
+}
+
+# Marking a review pending must not let issuesaved accept a list that expired during follow-up filing.
+t_wholereviewage() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'openissues() { echo "[]"; }
+    umbrellas() {
+      touch -t 200001010000 "$ISSUES.seen.new" || return 1
+      : & wrpid=$!
+    }
+    asked >/dev/null && wait "$wrpid" && jq -e .wholePending "$ISSUES.seen" || exit 1
+    ! issuesaved && [[ $issuewhy == *"too old"* ]]'
+  [ "$RC" = 0 ] || fail "a pending review refreshed the expired issue list: $(cat "$T/$CASE/run.out")"
+}
+
+# A restart before publication must stop the reader's worker, release its lock and retry the missing review.
+t_wholereviewrestart() {
+  setup '[]'; wrparts
+  fx_in "reviewed() { ev_signal reviewing; ev_wait stopped; }
+    ( umbrellas '$WR7'; wait \"\$wrpid\" ) & reader=\$!
+    ev_wait reviewing && issuesend"
+  [ "$RC" = 0 ] && [ ! -s "$ST/whole.jsonl" ] && [ ! -s "$STUB/closed" ] \
+    || fail "the interrupted review published or closed #7: $(cat "$T/$CASE/run.out")"
+  fx_in "$(wrstub '"VERDICT: GO"')
+    $(declare -f wrturns)
+    wrturns '$WR7'"
+  [ "$(jq -r .result "$ST/whole.jsonl")" = none ] && grep -qx 7 "$STUB/closed" \
+    || fail "the restart could not retry the interrupted review: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3214, D2. Bug it catches: a review with no finding left the parent open after the next read.
 t_wholereviewnone() {
   setup '[]'; wrparts
   fx_in "$(wrstub '"VERDICT: GO"')
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null && [ "$(jq -r .result "$ST/whole.jsonl")" = none ] \
-    || fail "a review with no finding did not close #7 in its turn (calls: $(cat "$STUB/wr.calls" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+    || fail "a review with no finding did not close #7 on the next read (calls: $(cat "$STUB/wr.calls" 2>/dev/null); line: $(cat "$ST/whole.jsonl" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 3827. Bug it catches: when a previous run's whole/<issue>/whole directory was deleted without git worktree
@@ -219,7 +295,8 @@ t_wholereviewstale() {
   rm -rf "$ST/whole/7"
   wl=$(git -C "$R" worktree list --porcelain) && grep -qxF "worktree $wt" <<<"$wl" || fail "git did not keep the missing worktree registered"
   fx_in "$(wrstub '"VERDICT: GO"')
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   wl=$(git -C "$R" worktree list --porcelain) || fail "git worktree list failed"
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
     && [ "$(jq -r .result "$ST/whole.jsonl" 2>/dev/null)" = none ] \
@@ -241,7 +318,8 @@ t_wholereviewaddforce() {
   wl=$(git -C "$R" worktree list --porcelain) && grep -qxF "worktree $wt" <<<"$wl" || fail "git did not keep the missing worktree registered"
   fx_in "tadrop() { :; }
     $(wrstub '"VERDICT: GO"')
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
     && [ "$(jq -r .result "$ST/whole.jsonl" 2>/dev/null)" = none ] \
     && ! grep -qF 'missing but already registered worktree' "$T/$CASE/run.out" \
@@ -286,7 +364,8 @@ t_wholereviewdismiss() {
 t_wholereviewfail() {
   setup '[]'; wrparts
   fx_in "REVIEW_PAUSE=0; review() { echo x >> \"\$STUB/wr.calls\"; echo 'review failed (exit 1)'; return 2; }
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 2 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
     && [ "$(jq -r '"\(.result): \(.reason)"' "$ST/whole.jsonl")" = 'failed: review failed (exit 1); run again after 0s: review failed (exit 1)' ] \
     && grep -qF 'The whole-feature review of #7 did not run: review failed (exit 1)' "$T/$CASE/run.out" \
@@ -299,7 +378,8 @@ t_wholereviewcheckoutfail() {
   setup '[]'; wrparts
   fx_in "git() { [ \"\${1:-} \${2:-}\" != 'worktree add' ] || { echo 'fatal: missing but already registered worktree' >&2; return 128; }; command git \"\$@\"; }
     $(wrstub '"VERDICT: GO"')
-    umbrellas '$WR7'"
+    $(declare -f wrturns)
+    wrturns '$WR7'"
   [ ! -e "$STUB/wr.calls" ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
     && [ "$(jq -c '{result, ran: .spent.ran}' "$ST/whole.jsonl")" = '{"result":"failed","ran":false}' ] \
     && [ "$(jq -c 'select(.step == "whole" and .issue == 7) | {result, ran}' "$ST/cards.jsonl")" = '{"result":"failed","ran":false}' ] \

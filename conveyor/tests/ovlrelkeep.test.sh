@@ -4,7 +4,7 @@
 # Engine cases: the same-file check (overlap(), relkeepout(), lib/pick.sh) and the pick after it on released outside
 # issues: reading edit history before taking the records' lock ($STATE, #3201), keeping the owner's yes across the
 # check's own Depends on line, and re-judging when an outside issue is edited or re-released while the check runs. Each
-# case calls overlap() or turnpick(), the real callers, with the check's answer given by CONVEYOR_OVERLAP_CMD.
+# case calls overlap() or turnpick(), the real callers.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -34,6 +34,15 @@ ovlkept() { # <what the case did>
     || fail "overlap() (exit $RC), $1: #6's body '$b6', kept '$(cat "$ST/released-bodies/6.md" 2>/dev/null)' at place '$(cat "$ST/released-bodies/6.rev" 2>/dev/null)', record $(cat "$C"); $(cat "$T/$CASE/run.out")"
   grep -q '^free api graphql' "$STUB/ghcalls" && ! grep -q '^locked' "$STUB/ghcalls" \
     || fail "overlap() $1: the history was not read, or gh ran under the records' lock: $(cat "$STUB/ghcalls" 2>/dev/null)"
+}
+# A missing answer file hid the timeout and logged a refusal for a line that never arrived.
+t_ovlnoanswer() {
+  startsetup; add "$(issue 6 2000-01-01T00:00:00Z P0)"; readopen
+  ovlkeep 'unset CONVEYOR_OVERLAP_CMD
+    askmodel() { return 124; }'
+  [ "$RC" = 0 ] && grep -q 'exit 124; 124 is the .*s timeout' "$T/$CASE/run.out" &&
+    jq -e '.rc == 124 and .refused == [] and (.error | contains("exit 124"))' "$ST/overlap.jsonl" >/dev/null \
+    || fail "missing answer obscured the timeout: $(cat "$T/$CASE/run.out")"
 }
 # A now request during judgement must prevent the check from adding a dependency.
 t_ovlnowduring() {

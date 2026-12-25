@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from pylib.foreman import common, delivery
-from pylib.tests.foreman.interactive_fixture import Interactive
+from pylib.tests.foreman.interactive_fixture import Interactive, limit
 
 
 class DeliveryRelay(Interactive):
@@ -38,7 +38,7 @@ class DeliveryRelay(Interactive):
         self.assertTrue(common.pending_put("wake up\n"))
         Path(common.MARK).write_text("ses_one\n")
         wake = subprocess.run(["bash", Path(common.FHERE, "waiter.sh")], input=payload,
-                              text=True, capture_output=True, timeout=10, check=False)
+                              text=True, capture_output=True, timeout=limit(10), check=False)
         self.assertEqual((wake.returncode, wake.stdout, wake.stderr), (2, "", "wake up\n"))
         self.assertEqual(state.read_text().strip(), "working")
 
@@ -96,7 +96,7 @@ fi
         # Only a separate hook proves the relay releases the chat's pipes and survives repeated checks.
         for _ in range(2):
             out = subprocess.check_output(["bash", bridge, "PostToolUse"],
-                                          input=payload, text=True, timeout=10)
+                                          input=payload, text=True, timeout=limit(10))
             self.assertEqual(out, "{}\n")
         self.assertTrue(select.select([fd], [], [], 15)[0])
         # Two PostToolUse hooks, then one working write only if queue accepted the wake.
@@ -113,7 +113,7 @@ fi
             wake, = self.pending.glob(name + "-*.wake")
             self.assertEqual(wake.read_text(), "wake up\n")
             out = subprocess.check_output(["bash", bridge, "Stop"],
-                                          input=payload, text=True, timeout=10)
+                                          input=payload, text=True, timeout=limit(10))
             self.assertEqual(out.count("wake up"), 1)
             self.assertFalse(wake.exists())
         return Path(self.t, "calls").read_text().splitlines()
@@ -151,7 +151,7 @@ sleep() {
 }
 . "$0"
 """
-        subprocess.run(["bash", "-c", script, hooks / "relay.sh", "ses_one"], check=True, timeout=10,
+        subprocess.run(["bash", "-c", script, hooks / "relay.sh", "ses_one"], check=True, timeout=limit(10),
                        env=dict(os.environ, HOME=self.t, CONVEYOR_MAIN=common.CONVEYOR_MAIN,
                                 CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_FOREMAN_SESSION_PID=str(os.getpid()),
                                 NEW=new.name, MISSING="c" * 40))
