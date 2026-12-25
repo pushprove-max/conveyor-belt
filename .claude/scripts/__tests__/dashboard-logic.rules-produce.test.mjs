@@ -20,6 +20,18 @@ const { nextPlan } = ctx.DASH_PRODUCE_RULES;
 // The plan as text, in an array of this realm (the vm's arrays are not deepEqual to this one's).
 const said = (plan) => Array.from(plan, (p) => (p.cards ? p.cards.map((x) => x.card).join(',') : `#${p.issue.issue}`));
 
+test('openIssues: only a manual hold shows Held by you, even when the start rule held it first', () => {
+  const held = [{ new: true }, {}, { new: true }, { changed: 'editor' }].map((fields, i) =>
+    ({ issue: i + 1, reasons: [{ kind: 'you', ...fields }] }));
+  const issues = held.map(({ issue }) => ({ issue }));
+  const S = { d: { open: { issues, held } } };
+  const ctl = () => ({ held: [1, 2, 3, 4], handHeld: [3] });
+  const { openIssues, STATES } = produce({ S, ctl, list: (xs) => xs || [], num: Number, isArea: () => false });
+  const titles = new Map(STATES);
+  assert.deepEqual(Array.from(openIssues(), (row) => titles.get(row.state)),
+    ['New, not released', 'Held', 'Held by you', 'Held again after an edit']);
+});
+
 test('openIssues: the control hold of a split must not show as Held by you', () => {
   const cards = ['ca', 'cb'], issue = 7;
   const held = [{ issue, sliceCards: cards.map((card) => ({ card, state: 'waiting' })), reasons: [{ kind: 'split', cards, waiting: 2 }] }];

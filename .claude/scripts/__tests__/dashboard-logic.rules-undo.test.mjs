@@ -24,12 +24,39 @@ const plain = (v) => JSON.parse(JSON.stringify(v));  // the vm's arrays as this 
 const T1 = '2026-01-02T03:04:05Z', T2 = '2026-01-02T03:04:09Z', T3 = '2026-01-02T03:04:12Z';
 // The produce part, its run() caught: the steps Order first sends and the Undo it keeps; RELEASE_MAX 50, as the page's.
 const MOVES_ROWCOPY = { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] };
+const producePart = () => part('rules-produce', ['parts/app-followups.js', 'parts/app-reasons.js', 'parts/rules-produce.js']);
 function produce(rec, sent) {
   const { keptPhrase } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S: {} });
-  return part('rules-produce', ['parts/app-followups.js', 'parts/app-reasons.js', 'parts/rules-produce.js'])({ RELEASE_MAX: 50,
+  return producePart()({ RELEASE_MAX: 50,
     S: { picked: new Set() }, list, ctl: () => rec, plural: (n, a, b) => `${n} ${n === 1 ? a : b}`, keptPhrase, say: () => {},
     run: (steps, what, done, back) => Object.assign(sent, { steps, what, back }) });
 }
+
+test('All open issues keeps warning chips for automatic and unknown holds and identifies plan parents without a split reason', () => {
+  const held = [
+    { issue: 1, reasons: [{ kind: 'you', changed: 'editor' }] },
+    { issue: 2, reasons: [{ kind: 'you', new: true }] },
+    { issue: 3, reasons: [{ kind: 'you' }] },
+    { issue: 9, reasons: [{ kind: 'you' }], umbrella: [10, 11] },
+    { issue: 12, reasons: [{ kind: 'you' }] },
+  ];
+  const issues = held.map(({ issue }) => ({ issue }));
+  const ctl = () => ({ held: issues.map(x => x.issue), planHeld: [9, 12] });
+  const chips = [];
+  const ctx = {
+    h: () => ({ dataset: {}, append() {}, setAttribute() {}, addEventListener() {} }),
+    chip: (text, tone) => chips.push([text, tone]), issueLink: () => null, submitter: () => null,
+  };
+  const { openIssues, issueRow } = producePart()({
+    S: { picked: new Set(), d: { open: { issues, held } }, ctx }, ctl, list, num: Number,
+    isArea: () => false, prio: () => 'P2', moveOf: () => null,
+  });
+  openIssues().forEach(issueRow);
+  assert.deepEqual(chips, [
+    ['Held again after an edit', 'warn'], ['New, not released', 'warn'], ['Held', 'warn'],
+    ['Parents of parts', 'warn'], ['Parents of parts', 'warn'],
+  ]);
+});
 // Order first of 51 held issues: the host's answers to its two releases, and the holds of the Undo it keeps.
 function orderFirst51(firstAnswer, secondAnswer) {
   const rec = { mode: 'run', order: [], held: nums(1, 51).map(Number) }, sent = {};

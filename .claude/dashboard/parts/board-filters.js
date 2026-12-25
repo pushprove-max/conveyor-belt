@@ -186,15 +186,13 @@
   // An issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's landedOpen), waits
   // for no one: a group of its own, apart from those that wait for the owner.
   const KNOWN_GROUPS = new Set(['card', 'parent', 'waits', 'approve']);
-  const holdTitles = { parents: 'Parents of parts', new: 'New, not released', you: 'Held by you', changed: 'Held again after an edit', held: 'Held' };
+  const { holdTitles } = window.DASH_REASONS;
   function holdGroup(x) {
     const c = later.ctl();
     if (later.slicesOf(x).length || later.splitHold(x) || issues(c?.planHeld).includes(x.issue)) return 'parents';
     const r = issues(x.reasons).find((why) => why?.kind === 'you');
     if (!r) return null;
-    if (issues(c?.handHeld).includes(x.issue)) return 'you';
-    if (typeof r.changed === 'string' && r.changed) return 'changed';
-    return r.new === true || r.outside === true ? 'new' : 'held';
+    return window.DASH_REASONS.holdOrigin(r, issues(c?.handHeld).includes(x.issue));
   }
   function groupOf(x) {
     const hold = holdGroup(x);

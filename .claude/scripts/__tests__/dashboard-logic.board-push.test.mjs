@@ -149,6 +149,7 @@ test('pushBlocked: a live push stops both buttons; a stale one and no push do no
 
 // issues: panels/board.js's, which the parts read.
 const list = (l) => (Array.isArray(l) ? l : []);
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-reasons.js', import.meta.url), 'utf8'), ctx.window);
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'), ctx);
 function statusParts(S) {
   const shared = { S, num, issues: list, ctl: () => ({ handHeld: [20, 76] }), splitHold: () => null };

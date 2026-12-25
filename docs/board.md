@@ -3074,7 +3074,10 @@ these cards wait.
 - **Held by you** lists issues you held on the Board or with `conveyor.sh control hold <issue>`.
 - **Held again after an edit** lists issues someone changed after you released them.
 
-If the record does not say who held an issue, the Board shows **Held**. Other reasons include **Held by a label**,
+If the record does not say who held an issue, the Board shows **Held**. In **All open issues**, the state filter
+uses the same names for new issues, issues you held, issues held again after an edit and holds of unknown origin.
+Choose **Parents of parts** to find held plan parents.
+Other reasons include **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
 An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
 repository's issue. Each issue that the snapshot
