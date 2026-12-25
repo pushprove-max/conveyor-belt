@@ -1454,8 +1454,10 @@ Lanes and the Foreman:
   For research, set `cli`, `model` and `effort` under `lanes.research` in
   `.conveyor/project.json`. Choose `claude` (default), `codex`, `opencode` or `antigravity`. Use the command
   that `create` prints to keep the session from calling your MCP servers. OpenCode reads the model and effort
-  from `research.opencode.json`. Claude Code saves the working folder after each command in a file under
-  `$TMPDIR` (or `/tmp` if unset). If an existing research lane worktree
+  from `research.opencode.json`. The printed command gives each session a private scratch folder.
+  Claude Code saves the working folder there after each Bash call. If you start Claude Code directly,
+  it uses `/tmp/claude-<hex id>-cwd`. Bash and the Edit tools can write in the session's scratch folder.
+  If an existing research lane worktree
   is on a branch with no tracked changes, `create` puts it on a detached HEAD at that commit and keeps the
   branch. In a research lane, `research-file --edit <issue> [--title <title>] < <body>` edits an issue in the project
   repository, refusing bodies over 65,536 characters or another repository's issue. In a research lane,

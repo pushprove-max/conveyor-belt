@@ -14,7 +14,7 @@
 #   home), else <main checkout>-research beside the main checkout; ignores its own report folder and writes its
 #   launch settings for the selected CLI. For Claude, .claude/settings.local.json sets the model and effort, the 1-hour prompt cache, the
 #   lane's shell as CLAUDE_CODE_SHELL (so every Bash call runs where the operating system lets it write only its reports,
-#   the lane's folder and the temp folder; research-bash says how), and its hooks, each run through the shim of the
+#   the lane's folder, the session's scratch folder and Claude's cwd file; research-bash says how), and its hooks, each run through the shim of the
 #   pinned install in exec form (a command and its arguments, which Claude Code runs outside that shell): start at
 #   SessionStart; guard before a Bash, Edit, Write, MultiEdit or NotebookEdit call; and the Foreman's filing (before a
 #   Bash call) and filed (after it, failed or not), so an issue the lane files starts held (foreman/foreman.sh says
@@ -377,8 +377,11 @@ execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model>] [--ef
   parse_lane_flags exec "$usage" "$@" || return 2
   prepare exec "$want_cli" "$want_model" "$want_effort" || return $?
   cd "$w" || return 1
+  local scratch
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/research.XXXXXXXX") || return 1
+  export TMPDIR=$scratch CONVEYOR_RESEARCH_SCRATCH=$scratch
   if [ "$cli" = claude ]; then
-    export CLAUDE_CODE_TMPDIR=${TMPDIR:-/tmp}
+    export CLAUDE_CODE_TMPDIR=$scratch
   fi
   exec "${launch[@]}"
 }
@@ -600,7 +603,7 @@ start() {
       esac ;;
     *)
       echo "# Tools: Bash, Read, Write, Edit, Grep, Glob, WebSearch, WebFetch."
-      echo "# Bash runs in a sandbox: it can write only $REPORT_DIR/, the lane's folder and the temp folder; anything else is read-only." ;;
+      echo "# Bash runs in a sandbox. Write in $REPORT_DIR/, the lane's folder or this session's scratch folder. Claude Code can also save the current folder after cd." ;;
   esac
   echo "# Reports: write each to $REPORT_DIR/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to $REPORT_DIR/INDEX.md: \"<date> <path> <what it found, in one line>\"."
   [ ! -f "$top/$OLD_REPORTS/INDEX.md" ] || echo "# Read earlier reports in $OLD_REPORTS/INDEX.md. Leave that index unchanged."
@@ -761,7 +764,7 @@ def pipelines:
         end)
   | .out[], .pipe;'
 # writes <path> <dir>: 0 when the path (a relative one taken from dir), its symbolic links followed, is in a folder the
-# lane's shell may write (the reports folder, the lane's folder or the temp folder) and is no file git tracks nor in a
+# lane's shell may write (the reports folder, the lane's folder or the session's scratch folder) and is no file git tracks nor in a
 # git folder. A .. past where the path is there cannot be resolved here, so such a path is in none.
 writes() {
   local e=$1 l x n=0 a rd=''
@@ -780,7 +783,7 @@ writes() {
       "${rd%/*}/research-config" | "${rd%/*}/research-config/"*) return 1 ;;
     esac
   fi
-  for a in "${CONVEYOR_RESEARCH_REPORTS:-}" "${CONVEYOR_RESEARCH_DIR:-}" "${TMPDIR:-/tmp}"; do
+  for a in "${folders[@]}"; do
     [ -n "$a" ] && [ -d "$a" ] && a=$(cd "$a" && pwd -P) && [[ $e == "$a"/* ]] && ! tracked "$e" / && return 0
   done
   return 1
@@ -796,6 +799,15 @@ wrapbash() { # <hook input json>
     '"export CONVEYOR_RESEARCH_REPORTS=\($r | @sh) CONVEYOR_RESEARCH_DIR=\($d | @sh); exec \($j | @sh) -c -- \($c | @sh)"') || return 1
   jq -cn --arg c "$wrapped" --argjson ti "$(jq -c '.tool_input | objects // {}' <<<"$1")" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", updatedInput: ($ti + {command: $c})}}'
+}
+
+guard_edits() { # <hook input json> <dir>
+  local folders t
+  research_folders || { deny "an edit because Claude Code's session scratch folder could not be found or created"; return 0; }
+  while IFS= read -r t; do
+    [ -z "$t" ] || writes "$t" "$2" || { deny "an edit to $t, a tracked file or outside $REPORT_DIR/, the lane's folder and the session's scratch folder"; return 0; }
+  done < <(jq -r '(.tool_input.file_path // .tool_input.notebook_path // empty), (.tool_input.edits? | arrays | .[] | objects | .file_path // empty) | strings' <<<"$1")
+  return 0
 }
 
 guard() {
@@ -893,10 +905,7 @@ guard() {
     esac
     return 0
   fi
-  while IFS= read -r t; do
-    [ -z "$t" ] || writes "$t" "$d" || { deny "an edit to $t, a tracked file or outside $REPORT_DIR/, the lane's folder and the temp folder"; return 0; }
-  done < <(jq -r '(.tool_input.file_path // .tool_input.notebook_path // empty), (.tool_input.edits? | arrays | .[] | objects | .file_path // empty) | strings' <<<"$in")
-  return 0
+  guard_edits "$in" "$d"
 }
 
 case ${1:-} in

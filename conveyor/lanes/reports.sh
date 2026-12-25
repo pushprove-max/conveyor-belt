@@ -7,6 +7,28 @@ if [[ ${CONVEYOR_RESEARCH_REPORTS:-} == */"$OLD_REPORTS" ]]; then
   CONVEYOR_RESEARCH_REPORTS=${CONVEYOR_RESEARCH_REPORTS%/*}/$REPORT_DIR
 fi
 
+# The shell and the Edit guard must never grant the shared temp root.
+research_folders() {
+  local sid=${CLAUDE_CODE_SESSION_ID:-} root session scratch
+  folders=("${CONVEYOR_RESEARCH_REPORTS:-}" "${CONVEYOR_RESEARCH_DIR:-}")
+  # Direct starts skip exec's private TMPDIR. Claude creates the session directory before its hooks run.
+  if [ -n "$sid" ] && [ -n "${CLAUDE_CODE_SHELL:-}" ] && [ -z "${CONVEYOR_RESEARCH_SCRATCH:-}" ]; then
+    [[ $sid =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+    root=${CLAUDE_CODE_TMPDIR:-/tmp}/claude-$UID
+    [ -O "$root" ] && [ ! -L "$root" ] || return 1
+    local matches=("$root"/*/"$sid")
+    [ "${#matches[@]}" = 1 ] || return 1
+    session=${matches[0]}
+    [ -d "$session" ] && [ ! -L "${session%/*}" ] && [ ! -L "$session" ] || return 1
+    scratch=$session/scratchpad
+    [ ! -L "$scratch" ] && (umask 077 && mkdir -p "$scratch") || return 1
+    export TMPDIR=$scratch
+  fi
+  if [ -n "${TMPDIR:-}" ] && ! [ "$TMPDIR" -ef /tmp ]; then
+    folders+=("$TMPDIR")
+  fi
+}
+
 check_reports() { # <worktree> [commit to follow]
   local files
   if [ -n "${2:-}" ]; then
