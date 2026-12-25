@@ -440,7 +440,7 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
   local c new f n o r
   c=$(ctl) && new=$(edited "$c" "$1" "${issueseen:-}") && [ -n "$new" ] || return 1
   saveedits "$1" "$c" "$new" || return 1
-  relrevs "$1" "$new" "${2:-}"
+  [ -n "${issuequeue:-}" ] || relrevs "$1" "$new" "${2:-}"
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
@@ -504,24 +504,28 @@ relkeepout() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
 # released, and when the issue has a kept body but no released sum: a `control hold` after the pick takes the entry
 # out and leaves the card on the belt, and the body GitHub shows then is not the one the owner said yes to. Such an issue has the title kept at the release (RELBODIES/<issue>.title, which edited() does not compare), so a title changed after the yes never reaches the builder; it fails with none kept (a release before titles were kept).
 relbody() { # <issue> <the issue json, as gh issue view prints it>
-  local r s k t
-  r=$(ctl) && r=$(jq -r --arg k "$1" '.released[$k] | objects | .sum' <<<"$r") || return 1
+  local r s k t release
+  release=$(ctl) && release=$(jq -c --arg k "$1" '.released[$k]' <<<"$release") && r=$(jq -r 'objects | .sum' <<<"$release") || return 1
   [ -n "$r" ] || [ ! -e "$RELBODIES/$1.md" ] || { echo "conveyor: #$1 was held after your yes, so its text is not read; release it again" >&2; return 1; }
   [ -n "$r" ] && s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] && k=$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null || :) || { [ -z "$r" ] && printf '%s\n' "$2"; return; }; { t=$(cat -- "$RELBODIES/$1.title" 2>/dev/null) && [ -n "$t" ]; } || { echo "conveyor: #$1: its title at your yes is not kept, so its text is not read; release it again" >&2; return 1; }; set -- "$1" "$(jq -c --arg t "$t" '.title = $t' <<<"$2")"; [ -n "$2" ] || return 1
   [ "$s" != "$r" ] || { [ "$k" = "$r" ] && jq -e "$SEE"' approvals > 0' >/dev/null 2>&1 <<<"$2"; } || { printf '%s\n' "$2"; return 0; }
   [ "$k" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
-  relyes "$1" "$2"
+  if [ -n "${CARDQUEUE:-}" ]; then
+    jq -c --argjson release "$release" --rawfile kept "$RELBODIES/$1.md" '
+      .body = ($kept + (if .queueYes.release == $release then .queueYes.extra else "" end))' <<<"$2"
+  else relyes "$1" "$2"
+  fi
 }
 # What an issue's `Depends on:` lines name as the pick reads them (DEPS, lib/prompts.sh): its #N, the issues of other
 # repositories, the card ids and each line not in a form the pick reads (cardbaddeps, which holds the issue too), one
 # list. The picked line of an issue's card keeps it (dependsOn: pickrun()), for depsback().
 DEPSON='[needs[], farneeds[], carddeps[], cardbaddeps[]]'
 # Just before the build session starts (cardbuild(), lib/card.sh: after the worktree, the deps and the brief, the last
-# read of GitHub before the build), and before a split under the rule On files its slices (splitcheck(), lib/slices.sh):
+# dependency check before the build), and before a split under the rule On files its slices (splitcheck(), lib/slices.sh):
 # card <card> of <issue> stops when its issue got a `Depends on:` line after the pick. depends() (lib/control.sh: the same-file check, the Board's Depends on…) refuses an add to an issue whose card
 # it reads as running, but a pick between that read and its write takes the issue, and the brief holds the text the pick
 # read (ghissue()), so the build started on an issue that now waits. Bug: a card picked a minute before such an edit
-# was built. The issue is asked of GitHub again (ghissue() fresh); a dependency the picked line's dependsOn does not name
+# was built. The card checks the latest queue (ghissue() queue); a dependency the picked line's dependsOn does not name
 # gives the card back as ghback() does (its lines to the retried file, no blocked line, its worktree gone), so the pick
 # judges the issue again and takes it once it no longer waits. One the pick read is not judged here: the pick judged it,
 # and a card given back for it would be picked again for ever. A picked line with no dependsOn (a card with no GitHub
@@ -539,7 +543,9 @@ depsback() { # <card> <issue> <worktree> [<judge line fields>]
     why="the picked line of card $1 has dependsOn ${p:0:300}, not a list of the issues and cards its Depends on lines name"
   elif ! e=$(mktemp); then why="the engine could not make a temporary file to read #$2 again"
   else
-    v=$(ghissue "$2" fresh 2>"$e"); rc=$?; v=${v:-$(<"$e")}; rm -f "$e"
+    local source=fresh
+    [ -z "${CARDISSUE:-}" ] || source=queue
+    v=$(ghissue "$2" "$source" 2>"$e"); rc=$?; v=${v:-$(<"$e")}; rm -f "$e"
     if [ "$rc" = 3 ]; then how=gh why="GitHub's limit refused to read #$2 again to check for a dependency added after the pick, and the card could not be given back"
     elif ! nw=$([ "$rc" = 0 ] && jq -r --argjson p "$p" "$DEPS"'('"$DEPSON"' | unique) - $p | map(if type == "number" then "#\(.)" else . end) | join(", ")' <<<"$v" 2>&1); then
       why="the engine could not read #$2 again to check for a dependency added after the pick: ${v:0:300}"
@@ -595,6 +601,7 @@ pickfields() { # <issue> <the open issues>
   jq -c --argjson note "$note" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'.[0] | cardkind($fu) as $k
     | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)}
       + $note
+      + (if has("readAt") then {queueReadAt: .readAt} else {} end)
       + (if (.key | type) == "string" and .key != "" then {key: .key} else {} end)
       + (if has("url") then {url: (if (.url | type) == "string" and .url != "" then .url else null end)} else {} end)
       + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$is" 2>/dev/null
@@ -632,8 +639,8 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   local issues=${3:-} n card l again c u m='' f s red='' PICKMODE RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' UPALL='' UPALLKEY='' UPLANE='' UPLANEKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
   local -A ik=()
   check && c=$(ctl) || return 1
-  # Use the control values from before the issue read when dropping closed issues (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
-  [ -z "$issues" ] || [ "${PICKPASS:-}" = commit ] || if [ "${PICKPASS:-}" = plan ]; then relrevs "$issues" "$c" read; k=$(lockedfor pick fresh pickholds "$issues" "${issueseen-${4:-}}" put) || return 1; [ "$k" != stale ] || { echo stale; return 0; }; c=$(ctl) || return 1; else pickholds "$issues" "${issueseen-${4:-}}" || return 1; fi
+  # The background reader gets the places of released texts for saved queues. A standalone plan reads its own.
+  [ -z "$issues" ] || [ "${PICKPASS:-}" = commit ] || if [ "${PICKPASS:-}" = plan ]; then [ -n "${issuequeue:-}" ] || relrevs "$issues" "$c" read; k=$(lockedfor pick fresh pickholds "$issues" "${issueseen-${4:-}}" put) || return 1; [ "$k" != stale ] || { echo stale; return 0; }; c=$(ctl) || return 1; else pickholds "$issues" "${issueseen-${4:-}}" || return 1; fi
   planstamp "$issues" "$c" || return 1 # the plan: what its commit checks each candidate against, read before its reads (lib/pickplan.sh)
   [ "${PICKPASS:-}" != commit ] || planorder "$c" || { echo again; return 0; } # a `control order` since the plan: the plan is stale (lib/pickplan.sh)
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
@@ -643,8 +650,6 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1 # the mode on disk as read, a pause pickstate() lifts too (room(), above, reads it again)
   pickstate "${2:-}" "${1:-}"; [ "$s" = running ] || { relpaused; [ "$s" != paused ] || [ -n "${NOWONLY:-}${REDFIRST:-}" ] || [ -n "$(blocknow "$c")" ] || ghwait > /dev/null || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now or red-first pick (NOWONLY, REDFIRST), nor while the pause after cards blocked in a row stands (blocknow(), below), nor before GitHub's limit for the account resets (ghwait(), below)
   [ -n "$issues" ] || { echo wait; return 0; }
-  # The age of the list saved now, not of the turn's copy (issuesaved(), lib/run.sh): bug, a turn longer than the limit started no card.
-  [ -z "${issueuntil:-}" ] || p_newer "$ISSUES" "$ISSUESMAX" || { echo "conveyor: The saved list of open issues is too old. Picks wait for a new list." >&2; echo wait; return 0; }
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
   # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
   # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane
@@ -700,8 +705,8 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
 # The reader can close or relabel an issue during overlap(). Order, NOISSUE and the pick need the same ready list.
 picklines() { # retried or ""
   local saved=/dev/null
-  [ -z "${issueuntil:-}" ] || saved=$ISSUES
-  pickq "$issues" "$1" | jq -r --arg w "${NOWONLY:+$c}" --arg check "${issueuntil:-}" --slurpfile saved "$saved" '
+  [ -z "${issuequeue:-}" ] || saved=$ISSUES
+  pickq "$issues" "$1" | jq -r --arg w "${NOWONLY:+$c}" --arg check "${issuequeue:-}" --slurpfile saved "$saved" '
     ($w | if . == "" then null else fromjson.now end) as $w
     | (if $check == "" then null
        elif ($saved | length) == 1 and ($saved[0] | type) == "array" then INDEX($saved[0][]; .number)

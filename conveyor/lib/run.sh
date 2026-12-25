@@ -2,7 +2,7 @@
 . "${BASH_SOURCE[0]%/*}/issuereader.sh" || return 1
 # Up to the cap in force of cards at once, each launched and waited on here: no panes, no relay, no watcher. Nothing to
 # pick does not end the run while a card is in flight: that card may land on a NO-GO and so make its follow-ups
-# pickable. A young saved list can start work immediately. An empty pick ends a run only on a read begun after
+# pickable. A saved list can start work immediately. An empty pick ends a run only on a read begun after
 # the run started and its last card ended, so the reader can see that card's follow-ups. While a builder slot is
 # free it also asks at least every POLL seconds, so an issue given back by `retry` is taken without a restart and
 # without waiting for a card to end. A retried card does not count toward max-cards: once the run has used them up it
@@ -181,7 +181,7 @@ cardrun() { # <card> <issue> <picks the loop has left: below 0 for no limit, whi
   # The card can outlive this loop's socket across an engine restart.
   unset recorddir CONVEYOR_STDB_SOCK
   # shellcheck disable=SC2034 # LOOPCARD is read by seatwait() in lib/control.sh, LOOPFIX by redhere() in lib/mainred.sh
-  ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: its copy of commit $CARDNEW did not load; the card ends before its first step" >&2; exit 1; }; card "$1" "$2" ); echo $? > "$CARDS/$1.exit"; wakeloop
+  ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: its copy of commit $CARDNEW did not load; the card ends before its first step" >&2; exit 1; }; startpicked "$1" "$2" "${issuequeue:+$issues}" ); echo $? > "$CARDS/$1.exit"; wakeloop
 }
 # The Conveyor commit a card of the loop runs now: the one its last switch to new code named on its start line
 # (began(), lib/card.sh), else the one it started on (took, or ranon: run()).
@@ -704,20 +704,17 @@ turnupkeep() {
   turnmark end; wait
   { for p in $TURNKEPT; do echo "$p ${TURN_US[$p]:-0}"; done > "$UPKEEPPARTS.new" && mv -f "$UPKEEPPARTS.new" "$UPKEEPPARTS"; } 2>/dev/null || rm -f "$UPKEEPPARTS.new"
 }
-# Read the time first. A concurrent atomic replacement can only make the list younger.
 issuesaved() {
-  local stamp data
+  local data
   # A list saved before the first background read proves no control request predates it.
   issueseen='{}'
-  if ! stamp=$(p_stat "$ISSUES"); then issuewhy="Waiting for the first list of open issues."
-  elif issueuntil=$((${stamp##* } + ISSUESMAX)); (( EPOCHSECONDS >= issueuntil )); then
-    issuewhy="The saved list of open issues is too old. Picks wait for a new list."
+  if [ ! -e "$ISSUES" ]; then issuewhy="Waiting for the first list of open issues."
   elif [ -e "$ISSUES.seen" ] && ! issueseen=$(jq -cse 'select(length == 1) | .[0] | objects' "$ISSUES.seen"); then
-    issuewhy="Conveyor cannot read the control values saved with the open issues."
+    issuewhy="Conveyor cannot read the control values saved with the open issues. Waiting for the first readable list."
   elif ! data=$(jq -cse 'select(length == 1) | .[0] | arrays' "$ISSUES"); then
-    issuewhy="Conveyor cannot read the saved list of open issues."
+    issuewhy="Conveyor cannot read the saved list of open issues. Waiting for the first readable list."
   else
-    issues=$data
+    issues=$data issuequeue=1
     return 0
   fi
   return 1
@@ -736,7 +733,7 @@ turnask() {
   fi # in the job: until its mark is written, the judge names the way of healing of each open self-heals entry that has none, in the background (healsrejudgeturn()); after a landing, the open entries main now fixes leave the list, in the background (healsfixedturn()); until its mark is written, the dropped entries the check of 3 Dec 2026 found fixed get that check's reasons (healscheck1203()); an entry of the self-heals list that nobody fixed or saw again, but a harm or parked cleanup one (healsexpiry()), leaves it at each job, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   turnmark issues
   local lastwhy=${issuewhy:-}
-  issuewhy='' issues='' issueuntil='' issueready=''
+  issuewhy='' issues='' issuequeue='' issueready=''
   [ -z "${loopid:-}" ] || issuesstart "$loopid" "$running"
   asking=''; urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || return 1
   red='' redtc=''; [ "$cap" -le 0 ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || return 1; [ "$building" -lt "$cap" ] || [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests(), at the cap only; red below it too: the pick below the cap takes that entry's fix card (REDONLY, turnpick())
@@ -753,7 +750,9 @@ turnask() {
         asking=1
         if [ -n "${issueafter:-}" ] && ! jq -e --argjson after "$issueafter" '.began >= $after and (.wholePending | not)' <<<"$issueseen" >/dev/null; then waits=1; fi
         if [ -n "${reportonly:-}" ]; then onlyreport "$issues"; reportonly=''; fi
-        [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t
+        if [ -n "${ONLYNAMED:-}" ]; then
+          ONLY=$(jq -ce --argjson n "$ONLYNAMED" 'if .named == $n then .parts | arrays else $n end' <<<"$issueseen") || return 1
+        fi
       else waits=1
       fi
     fi
@@ -907,7 +906,7 @@ runlock() {
 }
 run() { # [max-cards] [serve]
   local inhibitor='' inhibitfailed=''
-  local loopid=$BASHPID reader='' issuewhy='' issueuntil='' issueready='' issueseen reportonly='' issueafter=''
+  local loopid=$BASHPID reader='' issuewhy='' issuequeue='' issueready='' issueseen reportonly='' issueafter=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer worker='' pushwoke='' tried='' batchheld='' ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards='' runseen='' swept=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''

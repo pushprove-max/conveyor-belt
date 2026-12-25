@@ -4,6 +4,12 @@ Each open issue becomes one card. The card goes through Pick, Build, Review, Tes
 sends it to a fix session and then to review again. A card that needs a person stops on the Board's Needs you, with
 its work kept, until you retry or close it.
 
+The queue is the list of open issues that Conveyor saves on the build machine. A reader asks GitHub for
+changes at intervals and when you release an issue. A pick and the start of a card use the saved copy
+even if GitHub does not answer. An issue that you edited or closed since the last read can still start
+from that copy. The card's `picked` line shows when the reader began that read in `queueReadAt`.
+If the queue is missing or unreadable, the loop says why it waits for the first read.
+
 A card that is blocked with its work kept also shows as an open decision on the Board, once. The recommended option is
 "Retry keeping the work": the loop gives the card back as `conveyor.sh retry <issue>` does. For a held issue, your own
 answer on the Board or with `decision.sh answer <id> <answer> --by owner` releases the hold. When auto or the Foreman

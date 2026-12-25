@@ -106,7 +106,7 @@ case $2 in
       # Why an issue was closed: COMPLETED when $STUB/completed names it (one a line), else NOT_PLANNED.
       *stateReason*) n=$(printf '%s\n' "$@" | sed -n 's/^number=//p'); r=NOT_PLANNED; ! grep -qx "$n" "$STUB/completed" 2>/dev/null || r=COMPLETED
         echo "{\"data\": {\"repository\": {\"issue\": {\"stateReason\": \"$r\"}}}}" ;;
-      # One issue's sub-issues, open or closed (onlyParts, lib/issues.sh onlyparts()): its parts in $STUB/subs, a line
+      # One issue's sub-issues, open or closed (onlyParts, lib/issuereader.sh onlyparts()): its parts in $STUB/subs, a line
       # "<parent> <part> <OPEN or CLOSED>" each. An issue named in $STUB/deleted (one a line) gets GitHub's NOT_FOUND
       # answer and gh's exit 1.
       *onlyParts*) n=$(printf '%s\n' "$@" | sed -n 's/^n=//p')

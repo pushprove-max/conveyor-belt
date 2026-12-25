@@ -154,8 +154,8 @@ relkept() { # <version> <the run's start> <issues json> [the last read's fixes j
 # text, a first not saved by the author; said on stderr, also when it grew past 100 since the place was kept), no kept
 # place (an empty one: the history had more than 100 versions when it was read, relrev()), or a kept place that is past the history or whose version
 # still has text that is not the kept text (the owner's copies before the release would count again) adds no line, nor
-# does gh failing (said on stderr): the card then waits for the yes, and the next turn reads again.
-relyes() { # <issue> <the issue json>
+# does gh failing. For a queue refresh, a failed or incomplete read leaves the saved queue untouched.
+relyes() { # <issue> <the issue json> [release record for the queue]
   local q p t long="conveyor: #$1: its edit history has more than 100 versions, so no line added since your yes counts"
   [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
   p=$(cat "$RELBODIES/$1.rev" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] \
@@ -165,14 +165,28 @@ relyes() { # <issue> <the issue json>
   if [ -z "$p" ]; then q='{}'
   elif q=$(relhist "$1"); then
     # A kept place with a history that grew past relhist()'s read since, or that is not whole now: say why no line counts.
-    case $(jq -r --arg k "i$1" "$RELVJQ"'(.data.repository[$k]? // null) as $i
-        | if rellong($i) then "long" elif relv($i) == null then "part" else "" end' <<<"$q") in
+    local history
+    history=$(jq -r --arg k "i$1" "$RELVJQ"'(.data.repository[$k]? // null) as $i
+        | if rellong($i) then "long" elif relv($i) == null then "part" else "" end' <<<"$q") || return 1
+    case $history in
       long) echo "$long" >&2 ;;
-      part) echo "conveyor: #$1: its edit history could not be read whole, so no line added since your yes counts" >&2 ;;
+      part)
+        if [ -n "${3:-}" ]; then
+          echo "conveyor: #$1: its edit history could not be read whole, so the saved queue stays as it was" >&2
+          return 1
+        fi
+        echo "conveyor: #$1: its edit history could not be read whole, so no line added since your yes counts" >&2 ;;
     esac
-  else echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; fi
+  else
+    if [ -n "${3:-}" ]; then
+      echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql), so the saved queue stays as it was" >&2
+      return 1
+    fi
+    echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2
+    q='{}'
+  fi
   t=$RELBODIES/$1.md; [ ! -e "$RELBODIES/$1.revtext" ] || t=$RELBODIES/$1.revtext
-  jq -c --rawfile b "$t" --rawfile kept "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg p "$p" "$RELVJQ"'$r[0] as $r
+  jq -c --argjson release "${3:-null}" --rawfile b "$t" --rawfile kept "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg p "$p" "$RELVJQ"'$r[0] as $r
     | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
     def times($a): [yes[] | select(. == $a)] | length;
     ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
@@ -189,7 +203,8 @@ relyes() { # <issue> <the issue json>
               | [., c($k[$i])] | min)) as $t
         | range($t) as $_ | $a] end
       else [] end) as $add
-    | .body = $kept + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
+    | (if $add == [] then "" else "\n\n" + ($add | join("\n")) end) as $extra
+    | if $release == null then .body = $kept + $extra else {$release, $extra} end' <<<"$2"
 }
 # <issue>'s edit history as GitHub's GraphQL API gives it, with who asks (viewer) and the repository's owner; fails
 # when gh fails or gives no viewer.
@@ -221,7 +236,7 @@ RELVJQ='def rellong($i): ($i.userContentEdits.totalCount? // 0) as $t | ($t | ty
 # with 2, said on stderr and nothing printed, when GitHub gives more than 100 versions (relhist() reads 100, and the
 # count only grows): no place can be read, the caller keeps an empty one (relyes() then counts no line) and the
 # release goes on. Fails with 1, said on stderr, when gh fails, the history cannot be read whole, or no version gives
-# the place: the caller keeps the text with no place, and the next pick reads it again (relrevs(), below); until then,
+# the place: the caller keeps the text with no place, and the issue reader tries again (relrevs(), below); until then,
 # no line counts.
 relrev() { # <issue> <the text file> [later]
   local q p
@@ -229,7 +244,7 @@ relrev() { # <issue> <the text file> [later]
       | if rellong($i) then "long" else relv($i) | arrays | . as $v
         | ([range(length) | select($v[.].text == $b)] | last) as $j
         | select($j != null and ($j == ($v | length) - 1 or ($later == "later" and all($v[$j + 1:][]; .gone != true)))) | $j end') \
-    || { echo "conveyor: #$1: its edit history could not be read whole (gh api graphql), or its text changed since it was read, so the place of the text you said yes to is not known yet; the next pick reads it again" >&2; return 1; }
+    || { echo "conveyor: #$1: its edit history could not be read whole (gh api graphql), or its text changed since it was read, so the place of the text you said yes to is not known yet; the issue reader tries again" >&2; return 1; }
   [ "$p" != long ] || { echo "conveyor: #$1: its edit history has more than 100 versions, so a line added to it later does not count as your yes" >&2; return 2; }
   printf '%s\n' "$p"
 }
@@ -256,8 +271,8 @@ relrevput() { # <issue> [the file relrevnew() wrote, in place of RELBODIES/<issu
 # read for each open issue whose kept text has the sum of its released entry in <the control record>, which does not
 # hold it or mark it changed, also when the body now is another text (relrev() later), so one failed read of GitHub,
 # or a release kept before places were, does not lose the owner's yes added since. A failed read is said on stderr
-# and the next pick reads again. An empty place (more than 100 versions) is not read again. Under the records' lock,
-# but for the read of GitHub: the pick's plan (pickholds(), lib/pickplan.sh) asks with read outside the lock, which
+# and the reader reads again. An empty place (more than 100 versions) is not read again. Under the records' lock,
+# but for the read of GitHub: the reader (queueissues()) or a standalone plan asks with read outside the lock, which
 # writes each place as RELBODIES/<issue>.rev.pick, then with put under it, which keeps each such place and reads none.
 # The text read for is the one at the place (RELBODIES/<issue>.revtext, relrevput()) when it is kept, else the kept text.
 relrevs() { # <open issues json> <the control record> [read | put]
@@ -273,8 +288,27 @@ relrevs() { # <open issues json> <the control record> [read | put]
       read) relrevnew "$n" "${t:-$f.md}" later "$f.rev.pick" ;;
       put) [ ! -e "$f.rev.pick" ] || relrevput "$n" "$f.rev.pick" ${t:+"$t"} ;;
       *) relrevnew "$n" "${t:-$f.md}" later && relrevput "$n" "" ${t:+"$t"} ;;
-    esac || echo "conveyor: #$n: the place of the text you said yes to could not be kept in $RELBODIES; the next pick reads it again" >&2
+    esac || echo "conveyor: #$n: the place of the text you said yes to could not be kept in $RELBODIES; the reader reads it again" >&2
   done
+}
+# Read the release history outside the pick. Keep only the extra approval lines for this release.
+queueissues() { # <control values before the read>
+  local FIELDS=$FIELDS,comments list n release yes checks
+  list=$(openissues "$FIELDS") || return 1
+  if [[ $1 == *'"sum":'* ]]; then
+    relrevs "$list" "$1" read || return 1
+    if compgen -G "$RELBODIES/*.rev.pick" >/dev/null; then
+      lockedfor issues relrevs "$list" "$1" put || return 1
+    fi
+    checks=$(jq -r --slurpfile c <(printf '%s' "$1") "$SEE"'.[] | select(approvals > 0) | .number as $n
+      | $c[0].released[$n | tostring] | objects | select(.sum | strings) | "\($n) \(tojson)"' <<<"$list") || return 1
+    while read -r n release; do
+      [ -n "$n" ] || continue
+      yes=$(relyes "$n" '{}' "$release") &&
+        list=$(jq -c --argjson n "$n" --slurpfile yes <(printf '%s' "$yes") 'map(if .number == $n then .queueYes = $yes[0] else . end)' <<<"$list") || return 1
+    done <<<"$checks"
+  fi
+  printf '%s\n' "$list"
 }
 # After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
 # not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL

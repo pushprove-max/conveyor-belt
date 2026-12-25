@@ -106,12 +106,19 @@ ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$
 # optional key (when non-empty): from the open issues the pick read (ISSUES, asked() in lib/issues.sh) when that list
 # holds its body, else from tracker_call get_issue for a non-GitHub tracker or from GitHub (gh issue view), error on
 # stderr. Fails with 3 when a rate limit refused that read. Bug: each card asked GitHub again for the issue it was picked from.
-# With fresh, always asked of the active tracker: a slice's parent (sliceget(), lib/paths.sh) is not the issue the pick
-# read, and the list can be older than the owner's last edit of it (land-branch reads no list). Bug: a part missed a ruling saved since.
-ghissue() { # <issue> [fresh]
+# A queued start reads the issue and its parents from the same turn, including authors and verified approvals.
+# With fresh, always ask the active tracker (land-branch reads no list).
+# With queue, the pre-build check uses only the latest saved copy.
+ghissue() { # <issue> [fresh | queue]
   local v f rc err a tt=github
+  if [ -n "${CARDQUEUE:-}" ] && [ -z "${2:-}" ]; then
+    jq -ce --argjson n "$1" 'first(.[] | select(.number == $n and (.body | type) == "string"))' <<<"$CARDQUEUE" ||
+      { echo "conveyor: cannot read #$1 from the picked queue" >&2; return 1; }
+    return 0
+  fi
   [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone} + (if (.key | type) == "string" and .key != "" then {key} else {} end)' "$ISSUES" 2>/dev/null) \
     && { printf '%s\n' "$v"; return 0; }
+  [ "${2:-}" != queue ] || { echo "conveyor: cannot read #$1 from the saved queue" >&2; return 1; }
   [ -z "${GHRETRY:-}" ] || rm -f "$GHRETRY"
   f=$(mktemp) || return 1
   if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi

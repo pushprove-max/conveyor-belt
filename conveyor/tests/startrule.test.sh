@@ -333,6 +333,20 @@ t_startoutyes() {
   yes5 "$o" '""' "the owner's lines, with gh api graphql failing" '' 'gh() { [ "$2" != graphql ] || return 1; command gh "$@"; };'
   grep -q 'could not be read (gh api graphql); none is counted' "$T/$CASE/run.out" || fail "gh failing was not said: $(cat "$T/$CASE/run.out")"
 }
+# A queued card must keep the owner's verified approval without asking for its history again.
+t_startqueueyes() {
+  out5
+  edits5 '[["n5","body of 5"],["n5","body of 5\nVisible change approved: no"],["o","body of 5\nVisible change approved: no\nVisible change approved: yes"]]'
+  # shellcheck disable=SC2016 # expanded inside the engine
+  fx_in 'asked >/dev/null && issuesaved || exit 1
+    gh_run() { echo "$*" >> "$STUB/asked"; return 1; }
+    card() { cardissueof "$1" "$2" "" "" > "$STUB/brief"; }
+    startpicked c1-5 5 "$issues"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] &&
+    jq -e '.body == "body of 5\n\nVisible change approved: yes"' "$STUB/brief" >/dev/null ||
+    fail "queue lost the owner's approval, counted the author's or read GitHub at start: $(cat "$T/$CASE/run.out" "$STUB/brief")"
+}
+
 # Released with n5's approval line; then o writes the same line. Bug: n5's line in the released text cancelled o's.
 t_startoutyesboth() {
   local l='\nVisible change approved: yes'

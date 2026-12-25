@@ -387,12 +387,11 @@ The loop:
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
 - Each project reads GitHub's open issues in the background. The pack's `tunables.poll` sets the seconds between
-  the starts of reads, and `tunables.idle` sets them at idle. The reader starts sooner if the list would expire.
+  the starts of reads, and `tunables.idle` sets them at idle. The reader can start sooner for the next sample.
   A release, `control now` or an issue filed through Conveyor wakes the reader. GitHub's rate limit can delay
   the read. Before an empty pick ends a `run`, Conveyor checks a list read after the run started and its last
-  card ended. While GitHub takes time to answer, Conveyor can
-  start cards from the saved list. When the list is 10 minutes old, picks
-  stop and the Board says why. They resume when the reader saves a new list.
+  card ended. Conveyor can start cards from the saved queue at any age. If the queue is missing or
+  unreadable, Conveyor reports that it waits for the first read.
   Conveyor checks a fresh answer from GitHub before it closes a parent issue. A read that began before you
   released an issue cannot put it back on hold for an edit.
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control

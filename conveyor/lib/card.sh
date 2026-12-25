@@ -314,6 +314,15 @@ bugstep() { # <the exit of bugproof.sh bugproof()> [again]
     *) [ -n "${2:-}" ] && echo unproved || echo build ;;
   esac
 }
+# Use the turn's copy even if the reader replaced it between the pick and this job.
+startpicked() { # <card> <issue> <turn queue or empty>
+  local CARDISSUE='' CARDQUEUE=$3
+  if [ -n "$CARDQUEUE" ] && [ "$2" != 0 ]; then
+    CARDISSUE=$(ghissue "$2") ||
+      { echo "conveyor: card $1: cannot read #$2 from the picked queue" >&2; return 1; }
+  fi
+  card "$1" "$2"
+}
 # Whether a card's staged change is no change (exit 0), after it stages the whole worktree (cardchange(): a git call that hung is exit 0 too, its reason for cardhung(), which each caller asks first; bug: it held the card with no reason): nothing is
 # staged, or the stage fails, or a main-red fix card (issue 0, no branch) stages only the links the engine staged
 # (mainred.sh linksonly()). The links come with a fix, so with none they are dropped: the worktree is reset to its commit (issue
@@ -405,7 +414,10 @@ cardissueof() { # <card> <issue> <branch or ""> <tip> [base]
     redissue "$1" || testcardissue "$1"
   else
     local v
-    v=$(ghissue "$2" "${3:+fresh}") && v=$(relbody "$2" "$v") && saidbody "$2" "$v"
+    if [ -n "${CARDISSUE:-}" ] && [ -z "$3" ]; then v=$(jq -c 'del(.comments, .commentOwners)' <<<"$CARDISSUE") || return 1
+    else v=$(ghissue "$2" "${3:+fresh}") || return
+    fi
+    v=$(relbody "$2" "$v") && saidbody "$2" "$v"
   fi
 }
 # Formats stderr from a failed cardissueof() or brief() call as one line via recwhy() (at most 300 chars): prefers the
@@ -548,7 +560,7 @@ cardbuild() {
     # A main-red fix card (its entry in the main-red record names it, with no push block: redfix.sh pushred(), whose check its cases passing does not make pass)
     # whose cases all pass on main, in their one run (bugproof.sh redgreen()), closes as already done before its build session starts, as redproof() closes one after it. Not with the rule Skip the Test step on (testskip(), lib/testrun.sh): its cases do not run.
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null and .post == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
-    more+=$(startbrief "$wt" "$issue" "${slicej:-}" 2>/dev/null) || :; depsback "$c" "$n" "$wt" || return 0; ! hiddenauthorneed "$c" "$n" "$issue" "$br" "$mode" "$sf" || hiddenauthor "$c" "$n" "$wt" "$issue"; began "$c" "$n" build # startbrief() gives its own blank line, or nothing; depsback() (lib/pick.sh), the last read of GitHub before the build session, gives the card back for a Depends on line its issue got after the pick; hiddenauthor() (lib/hiddenauthor.sh): opt-in pilot author before build starts
+    more+=$(startbrief "$wt" "$issue" "${slicej:-}" 2>/dev/null) || :; depsback "$c" "$n" "$wt" || return 0; ! hiddenauthorneed "$c" "$n" "$issue" "$br" "$mode" "$sf" || hiddenauthor "$c" "$n" "$wt" "$issue"; began "$c" "$n" build # startbrief() gives its own blank line, or nothing; depsback() (lib/pick.sh), the last dependency check before the build session, gives the card back for a Depends on line its issue got after the pick; hiddenauthor() (lib/hiddenauthor.sh): opt-in pilot author before build starts
     plan=$(planneed "$issue" "$n" "${from:-}" "$c") || { block "$c" "$n" "$wt" "build: the engine could not read the issue's size. Check the project pack and retry."; return; }
     local wct; redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); [ -z "$t" ] || more=$'\n\n'"$t$more"; t=$(willcheck "$c" "$issue" "" times) || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit t wct; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more$(planbrief "$plan" "$wt")" "$plan") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own sections (the shots line first, mockupshots() in lib/mockup.sh, then willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: never sprompt, which the review, the judge and every other session read; the plan section (planbrief(), lib/prompts.sh) goes to the build sessions alone, not to mutsession()'s repair, which runs with no plan
     t=$(mutsession "$c" "$n" "$wt" "$sprompt$more" build builder "$t") || { block "$c" "$n" "$wt" "build: $t"; return; }; t=$(willtimed "$wct" "$t")

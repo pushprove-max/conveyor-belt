@@ -179,9 +179,13 @@ splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {rea
 # `retry` reads them (ownwho(), lib/paths.sh), read only when the issue has a comment.
 splitread() { # <issue>
   local r
-  issue=$(gh_run issue view "$1" --json number,title,body,labels,milestone,comments 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  if [ -n "${CARDISSUE:-}" ]; then issue=$CARDISSUE
+  else issue=$(gh_run issue view "$1" --json number,title,body,labels,milestone,comments 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  fi
   who=${PACKOWNERS:-[]}
-  ! jq -e '.comments | arrays | length > 0' <<<"$issue" >/dev/null 2>&1 || { r=$(relhist "$1") && who=$(jq -c --argjson ow "$who" "$OWNCOMMENTS"'ownwho($ow)' <<<"$r"); } || return 1
+  if [ -n "${CARDISSUE:-}" ]; then who=$(jq -c --argjson ow "$who" '.commentOwners // $ow' <<<"$issue") || return 1
+  else ! jq -e '.comments | arrays | length > 0' <<<"$issue" >/dev/null 2>&1 || { r=$(relhist "$1") && who=$(jq -c --argjson ow "$who" "$OWNCOMMENTS"'ownwho($ow)' <<<"$r"); } || return 1
+  fi
   issue=$(relbody "$1" "$issue") && ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 && size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") \
     && h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 2
 }

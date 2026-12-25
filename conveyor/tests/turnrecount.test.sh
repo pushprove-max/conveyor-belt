@@ -140,7 +140,7 @@ t_umbrellafull() {
   { landed 5; jq -cn '{card: "c1-3", issue: 3, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
     split: {verdict: "split", why: "two parts", filed: [5]}} | ., (.card = "c1-9" | .issue = 9 | .split.filed += [10])'; } >> "$ST/cards.jsonl"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; cp "$STUB/kept.json" "$ISSUES"
+  fx_in 'cd "$R" || exit 8; cp "$STUB/kept.json" "$ISSUES" && touch -d "1 hour ago" "$ISSUES" || exit 8
     record c1-10 10 closed ok "$(jq -cn --arg r "$SHUT" "{reason: \$r}")"
     declare -A shuts=() took=() mine=([999999]="c20260101T000000-t-7 7"); asking="" urgent="" building=1 others=0 cap=1 left=-1 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     asked >/dev/null || exit 1
@@ -203,7 +203,7 @@ t_issuepartial() {
   [ "$RC" = 0 ] || fail "reader accepted a bad reply or changed the queue: $(cat "$T/$CASE/run.out")"
 }
 
-# A blocked list read used to stop even the first pick. Age the list after that start, with #8 still ready.
+# A blocked list read must not stop the next start after the saved list ages.
 t_issuereader() {
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
   loop control cap 1 >/dev/null || fail "cap 1 was refused"
@@ -215,7 +215,7 @@ t_issuereader() {
     overlap() { OVL=$1; }
     cardrun() {
       echo "$2" >> "$STUB/started"
-      [ "$2" = 7 ] && ev_wait reading 90 && ev_wait finish 90 && touch -t 202001010000 "$ISSUES"
+      if [ "$2" = 7 ]; then ev_wait reading 90 && ev_wait finish 90 && touch -t 202001010000 "$ISSUES"; fi
     }
     turnwait() {
       if [ "$running" != 0 ]; then
@@ -224,13 +224,12 @@ t_issuereader() {
         return
       fi
       kill "$timer"
-      bash "$SRC/conveyor.sh" health | jq -er ".reason" > "$STUB/reason"
       ev_signal answered
       exit 0
     }
     run 2 serve' > "$STUB/run.out" 2>&1 &&
-    [ ! -e "$STUB/late" ] && [ "$(cat "$STUB/started")" = 7 ] && grep -q 'open issues.*too old' "$STUB/reason" \
-    || fail "expected only #7 before GitHub answered and an age warning for #8: $(tail "$STUB/run.out"; cat "$STUB/reason")"
+    [ ! -e "$STUB/late" ] && [ "$(cat "$STUB/started")" = $'7\n8' ] \
+    || fail "expected both cards before GitHub answered: $(tail "$STUB/run.out")"
 }
 
 # Filing during a read used to touch only the watch file. Only run installs the signal forwarding.
@@ -313,18 +312,34 @@ t_issuereaderpace() {
 }
 
 # Bug it catches (#4146): a pick checked the age of the turn's copy of the open issues, so a turn whose same-file check
-# took longer than the age limit started no card, though the reader had saved a new list. With no new list, no card starts.
+# took longer than the age limit started no card. The queue can age before or during the turn.
 picklistage() { # saved|stale|closed|label|empty
   local extra=''
   [ "$1" != closed ] || extra=",$(issue 8 2026-01-02)"
   setup "[$(issue 7 2026-01-01)$extra]"
   [ "$1" != label ] || echo "[$(issue 7 2026-01-01 awaiting-deploy)]" > "$STUB/labelled"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  HOW=$1 fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
+  HOW=$1 fx_in 'cd "$R" || exit 8; card() { echo "started: issue $2"; }; cp "$STUB/issues.json" "$ISSUES"
+    if [ "$HOW" = stale ]; then
+      ONLYNAMED="[7,9]" ONLY="[7,9]"
+      echo "9 8 CLOSED" > "$STUB/subs"
+      old=$((EPOCHSECONDS - 3600))
+      CONVEYOR_NOW=$old asked >/dev/null && touch -d "@$old" "$ISSUES" || exit 8
+      gh_run() { echo "$*" >> "$STUB/asked"; return 1; }
+      sample 0 1 running
+      jq -e "has(\"queued\") and .queued == null" "$SAMPLES" >/dev/null || exit 8
+      card() {
+        local issue size h who PICK
+        CARDCTL=$(jq -c ".rules.pick = \"on\"" <<<"$CARDCTL")
+        pickjudge() { :; }
+        [ "$ONLY" = "[7,9,8]" ] && splitread "$2" && modelpick "$1" "$2" && [ -n "$PICK" ] &&
+          cardissueof "$1" "$2" "" "" >/dev/null && depsback "$1" "$2" "$CARDS/$1" && echo "started: issue $2"
+      }
+    fi
     overlap() {
-      OVL=$1; issueuntil=$((EPOCHSECONDS - 1))
+      OVL=$1
       case $HOW in
-        stale) touch -d "@$((EPOCHSECONDS - ISSUESMAX - 1))" "$ISSUES" ;;
+        saved) touch -d "1 hour ago" "$ISSUES" ;;
         closed|empty) issuesdrop "[7]" || exit 8 ;;
         label) cp "$STUB/labelled" "$STUB/issues.json" && asked >/dev/null || exit 8 ;;
       esac
@@ -337,9 +352,20 @@ picklistage() { # saved|stale|closed|label|empty
   out=$(cat "$T/$CASE/run.out")
   ! grep -q 'did not ask' <<<"$out" || fail "$1: the turn did not reach its picks: $out"
 }
+# An absent or unreadable queue must leave the loop waiting with a reason.
+t_issuefirstread() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'ISSUES=$STUB/unread
+    ! issuesaved && [[ $issuewhy == *"Waiting for the first"* ]] || exit 1
+    echo "{}" > "$ISSUES"
+    ! issuesaved && [[ $issuewhy == *"cannot read"*"Waiting"* ]]'
+  [ "$RC" = 0 ] || fail "missing or unreadable queue did not report a wait: $(cat "$T/$CASE/run.out")"
+}
+
 t_picklistsaved() {
   local out; picklistage saved
-  grep -qx 'started: issue 7' <<<"$out" || fail "the turn's copy expired beside a newly saved list, and no card started: $out"
+  grep -qx 'started: issue 7' <<<"$out" || fail "the saved list aged during the same-file check, and no card started: $out"
 }
 # A fresh list used to let the turn start #7 after it closed during the same-file check.
 t_picklistclosed() {
@@ -356,10 +382,12 @@ t_picklistempty() {
   local out; picklistage empty
   grep -qx 'end: empty' <<<"$out" && grep -qx 'probe: empty' <<<"$out" || fail "the turn or probe kept closed #7 ready: $out"
 }
+# An hour without GitHub stopped ready cards and left no record of the queue copy used.
 t_pickliststale() {
   local out; picklistage stale
-  ! grep -q '^started:' <<<"$out" || fail "a saved list that is too old started a card: $out"
-  grep -q 'saved list of open issues is too old' <<<"$out" || fail "nothing said why no card started: $out"
+  grep -qx 'started: issue 7' <<<"$out" && [ ! -e "$STUB/asked" ] &&
+    jq -e --slurpfile q "$ST/issues.json" 'select(.step == "picked" and .issue == 7) | .queueReadAt == $q[0][0].readAt and .queueReadAt != null' "$ST/cards.jsonl" >/dev/null ||
+    fail "expected #7 from the hour-old queue with its read time and no GitHub call: $out"
 }
 
 # Bug it catches: a pause saved in the middle of a turn did not stop the picks the turn still made. Here the turn has 3

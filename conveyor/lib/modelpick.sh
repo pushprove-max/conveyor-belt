@@ -13,7 +13,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # A retry keeps the issue's group. Rebuild the pick from current settings and ask the judge again.
 # shellcheck disable=SC2034 # PICK, PICKCARD, PICKSEAT and PICKSEATS are card()'s, read by line() in lib/records.sh and seat() in lib/control.sh
 modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
-  local c=${CARDCTL:-} rule a b by=auto issue='' group
+  local c=${CARDCTL:-} rule a b by=auto issue=${CARDISSUE:-} group
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.pick // "off"' <<<"$c" 2>/dev/null)
   [ "$rule" = shadow ] || [ "$rule" = on ] || return 0
@@ -25,7 +25,7 @@ modelpick() { # <card> <issue>: sets card()'s PICK, PICKCARD and PICKSEAT
   group=$(stdb ask issue retried "$2" -- issue cards "$2" 2>/dev/null | jq -rs --argjson n "$2" '
     map(objects | select(.issue == $n and (.pick.group | type) == "string")) | sort_by(.time) | last | .pick.group // empty' 2>/dev/null)
   if [ -z "$group" ]; then
-    issue=$(gh_run issue view "$2" --json number,title,body,labels 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
+    { [ -n "$issue" ] || issue=$(gh_run issue view "$2" --json number,title,body,labels 2>/dev/null); } && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 0
     group=$(cardgroup "$issue") || return 0
   fi
   PICK=$(jq -cn --arg g "$group" --argjson b "$b" --arg by "$by" --arg m "$rule" '{group: $g, choice: $b, by: $by, mode: $m}') || return 0

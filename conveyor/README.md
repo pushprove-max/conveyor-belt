@@ -366,7 +366,7 @@ Each turn calls these functions in this order:
 - Each project has one issue reader beside the loop. It saves GitHub's open issues in `issues.json` with the
   time of the read. If the read fails or GitHub returns an incomplete answer, the reader keeps the saved list.
   The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
-  during work and at idle. The reader shortens the interval to start before the list expires. A release,
+  during work and at idle. The reader shortens the interval to start before the next sample. A release,
   `control now` or an issue filed through Conveyor wakes the reader. If a read is in progress, the next read
   starts as soon as it ends. The reader waits for GitHub's rate limit to reset. Before an empty pick ends a
   `run`, the loop checks a list read after the run started and its last card ended.
@@ -384,11 +384,11 @@ Each turn calls these functions in this order:
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
   the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
-  loop after the turn read its list of issues. A slow reply from GitHub leaves the saved list available for
-  picks until its age in seconds reaches 600 (`ISSUESMAX`). Then picks wait for a new list and
-  the Board says why. Each pick checks the age of the list that is saved at that time, not of the copy that the turn
-  read. A pick skips an issue if it left the saved list or its labels changed. A turn that takes longer than that limit
-  still starts cards while the reader saves new lists. When the picks started a card, the loop writes `loop.json`
+  loop after the turn read its list of issues. The saved list is the queue. A pick can use it at any age.
+  If the list is missing or unreadable, the loop reports why it waits for the first read.
+  A pick skips an issue if it left the saved list or its labels changed during the turn.
+  The card starts from the copy the turn read. Its `picked` line gives the time that read began in
+  `queueReadAt`. When the picks started a card, the loop writes `loop.json`
   again, with those cards counted.
   In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that

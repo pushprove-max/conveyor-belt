@@ -571,10 +571,7 @@ PRIVVIS=${STATE%/*}/privacy-visibility.json # {"repo", "visibility", "at"}: the 
 # the open issues, when the awaiting-deploy labels were added, and whether gh is signed in. Read from there, a slow
 # GitHub never holds up a card's snapshot; nor does a weekly limit reading, which such a snapshot never asks for.
 GITHUB=${CONVEYOR_GITHUB:-}
-# The background reader saves the open issues here. Samples use them while younger than SAMPLE, picks while younger than
-# ISSUESMAX seconds: an idle reader starts one read about each 60 s and a read takes some seconds, so at SAMPLE (60) the list was too old before each save (#4146).
-# shellcheck disable=SC2034 # read by lib/run.sh and lib/pick.sh
-ISSUESMAX=600
+# Picks use the saved queue at any age. Samples use it while younger than SAMPLE.
 ISSUES=${STATE%/*}/issues.json
 # When a full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
 # lib/issues.sh): the last such read, or an older one that was after the second of the card records' last
@@ -679,7 +676,7 @@ fuparent() { # <issue json>
 # it, so the owner wrote or released it) and slicepart() finds the part among that split's parts. Bug: with no check
 # of the part, any issue whose text claimed a slice of a split issue took its text (and the lint gate's yes for a
 # policy file it names, lintcalled(), lib/lint.sh). It is then read as a card is built
-# from an issue: ghissue() (lib/ghlimit.sh, asked of GitHub, never the pick's list), then relbody() (lib/pick.sh), so an
+# from an issue: ghissue() (the picked queue at start, otherwise a fresh read), then relbody() (lib/pick.sh), so an
 # edit after the owner's release that the owner did not make never reaches the part. With no released sum (a `control
 # hold` took the entry out), relbody() refuses it while the text of the yes is kept (RELBODIES), which the pick keeps
 # for an issue that was split (rehold(), lib/pick.sh): no author's edit after the hold reaches a retried part. With no
@@ -739,13 +736,15 @@ wasfiled() { # <parent number> <follow-up issue number> <follow-up card>
 }
 # Issue <n> as the owner approved its text (sliceget(), above, says how): fails when it cannot be read or is refused.
 ownedget() { # <issue number>
-  local v; v=$(ghissue "$1" fresh 2>/dev/null) && ownedtext "$1" "$v"
+  local v source=fresh
+  [ -z "${CARDQUEUE:-}" ] || source=''
+  v=$(ghissue "$1" "$source") && ownedtext "$1" "$v"
 }
 # <issue json> of issue <n>, read already, as the owner approved its text (sliceget() says how): fails when it is refused.
 ownedtext() { # <issue number> <issue json>
-  local v c a; v=$(relbody "$1" "$2" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
+  local v c a=$2; v=$(relbody "$1" "$2" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
     && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
-      || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
+      || { { [ -n "${CARDQUEUE:-}" ] || a=$(relissue "$1" 2>/dev/null); } && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
     && printf '%s\n' "$v"
 }
 # 0 when the records hold a split or grown line of #<n> that split it (its own card's change split for its size, too):

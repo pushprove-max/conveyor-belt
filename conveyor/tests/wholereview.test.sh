@@ -248,7 +248,7 @@ t_wholereviewpick() {
     || fail "the restart repeated the review or left #7 open: $(cat "$T/$CASE/run.out")"
 }
 
-# Marking a review pending must not let issuesaved accept a list that expired during follow-up filing.
+# A pending review must preserve the old sample time without preventing a pick.
 t_wholereviewage() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded in the engine shell
@@ -258,8 +258,8 @@ t_wholereviewage() {
       : & wrpid=$!
     }
     asked >/dev/null && wait "$wrpid" && jq -e .wholePending "$ISSUES.seen" || exit 1
-    ! issuesaved && [[ $issuewhy == *"too old"* ]]'
-  [ "$RC" = 0 ] || fail "a pending review refreshed the expired issue list: $(cat "$T/$CASE/run.out")"
+    issuesaved && ! p_newer "$ISSUES" "$SAMPLE"'
+  [ "$RC" = 0 ] || fail "a pending review refreshed the sample or stopped a pick: $(cat "$T/$CASE/run.out")"
 }
 
 # A restart before publication must stop the reader's worker, release its lock and retry the missing review.

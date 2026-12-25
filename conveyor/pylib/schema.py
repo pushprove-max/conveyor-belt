@@ -629,6 +629,7 @@ class CardRecord(Shape):
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
     origin: Annotated[Origin, ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
+    queueReadAt: Date = ABSENT
     dependsOn: list[float | str] = ABSENT  # the picked line's: what the issue's Depends on lines named at the pick (depsback(), lib/pick.sh)
     overlap: Annotated[str, nonempty] = ABSENT  # partial coverage and evidence for the build brief
     issue_key: Annotated[str, nonempty] = key("key", ABSENT)  # the picked line's: tracker issue key (e.g. ENG-42) when provided by the tracker
@@ -728,7 +729,7 @@ def card_rules(r):
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start" or (of in ("test", "land") and g("waitFor") is None),  # HOLDSWAITS, lib/waits.sh
-        all(k not in r or step == "picked" for k in ("lockSec", "dependsOn", "overlap", "key", "url")),
+        all(k not in r or step == "picked" for k in ("lockSec", "queueReadAt", "dependsOn", "overlap", "key", "url")),
         "reloadSec" not in r or step == "start", "answerAt" not in r or (step == "start" and of == "build"),
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),
