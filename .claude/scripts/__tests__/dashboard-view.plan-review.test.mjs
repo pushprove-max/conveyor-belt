@@ -174,15 +174,15 @@ test('closing the drawer must not hide review progress, results or failure on th
   assert.ok($(w, '.plan-review-drawer[open]'));
 });
 
-test('the review drawer distinguishes amber P2 from high and muted findings', async () => {
-  const findings = ['P0', 'P1', 'P2', 'P3'].map((severity, i) => ({ ...ROUND.findings[0], id: 'F' + (i + 1), severity }));
+test('the drawer sorts findings by severity and distinguishes the two red levels by name', async () => {
+  const findings = ['P3', 'P1', 'P2', 'P0'].map((severity, i) => ({ ...ROUND.findings[0], id: 'F' + (i + 1), severity }));
   const w = await page({ ...PLAN, round: { ...ROUND, findings } });
   $(w, '#plan-document').click();
   await settle();
   $(w, '#btn-open-drawer').click();
   const badges = w.document.querySelectorAll('#drawer-findings .sev');
   assert.deepEqual(Array.from(badges, (b) => [b.textContent, b.classList.contains('is-high'), b.classList.contains('is-warn')]),
-    [['P0', true, false], ['P1', true, false], ['P2', false, true], ['P3', false, false]]);
+    [['P0 · Blocker', true, false], ['P1 · High', true, false], ['P2', false, true], ['P3', false, false]]);
 });
 
 test('optional review posts only the selected reviewer, highlights the quoted task and records each choice on its own round', async () => {
@@ -193,7 +193,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.match($(w, '.plan-file-controls').textContent, /M1 button "Save"/);
   $(w, '#btn-open-drawer').click();
   // A draft without images used to show an empty screenshot section, and backdrop clicks left the drawer open.
-  assert.doesNotMatch($(w, '.plan-doc').textContent, /Attached Reference Screenshots/);
+  assert.doesNotMatch($(w, '.plan-doc').textContent, /Attached reference screenshots/);
   assert.equal($(w, '.plan-doc .shot-thumbs'), null);
   assert.match($(w, '#drawer-results .review-empty').textContent, /optional review/);
   $(w, '.plan-review').click();
@@ -228,7 +228,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.equal(w.planPosts.length, 0);
   fresh(1);
   const base = 'api/plans/' + PLAN.id;
-  assert.deepEqual(await click('Run Optional Review Paid run'), { url: base + '/review', body: { repo: 'sample', rev: PLAN.planRev, seats: [reviewer] } });
+  assert.deepEqual(await click('Run optional review Paid run'), { url: base + '/review', body: { repo: 'sample', rev: PLAN.planRev, seats: [reviewer] } });
   // A fast review can finish before the first list refresh and leave the start banner over its results.
   assert.equal($(w, '.plan-review-drawer[open] .finding')?.dataset.finding, 'F1');
   assert.doesNotMatch($(w, '#plan-bar').textContent, /review round 1 started/);
@@ -237,6 +237,15 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.equal($(w, '.task-row.highlighted').id, 'task-2');
   card.dispatchEvent(new w.MouseEvent('mouseleave'));
   assert.equal($(w, '.task-row.highlighted'), null);
+  // Keyboard users must be able to find and reach the quoted task behind the modal.
+  const link = card.querySelector('a[href="#task-2"]');
+  link.focus();
+  assert.equal($(w, '.task-row.highlighted').id, 'task-2');
+  link.blur();
+  assert.equal($(w, '.task-row.highlighted'), null);
+  link.click();
+  assert.equal(w.document.activeElement.id, 'task-2');
+  $(w, '#btn-open-drawer').click();
   assert.match($(w, '#drawer-results').textContent, /Accept finding records your decision\. Then click Re-draft here to put it in the plan\./);
   plan.round.findings[0].disposition = { state: 'accept' };
   plan.round.stale = true;
@@ -248,7 +257,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   assert.deepEqual(Array.from(w.document.querySelectorAll('.finding.accepted button'), b => b.textContent), ['Reopen']);
   assert.ok($(w, '#accept-F2') && $(w, '#decline-F2'), 'other open findings keep Accept finding and Dismiss after an accept');
   fresh(2);
-  await click('Run Optional Review Paid run');
+  await click('Run optional review Paid run');
   plan.round.findings[1] = { ...ROUND.findings[1], disposition: { state: 'decline' } };
   // A read-only refresh must lock writes without trapping the owner in the dialog.
   w.plansReply = () => ({ ok: true, headers: new w.Headers({ 'X-Plan-Access': 'read' }), json: async () => [plan] });

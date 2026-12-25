@@ -78,7 +78,7 @@
     const unfinished = Boolean(plan?.filing && plan.filing.state !== 'done');
     const running = Boolean(opts.inFlight || plan?.live || CT().planBusy([plan]));
     if (missing) return { disabled: true, title: 'This project is no longer on this Board.', targets };
-    if (running) return { disabled: true, title: 'A run of this plan is in progress.', targets };
+    if (running) return { disabled: true, title: 'This plan is running.', targets };
     if (filed) return { disabled: true, title: 'Cannot move a plan that has filed issues.', targets };
     if (unfinished) return { disabled: true, title: 'Finish or stop the filing before moving this plan.', targets };
     if (opts.locked) return { disabled: true, title: 'Cannot move this plan right now.', targets };
@@ -148,7 +148,7 @@
     const editOff = Boolean(api.locked || busyRun);
     const editBtn = api.button(h, 'Edit limit', 'btn btn-xs btn-quiet plan-budget-edit', 'plan-budget-edit', editOff,
       () => api.openBudget(plan, 'edit', 'plan-budget-edit'));
-    editBtn.title = editOff ? (busyRun ? 'A run of this plan is in flight' : 'Cannot edit the cost limit right now.')
+    editBtn.title = editOff ? (busyRun ? 'This plan is running.' : 'Cannot edit the cost limit right now.')
       : 'Edit this plan’s cost limit';
     sec.append(spend, editBtn);
     return sec;
@@ -187,7 +187,7 @@
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
-    const titles = { draft: a.title || 'Draft issues', file: a.body?.queue === true && !plan?.filing ? file?.queueLabel : file?.label, 'update-issue': 'Update GitHub Issue',
+    const titles = { draft: a.title || 'Draft issues', file: a.body?.queue === true && !plan?.filing ? file?.queueLabel : file?.label, 'update-issue': 'Update GitHub issue',
       start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
@@ -295,7 +295,7 @@
     text ||= `The Board did not send “${dr.armed.label}”.`;
     // Keep the bar's answer, which may show nowhere else on the page.
     const note = visible.note;
-    visible.note = note ? { ...note, text: `${text} ${note.text}` } : { word: 'not armed', tone: 'warn', text };
+    visible.note = note ? { ...note, text: `${text} ${note.text}` } : { word: 'Not sent', tone: 'warn', text };
     dr.armed = null;
   }
   function noteRow(h, ctx, dr, api) {

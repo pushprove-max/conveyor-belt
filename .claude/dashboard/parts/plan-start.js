@@ -59,7 +59,7 @@
     body.id = 'gh-sel-body';
     name.append(num, title);
     head.append(name, api.button(h, 'Clear', 'btn btn-xs btn-quiet', 'btn-gh-clear', false, () => pickIssue(api, '')));
-    box.append(head, body, brief, count);
+    box.append(head, body, briefLabel(h, brief, 'Refinement notes'), brief, count);
     return box;
   }
   function issuePane(h, ctx, api, selected, brief, count) {
@@ -75,7 +75,7 @@
     search.placeholder = 'Filter open issues by number, title or label...';
     search.setAttribute('aria-label', 'Search GitHub issues');
     search.value = dr.issueQuery;
-    row.append(search, button(h, 'Refresh Issues', 'btn btn-sm', 'btn-gh-refresh', loading, loadIssues));
+    row.append(search, button(h, 'Refresh issues', 'btn btn-sm', 'btn-gh-refresh', loading, loadIssues));
     issueCount.id = 'gh-count';
     list.id = 'gh-list';
     const fill = (el, text) => ctx.text.fill(el, text, '', new Set(), 'title');
@@ -195,7 +195,7 @@
       ' to paste from clipboard, drag & drop images here, or attach files.');
     hint.append(h('strong', null, 'Screenshots:'), keys);
     const picker = shotPicker(h, card, api);
-    top.append(hint, picker, button(h, '+ Attach Image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()));
+    top.append(hint, picker, button(h, '+ Attach image', 'btn btn-xs', 'btn-shot-attach', dr.busy, () => picker.click()));
     const thumbs = thumbnails(h, api, shots, (shot, i) => {
       const remove = button(h, '×', 'shot-remove', 'plan-remove-' + i, dr.busy, () => {
         shots.splice(i, 1);
@@ -213,9 +213,9 @@
   function composerHead(h, api) {
     const { dr, src } = api;
     const tabs = h('div', 'mode-seg');
-    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', 'New plan source');
-    for (const [key, label] of [['prompt', 'New Idea'], ['issue', 'Load GitHub Issue']]) {
+    for (const [key, label] of [['prompt', 'New idea'], ['issue', 'Load GitHub issue']]) {
       const active = key === src[0];
       const tab = api.button(h, label, active ? 'active' : '', 'plan-src-' + key, false, () => {
         if (active) return;
@@ -228,8 +228,7 @@
         api.edited();
         api.paint();
       });
-      tab.setAttribute('role', 'tab');
-      tab.setAttribute('aria-selected', String(active));
+      tab.setAttribute('aria-pressed', String(active));
       tabs.append(tab);
     }
     return tabs;
@@ -250,7 +249,12 @@
     wrap.append(label, field);
     return wrap;
   }
-  // Validation state for the New Idea brief and inline Start Planning error, using CT().planStartGate's rule and text.
+  function briefLabel(h, brief, text) {
+    const label = h('label', null, text);
+    label.htmlFor = brief.id;
+    return label;
+  }
+  // Validation state for the New idea brief and inline Start planning error, using CT().planStartGate's rule and text.
   function briefValidation(dr, opts, gate) {
     const d = dr && typeof dr === 'object' ? dr : {};
     const startError = typeof d.startError === 'string' ? d.startError : '';
@@ -264,7 +268,6 @@
   function briefField(h, dr, issue) {
     const brief = h('textarea', 'composer-textarea');
     brief.id = issue ? 'gh-refine-note' : 'plan-brief';
-    brief.setAttribute('aria-label', issue ? 'Refinement notes' : 'Plan brief');
     brief.placeholder = issue ? 'Optional: what do you want to clarify, change, or refine in this GitHub issue? (⌘V pastes screenshots too)'
       : 'Write your plan brief in plain English, or press ⌘V anywhere here to paste a screenshot...';
     brief.maxLength = CT().PLAN_MESSAGE_MAX;
@@ -326,8 +329,8 @@
     card.append(composerHead(h, api));
     const issue = src[0] === 'issue';
     const selected = issue && selectedIssue(dr, dr.targetRepo);
-    const action = selected ? `Refine ${dr.record}` : issue ? 'Load & Refine Issue' : 'Start Planning';
-    const expect = h('p', 'composer-expect', `${action} reads the repo, proposes visual decisions, and drafts issues. Nothing writes to GitHub until you click File.`);
+    const action = selected ? `Refine ${dr.record}` : issue ? 'Load & refine issue' : 'Start planning';
+    const expect = h('p', 'composer-expect', 'Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue.');
     expect.id = 'plan-composer-expect';
     card.append(expect);
     const brief = briefField(h, dr, issue);
@@ -355,7 +358,7 @@
     if (projectEl) card.append(projectEl);
     if (api.problem) card.append(h('p', 'why-block', api.problem));
     if (issue) card.append(issuePane(h, ctx, api, selected, brief, count));
-    else card.append(brief, count);
+    else card.append(briefLabel(h, brief, 'Brief'), brief, count);
     card.append(screenshots(h, card, api));
     update();
     bindBrief(brief, dr, issue, update, api.edited);

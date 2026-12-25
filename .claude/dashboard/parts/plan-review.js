@@ -208,14 +208,14 @@
   }
   function draftAction(p, busy, count, filing) {
     const primary = !filing && (!count || p.batchFresh !== true);
-    const label = !primary ? 'Re-draft' : p.batch == null ? 'Draft Plan & Issues' : 'Re-draft Plan & Issues';
+    const label = !primary ? 'Re-draft' : p.batch == null ? 'Draft plan & issues' : 'Re-draft plan & issues';
     const why = draftWhy(p) || (window.CT_SHELL.planAtCap(p) ? 'This plan reached its cap.' : busy ? 'Working…' : '');
     return { primary, label, why };
   }
   function el(h, ctx, api) {
     const { plan, dr, role } = api, ct = window.CT_SHELL;
     const box = h('aside', 'drawer plan-review'), head = h('div', 'plan-review-head'), title = h('div');
-    title.append(h('div', 'eyebrow', 'OPTIONAL SECOND OPINION'), h('h2', null, 'Review Plan with Another Model'));
+    title.append(h('div', 'eyebrow', 'Optional second opinion'), h('h2', null, 'Review plan with another model'));
     head.append(title, api.button(h, 'Close', 'btn btn-sm', 'plan-review-close', false, api.dismiss));
     const menus = h('div', 'drawer-selects');
     box.append(head, h('p', 'board-from', 'Pick any CLI, model, and effort to inspect the plan for gaps before filing or updating the GitHub issue. Totally optional.'), menus);
@@ -252,7 +252,7 @@
     }
     const sent = ct.planSeatSent(seat, role, 'Reviewer', 'review');
     const blocked = reviewWhy(plan) || sent.error || (!capOf(plan) && 'No reviewer seats available.');
-    const runBtn = api.button(h, 'Run Optional Review', 'btn btn-primary', 'btn-run-rev', api.busy || Boolean(blocked) || ct.planAtCap(plan),
+    const runBtn = api.button(h, 'Run optional review', 'btn btn-primary', 'btn-run-rev', api.busy || Boolean(blocked) || ct.planAtCap(plan),
       () => api.review({ rev: plan.planRev, seats: [{ ...sent.seat, lens: 'general' }] }));
     runBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, plan, seat, 'review'));
     box.append(runBtn);
@@ -263,7 +263,7 @@
     return box;
   }
   function severityEl(h, severity) {
-    const badge = h('span', 'sh-p sev', severity);
+    const badge = h('span', 'sh-p sev', { P0: 'P0 · Blocker', P1: 'P1 · High' }[severity] || severity);
     if (severity === 'P0' || severity === 'P1') badge.classList.add('is-high');
     if (severity === 'P2') badge.classList.add('is-warn');
     return badge;
@@ -303,6 +303,26 @@
     } else row.append(api.button(h, 'Open review', 'btn btn-sm', 'plan-review-open', false, api.review));
     return row;
   }
+  function addTaskLinks(h, ctx, api, card, ids) {
+    if (!ids.length) return;
+    const links = h('div', 'plan-bar-row');
+    for (const id of ids) {
+      const link = h('a', null, 'Task ' + id.slice('task-'.length));
+      link.href = '#' + id;
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        api.dismiss();
+        ctx.focusInto(document.getElementById(id));
+      });
+      links.append(link);
+    }
+    card.append(links);
+    const mark = (on) => ids.forEach((id) => document.getElementById(id)?.classList.toggle('highlighted', on));
+    card.addEventListener('mouseenter', () => mark(true));
+    card.addEventListener('mouseleave', () => mark(card.contains(document.activeElement)));
+    card.addEventListener('focusin', () => mark(true));
+    card.addEventListener('focusout', (event) => mark(card.contains(event.relatedTarget) || card.matches(':hover')));
+  }
   function findingCardEl(h, ctx, api, fill, round, decidable, selSet, issues, f) {
     const card = h('div', 'finding'), top = h('div', 'plan-review-head'), lead = h('div', 'plan-review-lead');
     card.dataset.finding = f.id;
@@ -324,10 +344,7 @@
     const detail = window.PLAN_MD.el(h, f.detail);
     detail.classList.add('board-from');
     card.append(top, detail);
-    const ids = tasksOf(f, issues);
-    const mark = (on) => ids.forEach((id) => document.getElementById(id)?.classList.toggle('highlighted', on));
-    card.addEventListener('mouseenter', () => mark(true));
-    card.addEventListener('mouseleave', () => mark(false));
+    addTaskLinks(h, ctx, api, card, tasksOf(f, issues));
     if (f.disposition) {
       const state = { accept: 'Accepted', decline: 'Dismissed', defer: 'Deferred' }[f.disposition.state];
       card.classList.add(state.toLowerCase());
@@ -454,7 +471,8 @@
     if (sticky) results.append(sticky);
     const cards = h('div');
     cards.id = 'drawer-findings';
-    cards.append(...round.findings.map((f) => findingCardEl(h, ctx, api, fill, round, decidable, selSet, issues, f)));
+    const ordered = round.findings.slice().sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity));
+    cards.append(...ordered.map((f) => findingCardEl(h, ctx, api, fill, round, decidable, selSet, issues, f)));
     results.append(cards);
     return results;
   }

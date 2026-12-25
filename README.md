@@ -69,7 +69,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Plan.** Manage saved plans, attach or paste screenshots by drag-and-drop, or load a GitHub issue to refine. Compare visual decisions in sandboxed HTML, CSS and SVG previews. Revise drafts with inline Modify Plan chat, run an optional slide-over second-model Review Drawer, and file 1 to 40 held issues.
+**Plan.** Manage saved plans, paste or drop screenshots, or load a GitHub issue to refine. Compare options in sandboxed HTML, CSS and SVG previews. Use **Revise** to request changes. You can ask another model to review the draft before you file 1 to 40 held issues.
 
 [Docs](docs/board.md#control-tower-v2)
 
@@ -209,21 +209,21 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 </td>
 <td width="50%">
 
-<img src="docs/features/plan-list.png" alt="1. Brief on the Plan tab: planner CLI and model bar, New Idea and Load GitHub Issue composer with screenshot drop bar, Active, Archived and Trash filters and saved plan cards." width="100%">
+<img src="docs/features/plan-list.png" alt="1. Brief on the Plan tab with New idea and Load GitHub issue, planner and model controls, a screenshot drop area and saved plans filtered by Active, Archived or Trash." width="100%">
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="middle">
 
-**Plan draft and second-model review.** Read the generated plan and attached reference screenshots in 3. Draft & Review. Revise the draft in inline Modify Plan chat, or open the slide-over Review Drawer for a second model's findings. Open 4. Preflight & File to check the batch before you file 1 to 40 held issues.
+**Plan draft and review.** Open **3. Draft & review** to read the draft and see its screenshots. Enter changes in **Revise** or click **Review with another model** to see findings in the review drawer. Open **4. Preflight & file** to check the draft before you file 1 to 40 held issues.
 
 [Docs](docs/board.md#control-tower-v2)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/plan-doc.png" alt="3. Draft & Review on the Plan tab showing the saved plan draft, inline Modify Plan chat, the slide-over second-model Review Drawer and held issue filing." width="100%">
+<img src="docs/features/plan-doc.png" alt="3. Draft & review on the Plan tab with the saved draft, the Revise field, the review drawer and controls for filing held issues." width="100%">
 
 </td>
 </tr>
@@ -493,7 +493,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 
 - **Foreman.** Interactive hooks and plugins run one Foreman per project across Claude Code, Codex, OpenCode and Antigravity. You can use desktop alerts, `/conveyor-belt:away`, `/conveyor-belt:auto` and standing approvals.
 - **The Board.** A local HTTPS app streams live updates for local or SSH projects across Terminal (first when enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
-- **Plan workspace.** Manage saved plans, paste or drop screenshots, or load a GitHub issue to refine. Compare visual decisions in sandboxed previews, revise drafts in inline Modify Plan chat, run the slide-over Review Drawer and file 1 to 40 held issues.
+- **Plan workspace.** Manage saved plans, paste or drop screenshots, or load a GitHub issue to refine. Compare options in sandboxed previews. Use **Revise** to request changes, ask another model for a review and file 1 to 40 held issues.
 - **Needs You Command Deck and Autopilot.** Triage blocked cards, questions, pushes, dependencies and held intake across five tabs. Run Safe Recommended batches, use `Custom…` or `Always do this`, and open the slide-over Autopilot Log & Rulings drawer.
 - **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.
 - **Pulse.** Open Pulse from the desktop top-bar [Open Pulse](docs/board.md#pulse) icon, at `/pulse` or `/pulse.html`, or with `/pulse` in Claude Code. Claude Desktop also has a [Conveyor card](docs/units.md#in-claude-desktop). Watch Build Matrix `(n of m)` split parts and press `Merge PR` beside Push.

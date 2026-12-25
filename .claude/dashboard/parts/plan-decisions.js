@@ -93,9 +93,9 @@
     }, []);
   }
   function nextAction(p, next, busy) {
-    if (next) return { label: 'Next Decision →', draft: false };
+    if (next) return { label: 'Next decision →', draft: false };
     const draft = Boolean(obj(p) && p.batch == null && !window.PLAN_REVIEW.draftAction(p, busy, 0, p.filing).why);
-    return { label: draft ? 'Draft Plan →' : 'View Plan →', draft };
+    return { label: draft ? 'Draft plan →' : 'View plan →', draft };
   }
   // The change to decision d's option set to s: true when it changed (marks an existing draft or review stale).
   function custom(st, d, s, p) {
@@ -354,7 +354,7 @@ ${bodyCss}
       const zoomBtn = h('button', 'btn btn-xs opt-zoom', 'Full size');
       zoomBtn.type = 'button';
       zoomBtn.id = 'plan-opt-zoom-' + o.id;
-      zoomBtn.setAttribute('aria-label', `View Option ${o.id} preview full size`);
+      zoomBtn.setAttribute('aria-label', `View option ${o.id} preview full size`);
       zoomBtn.setAttribute('aria-haspopup', 'dialog');
       zoomBtn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -429,7 +429,7 @@ ${bodyCss}
   }
   function quickPick(h, api, d, o, chosen) {
     const pick = api.button(h, o.id, 'qp-btn', 'quick-' + o.id, api.busy, () => api.pick(d.id, o.id));
-    pick.title = 'Choose Option ' + o.id;
+    pick.title = 'Choose option ' + o.id;
     pick.setAttribute('aria-pressed', String(o.id === chosen));
     return pick;
   }
@@ -437,11 +437,10 @@ ${bodyCss}
     const dock = h('div', 'float-dock');
     const f = h('input', 'field plan-dec-custom');
     f.id = 'plan-dec-custom'; f.maxLength = 800; f.value = customOf(st, d);
-    f.placeholder = 'Request a tweak to this decision, e.g. "Option A, but keep the label compact"...';
-    f.setAttribute('aria-label', 'Request a tweak to this decision');
+    f.placeholder = 'For example, use option A with a shorter label.';
     const apply = api.button(h, 'Send note', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
       () => api.turn(`Customize decision ${d.id}${chosen ? ', Option ' + chosen : ''}: ${f.value.trim()}`, 'Send note', { [d.id]: f.value }));
-    apply.title = 'Send a paid planner turn to tweak this decision. Works with or without a pick (Cmd+Enter or Ctrl+Enter).';
+    apply.title = 'Send the note with or without a choice (Cmd+Enter or Ctrl+Enter). This starts a paid run.';
     apply.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     f.addEventListener('input', () => {
       apply.disabled = api.busy || !f.value.trim();
@@ -560,7 +559,7 @@ ${bodyCss}
     const recPicks = recommendedPicks(list, st);
     if (recPicks.length) {
       const headActs = h('div', 'plan-dec-head-acts');
-      const recBtn = api.button(h, 'Pick all Recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended());
+      const recBtn = api.button(h, 'Pick all recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended());
       recBtn.title = `Pick the recommended option on ${recPicks.length} undecided decision${recPicks.length === 1 ? '' : 's'}.`;
       headActs.append(recBtn);
       line.append(headActs);
@@ -577,7 +576,7 @@ ${bodyCss}
       const compare = h('div', 'compare-wrap');
       compare.dataset.choice = grid.dataset.choice;
       compare.append(table(h, ctx, d, chosen));
-      main.append(h('h2', null, 'How They Compare'), compare);
+      main.append(h('h2', null, 'How they compare'), compare);
     }
     main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footerEl(h, ctx, d, st, list, bad, chosen, api));
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);

@@ -165,7 +165,7 @@ test('Decisions rereads each pick and clear, focuses questions and keeps unsent 
   focus('#1 How long should a filter last?', 0);
   await save('Option A Only this tab Recommended Clears when the tab closes. Watch out for No shared settings.', 0, 'A');
   assert.ok($(w, '#plan-send-choices').disabled);
-  focus('Next Decision →', 1);
+  focus('Next decision →', 1);
   const menu = 'Option B In a menu Leaves room for more cards. Watch out for A filter can be easy to miss.';
   await save(menu, 1, 'B');
   const f = $(w, '#plan-dec-custom');
@@ -206,7 +206,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     assert.equal($(w, '#plan-question').textContent, title);
     assert.equal($(w, '.eyebrow').textContent, `DECISION ${i + 1} OF 5`);
   });
-  click('View Plan →');
+  click('View plan →');
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
   click('#3 ' + titles[2]);
@@ -245,7 +245,7 @@ test('Quick picks target the visible decision and planner steps replace stale pr
     assert.equal($(w, '.cmp-table td:last-child').textContent, label + ids.at(-1));
   }
   assert.ok($(w, '#plan-more').disabled);
-  click('Next Decision →');
+  click('Next decision →');
   assert.equal($(w, '#plan-question').textContent, titles[3]);
 });
 
@@ -691,7 +691,7 @@ test('Full size preview button opens a sandboxed modal without picking, blocks s
   const zoomA = $(w, '#plan-opt-zoom-A');
   assert.ok(zoomA && !zoomA.disabled, 'visualHtml option renders enabled #plan-opt-zoom-A');
   assert.equal(zoomA.textContent, 'Full size');
-  assert.equal(zoomA.getAttribute('aria-label'), 'View Option A preview full size');
+  assert.equal(zoomA.getAttribute('aria-label'), 'View option A preview full size');
   assert.equal(zoomA.getAttribute('aria-haspopup'), 'dialog');
   assert.equal(preA.getAttribute('aria-hidden'), null, 'wrapper with interactive button is not aria-hidden');
   assert.equal(frameA.getAttribute('aria-hidden'), 'true', 'card iframe itself is aria-hidden');

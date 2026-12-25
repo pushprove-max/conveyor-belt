@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// 1. Brief, 2. Decisions, 3. Draft & Review and 4. Preflight & File share a project draft and a polling timer.
+// 1. Brief, 2. Decisions, 3. Draft & review and 4. Preflight & file share a project draft and a polling timer.
 (() => {
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
@@ -177,7 +177,7 @@
   // The plan an action is armed on, in words: a resume's own plan, a start's newest plan.
   function revWords(list, id) {
     const p = (Array.isArray(list) ? list : []).find((x) => x && typeof x === 'object' && (id ? x.id === id : true));
-    return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
+    return p ? `plan ${p.id} at revision ${p.planRev}` : 'no plan yet';
   }
   // The host checks both the revision and the exact run or round after the Board's last read.
   function armOn(act, p, label, body = {}, more = {}) {
@@ -522,7 +522,7 @@
           if (kept) return res.ok && latest;
           const why = r.failed ? `The Board could not read the plans again, so it kept no answer of the preflight (${r.failed}).`
             : now === rev ? 'The plan or review changed while Preflight ran. Run it again.'
-            : `The plan changed from rev ${rev} to rev ${now} while Preflight ran, so its answer is not kept: run it again.`;
+            : `Revision ${rev} is no longer current. Check the plan and run Preflight again.`;
           dr.note = { word: res.ok ? 'not kept' : 'refused', tone: res.ok ? 'warn' : 'bad', text: `${why} Preflight said: ${text}` };
         });
       }), (e) => { st.pre = null; dr.note = { word: 'not sent', tone: 'bad', text: `The Board could not reach the server: ${(e && e.message) || e}` }; })
@@ -570,7 +570,7 @@
     const target = id ? view : view.target;
     return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf('builder', target.d), view: target, select, paint });
   }
-  // Start Planning runs the same revision check as confirmed actions.
+  // Start planning runs the same revision check as confirmed actions.
   function start() {
     const dr = draftOf(view.repo), { repo, d, r, problem } = view.target;
     window.PLAN_START.armStart({ targetRepo: repo, dr, role: roleOf('builder', d), r, problem, paint, confirm });
@@ -687,12 +687,12 @@
   function armProblem(dr, a, r) {
     if (r.failed) return `The Board could not read the plans again, so it sent nothing: ${r.failed}`;
     if (r.readOnly) return 'Read only. An admin can change plans.';
-    if (!CT().planArmedLive(a, r.list)) return `The plan changed since you armed "${a.label}" (now ${revWords(r.list, a.id)}). Arm it again.`;
+    if (!CT().planArmedLive(a, r.list)) return `The plan changed. Check the updated plan and confirm again. You chose “${a.label}” (${revWords(r.list, a.id)}).`;
     if (a.act === 'file') {
       const plan = CT().planInView(r.list, a.id);
       const gate = window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, a.id), a.body, Boolean(r.noRelease));
-      if (!gate.ok) return `File is no longer armed: ${gate.why}`;
-      if (a.body.queue === true && r.noRelease) return `File and queue is no longer armed: ${gate.queueWhy}`;
+      if (!gate.ok) return `Cannot file issues. ${gate.why}`;
+      if (a.body.queue === true && r.noRelease) return `Cannot file and queue issues. ${gate.queueWhy}`;
     }
   }
   function dropStaleArm(dr, r) {

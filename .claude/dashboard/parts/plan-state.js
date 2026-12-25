@@ -96,8 +96,8 @@
     const steps = [
       { id: 'plan-back', label: '1. Brief', stage: 'list', off: false },
       { id: 'plan-stage-2', label: `2. Decisions (${done}/${list.length})`, stage: 2, off: !plan },
-      { id: 'plan-document', label: '3. Draft & Review', stage: 'document', off: !plan },
-      { id: 'plan-file-step', label: '4. Preflight & File', stage: 'file', off: !hasDraft,
+      { id: 'plan-document', label: '3. Draft & review', stage: 'document', off: !plan },
+      { id: 'plan-file-step', label: '4. Preflight & file', stage: 'file', off: !hasDraft,
         title: plan && !hasDraft ? 'Draft the plan first to run preflight and file issues.' : '' },
     ];
     return { cur, doneStep: stepDone(plan, list, done), steps };
