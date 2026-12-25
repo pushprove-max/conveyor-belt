@@ -670,10 +670,10 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
 }
 ovlbatch() {
   local all n belt bc bk r c q qc qa nq=() k=${4:-1} o=$3 MAINRED=${MAINRED:-} rd='' answer SERVER_US
-  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} back='[]' keep=null
+  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} back='[]' retryids='' keep=null
   local OVL_COVER OVLANS OVLARGS=() waited=() active
   OVL=$1 OVLREL=- OVLN='' OVLCARDS='' OVLQ=''
-  : "$back" "$keep" # pickbacks and pickrequest share these inputs.
+  : "$back" "$keep" "$retryids" # pickbacks sets back and retryids. Only pick needs retryids for the start.
   : "$OVLCARDS" "$OVLQ" # Shell outputs read by tcready() in testaction.sh and turnpick() in run.sh.
   [ "$(pauselift "$3")" = "$3" ] || MAINRED='' # a pause a red release lifts starts no main-red fix card, as in pick() (pickstate(), lib/relfix.sh): no lane is kept for one
   [ -n "$1" ] || return 0

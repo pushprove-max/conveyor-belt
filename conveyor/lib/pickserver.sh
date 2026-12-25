@@ -64,13 +64,15 @@ pickentries() { # Read parent and remote dependencies before taking the records 
   pickfarrows=$(tcfar "$pickentries" "$have") || return 1
 }
 pickbacks() {
-  local have free retryids
+  local have free
   have=$(stdb ask issue cards 0 && echo && pickended) || return 1
   free=$have retryids=''
   [ -n "$ONLY" ] || retryids=$(tcfirst "$pickentries" "$have" "$keep") || return 1
   [ -n "${PAUSEONLY:-}" ] || free=$(partfree "$pickentries" "$have" look) || return 1
+  # By card, not line by line: with the ended list each side is over 40,000 lines, and a list minus a list took 100 s a pick.
   back=$(jq -cn --arg ids "$retryids" --slurpfile before <(printf '%s' "$have") --slurpfile after <(printf '%s' "$free") \
-    '[$ids | splits("\n") | select(length > 0)] + (($before | map(.card)) - ($after | map(.card))) | unique') || return 1
+    '[$ids | splits("\n") | select(length > 0)] + (($after | map(.card | strings | {key: ., value: true}) | from_entries) as $kept
+      | $before | map(.card | strings) | unique | map(select($kept[.] == null))) | unique') || return 1
 }
 tcfar() {
   local rec=$1 have=$2
@@ -80,11 +82,19 @@ tcfar() {
 }
 
 pickholds() { adopt "$1" "${2:-}" && rehold "$1" "${3:-}"; } # <open issues json> [<the control record the loop's turn read before them>] [put]
+# The records a pick's choice is made from, as they are now. A running card logs a line every few seconds, and the reader
+# writes the issue list anew each minute: with the file keys of both, a pick that took 20 s was given up nearly each
+# time while cards ran. So only the card lines that can change the choice count (by a line's own step, not one nested
+# in it), and the issue list by its content.
+PICKINERT='^\{"card":"[^"]*","issue":[0-9]+,"step":"((lint|test|review|judge|fix|rebase|fit|build|brief|worktree|deps|proof|relnotes)"|start",.*"of":"(lint|test|review|fix|rebase|fit|build|land)")'
 pickstamp() {
   local f
-  for f in "$STATE" "$RETRIED" "$ENDED" "$TACARDS" "$MAINRED" "$CARDS/release/run.json" "$ISSUES"; do
+  for f in "$RETRIED" "$ENDED" "$TACARDS" "$MAINRED" "$CARDS/release/run.json"; do
     [ ! -e "$f" ] || p_filekey "$f" || return 1
   done
+  [ ! -e "$STATE" ] || { grep -vE "$PICKINERT" "$STATE" || [ $? = 1 ]; } | cksum || return 1
+  # Each read gives every issue a new readAt (openissues(), lib/issues.sh), so it is left out, as pickinputs() does.
+  [ ! -e "$ISSUES" ] || jq -c 'map(del(.readAt))' "$ISSUES" | cksum
 }
 
 pickquery() { # <issues> <mode> <control>
@@ -109,7 +119,7 @@ picklocked() {
 pick() { # [mode] [guard percent] [issues] [control at the guard reading]
   local issues=${3:-} c s k answer stamp SERVER_US PICKMODE RELONLY PAUSEONLY='' MAINRED=${MAINRED:-}
   local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} notes='' keep=null
-  local back='[]' result=''
+  local back='[]' retryids='' result=''
   : >> "$STATE" || return 1
   check && c=$(ctl) || return 1
   if [ -n "$issues" ]; then
@@ -164,7 +174,7 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
 }
 
 pickstart() { # The server chose one card. A changed input defers the start to a fresh question.
-  local current keys choice n kind again card f l lock rec i LANEOF='' BEYOND=''
+  local current keys choice n kind again card f l lock rec i old LANEOF='' BEYOND=''
   check && current=$(ctl) && keys=$(pickstamp) || return 1
   [ "$current" = "$original" ] && [ "$keys" = "$stamp" ] || { echo wait; return 0; }
   [ -z "$2" ] || [ "$current" = "$2" ] || [ "$(acctkey "$current")" = "$(acctkey "$2")" ] || { echo wait; return 0; }
@@ -186,6 +196,17 @@ pickstart() { # The server chose one card. A changed input defers the start to a
     [ "$keys" = "$stamp" ] || { exec {lock}>&-; echo wait; return 0; }
     rec=$(jq -ce '.cards | arrays' "$TACARDS") && i=$(jq -er --arg id "$n" "$PICKENTRIES | "'to_entries[] | select(.value.id == $id and (.value.held | not)) | .key' <<<"$rec") ||
       { exec {lock}>&-; echo wait; return 0; }
+    if [ "$back" != '[]' ]; then
+      old=$(jq -r --argjson i "$i" --argjson back "$back" '.[$i].card | strings | select(IN($back[]))' <<<"$rec") ||
+        { exec {lock}>&-; return 1; }
+      if [ -n "$old" ]; then
+        # Give back the chosen card while its entry still names it. A branch retry can refresh the entry.
+        if [[ $'\n'$retryids$'\n' == *$'\n'"$old"$'\n'* ]]; then tcretry "$old"
+        else TACARDSHELD=1 DEPBACK=1 retry "$old" >/dev/null && partfreed "$old"; fi ||
+          { exec {lock}>&-; echo "conveyor: could not give back card $old for the pick" >&2; return 1; }
+        rec=$(jq -ce '.cards | arrays' "$TACARDS") || { exec {lock}>&-; return 1; }
+      fi
+    fi
     tctake "$rec" "$i" "$kind" "$lock"; return
   fi
   pickjudged "$n" "$skipOverlap" || { echo wait; return 0; }

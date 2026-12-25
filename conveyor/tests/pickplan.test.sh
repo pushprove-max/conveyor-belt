@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppcards(), ppgh(), ppturn(), ppcount()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branchretry.sh" # brsetup(), brnext()
 
 # Bug it catches: the pick read GitHub under the card records' lock (testpick()'s farstates() and tcparents()), so
 # every card's record write waited on GitHub. Here the plan's read of other/repo#5 takes 5 s (the slow GitHub the
@@ -259,9 +260,7 @@ t_pickplanshut() {
 
 # Bug it catches: testpick() gives a card with no GitHub issue blocked the first time back (retry(), which moves its
 # lines out of the card records) only under the records' lock, and the plan reads outside it, so the card was never
-# given back. Here cA's card is blocked once: the plan reads it as given back, the commit picks its entry under a new
-# card, and the give-backs after it move cA's lines to the retried file, on the same turn (a `run` ends on a turn
-# that starts nothing).
+# given back. The commit must move cA's lines to the retried file and pick its entry on the same turn.
 t_pickplanback() {
   setup '[]'
   printf '%s\n' 'cA 2026-11-01T00:00:01Z' | ppcards
@@ -273,9 +272,21 @@ t_pickplanback() {
     turnpick; echo "turn: $?"; echo "cA lines left: $(stdb ask card cA | wc -l)"; wait'
   local out; out=$(cat "$T/$CASE/run.out")
   grep -q '^cA lines left: 0$' <<<"$out" && grep -q '"card":"cA","issue":0,"step":"blocked"' "$ST/retried.jsonl" \
-    || fail "cA, blocked the first time, was not given back after the pick: $out"
+    || fail "cA, blocked the first time, was not given back by the pick: $out"
   grep -q '^turn: 0$' <<<"$out" && [ "$(jq -c '[.cards[] | [.id, (.card != "cA"), .was]]' "$ST/testactions/cards.json")" = '[["cA",true,["cA"]]]' ] \
     || fail "the turn that gave cA back did not pick its entry under a new card: $(jq -c . "$ST/testactions/cards.json"): $out"
+}
+
+# Bug it catches: replacing the blocked part before retry succeeds loses the patch the next build needs.
+t_pickplankept() {
+  brsetup keep part
+  fx_in 'retry() { return 1; }; pick "" "" "[]"'
+  [ "$RC" != 0 ] && jq -e --arg c "$BRC" 'any(.cards[]; .card == $c)' "$ST/testactions/cards.json" >/dev/null \
+    || fail "a failed retry replaced the blocked card $BRC of $PART: $(cat "$T/$CASE/run.out")"
+  brnext
+  jq -se --arg c "$BRC" 'map(select(.card == $c)) | any(.step == "picked") and any(.step == "blocked" and (.retriedWhy | length) > 0)' "$ST/retried.jsonl" >/dev/null \
+    && grep -Fxq "session $BRC kept" "$T/$CASE/run.out" \
+    || fail "the next pick did not give back $BRC with its reason and resume its kept patch: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the commit read a card blocked the first time as given back while its process was still ending,
@@ -385,9 +396,8 @@ t_pickplanshutback() {
 }
 
 # Bugs it catches: the pick for the slot beyond the cap (BEYOND: a Tests page card of a red file) ran whole under the
-# records' lock, its GitHub reads (farstates()) too, and gave a card blocked the first time back (retry()) before its
-# own picked line, under that lock. Here cF's read of other/repo#5 waits: the lock must be free meanwhile; then cA,
-# blocked once, is picked again under a new card, and its lines move out after that picked line. Both cards are a
+# records' lock, its GitHub reads (farstates()) too. Here cF's read of other/repo#5 waits: the lock must be free
+# meanwhile. The pick must give cA back before it writes the new picked line. Both cards are a
 # Foreman session's (foreman), as the slot beyond the cap takes no other (testpick(), lib/testaction.sh).
 t_pickplanred() {
   setup '[]'
@@ -401,8 +411,8 @@ t_pickplanred() {
   grep -q '^lock: free$' <<<"$out" || fail "the records' lock was held while the beyond-cap pick read other/repo#5 from GitHub: $out"
   [ "$(cat "$T/$CASE/started" 2>&1)" = 0 ] && [ "$(jq -c '.cards[] | select(.id == "cA") | [(.card != "cA"), .was]' "$ST/testactions/cards.json")" = '[true,["cA"]]' ] \
     || fail "cA, blocked once, was not picked again under a new card by the beyond-cap pick: $(jq -c . "$ST/testactions/cards.json"): $out"
-  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 2 ] && [ "$(jq -s '[.[] | select(.card == "cA")] | length' "$ST/cards.jsonl")" = 0 ] \
-    || fail "cA's lines did not move out after the new card's picked line (picked lines at its retry: $(cat "$T/$CASE/atretry" 2>&1)): $out"
+  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 1 ] && [ "$(jq -s '[.[] | select(.card == "cA")] | length' "$ST/cards.jsonl")" = 0 ] \
+    || fail "cA's lines did not move out before the new card's picked line (picked lines at its retry: $(cat "$T/$CASE/atretry" 2>&1)): $out"
 }
 
 # Bug it catches: the pick's give-backs ran after every commit that could take a card with no GitHub issue, also the
@@ -441,9 +451,8 @@ t_pickplanpausesaved() {
   [ "$(jq -c '[.mode, .now]' "$ST/control.json")" = '["pause",[]]' ] || fail "the pick's write of the control record undid the pause saved after its read, or kept #7 in now: $(jq -c '[.mode, .now]' "$ST/control.json"): $out"
 }
 
-# Bug it catches: the paused pick (pick(), lib/pickserver.sh) ran whole under the records' lock and gave the notes
-# card, blocked on its first build, back (retry()) before its new picked line. Here the release waits on notes card cN,
-# blocked once: the split pick takes cN's entry again, and cN's lines move out after the new picked line. cN is an id
+# Bug it catches: the paused pick replaced the blocked notes card before giving it back. The release waits on cN,
+# blocked once. Its lines must move out before the new picked line. cN is an id
 # of a card's shape (CARDIDRE, lib/control.sh), as pausenotes() reads only such an id.
 t_pickplanpause() {
   local cN=c20261130T035131-r-0
@@ -455,8 +464,8 @@ t_pickplanpause() {
   local out; out=$(cat "$T/$CASE/run.out")
   [ "$(jq -c --arg n "$cN" '.cards[] | [(.card != $n), .was == [$n]]' "$ST/testactions/cards.json")" = '[true,true]' ] \
     || fail "paused, the notes card cN, blocked once, was not picked again under a new card: $(jq -c . "$ST/testactions/cards.json"): $out"
-  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 2 ] && [ "$(jq -s --arg n "$cN" '[.[] | select(.card == $n)] | length' "$ST/cards.jsonl")" = 0 ] \
-    || fail "cN's lines did not move out after the new card's picked line (picked lines at its retry: $(cat "$T/$CASE/atretry" 2>&1)): $out"
+  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 1 ] && [ "$(jq -s --arg n "$cN" '[.[] | select(.card == $n)] | length' "$ST/cards.jsonl")" = 0 ] \
+    || fail "cN's lines did not move out before the new card's picked line (picked lines at its retry: $(cat "$T/$CASE/atretry" 2>&1)): $out"
 }
 
 # Bug it catches: a paused belt (`control pause`) picked no fix of a failed release, a card with no GitHub issue or a
@@ -492,7 +501,7 @@ t_pickplanpausefix() {
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
   loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
   heldline cB 9 1
-  sleep 60 & local b=$! # sleep: a live process stands in for cB on lane 1 (lanestaken() asks kill -0); it is killed, not waited on
+  sleep 60 & local b=$! # sleep: a live cB keeps lane 1 held for assignments(); it is killed, not waited on
   fx_in "$PPTURN"'turnask > /dev/null 2>&1; echo "asked: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}")"; cardrun() { :; }; mine['"$b"']="cB 9"
     CONVEYOR_OVERLAP_CMD=$(asknone) building=1 red="" turnpick; wait; for h in "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
   kill "$b"

@@ -221,8 +221,6 @@ def answer(folder, cache, args, data, unknown):
         processes(cards, q)
     elif q == "filingopen":
         print(views.enc(filingopen(cards.get(a[0], ()))))
-    elif q == "lanestaken":
-        print(views.enc(sorted(taken(cards, a))))
     elif q in ("owed", "checkheld"):
         pushes(q, lines, a)
     elif q in ("urgent", "redfix"):
@@ -259,7 +257,7 @@ def run(folder, args, data=b""):
         if args and args[-1].startswith("--unknown="):
             unknown = args[-1].split("=", 1)[1]
             args = args[:-1]
-        valid = q == "lanestaken" or ARITY.get(q) == len(args) - 1
+        valid = ARITY.get(q) == len(args) - 1
     if not valid:
         print("records: expected a card question or a source and card ID", file=sys.stderr)
         return 2

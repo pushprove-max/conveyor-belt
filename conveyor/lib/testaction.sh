@@ -281,7 +281,9 @@ tcfree() { # <the record's cards json>
 # to was, so the new card starts from its kept work (resumeplan(), lib/card.sh). First, a card blocked the first time
 # is given back so, with no one asked (TCRETRY, lib/partwait.sh, on its blocked line; TACARDSHELD tells retry() this holds TACARDS.lock); blocked again, it stays blocked, for the owner in
 # Needs you (a card blocked only waiting on a shut sibling, in its entry's depBlocks, lib/partwait.sh, was no try). Not one stopped for the owner's yes, nor one whose session asks the owner or waits for the owner's decision (ASKSOWNER, NEEDSOWNER: ownerwait(), lib/donewhen.sh): each waits on the owner, not on a second try. With the records of
-# issue 0 unread, nothing is retried, nor outside the records' lock (LOCKHELD unset), as retry() rewrites the card records and a line another card adds meanwhile would be lost. A probe reads cards due for retry as given back. The loop uses pickbacks() for that reading and tcback() to move their lines after the pick.
+# issue 0 unread, nothing is retried, nor outside the records' lock (LOCKHELD unset), as retry() rewrites the card records and a line another card adds meanwhile would be lost. A probe reads cards due for retry as given back.
+# The loop uses pickbacks() for that reading. pickstart() gives back the chosen card before starting its replacement.
+# After the pick, tcback() gives back the other cards due for retry.
 # A run limited by --only (ONLY, a json list of issues) takes only the cards that follow up one of them (parent: a review follow-up
 # or a split part), as it takes their issues': an issue it names grows to its GitHub parts (an open parent's, and each open issue whose umbrella it is) and the follow-ups of its cards, as
 # upnext() grows it (upnext.py), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part

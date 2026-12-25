@@ -14,6 +14,23 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
 
+# A replacement used to put the switch and deletion in one card. Check the prompt and the wait on the switch card.
+t_splitreplace() {
+  local answer p
+  answer=$(jq -c '.slices[0].title = "Move all callers to the new reader" | .slices[0].doneWhen = ["Only the new reader runs"]
+    | .slices[1].title = "Remove the old reader and its tests" | .slices[1].doneWhen = ["The old reader is gone"]' <<<"$SPLIT2")
+  slices on "$answer" "[$(big 7 | jq -c '.body |= sub("first\n- second\n- third"; "Move all callers\n- Only the new reader runs\n- Remove the old reader and its tests")')]"
+  jq -c '.rules.splitissues = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the rule could not be set"
+  fx_in 'splitcheck c1-7 7'
+  p=$(tr '\n' ' ' < "$STUB/prompt")
+  [[ $p == *'fits in one slice under that limit'*'move all callers to the new code in one slice'*'Only the new code runs as soon as that slice lands'*'no callers and no fallback'* ]] &&
+    [[ $p == *'A later slice must depend on the first and remove'*'the old code and its tests'*'later slice the Done-when items about the old code'* ]] ||
+    fail "splitcheck did not tell the judge when to separate the switch and deletion or which slice covers removal"
+  [ "$RC" = 1 ] && jq -e --argjson answer "$answer" '.cards | map(.title) == ($answer.slices | map(.title))
+    and (.[0].id as $id | .[1].body | split("\n") | index("Depends on: \($id)"))' "$ST/testactions/cards.json" >/dev/null ||
+    fail "splitcheck did not make the removal card wait for the switch card (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A slice that needs live approval cannot meet its Done-when items in Build.
 t_splitpostbuild() {
   local prompt

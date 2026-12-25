@@ -68,3 +68,69 @@ t_landrecoverfix() {
   [ "$RC" = 0 ] && [ -s "$STUB/retry" ] && grep -qx "next 1" "$T/$CASE/run.out" && [ ! -e "$FXWT.ready" ] \
     || fail "ready file lost on retry or kept across review restart (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+landmovedfailure() { # <second verdict or empty for a failed read> <expected steps> [clash]
+  ckpt ready_to_land
+  [ -z "${3:-}" ] || touch "$STUB/clash"
+  printf '%s\n' "$1" > "$STUB/verdict"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'cd "$R" || exit 9
+    c=c7 n=7 wt=$FXWT br="" issue=$(jq -c ".[0]" "$STUB/issues.json") sprompt="" me=$BASHPID
+    go=end docpass="" tmain="" tfix="" fixed=0 voids=0 repaired="" mainsec=0 waitsec=0 parsecheck=""
+    lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; treecheck() { :; }
+    voidrun() { return 1; }; failline() { echo "{}"; }; testrulespass() { :; }
+    onmain() {
+      [ "$(git -C "$wt" rev-parse HEAD)" = "$(git rev-parse main)" ] &&
+        grep -qx two "$wt/a.txt" && echo "$1" >> "$STUB/steps"
+    }
+    tests() {
+      if [ -e "$STUB/clash" ]; then
+        echo moved >> a.txt && git commit -qam moved || exit 10
+      elif [ -e moved ]; then onmain retry; exit $?
+      else echo moved > moved && git add moved && git commit -qm moved || exit 10
+      fi
+      echo "original output" > "$wt.test"
+      return 1
+    }
+    testfails() { echo "{\"files\":[{\"file\":\"a.test\",\"cases\":[{\"line\":\"one\"},{\"line\":\"two\"}]}],\"notRun\":[\"b.test\"]}"; }
+    verdicts() {
+      local v; v=$(cat "$STUB/verdict")
+      [ -n "$v" ] || return 1
+      echo "{\"verdicts\":[{\"case\":\"a.test: one\",\"verdict\":\"main\"},{\"case\":\"a.test: two\",\"verdict\":\"$v\"}]}"
+    }
+    session() {
+      if [ -e "$STUB/clash" ]; then
+        echo "${4:-$3}" >> "$STUB/steps"
+        if [ "$3" = fix ]; then git -C "$wt" show HEAD:a.txt > "$wt/a.txt" && echo two >> "$wt/a.txt"; fi
+      else onmain "$4" || return 1
+      fi
+      echo "$2" > "$STUB/prompt" && echo "{}"
+    }
+    mutsession() { echo "{}"; }; checked() { return 0; }
+    cardlanding
+    if [ -e "$STUB/clash" ]; then
+      [ "$go" = next ] && [ "$tmain" = 1 ] || exit 11
+      cardlanding
+    fi'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/steps" 2>&1)" = "$2" ] \
+    || fail "expected $2 on the fitted change after verdict '$1' (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A single card failure must reach the fix on new main without a retry or loss of the original evidence.
+t_landmovedcard() {
+  landmovedfailure card testFix
+  [ "$(jq -r .base "$FXWT.testsigs")" = "$(git -C "$R" rev-parse main^)" ] \
+    || fail "the repeat check attributed the original failure to the new main"
+  grep -q 'changed tests fail (exit 1)' "$STUB/prompt" && grep -qx 'original output' "$STUB/prompt" &&
+    grep -qx -- '- a.test: one: main' "$STUB/prompt" && grep -qx -- '- a.test: two: card' "$STUB/prompt" \
+    || fail "the fix lost the failed run or its verdicts: $(cat "$STUB/prompt")"
+}
+
+# An incomplete run with only main and slow failures must retry before a fix.
+t_landmovedslow() { landmovedfailure slow retry; }
+
+# An unreadable verdict must not count as proof that the card broke a case.
+t_landmovedunknown() { landmovedfailure "" retry; }
+
+# A conflict must not let a busy main send the card through another fit instead of its test fix.
+t_landmovedclash() { landmovedfailure card $'fix\ntestFix' clash; }

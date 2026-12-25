@@ -26,6 +26,29 @@ with open(ret_path, "w", encoding="utf-8") as fr, open(end_path, "w", encoding="
 PY
 }
 
+# Line-by-line subtraction stalled the pick. Losing the freed card delays B until a later pick.
+t_pickhistpart() {
+  local a=c20261128T000100-ex-0 b=c20261128T000200-ex-0
+  setup '[]'
+  mkdir -p "$ST/archive" "$ST/testactions" || fail "could not create pick directories"
+  jq -cn 'range(10;13) | {card: "c20260102T000000-main-\(.)", issue: ., step: "closed", time: "2026-01-02T00:00:00Z", result: "ok"}' \
+    > "$ST/archive/ended.jsonl" || fail "could not seed ended cards"
+  jq -cn --arg a "$a" --arg b "$b" '{cards: [{id: $a, card: $a, title: "A", body: "Do A."},
+    {id: $b, card: $b, depBlocks: [$b], title: "B", body: "Do B.", label: "Split part of #5"}]}' > "$ST/testactions/cards.json" || fail "could not seed parts"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'CONVEYOR_STDB_DIRECT=1
+    cd "$R" && h=$(git rev-parse HEAD) &&
+    append "$(line '"$a"' 0 landed ok "{\"sha\":\"$h\",\"product\":false}")" &&
+    append "$(line '"$b"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" &&
+    append "$(line '"$b"' 0 blocked ok "{\"waitsOn\":\"'"$a"'\"}")" &&
+    stdb pickindex all rebuild > /dev/null || exit 1
+    pick "" "" "[]"'
+  [ "$RC" = 0 ] && jq -es --arg a "$a" --arg b "$b" '
+    any(.[]; .card == $a and .step == "landed") and all(.[]; .card != $b) and
+    any(.[]; .step == "picked" and .entry == $b)' "$ST/cards.jsonl" >/dev/null \
+    || fail "expected B given back and picked after A landed: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
+}
+
 # An unreadable history must stop selection even with an older index. A fresh read must still see all three issues.
 t_pickhistunreadable() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
