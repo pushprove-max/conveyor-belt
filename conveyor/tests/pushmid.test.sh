@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 
 workerfixture() {
   setup '[]'
@@ -15,26 +16,82 @@ workerfixture() {
   : > "$STUB/pushcalls"
 }
 
-# The stub records a failed transport so main stays owed. A finite run must report that after joining.
+# Unless the case pushes to the fixture's origin, a failed transport leaves main owed after joining.
 workerturn() {
-  local out rc
+  local out rc target=${2:-}
   # shellcheck disable=SC2016 # evaluated by serveeng
   out=$(serveeng "$SRC" '
     cd "$R" || exit 1
     nojobs
     ev_open pushed
-    push() { echo "$1" >> "$STUB/pushcalls"; ev_signal pushed; return 1; }
+    push() {
+      echo "$1" >> "$STUB/pushcalls"
+      if [ "$target" = origin ]; then git push -q origin main && ev_signal pushed; return; fi
+      ev_signal pushed
+      return 1
+    }
     turnask() { asking=pick; }
     turnpickstep() { pickstandin; return 1; }
     '"$1"'
     # loop: run must start the worker before the pick and join it before checking what is still owed.
     run 1
   ' 2>&1); rc=$?
-  if [ "${2:-}" = off ]; then
+  if [ "$target" = origin ]; then
+    [ "$rc" = 0 ] && [ "$(ftmain)" = "$(ftorigin)" ] || fail "worker missed the landing: $out"
+    [[ $out == *"$3"* ]] || fail "missing worker message $3: $out"
+  elif [ "$target" = off ]; then
     [ "$rc" = 0 ] || fail "push disabled: $out"
   else
     [ "$rc" = 1 ] && [[ $out == *"is not pushed"* ]] || fail "expected the failed push after the pick: $out"
   fi
+}
+
+# A failed record read must leave the same worker to push only after a fresh answer.
+t_pushreadretry() {
+  workerfixture
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  workerturn '
+    eval "real$(declare -f recordask)"
+    recordask() {
+      local answer
+      if [ "$1" != owed ]; then realrecordask "$@"; return; fi
+      answer=$(realrecordask "$@") || return 1
+      if [ -n "$answer" ]; then
+        if [ ! -s "$STUB/pushcalls" ]; then
+          echo failed >> "$STUB/pushcalls"
+          return 1
+        fi
+        echo read >> "$STUB/pushcalls"
+        echo "$answer"
+      fi
+    }
+    pickstandin() { stubland 1 && ev_wait pushed 8 || exit 3; }
+  ' origin "the push worker's pass failed at owed; it tries again"
+  [ "$(head -3 "$STUB/pushcalls")" = $'failed\nread\nc1' ] || fail "push before a good read: $(cat "$STUB/pushcalls")"
+}
+
+# Losing the worker between turns used to end the loop and its live card job.
+t_pushworkerlost() {
+  workerfixture
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  workerturn '
+    turnpickstep() {
+      if [ -z "${cardpid:-}" ]; then
+        ev_open release
+        ev_wait release 12 & cardpid=$!
+        mine[$cardpid]="c2 2"
+        kill -KILL "$worker" || exit 3
+        wait "$worker" 2>/dev/null
+        stubland 1 || exit 3
+        return 0
+      fi
+      ev_wait pushed 8 && ev_signal release && wait "$cardpid" || exit 3
+      unset "mine[$cardpid]"
+      running=0
+      return 1
+    }
+  ' origin "the push worker exited unexpectedly"
+  [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "replacement worker missed the landing"
 }
 
 # A blocked pick used to keep the loop from reaching its next push check.

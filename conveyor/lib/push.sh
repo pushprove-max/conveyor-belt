@@ -1223,10 +1223,10 @@ pushfillturn() {
 }
 PUSHRESTART='the loop restarts on new code first, and the new loop starts the push'
 pushturn() {
-  local why='' c n failed='' batchdelay=''
+  local why='' c n failed='' batchdelay='' attempt=''
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
-  readowed || return 1
+  readowed || { pushstep=owed; return 1; }
   if [ -n "$owed" ]; then
     if [ -n "$new" ]; then why="$PUSHRESTART"
     elif pushbatch && ! batchdue && ! pushfixowed; then
@@ -1237,26 +1237,28 @@ pushturn() {
       if [ -n "${triedwhy:-}" ]; then why="its last push did not start: $triedwhy; the next try waits for the pack's pushRetry time"
       else why="its last push failed; the next try waits for the pack's pushRetry time"; fi
     else
-      if checkheld; then failed=1; elif [ "$?" != 1 ]; then return 1; fi
+      if checkheld; then failed=1; elif [ "$?" != 1 ]; then pushstep=checkheld; return 1; fi
       # Both modes skip turn messages during a push. Publish before serve's last pin check.
-      : > "$PUSHSTATE.busy" || return 1
+      : > "$PUSHSTATE.busy" || { pushstep=busy; return 1; }
       if [ -n "${serve:-}" ]; then
         restartdue
         if [ -n "$new" ]; then pushheld "$PUSHRESTART"; return; fi
       fi
-      tried=$owed; triedat=$SECONDS; triedwhy=''; fillat=''
+      attempt=$owed
+      fillat=''
       if [ -n "$failed" ]; then
         why="its last push failed its check on main's commit; no push starts until main moves"
       else
         read -r c n _ <<<"$owed"
-        rm -f "$PUSHLOOP" || return 1
+        rm -f "$PUSHLOOP" || { pushstep=busy; return 1; }
         push "$c" "$n" & pusher=$!
       fi
     fi
     if [ -n "$why" ] && [ -z "$new" ] && pushfillturn; then
-      readowed || return 1
+      readowed || { pushstep=owed; return 1; }
       [ -n "$owed" ] || why=''
     fi
+    if [ -n "$attempt" ]; then tried=$attempt; triedat=$SECONDS; triedwhy=''; fi
     [ "$why" != "$PUSHBATCHWAIT" ] || batchheld=$owed
   else
     pushfillturn || :
@@ -1338,11 +1340,13 @@ pushjoin() {
 }
 # One decision after the last card of a finite run. A restart instead drains the current push and stops.
 pushworker() {
-  local input msg=start marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat='' rc
+  local input msg=start marks last='' checked pusher='' tried='' triedat=0 triedwhy='' batchheld='' heldsha='' heldn=0 fillat=''
+  local pushstep previous=''
   local deadline='' heldwhy='' pushturnat=$EPOCHSECONDS
   exec {input}<&0 </dev/null || return 1
   pushread || return 1
   while :; do
+    pushstep=''
     marks=$(p_mtimens "$STATE" "$CONTROL" "$PACK" "$PUSHLOOP" "$PUSHED" "$MAINRED" "$CARDS/release/run.json")
     # Only a new loop turn counts toward health's three-turn warning.
     if [[ $msg == turn\ * ]]; then
@@ -1350,25 +1354,39 @@ pushworker() {
       msg=''
       if [ -n "$heldsha" ]; then
         heldn=$((heldn + 1))
-        pushheld "$heldwhy" || return 1
+        pushheld "$heldwhy" || pushstep=save
       fi
     fi
-    if [ "$marks" != "$last" ] || [ -n "$msg" ] || [ $((SECONDS - checked)) -ge "$IDLE" ] \
+    if [ -n "$previous$pushstep" ] || [ "$marks" != "$last" ] || [ -n "$msg" ] || [ $((SECONDS - checked)) -ge "$IDLE" ] \
       || { [ -n "$deadline" ] && [ "$SECONDS" -ge "$deadline" ]; }; then
       last=$marks checked=$SECONDS deadline=''
       # The worker can ask about pushes before the loop checks this turn's records.
-      check || return 1
-      packturn
-      restartdue
-      pushturn; rc=$?
+      if [ -z "$pushstep" ]; then
+        if check; then
+          packturn
+          restartdue
+          pushturn || pushstep=${pushstep:-save}
+        else
+          pushstep=check
+        fi
+      fi
       if [ -n "$pusher" ]; then
         wait "$pusher" || : # push writes the result, including a refusal, to PUSHLOOP
         pushended
         last=''
         [ "$msg" = finish ] || msg=ended
       fi
-      if [ -e "$PUSHSTATE.busy" ]; then rm -f "$PUSHSTATE.busy" || return 1; fi
-      pushsave && [ "$rc" = 0 ] || return 1
+      if [ -e "$PUSHSTATE.busy" ]; then rm -f "$PUSHSTATE.busy" || pushstep=busy; fi
+      if [ -z "$pushstep" ]; then pushsave || pushstep=save; fi
+      if [ -n "$pushstep" ]; then
+        [ "$msg" != finish ] || { echo "conveyor: the push worker's pass failed at $pushstep" >&2; return 1; }
+        [ "$previous" = "$pushstep" ] || echo "conveyor: the push worker's pass failed at $pushstep; it tries again" >&2
+        previous=$pushstep
+        sleep 1
+        if ! read -r -t 0 -u "$input"; then msg=''; continue; fi
+      else
+        previous=''
+      fi
       [ "$msg" != finish ] || return 0
       # Check the newest landing immediately, unless the loop already sent a command.
       if [ "$msg" = ended ] && ! read -r -t 0 -u "$input"; then msg=wake; continue; fi

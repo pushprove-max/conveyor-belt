@@ -352,7 +352,11 @@ turnopen() {
   swept=''
   check || return 1
   stdbkeeps || return 1
-  if [ -n "${worker:-}" ] && ! kill -0 "$worker" 2>/dev/null; then echo "conveyor: the push worker exited unexpectedly" >&2; exit 1; fi
+  if [ -n "${worker:-}" ] && ! kill -0 "$worker" 2>/dev/null; then
+    echo "conveyor: the push worker exited unexpectedly. The loop starts it again." >&2
+    pushstart || return 1
+    firstturn=1
+  fi
   # The script a `serve` restarts on, once no Self-heals upkeep job (keeper, turnask()) runs: the pinned
   # commit's install, or the checkout's own (its new code); no upkeep job starts then, as the restart would
   # wait for it (the new loop makes the push). turnrestart joins the worker before exec. due: the script (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.

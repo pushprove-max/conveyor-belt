@@ -329,6 +329,10 @@ and retry rules and writes the reason for a wait to `pushwait`. Push now takes t
 due, the worker starts no more pushes. The loop keeps picking while a push finishes. The new worker reads the last try
 and the batch hold from the project state.
 
+If a pass fails, the worker logs the step that failed and tries again after one second. It starts no push
+if it cannot read the card records. If the worker exits unexpectedly, the loop starts it again at the next
+turn. Cards in flight keep running.
+
 Each turn calls these functions in this order:
 
 - `turnopen` reads the pack, the machine hold and the control record. It also
