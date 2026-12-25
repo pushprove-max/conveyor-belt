@@ -521,18 +521,19 @@ def owner_holds(path, repo):
             yield from (int(n) for n in words[3:] if ISSUE.fullmatch(n))
 
 
-def migrate_parents(c, folder, repo):
-    """Older plan filings used handHeld. Only a live Board control ruling identifies an owner's parent hold."""
+def migrate_parents(c, folder, repo, opened=None):
+    """Older plan filings used handHeld. Snapshot adoption sees parts before issues.json is updated."""
     if not c.get("handHeld") or "planHeld" in c:
         return
     path = os.path.join(folder, "issues.json")
     try:
-        raw = readfile(path)
-        if not raw:
-            return
-        opened = json.loads(raw)
-        if not isinstance(opened, list) or not all(isinstance(x, dict) and isnum(x.get("number")) for x in opened):
-            raise ValueError("expected a list of numbered issues")
+        if opened is None:
+            raw = readfile(path)
+            if not raw:
+                return
+            opened = json.loads(raw)
+            if not isinstance(opened, list) or not all(isinstance(x, dict) and isnum(x.get("number")) for x in opened):
+                raise ValueError("expected a list of numbered issues")
         parents = {x["number"] for x in opened if isinstance(x.get("parts"), list) and x["parts"]}
         parents.intersection_update(c["handHeld"])
         if not parents:
