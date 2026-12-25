@@ -449,14 +449,16 @@ turn starts no card. The next turn checks the queue again.
 
 The same-file check writes one line per judged batch to `overlap.jsonl` in the state folder. Its prompt
 includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
-the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. It also records semantic `verdicts`
-(`none`, `marginal`, `large` or `complete`, with a covering reference and evidence) and any `refused` outcome lines.
+the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. For each valid `OUTCOME` line,
+`verdicts` lists the result (`none`, `marginal`, `large` or `complete`). For a match, it names the covering work
+and gives the evidence.
 Only a card on the belt or a card that landed a commit can cover other work. A queued issue or card cannot.
 The prompt names each split part's parent. A parent and its parts cannot cover each other. One part can cover
 another if it is on the belt or landed a commit.
 
 If a card on the belt covers the whole change (`complete`), the queued issue or card waits for it.
-Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
+The verdict's `did` field says `waits`. Conveyor checks the work again after that card lands.
+If the card ends without landing, the wait ends.
 If a landed commit covers the whole change, Conveyor holds the issue or card and records `held` in `did`.
 **Needs you** shows the evidence and the commit under **Already done**. **Build it anyway** releases
 the item. The same check can hold it again if its title or body changes.
@@ -468,7 +470,8 @@ The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
 For other verdicts, it says `waits` if the check made the item wait, or `started` if it let the item start.
 An issue or card you start with `control now` skips the check.
 
-The check records unreadable answers in `refused`. For each refused line,
+The check records unreadable answers and invalid references to covering work in `refused`.
+These answers alone never stop a card. For each refused line,
 the loop logs `conveyor: overlap outcome line <n> refused (<reason>): <text>`. A refused `OUTCOME` line leaves a valid
 `NONE` or `DEPENDS` result in effect. If that result is missing or invalid, the check fails and stops no card.
 

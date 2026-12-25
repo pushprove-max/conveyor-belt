@@ -3193,8 +3193,8 @@ Its brief names the work that covers part of the change and gives the evidence.
 If the other card ends without landing before the pick, the brief omits that note.
 
 If a landed commit covers the whole change, **Needs you** lists the issue or card under **Already done**.
-Read the reason and follow the commit link to check the change. **Build it anyway** puts the item back
-in the queue. The check can hold it again if its title or body changes.
+The reason names the work that covers it. If the Board has the repository URL, the commit ID links to that commit.
+**Build it anyway** puts the item back in the queue. The check can hold it again if its title or body changes.
 **Close as done** closes the issue with a comment that names the commit. For a card without an issue,
 it records the commit and shuts the card as done on main.
 
