@@ -200,7 +200,8 @@ right-aligned and the title is what gives way.
      or before a review after a fix, is a Fix step: `▶ Fix 2: lint findings`. A lint fix before a review after a
      rebuild is on Land: `▶ Land · lint fix`.
   4. The round (`round 1 of 3`), each finished round's verdict with its counts by level, and, right-aligned, the
-     measured time in the step it is in (`fixing 2m`, `pushing 51s`, `push failed 3m`).
+     measured time in the step it is in (`fixing 2m`, `pushing 51s`, `push failed 3m`). For **Test: getting ready**,
+     the line shows what the card is doing, such as `lint`, with no time. **Land: getting ready** keeps the time.
   A card that has landed stays on the belt, Push in progress, until main is pushed and its issue closed. With the
   rule "Push on landing" Off, a landed card that is not pushed is not on the belt: LANDED TODAY shows it. A card
   whose build session asked you a decision has no step lit, and its step reads `waiting for your decision` until
@@ -367,7 +368,8 @@ A word wider than the pane breaks between whole characters.
   line: a spinner, the name of the step that runs and where the card is in its steps
   (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done (`▰▰▱▱▱▱▱▱▱▱`). A project with the
   rule "Skip the Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card
-  that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner. In a
+  that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner.
+  **Test: getting ready** has no spinner. **Land: getting ready** keeps its spinner. In a
   narrow pane the text is cut with `…` first, and the bar shows only when it fits whole beside the step's name.
   When the step has run 10 minutes or more, the line shows in the warning colour, so a card that is slow or stuck
   stands out. In the Code tab of Claude Desktop, the step line is one native bar of the steps done, with the step's

@@ -2072,7 +2072,9 @@ in its step: `stop`, `shut` and the stuck check read past these lines. The
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
 judge wait.
 
-On the Board, these steps after a passed review show on the Land step, "Land: getting ready", with Build done. The
+During the fit check, lint or a wait after a passed review, the Board shows "Test: getting ready" if the Test step
+is still to come. If the Test step ran after the last review or the rule **Skip the Test step** is on, the Board
+shows "Land: getting ready". Build stays done. The
 card's row names the review that passed ("Review 3 passed") and what the card does: "Checking that the change still
 fits main" from the fit's `start` line until a line after its `fit` line, "Lint" in the same way for the lint, "Waiting
 for" room under the card cap or the release, from a `start` line of the Test or Land step with

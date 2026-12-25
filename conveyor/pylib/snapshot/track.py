@@ -426,15 +426,18 @@ def untested(log):
     return not any(y.get("step") == "test" and y.get("before") != "review" for y in log[(rv[-1] if rv else 0):])
 
 
-def steps6(c, u, s6, six, kind, top, pre, of, log, nx):
-    """The six steps; nx: the step whose round runs now (stepmore()), six but for the wait for a lint fix."""
+def steps6(c, u, s6, six, kind, top, pre, of, ready, ahead, nx):
+    """The six steps; nx is the step whose round runs now (stepmore())."""
     out = []
-    ahead = kind in READY and six == 4 and untested(log)
     for i, s in enumerate(s6):
         st = "skipped" if s["state"] == "todo" and i < top and (i != 4 or u.closed) and not (pre and i in (1, 2)) and not (ahead and i == 3) else s["state"]
         d = {"name": SIX[i], "state": st, "sec": s.get("sec")}
-        if i == 4 and six == 4 and kind in READY:
+        if ready and i == six:
             d["ready"] = True
+            if i == 3:
+                d["sec"] = None
+            out.append(d)
+            continue
         if i == 0 and six == 0 and kind == "rebase":
             d["back"] = True
         if i == 0 and six == 0 and u.rc:
@@ -474,7 +477,7 @@ def stepmore(c, u, s, i, nx, kind, of):
     return d
 
 
-def track(c, of, perr, rv=None):
+def track(c, of, perr, rv=None, testskip=None):
     """track($of; $perr): the card's track. rv: the card's reviews(), when its row has them already; None reads them.
     The card's live record holds its wait as the snapshot reads it (Snap.track(), snapdefs.py): a stale one dropped."""
     log = each(g(c, "x", "log"))
@@ -498,13 +501,17 @@ def track(c, of, perr, rv=None):
     for ln in log:
         u.line(ln)
     six = alt(u.cur, 0) if lw and kind is None else sixof(c, u, kind, after, dec, between)
+    ready = kind in READY and six == 4
+    rv = (reviews(c) if rv is None else rv) if idle or ready else []
+    lastrev = {"round": rv[-1]["round"], "verdict": alt(rv[-1]["verdict"], None)} if rv else None
+    ahead = ready and testskip is not True and untested(log)
+    if ahead and g(lastrev, "verdict") == "GO":
+        six = 3
     s6 = states6(c, u, six, dec, after)
     lit = [k for k, s in enumerate(s6) if s["state"] != "todo"]
     top = max(alt(six, -1), max(lit) if lit else -1)
     # Neither a lint run nor the wait for a lint fix begins a new Review, Fix or Test round.
-    steps = steps6(c, u, s6, six, kind, top, pre, of, log, None if lw or kind == "lint" else six)
-    rv = (reviews(c) if rv is None else rv) if idle or (kind in READY and six == 4) else []
-    lastrev = {"round": rv[-1]["round"], "verdict": alt(rv[-1]["verdict"], None)} if rv else None
+    steps = steps6(c, u, s6, six, kind, top, pre, of, ready, ahead, None if lw or kind == "lint" else six)
     why = whyof(s6, log, after, perr)
     if g(c, "x", "shut") is True and detail[15]["state"] == "failed":
         detail[15]["state"] = "done"

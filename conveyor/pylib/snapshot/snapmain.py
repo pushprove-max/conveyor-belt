@@ -59,7 +59,7 @@ def out(i):
     """The record ($d/out): what the snapshot shows, with cols (each open issue's column, for moved.json) and checkRun."""
     s = Snap(i)
     h, ctl = s.h, s.ctl
-    tsk = g(g(ctl, "rules"), "testskip")
+    tsk = s.testskip
     built = i["built"]
     q = queue(s)
     r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s, q["cards"]), "mainTest": i["mt"],

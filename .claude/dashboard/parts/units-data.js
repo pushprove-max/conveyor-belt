@@ -112,7 +112,7 @@
   }
   function live(c, at, name) {
     if (c.waitsOn) return { command: id(c.waitsOn) + ' lands first (same files)' };
-    const progress = at === 3 && testCounts(c);
+    const progress = at === 3 && !c.track?.steps?.[at]?.ready && testCounts(c);
     const action = c.live?.action || '';
     const tool = /^([\w.-]+): (.*)$/s.exec(action);
     const command = tool?.[2] || action || c.track?.reason || c.reason || name || c.step;
@@ -127,13 +127,16 @@
       if (i === 3 && c.testSkipped && state !== 'now') state = 'skipped';
       return { name, state };
     });
-    const since = track?.since || c.stepAt;
+    const step = track?.steps?.[at];
+    const name = step?.ready ? `${names[at]}: getting ready` : names[at];
+    const preparingTest = at === 3 && step?.ready;
+    const since = preparingTest ? null : track?.since || c.stepAt;
     const elapsed = seconds(since);
     const start = c.start || c.pickedAt;
-    const stepPrefix = join(names[at] || c.step, names[at] && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review);
+    const stepPrefix = join(name || c.step, name && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review);
     return { ...c, repo, bars, since, start, elapsed, age: formatAge(c.pickedAt || start, { offset: c.priorSec || 0 }),
-      key: repo + '/' + keyOf(c), warning: elapsed >= STEP_WARN_SEC, ...live(c, at, names[at]), stepPrefix,
-      stepText: join(stepPrefix, duration(elapsed)) };
+      key: repo + '/' + keyOf(c), warning: elapsed >= STEP_WARN_SEC, ...live(c, at, name), stepPrefix,
+      stepText: preparingTest ? stepPrefix : join(stepPrefix, duration(elapsed)) };
   }
 
   function stoppedCards(b, p, data) {

@@ -108,7 +108,7 @@ export const STEP_NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'] as 
 // replyFix: on Build, the fix the Done-when check on the build's reply started (track.jq): 'now' while it runs, 'done' after.
 // lintFix: on Build, the review gate's lint fix after the build, the same; on Fix, 'now' while the landing gate's lint fix
 // runs, or the review gate's after a review or test fix round; on Land, 'now' while the review gate's lint fix after a rebuild runs.
-export type Step = { name: string; state: (typeof STATES)[number]; sec: number | null; n: number | null; of: number | null; followups: number | null; replyFix: 'now' | 'done' | null; lintFix: 'now' | 'done' | null }
+export type Step = { name: string; state: (typeof STATES)[number]; ready: boolean; sec: number | null; n: number | null; of: number | null; followups: number | null; replyFix: 'now' | 'done' | null; lintFix: 'now' | 'done' | null }
 export type Track = { steps: Step[]; at: number | null; label: string; since: number | null; reason: string | null; kept: string | null; files: { run: number; of: number | null; over: number | null; now: { file: string; at: number | null } | null } | null; tests: { done: number; of: number; failed: number } | null; list: { mode: 'changed'; files: number } | { mode: 'whole' } | null; grown: { before: number; after: number } | null }
 // reading is false while no token of the card has been read: its dollars are then "no reading yet", never $0; atEnd: in
 // that time the running session's route reports no usage until its step ends: "cost shown when the step ends".
@@ -332,7 +332,7 @@ const trackOf = (v: any): Track | null => {
     || !v.steps.every((x: any, i: number) => x && typeof x === 'object' && STATES.includes(x.state) && x.name === STEP_NAMES[i])) return null
   const at = num(v.at)
   return {
-    steps: v.steps.map((x: any): Step => ({ name: one(x.name), state: x.state, sec: num(x.sec), n: num(x.n), of: num(x.of), followups: num(x.followups),
+    steps: v.steps.map((x: any): Step => ({ name: one(x.name), state: x.state, ready: x.ready === true, sec: num(x.sec), n: num(x.n), of: num(x.of), followups: num(x.followups),
       replyFix: x.replyFix === 'now' || x.replyFix === 'done' ? x.replyFix : null, lintFix: x.lintFix === 'now' || x.lintFix === 'done' ? x.lintFix : null })),
     at: at !== null && v.steps[at] ? at : null, label: one(v.label), since: time(v.since), reason: one(v.reason) || null, kept: one(v.kept) || null,
     files: v.files && typeof v.files === 'object' && num(v.files.run) !== null ? { run: v.files.run, of: num(v.files.of), over: num(v.files.over),
@@ -997,7 +997,8 @@ const stepCount = (st: Step, short: boolean): string => {
 // round's, the same; after a rebuild it is Land's: "▶ Land · lint fix".
 // Build also says when the card was split for its size (track.jq grown): ' · split for its size, 5 → 2 files'.
 const stepNote = (st: Step, t: Track): string =>
-  st.name === 'Fix' ? (st.lintFix === 'now' && st.state === 'now' ? ': lint findings' : '')
+  st.ready && st.state === 'now' ? ': getting ready'
+  : st.name === 'Fix' ? (st.lintFix === 'now' && st.state === 'now' ? ': lint findings' : '')
   : st.name === 'Land' ? (st.lintFix === 'now' && st.state === 'now' ? ' · lint fix' : '')
   : st.name !== 'Build' ? '' : (st.replyFix === 'now' && st.state === 'now' ? ' · reply check fix' : st.replyFix === 'done' && st.state === 'done' ? ' · reply check fixed' : '')
     + (st.lintFix === 'now' && st.state === 'now' ? ' · lint fix' : st.lintFix === 'done' && st.state === 'done' ? ' · lint fixed' : '')
@@ -1056,6 +1057,7 @@ export const stoppedOf = (t: Track | null): string => {
 const DOING = ['building', 'reviewing', 'fixing', 'testing', 'landing', 'pushing']
 const doingText = (t: Track | null, since: number | null, now: number): string => {
   const at = t && t.at !== null ? t.at : null
+  if (at === 3 && t?.steps[at]?.ready) return t.label
   const s = since === null ? null : fmtStep(Math.max(0, Math.round((now - since) / 1000)))
   if (at === 5 && t!.steps[5].state === 'failed') return `push failed${s ? ` ${s}` : ''}`
   // The follow-ups are filed before the landing, as part of Land, so the track never steps back.
@@ -1430,7 +1432,7 @@ const liveLine = (b: Belt, belt: Belt[], now: number, w: number): Line[] => {
 // bar of the steps done (gauge, as WORKER ACTIVITY draws its bar). The steps done are those the track (statesOf, as
 // BUILD MATRIX) marks done or skipped, never every step before the current one: a Test before the first Review leaves
 // Review and Fix to come. All in the warning colour when the step has run 10 minutes or more by stepAt (the card
-// record's time, never a proof's start). While the step runs (its state now and no waitsOn) the text is the label of a
+// record's time, never a proof's start). While the step runs (state now, no Test preparation or waitsOn) the text is the label of a
 // Progress with no value (a spinner before it); a card that waits for your decision, for another card, or whose Push
 // failed shows it as plain text. The text is cut to the width first; the bar shows only whole, and only while the step's
 // name still fits beside it. On Desktop (desk, onDesktop) the line is one Progress with a value: label the step's name,
@@ -1448,8 +1450,9 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const done = states.filter(shown).filter(st => st === 'done' || st === 'skipped').length
   const valueText = `step ${Math.min(done + 1, max)} of ${max}${b.review ? ` · round ${b.review}` : ''}`
   const c = b.stepAt !== null && now - b.stepAt >= SLOW_STEP_MS ? C.you : undefined
-  const label = STEP_NAMES[at]
-  const runs = states[at] === 'now' && !b.waitsOn
+  const step = b.track?.steps[at]
+  const label = STEP_NAMES[at] + (step?.ready && b.track ? stepNote(step, b.track) : '')
+  const runs = states[at] === 'now' && !(at === 3 && step?.ready) && !b.waitsOn
   const text = ` ${label} · ${valueText}`, room = w - (runs ? SPIN_COLS : 0)
   const bar: Seg[] = [{ t: '  ' }, ...gauge(max ? (100 * done) / max : 0)].map(x => ({ ...x, ...(c ? { c } : {}), desk: null }))
   const withBar = room - cols(plain(bar)) >= cols(` ${label}…`)

@@ -3667,12 +3667,12 @@ issue number, as a link, and the issue title.
   "Build · lint fixed". A lint fix before the landing, or before a review after a fix, is a Fix step: "Fix 2: lint
   findings". A lint fix before a review after a rebuild shows on the Land step: "Land · lint fix"
   ([Lint](configuration.md#lint)).
-- After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
-  wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
-  shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
+- After a review passes, the card checks that its change still fits main, runs lint and can wait for room.
+  If the Test step is still to come, the Board shows "Test: getting ready". No tests run yet.
+  If the Test step ran after the last review or the rule **Skip the Test step** is on, the Board shows
+  "Land: getting ready". Build stays done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
   "Checking that the change still fits main", "Lint", "Waiting for" and what it waits for (room
-  under the card cap or the release), or "Waiting on a card that changes the same files". The Test step stays to come
-  until its tests run.
+  under the card cap or the release), or "Waiting on a card that changes the same files".
 - When lint finds problems and the lint fix has not started yet, the row says "Lint: fix starts" on the step that
   the card is in.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between

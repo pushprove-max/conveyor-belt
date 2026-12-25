@@ -123,7 +123,7 @@
       # come (todo), never now, nor done from an earlier round of it (a second build after the bug proof). A later line ends it.
       | ($c.result == "" and $after == null and $last.step == "decision") as $dec
       # ready: what a card does between a passed review and its Test or Land step (a start line of the fit, of the lint
-      # after a review, or of a wait): drawn on Land, running, "Land: getting ready" (its ready), its label naming it.
+      # after a review, or of a wait): drawn on the next step, its label naming the work.
       # between: a running card with no step in work after its build (no start line, no step its row names): no
       # step is drawn running and the label is "between steps", never a step of the set-up before the build.
       | ($kind | IN("fit", "lint", "wait")) as $ready
@@ -215,7 +215,13 @@
             | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
       | (if $after == "wait" or $between then null elif $after then 5 elif $c.result != "" then null elif $dec or ($lw and $kind == null) then $u.cur // 0 elif $kind == null then 0 elif ($kind == "fix" and ($u.rc or $u.lg == "review")) or ($kind == "lint" and $u.pl) then $u.cur
-         else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
+         else {build: 0, proof: 0, rebase: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $base
+      | ($ready and $base == 4) as $preparing
+      | (if $idle or $preparing then $c | reviews | last | if . == null then null else {round, verdict: (.verdict // null)} end
+         else null end) as $lastReview
+      | ($preparing and $c.testSkip != true and (([$log | to_entries[] | select(.value.step == "review") | .key] | last // 0) as $k
+          | [$log[$k:][] | select(.step == "test" and .before != "review")] | length == 0)) as $ahead
+      | (if $ahead and $lastReview.verdict == "GO" then 3 else $base end) as $six
       # nx: the step whose round runs now, counted in its n: $six, but none for a lint run or the wait for a lint fix,
       # which draw the step the card had reached with no new round of it begun.
       | (if $lw or $kind == "lint" then null else $six end) as $nx
@@ -229,14 +235,6 @@
           elif $u.issue != null and $u.issue != "ok" then "failed" else "todo" end)
           | if $six == null then . elif $dec then .[$six].state = "todo" else .[$six].state = (if $after | IN("pushfail", "pushheld", "issuefail") then "failed" else "now" end) end) as $s6
       | ([$six // -1, ($s6 | to_entries | map(select(.value.state != "todo") | .key) | max // -1)] | max) as $top
-      # ahead: the card gets ready with no test line (but one before the first review) since its last review: its Test
-      # step is still to come, not skipped.
-      | ($ready and $six == 4 and (([$log | to_entries[] | select(.value.step == "review") | .key] | last // 0) as $k
-          | [$log[$k:][] | select(.step == "test" and .before != "review")] | length == 0)) as $ahead
-      # The last review of a card that gets ready, is between steps or waits for a lint fix, {round, verdict} (its
-      # reviews): the Board's chip before its step's. Else null.
-      | (if $idle or ($ready and $six == 4) then $c | reviews | last | if . == null then null else {round, verdict: (.verdict // null)} end
-         else null end) as $lastReview
       # Why the push step failed: the push of main (its error), or GitHub kept the issue open ("GitHub did not close
       # the issue", then what the issue line says).
       | (if $after | IN("pushfail", "pushheld") then ($perr // "the push of main failed") elif $s6[5].state == "failed" then ([$log[] | select(.step == "issue")] | last
@@ -245,7 +243,7 @@
       | {steps: [range(6) as $i | $s6[$i] | {name: ["Build", "Review", "Fix", "Test", "Land", "Push"][$i],
             # Land is skipped only on a card closed unlanded.
             state: (if .state == "todo" and $i < $top and ($i != 4 or $u.closed) and ($pre and ($i == 1 or $i == 2) | not) and ($ahead and $i == 3 | not) then "skipped" else .state end), sec}
-          + (if $i == 4 and $six == 4 and $ready then {ready: true} else {} end)
+          + (if $i == $six and $preparing then {ready: true} + (if $i == 3 then {sec: null} else {} end) else {} end)
           + (if $i == 0 and $back then {back: true} else {} end)
           + (if $i == 0 and $six == 0 and $u.rc then {replyFix: "now"} elif $i == 0 and .replyFix != null then {replyFix} else {} end)
           + (if $i == 0 and $six == 0 and $kind == "fix" and $u.lg == "review" then {lintFix: "now"} elif $i == 0 and .lintFix != null then {lintFix} else {} end)
@@ -257,7 +255,7 @@
              # A running Test step: n, the run that goes now (its sec is the earlier runs' seconds, added up: #433). A
              # run again of the failed cases in the same step (the live record's before, session.sh watch()) is one
              # more, and the first run's seconds are in sec: no test line has them yet.
-             elif $i == 3 then (if .wait != null then {wait, run} else {} end) + (if .rerun == true and .state == "done" then {rerun: true} else {} end)
+             elif $i == 3 and ($six != 3 or ($preparing | not)) then (if .wait != null then {wait, run} else {} end) + (if .rerun == true and .state == "done" then {rerun: true} else {} end)
                + (if $nx == 3 then ($c.live.before | if $kind == "test" and type == "number" then . else null end) as $b
                    | {n: (($u.runs // 0) + 1 + (if $b == null then 0 else 1 end))} + (if $b == null then {} else {sec: ((.sec // 0) + $b)} end) else {} end)
              elif $i == 5 and $u.filed != null then {followups: $u.filed} else {} end)],
