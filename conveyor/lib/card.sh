@@ -349,7 +349,8 @@ card() { # <card> <issue> [<branch> <tip>]
   local route # route: where a failed test run goes (testroute())
   local cr # cr: a failed test line's carried and partial part (testlist.sh carriedrec())
   local mainsec=0 mwon # mwon: main's commit and the cases it waits on there (mainred.sh mainwait()); mainsec: the seconds it has waited for main to change or for the machine (mainwaited(), holdwaited()); its landed line's waitSec adds them to waitsec
-  local repaired='' lane tskip='' # tskip: why cardtest() skipped this pass's Test step (testskip(), read once before the run), so a rule changed during a run that passed does not record it as skipped; repaired: the repair lane passed its test step (mainred.sh repairlane()), or a main-red fix card's failures are other entries' (cardland.sh redelse()), saying how; lane: its exit
+  # repaired says why the repair lane passed the run or why a reviewed card or main-red fix card can land with main's failures.
+  local repaired='' lane tskip='' # lane: repairlane()'s exit; tskip: why cardtest() skipped this pass's Test step (testskip(), read once before the run), so a rule changed during a run that passed does not record it as skipped
   local ins rr rseen # ins, rr: the review's instructions, and fix when it reviews the fix alone (donewhen.sh rereview()), reused when the last review stands (reusable()); rseen: reviewseen()'s section with no rereview() part, for the judge (judged())
   local ph pf pb pl vy vl=null # ph, pf: the hash and the files of the change's lint policy diff (lintpolicy()); pb: the body kept by the card it resumes; pl: the pack's lint field; vl, vy: the approval lines that are yeses to a visible change, and their count, after a stop for lint policy alone (cardready(): vislines())
   local go sx plan=0 # go, sx: what the step that returned says follows (above), and its exit; plan: 1 when its build sessions write a plan before they edit (planneed(), lib/modelpick.sh; cardbuild())

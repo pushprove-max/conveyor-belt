@@ -113,7 +113,7 @@ claimflag() { # <step> <field>
 # pass of the review loop), landed or out (its landing did not land: landconflict()). Its own steps say
 # again (this loop again) or '' (on).
 cardlanding() {
-  local testline
+  local testline mainreason
   # Back from the landing rebuild with the same change outside documentation (docs) as on the test commit (docpass): it
   # lands on that run (tested(), lib/claim.sh), with only its landing gate and its product checks run again; a rebuild
   # in doubt (docsdoubt()) does not: tested() writes no pass on it.
@@ -127,7 +127,7 @@ cardlanding() {
   fi
   merged=''
   while :; do
-    redt='' redout='' # each run is judged on its own: a pass by redelse() is that run's (cardfailed())
+    redt='' redout='' mainreason='' # Only this run's failures can go on the landed line.
     if [ -n "$trc" ]; then
       # A product check failed on its change on main as it is now, in the pass that runs again there what failed in a
       # red run (cardtest(): tmain): that is the run's result. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
@@ -145,7 +145,7 @@ cardlanding() {
       go=end; cardfailed; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
     fi
-    # Its tests passed, by its own run, the repair lane or redelse() (cardfailed()): this is the one way on to land, so
+    # The test run lets it land, including a reviewed change with only main's failures. On every such path
     # the hidden test files of its issue run here, even under solo because the builder cannot run them.
     # One that could not run blocks; a failed one is a failed run of the step (hiddenfailed()). A split
     # part runs them only when it was the last part as its step started (hiddenbegin(), in cardtest()).
@@ -158,7 +158,7 @@ cardlanding() {
     # Not run again when they passed on what its worktree still holds (that run has its own line): this line says it
     # reused that pass, and names each file that pass kept and the commit of the run that passed it (testcache.sh reusedrec()).
     # A card the repair lane passed (mainred.sh repairlane()): its line says so, with the clean run of its changed tests;
-    # a main-red fix card whose failures are other entries' (redelse()) says why it goes on.
+    # a card that goes on with main's failures says why it goes on.
     # With the rule Skip the Test step on (cardtest()) no test ran: the line's result is skipped, and its reason says so.
     # The rule is as cardtest() read it before the run (tskip), not as it is now: one changed during a run that passed is no skip. The owner's skip-tests land (TESTSKIPOWNER) adds skipped: "owner" and the seconds its run took (skiprec(), lib/skiptests.sh).
     if [ -n "$tskip" ]; then testline=$(skiprec "$tskip" "${sec:-0}" | hiddenmark)
@@ -281,8 +281,8 @@ cardtest() {
 holdwaited() { # <worktree> [lane]
   local hw=$SECONDS; holdwait "$@"; mainsec=$((mainsec + SECONDS - hw))
   [ $((SECONDS - hw)) = 0 ] || waitnote "${1##*/}" machine "$((SECONDS - hw))" || :; }
-# Main is red at its commit as the card's test step starts (mainred.sh redhere()): its tests would fail
-# on main's own failure and run again on main, so none starts. As after a failed run whose failures are all main's
+# Main is red at its commit as the card's test step starts (mainred.sh redhere()). A qualifying review lets it
+# run and judge its failures. Otherwise, as after a failed run whose failures are all main's
 # (cardfailed()), the card waits, holding no files, until main changes (redholdwait(); its seconds go to mainsec and are
 # noted as its wait main, as mainwaited() does), then is fitted onto main and tested again. Its ready file stays, with any pass it holds,
 # and a pass of its tests after the wait is marked on that file (tested()). Its worktree is
@@ -294,6 +294,7 @@ holdwaited() { # <worktree> [lane]
 mainredhold() {
   local mwon rc hw
   mapfile -t mwon < <(redhere "$c") && [ ${#mwon[@]} -gt 1 ] || return 9
+  mainreviewed && return 9
   if ! locked giveway "$c" "$wt" red; then
     claimflag test held; rc=$?; [ $rc != 2 ] || return 1; [ $rc != 0 ] || return 9
   fi
@@ -306,6 +307,16 @@ mainredhold() {
   [ $rc = 0 ] || { readyrm "$wt"; locked giveway "$c" "$wt"; go=next; return 0; }
   go=again; return 0
 }
+# A last review can leave findings even when no further fix round is allowed.
+mainreviewed() {
+  [ -z "${tbefore:-}" ] || return 1
+  [ "${res:-}" = GO ] || { [ "${res:-}" = NO-GO ] && [ -n "${last:-}" ] && [ -s "$wt.review" ] &&
+    counts "$wt.review" | jq -e '.P0 == 0 and .P1 == 0' > /dev/null; }
+}
+# A failure on main cannot account for files or cases the card never finished.
+redcomplete() {
+  jq -e '(.notRun // []) == [] and .timeout == null and (.ownLimit // []) == []' <<<"$1" > /dev/null
+}
 # A main-red fix card (issue 0, including a hand landing) whose failed run's verdicts (mainred.sh verdicts()) are all main's, each
 # a case another entry of the main-red record holds, and none a case of its own entry: those cases are other entries',
 # for their fix cards to fix (mainred() gives a case that fails on a commit no open entry holds it for an entry of its
@@ -315,7 +326,7 @@ mainredhold() {
 # mainred(), which can be its own) is not one it fixes when another entry holds it too: else its own failure of
 # another entry's case would hold it. Only an entry whose fix card is open (redopen()) holds a case: one whose card
 # landed or closed stays in the record, but no card is left to fix a case that fails there again. Fails with 1 for
-# any other card, and when the record cannot be read (the card then waits for main, as before); but with 2 for a Tests
+# any other card, with 3 when the record cannot be read, and with 2 for a Tests
 # page repair the Foreman filed for the failing file (redfix.sh redtacard()): the fix a Foreman files for main,
 # which no entry names, would wait for its own repair, and nothing would end that wait. Fails with 2, the
 # failure the fix card's own to fix, for a case of its own entry, for a case no open other entry holds (one it found
@@ -326,16 +337,48 @@ mainredhold() {
 # with a timeout). A run in which a file did not start for a problem of the host (testfails() host) never comes here:
 # it has no result (voidrun(), lib/testrun.sh: hostonly()), and cardfailed() returns before its verdicts.
 redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
-  local o=() l
-  if ! { [ "$2" = 0 ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1; }; then
+  local o=() l owner=false
+  if [ "$2" = 0 ]; then
+    owner=$(jq -r --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED") && [ -n "$owner" ] || return 3
+  fi
+  if [ "$owner" = false ]; then
     jq -r '.verdicts[]? | select(.verdict == "main") | .case' <<<"${4:-null}" 2>/dev/null | redtacard "$1" && return 2; return 1
   fi
-  jq -e '(.notRun // []) == [] and .timeout == null and (.ownLimit // []) == []' <<<"${5:-null}" > /dev/null 2>&1 || return 2
+  redcomplete "${5:-null}" || return 2
   while IFS= read -r l; do ! redopen "$l" || o+=("$l"); done < <(jq -r --arg c "$1" '[.reds[] | select(.card != $c) | .card // ""] | unique[]' "$MAINRED" 2>/dev/null)
   jq -re --arg c "$1" --slurpfile v <(printf '%s' "$4") --argjson o "$(jq -cn '$ARGS.positional' --args "${o[@]}")" '[.reds[] | select(.card == $c) | .cases[] | select(.by != $c) | .case] as $own
     | [.reds[] | select(.card != $c and ((.card // "") | IN($o[]))) | .cases[].case] as $held
     | [$v[0].verdicts[] | select(.verdict == "main") | .case] | select(length > 0 and all(.[]; IN($held[]) and (IN($own[]) | not)))
     | "every case it still fails fails on main too, and each is a case of another entry, none a case it fixes (\(join(", "))): it does not wait for main; their own fix cards fix them"' "$MAINRED" 2>/dev/null || return 2
+}
+# Only repair cards need another open entry to hold their remaining failures at landing.
+mainfailure() {
+  local redrc=0
+  repaired=$(redelse "$c" "$n" "$br" "$t" "${out:-null}") || redrc=$?
+  if [ "$redrc" = 0 ]; then
+    echo "conveyor: card $c: $repaired"
+    redt=$t redout=${out:-null}
+  elif [ "$redrc" = 3 ]; then
+    block "$c" "$n" "$wt" "could not read the main-red record to check which cases this card must repair"
+    return 1
+  elif [ "$redrc" = 2 ]; then
+    route=$(testroute "$wt" "${out:-null}" "$t")
+    # Where it goes is testroute()'s: a fix round, else a run on main as it is now (moved, below), else a block once its fix rounds are used or its failure repeats.
+    echo "conveyor: card $c: every case it still fails fails on main too, but it is the fix card of main, or its run timed out or left a file not run: it does not wait for main, and $(case $route in fix) echo 'its failure goes to a fix round' ;; moved) echo 'main moved, so what failed runs again on main as it is now' ;; repeat) echo 'its failure repeats one from before a fix round, so it is blocked' ;; *) echo 'its fix rounds are used up, so it is blocked' ;; esac)"
+    return 0
+  elif ! mainreviewed || ! redcomplete "$out"; then
+    echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
+    # A card at the give-way limit gives its files way too (giveway() red): the main-red fix card may need them.
+    untested "$wt"; locked giveway "$c" "$wt" red; began "$c" "$n" test
+    mapfile -t mwon < <(jq -r '.mainRun.sha, (.verdicts[] | select(.verdict == "main") | .case)' <<<"$t")
+    mainwaited "$wt" "${mwon[@]}"; held=1
+    return 0
+  fi
+  mainreason=$(jq -er '[.verdicts[] | select(.verdict == "main") | "\(.case) (fails on main too)"]
+    | "Tests: landed with " + join(", ")' <<<"$t") || { block "$c" "$n" "$wt" "could not list the cases that failed on main"; return 1; }
+  repaired=${repaired:-$mainreason}
+  rc=0
+  tmain=''
 }
 # Keep the checks' recoveries alongside the run's own reason, even after a fix changed the tree.
 recordtestpass() { # <pass or empty | skipped> <test fields>
@@ -397,7 +440,7 @@ pretest() {
         again) prereview; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || pretested=''; return $sx; }
           ! redmain || { tmain=''; go=''; return 0; }; go=end; continue ;;
         next) pretested=''; pretfix=${tfix:-}; pass=$((pass - 1)); return 0 ;;
-        '') ;; # the repair lane passed it, or its failures are other entries' (redelse()): it goes on as a pass
+        '') ;; # cardfailed() let it go on through the repair lane or mainfailure() (only redelse() before review)
         *) return $sx ;;
       esac
     fi
@@ -475,8 +518,8 @@ cardvoid() {
 
 # A test run that failed (rc). go: again (the test step again: no result, a wait for main or the machine, or main
 # moved), next (a fix round, one of TESTFIXES, or a fit onto main that went back) or landed; '' when the repair lane passed it,
-# or when it is a main-red fix card whose failures are other entries' (redelse()). A main-red fix card whose failures
-# all fail on main, but are its own to fix (redelse() 2, read as $? by the elif after its call), does not wait for
+# or when only main's cases failed and the review or redelse() lets it land. A main-red fix card whose failures
+# all fail on main, but are its own to fix (redelse() 2), does not wait for
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
 # whose card it took before, its own or one that landed or closed (run.sh redfix()), so with no other landing under
 # way nothing would end that wait. Its failure goes to a fix round instead, as does that of a Tests page card about the
@@ -505,7 +548,7 @@ cardfailed() {
   # A failure that is the card's, or one whose verdicts could not be read (the empty list above), taken as the card's:
   # whether main moved, and the fix round, are read after the test rules ran.
   [ -n "$route" ] || route=$(testroute "$wt" "${out:-null}" "$t"); { [ -z "$ownfix" ] && [ ! -s "$wt.zerocase" ]; } || [ "$route" != moved ] || route=$(tmain=1 testroute "$wt" "${out:-null}" "$t") # the owner's skip-tests fix, or a changed test file that ran no case (lib/zerotests.sh): a fix round, main moved or not
-  # Main is red: every failure the run again left fails on main too. The card waits in its test step, holding no
+  # Before review, with a P0 or P1 left or after an incomplete run, the card waits for main's failures, holding no
   # files (no fix session, no block) until main changes; then it is fitted onto main and tested again, as a card
   # whose main moved during its tests is. It is not put back on its old commit (#582): caught is cleared, so a
   # change that no longer applies there is brought onto main by a session, even after the landing's rebuild.
@@ -525,16 +568,8 @@ cardfailed() {
       untested "$wt"; locked giveway "$c" "$wt"; began "$c" "$n" test
       holdwaited "$wt" "$([ $lane != 2 ] || echo lane)"; held=1
     fi
-  elif [ "$route" = main ] && repaired=$(redelse "$c" "$n" "$br" "$t" "${out:-null}"); then echo "conveyor: card $c: $repaired"; rc=0; tmain=''; redt=$t redout=${out:-null}
-  elif [ $? = 2 ]; then route=$(testroute "$wt" "${out:-null}" "$t")
-    # Where it goes is testroute()'s: a fix round, else a run on main as it is now (moved, below), else a block once its fix rounds are used or its failure repeats.
-    echo "conveyor: card $c: every case it still fails fails on main too, but it is the fix card of main, or its run timed out or left a file not run: it does not wait for main, and $(case $route in fix) echo 'its failure goes to a fix round' ;; moved) echo 'main moved, so what failed runs again on main as it is now' ;; repeat) echo 'its failure repeats one from before a fix round, so it is blocked' ;; *) echo 'its fix rounds are used up, so it is blocked' ;; esac)"
   elif [ "$route" = main ]; then
-    echo "conveyor: card $c: every case it still fails fails on main too: it waits for main to change"
-    # A card at the give-way limit gives its files way too (giveway() red): the main-red fix card may need them.
-    untested "$wt"; locked giveway "$c" "$wt" red; began "$c" "$n" test
-    mapfile -t mwon < <(jq -r '.mainRun.sha, (.verdicts[] | select(.verdict == "main") | .case)' <<<"$t")
-    mainwaited "$wt" "${mwon[@]}"; held=1
+    mainfailure || return
   fi
   if [ -n "$held" ]; then
     away=''; caught=''
@@ -692,6 +727,10 @@ cardland() {
     began "$c" "$n" land; lst=$SECONDS; redbrief "$c" "$n" "$br"
     reading fresh >/dev/null 2>&1 # the after reading of the landed line, asked for outside the lock
     { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
+    if [ -n "${mainreason:-}" ]; then
+      extra=$(jq -c --arg r "$mainreason" '. + {reason: $r}' <<<"$extra") ||
+        { block "$c" "$n" "$wt" "could not record the cases that failed on main"; return; }
+    fi
     t5=("$c" "$n" "$wt" "$cmsg" "$extra")
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()).
     # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.

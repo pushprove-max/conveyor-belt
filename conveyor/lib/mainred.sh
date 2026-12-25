@@ -835,8 +835,8 @@ mainwaitsay() { # <worktree> <at> <cases joined> <on> <case>...
 # the project's checks at the start of the step, it prints block (2: they could not run), checkfix (1: they failed,
 # so one fix session follows) or nothing (another exit, 0 when they pass: the tests run). Called as
 # `testroute verdicts <mainred.sh verdicts() json>`, for a test run that failed, it prints machine (the machine is at fault
-# and no failure is the card's: the repair lane, then the machine hold), main (every failure is main's: the wait for
-# main) or nothing (a failure is the card's, or no verdict was read: verdicts() failed and the list is empty, and the
+# and no failure is the card's: the repair lane, then the machine hold), main (every failure is main's: cardfailed()
+# checks the review and repair ownership) or nothing (a failure is the card's, or no verdict was read, and the
 # failure is then taken as the card's). For that failure, called as `testroute <worktree> [<testfails() json>] [<verdicts() json>]`, it prints nothing
 # (the repair lane passed this test step: repaired), moved (main moved since the card's commit, and it was not
 # fitted onto main yet: tmain), block (the tests failed again after their TESTFIXES test-fix rounds: tfix counts the

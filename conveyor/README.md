@@ -1725,12 +1725,18 @@ failure gets a verdict:
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its
   list when main changed `<file>` since the card last ran. `<file>` can hold `*` and `**` as other keys do
-  (`main:src/x/**` names a file under `src/x` at any depth). When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
-  Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
-  and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card and a Foreman Tests page repair for the failing file go straight to a fix round.
-  When each case it fails is held by another open entry of the main-red record,
-  none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
+  (`main:src/x/**` names a file under `src/x` at any depth). When every failure is main's and all files ran
+  to the end, a card with a GO lands in the same Test step. The same applies after the last allowed review
+  if no P0 or P1 remains.
+  The card runs its tests even if main is already red. It needs no wait for main or second review.
+  The landed record and the pull request list each case, for example `Tests: landed with a.test: one (fails on main too)`.
+  Main's fix card still gets those cases. A release still needs every test to pass.
+  Before review or with a P0 or P1 left, the card gives way and waits for main to change. It also waits
+  if only main's cases failed but the run timed out or left files untested. Conveyor then fits the change
+  onto main and tests it again.
+  A main-red fix card and a Foreman Tests page repair must pass the cases they repair.
+  A main-red fix card can still land when each case it fails is held by another open entry of the main-red record,
+  none is a case that it fixes, and every file of its run ran to its end (`redelse()`):
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
   reaches landing, the landing is refused and the card runs its tests again. Otherwise, including when a file of its run
   did not run or ran out of time, it does not go on as if it passed. When main moved since its commit, its change first
@@ -1738,7 +1744,7 @@ failure gets a verdict:
   card goes on to land. When it fails, or when main did not move, its failure goes to a fix round, unless the card has
   had its last test fix round or the run repeats one from before an earlier test-fix round (same base commit, `main`
   commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), in which case the
-  card blocks. A card that
+  card blocks. A card without a GO or a last review clear of P0 and P1 that
   reaches its Test step while the main-red record holds main's commit, with its fix card not landed or closed, or shut
   with `conveyor.sh shut`, starts
   no test run: it waits in the same way, with the same live record, until main is at a commit

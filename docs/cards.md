@@ -1963,6 +1963,13 @@ main).
 
 ## Landing
 
+With a GO, a card lands in the same Test step if all files ran to the end and every failed case also fails on main.
+The same applies if the last allowed review leaves no P0 or P1. The card skips the wait and a second review.
+If only main's cases failed but the run timed out or left files untested, the card waits for main to change.
+The landed record and the pull request name each case, for example `Tests: landed with a.test: one (fails on main too)`.
+Main's fix card must pass the cases it repairs. If the change also breaks a case, the card goes to a fix round
+for its own failure. A release still needs every test to pass.
+
 Every card lands alone, with its own commit on main ([One card at a time](#one-card-at-a-time)). Cards that share a
 file land in turn. A card whose change still applies
 to a main that moved keeps its review and its passes, with no second run. A change reworked to fit is reviewed and

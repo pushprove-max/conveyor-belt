@@ -605,9 +605,10 @@ landpr() { # <"card issue sha" of each card this push carries>...
           ($dl.doneLines // [] | .[] | strings | "  - \(.[0:300] | noclose)"),
           ($d.failed // [] | .[] | "  - not met: \(.[0:300] | noclose)"),
           "- Fix rounds: \([$c[] | select(.step == "fix")] | length)",
-          (if $x == null then "- Tests: none ran"
-           elif $x.result == "skipped" and $x.skipped == "owner" then "- Tests: skipped by the owner"
-           else "- Tests: \($x.ended // $x.result)\($x.tests // {} | to_entries | map(select(.value != null) | ", \(.value) \(.key)") | join(""))",
+          (if $x.result == "skipped" and $x.skipped == "owner" then "- Tests: skipped by the owner"
+           else (if ($l.reason // "" | startswith("Tests: landed with ")) then "- \($l.reason | noclose)"
+                 elif $x == null then "- Tests: none ran"
+                 else "- Tests: \($x.ended // $x.result)\($x.tests // {} | to_entries | map(select(.value != null) | ", \(.value) \(.key)") | join(""))" end),
              ([$r[] | (.ran // [] | arrays | .[] | strings), (.times, .clocks, .ranCases | objects | keys[])] | unique[]
                | . as $f | "  - `\($f)`\([$r[] | .ranCases | objects | .[$f] | arrays | .[] | strings] | unique
                  | if . == [] then "" else ": " + join(", ") end)") end), "")' --args "${@%% *}" <<<"$all") \

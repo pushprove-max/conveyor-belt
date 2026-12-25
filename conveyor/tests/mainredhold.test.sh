@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: a card does not start its test step's runs while main is red (cardland.sh mainredhold(), claim.sh settle(),
+# Engine cases: a card without a qualifying review waits while main is red (cardland.sh mainredhold(), claim.sh settle(),
 # mainred.sh redhere() and redholdwait()): with a main-red entry for main's commit whose fix card is not landed, it waits
 # for main to change; once main is at a commit with no such entry, it runs them. A card of a loop with no limit on its
 # picks waits (run.sh cardrun(): LOOPFIX), as only that loop is sure to start the fix card; any other card waits only
@@ -10,6 +10,72 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+
+# Run the failed Test step from a reviewed tree. Only the probe on main decides which failures it shares.
+redreview() {
+  ckpt ready_to_land
+  [ "$1" != land ] || la_prstub
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'kind='"$1"'
+    c=c7 n=7 br="" wt=$FXWT rc=1 own="" sec=1 go=end last="" res=GO fileup="" dec="" left="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready")
+    issue=$(jq -c ".[0]" "$STUB/issues.json") sprompt="" tmain="" tfix="" repaired="" fixed=0 mainsec=0 waitsec=0 behind="[]"
+    failures=$(jq -cn "{files:[{file:\"a.test\",cases:[{name:\"one\"},{name:\"two\"}]}]}")
+    depsblame() { :; }; voidrun() { return 1; }; testfails() { echo "$failures"; }; failline() { echo "{}"; }; testrulespass() { :; }
+    mainprobe() {
+      sha=$(git rev-parse HEAD); mf=$failures
+      [ "$kind" != mixed ] || mf=$(jq -c ".files[0].cases |= .[:1]" <<<"$mf")
+      m=$(jq -cn --arg s "$sha" "{sha:\$s}")
+    }
+    mainwaited() { echo waited; }; settle() { return 1; }
+    session() { echo "$3 $4" > "$STUB/fix"; echo "{}"; }; checked() { :; }; mutsession() { echo "{}"; }
+    if [ "$kind" = repair ]; then
+      n=0
+      jq -cn --arg s "$(git rev-parse HEAD)" "{reds:[{sha:\$s,card:\"c7\",cases:[{case:\"a.test: one\",file:\"a.test\"}]}]}" > "$MAINRED"
+    elif [ "$kind" = unreadable ]; then
+      n=0
+      mainred() { return 1; }
+      echo "{" > "$MAINRED"
+      block() { echo "blocked $4"; }
+    fi
+    cardfailed || [ "$kind" = unreadable ] || exit 1
+    echo "route=$route go=$go"
+    if [ "$kind" = land ] && [ -z "$go" ]; then
+      reading() { :; }
+      cardland
+      [ "$go" = landed ] && landpr "c7 7 $(git rev-parse HEAD)"
+    fi'
+  [ "$RC" = 0 ] && ! grep -qx waited "$T/$CASE/run.out" || fail "$1 waited or failed: $(tail "$T/$CASE/run.out")"
+}
+
+# A GO used to wait for main. The landing and the PR must name both failures on that same pass.
+t_mainreviewland() {
+  local why='Tests: landed with a.test: one (fails on main too), a.test: two (fails on main too)'
+  redreview land
+  jq -es --arg r "$why" '[.[] | select(.card == "c7" and .step == "landed") | .reason] == [$r]' "$ST/cards.jsonl" >/dev/null &&
+    jq -e --arg r "- $why" '.body | split("\n") | any(. == $r)' "$STUB/pr.7" >/dev/null ||
+    fail "missing landing or PR reason: $(tail "$T/$CASE/run.out")"
+}
+
+# A shared failure must not excuse the second, card-only failure or send it to main's fix card.
+t_mainreviewmixed() {
+  redreview mixed
+  grep -qx 'route=fix go=next' "$T/$CASE/run.out" && [ "$(cat "$STUB/fix")" = 'fix testFix' ] &&
+    jq -e '[.reds[].cases[].case] == ["a.test: one"]' "$ST/mainred.json" >/dev/null || fail "wrong mixed fix: $(tail "$T/$CASE/run.out")"
+}
+
+# Even a GO cannot excuse the failure the main-red card was picked to repair.
+t_mainreviewrepair() {
+  redreview repair
+  grep -qx 'route=fix go=next' "$T/$CASE/run.out" && [ "$(cat "$STUB/fix")" = 'fix testFix' ] ||
+    fail "repair escaped its own failure: $(tail "$T/$CASE/run.out")"
+}
+
+# A broken record must not make an issue-zero repair look like an ordinary reviewed card.
+t_mainreviewunreadable() {
+  redreview unreadable
+  grep -q '^blocked .*main-red record' "$T/$CASE/run.out" || fail "could not verify repair ownership: $(tail "$T/$CASE/run.out")"
+}
 
 # Card c7's test step as card() calls cardtest() for it, in a loop with no limit on its picks (LOOPFIX), with every step around its own run stubbed: tests() only writes a
 # line to $T/$CASE/own, settle() ends its wait at once unless the case sets REALSETTLE, and the wait for main
@@ -66,6 +132,20 @@ t_mainredholdwait() {
   redholdwaits 'mainred c1 "a.test: one" a.test "$s"; echo "{\"issue\":7}" > "$wt.ready"'
   [ "$(grep '^pass' "$T/$CASE/run.out")" = "$(printf '%s\n' 'pass 1: go=again tests run 0' 'pass 2: go= tests run 1')" ] \
     || fail "once main moved the card did not go on to run its tests on its next pass: $(cat "$T/$CASE/run.out")"
+}
+
+# A last review with only P2 left must get to run even when main was already red. P1 still holds it.
+t_mainreviewlast() {
+  redholdsetup
+  # shellcheck disable=SC2016 # expanded by fx_in
+  redholdcard 'mainred c1 "a.test: one" a.test "$s"
+    res=NO-GO last=1
+    redholdwait() { echo held; }
+    echo "[P1] a.txt:1 broken" > "$wt.review"
+    mainredhold
+    echo "[P2] a.txt:1 typo" > "$wt.review"' 1
+  [ "$(grep -cx held "$T/$CASE/run.out")" = 1 ] && grep -qx 'pass 1: go= tests run 1' "$T/$CASE/run.out" ||
+    fail "wrong wait after last review: $(tail "$T/$CASE/run.out")"
 }
 
 # Bug it catches: a card whose tests passed on the change it holds (testedhere()) skipped the wait, and went on to land
