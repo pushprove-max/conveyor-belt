@@ -204,13 +204,21 @@ cachedeps() {
 # digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
 # input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
-TC_SCHEMA=1 TC_KEEP=5000 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
+TC_SCHEMA=2 TC_KEEP=5000 TC_CANDIDATES=8 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
+# Stored passes contain only lines. Live traces also carry a byte shared across forks.
+tc_complete() {
+  if [ -e "$1.failed" ] || { [ -e "$1.status" ] && [ "$(< "$1.status")" != 0 ]; }; then
+    echo "tc: the tracer could not write the complete manifest $1" >&2
+    return 1
+  fi
+  [ -f "$1" ] && [ -r "$1" ] || { echo "tc: the manifest $1 cannot be read" >&2; return 1; }
+}
 # The lines of a read manifest, sorted, each once. Exit 1, the line named on stderr, at a line that is not `X <path>`
 # or `F|M|D <path>` (a relative path with no empty, `.` or `..` part and no tab; `D .` is the root), or for a manifest
 # that cannot be read or holds no line (the tracer did not run: the test would be kept on its own file alone).
 tc_lines() { # <manifest>
   local l
-  [ -f "$1" ] && [ -r "$1" ] || { echo "tc: the manifest $1 cannot be read" >&2; return 1; }
+  tc_complete "$1" || return 1
   l=$(awk -v m="$1" 'function ok(p, n, i, s) { if (p == "" || p ~ /\t/) return 0
       n = split(p, s, "/"); for (i = 1; i <= n; i++) if (s[i] == "" || s[i] == "." || s[i] == "..") return 0; return 1 }
     /^X ./ { print; next }
@@ -219,21 +227,38 @@ tc_lines() { # <manifest>
   [ -n "$l" ] || { echo "tc: the manifest $1 holds no line: the tracer did not run" >&2; return 1; }
   LC_ALL=C sort -u <<<"$l"
 }
-tc_key() { local s; s=$(printf '%s' "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
+# sharedtests also reads manifests by filename alone. Exclude earlier tracer generations here.
+tc_key() { local s; s=$(printf '%s\t%s' "$TC_SCHEMA" "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
 # The test files whose entry in the pack's test.files sets noCache true, one a line: no kept pass of one is used
 # (fullcached(), cardstore(), cacheoff(), sharedtests()); nothing for a pack that cannot be read.
 tc_nocache() { jq -r '.test.files // {} | to_entries[] | select(.value.noCache == true) | .key' "${PACK:-/dev/null}" 2>/dev/null; }
-# The SHA-256 of a test's inputs in the worktree, given the read manifest of a run of it: the schema (TC_SCHEMA), the
+# The batch inputs (TC_CMD from fullcmdkey, or a single standalone lookup or store): the schema (TC_SCHEMA), the
 # system and bash version, each TC_TOOLS name with all that its `--version` prints (shellcheck's version is on its
-# second line; or as missing from PATH), the command (TC_CMD) and each TC_ENV name with its value (or as unset), the
-# test file's hash, then each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
+# second line; or as missing from PATH), the command and each TC_ENV name with its value (or as unset).
+tc_inputs() {
+  local e p v
+  v=$(uname -srm) || return 1
+  printf 'schema\t%s\nsystem\t%s\nbash\t%s\ncmd\t%q\n' "$TC_SCHEMA" "$v" "$BASH_VERSION" "$1"
+  for e in $(tr ' ' '\n' <<<"$TC_TOOLS" | LC_ALL=C sort -u); do
+    [[ $e =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*$ ]] || { echo "tc: TC_TOOLS names '$e', not a program name" >&2; return 1; }
+    # type -P: the file, never the engine's own function of that name (git).
+    if p=$(type -P "$e"); then
+      v=$("$p" --version 2>&1 < /dev/null) || { echo "tc: $p --version failed: $v" >&2; return 1; }
+      printf 'tool\t%s\t%q\n' "$e" "$v"
+    else printf 'tool\t%s\tmissing\n' "$e"; fi
+  done
+  for e in $(tr ' ' '\n' <<<"$TC_ENV" | LC_ALL=C sort -u); do
+    [[ $e =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "tc: TC_ENV names '$e', not an environment name" >&2; return 1; }
+    if [ -n "${!e+set}" ]; then printf 'env\t%s\t%q\n' "$e" "${!e}"; else printf 'env\t%s\tunset\n' "$e"; fi
+  done
+}
+# Hash those inputs with the current test file and each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
 # blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
 # a folder, the hidden ones too; untracked files count, as a glob sees them) and an X line as it is.
 tc_digest() { # <worktree> <test file> <manifest>
-  local l d e p ls n=0 rc=0
+  local l d e p ls n=0 rc=0 inputs=${TC_CMD-}
   l=$(tc_lines "$3") || return 1
-  for e in $TC_ENV; do [[ $e =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "tc: TC_ENV names '$e', not an environment name" >&2; return 1; }; done
-  for e in $TC_TOOLS; do [[ $e =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*$ ]] || { echo "tc: TC_TOOLS names '$e', not a program name" >&2; return 1; }; done
+  [ -n "$inputs" ] || inputs=$(tc_inputs '') || return 1
   d=$(mktemp -d) || return 1
   { printf '%s\n' "$2"; sed -n 's/^[FM] //p' <<<"$l"; } | LC_ALL=C sort -u | cachesums "$1" > "$d/sums" || rc=1
   : > "$d/dirs"
@@ -250,13 +275,7 @@ tc_digest() { # <worktree> <test file> <manifest>
   done < <(sed -n 's/^D //p' <<<"$l")
   [ $rc = 0 ] && { [ ! -s "$d/dirs" ] || cut -f2 "$d/dirs" | git -C "$1" hash-object --no-filters --stdin-paths | paste <(cut -f1 "$d/dirs") - > "$d/dsums"; } \
     && : >> "$d/dsums" && {
-      printf 'schema\t%s\nsystem\t%s\nbash\t%s\ncmd\t%q\n' "$TC_SCHEMA" "$(uname -srm)" "$BASH_VERSION" "${TC_CMD-}"
-      for e in $(tr ' ' '\n' <<<"$TC_TOOLS" | LC_ALL=C sort -u); do
-        # type -P: the file, never the engine's own function of that name (git).
-        if p=$(type -P "$e"); then printf 'tool\t%s\t%q\n' "$e" "$("$p" --version 2>&1 < /dev/null)"
-        else printf 'tool\t%s\tmissing\n' "$e"; fi; done
-      for e in $(tr ' ' '\n' <<<"$TC_ENV" | LC_ALL=C sort -u); do
-        if [ -n "${!e+set}" ]; then printf 'env\t%s\t%q\n' "$e" "${!e}"; else printf 'env\t%s\tunset\n' "$e"; fi; done
+      printf '%s\n' "$inputs"
       awk -v t="$2" 'FILENAME == S { i = index($0, "\t"); h[substr($0, i + 1)] = substr($0, 1, i - 1); next }
         FILENAME == G { i = index($0, "\t"); g[substr($0, 1, i - 1)] = substr($0, i + 1); next }
         !p++ { print "test\t" t "\t" h[t] }
@@ -265,16 +284,18 @@ tc_digest() { # <worktree> <test file> <manifest>
     } > "$d/input" && p_sha256 < "$d/input" || rc=1
   rm -rf "$d"; return $rc
 }
-# Exit 0 when a kept pass of the test file gives its digest in the worktree (its file is touched: the LRU keeps it),
+# Check up to TC_CANDIDATES passes used last. Exit 0 on a matching digest (touch the file so the LRU keeps it),
 # else 1. With no tracer (cachedeps(): macOS, no gcc) each check misses, the reason on stderr: no pass is kept then.
 tc_check() { # <worktree> <test file>
-  local f k
+  local f k h n=0 TC_CMD=${TC_CMD-}
   cachedeps > /dev/null || return 1
   k=$(tc_key "$2") || return 1
-  for f in "${ST:?}/testcache/v1/$k"-*; do
-    [ -f "$f" ] && [ "$(tc_digest "$1" "$2" "$f" 2>/dev/null)" = "${f##*-}" ] || continue
+  while IFS= read -r f; do
+    (( n++ < TC_CANDIDATES )) || break
+    [ -n "$TC_CMD" ] || TC_CMD=$(tc_inputs '') || return 1
+    [ -f "$f" ] && h=$(tc_digest "$1" "$2" "$f") && [ "$h" = "${f##*-}" ] || continue
     touch "$f" 2>/dev/null; return 0
-  done
+  done < <(ls -td -- "${ST:?}/testcache/v1/$k"-* 2>/dev/null)
   return 1
 }
 # Keeps the pass of a test file: only for exit status 0 and a manifest with no X line, and only with the tracer there

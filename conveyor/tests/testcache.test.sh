@@ -11,6 +11,105 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 
+# A child must record inherited reads again. Even a valid prefix cannot earn a pass after a lost line.
+t_tctracefailure() {
+  [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # cachedeps needs Linux and gcc
+  setup '[]'
+  fx_wt ':' a.test.sh true dep data
+  local probe='
+import os, resource, signal, sys
+mode, root, out = sys.argv[1:]
+def read(name):
+    os.access(root + "/" + name, os.F_OK)
+def lose():
+    if mode in ("open", "blocked"):
+        if mode == "blocked":
+            os.chmod(os.path.dirname(out), 0)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (0, 0))
+    else:
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        limit = os.stat(out).st_size + (4 if mode == "short" else 0)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    read("missing")
+    if mode == "blocked":
+        os.chmod(os.path.dirname(out), 0o700)
+read("dep")
+read("dep")
+if mode == "parent":
+    lose()
+elif not os.fork():
+    read("dep")
+    read("dep")
+    read("child")
+    if mode != "ok":
+        lose()
+    os._exit(0)
+else:
+    assert os.wait()[1] == 0
+    read("after")
+'
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'CODE=$HERE XDG_CACHE_HOME=$STUB/cache
+    so=$(cachedeps) || exit 10
+    mkdir -p "$FXWT.deps" "$FXWT.testlog" || exit 10
+    for mode in ok parent child short open blocked; do
+      m=$FXWT.deps/$mode.test.sh
+      err=$(CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so python3 -IS -c '"${probe@Q}"' "$mode" "$FXWT" "$m" 2>&1) &&
+        [ -z "$err" ] || { echo "$mode: $err"; exit 11; }
+      if [ "$mode" = ok ]; then
+        [ "$(grep -cx "F dep" "$m")" = 2 ] && grep -qx "M child" "$m" && grep -qx "M after" "$m" || { cat "$m"; exit 12; }
+        tc_lines "$m" >/dev/null || exit 12
+        # A sandbox exec loses the mapping. Check before namespace setup, even on hosts that forbid it.
+        if command -v bwrap >/dev/null; then
+          CONVEYOR_DEPS_ROOT=$FXWT CONVEYOR_DEPS_OUT=$m LD_PRELOAD=$so bwrap --version && ! tc_lines "$m" || exit 15
+        fi
+      else
+        grep -qx "F dep" "$m" && ! tc_store "$FXWT" a.test.sh "$m" 0 && [ -z "$TC_STORED" ] || { echo "$mode"; exit 13; }
+        echo "-- ok $mode.test.sh" >> "$FXWT.test"
+      fi
+    done
+    # Filtering the run logs must not turn a failed trace into a clean manifest.
+    fullstore "$FXWT" ""
+    [ -z "$FS_STORED" ] && ! tc_lines "$FXWT.deps/short.test.sh" || exit 14'
+  [ "$RC" = 0 ] || fail "lost child reads, duplicate records or accepted incomplete trace ($RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A batch must not probe tools per file or per candidate, trust old keys, or reuse stale file hashes.
+t_tcbatch() {
+  setup '[]'
+  fx_wt ':' a.test.sh true b.test.sh true dep data
+  printf '%s\n' '#!/bin/sh' 'echo probe >> "$STUB/probes"' 'cat "$STUB/version"' > "$STUB/counttool"
+  chmod +x "$STUB/counttool"
+  # shellcheck disable=SC2016 # expanded by fx_in
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }
+    export STUB PATH=$STUB:$PATH
+    TC_TOOLS=counttool wt=$FXWT dir=$ST/testcache/v1
+    echo one > "$STUB/version"
+    echo "F dep" > "$STUB/manifest"
+    TC_CMD=$(fullcmdkey "$wt" run) || exit 10
+    for f in a.test.sh b.test.sh; do
+      tc_store "$wt" "$f" "$STUB/manifest" 0 && [ -n "$TC_STORED" ] && tc_check "$wt" "$f" || exit 11
+    done
+    echo changed > "$wt/dep"
+    ! tc_check "$wt" b.test.sh || exit 12
+    echo data > "$wt/dep"
+    pass=$dir/$TC_STORED
+    old=$(printf %s b.test.sh | p_sha256)
+    legacy=$dir/${old:0:16}-${TC_STORED#*-}
+    mv "$pass" "$legacy" && ! tc_check "$wt" b.test.sh && mv "$legacy" "$pass" || exit 13
+    touch -t 200001010000 "$pass" || exit 14
+    for ((i=1; i<=TC_CANDIDATES; i++)); do
+      printf -v name "%064d" "$i"
+      candidate=$dir/${TC_STORED%-*}-$name
+      echo "F dep" > "$candidate" && touch -t 200101010000 "$candidate" || exit 14
+    done
+    ! tc_check "$wt" b.test.sh && touch "$pass" && tc_check "$wt" b.test.sh || exit 15
+    [ "$(grep -c probe "$STUB/probes")" = 1 ] || exit 16
+    echo two > "$STUB/version"
+    TC_CMD=$(fullcmdkey "$wt" run) && ! tc_check "$wt" a.test.sh || exit 17'
+  [ "$RC" = 0 ] || fail "test cache batch reused stale inputs, exceeded its lookup bound or missed a current pass ($RC): $(cat "$T/$CASE/run.out")"
+}
+
 # $TESTCACHE holds a pass of a.test.sh and of b.test.sh, on main's files. The card changes a.test.sh alone, so its
 # Test step (tests(), which sets TEST_FILES through listcmd() before testkeep() calls cacheoff()) selects a.test.sh
 # alone, and b.test.sh is unchanged. Bug it catches: cacheoff() looked up every row of $TESTCACHE, hashed b.test.sh's

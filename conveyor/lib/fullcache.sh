@@ -37,7 +37,8 @@ fullcached() { # <worktree> <commit>
   [ -z "$why" ] || { echo "conveyor: full-test: the test cache is not used: $why; every file runs"; tests "$wt" test.full; return; }
   local TC_CMD
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check() and tc_store()
-  TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc"; fi)
+  TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc"; fi) \
+    || { echo "conveyor: full-test: cannot read the test cache inputs, every file runs"; tests "$wt" test.full; return; }
   while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done < <(tc_nocache)
   mapfile -t all < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths | grep .)
   for f in "${all[@]}"; do
@@ -79,13 +80,13 @@ fullspot() {
   [[ $v =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { echo "the host file's testCacheSpotCheck ($HOST) is '$v': it must be a whole number from 0 to 100"; return 1; }
   echo "$v"
 }
-# The command part of the digest (TC_CMD, tc_digest()): <command>, then each word of it that is a file of <worktree>'s
+# Capture the batch inputs once, including <command>, then each word of it that is a file of <worktree>'s
 # commit with its blob, so a change to the suite's own script (.conveyor/test-full.sh) keeps no file off.
 fullcmdkey() { # <worktree> <command>
-  local w b ws=()
-  read -ra ws <<<"$2"; printf '%s' "$2"
-  for w in "${ws[@]}"; do b=$(git -C "$1" rev-parse -q --verify "HEAD:${w#./}" 2>/dev/null) && printf '\t%s=%s' "${w#./}" "$b"; done
-  echo
+  local w b ws=() cmd=$2
+  read -ra ws <<<"$2"
+  for w in "${ws[@]}"; do b=$(git -C "$1" rev-parse -q --verify "HEAD:${w#./}" 2>/dev/null) && cmd+=$'\t'"${w#./}=$b"; done
+  tc_inputs "$cmd"
 }
 # The results of the run in <worktree>, `<file><TAB>ok|fail` (fail when any of its lines says FAIL), from its logs and
 # its output, as suitekeep() reads them; a line of a file kept off (`(cached)`) is not one.
@@ -122,7 +123,7 @@ fullstore() { # <worktree> <card's case list or empty> [<file never kept>...]
   [ "$g" != "$c" ] || g='' # not a linked worktree: its Git folder is the common one, whose worktrees/ is not its own
   while IFS=$'\t' read -r f r; do
     m=$1.deps/${f//\//:}
-    [ "$r" = ok ] && [ -f "$m" ] && [ -z "${no[$f]:-}" ] || continue
+    [ "$r" = ok ] && [ -e "$m" ] && [ -z "${no[$f]:-}" ] && tc_complete "$m" || continue
     L=$2 P=$1.testlog G=$g C=$c H=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json B=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins- awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
       function so(b, n) { n = substr(p, length(b) + 1); return substr(p, 1, length(b)) == b && n ~ /^[^\/]+\.so$/ }
       { p = substr($0, 3) }
