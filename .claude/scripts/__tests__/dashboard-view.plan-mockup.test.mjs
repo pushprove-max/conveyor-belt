@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The run banner during a mockup run.
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases, advance, tick, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, settle, full, cases, advance, tick, T0, cssRule } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -55,6 +55,12 @@ test('a live mockup must count up without a refresh and block conflicting action
     alive: true, lastOutputAt: new Date(T0 - 3000).toISOString(), usd: 0.61 };
   const w = await page({ ...idle, state: 'running', run: live.run, live });
   const bar = () => $(w, '.plan-bar-run').textContent;
+  // jsdom converts ch to pixels without laying out the ticking label.
+  for (const id of ['#plan-elapsed', '#plan-output-age']) {
+    const clock = cssRule(id);
+    assert.equal(clock['min-width'], '7ch', 'ticking must not shift the next label');
+    assert.equal(clock['font-variant-numeric'], 'tabular-nums');
+  }
   assert.ok(bar().includes('The mockup is being created · started ' + w.DASH_APP.stamp(T0 - 62000, { seconds: true })));
   assert.match(bar(), /1m 2s · process alive, last output 3 s ago · \$0\.61 so far/);
   tick(w, 1000);

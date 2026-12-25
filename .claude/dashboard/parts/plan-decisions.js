@@ -398,18 +398,6 @@ ${bodyCss}
     pick.setAttribute('aria-pressed', String(o.id === chosen));
     return pick;
   }
-  const categories = new Map([
-    ['tech', 'cat-tech'], ['technical', 'cat-tech'],
-    ['visual', 'cat-visual'], ['visual design', 'cat-visual'],
-    ['ia', 'cat-ia'], ['information architecture', 'cat-ia'],
-    ['int', 'cat-int'], ['interaction', 'cat-int'], ['interaction design', 'cat-int'],
-  ]);
-  function categoryPill(h, ctx, category) {
-    const pill = h('span', 'cat-pill');
-    const tone = categories.get(category.toLowerCase());
-    if (tone) pill.classList.add(tone);
-    return ctx.text.fill(pill, category, '', new Set(), 'title');
-  }
   function dockEl(h, ctx, d, st, prev, next, picks, chosen, api) {
     const dock = h('div', 'float-dock');
     const f = h('input', 'field plan-dec-custom');
@@ -517,7 +505,7 @@ ${bodyCss}
     const question = ctx.text.fill(h('h1'), d.title, '', new Set(), 'title');
     question.id = 'plan-question'; question.tabIndex = -1;
     line.append(h('div', 'eyebrow', `DECISION ${at + 1} OF ${list.length}`), question);
-    if (d.category) line.append(categoryPill(h, ctx, d.category));
+    if (d.category) line.append(ctx.text.fill(h('span', 'cat-pill'), d.category, '', new Set(), 'title'));
     if (d.summary) line.append(ctx.text.fill(h('p', 'doc-desc'), d.summary, '', new Set(), 'title'));
     const staleMsg = staleNotice(api.plan, st);
     if (staleMsg) line.append(ctx.chip(staleMsg, 'warn'));

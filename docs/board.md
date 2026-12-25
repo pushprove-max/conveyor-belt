@@ -1400,6 +1400,7 @@ The build machine checks the revision on a retry or stop. A stop also names the 
 so it cannot stop a replacement. If the Board loses the reply, check the plan before you retry.
 
 A small ring beside the status text marks a running plan. The ring stays still.
+The Board shows **Working…** in blue while it waits for a reply.
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 2 seconds while a
 plan, a review or a filing runs, and every 30 seconds when nothing runs. While a run is active, it also keeps checking
 if you switch to another Board tab, or while the tab is hidden with **Notify when done** checked, so completion alerts can appear. It reads the list when a run ends, so
@@ -1418,8 +1419,7 @@ or press Cmd+Enter or Ctrl+Enter. Click **Confirm and run** to start the paid tu
 If the host refuses the reply or the request fails, your text stays in the box.
 
 Click a question to open it. A check mark means you picked an option.
-If the planner gives a category, its label appears below the question. Technical, visual,
-information architecture and interaction decisions each have their own color.
+If the planner gives a category, its label appears in gray below the question.
 A decision shows **revisit** when a finding you accepted names it and its text has not changed since that review.
 It does not count as decided.
 When undecided questions have a recommended option, **Pick all Recommended** appears in the header.
@@ -1432,6 +1432,7 @@ Cards with a supplied visual preview show a **Full size** button in the corner o
 Click **Full size** to open the preview in a large modal without changing your pick. It stays available in read-only mode and while a run is active.
 Choose **Close**, press `Esc`, or click outside the modal to close it and return focus to that card's **Full size** button.
 If the planner supplies comparisons, the **How They Compare** table shows one column per option.
+The blue **Recommended** label marks the planner's suggestion. Only your pick has a green column.
 
 The bottom dock stays in view as you scroll. To pick an option, click its card or its letter in the dock.
 You can drag to highlight and copy text inside a card's description or tradeoffs without changing your pick.

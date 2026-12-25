@@ -120,7 +120,7 @@
     name.id = `plan-title-${p.id}`;
     info.append(ctx.text.fill(name, title, '', new Set(), 'title'));
     if (p.issueNum) info.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
-    head.append(info, h('span', `cat-pill chip-${tone}`, badge));
+    head.append(info, ctx.chip(badge, tone));
     row.append(head);
     if (typeof p.description === 'string' && p.description) row.append(ctx.text.fill(h('p'), p.description, '', new Set(), 'reason'));
     const meta = h('div', 'saved-card-meta'), foot = h('div', 'saved-card-foot'), acts = h('div', 'card-icon-acts');

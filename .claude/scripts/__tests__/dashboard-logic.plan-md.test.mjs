@@ -23,10 +23,10 @@ const live = (s) => mdCtx.window.PLAN_MD.el(mdH, s, null, true);
 // before the length limit was read, so an answer over the limit was drawn as Markdown.
 test('PLAN_MD.el live: an open block is read as the drawing reads fences, and the length limit holds', () => {
   const open = live('# Run\n```\npwd\n    ```');
-  assert.deepEqual(mdTags(open), ['div', 'h1', 'p.board-from'], 'a closer indented 4 spaces does not close the block');
+  assert.deepEqual(mdTags(open), ['div', 'h2', 'p.board-from'], 'a closer indented 4 spaces does not close the block');
   assert.equal(mdText(open), 'Runwriting a block');
   const shut = live('# Run\n```\npwd\n    ```\n```\n\n    ```not a fence\nafter');
-  assert.deepEqual(mdTags(shut), ['div', 'h1', 'pre', 'code', 'p'], 'an indented line is no opener');
+  assert.deepEqual(mdTags(shut), ['div', 'h2', 'pre', 'code', 'p'], 'an indented line is no opener');
   assert.match(mdText(shut), /after$/);
   const long = live(`# Run\n\`\`\`\n${'x'.repeat(200001)}`);
   assert.deepEqual(mdTags(long), ['div'], 'over the limit the whole answer is plain text');
@@ -218,7 +218,7 @@ test('PLAN_MD.el: double-underscore paths and Python dunders stay literal while 
 test('PLAN_MD.el: h1 through h6 headings render as heading elements and seven hashes stay a paragraph', () => {
   const src = ['# H1', '## H2', '### H3', '#### H4', '##### H5', '###### H6', '####### Not a heading'].join('\n\n');
   const d = saved(src);
-  assert.deepEqual(mdTags(d), ['div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p']);
+  assert.deepEqual(mdTags(d), ['div', 'h2', 'h3', 'h4', 'h5', 'h6', 'h6', 'p']);
   assert.deepEqual(d.kids.slice(0, 6).map((k) => k.cls), Array(6).fill('plan-md-h'));
   assert.equal(mdText(d.kids[5]), 'H6');
   assert.equal(mdText(d.kids[6]), '####### Not a heading');
@@ -233,7 +233,7 @@ test('PLAN_MD.el: blockquotes render multi-line, nested, and inline content whil
   assert.equal(mdText(multi.kids[0].kids[1]), 'Nested bold old');
 
   const safeQuote = saved('> ## Note\n> - [x] Checked\n> <b>literal</b>');
-  assert.deepEqual(mdTags(safeQuote), ['div', 'blockquote', 'h2', 'ul', 'li', 'input', 'p']);
+  assert.deepEqual(mdTags(safeQuote), ['div', 'blockquote', 'h3', 'ul', 'li', 'input', 'p']);
   assert.equal(mdText(safeQuote.kids[0].kids[2]), '<b>literal</b>');
 
   // Quoted decision fence must show no button and cut a following top-level decision block.

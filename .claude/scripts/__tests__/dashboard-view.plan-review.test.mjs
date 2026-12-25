@@ -258,7 +258,7 @@ test('optional review posts only the selected reviewer, highlights the quoted ta
   await settle(); await settle();
   assert.deepEqual(w.planPosts.at(-1), { url: base + '/decide',
     body: { repo: 'sample', round: 2, decided: 0, finding: 'F2', how: 'decline', reason: 'Dismissed in Plan' } });
-  assert.match($(w, '.finding.dismissed').textContent, /Dismissed/);
+  assert.equal($(w, '.finding.dismissed .chip-quiet').textContent, 'Dismissed');
   assert.ok($(w, '.finding.dismissed #open-F2').disabled, 'read-only refresh locks Reopen');
   assert.ok($(w, '#btn-run-rev').disabled);
   await click('Close');
@@ -388,7 +388,7 @@ test('review finding detail renders formatted Markdown safely through PLAN_MD.el
   $(w, '#btn-open-drawer').click();
   const body = $(w, '#drawer-findings .finding .plan-md');
   assert.ok(body.classList.contains('board-from'));
-  assert.equal(body.querySelector('h3.plan-md-h').textContent, 'Cause');
+  assert.equal(body.querySelector('h4.plan-md-h').textContent, 'Cause');
   assert.equal(body.querySelector('blockquote strong').textContent, 'bold');
   assert.equal(body.querySelector('blockquote del').textContent, 'old');
   assert.equal(body.querySelector('code.why-code').textContent, 'code');

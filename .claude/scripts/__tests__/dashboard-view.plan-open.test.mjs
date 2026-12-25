@@ -2,7 +2,7 @@
 // Control Tower v2's Plan destination (parts/plan-page.js): the plan the stepper shows once Start plan is taken.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, seen, cssAt, read, $, frames, panel } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, seen, cssAt, cssRule, read, $, frames, panel } from './dashboard-view.helpers.mjs';
 import { v2, key, resizeTo, snap as liveSnap, coreOf } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -435,7 +435,7 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
   round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
     manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }],
     findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
-test('the panel frees the fixed dock, the canvas excludes the subbar and decision categories keep distinct pills', async () => {
+test('the panel frees the fixed dock, the canvas excludes the subbar and categories stay quiet', async () => {
   const labels = ['Technical', 'Visual', 'Information Architecture', 'Interaction', 'Other'];
   const decisions = labels.map((category, i) => ({ ...DECIDED.decisions[1], id: 'D-0' + (i + 1), category }));
   const w = await onPlan([{ ...PLAN, decisions }]);
@@ -447,17 +447,15 @@ test('the panel frees the fixed dock, the canvas excludes the subbar and decisio
   assert.equal(w.getComputedStyle(canvas).maxWidth, '1080px');
   assert.equal(w.getComputedStyle(canvas.closest('.panel')).contain, 'none');
   assert.equal(w.getComputedStyle(canvas.querySelector('.float-dock')).position, 'fixed');
-  const tones = labels.map((label, i) => {
+  labels.forEach((label, i) => {
     $(w, '#plan-dec-' + (i + 1)).click();
     const pill = $(w, '.plan-decisions .cat-pill');
     assert.equal(pill.textContent, label);
-    assert.equal(pill.className, ['cat-pill cat-tech', 'cat-pill cat-visual', 'cat-pill cat-ia', 'cat-pill cat-int', 'cat-pill'][i]);
-    return w.getComputedStyle(pill).color;
+    assert.equal(w.getComputedStyle(pill).color, 'rgb(74, 82, 98)');
   });
-  assert.equal(new Set(tones).size, labels.length);
 });
 test('All Plans keeps phone padding and Decisions highlights the saved column and wraps Clear pick', async () => {
-  const choice = { ...DECIDED.decisions[0], comparison: [['Storage', 'Directory', 'Database']] };
+  const choice = { ...DECIDED.decisions[0], recommended: 'B', comparison: [['Storage', 'Directory', 'Database']] };
   const w = await onPlan([{ ...PLAN, decisions: [choice] }]);
   // jsdom has no layout. Apply the media rules at the phone breakpoint to the rendered controls.
   const style = w.document.createElement('style');
@@ -475,7 +473,9 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
   const row = w.getComputedStyle($(w, '#plan-clear').parentElement);
   const chosen = css('.cmp-table td');
   assert.deepEqual(padding, ['10px', '10px']);
-  assert.notEqual(chosen.backgroundColor, css('.cmp-table td:last-child').backgroundColor);
+  assert.equal(chosen.backgroundColor, 'rgb(224, 243, 232)');
+  assert.equal(css('.cmp-table td:last-child').backgroundColor, 'rgba(0, 0, 0, 0)');
+  assert.equal(css('.badge-rec').backgroundColor, 'rgb(229, 235, 253)');
   assert.equal(chosen.fontWeight, '700');
   assert.deepEqual([row.display, row.flexWrap, row.gap], ['flex', 'wrap', row.getPropertyValue('--sp-2').trim()]);
 });
@@ -1258,6 +1258,11 @@ test('optimistic pick highlights option card and quick-pick immediately before /
   };
   $(w, '#plan-opt-B').click();
   assert.ok($(w, '#plan-opt-B').closest('.opt-card').classList.contains('chosen'), 'card B highlights immediately before /pick resolves');
+  assert.match($(w, '#plan-bar').textContent, /Working…/);
+  assert.equal($(w, '#plan-bar').dataset.tone, 'info', 'a pending pick is not a warning');
+  const notice = cssRule('.plan-bar[data-tone="info"]');
+  assert.equal(notice.background, 'var(--info-bg)');
+  assert.equal(notice['border-color'], 'var(--info)');
   assert.equal($(w, '#quick-B').getAttribute('aria-pressed'), 'true', 'quick-pick B highlights immediately');
   assert.equal($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), false, 'card A clears immediately');
   finishPick(false, 409, 'rev mismatch');

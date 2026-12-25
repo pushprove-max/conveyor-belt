@@ -267,9 +267,9 @@
     return plan.run && plan.mockupRun === plan.run && CT().planResumable(plan) && plan.cli !== 'codex';
   }
   function barTone(dr) {
-    if (!dr?.note) return null;
+    if (!dr?.note) return dr?.busy ? 'info' : null;
     const t = dr.note.tone;
-    return t === 'ok' || t === 'bad' || t === 'warn' ? t : 'warn';
+    return t === 'ok' || t === 'bad' || t === 'info' ? t : 'warn';
   }
   const barDismissible = (dr) => Boolean(dr?.note && !dr.busy);
   function barOffScreen(rect, viewportHeight) {

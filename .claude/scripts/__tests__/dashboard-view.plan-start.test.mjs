@@ -1,10 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, $, LIST, read } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+
+// jsdom does not paint keyboard outlines or measure the prose column.
+test('invalid brief borders leave the keyboard ring visible and embedded prose stays readable', () => {
+  assert.equal(cssRule(':focus-visible').outline, '2px solid var(--focus)');
+  assert.equal(cssRule('.composer-textarea:focus').outline, undefined);
+  const invalid = cssRule('.composer-textarea.is-invalid');
+  assert.equal(invalid.outline, undefined);
+  assert.equal(invalid['border-color'], 'var(--bad)');
+  const prose = cssRule('.plan-md');
+  assert.equal(prose['font-size'], 'var(--fs-md)');
+  assert.equal(prose['max-inline-size'], '74ch');
+  assert.equal(cssRule('h3.plan-md-h')['font-size'], 'var(--fs-lg)', '## sections must stand out above ### subsections');
+  for (const level of [4, 5, 6]) {
+    assert.equal(cssRule(`h${level}.plan-md-h`)['font-size'], prose['font-size'], 'shifted headings must not shrink below prose');
+  }
+});
 const key = (w, k) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 const dest = (w) => w.document.documentElement.dataset.ctDest;
 const dockShown = (w) => !$(w, '#action-dock').hidden;
@@ -1454,7 +1470,7 @@ test('loaded GitHub issue body renders formatted Markdown safely in #gh-sel-body
   const body = $(w, '#gh-sel-body');
   assert.equal(body.tagName, 'DIV');
   assert.ok(body.classList.contains('plan-md'));
-  assert.equal(body.querySelector('h2.plan-md-h').textContent, 'Summary');
+  assert.equal(body.querySelector('h3.plan-md-h').textContent, 'Summary');
   assert.equal(body.querySelector('blockquote strong').textContent, 'bold');
   assert.equal(body.querySelector('blockquote del').textContent, 'old');
   assert.equal(body.querySelector('input.plan-md-check').checked, true);
