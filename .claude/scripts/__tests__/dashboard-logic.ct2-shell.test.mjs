@@ -385,7 +385,10 @@ test('Terminal shell rules: shouldAutoOpenTerm, termCapability, and termRefreshD
   assert.deepEqual(plain(CT.termCapability({})), { valid: false, explicitOff: false, on: false, count: 0 });
   assert.deepEqual(plain(CT.termCapability({ mode: 'off', unlocked: true, sessions: [{ id: '1' }] })), { valid: true, explicitOff: true, on: false, count: 0 });
   assert.deepEqual(plain(CT.termCapability({ mode: 'local', unlocked: false, sessions: [{ id: '1' }] })), { valid: true, explicitOff: false, on: true, count: 0 });
-  assert.deepEqual(plain(CT.termCapability({ mode: 'local', unlocked: true, sessions: [{ id: '1' }, { id: '2' }] })), { valid: true, explicitOff: false, on: true, count: 2 });
+  const waiting = { id: '1', agentState: 'waiting' };
+  const cap = CT.termCapability({ mode: 'local', unlocked: true, sessions: [waiting, { ...waiting, id: '2', dead: true }] });
+  assert.deepEqual(plain(cap), { valid: true, explicitOff: false, on: true, count: 2, live: 1, waitingCount: 1, waitingSessions: [waiting] });
+  assert.deepEqual(plain(CT.badges({ terms: cap.count, waitingCount: cap.waitingCount }).terminal), [1, 'warn'], 'dead waits must not inflate the badge');
   assert.equal(CT.termRefreshDue(1000, null), true);
   assert.equal(CT.termRefreshDue(29999, 0), false);
   assert.equal(CT.termRefreshDue(30000, 0), true);

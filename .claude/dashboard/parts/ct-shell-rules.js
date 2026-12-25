@@ -139,14 +139,20 @@
     return !(AUTO_TERM_EXCLUDE.some((k) => q.has(k)) || (u.hash && u.hash !== '#'));
   }
   // Parse an /api/terms response; missing or invalid data clears on and count instead of leaving stale state.
-  function termCapability(data) {
+  function termCapability(data, attached = new Map()) {
     const valid = Boolean(obj(data) && typeof data.mode === 'string' && data.mode);
     const explicitOff = valid && data.mode === 'off';
     const on = valid && !explicitOff;
-    const count = on && data.unlocked === true && Array.isArray(data.sessions) ? data.sessions.length : 0;
-    return { valid, explicitOff, on, count };
+    if (!on || data.unlocked !== true || !Array.isArray(data.sessions)) return { valid, explicitOff, on, count: 0 };
+    const sessions = new Map(data.sessions.filter(s => obj(s) && typeof s.id === 'string' && s.id).map(s => [s.id, s]));
+    for (const [id, row] of attached) {
+      if (!sessions.get(id)?.dead) sessions.set(id, row);
+    }
+    const live = [...sessions.values()].filter(s => !s.dead);
+    const waitingSessions = live.filter(s => s.agentState === 'waiting');
+    return { valid, explicitOff, on, count: sessions.size, live: live.length, waitingSessions, waitingCount: waitingSessions.length };
   }
-  const termRefreshDue = (now, lastAt) => num(now) && (!num(lastAt) || now - lastAt >= TERM_REFRESH_MS);
+  const termRefreshDue = (now, lastAt, interval = TERM_REFRESH_MS) => num(now) && (!num(lastAt) || now - lastAt >= interval);
   // Whether the shell is still waiting on the first /api/terms response before showing Live Floor.
   const termWaiting = (known, moved, dest, autoOpen) => !known && !moved && (dest === 'terminal' || Boolean(autoOpen));
   // Whether a transient /api/terms failure keeps Terminal accessible because its frame is already mounted.
@@ -205,7 +211,8 @@
     const out = {}, put = (k, n, tone) => { if (num(n) && n > 0) out[k] = [n, tone]; };
     const projects = Array.isArray(f.projects) ? f.projects.filter((p) => obj(p)) : [];
     const files = Array.isArray(f.files) ? f.files.filter((x) => activeTestFile(x) && ((num(x.flaky) && x.flaky > 0) || x.slower === true)) : [];
-    put('terminal', f.terms, 'info');
+    if (f.waitingCount > 0) put('terminal', f.waitingCount, 'warn');
+    else put('terminal', f.terms, 'info');
     put('live', projects.filter((p) => p.state !== 'running').length + (f.paused ? 1 : 0), 'warn');
     put('tests', files.length, 'warn');
     put('selfheals', f.heals, 'info');

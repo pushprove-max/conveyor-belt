@@ -108,7 +108,7 @@
     const sessions = state.unlocked ? state.sessions : [];
     const activity = window.CT_TERM_STATUS.sessionActivity(sessions, state.tabs);
     if (window.DASH_TERM_CHROME.isEmbedded()) {
-      const message = { type: 'conveyor-term-agent-state', ...activity };
+      const message = { type: 'conveyor-term-agent-state', ...activity, activeSessionId: state.activeId };
       const signature = JSON.stringify(message);
       if (signature !== lastMessage) {
         window.parent.postMessage(message, window.location.origin);
@@ -147,12 +147,7 @@
           throw new Error('Invalid terminal session IDs.');
         }
         pollError(data.hostError || '');
-        // A failed host read says nothing about which remote sessions ended.
-        if (data.hostError) {
-          for (const session of state.sessions) {
-            if (session.id.startsWith('host-') && !rows.has(session.id)) rows.set(session.id, session);
-          }
-        }
+        if (data.hostError) rules.keepRemoteSessions(rows, state.sessions);
         if (rows.size !== state.sessions.length || state.sessions.some(s =>
           !rows.has(s.id) || Boolean(rows.get(s.id).dead) !== Boolean(s.dead))) return loadTerms();
         updateActivity(rows);

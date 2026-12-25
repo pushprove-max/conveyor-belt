@@ -77,6 +77,14 @@
     return prefs;
   }
 
+  // A failed host read says nothing about which remote sessions ended.
+  function keepRemoteSessions(rows, previous) {
+    for (const session of previous) {
+      const id = session?.id;
+      if (typeof id === 'string' && id.startsWith('host-') && !rows.has(id)) rows.set(id, session);
+    }
+  }
+
   const terminalPrefix = 'conveyor-term-waiting:';
   const waiting = s => !s.dead && s.agentState === 'waiting';
   const terminalKey = s => terminalPrefix + s.id + (s.agentUpdatedAt ? ':' + s.agentUpdatedAt : '');
@@ -402,6 +410,7 @@
     normalizePrefs,
     samePrefs,
     toggleTerminal,
+    keepRemoteSessions,
     terminalDiff,
     rearmTerminalSeen,
     activeCount,

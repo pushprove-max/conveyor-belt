@@ -579,7 +579,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.openJson || { openAtStart: true }) });
     }
-    if (url === '/api/terms') {
+    if (url === '/api/terms?state=1') {
       assert.equal(opt, undefined, 'terminal capability is read with a plain GET');
       return Promise.resolve(w.termsReply || { ok: true, status: 200, json: () => Promise.resolve({ mode: 'off', enrolled: false, unlocked: false }) });
     }

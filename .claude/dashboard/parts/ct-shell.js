@@ -231,6 +231,7 @@
       steering: () => Boolean(byId('steer') && steerFacts(started && destOf(cur.dest)[2] === app.tab ? cur : fromAddress())),
       steer: (repo) => { if (typeof repo === 'string' && app.repoNames().includes(repo)) steer(repo); },
       terminalsOn: () => term.isOn(),
+      termsWaiting: () => term.waitingCount(),
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
@@ -313,7 +314,7 @@
   }
   function drawNav() {
     const nav = byId('top-nav'), m = app.machinePart(), t = read('tests');
-    const got = CT.badges({ terms: term.count(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
+    const got = CT.badges({ terms: term.count(), waitingCount: term.waitingCount(), projects: m && m.projects, paused: (m !== null && app.machineState() === 'paused') || limited(),
       files: t && t.tests && t.tests.files, heals: app.attention('selfheals'), faults: healthFaults(), rules: app.attention('rules') });
     const density = document.documentElement.dataset.density || '', isNarrow = narrow(1100);
     if (!keyed(nav, [cur.dest, got, term.isOn(), term.count(), density, isNarrow, window.innerWidth])) return;
@@ -323,9 +324,10 @@
       b.classList.toggle('active', k === cur.dest);
       app.setAttr(b, 'aria-current', k === cur.dest ? 'page' : null);
       app.setAttr(badge, 'class', `nav-badge ${tone}`);
-      app.setText(badge, n ? String(n) : '');
+      const waiting = k === 'terminal' && n && tone === 'warn';
+      app.setText(badge, waiting ? `${n} waiting` : n ? String(n) : '');
       app.setHidden(badge, !n);
-      app.setAttr(b, 'aria-label', n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
+      app.setAttr(b, 'aria-label', waiting ? `Terminal: ${n} waiting for input` : n && SAID[k] ? `${name}: ${SAID[k](n)}` : app.countSaid(name, tab, n));
     });
     navFit(isNarrow);
   }

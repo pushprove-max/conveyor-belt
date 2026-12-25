@@ -5639,6 +5639,39 @@ test('Alerts restores terminal-only opt-in on reload and tracks other tabs witho
   } finally { close(); }
 });
 
+test('Alerts in /terminal updates open Board preferences and both pages tag the same wait alike', async () => {
+  const { v2 } = await import('./dashboard-view.ct2-helpers.mjs');
+  const { close, button, w, sessions, alerts } = await alertsPage();
+  const board = v2({ tab: 'overview' });
+  try {
+    const desktop = installNotifyStub(board, 'granted');
+    await settle();
+    board.termsReply = jsonResp({ mode: 'local', unlocked: true, sessions: structuredClone(sessions) });
+    board.dispatchEvent(new board.Event('focus'));
+    await settle();
+    board.document.getElementById('customize-open').click();
+    button.click();
+    const newValue = w.localStorage.getItem(boardKey);
+    board.localStorage.setItem(boardKey, newValue);
+    board.dispatchEvent(new board.StorageEvent('storage', { key: boardKey, newValue }));
+    assert.equal(board.document.getElementById('notify-terminal').checked, true);
+    Object.assign(sessions[1], { agentState: 'waiting', agentUpdatedAt: '2026-12-01T12:00:00Z' });
+    await w.activityTimer.fn();
+    board.termsReply = jsonResp({ mode: 'local', unlocked: true, sessions });
+    board.dispatchEvent(new board.Event('focus'));
+    await settle();
+    assert.equal(desktop.created.length, 1);
+    assert.equal(alerts.created.length, 1);
+    assert.ok(alerts.created[0].opts.tag);
+    assert.equal(desktop.created[0].opts.tag, alerts.created[0].opts.tag);
+    board.document.getElementById('notify-terminal').click();
+    assert.equal(JSON.parse(board.localStorage.getItem(boardKey)).notify.events.terminal, false);
+  } finally {
+    board.close();
+    close();
+  }
+});
+
 test('embedded terminal sends waiting and attached state only to its origin without duplicate alerts', async () => {
   const messages = [];
   const parent = { postMessage: (message, origin) => messages.push({ message, origin }) };
@@ -5653,7 +5686,7 @@ test('embedded terminal sends waiting and attached state only to its origin with
     await w.activityTimer.fn();
     assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), {
       origin: w.location.origin,
-      message: { type: 'conveyor-term-agent-state', waitingCount: 1, waitingSessions: [sessions[1]], attached: [sessions[0]] },
+      message: { type: 'conveyor-term-agent-state', activeSessionId: 'a', waitingCount: 1, waitingSessions: [sessions[1]], attached: [sessions[0]] },
     });
     // A socket close detaches the pane without telling the Board the wait ended.
     doc.querySelector('.sitem[data-session-id="b"] .sitem-sel').click();

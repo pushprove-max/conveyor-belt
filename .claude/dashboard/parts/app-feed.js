@@ -640,7 +640,9 @@
   function title() {
     if (!app.grid) return;
     const k = attention('overview');
-    const t = k > 0 ? `(${k}) Conveyor Board` : 'Conveyor Board';
+    const w = app.termsWaiting?.();
+    const counts = [k > 0 && k, w > 0 && `${w} waiting`].filter(Boolean).join(' · ');
+    const t = counts ? `(${counts}) Conveyor Board` : 'Conveyor Board';
     if (doc.title !== t) doc.title = t;  // the same title set again is still a change to the page
   }
   // One panel's new part from the live feed: the panels drawn from it are drawn again, and with them the panels that
@@ -902,7 +904,7 @@
     app.bind(bindNames);
     window.DASH_APP.holdScroll = holdScroll;
     window.DASH_APP.putScroll = putScroll;
-    return { goTo, drawCustomize, refit, tick, draw, putCount, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
+    return { title, goTo, drawCustomize, refit, tick, draw, putCount, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
       shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines, holdReload, holdInner, putInner, putCutSoon };
   });
 })();

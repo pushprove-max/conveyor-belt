@@ -191,7 +191,7 @@ def term_status_read():
             # A missing host list cannot end a wait. Only remote keys include (target, socket, created).
             panes.update((key, state) for key, state in _STATE_CACHE.get('panes', {}).items()
                          if isinstance(key[1], tuple))
-        response = {'sessions': [{k: v for k, v in row.items() if k in ('id', 'dead') or k.startswith('agent')}
+        response = {'sessions': [{k: v for k, v in row.items() if k in ('id', 'label', 'dead') or k.startswith('agent')}
                                  for row in sessions + remote]}
         if error:
             response['hostError'] = error

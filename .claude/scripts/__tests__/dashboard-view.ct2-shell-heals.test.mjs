@@ -423,19 +423,19 @@ test('onKey ignores shortcuts while #term-frame holds focus on Terminal and work
 });
 
 // Bug it catches (#3766): drawTerminal(null) left stale badge and termState.on on /api/terms failure, and
-// badge count never refreshed periodically while visible on the Board (or spammed before 30 s / while hidden).
-test('drawTerminal(null) clears stale badge and periodic /api/terms refresh runs at most every 30 s while visible', async () => {
+// badge count never refreshed periodically while visible on the Board (or spammed before 5 s / while hidden).
+test('drawTerminal(null) clears stale badge and live /api/terms refresh runs at most every 5 s while visible', async () => {
   const w = v2({ width: 1381, query: '?tab=overview', before: 'window.termsReply = { ok: true, status: 200, json: async () => ({ mode: "local", enrolled: true, unlocked: true, sessions: [{ id: "ct-1" }, { id: "ct-2" }] }) };' });
   await settle();
   await settle();
   let calls = 0;
   const realFetch = w.fetch;
-  w.fetch = (url, opt) => { if (url === '/api/terms') calls += 1; return realFetch(url, opt); };
+  w.fetch = (url, opt) => { if (url === '/api/terms?state=1') calls += 1; return realFetch(url, opt); };
   assert.equal($(w, '#nav-terminal .nav-badge').textContent, '2');
 
-  tick(w, 29000);
+  tick(w, 4000);
   await settle();
-  assert.equal(calls, 0, 'no refresh before 30 s');
+  assert.equal(calls, 0, 'no refresh before 5 s');
 
   Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => true });
   tick(w, 1000);
@@ -447,14 +447,14 @@ test('drawTerminal(null) clears stale badge and periodic /api/terms refresh runs
   tick(w, 1000);
   await settle();
   await settle();
-  assert.equal(calls, 1, 'refreshes once at >= 30 s while visible');
+  assert.equal(calls, 1, 'refreshes once at >= 5 s while visible');
   assert.equal($(w, '#nav-terminal .nav-badge').textContent, '1');
 
   tick(w, 1000);
-  assert.equal(calls, 1, 'does not refresh again within 30 s');
+  assert.equal(calls, 1, 'does not refresh again within 5 s');
 
   w.termsReply = { ok: false, status: 500, json: async () => null };
-  tick(w, 29000);
+  tick(w, 4000);
   await settle();
   await settle();
   assert.equal(calls, 2);

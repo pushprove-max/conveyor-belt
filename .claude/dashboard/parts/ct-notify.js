@@ -11,10 +11,12 @@
     ['needs', 'Needs you'],
     ['suite', 'Suite finished'],
     ['idle', 'Belt idle'],
+    ['terminal', 'Agent waiting for input'],
   ];
 
   let env = null;
   let prevPanels = null;
+  let previousSessions = null;
   let audioCtx = null;
   const seen = new Set();
 
@@ -101,7 +103,7 @@
   function navigate(target) {
     if (!env || !target || typeof target !== 'object') return;
     if (target.kind === 'dock') env.openNeeds?.(target.filter);
-    else if (target.kind === 'view' && typeof target.dest === 'string') env.go?.(target.dest, target.sub || null);
+    else if (target.kind === 'view' && typeof target.dest === 'string') env.go?.(target.dest, target.sub || null, true, false, target.openParams || null);
   }
 
   function deliver(ev, prefs) {
@@ -126,6 +128,24 @@
         /* fall back silently to the in-Board toast */
       }
     }
+  }
+
+  function onTerminalSessions(sessions, activeSessionId) {
+    const prev = previousSessions;
+    previousSessions = sessions;
+    if (!sessions) return;
+    const prefs = prefsNow();
+    rules().rearmTerminalSeen(sessions, seen);
+    const events = rules().terminalDiff(prev, sessions, prefs, seen, activeSessionId);
+    for (const event of events) {
+      seen.add(event.key);
+      const session = event.sessionId;
+      const detail = rules().cleanText(sessions.find(s => s.id === session)?.agentDetail);
+      deliver({ ...event, title: 'Agent waiting for input', tone: 'warn',
+        body: [event.body, detail].filter(Boolean).join(' · '),
+        target: { kind: 'view', dest: 'terminal', openParams: { session } } }, prefs);
+    }
+    if (events.length && prefs.sound) playChime();
   }
 
   function onSnapshot(panels) {
@@ -189,6 +209,7 @@
     for (const [key, label] of CATEGORIES) {
       set.append(checkRow(h, `notify-${key}`, label, prefs.events[key], !prefs.enabled, (on) => {
         setNotify({ events: { [key]: on } });
+        if (key === 'terminal' && on) requestPermission();
       }));
     }
     const acts = h('div', 'notify-actions');
@@ -224,6 +245,7 @@
   function start(given) {
     env = given;
     prevPanels = null;
+    previousSessions = null;
     seen.clear();
     const open = document.getElementById('customize-open');
     if (open) open.addEventListener('click', updateHint);
@@ -232,6 +254,7 @@
   window.CT_NOTIFY = {
     start,
     onSnapshot,
+    onTerminalSessions,
     permissionState,
     requestPermission,
     playChime,

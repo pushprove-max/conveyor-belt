@@ -238,7 +238,11 @@ local and remote sessions, the rail header shows each label separated by a comma
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
   A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
-  The rail highlights waiting sessions in amber. Hover over the dot for details.
+  The CLI subtitle shows the state beside the CLI name. The rail highlights waiting sessions in amber.
+  Hover over the marker for details.
+  On the Board, an amber **Terminal** badge shows how many agents need input. **Menu** shows the same count.
+  The browser tab title shows **(1 waiting)** for one agent, or **(2 · 1 waiting)** if two Overview items also need attention.
+  When no agent needs input, the blue badge shows the session count.
   While terminals are unlocked, Conveyor checks activity every five seconds.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
@@ -905,13 +909,16 @@ to get alerts across all tabs, including when the Board tab is in the background
 - **Needs you** (on by default): alerts for a new blocked card, question, approval, failed push, or main-branch test failure.
 - **Suite finished** (on by default): alerts when a full-test or release suite moves from running to passed, failed, or flaky.
 - **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
+- **Agent waiting for input** (off by default) alerts you when an agent starts to wait for input.
+  Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
+  browser notification to go to that session. The **Alerts** button in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
 - **Test alert**: sends one sample alert so you can check your browser settings and sound.
 
 When you turn on **Browser notifications**, the Board asks your browser for permission if it has not asked yet. If the
 browser blocks notifications or does not support them, Preferences shows a note and the Board still shows alerts inside
 the page. Click a notification to focus the Board window and open the matching **Needs you** filter, **Live Floor ›
-Release**, or **Live Floor › Push & Checks**.
+Release**, **Live Floor › Push & Checks**, or **Terminal**.
 
 The status mark in the head tells you how new the data is:
 
@@ -1046,7 +1053,10 @@ The top strip shows **Terminal** first (when terminals are enabled), followed by
 Floor** through **Benchmarks** in that order. Keys typed inside **Terminal** go to the shell frame and do not trigger
 Board shortcuts. A badge on a destination counts what to look at there:
 
-- **Terminal**: the running terminal sessions while unlocked. The count refreshes when you return to the Board window and at most every 30 seconds while visible.
+- **Terminal**: the number of agents waiting for input, or the total session count when none need input.
+  The Board checks when you return and every five seconds while a session is live and unlocked.
+  With terminals off, locked or empty, the Board checks every 30 seconds.
+  In a background tab, it checks only if you turn on **Agent waiting for input** under **Browser notifications**.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list.
@@ -1155,7 +1165,8 @@ the button that opened the earlier overlay. For example, when you open **Live Ac
 **now:** button, `Esc` sends the focus back to **Inspect** (or whichever button opened the Card Inspector).
 
 At 1380 pixels wide or less, **Menu** holds the command palette, **Account and security**,
-**Preferences**, **Open Pulse**, **Terminal** (with the running session count, when terminals are enabled), the keys and the user guide, and **Restart feed** during a feed fault.
+**Preferences**, **Open Pulse**, **Terminal** (with the waiting or session count when terminals are enabled),
+the keys and the user guide, and **Restart feed** during a feed fault.
 Menu stays open after the first click on **Restart feed**, so you can give the second click.
 
 **Needs You Command Deck**

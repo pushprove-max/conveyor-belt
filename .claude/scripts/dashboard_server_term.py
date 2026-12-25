@@ -675,7 +675,8 @@ class Terms:
                                    {'Cache-Control': 'no-store'})
         try:
             if urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('state') == ['1']:
-                return self.json_reply(200, _term_state.term_status_read(), {'Cache-Control': 'no-store'})
+                return self.json_reply(200, {'mode': state['mode'], 'unlocked': True, **_term_state.term_status_read()},
+                                       {'Cache-Control': 'no-store'})
             sessions = self.term_sessions()
         except _auth.Refused as e:
             self._term_audit('term-status', user, result='refused', status=e.code,

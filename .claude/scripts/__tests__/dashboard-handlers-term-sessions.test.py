@@ -495,7 +495,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
             gate.wait(timeout=5)
             return dh.get(path, jar).json()
 
-        working = {'id': 'busy', 'dead': False, 'agentState': 'working', 'agentSource': 'hook',
+        working = {'id': 'busy', 'label': 'busy', 'dead': False, 'agentState': 'working', 'agentSource': 'hook',
                    'agentUpdatedAt': ds.stamp(100)}
         with mock.patch.object(ds, '_STATE_CACHE', {}), mock.patch.object(
                 ds, 'term_host_status_sessions', return_value=([], None)) as host:
@@ -503,7 +503,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
                     ds, 'term_foreman_status_fields') as foreman, ThreadPoolExecutor(3) as pool:
                 replies = [pool.submit(poll) for _ in range(3)]
                 for reply in replies:
-                    self.assertEqual(reply.result(), {'sessions': [working]})
+                    self.assertEqual(reply.result(), {'mode': 'local', 'unlocked': True, 'sessions': [working]})
                 catalog.assert_not_called()
                 foreman.assert_not_called()
                 host.assert_called_once()
@@ -520,7 +520,7 @@ class TerminalWsprotoAndSessions(unittest.TestCase):
                     clock.time.return_value = int(active) + elapsed - 1
                     waiting = dict(working, agentState='waiting', agentSource='pane', agentDetail='prompt',
                                    agentUpdatedAt=ds.stamp(int(active) + 3))
-                    self.assertEqual(dh.get(path, jar).json(), {'sessions': [waiting]})
+                    self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [waiting]})
                 self.assertEqual(len(dh.lines(log)), 3)
                 full = dh.get('/api/terms', jar).json()['sessions'][0]
                 self.assertEqual({k: full[k] for k in waiting}, waiting)

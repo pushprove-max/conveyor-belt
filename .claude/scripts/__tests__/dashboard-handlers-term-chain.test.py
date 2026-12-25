@@ -125,15 +125,12 @@ class _WsBridgeClient:
         finally:
             self._finish_read()
 
-    def send_text(self, text):
+    def send(self, kind, data):
+        event = (ws_events.TextMessage(data=data) if kind == 'text'
+                 else ws_events.BytesMessage(data=base64.b64decode(data)))
         with self.send_lock:
             if not self.closed:
-                self.sock.sendall(self.ws.send(ws_events.TextMessage(data=text)))
-
-    def send_binary(self, raw):
-        with self.send_lock:
-            if not self.closed:
-                self.sock.sendall(self.ws.send(ws_events.BytesMessage(data=raw)))
+                self.sock.sendall(self.ws.send(event))
 
     def close(self, code=1000, reason=''):
         with self.send_lock:
@@ -243,6 +240,9 @@ class TerminalChainTests(unittest.TestCase):
         mid, op = msg['id'], msg['op']
         if op == 'init':
             return emit({'id': mid, 'ok': True, 'origin': self.origin, 'password': PW, 'sessionId': session_id})
+        if op == 'wait_for_input':
+            self._agent_state(session_id, 'waiting')
+            return emit({'id': mid, 'ok': True})
         if op == 'http':
             status, hdrs, body = self._https(msg['method'], msg['url'], msg.get('body'),
                                              jar=jar, headers=msg.get('headers'))
@@ -258,10 +258,7 @@ class TerminalChainTests(unittest.TestCase):
         if op == 'ws_send':
             client = self._ws_clients.get(msg['connId'])
             if client is not None:
-                if msg['kind'] == 'text':
-                    client.send_text(msg['data'])
-                else:
-                    client.send_binary(base64.b64decode(msg['data']))
+                client.send(msg['kind'], msg['data'])
             return emit({'id': mid, 'ok': True})
         if op == 'ws_close':
             client = self._ws_clients.pop(msg['connId'], None)
@@ -290,9 +287,15 @@ class TerminalChainTests(unittest.TestCase):
                     if pipe is not proc.stdin:
                         raise
 
+    def _agent_state(self, session_id, state):
+        subprocess.run([REAL_TMUX, '-S', self.sock, 'set-option', '-t', f'={session_id}:',
+                        '@conveyor_agent_state', state], env=self.tmux_env, check=True, timeout=5)
+
     def _run_chain(self, scenario, *, unlock=True):
         setup_jar = self._login_jar(unlock=True)
         session_id = self._create_shell(setup_jar)
+        if scenario in ('rail_wait', 'board_wait'):
+            self._agent_state(session_id, 'waiting' if scenario == 'rail_wait' else 'working')
         jar = setup_jar if unlock else self._login_jar(unlock=False)
 
         proc = subprocess.Popen(
@@ -325,6 +328,14 @@ class TerminalChainTests(unittest.TestCase):
             with out_lock:
                 stdin_open = False
             self._teardown_chain(proc)
+
+    def test_chain_rail_wait(self):
+        # Only the real GET shows whether the tmux option reaches the rail marker and CLI subtitle.
+        self._run_chain('rail_wait')
+
+    def test_chain_board_wait(self):
+        # The lightweight GET must carry the same session from tmux to the Board badge and alert.
+        self._run_chain('board_wait')
 
     def test_chain_capability_unlock_and_sessions(self):
         # Bug: POST /api/terms/unlock or GET /api/terms failing to transition /terminal from locked to unlocked rail/tabs.
