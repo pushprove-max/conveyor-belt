@@ -316,13 +316,14 @@ test('a queued audit overrides the open count before it starts running', () => {
 
 // Bug it catches (#3667): Self-heals lacked SUBS.selfheals, dropped ?list=docs compatibility, or miscounted ribbon
 // badges across projects and running check/fix tools.
-test('SUBS.selfheals: seven views, ?list=docs -> ?view=docs routing, and scoped live ribbon figures', () => {
+test('SUBS.selfheals: eight views, ?list=docs -> ?view=docs routing, and scoped live ribbon figures', () => {
   assert.deepEqual(plain(CT.subsOf('selfheals')).map(([k, label]) => [k, label]), [
     ['areas', 'Overview & Areas'],
     ['entries', 'Entries'],
     ['docs', 'Docs'],
     ['ssot', 'SSOT Drift'],
     ['fallbacks', 'Silent Fallbacks'],
+    ['guards', 'Guard Conflicts'],
     ['tools', 'Checks & Auto-Fix'],
     ['dropped', 'Dropped & Harm'],
   ]);

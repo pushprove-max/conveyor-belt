@@ -4653,7 +4653,7 @@ whose failure heals by itself. A card waits longer, a step runs again, or text i
 does not build them one by one. Batch cards fix the entries of an area, at most `rules.batchsize` (10 at first) entries in each card. The list also keeps real bugs
 that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
 comes here and gets no follow-up card, except for a finding of a release fix card ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
-With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+With no active entry, **Overview & Areas** and **Entries** explain what the list is for, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
   days unseen, a Real bug does not expire". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens the Rules view at the **Automation & Foreman** group that holds it, for the project that **Show** shows. Under it is the time when the Board read the list. When a read fails, the tab keeps the last list and that time.
@@ -4703,11 +4703,11 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   to a follow-up card and which come to this list, why an entry gets no fix round, when an entry leaves the list, and
   why a finding seen in real logs is harm. On Control Tower v2, **Harm or self-heals** opens a help dialog with these
   rules and a link to [Harm or self-heals](cards.md#harm-or-self-heals). On the other Board, it is that link.
-- **Sub-views**: the view ribbon splits **Self-heals** into seven views with live counts: **Overview &
-  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Silent Fallbacks** (`view=fallbacks`), **Checks &
+- **Sub-views**: the view ribbon splits **Self-heals** into eight views with live counts: **Overview &
+  Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **SSOT Drift** (`view=ssot`), **Silent Fallbacks** (`view=fallbacks`), **Guard Conflicts** (`view=guards`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
   `view=docs`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
-  message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
+  message; **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Tiles** (on **Overview & Areas**): **On the list**, with the issues and audits the entries come from (click to open
   **Entries**). **Ready to batch**: the areas with 10 entries or more. **Seen again, last 7 days**: a sighting starts
   the days of an entry again. **Leave in 7 days**: the entries that leave the list in 7 days or less. They stay in the
@@ -4846,6 +4846,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed and landed** for verification results.
+
+- **Guard Conflicts** (`view=guards`) shows where a guard blocks a feature or conflicts with another guard.
+  Choose a project and select **Run guard audit** twice. Filter the findings by condition.
+  Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
+  Edit the card or select several findings to file a held batch. If a change needs owner approval,
+  **File & queue** is disabled. Use **File held**.
+  For a deliberate restriction, give a reason and select **Dismiss as intentional**.
+  Use **Restore** under **Dismissed** to reopen it. Check **Filed and landed** for verification results.
 
 ### Batch sheet
 

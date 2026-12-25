@@ -1460,10 +1460,10 @@ from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A fi
 the map's `other` area. When the finding names no file, or the pack has no map, the entry gets the area label of its
 issue. When that issue has no area label, the entry has no area, and the Board shows it under "No area".
 
-The list is fixed in batches, by area. The Board's Self-heals tab splits into seven subribbon sections with live counts:
-**Overview & Areas**, **Entries**, **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Checks & Auto-Fix**, and **Dropped & Harm**
+The list is fixed in batches, by area. The Board's Self-heals tab splits into eight subribbon sections with live counts:
+**Overview & Areas**, **Entries**, **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 ([Self-heals tab](board.md#self-heals-tab)). When a project has no active self-heals entries, only **Overview & Areas**
-and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Checks & Auto-Fix**, and **Dropped & Harm**
+and **Entries** show the empty-list state, while **Docs**, **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
 entries and their count. "Review batch" on an area opens the batch sheet, which files the area's entries in batch
 cards of at most `rules.batchsize` entries each (10 at first). When you keep more than 400 entries in the batch sheet

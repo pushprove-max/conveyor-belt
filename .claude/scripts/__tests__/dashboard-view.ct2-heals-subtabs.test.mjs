@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals Board v2 subribbon views (SUBS.selfheals in parts/ct-shell-rules.js, parts/ct-shell.js,
-// parts/heals-page.js, parts/heals-docs.js, parts/heals-dropped.js; issue 3667): seven ribbon tabs with live counts,
+// parts/heals-page.js, parts/heals-docs.js, parts/heals-dropped.js; issue 3667): eight ribbon tabs with live counts,
 // backward-compatible ?list=docs -> ?view=docs routing, KPI tile and area kind pill jumps into filtered Entries and
-// Dropped & Harm, per-view empty state (keeping docs, ssot, fallbacks, tools and dropped usable at 0 active entries), Docs lazy
+// Dropped & Harm, per-view empty state (keeping docs, ssot, fallbacks, guards, tools and dropped usable at 0 active entries), Docs lazy
 // render/rowSig/checks, and in-place refreshes.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
@@ -53,9 +53,9 @@ const subTabs = (w) => Array.from(w.document.querySelectorAll('#subribbon [role=
 });
 const activePane = (w) => Array.from(w.document.querySelectorAll('#panel-selfheals .sh-pane')).filter(shown).map((p) => p.dataset.view);
 
-// Bug it catches (#3667): Self-heals lacked the seven Board v2 .subribbon tabs with live counts, left the old inline
+// Bug it catches (#3667): Self-heals lacked the eight Board v2 .subribbon tabs with live counts, left the old inline
 // 2-tab bar, failed to switch panes cleanly on ribbon clicks, or broke backward-compatible ?list=docs -> ?view=docs routing.
-test('Subribbon: seven tabs with live counts switch panes and preserve ?list=docs -> ?view=docs routing', async () => {
+test('Subribbon: eight tabs with live counts switch panes and preserve ?list=docs -> ?view=docs routing', async () => {
   const w = show();
   assert.equal($(w, '#subribbon').hidden, false, 'Self-heals shows the Board v2 subribbon');
   assert.equal($(w, '.sh-head + [role="tablist"]'), null, 'old inline 2-tab bar is removed');
@@ -65,6 +65,7 @@ test('Subribbon: seven tabs with live counts switch panes and preserve ?list=doc
     ['docs', 'Docs', '2', 'false'],
     ['ssot', 'SSOT Drift', null, 'false'],
     ['fallbacks', 'Silent Fallbacks', null, 'false'],
+    ['guards', 'Guard Conflicts', null, 'false'],
     ['tools', 'Checks & Auto-Fix', null, 'false'],
     ['dropped', 'Dropped & Harm', '3', 'false'],
   ]);
@@ -72,7 +73,7 @@ test('Subribbon: seven tabs with live counts switch panes and preserve ?list=doc
   assert.equal(shown($(w, '.sh-tiles')), true);
   assert.equal(shown($(w, '.sh-entries')), false);
 
-  for (const sub of ['entries', 'docs', 'ssot', 'fallbacks', 'tools', 'dropped', 'areas']) {
+  for (const sub of ['entries', 'docs', 'ssot', 'fallbacks', 'guards', 'tools', 'dropped', 'areas']) {
     $(w, `#subribbon [data-sub="${sub}"]`).click();
     await settle();
     assert.equal(new URL(w.location.href).searchParams.get('view'), sub, `clicking ${sub} updates ?view=`);
@@ -167,7 +168,7 @@ test('Tile and pill jumps: KPI tiles route to filtered Entries or Dropped & Harm
 
 // Bug it catches (#3667): when active self-heals are empty, the whole destination was replaced by an empty screen,
 // blocking access to Docs, SSOT Drift, Checks & Auto-Fix, and Dropped & Harm.
-test('Per-view empty state: 0 active entries shows empty state inside areas and entries while keeping docs, ssot, fallbacks, tools and dropped usable', async () => {
+test('Per-view empty state: 0 active entries shows empty state inside areas and entries while keeping docs, ssot, fallbacks, guards, tools and dropped usable', async () => {
   const w = show('?tab=selfheals', { entries: [] });
   assert.equal(shown($(w, '.sh-pane-areas .state-empty')), true, 'areas shows per-view empty state');
   assert.equal(shown($(w, '.sh-pane-areas .sh-tiles')), true, 'areas still shows KPI strip including Harm count');

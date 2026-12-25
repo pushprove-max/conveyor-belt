@@ -38,6 +38,7 @@ window.CT_SHELL_HEALS = (obj) => {
     },
     ssot: auditCount('ssot'),
     fallbacks: auditCount('fallbacks'),
+    guards: auditCount('guards'),
     tools: (x) => {
       const ls = healsLists(x);
       return ls && ls.some((r) => (obj(r.check) && r.check.state === 'running') || (obj(r.fix) && r.fix.state === 'running')) ? 'LIVE' : null;

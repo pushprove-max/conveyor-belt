@@ -30,6 +30,7 @@
       ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
     selfheals: [['areas', 'Overview & Areas', ['selfheals']], ['entries', 'Entries', ['selfheals']], ['docs', 'Docs', ['selfheals']],
       ['ssot', 'SSOT Drift', ['selfheals']], ['fallbacks', 'Silent Fallbacks', ['selfheals']],
+      ['guards', 'Guard Conflicts', ['selfheals']],
       ['tools', 'Checks & Auto-Fix', ['selfheals']], ['dropped', 'Dropped & Harm', ['selfheals']]],
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['perf', 'Performance (8 charts)', ['health']], ['tuning', 'Machine Tuning', ['health']],

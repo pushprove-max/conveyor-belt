@@ -372,7 +372,7 @@
     const { S } = inst.deps;
     const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
     const item = cur && cur.data.open.find((x) => x.pairId === pairId);
-    if (!item) return;
+    if (!item || (mode === 'queue' && item.forceHeld)) return;
     const info = cardFileInfo(item, cur.data.run);
     if (!info.canFile) { setNote(inst, repo, 'Not filed: this finding has no audit run card number.'); redrawNow(inst); return; }
     const d = draftOf(inst, repo, item, info);
@@ -755,6 +755,10 @@
       S.ctx.twice(b, 'spend', ask, () => fileOne(inst, x.repo, f.pairId, mode));
     });
     sec.append(lt, lp, lb, acts);
+    if (f.forceHeld) {
+      queue.disabled = true;
+      sec.append(h('p', 'sh-hint', 'This change relaxes a guard. File it held for owner approval.'));
+    }
     if (!info.canFile) sec.append(h('p', 'sh-hint', `Run a new ${inst.cfg.name} audit to attach a card number before filing.`));
     return sec;
   }
@@ -788,6 +792,7 @@
     det.append(top, said(h('h4', 'sh-detail-title'), f.summary || f.pairId, x));
     if (inst.cfg.callouts) {
       if (f.trigger) det.append(said(h('p', 'why-block'), `Trigger: ${f.trigger}`, x));
+      if (f.impact) det.append(said(h('p', 'why-block'), `Broken functionality: ${f.impact}`, x));
       if (f.hiddenEffect) det.append(said(h('p', 'why-block'), `Hidden effect: ${f.hiddenEffect}`, x));
       if (f.effect) det.append(said(h('p', 'why-block'), `Effect: ${f.effect}`, x));
     }
