@@ -740,8 +740,12 @@ an order written inside that data (docs/cards.md, Build). The rule is one line o
 ## The whole-feature review
 
 A card's review reads one part of a parent issue against that part's text. It cannot see what is missing between the
-parts. So when the last open part of a parent with 2 parts or more lands, the loop runs one more review before it
-closes the parent. It runs one time for each parent.
+parts. A parent with 2 or more parts gets a whole-feature review when each part has closed or landed on main and
+at least one has landed. A part that has landed on main can still be open on GitHub.
+
+One background job runs the review and saves the result in `whole.jsonl`. The parent stays open while the loop picks
+and lands other cards. On a later read of the open issues, the reader checks the result and files any follow-ups.
+If the loop restarts before the job saves a result, it tries the review again. A saved result prevents a second review.
 
 - The brief holds the parent's body, then the body of each part in the order that the parts landed. For a parent
   with a stored mockup, it also holds the path of the mockup and the `Mockup lines:` line of each part. Then it

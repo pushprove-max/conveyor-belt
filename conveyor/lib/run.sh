@@ -770,7 +770,7 @@ turnask() {
       ISSUESWOKE=${nudged:-}
       if issuesaved; then
         asking=1
-        if [ -n "${issueafter:-}" ] && ! jq -e --argjson after "$issueafter" '.began >= $after' <<<"$issueseen" >/dev/null; then waits=1; fi
+        if [ -n "${issueafter:-}" ] && ! jq -e --argjson after "$issueafter" '.began >= $after and (.wholePending | not)' <<<"$issueseen" >/dev/null; then waits=1; fi
         if [ -n "${reportonly:-}" ]; then onlyreport; reportonly=''; fi
         [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t
       else waits=1

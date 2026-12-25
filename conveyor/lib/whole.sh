@@ -184,11 +184,10 @@ wrdone() { # <the line> <open issues json> <records>
   c=$(closedissues "$(printf '%s\n' "${o[@]}" | sed -n 's/^#//p')" "$2")
   for i in "${o[@]}"; do [[ $i == \#* ]] && grep -qxF "${i#\#}" <<<"$c" || { echo "conveyor: #$(jq -r .issue <<<"$1") stays open: its whole-feature review filed ${o[*]}, and $i has not landed on main or been shut" >&2; return 1; }; done
 }
-# Under WHOLE's lock (flock -n: another loop that holds it reviews this parent, so this turn leaves it open): the
-# parent's line, else its review run now and its line written; an unfiled line's findings filed now; then its card's
-# whole line written if the records lack it (wrrec()), and whether it may close (wrdone()). WHOLE is read
-# only when each of its lines is one this engine writes (WRLINE); else the parent stays open, and the first such line
-# is named.
+# A busy WHOLE lock leaves the parent open, even when this reader's own worker holds it.
+# Under the lock, a missing line starts a worker that holds the lock until it saves the review or exits.
+# The reader files unfiled findings, records the result (wrrec()) and checks for closure (wrdone()).
+# The first line that fails WRLINE is reported and leaves the parent open.
 WRLINE='(fromjson? // null) | objects | select((.issue | type) == "number" and (.result | IN("kept", "none", "failed", "unfiled", "dismissed"))
   and (.result != "kept" or (.followups | type) == "array") and (.result != "unfiled" or (.dir | type) == "string")
   and (.result != "dismissed" or (.by | type) == "string"))'
@@ -218,12 +217,27 @@ wrdismiss() { # [--by <who>] <issue>
     wrput "$n" "$line" "the dismissed line for #$n could not be written to $WHOLE; nothing dismissed" || exit 1
     echo "conveyor: dismissed the failed whole-feature review of #$n" ) 9>>"$WHOLE.lock"
 }
+wrpid='' # The issue reader's job, reaped by asked() before the next pass through umbrellas().
+# Inherit fd 9 so no other reader can pass wrlast before this job publishes its result.
+wrworker() { # <parent> <parent json> <records>
+  local l
+  l=$(wrrun "$@") && wrput "$1" "$l" || return 1
+  [ "$(jq -r .result <<<"$l")" != failed ] || echo "conveyor: The whole-feature review of #$1 did not run: $(jq -r .reason <<<"$l")" >&2
+}
 wrlocked() { # <parent> <parent json> <open issues json> <records>
   local l r
+  if ! flock -n 9; then
+    [ -n "$wrpid" ] || echo "conveyor: #$1 stays open: another loop holds the lock of the whole-feature reviews ($WHOLE.lock)" >&2
+    return 1
+  fi
   l=$(wrlast "$1") \
     || { echo "conveyor: #$1 stays open: $WHOLE has a line that is not a whole-feature review's (${l##*: }); mend or remove it" >&2; return 1; }
-  [ -n "${l:-}" ] || { l=$(wrrun "$1" "$2" "$4") && wrput "$1" "$l" || return 1
-    [ "$(jq -r .result <<<"$l")" != failed ] || echo "conveyor: The whole-feature review of #$1 did not run: $(jq -r .reason <<<"$l")" >&2; }
+  if [ -z "$l" ]; then
+    # issuesend stops the reader and its tree on shutdown or restart. Log outside the reader's per-read error file.
+    wrworker "$1" "$2" "$4" 8>&- </dev/null >/dev/null 2>&"${LOGFD:-2}" &
+    wrpid=$!
+    return 1
+  fi
   r=$(jq -r .result <<<"$l")
   if [ "$r" = unfiled ]; then
     r=$(wrfile "$l" "$2") || { echo "conveyor: #$1 stays open: the findings its whole-feature review kept could not be filed (${r:0:300}); the next turn files them again" >&2; return 1; }
@@ -239,6 +253,5 @@ wrlocked() { # <parent> <parent json> <open issues json> <records>
 wrgate() { # <parent> <parent json> <open issues json> <records>
   [ "$(jq -r '.parts // [] | length' <<<"$2" 2>/dev/null)" -ge 2 ] 2>/dev/null || return 0
   jq -eRn --argjson ps "$(jq -c '[.parts[].number | numbers]' <<<"$2")" 'any(inputs | fromjson? | objects; .step == "landed" and (.issue | IN($ps[])))' <<<"$4" > /dev/null || return 0
-  ( flock -n 9 || { echo "conveyor: #$1 stays open: another loop holds the lock of the whole-feature reviews ($WHOLE.lock)" >&2; exit 1; }
-    wrlocked "$@" ) 9>>"$WHOLE.lock"
+  wrlocked "$@" 9>>"$WHOLE.lock"
 }

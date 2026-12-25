@@ -878,8 +878,8 @@ umbrellas() { # <open issues, a json list> [<done line>]
     # $mv: those the owner dropped as moved out (MOVEDOUT, `shut <card id> --moved`): named as not built. Bugs: the
     # comment said each Done-when item was built; a parent with parts left out a card cut from a grown slice.
     sl=$s; [ "$k" != parts ] || { sl=$w; w=$cur; cur=$more; }
-    # A parent of 2 parts or more gets one whole-feature review first, and stays open while a follow-up that review
-    # filed is open (wrgate(), lib/whole.sh). Its stdin is not this loop's list.
+    # A later read files the worker's findings. Keep the parent open through review and any open follow-ups
+    # (wrgate(), lib/whole.sh). Its stdin is not this loop's list.
     [ "$k" != parts ] || wrgate "$n" "$(jq -c --argjson n "$n" 'first(.[] | select(.number == $n)) // {}' <<<"$1")" "$1" "$cs" < /dev/null || continue
     g=''; mv=''; [ "$k" = parts ] || g=$(gonein "$s" "$cs") || g=''
     mv=$(gonein "$sl" "$cs" "$MOVEDOUT") || mv=''; if [ "$k" = parts ]; then m="Conveyor: each part of this issue is closed or landed ($s), so this issue is closed too."; [ -z "$w" ] || m+=" Slices of its split were shut without landing, so their Done-when items are not built: $w. \`conveyor.sh retry $n\` builds them again."; elif [ -n "$w" ]; then m="Conveyor: each follow-up of this issue ended ($s), so this issue is closed. These were shut without landing, so their Done-when items are not built: $w."

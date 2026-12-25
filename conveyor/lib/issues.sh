@@ -963,11 +963,21 @@ onlyparts() { # <the named issues json>
 asked() {
   local i seen closedparents='' mode=${now:-running}
   seen=$(ctl | jq -ce --argjson began "${EPOCHREALTIME//[!0-9]/}" '{held,startSeen,released,order,nowAsked,forced,$began}') && i=$(openissues "$FIELDS") || return 1
-  # Keep the time of the answer even if a parent's whole-feature review takes minutes.
+  # Keep the time of the answer even if filing follow-ups takes time.
   printf '%s\n' "$seen" > "$ISSUES.seen.new" || return 1
   [ -z "${loopid:-}" ] || mode=$(jq -er '.state' "$SAYS") || return 1
   if [ "$mode" = running ]; then
+    if [ -n "${wrpid:-}" ] && ! p_jobruns "$wrpid"; then
+      wait "$wrpid" || echo "conveyor: the whole-feature review worker stopped with status $?" >&2
+      wrpid=''
+    fi
     umbrellas "$i" || return 1
+    # A finite run needs another read to act on the result before it stops the reader.
+    if [ -n "${wrpid:-}" ]; then
+      jq -c '.wholePending = true' <<<"$seen" > "$ISSUES.seen.pending" &&
+        touch -r "$ISSUES.seen.new" "$ISSUES.seen.pending" &&
+        mv -f "$ISSUES.seen.pending" "$ISSUES.seen.new" || return 1
+    fi
     [ -z "$closedparents" ] || i=$(issueswithout "[${closedparents#,}]" <<<"$i") || return 1
   fi
   ( flock 6 && printf '%s\n' "$i" > "$ISSUES.new" && touch -r "$ISSUES.seen.new" "$ISSUES.new" &&
