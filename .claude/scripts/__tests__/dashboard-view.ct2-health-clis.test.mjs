@@ -302,6 +302,19 @@ test('admin Check now replaces versions, badge and Checked without a feed push a
   w.sources[0].emit('panel', { id: 'health', part, updatedAt: d.updatedAt });
   frames(w);
   assert.equal($(w, '#sub-clis .sub-count'), null);
+
+  // Leaving before the POST resolves must still show the Host update when Local fails.
+  const pending = Promise.withResolvers(), previous = w.fetch;
+  w.fetch = (url, options) => url === 'api/clis/check' ? pending.promise : previous(url, options);
+  $(w, '.health-clis button').click();
+  $(w, '#sub-health').click();
+  pending.resolve({ ok: true, json: async () => checked });
+  await settle();
+  assert.equal($(w, '#sub-clis .sub-count')?.textContent, '1');
+  $(w, '#sub-clis').click();
+  await settle();
+  assert.match($(w, '.cli-versions tbody').rows[1].textContent, /Update available/);
+  assert.equal($(w, '#sub-clis .sub-count')?.textContent, '1');
 });
 
 test('a completed worker published before or after GET resolves cannot erase admin history output', async () => {

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const rules = window.HEALTH_CLIS;
-  let current, checkedBadge;
+  let current, pendingCheck, checkedBadge;
   // GET can publish its own reading without admin output before or after the response arrives.
   function readingKey(data) {
     return JSON.stringify(data, (key, value) => {
@@ -28,6 +28,13 @@
     request.data = { ...request.shown, [target.machine]: { ...request.shown[target.machine], worker: data.worker } };
     request.key = request.cacheKey;
   }
+  async function fetchStatus(ctx, check) {
+    const res = await (check ? ctx.post('api/clis/check', {}) : window.fetch('api/clis'));
+    if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+    const data = await res.json();
+    if (!rules.valid(data)) throw new Error('Invalid CLI status');
+    return data;
+  }
   async function read(ctx, action = 'read', target) {
     if (!current || current.pending) return;
     // A click replaces a background poll. Its late reply belongs to the old view state.
@@ -36,22 +43,23 @@
     current = request;
     window.clearTimeout(request.timer);
     const check = action === 'check';
+    if (check) pendingCheck = request;
     let refresh = ['check', 'poll'].includes(action);
+    let badgeChanged = false;
     try {
       if (target) {
         await update(ctx, request, target);
         if (!request.actionError || current !== request) return;
         refresh = true;
       }
-      const res = await (check ? ctx.post('api/clis/check', {}) : window.fetch('api/clis'));
-      if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
-      const data = await res.json();
-      if (!rules.valid(data)) throw new Error('Invalid CLI status');
+      const data = await fetchStatus(ctx, check);
       request.data = data;
-      if (refresh && current === request) {
+      if (refresh && (current === request || pendingCheck === request)) {
         request.key = request.cacheKey;
         // A failed Local probe prevents publication. Keep the count across visits until the feed changes.
         checkedBadge = { key: request.key, count: rules.count(data) };
+        pendingCheck = null;
+        badgeChanged = true;
       }
       request.liveKey = readingKey(data);
     } catch (e) {
@@ -61,10 +69,9 @@
     } finally {
       request.timer = null;
       request.pending = false;
-      if (current === request) {
-        ctx.redraw();
-        if (refresh) window.DASH_APP.redrawSub();
-      }
+      if (pendingCheck === request) pendingCheck = null;
+      if (current === request) ctx.redraw();
+      if (badgeChanged) window.DASH_APP.redrawSub();
     }
   }
   function poll(ctx, request) {
@@ -117,12 +124,17 @@
     }
     return head;
   }
-  function view(ctx, cache, button) {
-    const key = readingKey(cache), h = ctx.h, box = h('div', 'health-clis');
-    if (!current) {
+  function open(ctx, key) {
+    // Rejoin the check on return so a cached GET cannot race its newer versions.
+    if (pendingCheck && pendingCheck.cacheKey === key) current = pendingCheck;
+    else {
       current = { key };
       read(ctx);
     }
+  }
+  function view(ctx, cache, button) {
+    const key = readingKey(cache), h = ctx.h, box = h('div', 'health-clis');
+    if (!current) open(ctx, key);
     current.cacheKey = key;
     if (current.key !== key) current.key = null;
     const live = current.data && (current.key === key || current.liveKey === key);

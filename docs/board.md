@@ -2016,7 +2016,8 @@ The Board records each successful action in the ruling log.
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
   reading, including busy cards, other processes and update history. Members have read-only access.
-  Admins can select **Check now** to refresh the versions, badge and **Checked** time. Only admins
+  Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
+  updates even if you open **Health Status** before the check ends. Only admins
   can open **Show output** in the history. For a manual update, **Copy command** copies the command
   for that machine. If Conveyor knows no command, the row shows the reason instead.
   To install a newer version, an admin selects **Update** in the column for the machine that needs it.
