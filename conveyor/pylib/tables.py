@@ -30,7 +30,7 @@ TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "decli
 # The end of an insert into cardlast: a card's row is replaced only by a later row (a higher n) of that card.
 LATER = ("ON CONFLICT (card) DO UPDATE SET n = excluded.n, issue = excluded.issue, step = excluded.step, "
          "time = excluded.time, line = excluded.line WHERE excluded.n > cardlast.n")
-# The databases in memory (CONVEYOR_STDB_MEM=1): state folder -> [database or None, lock or None, requests using it],
+# The databases in memory (CONVEYOR_STDB_MEM=1): state folder -> [database or None, lock, requests, record cache],
 # the folder used least lately first. MEMLOCK guards it and NEWLOCK makes each folder's lock: Free in a call of its
 # own, which runs in one thread; threading.Lock in the daemon (pylib/daemon.py, its state module's setup).
 MEMMAX = 32
@@ -53,7 +53,7 @@ def memory(folder, use=0):
     """folder's entry of MEMS, made if missing and moved last (used most lately), its count of requests changed by use;
     then the entries used least lately and by no request are dropped while MEMS holds more than MEMMAX."""
     with MEMLOCK:
-        e = MEMS.pop(folder, None) or [None, NEWLOCK(), 0]
+        e = MEMS.pop(folder, None) or [None, NEWLOCK(), 0, {}]
         MEMS[folder] = e
         e[2] += use
         for k in [k for k, v in MEMS.items() if v[2] == 0 and k != folder][:max(0, len(MEMS) - MEMMAX)]:
@@ -65,15 +65,15 @@ def memory(folder, use=0):
 
 @contextlib.contextmanager
 def turn(folder):
-    """The folder's turn at its state database, for the daemon's state module (staterun(), pylib/daemon.py) and the
-    snapshot's reads and writes (pylib/snapshot/records.py): in the daemon the database is one in memory that each call
+    """The state module, record server and snapshot take turns under the folder's lock. Yield the folder's
+    record cache for the record server. In the daemon the database is one in memory that each call
     of the folder shares, and a state call runs beside a snapshot; in a call of its own the lock never waits. A
     transaction left open is rolled back. Never nested."""
     e = memory(folder, 1)
     try:
         with e[1]:
             try:
-                yield
+                yield e[3]
             finally:
                 if e[0] and e[0].in_transaction:
                     e[0].rollback()

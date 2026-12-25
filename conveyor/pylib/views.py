@@ -202,16 +202,20 @@ class Line(dict):
         self.rec = rec
 
 
-def records(data):
+def records(data, first=1, required=()):
     """Each card line of data (bytes) as a Line of its CardRecord: the record for what a view decides, the Line for
     what a view writes of the line whole or folds as jq does (rows)."""
     out = []
-    for n, s in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+    for n, s in enumerate(data.decode("utf-8", "replace").split("\n"), first):
         if not s.strip():
             continue
         try:
             o = json.loads(s, parse_float=Num, parse_int=integer, parse_constant=nonumber)
-            out.append(Line(schema.load(o), list(o)))
+            rec = schema.load(o)
+            for k in required:
+                if k not in o:
+                    raise schema.SchemaError(k, f"missing {k}")
+            out.append(Line(rec, list(o)))
         except schema.SchemaError as e:
             raise Refused(f"line {n} of the card lines: {e}") from e
         except ValueError as e:

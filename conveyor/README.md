@@ -4191,6 +4191,12 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 
 ## Python modules
 
+The daemon's record server (`recordserver.py`) keeps decoded card lines in memory for each state folder.
+Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
+The server checks the file before each answer. It decodes new lines after an append and reads the lines
+again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
+the call fails and names the file.
+
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
 in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
