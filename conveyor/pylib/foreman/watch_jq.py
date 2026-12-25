@@ -119,6 +119,15 @@ PROBLEMS_BODY = r'''
     # A card that has waited on other cards, the one it waits on now alive, for more than waitLimitMin minutes in all (health's longWait): a wait, worded
     # as one, never as a stuck card (issue 3152). An entry with no minutes or no cards is no such wait.
     (.longWait | arrays | .[] | objects | longwaitrow),
+    ($snap.belt | arrays | .[] | objects | select(.landed != true and ($snap.recordsNewer != true))
+      | (.reviewRounds | objects) as $r
+      | (($now - ($r.since | fromdate)) / 60 | floor) as $m
+      | (if $m >= 60 then "\($m / 60 | floor) h " else "" end + "\($m % 60) min") as $age
+      # Match whole code spans first, as in app-text.js firstRaw, so only prose can end the claim.
+      | ($r.last | map(squeeze | gsub("(?<code>(?<!`)(?<ticks>`+)(?!`).*?(?<!`)\\k<ticks>(?!`))|(?<=[.!?]) .*| Proof:.*"; .code // ""))
+         | join("; ")) as $last
+      | ["rounds:\(.card)\(if $r.count >= 4 then ":4" else "" end)", "NO-GO", ref,
+         "\(ref) (card \(.card)): \($r.count) reviews with NO-GO in \($age); the last: \($last)"]),
     # An awaited landing while another awaited issue of this record is on the belt, not blocked, is "held landing": poll() sends
     # the held ones in one wake once none is left (holdlandings()). A held landing kept in conveyor-held.txt that this
     # snapshot and its history no longer list (kept, which record() gives unless the history was asked for and did not

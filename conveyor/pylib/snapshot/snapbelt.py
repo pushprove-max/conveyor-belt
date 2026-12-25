@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The belt and the queue as the snapshot gives them (the comments in lib/snapshot.sh; unserved,
 LANEUNSERVED in lib/cardlanes.sh)."""
+import re
+
 from .. import recordserver
 from . import cards, upnext
 from .jqv import (
@@ -110,6 +112,34 @@ def followup(s, c):
     return isnum(n) and n > 0 and any(x.get("number") == n and s.i["fu"] in [y.get("name") for y in alt(x.get("labels"), [])] for x in alt(s.i["iss"], []))
 
 
+def holding(review):
+    """The review tail contains the findings left after judgment. A cleanup can also be marked by the judge alone."""
+    if review.get("step") != "review" or review.get("result") != "NO-GO":
+        return []
+    cleanup = {k["finding"].split("\n", 1)[0].strip() for k in each(g(review, "judge", "kinds"), True)
+               if k.get("effect") == "cleanup" and isinstance(k.get("finding"), str)}
+    lines = (review.get("tail") or "").splitlines()
+    return [line for line in map(str.strip, lines) if re.match(r"^\[P[0-2]\]", line) and line not in cleanup
+            and not re.match(r"^(\[[^]]*\]\s*)*\[cleanup\]", line, re.IGNORECASE)]
+
+
+def reviewrounds(s, c):
+    """Only a threshold crossed on this card can wake it. A retry alone is no new review."""
+    entry = g(c, "x", "entry")
+    if c.get("issue"):
+        prior = s.runsOf[c["card"]][:-1]
+    elif entry:
+        prior = [r for r in s.all0 if g(r, "x", "retried") and g(r, "x", "entry") == entry]
+    else:
+        prior = []
+    before = sum(bool(holding(v)) for r in prior for v in each(g(r, "x", "log")))
+    current = [lines for v in each(g(c, "x", "log")) if (lines := holding(v))]
+    count = before + len(current)
+    if before < 2 <= count or before < 4 <= count:
+        return {"reviewRounds": {"count": count, "since": min(r["startedAt"] for r in [*prior, c]), "last": current[-1]}}
+    return {}
+
+
 def beltrow(s, c):
     i, x, sf = s.i, alt(c.get("x"), {}), sofar(c)
     ld = x.get("after") is not None
@@ -136,6 +166,7 @@ def beltrow(s, c):
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),
             "testSkipped": bool(tl) and tl[-1].get("result") == "skipped",
             "acts": [] if ld else alt(i["acts"].get(c.get("card")) if isinstance(c.get("card"), str) else None, []),
+            **({} if ld else reviewrounds(s, c)),
             **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name")), **s.issmeta(c)}
 
 

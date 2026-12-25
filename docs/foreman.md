@@ -620,6 +620,10 @@ seconds again:
   yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
   time again, the next wake says "still waiting". A card that waits for main to change is never reported as stuck
   while its process runs.
+- The second and fourth reviews with NO-GO on the same work each wake the Foreman once. A review counts if it has
+  a P0, P1 or P2 finding that holds the review. Cleanup findings do not count. A retry of the same issue or queue
+  entry keeps the count. The wake names the card, the count, the time since the first pick and the first sentence of
+  each such finding in the last review. The card keeps running.
 - A stuck card: the wake names the card and the reason. The watcher reads `conveyor.sh health` again, and the wake
   gives the reason that health gives now. When health does not read, a card that is stuck only for no output, and
   whose process still runs, is not reported as stuck, because the snapshot can be older than its output. A card
