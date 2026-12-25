@@ -285,7 +285,8 @@ research_check() (
       { echo "conveyor: Research self-check shell failed: cannot read $settings" >&2; return 1; }
   fi
   for step in shell report tracked broker; do
-    laneprobe Research "$step" python3 -IS "$HERE/research-check.py" "$step" "$cli" "$hooks" "$REPORT_DIR" "${jail%/lanes/*}/opencode/guard.sh" || return 1
+    laneprobe Research "$step" python3 -IS "$HERE/research-check.py" "$step" "$cli" "$hooks" "$REPORT_DIR" \
+      "${jail%/lanes/*}/opencode/guard.sh" "${jail%/*}/research-ask" || return 1
   done
 )
 
@@ -412,6 +413,7 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       opencodesettings || return 1
       settings=$cfg/research.settings
       launch=(env -u OPENCODE_CONFIG_DIR -u OPENCODE_CONFIG_CONTENT -u OPENCODE_CLI_CONFIG_CONTENT -u OPENCODE_PERMISSION
+        "CONVEYOR_RESEARCH_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}"
         "XDG_CONFIG_HOME=$cfg/research.ochome" "OPENCODE_CONFIG=$cfg/research.opencode.json" OPENCODE_DISABLE_PROJECT_CONFIG=1 OPENCODE_DISABLE_CLAUDE_CODE=1
         "CONVEYOR_GUARD_SETTINGS=$cfg/research.settings" "CONVEYOR_PROJECT_DIR=$w"
         CONVEYOR_RESEARCH_CLI=opencode "CONVEYOR_RESEARCH_REPORTS=$w/$REPORT_DIR" "CONVEYOR_RESEARCH_DIR=$ld"
@@ -612,6 +614,7 @@ start() {
   echo "# A message for the project's Foreman (a finding, a question, a card to file or watch): send it with $f --tell '<message>'. It reaches the Foreman in its next wake, named as the research lane's; for a long finding, write a report and send its path."
   a=$(printf %q "$HERE/research-ask")
   echo "# To ask another CLI or model for a read-only review (outside the sandbox): $a --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file> (or conveyor.sh lane ask)."
+  echo "# You can run several research-ask requests in parallel. Give each one its own prompt file."
   [ -z "$at" ] || printf '%s\n' "$at"
 }
 

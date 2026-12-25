@@ -19,11 +19,17 @@ t_researchselfcheck() {
   # DNS can time out on the host too. Only a sandbox-only timeout must stop launch.
   printf '#!/bin/sh\nexit 28\n' > "$STUB/curl"
   chmod +x "$STUB/curl"
+  # The report and broker probes each start two sandboxes under one timer on a busy test host.
+  local -x RESEARCH_TEST_LIMIT
+  RESEARCH_TEST_LIMIT=$(loadlimit 15)
+  printf '%s\n' '#!/bin/bash' 'if [[ $* == *research-check.py* ]]; then set -- "${@:1:2}" "$RESEARCH_TEST_LIMIT" "${@:4}"; fi' \
+    "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
+  chmod +x "$STUB/timeout"
   local -x PATH=$STUB:$STUB/sandbox:$PATH
   out=$(loop lane research create 2>&1) || fail "offline host stopped create: $out"
   [[ $out == *"host offline"* ]] || fail "offline host not reported: $out"
   cmd=$(sed -n 's/^conveyor: start the research lane with: //p' <<<"$out")
-  for step in shell report tracked broker timeout; do
+  for step in shell report tracked stream broker timeout; do
     case $step in
       shell)
         reason='list failed'
@@ -39,8 +45,22 @@ t_researchselfcheck() {
         mv "$ver/shim.sh" "$ver/real.sh"
         printf '%s\n' '#!/bin/bash' 'event=$(cat)' 'if [[ $(jq -r .tool_name <<<"$event") != Write ]]; then exec "$(dirname "$0")/real.sh" "$@" <<<"$event"; fi' > "$ver/shim.sh"
         chmod +x "$ver/shim.sh" ;;
-      broker)
+      stream)
         mv "$ver/real.sh" "$ver/shim.sh"
+        # The filer can still answer when the lane's private ask stream is broken.
+        reason='broken ask stream'
+        local stream=$ver/conveyor/lanes/research-stream.py
+        mv "$stream" "$stream.orig"
+        { echo 'import sys'
+          echo 'if sys.argv[1] == "ask": sys.exit("broken ask stream")'
+          cat "$stream.orig"
+        } > "$stream"
+        out=$(bash -c "$cmd" 2>&1) && fail "saved launch ignored broken ask stream"
+        [[ $out == *"self-check broker"*"$reason"* && ! -e $STUB/exec-claude.json ]] ||
+          fail "saved launch started Claude or lost the stream failure: $out"
+        mv "$stream.orig" "$stream"
+        continue ;;
+      broker)
         reason='ask broker gave no valid answer'
         printf '#!/bin/sh\nexit 1\n' > "$ver/conveyor/lanes/research-ask"
         # Earlier printed commands chained Claude directly after refresh, bypassing exec.
@@ -50,10 +70,7 @@ t_researchselfcheck() {
           fail "saved refresh started Claude or lost the broker failure: $out" ;;
       timeout)
         reason='timed out'
-        # Shorten only the real self-check timer so this case does not wait 15 seconds.
-        printf '%s\n' '#!/bin/bash' 'if [[ $* == *research-check.py* ]]; then set -- "${@:1:2}" 0.001 "${@:4}"; fi' \
-          "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
-        chmod +x "$STUB/timeout"
+        RESEARCH_TEST_LIMIT=0.001
         step=shell
         out=$(bash -c "$cmd" 2>&1) && fail "saved launch bypassed timeout: $out"
         [[ $out == *"self-check shell timed out"* ]] || fail "saved launch: $out" ;;

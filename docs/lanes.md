@@ -105,7 +105,9 @@ To ask another installed CLI or model for a
 read-only review outside the sandbox, sessions run
 `research-ask --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file>` or
 `conveyor.sh lane ask` with the same flags. `research-ask` checks that the model name is well formed and that the CLI
-takes the effort, refuses extra flags, and runs in read-only mode.
+takes the effort, refuses extra flags, and runs in read-only mode. You can run several requests in parallel.
+Each gets its own answer. Antigravity starts in a separate folder with only the read-only hook.
+Its prompt gives the full path to the lane.
 
 - `claude` is the default if you omit `cli`. The command uses a strict, empty MCP configuration and runs shell commands
   directly through `research-bash`. The printed command updates the shell path before Claude starts. If you start

@@ -34,7 +34,7 @@ def shell(command):
     return result.stdout.strip()
 
 
-step, cli, path, reports, runner = sys.argv[1:]
+step, cli, path, reports, runner, ask = sys.argv[1:]
 if cli == "claude":
     with open(path, encoding="utf-8") as source:
         settings = json.load(source)
@@ -62,11 +62,12 @@ elif step == "tracked":
     target = os.fsdecode(files.split(b"\0", 1)[0])
     guard("Write", file_path=os.path.abspath(target), content="research")
 elif step == "broker":
-    answer = shell("""echo '{"ask":{"check":true}}' >&7 && IFS= read -r reply <&6 && echo "$reply" """)
-    if not answer:
-        sys.exit("research-file gave no answer")
-    response = json.loads(answer)
-    if response != {"ok": True, "rc": 0, "stdout": "research-ask ready", "stderr": ""}:
-        sys.exit(f"research-file or research-ask failed: {answer}")
+    filer = """echo '{"ask":{"check":true}}' >&7 && IFS= read -r reply <&6 && echo "$reply" """
+    for name, command in (("research-file", filer), ("research-ask", f"{shlex.quote(ask)} --check")):
+        answer = shell(command)
+        if not answer:
+            sys.exit(f"{name} gave no answer")
+        if json.loads(answer) != {"ok": True, "rc": 0, "stdout": "research-ask ready", "stderr": ""}:
+            sys.exit(f"{name} failed: {answer}")
 else:
     sys.exit(f"unknown Research check: {step}")
