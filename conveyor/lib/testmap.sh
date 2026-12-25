@@ -792,9 +792,44 @@ brieffunctions() { # <worktree> <commit>
       }'
 }
 
-briefprevious() { # <worktree> <issue json>
-  local wt=$1 refs rows ref sha short files tests funcs out=''
+# Use the lint counter and its exemptions, with a warning at 90% of the limit.
+briefsizes() { # <worktree> <named paths...>
+  local wt=$1 entries e lim ex f rows rc
+  local -A named=()
+  local -a paths
+  shift
+  for f; do named[$f]=1; done
+  entries=$(lintsizeentries) || return 1
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    lim=$(jq -r .limit <<<"$e")
+    ex=$(jq -r .exempt <<<"$e")
+    paths=()
+    while IFS= read -r -d '' f; do
+      [ -z "${named[$f]:-}" ] || paths+=("$f")
+    done < <(lintsizefiles "$wt" "$e")
+    rc=0
+    rows=$(lintsize "$wt" "$(((lim * 9 - 1) / 10))" "$ex" "${paths[@]}") || rc=$?
+    [ "$rc" -le 1 ] || return 1
+    awk -v lim="$lim" -F ':[0-9]+: size ' 'NF == 2 { print $1 "\t" (lim - $2) "\t" lim }' <<<"$rows"
+  done <<<"$entries"
+}
+
+briefprevious() { # <worktree> <issue json> [<verified parent issue json>]
+  local wt=$1 refs rows ref sha short files tests funcs out='' parent siblings
   refs=$(jq -c "$DEPS"'needs + carddeps' <<<"$2") || return 1
+  if [ -n "${3:-}" ]; then
+    parent=$(jq -er '.number | numbers | select(. > 0)' <<<"$3") || return 1
+    siblings=$({
+      endedrecs && stdb ask issue retried "$parent" -- issue cards "$parent"
+      if [ -f "$TACARDS" ]; then jq -c '.cards[]' "$TACARDS"; fi
+    } | jq -nc --argjson p "$parent" --arg c "${c:-}" --argjson current "$(jq '.number' <<<"$2")" '
+      [inputs | if .issue == $p and .result == "split" then
+          (.split // .grown) | (.filed[]?, .cards[]?)
+        elif .parent == $p and .label == "Split part of #\($p)" then .card
+        else empty end | select(. != null and . != $current and . != $c)] | unique') || return 1
+    refs=$(jq -c --argjson s "$siblings" '. + ($s - .)' <<<"$refs") || return 1
+  fi
   [ "$refs" != '[]' ] || return 0
   rows=$({
     landedall | jq -Rc 'split("\t") | {card: .[0], issue: (.[1]|tonumber), sha: .[2], time: .[3], step: "landed"}' &&
@@ -830,7 +865,8 @@ briefprevious() { # <worktree> <issue json>
 # run time, or in another language, is not found. Scan the part before its parent. Landed dependencies get their
 # own section even when the caller search finds nothing.
 startbrief() { # <worktree> <issue json> [<parent issue json>]
-  local wt=$1 toks t n defs dl hits tests m out='' lines='' fns=() files=() d sg
+  local wt=$1 toks t n defs dl hits tests m out='' lines='' fns=() files=() d sg mode left lim sizes
+  local -A room=()
   mapfile -t toks < <(jq -r '[.title, .body] | map(strings) | join("\n") as $x
     | [($x | scan("`([^`\n]+)`") | .[0]), ($x | scan("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*\\(\\)"))
        , ($x | scan("\\.?[A-Za-z0-9_][A-Za-z0-9_./-]*[A-Za-z0-9_](?::[0-9]+(?:-[0-9]+)?)?") | select(test("[./]")))] | unique | .[:80][]' <<<"$2
@@ -839,19 +875,29 @@ ${3:-}")
     [[ $t =~ ^(.+):[0-9]+(-[0-9]+)?$ ]] && t=${BASH_REMATCH[1]}
     if [[ $t =~ ^([A-Za-z_][A-Za-z0-9_]*)\(.*\)$ ]]; then fns+=("${BASH_REMATCH[1]}"); else files+=("$t"); fi
   done
-  m=$(mapread "$wt" 2>/dev/null) || m=''
+  packget test.map mode || return 1
+  m=$(mapread "$wt") || { printf '\nTest map unavailable: %s\n' "$m"; m=''; }
   if [ ${#files[@]} -gt 0 ]; then
     # Each path, ./ cut: its tracked file, else the one that ends with it (lib/x.sh: conveyor/lib/x.sh), none if two do.
     mapfile -t files < <(git -C "$wt" ls-files -- 2>/dev/null | awk 'NR == FNR { sub(/^(\.\/)+/, ""); if ($0 != "") { t[$0]; f[++k] = $0 } next }
       { if ($0 in t) x[$0] = $0; s = $0; while (sub(/^[^\/]*\//, "", s)) if (s in t) { c[s]++; u[s] = $0 } }
       END { for (s in c) if (c[s] == 1 && !(s in x)) x[s] = u[s]
         for (i = 1; i <= k && n < 20; i++) if (f[i] in x && !seen[x[f[i]]]++) { print x[f[i]]; n++ } }' <(printf '%s\n' "${files[@]}") -)
+    if [ "${#files[@]}" -gt 0 ]; then
+      sizes=$(briefsizes "$wt" "${files[@]}") || printf '\nCould not read lint size limits or count named files.\n'
+      while IFS=$'\t' read -r t left lim; do
+        [ -n "$t" ] || continue
+        if [ "$left" -lt 0 ]; then room[$t]="$((-left)) lines over the $lim-line limit"
+        else room[$t]="lines left: $left (limit $lim)"; fi
+      done <<<"$sizes"
+    fi
     for t in "${files[@]}"; do
       hits=$({ git -C "$wt" -c core.quotePath=false grep -nIE -e "$(briefref "$wt" "$t")" -- . ':(exclude)*.md' 2>/dev/null; briefown "$wt" "$t"; } | briefcode lines | t=$t awk -F: '$1 != ENVIRON["t"]')
       hits=$(briefat "$(briefcode <<<"$hits")" <<<"$hits"); out=''; [ -z "$hits" ] || out="named in $(briefrank "$hits")"
       tests=''
       [ -z "$m" ] || tests=$(jq -r --arg f "$t" '.sources | objects | .[$f] // [] | .[]' <<<"$m")
       [ -z "$tests" ] || out+="${out:+; }mapped test files $(briefcap "$tests")"
+      [ -z "${room[$t]:-}" ] || out+="${out:+; }${room[$t]}"
       [ -z "$out" ] || lines+=$'\n'"- \`$t\`: $out"
     done
   fi
@@ -871,9 +917,13 @@ ${3:-}")
     tests=''
     [ -z "$m" ] || [ -z "$defs" ] || tests=$(mapfile -t d <<<"$defs"; jq -r '.sources as $s | [$ARGS.positional[] as $f | ($s | objects | .[$f] // [])[]] | unique[]' --args "${d[@]}" <<<"$m")
     [ -z "$tests" ] || out+="${out:+; }mapped test files $(briefcap "$tests")"
+    if [ "$mode" = off ]; then
+      tests=$(git -C "$wt" -c core.quotePath=false grep -IlwF -e "$n" | testpaths)
+      [ -z "$tests" ] || out+="${out:+; }tests naming it (hints only, map off): $(briefcap "$tests")"
+    fi
     [ -z "$out" ] || lines+=$'\n'"- \`$n()\`: $out"
   done < <(printf '%s\n' "${fns[@]}" | awk '!seen[$0]++ && ++n <= 20')
   [ -z "$lines" ] || printf '\n\n# Where to start: callers and mapped tests\nThe issue names these files and functions. The list is a starting point, not the scope: it can miss a caller (a name built at run time, a call in another language) and a test. Check it against the code, and change only what the issue asks for.%s\n' "$lines"
-  briefprevious "$wt" "$2"
+  briefprevious "$wt" "$2" "${3:-}"
 }
 . "${BASH_SOURCE[0]%/*}/testmaphand.sh" || return 1 # mapask(), maprunbuild(), mapquit(), mapwhole(), mapredo()

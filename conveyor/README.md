@@ -2513,6 +2513,15 @@ then on each pass of the review loop `cardreview()` (the review), `cardfix()` (a
 change whose landing conflicts). The steps from `cardready()` on are in `lib/cardland.sh`. The trailer gate
 (`trailergate()`) and its texts are in `lib/cardtrail.sh`.
 
+The build brief shows how many lines a named file has left when it reaches 90% of the pack's lint size limit.
+When `test.map` is `off`, the brief lists tests that name a function in the issue. A name alone does not prove
+that the test calls the function. The first 2,000 characters of the changes to dependencies and other parts of
+the same split show only changes that landed on the main branch and are in the worktree's history.
+
+Each fix round shows the staged changes in brief and the tests that stay locked after Conveyor checks the
+findings and the owner's answers. It gives the judge's reasons only for findings the session must fix.
+A session that resumes gets the same details.
+
 Before the review gate, `cardreview()` runs the parse check of a merge onto main when one is due, also on a pass with
 a kept review. Before a review session, it runs the other checks that need no model (`prereview()`): the trailer gate
 and the persisted-contract check. Each fix session there is a fix round with no review. `cardready()` and the landing
