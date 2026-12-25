@@ -763,7 +763,7 @@ relstopwaiting() { # [<version> | <since>]
 # card records with it, before the release lock is taken; the record is written only while this holds that lock, and
 # only when the record is still that red run's. The lock is then let go, and `release-run prep` takes it as from the
 # Board; that write and the start are made in one hold of the machine's lock (relfixgo()). The loop (`serve`) calls it
-# once every IDLE seconds, a job beside the cards.
+# once every UPKEEPGAP seconds, a job beside the cards.
 # A release-prep that waits on its notes card (state waiting: a record an older engine left, relother()) is not read:
 # release-prep runs the suite with no wait on its notes, so nothing starts that run again. Each write sets fixesRead (epoch seconds). `relfixes
 # record` (the release limit, rellimit(), lib/pick.sh) only writes fixes, fixesOwn and fixesRead: it waits up to 10 s for the
@@ -909,7 +909,7 @@ relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy
   exec {lk}>&-
   [ -z "$rec" ] || return 0
   if [ "$h" != null ] && jq -e '.held.reason == "commit"' <<<"${go:-null}" > /dev/null 2>&1; then
-    echo "conveyor: release-prep $v does not start again yet: the commit the suite would run on ($(jq -r '.head // "not read" | .[0:12]' <<<"$h")) does not hold ${why:-the commits of its fix cards}; looked at again in ${IDLE:-0} s" >&2
+    echo "conveyor: release-prep $v does not start again yet: the commit the suite would run on ($(jq -r '.head // "not read" | .[0:12]' <<<"$h")) does not hold ${why:-the commits of its fix cards}; looked at again in $UPKEEPGAP s" >&2
     return 0
   fi
   [ -n "$(jq -r '.restarted // empty' <<<"${go:-null}")" ] || return 0

@@ -61,7 +61,7 @@ t_archcutback() {
 
 # Bug it catches: the archive run, which now splits and gzips before the records' lock, published a part of its move
 # when the records were rewritten since its read. The rewrite (a new file, one line more) comes after the read and
-# before archwrite()'s check: the run says so, moves nothing, writes no archive or ended byte, and runs again next turn.
+# before archwrite()'s check: the run says so, moves nothing, writes no archive or ended byte, and requests another run.
 t_archrewrite() {
   local m
   setup '[]'
@@ -89,4 +89,23 @@ t_archoverlap() {
     || fail "old overlap.jsonl line was not moved to archive/overlap-$m.jsonl.gz: $(cat "$T/$CASE/run.out")"
   [ "$(jq -c .time "$ST/overlap.jsonl")" = "\"$fresh\"" ] \
     || fail "live overlap.jsonl did not keep only the fresh line: $(cat "$ST/overlap.jsonl")"
+}
+
+# The worker used to replace the live log with its earlier read, losing a turn
+# the loop wrote during compression.
+t_archturnappend() {
+  setup '[]'
+  echo '{"time":"2000-01-01T00:00:00Z"}' > "$ST/turns.jsonl"
+  fx_in 'started=0
+    eval "real_$(declare -f archappend)"
+    archappend() {
+      turnmark open
+      started=1
+      turnlog
+      real_archappend "$@"
+    }
+    archiverun'
+  [ "$RC" = 0 ] && [ -s "$ST/archive/turns-2000-01.jsonl.gz" ] &&
+    jq -es "map(.picked) == [1]" "$ST/turns.jsonl" >/dev/null \
+    || fail "archive lost the concurrent turn: $(cat "$ST/turns.jsonl" "$T/$CASE/run.out")"
 }

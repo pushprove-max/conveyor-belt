@@ -21,7 +21,7 @@ answer on the Board or with `decision.sh answer <id> <answer> --by owner` releas
 gives the answer, a held issue stays held until you release it, with one exception: Conveyor releases the hold it
 placed for a card's question after you answer in the issue (see below). "Fresh retry" gives it back
 as `retry <issue> --fresh` does, and the next card builds from nothing. "Leave it held" changes nothing.
-The loop looks for answers after each wait of the `tunables.idle` setting in the pack, and acts on an answer then. If you
+The loop looks for answers once a minute and acts on an answer then. If you
 retry or shut the card by hand first, the loop closes the decision and takes no step.
 A main-red fix card is not put as a decision.
 

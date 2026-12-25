@@ -339,6 +339,11 @@ If a pass fails, the worker logs the step that failed and tries again after one 
 if it cannot read the card records. If the worker exits unexpectedly, the loop starts it again at the next
 turn. Cards in flight keep running.
 
+Every 30 seconds the loop checks for stuck cards and cards whose process is gone.
+The loop can start another card while it checks. It runs Self-heals and the other
+side jobs once a minute and the archive once an hour. If a job still runs when
+its next check is due, the loop starts no second copy.
+
 Each turn calls these functions in this order:
 
 - `turnopen` reads the pack, the machine hold and the control record. It also
@@ -379,9 +384,8 @@ Each turn calls these functions in this order:
   The reader checks parent issues for closure from the answer it just received. A pick checks for edits to
   released text only if the release and its saved text have not changed since the read began.
 - `turnask` gets what the pick reads: the saved open issues, the urgent and main-red cards, and the blocked cards whose
-  issue is closed. Before that, it marks the parked findings of the self-heals list as harm, because the pick of the
-  same turn reads them. The other upkeep of the self-heals list runs as one job beside the turns, and the pick does
-  not wait for it. The loop starts that job when none runs, at most once a minute. A stop of the loop ends the job
+  issue is closed. The upkeep job marks parked findings on the self-heals list as harm.
+  The pick does not wait for the job. A stop of the loop ends the job
   too. If the job is filing an issue, a stop of the loop itself first lets it record the issue's number on its list,
   whereas stopping the machine service (`conveyor.sh machine`) signals the whole process tree including the upkeep job's
   children and can interrupt an in-flight filing. A restart on new code and the end of a `run` wait for the job to end.
@@ -472,9 +476,9 @@ the merge succeeds with no conflict, the card starts from the merged change, and
 would land with no review, or whose review loop had finished, starts no session: it gets one review of the merged
 change, then its tests, then the landing. It never lands a merged change with no review. If the merge fails or leaves a
 conflict (for example, when main deleted a file the patch edits), a session brings the kept patch onto main.
-Before the pick, the turn moves the lines of these older cards to `archive/`
-in the state folder. The move runs one time in an hour. It moves at most 2,000 cards in one run, the oldest first. If
-more cards are left, the next turn moves the next ones, also within the hour. The card records' lines go to
+Once an hour a job moves the lines of these older cards to `archive/` in the state folder.
+It moves at most 2,000 cards in one run, the oldest first. The next run takes the next group.
+The card records' lines go to
 `cards-YYYY-MM.jsonl.gz`, and the card's lines in `retried.jsonl` go to `retried-YYYY-MM.jsonl.gz`. The month is the
 month of the card's last line. A landed card also gets one line in `landed.tsv` in the state folder: the card, the
 issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
@@ -4183,10 +4187,10 @@ for example a pause or a limit) or
 gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `restart`, `healsparked`, `issues`,
 `healsrejudge`, `healsfixed`, `healscheck`, `healsexpire`, `healssweep`, `picks`, `overlap` (the same-file check, not
 in `picks`) and `wait`. A part that the turn did not get to is 0. `healsparked` marks the parked findings of the
-self-heals list, and `issues` reads what the pick reads. `healsrejudge`, `healsfixed`, `healscheck`, `healsexpire` and
+self-heals list, and `issues` reads what the pick reads. `healsparked`, `healsrejudge`, `healsfixed`, `healscheck`, `healsexpire` and
 `healssweep` are the steps of the self-heals upkeep job, which runs beside the turns. Their seconds go to the first
 turn that finds the job ended, and they are not in that turn's `sec`. A line written before these parts existed has
-one part `ask` in place of `healsparked`, the upkeep steps and `issues`, and a line written before `end` was added has
+one part `ask` in place of the upkeep steps and `issues`, and a line written before `end` was added has
 no `end` field.
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
 With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.

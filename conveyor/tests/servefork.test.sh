@@ -9,6 +9,21 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
 
+# A fresh survey fork used to lose the last price key and run both checks again on unchanged inputs.
+t_serveprices() {
+  setup '[]'
+  fx_in 'unset SECONDS
+    serve=1 new= nopack= mtried=120 utried=120 stried=-1000 surveyor=
+    survey() { echo "$SECONDS" >> "$STUB/surveys"; }
+    for SECONDS in 0 60; do
+      NOPRICE_CMD="echo $SECONDS >> \"\$STUB/prices\"; echo []"
+      turnside
+      wait "$surveyor" || exit 1
+    done'
+  [ "$RC" = 0 ] && [ "$(xargs < "$STUB/surveys")" = "0 60" ] && [ "$(xargs < "$STUB/prices")" = "0 0" ] \
+    || fail "two surveys should check unchanged prices only once: $(cat "$STUB"/{surveys,prices} "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the needs job, a fork of `serve` (askjob(), lib/run.sh), split the card records with bash pattern
 # removal (recsboth(), lib/needsask.sh), whose time grows with the square of the records' size: on large records each
 # such fork, with no child, spun on a core and never ended, and a loop restarted on new code started one more. Here
