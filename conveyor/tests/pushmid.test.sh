@@ -48,6 +48,27 @@ t_pushrecordrestart() {
     || fail "the push worker did not survive the record restart: $out"
 }
 
+# Bug: one failed read of the card records at the start of a turn ended the loop with no message, and with it every card
+# in flight. A read that never works must still end it, with the reason.
+t_turnreadretry() {
+  workerfixture
+  local out
+  out=$(serveeng "$SRC" '
+    nojobs
+    eval "orig_$(declare -f stdbkeeps)"
+    stdbkeeps() { [ -e "$STUB/readfailed" ] || { : > "$STUB/readfailed"; return 1; }; orig_stdbkeeps; }
+    turnask() { asking=""; echo turnwenton; }
+    # loop: only run can show that the next turn reaches turnask after a failed read.
+    run 1' 2>&1) && [[ $out == *"the step 'open' of the turn failed. The loop tries the turn again."*turnwenton* ]] \
+    || fail "one failed read ended the loop: $out"
+  out=$(serveeng "$SRC" '
+    nojobs; sleep() { :; }
+    stdbkeeps() { return 1; }
+    # loop: run owns the failure count and must keep it across turns until the fifth failure.
+    run 1' 2>&1) && fail "a loop that can never read the records did not end: $out"
+  [[ $out == *"failed 5 times in a row. The loop ends."* ]] || fail "the loop ended without its reason: $out"
+}
+
 # Unless the case pushes to the fixture's origin, a failed transport leaves main owed after joining.
 workerturn() {
   local out rc target=${2:-}

@@ -36,6 +36,15 @@ recordretry() {
   recordstart || exit 1
   rm -f "$recorddir/failed" || exit 1
 }
+# recordretry handles an unresponsive server with one immediate restart. Other failures share a limit of 5
+# across open, ended and count. run resets the count when all three steps succeed.
+turnretry() { # <part>
+  if [ -e "$recorddir/failed" ]; then recordretry; return; fi
+  turnfails=$((turnfails + 1))
+  [ "$turnfails" -lt 5 ] || { echo "conveyor: the step '$1' of the turn failed 5 times in a row. The loop ends." >&2; exit 1; }
+  echo "conveyor: the step '$1' of the turn failed. The loop tries the turn again." >&2
+  sleep 1
+}
 # stop, under the lock: which of the loop's cards in progress end, given as "<pid> <card>" lines. A card that
 # has begun filing its follow-ups or landing (read past a fit's or lint's start line: stepline, lib/records.sh) is
 # left to finish: stopped there, it could leave filed issues with no landing. So is a card that has begun filing the slices of a split (splitcheck(), growcheck(): lib/slices.sh) or has

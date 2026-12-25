@@ -323,6 +323,12 @@ behind. They hold its run lock, and no loop is over them. When `loop.json` names
 next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
 `"loop": false` until that start, as the snapshot does.
 
+If the record server stops answering at the start of a turn, the loop reports the fault and restarts the server
+at once. If the server fails again on the next turn, the loop says why it stops.
+
+For other failures in `open`, `ended` or `count`, the loop names the step and tries the turn again after 1 second.
+Cards in flight keep running. On the fifth failure in a row across these steps, the loop gives the reason and stops.
+
 The loop starts one push worker for the project. A landing, a change to the control record or the end of a push
 wakes it, even during a pick. It checks the files once a second in case it missed a wake. It applies the batch
 and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock. When a restart is
