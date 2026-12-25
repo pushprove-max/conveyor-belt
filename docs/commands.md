@@ -1208,7 +1208,7 @@ Plans:
   The planner gets the remaining points and the issues they name. It returns only the changed issues.
   Conveyor checks the draft again. With `-`, the Board sends `draftPoints` and `issues` as one JSON object on stdin.
   Each issue has its original number (`at`), title and body. Conveyor checks that they match the saved draft before the run.
-  If you fix all the points that name an issue after a repair stops, `plan resume` asks for a new draft.
+  If you change a decision or fix all the points that name an issue after a repair stops, `plan resume` asks for a new draft.
 - `plan resend <id> [--rev <planRev>]` asks the planner to correct the format of the unreadable answer.
   This paid turn sends only the answer and the format problem. The draft keeps its original decisions and
   mockup. If you changed either, run `plan draft <id>` to use the changes.

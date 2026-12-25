@@ -1311,7 +1311,7 @@ For an older draft that failed a filing check, **Recover the draft** saves the a
 The button appears only if Conveyor can read the answer and no newer plan or batch would be lost.
 **Re-draft** replaces the present draft. **Retry last turn** stays hidden for the saved draft.
 If a chat, mockup, re-draft, resend or repair stops before the planner answers, click **Retry last turn**.
-If you fixed all the points that name an issue, retrying a repair replaces the draft with a new one.
+If you changed a decision or fixed all the points that name an issue, retrying a repair replaces the draft with a new one.
 You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.

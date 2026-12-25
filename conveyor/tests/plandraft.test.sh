@@ -121,6 +121,29 @@ t_planrepairresume() {
   jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated the stale repair"
 }
 
+# A changed pick used to trap resume in a repair of a stale draft.
+t_planrepairpick() {
+  local g issues
+  pf_generated
+  pl_stubs
+  issues=$(jq -c '.issues' "$T/$CASE/batch.json") || fail "read original issues"
+  pf_batch_put "${PFB2/Benefit:/Gain:}" "$PFB3"
+  mkfifo "$STUB/pl-gate" || fail "make planner gate"
+  loop plan repair "$PFID" || fail "start repair"
+  # Stop the real run before its answer so resume sees the unanswered repair.
+  exec {g}> "$STUB/pl-gate"
+  loop plan stop "$PFID" || fail "stop repair"
+  exec {g}>&-
+  rm -f "$STUB/pl-gate"
+  loop plan pick "$PFID" D1 B || fail "change the pick"
+  jq -e 'any(.draftPoints[]; .kind == "benefit" and .issue == 2)' "$ST/plans/$PFID/plan.json" >/dev/null ||
+    fail "missing benefit point on issue 2"
+  pl_draft "$issues"
+  loop plan resume "$PFID" || fail "resume blocked after changing a pick"
+  pl_wait "$PFID" 'done'
+  jq -e '.run == .draftRun' "$ST/plans/$PFID/plan.json" >/dev/null || fail "resume repeated the stale repair"
+}
+
 # A batch replaced during the paid turn can still have the same point at the same number.
 t_planrepairstale() {
   local g broken request rev

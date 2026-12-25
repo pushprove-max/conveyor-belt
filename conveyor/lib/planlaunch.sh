@@ -36,7 +36,8 @@ planseat() {
 
 # Resume from the last line. An edit can leave a resend or repair with nothing to send.
 planresumemode() {
-  jq -ers --arg request "$3" '.[0] as $plan | .[1] |
+  local mode fresh
+  mode=$(jq -ers --arg request "$3" '.[0] as $plan | .[1] |
     (if $request == "resend" then "resend"
      elif .role == "user" then
        if has("mode") then .mode
@@ -46,7 +47,13 @@ planresumemode() {
      else "" end)
     | if . == "resend" and all($plan.draftPoints[]?; .kind != "unreadable") then "draft"
       elif . == "repair" and all($plan.draftPoints[]?; .issue == null) then "draft"
-      else . end' <<<"$1 $2"
+      else . end' <<<"$1 $2") || return 1
+  # A changed pick leaves the old issue numbers in draftPoints.
+  if [ "$mode" = repair ]; then
+    fresh=$(planbatchfresh "$4") || return 1
+    [ "$fresh" = true ] || mode=draft
+  fi
+  printf '%s\n' "$mode"
 }
 
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
@@ -86,7 +93,7 @@ plango() {
   line=$(planlastline "$id") || return 1
   last=$(jq -r '.role // empty' <<<"$line") || return 1
   if [[ -z $msg && ( -z $mk || $mk = resend ) ]]; then
-    mk=$(planresumemode "$r" "$line" "$mk") || return 1
+    mk=$(planresumemode "$r" "$line" "$mk" "$id") || return 1
     [[ ${3:-} != resend || $mk = resend ]] ||
       { plandie "Plan $id has no unreadable answer to resend. Run plan draft $id."; return; }
   fi
