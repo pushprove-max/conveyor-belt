@@ -1529,9 +1529,11 @@ on as after a failed Test step. If the run finishes and each failed case has the
 the review starts at once. The review prompt lists each case and its verdict.
 When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
-again. When main moved since the card's commit, the change first goes onto main as it is now, and what failed runs
-again there, with no fix session, once before each fix round. Otherwise a test fix session starts, with the same
-limit of fix rounds and repeat-failure block. After the fix, the tests run again
+again. If main moved, Conveyor fits the change onto current main once per fix round. If a session changes files
+outside the docs to resolve a conflict, the card goes back to review and tests. Otherwise, a `card` verdict sends the
+failures straight to the fix session. With no `card` verdict, what failed runs again on the newer main.
+The same fix limit and repeat-failure block apply.
+After the fix, the tests run again
 before the review. When the change goes onto main as it is now, the checks before a review run again on the new tree:
 the parse check of merged files, the commit trailers and the persisted-contract check. When one of them fails, a fix
 session starts and no review runs on that pass, or the card blocks when the check cannot run or its fix attempt was
@@ -1747,8 +1749,9 @@ failure gets a verdict:
   the other entries' fix cards fix those cases. If no open card still holds one of those failing cases when the card
   reaches landing, the landing is refused and the card runs its tests again. Otherwise, including when a file of its run
   did not run or ran out of time, it does not go on as if it passed. When main moved since its commit, its change first
-  goes onto main as it is now and what failed runs again there, once before each fix round. When that run passes, the
-  card goes on to land. When it fails, or when main did not move, its failure goes to a fix round, unless the card has
+  goes onto current main once per fix round. If a session changes files outside the docs to resolve a conflict,
+  the card goes back to review and tests. Otherwise, what failed runs again only if no case has a `card` verdict.
+  A pass lets the card go on to land. Otherwise the failure goes to a fix round, unless the card has
   had its last test fix round or the run repeats one from before an earlier test-fix round (same base commit, `main`
   commit, staged tree and failing cases and output, with no flaky verdict, timeout or host failure), in which case the
   card blocks. A card without a GO or a last review clear of P0 and P1 that
@@ -1813,13 +1816,14 @@ failure gets a verdict:
   to its fix session.
 - **flaky**: it failed on the first run and passed on the run again (Flaky tests, below).
 
-When main has moved since the card's commit, a card with a `card` verdict does not go to its fix session
-yet. The card is brought onto current main first, as a card whose main moved during its tests is (its change fitted
-there, or brought there by a session when it no longer applies), and the failed cases run again there: main may have
-fixed them since the card was built. A pass there lands with no fix session. Only a failure on current main goes to
-the fix session. This happens once before each fix session, so a card whose own change fails does not follow a busy
-main for ever. When main has not moved, the card goes to its fix session. A card that waited for a red main
-to change is brought onto current main in the same way before its test runs again.
+When main has moved since the card's commit, Conveyor fits the change onto current main once per fix round.
+If the change no longer applies, a session resolves the conflict. If that session changes files outside the
+docs, the card goes back to review and tests, even with a `card` verdict.
+
+Otherwise, if any case has a `card` verdict, the fix session gets the failures from that run without another
+test run first. It sees which cases also failed on main. With no `card` verdict, even when Conveyor could read
+no verdicts, the failed cases run again on current main. A pass there needs no fix. A card that waited for a
+red main to change also runs its tests again on current main.
 
 The test line keeps them: `verdicts` (`[{case, verdict, why}]`, with `why` on a selection error alone) and, when the cases ran on main, `mainRun` (`{sha, sec,
 exit}`: main's commit, the seconds that run took, its slot wait included, and its exit). A pass on re-run's line has a

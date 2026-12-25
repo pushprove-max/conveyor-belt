@@ -1841,9 +1841,10 @@ file, does not wait for main: it goes to the fix path instead (a re-run if main 
 its fix rounds are used up or the failure repeats). When a failed case is a fault of the machine and the card's change repairs that fault (the
 repair lane, `conveyor/README.md`, The test step), the review starts. If not, the card waits until the machine passes
 its checks again. When the repair lane passes the failure, the card goes on as a card whose tests passed. When main
-moved since the card's commit, the change first goes onto main as it is now, and what failed runs again there, with no
-fix session. This happens once before each fix round. Otherwise the card goes to a test fix session before any review,
-with the same fix rounds.
+moved since the card's commit, Conveyor fits the change onto current main once per fix round. If a session changes
+files outside the docs to resolve a conflict, the card goes back to review and tests. Otherwise, a `card` verdict
+sends the failures straight to the fix session. With no `card` verdict, what failed runs again on the newer main,
+even when Conveyor could read no verdicts.
 After the fix, the tests run again under the same rules. The review also starts if main is red after a wait,
 including a wait for a test slot. The card's history on
 the Board shows that run before the first review. The review right after a run that passes gets the run's test counts
