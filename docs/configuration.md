@@ -2075,6 +2075,12 @@ When `agentSource` is `hook`, the response can include `agentUpdatedAt` in UTC a
 `question`, `auth` or `prompt`). For a shell without a current hook state, `agentSource` is `shell`. The shell
 is idle at its own prompt and working while it runs a command. Exited sessions have no activity fields.
 
+Use `GET /api/terms?state=1` to check activity. Each session has only its `id`, `dead` flag and activity fields.
+The Board shares the result for four seconds. After three seconds without output, it checks the visible local
+pane for a prompt. If it finds one, it reports `waiting` with `agentSource` set to `pane`. The time in
+`agentUpdatedAt` stays the same until the wait ends. If the last working hook and the last output are both
+over 60 seconds old, a pane without a prompt counts as idle. The full list uses the last pane result.
+
 ### The conveyor-term service
 
 Terminal sessions run inside a dedicated per-user foreground `tmux` service named `conveyor-term`

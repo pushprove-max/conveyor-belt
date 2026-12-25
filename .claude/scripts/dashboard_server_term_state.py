@@ -1,11 +1,28 @@
 # SPDX-License-Identifier: Apache-2.0
 """Activity from tmux session options and, when supplied, a visible pane."""
+import os
 import re
+import secrets
+import selectors
+import signal
+import subprocess
+import tempfile
+import threading
+import time
 from collections import deque
 
 import dashboard_server_auth as _auth
+import dashboard_server_term as _term
+import dashboard_server_term_file as _file
+import dashboard_server_term_grants as _grants
+import dashboard_server_term_host as _host
+import dashboard_server_term_ws as _ws
 
 TERM_QUIET_PANE_SEC = 3
+TERM_STALE_WORKING_SEC = 60
+_STATE_LOCK = threading.Lock()
+_STATE_CACHE = {}
+_AGENTS = ('foreman', 'lane-fast', 'lane-research')
 _SHELL_COMMAND = re.compile(r'-?(?:sh|bash|zsh|fish|dash|ksh|tcsh|csh)')
 _PERMISSION = re.compile(r'\b(?:Allow once|Allow always|Yes, allow)\b|\bDo you want to proceed\?')
 _PROMPT = re.compile(r'\[Y/n\]|\[y/N\]|\(y/n\)|\b(?:Esc to cancel|Enter to confirm|Press Enter to continue|Take over / Leave it)\b')
@@ -34,7 +51,7 @@ def term_agent_state(kind, state, detail, at, command, activity, *, screen=None,
             result['agentUpdatedAt'] = _auth.stamp(updated)
     elif shell and command:
         result = {'agentState': 'idle' if interactive else 'working', 'agentSource': 'shell'}
-    elif screen is not None and kind in ('foreman', 'lane-fast', 'lane-research'):
+    elif now is not None and kind in _AGENTS:
         result = {'agentState': 'working', 'agentSource': 'pane'}
     else:
         return {}
@@ -47,4 +64,123 @@ def term_agent_state(kind, state, detail, at, command, activity, *, screen=None,
             if permission or _PROMPT.search(line):
                 return {'agentState': 'waiting', 'agentSource': 'pane',
                         'agentDetail': 'permission' if permission else 'prompt'}
+        if (result['agentSource'] == 'hook' and updated is not None
+                and now - max(updated, active) > TERM_STALE_WORKING_SEC):
+            return {'agentState': 'idle', 'agentSource': 'pane'}
     return result
+
+
+def _term_previous_panes(panes):
+    cached = _STATE_CACHE.get('panes', {})
+    # New window output confirms working, but invalidates a quiet prompt or idle result.
+    working = {key[:-1]: state for key, state in cached.items() if state['agentState'] == 'working'}
+    previous = {}
+    for key in panes:
+        state = cached.get(key) or working.get(key[:-1])
+        if state:
+            previous[key] = state
+    return previous
+
+
+def term_reuse_panes(panes, observations=None):
+    if observations is None:
+        observations = _term_previous_panes(panes)
+    for key, item in panes.items():
+        if key in observations:
+            item.pop('agentDetail', None)
+            item.update(observations[key])
+
+
+def _term_capture_targets(panes, now):
+    targets = []
+    for key, item in panes.items():
+        active = _term_epoch(key[-1])
+        working = item.get('agentState') == 'working' or ('agentState' not in item and item['kind'] in _AGENTS)
+        if (working and active is not None
+                and now - active >= TERM_QUIET_PANE_SEC and _term.TERM_SESSION_ID.fullmatch(item['id'])):
+            targets.append(key)
+    return targets
+
+
+def _term_read_lists(proc, marker, deadline):
+    data = bytearray()
+    with selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        while not data.endswith(marker):
+            if not selector.select(deadline - time.monotonic()):
+                raise subprocess.TimeoutExpired(proc.args, 2)
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk:
+                return None
+            data.extend(chunk)
+    return data[:-len(marker)].decode(errors='replace')
+
+
+def _term_local_state(deadline):
+    # source-file waits for stdin after flushing both lists. No client attaches to a session.
+    marker = secrets.token_hex(16)
+    separator = marker + '\n'
+    args = ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'list-sessions', '-F', _term.TERM_TMUX_LIST_FMT,
+            ';', 'display-message', '-p', marker, ';', 'list-panes', '-a', '-F', _term.TERM_TMUX_PANES_FMT,
+            ';', 'display-message', '-p', marker + 'end', ';', 'source-file', '-']
+    with tempfile.TemporaryFile() as err, subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True) as proc:
+        try:
+            data = _term_read_lists(proc, (marker + 'end\n').encode(), deadline)
+            if data is None:
+                proc.wait(timeout=max(0, deadline - time.monotonic()))
+                err.seek(0)
+                run = subprocess.CompletedProcess(args, proc.returncode, '', err.read().decode(errors='replace'))
+                return _term._term_list_error(run), {}
+            rows, dead = data.split(separator)
+            panes = {}
+            sessions = _file.term_local_sessions(rows, lambda line: _term._term_parse_session_line(line, panes=panes))
+            _term._term_apply_dead_sessions(sessions, dead)
+            previous = _term_previous_panes(panes)
+            now = time.time()
+            targets = _term_capture_targets(panes, now)
+            commands = ''.join(f"capture-pane -p -J -t ={key[0]}:\ndisplay-message -p {marker}\n" for key in targets)
+            # One batch deadline bounds every capture, even if the first pane stalls.
+            try:
+                out, _ = proc.communicate(commands.encode(), timeout=min(1, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                return sessions, previous
+            if proc.returncode or time.monotonic() >= deadline:
+                return sessions, previous
+        finally:
+            if proc.poll() is None:
+                _ws._term_kill_attach_pg(proc, signal.SIGKILL)
+
+    screens = out.decode(errors='replace').split(separator)
+    if len(screens) != len(targets) + 1 or screens[-1]:
+        return sessions, previous
+    observations = {}
+    captured = dict(zip(targets, screens))
+    for key in panes:
+        state = term_agent_state(*key[2:], screen=captured.get(key), now=now)
+        if state.get('agentSource') == 'pane':
+            prior = previous.get(key, {})
+            state['agentUpdatedAt'] = (prior['agentUpdatedAt'] if prior.get('agentState') == state['agentState']
+                                       else _auth.stamp(now))
+            observations[key] = state
+    term_reuse_panes(panes, observations)
+    return sessions, observations
+
+
+def term_status_read():
+    with _STATE_LOCK:
+        if time.monotonic() < _STATE_CACHE.get('expires', 0):
+            return _STATE_CACHE['response']
+        try:
+            sessions, panes = _term_local_state(time.monotonic() + 2)
+        except subprocess.TimeoutExpired:
+            raise _grants._term_refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
+        except OSError as exc:
+            raise _grants._term_refuse(f'could not run conveyor-term tmux helper: {exc}', 503, 'service-unavailable') from exc
+        remote, error = _host.term_host_status_sessions()
+        response = {'sessions': [{k: v for k, v in row.items() if k in ('id', 'dead') or k.startswith('agent')}
+                                 for row in sessions + remote]}
+        if error:
+            response['hostError'] = error
+        _STATE_CACHE.update(expires=time.monotonic() + 4, response=response, panes=panes)
+        return response

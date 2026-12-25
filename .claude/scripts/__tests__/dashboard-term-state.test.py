@@ -22,6 +22,16 @@ class TerminalState(unittest.TestCase):
             self.assertEqual(observe(anchor, state=''),
                              {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'permission'}, anchor)
 
+    def test_interrupted_hook_goes_idle_only_when_both_hook_and_output_are_stale(self):
+        def observe(at, activity, screen='Thinking'):
+            return ds.term_agent_state('foreman', 'working', '', at, 'cli', activity, screen=screen, now=161)
+
+        self.assertEqual(observe('100', '100'), {'agentState': 'idle', 'agentSource': 'pane'})
+        self.assertEqual(observe('100', '161')['agentState'], 'working')
+        self.assertEqual(observe('100', '101')['agentState'], 'working')
+        self.assertEqual(observe('160', '100')['agentState'], 'working')
+        self.assertEqual(observe('100', '100', 'Allow once')['agentState'], 'waiting')
+
     def test_only_a_return_to_shell_after_the_hook_clears_its_state_and_detail(self):
         for kind in ('shell-local', 'shell-host'):
             idle = {'agentSource': 'shell', 'agentState': 'idle'}
