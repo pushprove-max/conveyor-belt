@@ -238,7 +238,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
   A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
-  The CLI subtitle shows the state beside the CLI name. The rail highlights waiting sessions in amber.
+  The rail shows the CLI and its state below the session name. It highlights waiting sessions in amber.
   Hover over the marker for details.
   A Codex approval prompt shows **Waiting for input** after three quiet seconds.
   When Claude Code prints new output after approval, the session shows **Working**.
@@ -246,6 +246,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   The browser tab title shows **(1 waiting)** for one agent, or **(2 · 1 waiting)** if two Overview items also need attention.
   When no agent needs input, the blue badge shows the session count.
   While terminals are unlocked, Conveyor checks activity every five seconds.
+  An online build host with no open sessions shows no warning. If it refuses the connection, Conveyor shows a warning.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.
@@ -2131,6 +2132,11 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      **Keep on this machine only**. Changes nothing.
 3. **Issue tracker**: pick a provider, enter connection details and authentication, and run **Test connection** to
    check access without saving credentials to disk. Tokens are never saved in browser session storage.
+   Choose **Use a saved login** to use its name without changing the login. To store a token or name an
+   environment variable, choose **Save a new login**. The Board suggests a name such as `github-demo`.
+   If that name is in use, it tries `github-demo-2`, then `github-demo-3`, until it finds a free name.
+   If you enter a name that is in use, choose the saved login or enter another name.
+   If the Board cannot load saved logins, choose **Try again** to reload the list.
    **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
    **Local Markdown**. Changes nothing.
 4. **Project**: confirm the project name. For an existing project, answer each setup question that needs an answer
@@ -2149,14 +2155,14 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
 6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
    its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
    - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
-     Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (writes tracker `authRef`
-     to `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
+     Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (saves a new login
+     in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
      `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
    - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (copies starter files or validated
      template files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (only for an empty repository address with `authRef`), `setup`, `commit`, and `doctor`.
+     `credential` (only for an empty repository address with a new login), `setup`, `commit`, and `doctor`.
 
 The Board wizard has no control for a starting preset or skipping the pack commit. When you run
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
@@ -3068,7 +3074,10 @@ these cards wait.
 - **Held by you** lists issues you held on the Board or with `conveyor.sh control hold <issue>`.
 - **Held again after an edit** lists issues someone changed after you released them.
 
-If the record does not say who held an issue, the Board shows **Held**. Other reasons include **Held by a label**,
+If the record does not say who held an issue, the Board shows **Held**. In **All open issues**, the state filter
+uses the same names for new issues, issues you held, issues held again after an edit and holds of unknown origin.
+Choose **Parents of parts** to find held plan parents.
+Other reasons include **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
 An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
 repository's issue. Each issue that the snapshot
@@ -3190,6 +3199,12 @@ the issue or card waits. Conveyor checks it again when the card lands. If the ca
 the wait ends. For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence.
 If the other card ends without landing before the pick, the brief omits that note.
+
+If a landed commit covers the whole change, **Needs you** lists the issue or card under **Already done**.
+The reason names the work that covers it. If the Board has the repository URL, the commit ID links to that commit.
+**Build it anyway** puts the item back in the queue. The check can hold it again if its title or body changes.
+**Close as done** closes the issue with a comment that names the commit. For a card without an issue,
+it records the commit and shuts the card as done on main.
 
 ### Select several issues
 
@@ -3655,12 +3670,12 @@ issue number, as a link, and the issue title.
   "Build · lint fixed". A lint fix before the landing, or before a review after a fix, is a Fix step: "Fix 2: lint
   findings". A lint fix before a review after a rebuild shows on the Land step: "Land · lint fix"
   ([Lint](configuration.md#lint)).
-- After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
-  wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
-  shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
+- After a review passes, the card checks that its change still fits main, runs lint and can wait for room.
+  If the Test step is still to come, the Board shows "Test: getting ready". No tests run yet.
+  If the Test step ran after the last review or the rule **Skip the Test step** is on, the Board shows
+  "Land: getting ready". Build stays done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
   "Checking that the change still fits main", "Lint", "Waiting for" and what it waits for (room
-  under the card cap or the release), or "Waiting on a card that changes the same files". The Test step stays to come
-  until its tests run.
+  under the card cap or the release), or "Waiting on a card that changes the same files".
 - When lint finds problems and the lint fix has not started yet, the row says "Lint: fix starts" on the step that
   the card is in.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between

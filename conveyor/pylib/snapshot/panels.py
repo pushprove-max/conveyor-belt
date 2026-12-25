@@ -111,8 +111,9 @@ def _collect_live_needs(records):
 def _opened_rows(records):
     out = []
     for r in (records or []):
+        covered = {x.get("issue") for x in each(g(r, "snap", "needsYou", "covered"), True)}
         for h in each(g(r, "snap", "open", "held"), True):
-            if not isinstance(h, dict) or g(h, "by", "role") not in ("collaborator", "outside"):
+            if not isinstance(h, dict) or h.get("issue") in covered or g(h, "by", "role") not in ("collaborator", "outside"):
                 continue
             reasons = each(h.get("reasons"), True)
             if not any(isinstance(x, dict) and x.get("kind") == "you" and x.get("split") is not True for x in reasons):
@@ -172,6 +173,8 @@ def _kind_entries(records, kinds):
                        "title": t.get("title"), "reason": t.get("reason"), "since": t.get("since")}
                 if "label" in item:
                     row["label"] = item["label"]
+                if k["kind"] == "covered":
+                    row.update(sha=t["sha"], repoUrl=t["repoUrl"], priority=t["priority"])
                 if "dependency" in item:
                     row["dependency"] = item["dependency"]
                     row["direct"] = item.get("direct")

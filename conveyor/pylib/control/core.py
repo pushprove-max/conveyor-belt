@@ -587,6 +587,17 @@ def release(c, a, args, o):
     if not o.get("releaseby"):
         dated(c, v, o)
     keep = o.get("umbrellas") or []
+    cov = [str(n) for n in v if n not in keep and str(n) in c.get("covered", {})]
+    ov = o.get("ovlsums")
+    if cov and ov is None:
+        raise Refused(f"conveyor: control {a}: releasing a covered issue needs the sums of its present text (ovlsums=); nothing changed", 2)
+    for k in cov:
+        c["covered"].pop(k)
+        s = ov.get(k) if ov is not None else None
+        if s is not None:
+            c.setdefault("ovlBuild", {})[k] = s
+        elif "ovlBuild" in c:
+            c["ovlBuild"].pop(k, None)
     c["held"] = [x for x in c["held"] if x not in v or x in keep]
     c["startSeen"] = sorted({*c["startSeen"], *v})
     if a == "now":

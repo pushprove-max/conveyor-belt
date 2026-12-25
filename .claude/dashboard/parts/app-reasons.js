@@ -6,6 +6,12 @@
   'use strict';
   const UNKNOWN_REASON = 'Held: reason not known';
   const LANDED_OPEN_GROUP = 'Landed, open for unmet items';
+  const holdTitles = { parents: 'Parents of parts', new: 'New, not released', you: 'Held by you', changed: 'Held again after an edit', held: 'Held' };
+  function holdOrigin(r, manual) {
+    if (manual) return 'you';
+    if (typeof r?.changed === 'string' && r.changed) return 'changed';
+    return r?.new === true || r?.outside === true ? 'new' : 'held';
+  }
   // A positive integer count, else null.
   const posInt = (v) => (Number.isInteger(v) && v > 0 ? v : null);
   // How many unmet Done-when items keep a landed issue open (a landed card reason's open, or the snapshot's landedOpen).
@@ -22,5 +28,5 @@
   }
   // Whether reason r is a rule or standing skip that names a rule.
   const isNamedRule = (r, ruleName) => Boolean(r && (r.kind === 'rule' || r.kind === 'standing') && namedRule(r, ruleName));
-  globalThis.DASH_REASONS = { UNKNOWN_REASON, LANDED_OPEN_GROUP, posInt, landedOpenCount, landedOpenText, namedRule, isNamedRule };
+  globalThis.DASH_REASONS = { UNKNOWN_REASON, LANDED_OPEN_GROUP, holdTitles, holdOrigin, posInt, landedOpenCount, landedOpenText, namedRule, isNamedRule };
 })();

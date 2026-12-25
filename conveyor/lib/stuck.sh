@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Stuck-card detection, orphan lookup, and stopping/shutting open cards (stuckcard(), leftin(), endcard(),
-# unstick(), freezecard(), shutopen(), shutends()). Moved from lib/run.sh (with hidden-test author/run checks added) to stay under the 1000-line limit;
+# unstick(), freezecard(), shutopen(), shutends()). Moved from lib/run.sh to stay under the 1000-line limit;
 # sourced by lib/run.sh.
 # A card stuck in flight (#466): open, its worktree line (or, before it, its split check's start line, lib/slices.sh)
 # naming its process (pid and start), and either that process gone, or alive with no process of its step for a stall's
 # time (below). Its step is the one its last start line begins, else the one after its last line, read past the start
 # line of a fit or a lint run (stepline, lib/records.sh), which begins no step of the engine's. A step's process (a session, a review, a test run, a wait at the claim or for the machine or the model API,
 # a bug card's run on main's code, the run on main of its failing cases, the repair lane's run: $CARDS/mainrun/<card>
-# .unfixed.live, .live, .repair.live; hidden-test author/runs: $CARDS/hiddenauthor/<card>.*, $CARDS/hiddenrun/<card>.*)
+# .unfixed.live, .live, .repair.live; hidden test runs: $CARDS/hiddenrun/<card>.*)
 # keeps a live record while it runs, and watch() ends one that makes no progress for
 # STUCK seconds; the step then waits REVIEW_PAUSE and runs once more, writing nothing meanwhile. So a card in its build,
 # review, fix or test step with no live record, and with no new line and no write to its files for over STUCK and
@@ -24,7 +24,7 @@ stuckcard() { # <card> [turn | any | retry] [fresh: with turn, the card's record
   IFS=$'\t' read -r p t s at < <(if "$compact"; then turncards; else stdb ask card "$c"; fi | jq -rs --arg c "$c" --argjson compact "$compact" "$STEPLINE$PIDLINE"'map(select(.card == $c and .step != "push" and stepline)) as $l
     | ($l | last) as $z | (if $compact then $z | select(.pid != null) else $l | pidline end) as $w
     | select($w != null and all($l[]; .step | IN("landed", "closed", "blocked", "pushed") | not))
-    | [$w.pid, $w.started, (if $z.step == "start" then $z.of elif $z.step | IN("build", "fix", "rebase") then "review" elif $z.step | IN("brief", "hiddenauthor") then "build"
+    | [$w.pid, $w.started, (if $z.step == "start" then $z.of elif $z.step | IN("build", "fix", "rebase") then "review" elif $z.step == "brief" then "build"
         elif $z.step == "review" then (if $z.result == "GO" then "test" else "fix" end) elif $z.step == "test" then (if $z.result == "fail" then "fix" else "land" end)
         else $z.step end), ($z.time | fromdate? // 0)] | @tsv' 2>/dev/null) && [ -n "$p" ] || return 1
   p_alive "$p" "$t" || { echo "$p $s gone"; return 0; }
@@ -34,7 +34,7 @@ stuckcard() { # <card> [turn | any | retry] [fresh: with turn, the card's record
   m=$at
   while read -r f path; do
     [[ $path != "$anchor" && $f =~ ^[0-9]+$ ]] && [ "$f" -gt "$m" ] && m=$f
-  done < <(p_mtimes "$CARDS/$c" "$CARDS/$c".* "$CARDS/mainrun/$c".* "$CARDS/hiddenauthor/$c".* "$CARDS/hiddenrun/$c".* 2>/dev/null)
+  done < <(p_mtimes "$CARDS/$c" "$CARDS/$c".* "$CARDS/mainrun/$c".* "$CARDS/hiddenrun/$c".* 2>/dev/null)
   now=$(p_awake)
   if [[ -e $CARDS/$c.live || -e $CARDS/mainrun/$c.live || -e $CARDS/mainrun/$c.unfixed.live || -e $CARDS/mainrun/$c.repair.live ]]; then
     echo "$m $now" > "$anchor"
@@ -58,14 +58,14 @@ stuckwhy() { # <step> <gone | stopped | stuck>
   if [ "$2" = gone ]; then echo "$GONE"; elif [ "$2" = stopped ]; then echo "$1: its process was stopped by a signal, so the engine ended the card"; else echo "$1: no process of this step ran for $((STUCK + REVIEW_PAUSE))s (the pack's stuck and reviewPause), so the engine stopped the card"; fi
 }
 # The processes a card started that still work in its folders (as busy.sh finds them: <cards>/<card>, under it, beside
-# it as <card>.rv, mainrun/<card>.unfixed or .repair, hiddenauthor/<card>.*, hiddenrun/*) and carry its mark (CONVEYOR_CARDRUN: cardrun(), landbranch()
+# it as <card>.rv, mainrun/<card>.unfixed or .repair, hiddenrun/*) and carry its mark (CONVEYOR_CARDRUN: cardrun(), landbranch()
 # in lib/lane.sh). An operator's shell in those folders has none and is never ended; nor is one this process runs under.
 leftin() { # <card>
   local c p d up=' ' q=$BASHPID
   c=$(cd "$CARDS" 2>/dev/null && pwd -P) || return 0
   up+=$(LC_ALL=C ps -A -o pid= -o ppid= 2>/dev/null | awk -v q="$q" '{ pp[$1] = $2 } END { while (q > 1 && (q in pp) && n++ < 10000) { printf "%s ", q; q = pp[q] } }') # one ps: one a level cost the end of each try session.sh runs about 0.6 s, 20 levels deep
   p_cwds | while IFS=$'\t' read -r p d; do
-    d=${d% (deleted)}; [[ $up != *" $p "* ]] && [[ $d == "$c/$1" || $d == "$c/$1"[/.]* || $d == "$c/mainrun/$1" || $d == "$c/mainrun/$1"[/.]* || $d == "$c/hiddenauthor/$1" || $d == "$c/hiddenauthor/$1"[/.]* || $d == "$c/hiddenrun/"* ]] && [ "$(p_env "$p" CONVEYOR_CARDRUN)" = "$1" ] && echo "$p"
+    d=${d% (deleted)}; [[ $up != *" $p "* ]] && [[ $d == "$c/$1" || $d == "$c/$1"[/.]* || $d == "$c/mainrun/$1" || $d == "$c/mainrun/$1"[/.]* || $d == "$c/hiddenrun/"* ]] && [ "$(p_env "$p" CONVEYOR_CARDRUN)" = "$1" ] && echo "$p"
   done; return 0
 }
 # Ends a card stuck in flight (stuckcard()) as a block ends a card: a process that is still alive is stopped with

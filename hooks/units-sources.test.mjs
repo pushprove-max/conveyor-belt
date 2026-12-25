@@ -16,6 +16,15 @@ const SNAP = {
 }
 const state = snap => ({ now: NOW, ...boardOf(parseFetch(fetchedOf({ ...SNAP, ...snap }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
 const text = lines => lines.map(plain).join('\n')
+test('the belt must not say testing while Test is getting ready', () => {
+  const steps = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
+    ({ name, state: i < 3 ? 'done' : i === 3 ? 'now' : 'todo', ready: i === 3 }))
+  const track = { steps, at: 3, label: 'lint', since: ago(2) }
+  const s = state({ belt: [{ card: 'c1', issue: 9, title: 'Change', step: 'tests', track }] })
+  const out = tableText(s, 160)
+  assert.match(out, /Test: getting ready/)
+  assert.doesNotMatch(out, /\btesting\b/i)
+})
 test('the command, pane and narrow file hint never send readers to the removed /units command', () => {
   const s = { ...state({}), pluginBugs: { n: 1, path: '/r/bookstore/plugin-problems.md' } }
   const command = tableText(s, 40)

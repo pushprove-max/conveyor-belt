@@ -94,7 +94,8 @@ With the command that `create` prints, Claude Code saves the current folder in
 it uses `/tmp/claude-<hex id>-cwd`. After `cd`, the next Bash call starts in the new folder.
 For a shallow clone, use `--depth 1`. You can run scripts from a clone, use `python3 -c`, list
 worktrees and stashes, and write reports with here-documents. Only run scripts you trust.
-The sandbox protects local files. A command with credentials can still push to a remote repository.
+Git refuses a push from the Research worktree or a clone in the lane. This setting prevents mistakes.
+It does not stop a command that changes the setting or uses the GitHub API through `gh`.
 
 Every CLI runs shell commands through `research-bash` and checks issue filing. The guard blocks
 edits outside the writable folders and edits to tracked files. To read an issue, file held issues or message

@@ -6,12 +6,29 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { FEED, FETCH, MAIN, PATHS, ROOT, SNAP, T, feedOf, flush, load } from './units-poll.helpers.mjs'
+import { fetchedOf } from './units-fetch-lines.mjs'
 
-const { OLD_MAP_FETCH, paneParts, tableText } = await import('./sources.ts')
+const { OLD_MAP_FETCH, boardOf, paneParts, parseFetch, tableText } = await import('./sources.ts')
 const { plain } = await import('./elements.ts')
 
 const MAP1 = { state: 'running', done: 1, of: 4, started: null }
 const MAP2 = { state: 'running', done: 3, of: 4, started: null }
+
+test('the pane stops the spinner for Test preparation but Land keeps its spinner and /pulse time', () => {
+  const steps = at => ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'].map((name, i) =>
+    ({ name, state: i < at ? 'done' : i === at ? 'now' : 'todo', ready: i === at }))
+  const belt = [
+    { card: 'c1', issue: 9, step: 'tests', track: { steps: steps(3), at: 3, label: 'lint' } },
+    { card: 'c2', issue: 10, step: 'land', track: { steps: steps(4), at: 4, label: 'waiting for the landing turn', since: new Date(T - 300_000).toISOString() } },
+  ]
+  const s = { now: T, ...boardOf(parseFetch(fetchedOf({ ...SNAP, belt }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
+  const rows = paneParts(s, 80, 0).belt
+  const line = rows.find(row => plain(row).includes('Test: getting ready'))
+  assert.ok(line)
+  assert.ok(!line.some(seg => seg.p))
+  assert.ok(rows.find(row => plain(row).includes('Land: getting ready'))?.some(seg => seg.p))
+  assert.match(tableText(s, 160), /landing 5m/)
+})
 
 test('/pulse refreshes all four card counts when the snapshot changes', async () => {
   let snap = SNAP

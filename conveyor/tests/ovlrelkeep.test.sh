@@ -12,6 +12,45 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/startrule.sh"
 
+# An empty belt skipped both the only ready card and each single-slot issue, including replacements.
+t_ovlemptybelt() {
+  setup "[$(issue 5 2000-01-01T00:00:00Z P1),$(issue 6 2000-01-02T00:00:00Z P1),$(issue 7 2000-01-03T00:00:00Z P1)]"
+  # A second landing must invalidate both cached answers even though the belt is empty again.
+  landed 11 > "$ST/cards.jsonl"
+  landed 12 > "$STUB/landing"
+  mkdir -p "$ST/testactions" && jq -cn '{cards:[{id:"cQ",card:null,title:"Queued",body:"Same fix",time:"2026-11-01T00:00:01Z",label:"Card"}]}' > "$ST/testactions/cards.json" || fail "queue cQ"
+  export CONVEYOR_OVERLAP_CMD='echo NONE
+    if [ -f "$STUB/landing" ]; then cat > "$STUB/first"; exit 0; fi
+    while read -r id rest; do
+      case $id in "#5"|"#6"|cQ) echo "$id OUTCOME complete BY #12: same fix" ;; esac
+    done'
+  fx_in 'cd "$R" && declare -A mine=() ranon=()
+    cardrun() { echo "started $1"; }
+    asking=1 urgent= red= building=0 cap=1 left=-1 pct= running=0 serve=1 pusher= started=0
+    ctl=$(ctl) issues=$(asked) waits= picked=
+    overlap "$issues" "" "$ctl" 1 && grep -q "^#5 " "$STUB/first" && grep -q "^cQ " "$STUB/first" || exit 1
+    cat "$STUB/landing" >> "$ST/cards.jsonl" && mv "$STUB/landing" "$STUB/landed" || exit 1
+    turnpick || exit 1
+    wait'
+  [ "$RC" = 0 ] && jq -es '[.[] | select(.step=="picked") | .issue] == [7]' "$ST/cards.jsonl" >/dev/null &&
+    jq -es '[.[].verdicts[] | select(.did=="held") | .target] | sort == ["#5","#6","cQ"]' "$ST/overlap.jsonl" >/dev/null ||
+    fail "one slot should hold cQ, #5 and #6 and start #7: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+
+# A prior Depends on line must not suppress a fresh outcome check when that work lands.
+t_ovldependedland() {
+  setup "[$(issue 4 2000-01-01T00:00:00Z P1),$(issue 6 2000-01-02T00:00:00Z P1)]"
+  ghedits
+  landed 4 | jq -c '.step = "picked" | .sha = ""' > "$ST/cards.jsonl"
+  export CONVEYOR_OVERLAP_CMD='echo "#6 DEPENDS #4: conveyor/lib/pick.sh"'
+  fx_in 'cd "$R" && is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" &&
+    grep -q "Depends on: #4" "$STUB/issues.json" && landed 4 >> "$ST/cards.jsonl" &&
+    CONVEYOR_OVERLAP_CMD="echo NONE; echo \"#6 OUTCOME complete BY #4: same fix\"" &&
+    is=$(asked) && overlap "$is" "" "$c"'
+  [ "$RC" = 0 ] && jq -e '.held == [6] and .covered["6"].sha == "abc"' "$ST/control.json" >/dev/null ||
+    fail "#6 was not held after its dependency landed: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+
 # #4's card on the belt and #6 queued, which the judgement says changes the file #4's card changes; then overlap() with
 # <commands before> it. Each gh call is logged to $STUB/ghcalls, with "locked" first when $STATE was locked then.
 ovlkeep() { # <commands before overlap()> [<command during judgement>]
@@ -256,4 +295,121 @@ t_startoutovlback() {
 # already. Bug: the pick started #6 in the first turn, a text no check judged.
 t_startoutovlsame() {
   ovlnone 'edited text of 6' 'edited text of 6' '' $'#7 title 7|body of 7|\n#6 title 6|edited text of 6|#7 title 7|body of 7|'
+}
+
+# Bug it catches (E2): the engine's own Depends on: line (tcovl add/drop for a card, ovlapply/depends for an issue)
+# changed the body without moving ovlBuild, so the next check held the released item again though no user edited it.
+t_ovlbuilddeps() {
+  local ovb=c20261101T000000-p-0
+  setup "[$(issue 4 2000-01-01T00:00:00Z P1),$(issue 5 2000-01-02T00:00:00Z P1),$(issue 99 2000-01-03T00:00:00Z P1)]"
+  ghedits
+  printf '%s\n' \
+    '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"c1-99","issue":99,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' \
+    '{"card":"'"$ovb"'","issue":0,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","title":"Belt card","noIssue":"Card","entry":"eB"}' \
+    '{"card":"c1-12","issue":12,"step":"landed","time":"2026-11-01T00:00:01Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"abc123","reason":""}' > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$ovb" '{cards: [
+    {id: "eB", card: $c, title: "Belt card", body: "Change pick.sh.", time: "2026-11-01T00:00:00Z", label: "Card"},
+    {id: "cQ", card: null, title: "Queued card", body: "Change pick.sh too.", time: "2026-11-01T00:00:01Z", label: "Card"}]}' > "$ST/testactions/cards.json"
+  printf '%s\n' 'cat "$STUB/ans"' > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  printf '%s\n' NONE '#5 OUTCOME complete BY #12: same' 'cQ OUTCOME complete BY #12: same' > "$STUB/ans"
+  fx_in 'cd "$R" && . "$CODE/lib/testcardact.sh" &&
+    is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2 &&
+    locked control release 5 >/dev/null && testcardact release cQ >/dev/null &&
+    printf "%s\n" "#5 DEPENDS #4: conveyor/lib/pick.sh" "cQ DEPENDS '"$ovb"': conveyor/lib/pick.sh" "#5 OUTCOME complete BY #12: same" "cQ OUTCOME complete BY #12: same" > "$STUB/ans" &&
+    is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2 &&
+    printf "%s\n" "{\"card\":\"c1-4\",\"issue\":4,\"step\":\"landed\",\"time\":\"2026-11-01T00:05:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"def456\",\"reason\":\"\"}" \
+      "{\"card\":\"'"$ovb"'\",\"issue\":0,\"step\":\"landed\",\"time\":\"2026-11-01T00:05:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"789abc\",\"reason\":\"\"}" >> "$ST/cards.jsonl" &&
+    printf "%s\n" NONE "#5 OUTCOME complete BY #12: same" "cQ OUTCOME complete BY #12: same" > "$STUB/ans" &&
+    is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2 &&
+    tcovl add cQ 99 &&
+    printf "%s\n" "{\"card\":\"c1-99\",\"issue\":99,\"step\":\"blocked\",\"time\":\"2026-11-01T00:06:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"blocked\",\"sha\":\"\",\"reason\":\"failed\"}" >> "$ST/cards.jsonl" &&
+    is=$(asked) && ovlended "$is" &&
+    jq -ce ".cards[] | select(.id == \"cQ\")" "$TACARDS" | { item=$(cat); [ "$(ovlsum <<<"$item")" = "$(jq -r .ovlBuild <<<"$item")" ]; }'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && jq -es 'map([.verdicts[].did]) == [["held","held"],["waits","waits"],["started","started"]]' "$ST/overlap.jsonl" >/dev/null \
+    && jq -e '.held == []' "$ST/control.json" >/dev/null \
+    && jq -e 'any(.[]; .number == 5 and (.body | contains("Depends on: #4")))' "$STUB/issues.json" >/dev/null \
+    && jq -e --arg b "$ovb" '.cards[] | select(.id == "cQ" and (.held | not) and (.body | contains("Depends on: " + $b)) and (.body | contains("#99") | not))' "$ST/testactions/cards.json" >/dev/null \
+    || fail "engine Depends on: edit invalidated ovlBuild: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl" "$ST/control.json" "$ST/testactions/cards.json")"
+}
+
+# Bug it catches (E1): editing a held issue or card before Build it anyway saved the stale held sum in ovlBuild,
+# so the next overlap check held the unchanged released text again.
+t_ovlheldeditbefore() {
+  local ovb=c20261101T000000-p-0
+  setup "[$(issue 5 2000-01-01T00:00:00Z P1)]"
+  printf '%s\n' \
+    '{"card":"'"$ovb"'","issue":0,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","title":"Belt","noIssue":"Card","entry":"eB"}' \
+    '{"card":"c1-12","issue":12,"step":"landed","time":"2026-11-01T00:00:01Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"abc123","reason":""}' > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$ovb" '{cards: [
+    {id: "eB", card: $c, title: "Belt", body: "Change pick.sh.", time: "2026-11-01T00:00:00Z", label: "Card"},
+    {id: "cQ", card: null, title: "Queued Q", body: "Body A", time: "2026-11-01T00:00:01Z", label: "Card"}]}' > "$ST/testactions/cards.json"
+  printf '%s\n' "printf '%s\n' NONE '#5 OUTCOME complete BY #12: same' 'cQ OUTCOME complete BY #12: same'" > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  fx_in 'cd "$R" && . "$CODE/lib/testcardact.sh" && is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2 &&
+    jq "map(if .number==5 then .title=\"Edited 5\" | .body=\"Body B\" else . end)" "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json" &&
+    jq "(.cards[] | select(.id==\"cQ\")) |= (.title=\"Edited Q\" | .body=\"Card B\")" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" &&
+    locked control release 5 >/dev/null && testcardact release cQ >/dev/null &&
+    is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2 &&
+    jq "map(if .number==5 then .body=\"Body C\" else . end)" "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json" &&
+    jq "(.cards[] | select(.id==\"cQ\")).body = \"Card C\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" &&
+    is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && jq -es 'map([.verdicts[].did]) == [["held","held"],["started","started"],["held","held"]]' "$ST/overlap.jsonl" >/dev/null \
+    || fail "E1: editing before Build it anyway broke the override or missed the later edit: $(cat "$T/$CASE/run.out" "$ST/overlap.jsonl")"
+}
+
+# Bug it catches (E3, E4, E5): (1) shut --covered held $STATE lock during gh_write issue close and wrote a stale control.json
+# over a concurrent hold of #6; (2) ovlholds() took only CONTROL.lock so a locked control writer overwrote #7's hold;
+# (3) shut usage text omitted --covered <commit>.
+# Invariants: $STATE lock is free during gh_write issue close, ovlholds() waits for $STATE lock, and concurrent holds survive.
+t_ovllock() {
+  local u
+  setup "[$(issue 5 2000-01-01T00:00:00Z P1),$(issue 6 2000-01-02T00:00:00Z P1),$(issue 7 2000-01-03T00:00:00Z P1),$(issue 8 2000-01-04T00:00:00Z P1)]"
+  printf '%s\n' '{"card":"c1-12","issue":12,"step":"landed","time":"2026-11-01T00:00:01Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"abc","reason":""}' > "$ST/cards.jsonl"
+  printf '%s\n' 'p=$(cat); t=$(cat "$STUB/target"); echo NONE; if grep -q "^$t " <<<"$p"; then echo "$t OUTCOME complete BY #12: same"; fi' > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  u=$(loop shut --bad 2>&1) && fail "E5: shut --bad should exit non-zero"
+  grep -Fq -- '--covered <commit>' <<<"$u" || fail "E5: shut usage omitted --covered <commit>: $u"
+  # Part 1 (E4 + E3): hold #5, then run real commands/shut.sh for shut 5 --covered abc; during gh_write issue close 5,
+  # verify $STATE lock is free and hold #6 via real overlap().
+  echo '#5' > "$STUB/target"
+  fx_in 'cd "$R" && is=$(asked) && c=$(ctl) && overlap "$is" "" "$c" 2 &&
+    echo "#6" > "$STUB/target" &&
+    ghgate() {
+      unset GHGATE
+      if flock -n "$STATE" true; then echo free > "$STUB/lockstate"; else echo locked > "$STUB/lockstate"; fi
+      local is2 c2; is2=$(asked) && c2=$(ctl) && overlap "$is2" "" "$c2" 2
+    }
+    ( GHGATE=ghgate; set -- shut 5 --covered abc; . "$CODE/commands/shut.sh" )'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/lockstate" 2>/dev/null)" = free ] \
+    && jq -e '(.held | sort) == [5,6] and (.covered | has("5") | not) and .covered["6"].sha == "abc"' "$ST/control.json" >/dev/null \
+    || fail "E4/E3: lock=$(cat "$STUB/lockstate" 2>/dev/null), control=$(cat "$ST/control.json"); $(cat "$T/$CASE/run.out")"
+  # Part 2 (E3): a locked control writer reads control.json, then real overlap() (as an independent process without
+  # LOCKHELD or fd 9) tries to hold #7 via FIFO barrier (no sleep).
+  mkfifo "$STUB/bar" "$STUB/done" || fail "mkfifo failed"
+  echo '#7' > "$STUB/target"
+  fx_in 'cd "$R" && is=$(asked) || exit 1
+    writer() {
+      local old new got
+      old=$(ctl) || return 1
+      ( unset LOCKHELD
+        flock() {
+          if [ ! -e "$STUB/seen" ]; then
+            : > "$STUB/seen"
+            if command flock -n "$@"; then echo got > "$STUB/bar"; else echo wait > "$STUB/bar"; command flock "$@"; fi
+          else command flock "$@"; fi
+        }
+        overlap "$is" "" "$old" 2; echo $? > "$STUB/done" ) 9>&- &
+      IFS= read -r got < "$STUB/bar"
+      echo "$got" > "$STUB/e3state"
+      new=$(jq -c ".cap = 2" <<<"$old") && ctlput "$old" "$new" || return 1
+    }
+    locked writer && { IFS= read -r rc2 < "$STUB/done"; [ "$rc2" = 0 ]; }'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/e3state" 2>/dev/null)" = wait ] \
+    && jq -e '.cap == 2 and (.held | sort) == [5,6,7] and .covered["7"].sha == "abc"' "$ST/control.json" >/dev/null \
+    || fail "E3: ovlholds did not wait for \$STATE lock (got=$(cat "$STUB/e3state" 2>/dev/null)): $(cat "$ST/control.json"); $(cat "$T/$CASE/run.out")"
 }

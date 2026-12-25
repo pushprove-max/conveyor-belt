@@ -376,7 +376,7 @@
   // and its filters, each [key, label]. Operations include push failures split from blocked cards by the panel.
   const DOCKED = 'needs';
   const DOCK_FILTERS = Object.freeze([['all', 'All'], ['blocked', 'Blocked'], ['asks', 'Questions'], ['alerts', 'Ops & Deps'], ['held', 'Held Intake']]);
-  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', heldCards: 'held', blocked: 'blocked', opened: 'held' });
+  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', heldCards: 'held', covered: 'held', blocked: 'blocked', opened: 'held' });
   const dockFilterOf = (group) => (Object.prototype.hasOwnProperty.call(DOCK_OF, group) ? DOCK_OF[group] : 'alerts');
   function safeControls(items, isGiven) {
     const controls = new Map();

@@ -34,6 +34,17 @@ test('card ages use Board units and missing times do not show NaN', () => {
   assert.deepEqual(Array.from(belt, c => c.age), ['5 min', '—']);
 });
 
+test('Pulse must not start the Test clock or show counts while getting ready', () => {
+  const track = { at: 3, steps: [], since: '2026-12-01T10:00:00Z' };
+  track.steps[3] = { name: 'Test', state: 'now', ready: true };
+  const building = [{ track, stepAt: track.since, tests: { done: 2, of: 7 } }];
+  const { belt: [card] } = window.UNITS.read({ board: { data: { repo: 'one', building } } });
+  assert.equal(card.stepText, 'Test: getting ready · step 4 of 6');
+  assert.equal(card.command, 'Test: getting ready');
+  assert.equal(card.since, null);
+  assert.ok(!card.progress);
+});
+
 test('without a track, engine step names still light the current bar and mark earlier steps done', () => {
   const building = ['brief', 'review', 'tests', 'waiting', 'landing', 'issue', 'unknown'].map(step => ({ step }));
   building[2].tests = { done: 2, of: 7 };

@@ -190,6 +190,16 @@ test('touch key maps, ctrlByteForChar, viewport thresholds, and pickSplitPair en
   assert.deepEqual(ui.pickSplitPair([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 'missing'), ['a', 'b']);
 });
 
+test('session names drop only the final CLI repeated in the subtitle', () => {
+  const { sessionNameWithSubtitle: name } = loadUi();
+  assert.equal(name({ label: 'app research lane (antigravity)', cli: 'antigravity' }), 'app research lane');
+  assert.equal(name({ label: 'app fast lane (codex)', cli: 'codex' }), 'app fast lane');
+  assert.equal(name({ label: 'app (buildbox shell)', cli: 'shell-host' }), 'app (buildbox shell)');
+  assert.equal(name({ label: 'app (claude)', cli: 'codex' }), 'app (claude)');
+  assert.equal(name({ label: 'app (claude)' }), 'app (claude)');
+  assert.equal(name({ label: 'app (claude) notes', cli: 'claude' }), 'app (claude) notes');
+});
+
 // Bug it catches (#3714 F3): Split pane headers displayed raw session.kind ids instead of mapped CLI labels,
 // or leaked Object.prototype properties on unexpected cli/kind values.
 test('sessionCliLabel maps known cli and kind values to display labels and guards prototype keys', () => {

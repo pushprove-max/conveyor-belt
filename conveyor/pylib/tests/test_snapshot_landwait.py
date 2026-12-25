@@ -63,6 +63,28 @@ class LandWait(unittest.TestCase):
         got = {c["card"]: (c["step"], (c["waitsOn"] or {}).get("card")) for c in json.loads(out)["belt"] if c["card"] in live}
         self.assertEqual(got, {LANDS: ("landing", None), SEAT: ("waiting", LANDS)}, out[:800])
 
+    def test_lint_findings_do_not_jump_to_land_before_the_fix(self):
+        lines = [line(SEAT, 12, "picked", "03:10:00", title="twelve"), line(SEAT, 12, "review", "03:30:00", result="GO"),
+                 line(SEAT, 12, "start", "03:40:00", of="lint"),
+                 line(SEAT, 12, "lint", "03:40:05", result="findings", lint={"asInstalled": True, "commands": [], "gate": "land"})]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + lines))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        t = next(c["track"] for c in json.loads(out)["belt"] if c["card"] == SEAT)
+        self.assertEqual((t["label"], t["at"], t["steps"][3].get("ready"), t["steps"][4]["state"]),
+                         ("Lint: fix starts", 3, True, "todo"))
+
+    def test_skip_rule_keeps_post_review_fit_off_test(self):
+        # A lost control rule makes the track prepare for a Test step that will never run.
+        lines = [line(SEAT, 12, "picked", "03:10:00", title="twelve"), line(SEAT, 12, "review", "03:30:00", result="GO"),
+                 line(SEAT, 12, "start", "03:40:00", of="fit")]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + lines))
+        asm.write(os.path.join(self.st, "control.json"), json.dumps({"rules": {"testskip": True}}))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        t = next(c["track"] for c in json.loads(out)["belt"] if c["card"] == SEAT)
+        self.assertEqual((t["at"], t["steps"][4].get("ready")), (4, True))
+
     def test_a_wait_at_the_claim_is_named_on_the_track(self):
         """Bug caught: a card that waits on another card at its claim (settle(), lib/claim.sh: a plain land start line,
         the wait in its live record) drew Land running as "landing", not getting ready with the wait named."""

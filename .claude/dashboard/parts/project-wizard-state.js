@@ -7,6 +7,7 @@
 
   const DRAFT_KEY = 'conveyor-project-wizard-draft';
   const NAME_RE = /^[A-Za-z0-9._-]+$/;
+  const LOGIN_LIMIT = 64;
   const COMMIT_SHA_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
   const intIn = (v, min, max, fallback) => (Number.isInteger(v) && v >= min && v <= max ? v : fallback);
@@ -104,7 +105,7 @@
   function restoreTracker(st, dt, inspectResult, tf) {
     if (dt) {
       if (dt.draft) st.draft = tf ? tf.fromTracker(dt.draft) : dt.draft;
-      st.authMethod = dt.authMethod === 'token' || dt.authMethod === 'env' ? dt.authMethod : 'cli';
+      st.authMethod = ['saved', 'token', 'env'].includes(dt.authMethod) ? dt.authMethod : 'cli';
       st.authRef = strOr(dt.authRef);
       st.envVar = strOr(dt.envVar);
       st.template = strOr(dt.template, 'Agile');
@@ -250,11 +251,41 @@
         const name = tf ? tf.provOf(d.type).name : d.type;
         return `${name} needs a token or environment variable, which cannot be saved with Create on GitHub. Go back to Repository and choose Use an empty repository.`;
       }
-      if (st.authMethod === 'token' || st.authMethod === 'env') {
+      if (st.authMethod !== 'cli') {
         return 'Token and environment-variable credentials cannot be saved with Create on GitHub. Use the host CLI login, or go back to Repository and choose Use an empty repository.';
       }
     }
     return null;
+  }
+
+  function loginOptions(st, project) {
+    if (!st.logins) return { saved: [], proposal: '' };
+    const type = st.draft.type;
+    const saved = st.logins.filter((item) => item.type === type).map((item) => item.ref);
+    const taken = new Set(st.logins.map((item) => item.ref));
+    // Match project.py's _sanitize_repo_name for folders such as "My Project".
+    const base = `${type}-${project.trim().replace(/[^A-Za-z0-9._-]/gu, '-')}`;
+    let proposal = base.slice(0, LOGIN_LIMIT);
+    for (let n = 2; taken.has(proposal); n += 1) {
+      const suffix = `-${n}`;
+      proposal = base.slice(0, LOGIN_LIMIT - suffix.length) + suffix;
+    }
+    return { saved, proposal };
+  }
+
+  function loginError(st) {
+    if (st.authMethod === 'cli' || st.draft.type === 'local') return '';
+    if (!st.logins) return st.loginFailure || 'Loading saved logins…';
+    const name = st.authRef.trim();
+    const found = st.logins.find((item) => item.ref === name);
+    if (st.authMethod === 'saved') {
+      return found && found.type === st.draft.type ? '' : 'Choose a saved login for this tracker.';
+    }
+    if (!name) return 'Enter a login name.';
+    if (name.length > LOGIN_LIMIT || !/^[A-Za-z0-9]/.test(name) || !NAME_RE.test(name)) {
+      return `Start with a letter or digit. Use up to ${LOGIN_LIMIT} characters from A-Z, a-z, 0-9, dot, dash and underscore.`;
+    }
+    return found ? 'A login with this name exists. Use it, or choose another name.' : '';
   }
 
   function validateTracker(st, inspectResult, fieldErrors, W, tf) {
@@ -268,6 +299,7 @@
     const coordErr = trackerCoordError(d, hasRemote);
     if (coordErr) { fieldErrors.set('tracker', coordErr); return false; }
     if (W ? !usesAuthPayload(W, st) : d.type === 'local') return true;
+    if (loginError(st)) return false;
     if (st.authMethod === 'token' && !st.tokenDraft.trim()) {
       fieldErrors.set('token', 'Enter your token to continue.');
       return false;
@@ -368,6 +400,8 @@
       const { token: tok, ...refMeta } = auth;
       authRef = refMeta;
       if (tok) token = tok;
+    } else if (allowAuth && st.authMethod === 'saved') {
+      packTracker.authRef = st.authRef;
     } else {
       delete packTracker.authRef;
     }
@@ -490,6 +524,8 @@
     loadDraft,
     validateCreateRepo,
     validateTracker,
+    loginOptions,
+    loginError,
     questionsOf,
     inspectCommands,
     buildReviewedAnswer,

@@ -141,11 +141,20 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   its files (including open replacements recovered from older handoffs) until each lands or closes. A `Depends on:` line
   that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
   correct it. The card is not shown as ready, and its rule names the line.
-- **Work already on the belt**. If a card on the belt covers the whole change, the queued issue or card waits.
+- **Work that another card covers**. The same-file check looks for cards on the belt and cards that landed a commit.
+  A queued issue or card cannot cover other work. A split part and its parent cannot cover each other,
+  even if the check names the parent by its title. A sibling part can cover another part only if it is
+  on the belt or has landed a commit.
+
+  If a card on the belt covers the whole change (`complete`), the queued issue or card waits.
   Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
+  If a landed commit covers the whole change, Conveyor holds the issue or card and takes the next ready item.
+  In **Needs you**, **Build it anyway** releases it for its current title and body.
+  **Close as done** names the commit in an issue comment or in the card record.
   For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
   Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
   repeating that work. If the other card ends without landing before the pick, the brief omits that note.
+  An unreadable answer or one that names no valid covering work does not hold up the card.
   `control now` skips this check.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
@@ -2063,7 +2072,9 @@ in its step: `stop`, `shut` and the stuck check read past these lines. The
 `start` line of the Test or Land step holds `waits`, the waits since the line before it, as a `review` line holds its
 judge wait.
 
-On the Board, these steps after a passed review show on the Land step, "Land: getting ready", with Build done. The
+During the fit check, lint or a wait after a passed review, the Board shows "Test: getting ready" if the Test step
+is still to come. If the Test step ran after the last review or the rule **Skip the Test step** is on, the Board
+shows "Land: getting ready". Build stays done. The
 card's row names the review that passed ("Review 3 passed") and what the card does: "Checking that the change still
 fits main" from the fit's `start` line until a line after its `fit` line, "Lint" in the same way for the lint, "Waiting
 for" room under the card cap or the release, from a `start` line of the Test or Land step with

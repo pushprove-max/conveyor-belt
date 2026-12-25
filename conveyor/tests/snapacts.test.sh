@@ -12,6 +12,19 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
+# A past paid call after the brief must not replace the fix card's state between snapshot builds.
+t_snappastcall() {
+  local c=c20261117T100000-r-0 now
+  setup '[]'
+  now=$(utcat "$EPOCHSECONDS")
+  keptsnap '{"belt": [], "health": {"loop": true, "pushError": {"kind": "check", "check": "x", "sha": "aaaa", "fix": {"card": null, "state": "queued", "needsYou": false}}}}'
+  keptline "$c" 0 picked "$now" '{"mainRed": "aaaa"}'
+  keptline "$c" 0 brief "$now"
+  keptline "$c" 0 hiddenauthor "$now" '{"usage":{"output":100}}'
+  keptread | jq -e --arg c "$c" '.health.pushError.fix | .card == $c and .state == "brief"' >/dev/null ||
+    fail "the fix card $c did not stay at brief after a past call"
+}
+
 # land-branch left the old part in Needs you and Foreman's blocked lists. Keep the preceding build
 # for each correction so a fresh build cannot hide a stale block.
 t_snapreplacedpart() {

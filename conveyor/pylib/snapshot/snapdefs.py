@@ -112,6 +112,7 @@ class Snap:
 
     def __init__(self, i):
         self.i, self.h, self.ctl = i, i["hs"], i["control"]
+        self.testskip = g(self.ctl, "rules", "testskip")
         self.all0, self.waits = i["all"][0], i["all"][1]
         self.iss, self.mx, self.tracks = i["iss"], i["max"], {}
         self.tac, self.tid = i["tt"]["tac"], i["tt"]["tid"]
@@ -187,7 +188,7 @@ class Snap:
                 tc = {**c, "live": {**lv, "waits": None}} if not truth(wait) else c
             else:
                 tc = c
-            self.tracks[k] = (c, track(tc, self.mx, perr, rv))
+            self.tracks[k] = (c, track(tc, self.mx, perr, rv, self.testskip))
         return self.tracks[k][1]
 
     def row(self, k, s, e):

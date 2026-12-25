@@ -228,7 +228,10 @@ window.DASH_APP.panel({
   rows: 5, // the step of its blocked list (ctx.more)
   // The Overview tab's count ("Overview · 4"): the cards stopped for the owner (held, waiting, blocked or asking a decision), as the head's Needs you tile counts
   // them (head.js), so the two never disagree, with one for each project's item of issues from others (openedRepos).
-  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length + OWN.asks(d).length + OWN.heldCards(d).length + openedRepos(d).length : 0),
+  attention: (d) => {
+    const stopped = window.DASH_APP.stoppedOf(d);
+    return stopped ? stopped.length + openedRepos(d).length : 0;
+  },
   count(d) {
     return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },
@@ -841,6 +844,31 @@ window.DASH_APP.panel({
     make.pushes = opsCard;
     for (const kind of ['stopped', 'nightly', 'heldCards']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
     make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole');
+    make.covered = (x) => {
+      const li = h('li', 'row'), head = h('div', 'row-main'), meta = h('p', 'row-meta');
+      const hint = h('p', 'hint'), acts = h('div', 'answer'), note = h('p', 'answer-note');
+      note.setAttribute('aria-live', 'polite');
+      head.append(cardLink(x), ctx.text.fill(h('span', 'title'), x.title));
+      meta.append(ctx.tag(x.repo), ctx.chip(x.priority, 'quiet'));
+      ctx.text.fill(hint, x.reason, x.repoUrl);
+      const sha = h('code', 'why-code', x.sha.slice(0, 7));
+      sha.title = x.sha;
+      hint.append(' ', x.repoUrl ? ctx.text.linkTo(sha, `${x.repoUrl}/commit/${x.sha}`) : sha);
+      const id = String(x.issue || x.card);
+      for (const [label, action, args] of [['Build it anyway', 'release', [id]], ['Close as done', 'close', [id, x.sha]]]) {
+        const button = h('button', 'btn', label);
+        button.type = 'button';
+        button.addEventListener('click', async () => {
+          for (const b of acts.children) b.disabled = true;
+          const r = await controlSaid(ctx, { repo: x.repo, action, args });
+          ctx.text.fill(note, r.ok ? (action === 'release' ? 'Queued.' : 'Closed as done.') : r.said);
+          for (const b of acts.children) b.disabled = r.taken;
+        });
+        acts.append(button);
+      }
+      li.append(head, meta, hint, acts, note);
+      return li;
+    };
     make.shutDeps = (x) => [x.issue, x.dependency].every((n) => Number.isSafeInteger(n) && n > 0)
       ? askPart.opsRow(x, ctx, sendChoice) : entryRow(x);
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;

@@ -5,6 +5,8 @@ the card reason's open, pylib/snapshot/snapopen.py), which `foreman status` and 
 (its you reason's new), which the Board shows as "New, not released". Run by conveyor/unit/unit.sh when the module below
 changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_landedopen.py."""
 # unit: conveyor/pylib/snapshot/snapopen.py
+# unit: conveyor/pylib/snapshot/snapmain.py
+# unit: conveyor/pylib/snapshot/panels.py
 # unit: conveyor/pylib/rowsview.py
 import importlib
 import json
@@ -96,6 +98,24 @@ class LandedOpen(unittest.TestCase):
 
 
 class NewHeld(unittest.TestCase):
+    def test_covered_issue_and_card_keep_the_commit_without_a_second_approval_row(self):
+        snapmain = importlib.import_module("pylib.snapshot.snapmain")
+        snapfix = importlib.import_module("pylib.tests.snapfix")
+        i = snapfix.inputs([], [])
+        cover = {"reason": "Already done by #12: same fix", "sha": "abc123"}
+        i["iss"] = [{"number": 5, "title": "Duplicate", "body": "", "labels": []}]
+        i["control"] = {"held": [5], "covered": {"5": cover}}
+        i.update(cf={}, cp={})
+        i["tt"]["queued"] = [{"id": "cQ", "title": "Card", "body": "", "held": True, "covered": cover}]
+        needs = snapmain.out(i)["needsYou"]
+        self.assertEqual([(x.get("issue") or x.get("card"), x["sha"]) for x in needs["covered"]], [(5, "abc123"), ("cQ", "abc123")])
+        self.assertEqual(needs["heldCards"], [])
+        panels = importlib.import_module("pylib.snapshot.panels")
+        repo = "https://example.com/org/sample"
+        records = [{"repo": "sample", "repoUrl": repo, "snap": {"needsYou": needs}}]
+        rows = panels._kind_entries(records, [{"kind": "covered", "from": ["needsYou", "covered"]}])["covered"]
+        self.assertEqual([(x["repoUrl"], x["sha"], x["reason"]) for x in rows], [(repo, "abc123", cover["reason"])] * 2)
+
     def test_engine_shut_slice_still_counts_as_outstanding_but_not_on_belt(self):
         cards = ["ca", "cb"]
         rows = [row(4, "closed", split={"cards": cards, "filed": []}), row(5, card="ca"),

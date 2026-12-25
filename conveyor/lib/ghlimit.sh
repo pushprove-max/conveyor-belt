@@ -109,12 +109,13 @@ ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$
 # A queued start reads the issue and its parents from the same turn, including authors and verified approvals.
 # With fresh, always ask the active tracker (land-branch reads no list).
 # With queue, the pre-build check uses only the latest saved copy.
-ghissue() { # <issue> [fresh | queue]
+# With parent (an issue a review follow-up names), one the picked queue does not hold is asked of GitHub: the queue holds
+# open issues only. Bug: each follow-up of a closed issue blocked at its start, and lost its mockup and the owner's yes.
+ghissue() { # <issue> [fresh | queue | parent]
   local v f rc err a tt=github
-  if [ -n "${CARDQUEUE:-}" ] && [ -z "${2:-}" ]; then
-    jq -ce --argjson n "$1" 'first(.[] | select(.number == $n and (.body | type) == "string"))' <<<"$CARDQUEUE" ||
-      { echo "conveyor: cannot read #$1 from the picked queue" >&2; return 1; }
-    return 0
+  if [ -n "${CARDQUEUE:-}" ] && [[ ${2:-} =~ ^(parent)?$ ]]; then
+    jq -ce --argjson n "$1" 'first(.[] | select(.number == $n and (.body | type) == "string"))' <<<"$CARDQUEUE" && return 0
+    [ "${2:-}" = parent ] || { echo "conveyor: cannot read #$1 from the picked queue" >&2; return 1; }
   fi
   [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone} + (if (.key | type) == "string" and .key != "" then {key} else {} end)' "$ISSUES" 2>/dev/null) \
     && { printf '%s\n' "$v"; return 0; }

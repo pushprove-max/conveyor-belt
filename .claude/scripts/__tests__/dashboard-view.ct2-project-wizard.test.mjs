@@ -75,6 +75,7 @@ async function bootWizard(opts = {}) {
   const calls = mockFetch(w, {
     role,
     handlers: {
+      'GET /api/projects/logins': () => jsonRes(200, { logins: [] }),
       'POST /api/projects/inspect': () => jsonRes(200, sampleInspect()),
       ...handlers,
     },
@@ -285,6 +286,65 @@ test('D6 & D7: Next enforces required fields inline, and Back plus step-list lin
   assert.equal(act(wiz(w), 'pw-target').value, '/repos/demo');
 });
 
+test('a failed login read can be retried without restarting the wizard', async () => {
+  let reads = 0;
+  const { w } = await bootWizard({
+    handlers: {
+      'GET /api/projects/logins': () => ++reads === 1
+        ? jsonRes(502, { error: 'Host timed out' })
+        : jsonRes(200, { logins: [{ type: 'github', ref: 'shared' }] }),
+    },
+  });
+  await toTrackerStep(w);
+  assert.match(act(wiz(w), 'pw-login-message').textContent, /Host timed out/);
+  act(wiz(w), 'pw-login-retry').click();
+  await settle();
+  assert.equal(reads, 2);
+  assert.equal(act(wiz(w), 'pw-login-message').textContent, '');
+  assert.equal(act(wiz(w), 'tracker-auth-saved').disabled, false);
+  assert.equal(act(wiz(w), 'tracker-auth-new').disabled, false);
+});
+
+test('a used login blocks Next, and switching to a saved login sends no replacement credentials', async () => {
+  const { w, calls } = await bootWizard({
+    handlers: {
+      'GET /api/projects/logins': () => jsonRes(200, { logins: [
+        { type: 'github', ref: 'github-demo' }, { type: 'gitlab', ref: 'github-demo-2' },
+        { type: 'github', ref: 'shared' },
+      ] }),
+      'POST /api/projects/inspect': () => jsonRes(200, sampleInspect({ questions: [] })),
+      'POST /api/projects/start': () => jsonRes(400, { error: 'Stop after submission' }),
+    },
+  });
+  await toTrackerStep(w);
+  const click = (key) => act(wiz(w), key).click();
+  click('tracker-auth-new');
+  const name = act(wiz(w), 'tracker-auth-ref');
+  assert.equal(name.value, 'github-demo-3');
+  const token = act(wiz(w), 'tracker-token-input');
+  token.value = 'unsaved-token';
+  token.dispatchEvent(new w.Event('input'));
+  name.value = 'shared';
+  name.dispatchEvent(new w.Event('input'));
+  assert.equal(act(wiz(w), 'pw-login-message').textContent, 'A login with this name exists. Use it, or choose another name.');
+  click('pw-next');
+  click('tracker-auth-saved');
+  const saved = act(wiz(w), 'tracker-saved-login');
+  assert.deepEqual(Array.from(saved.options, (o) => o.value), ['github-demo', 'shared']);
+  saved.value = 'shared';
+  saved.dispatchEvent(new w.Event('change'));
+  assert.equal(act(wiz(w), 'pw-login-message').textContent, '');
+  click('pw-next');
+  click('pw-next');
+  assert.match(wiz(w).textContent, /Saved login \(shared\)/);
+  click('pw-start');
+  await settle();
+  const { body } = calls.find((c) => c.url === '/api/projects/start');
+  assert.equal(body.answers.tracker.authRef, 'shared');
+  assert.equal('authRef' in body.answers, false);
+  assert.equal('token' in body, false);
+});
+
 // Bug caught: start POST sent before clicking Set up project on Review, or token leaked into URL/storage.
 test('D8 & D12: zero start requests before Review confirm, one after, and token never in URL or storage', async () => {
   const secretTok = 'ghp_super_secret_token_987654';
@@ -302,7 +362,7 @@ test('D8 & D12: zero start requests before Review confirm, one after, and token 
     },
   });
   await toTrackerStep(w);
-  act(wiz(w), 'tracker-auth-token').click();
+  act(wiz(w), 'tracker-auth-new').click();
   await settle();
   const tokInp = act(wiz(w), 'tracker-token-input');
   tokInp.value = secretTok;

@@ -442,7 +442,7 @@ inherit() { # <issue json>
     [ -n "$p" ] || return 0
     i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh), for the part pn, the issue whose body was read (a card with no issue: as cardopen() read it, SLICEP)
     if [ -n "$s" ]; then j=$(sliceget "$p" "$pn")
-    elif [ -n "${CARDQUEUE:-}" ]; then j=$(ghissue "$p")
+    elif [ -n "${CARDQUEUE:-}" ]; then j=$(ghissue "$p" parent)
     else j=$(gh_run --timeout 60 issue view "$p" --json number,body 2>/dev/null)
     fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) && pn=$(jq -r '.number // 0' <<<"$j") || return 0
     l=$(grep '^Visible change approved:' <<<"$body" | tail -n 1 | tr -d '\r')

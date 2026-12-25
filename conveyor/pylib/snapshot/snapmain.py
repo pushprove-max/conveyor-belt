@@ -59,7 +59,7 @@ def out(i):
     """The record ($d/out): what the snapshot shows, with cols (each open issue's column, for moved.json) and checkRun."""
     s = Snap(i)
     h, ctl = s.h, s.ctl
-    tsk = g(g(ctl, "rules"), "testskip")
+    tsk = s.testskip
     built = i["built"]
     q = queue(s)
     r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s, q["cards"]), "mainTest": i["mt"],
@@ -74,6 +74,14 @@ def out(i):
          "pushedCards": pushedcards(s), "health": h, "testSlots": i["ts"], "testSkip": tsk if isinstance(tsk, bool) else None,
          "cost": cost(s), "metrics": metrics(s), "cols": cols(s)}
     r.update(alt(i["cr"], {}))
+    covers = g(ctl, "covered") or {}
+    entries = {e["id"]: e["covered"] for e in (g(i, "tt", "queued") or []) if e.get("covered")}
+    done = [{**x, **covers[str(x["issue"])]} for x in (g(r, "open", "held") or [])
+            if x["issue"] in (g(ctl, "held") or []) and str(x["issue"]) in covers]
+    done.extend({**x, **entries[x["card"]]} for x in q["cards"] or [] if x["held"] and x["card"] in entries)
+    if done:
+        r["needsYou"]["covered"] = done
+        r["needsYou"]["heldCards"] = [x for x in r["needsYou"]["heldCards"] if x["card"] not in entries]
     # land-branch leaves earlier cards blocked in history, even while their replacement runs.
     replaced = {old for entry in (g(i, "tt", "queued") or []) + i.get("reds", []) if isinstance(entry.get("card"), str) and entry["card"]
                 for old in entry.get("was") or [] if isinstance(old, str) and old != entry["card"]}

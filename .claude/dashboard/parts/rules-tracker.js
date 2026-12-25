@@ -579,7 +579,7 @@
     return sel;
   }
 
-  function authControls(h, repo, st) {
+  function authControls(h, repo, st, logins) {
     const d = st.draft, p = provOf(d.type);
     const box = h('div', 'tracker-form-grid tracker-auth-block');
     if (d.type === 'local') {
@@ -594,15 +594,43 @@
       box.append(makeField(h, 'Authentication (read-only)', h('span', 'tracker-readonly', summary), 'Sign in as an admin to edit credentials.', true));
       return box;
     }
+    appendAuthMethods(h, repo, st, logins, box);
+    if (st.authMethod === 'saved') return box;
+    if (st.authMethod === 'cli') {
+      box.append(makeField(h, 'CLI session', h('span', 'tracker-hint', 'Uses the signed-in CLI session already configured on the build machine. No token needed.'), null, true));
+      return box;
+    }
+    const hint = st.authMethod === 'token' ? 'Written as `authRef` in `.conveyor/project.json` — no secret committed.' : null;
+    box.append(makeField(h, 'Credential profile name', textInput(h, repo, st, 'tracker-auth-ref', st.authRef || d.authRef, logins ? logins.proposal : p.defaultRef, false,
+      (v) => { st.authRef = v; st.draft.authRef = v; clearArm(st); }), hint));
+    if (st.authMethod === 'token') {
+      box.append(makeField(h, 'Personal Access Token / API Key', textInput(h, repo, st, 'tracker-token-input', st.tokenDraft, 'Paste token (saved to 0600 file only)', false, (v) => { st.tokenDraft = v; clearArm(st); }, 'password'), 'Never echoed back to the browser after saving.'));
+    } else {
+      box.append(makeField(h, 'Environment variable on build host', textInput(h, repo, st, 'tracker-auth-env', st.envVar, p.defaultEnv, false, (v) => { st.envVar = v; clearArm(st); })));
+    }
+    return box;
+  }
+
+  function appendAuthMethods(h, repo, st, logins, box) {
+    const d = st.draft, p = provOf(d.type);
     const seg = h('div', 'tracker-seg');
     seg.setAttribute('role', 'group');
     seg.setAttribute('aria-label', 'Authentication method');
-    const methods = [...(p.cliLabel ? [['cli', p.cliLabel]] : []), ['token', 'Local token store (0600)'], ['env', 'Environment variable']];
+    const newMethods = [['token', 'Local token store (0600)'], ['env', 'Environment variable']];
+    const methods = p.cliLabel ? [['cli', p.cliLabel]] : [];
+    if (logins) methods.push(['saved', 'Use a saved login'], ['new', 'Save a new login']);
+    else methods.push(...newMethods);
     methods.forEach(([m, label]) => {
+      const selected = m === 'new' ? ['token', 'env'].includes(st.authMethod) : st.authMethod === m;
       const b = btnOf(st, h, label, 'btn-quiet tracker-seg-btn', `tracker-auth-${m}`, label, () => {
-        st.authMethod = m;
+        if (logins && selected) return;
+        st.authMethod = m === 'new' ? 'token' : m;
         if (m === 'cli') { st.tokenDraft = ''; st.authRef = ''; delete st.draft.authRef; }
-        else {
+        else if (logins) {
+          st.authRef = m === 'saved' ? logins.saved[0] : logins.proposal;
+          st.draft.authRef = st.authRef;
+          st.tokenDraft = '';
+        } else {
           if (m === 'env') st.tokenDraft = '';
           if (!st.authRef) { st.authRef = d.authRef || p.defaultRef; st.draft.authRef = st.authRef; }
         }
@@ -610,24 +638,16 @@
         if (st.clearTestOnChange) { st.testResult = null; st.testTime = null; }
         redrawTracker(st);
       });
-      b.setAttribute('aria-pressed', String(st.authMethod === m));
+      if (m === 'saved') b.disabled = !logins.saved.length;
+      if (m === 'new') b.disabled = !logins.proposal;
+      b.setAttribute('aria-pressed', String(selected));
       seg.append(b);
     });
     box.append(makeField(h, 'Authentication method (stored locally on build machine)', seg, null, true));
-    if (st.authMethod === 'token') {
-      box.append(
-        makeField(h, 'Credential profile name', textInput(h, repo, st, 'tracker-auth-ref', st.authRef || d.authRef, p.defaultRef, false, (v) => { st.authRef = v; st.draft.authRef = v; clearArm(st); }), 'Written as `authRef` in `.conveyor/project.json` — no secret committed.'),
-        makeField(h, 'Personal Access Token / API Key', textInput(h, repo, st, 'tracker-token-input', st.tokenDraft, 'Paste token (saved to 0600 file only)', false, (v) => { st.tokenDraft = v; clearArm(st); }, 'password'), 'Never echoed back to the browser after saving.'),
-      );
-    } else if (st.authMethod === 'env') {
-      box.append(
-        makeField(h, 'Credential profile name', textInput(h, repo, st, 'tracker-auth-ref', st.authRef || d.authRef, p.defaultRef, false, (v) => { st.authRef = v; st.draft.authRef = v; clearArm(st); })),
-        makeField(h, 'Environment variable on build host', textInput(h, repo, st, 'tracker-auth-env', st.envVar, p.defaultEnv, false, (v) => { st.envVar = v; clearArm(st); })),
-      );
-    } else {
-      box.append(makeField(h, 'CLI session', h('span', 'tracker-hint', 'Uses the signed-in CLI session already configured on the build machine. No token needed.'), null, true));
+    if (logins && ['token', 'env'].includes(st.authMethod)) {
+      box.append(makeField(h, 'Save as', selectInput(h, repo, st, 'tracker-login-method', newMethods, st.authMethod, false,
+        (v) => { st.authMethod = v; st.tokenDraft = ''; redrawTracker(st); })));
     }
-    return box;
   }
 
   function renderConnection(h, repo, st) {
@@ -972,6 +992,6 @@
   window.DASH_APP.part('rules-tracker', (shared) => {
     ({ S, ARM_MS, button, draw, relength } = shared);
     return { rulesTracker, ensureTrackerLoaded, trackerToPack: toPackTracker,
-      trackerForm: { PROVIDERS, provOf, fromTracker, defaultDraftFor, syncAuthFromSaved, toPackTracker, buildAuthPayload, renderProviderCard, renderConnection, authControls, renderAdvanced, renderTestBox, clearArm, apiJson } };
+      trackerForm: { PROVIDERS, provOf, fromTracker, defaultDraftFor, syncAuthFromSaved, toPackTracker, buildAuthPayload, renderProviderCard, renderConnection, authControls, makeField, selectInput, renderAdvanced, renderTestBox, clearArm, apiJson } };
   });
 })();

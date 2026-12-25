@@ -24,7 +24,7 @@ chainbrief() { # <issue json>
     [ "$rc" = 1 ] || { echo "conveyor: the body of issue #$(jq -r '.number // 0' <<<"$j" 2>/dev/null) could not be read for a ## Chain section" >&2; return 1; }
     p=$(fuparent "$j"); [ -n "$p" ] || return 0
     i=$((i + 1)); [ "$i" -le "$FUDEPTHMAX" ] || return 0
-    j=$(ghissue "$p"); rc=$?
+    j=$(ghissue "$p" parent); rc=$?
     [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$p, which this card follows up, to find its ## Chain section" >&2; printf '%s\n' "$p"; return 3; }
     [ "$rc" = 0 ] || { echo "conveyor: issue #$p, which this card follows up, could not be read to find its ## Chain section, so no brief is made" >&2; return 1; }
     [ -n "$j" ] || return 0

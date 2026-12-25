@@ -478,8 +478,11 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision", "warm", "land", "fit", "loopend", "whole", "hiddenauthor", "relnotes"]
-STEPS = get_args(Step)
+               "amend", "decision", "warm", "land", "fit", "loopend", "whole", "relnotes"]
+# Past records still contribute to a card's cost.
+PastCall = Literal["hiddenauthor"]
+PAST_CALLS = get_args(PastCall)
+STEPS = get_args(Step) + PAST_CALLS
 # A land refused line's reason (landrefused(), lib/claim.sh) and a fit line's fitKind (fitrec(), lib/claim.sh).
 REFUSALS = ("stale", "passed", "release", "turn", "contract", "redgone")
 Fit = Literal["clean", "threeway", "union", "judge", "session"]
@@ -507,7 +510,7 @@ class CardRecord(Shape):
     reason: str
     result: str
     sha: str
-    step: Step
+    step: Literal[Step, PastCall]
     time: Date
     tokens: Tokens
     product: Any = ABSENT

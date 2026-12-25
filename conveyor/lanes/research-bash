@@ -35,6 +35,8 @@ for i in "${!w[@]}"; do
 done
 [[ ${w[0]} == "$top/$REPORT_DIR" ]] || no "its reports folder must be $top/$REPORT_DIR"
 check_reports "$top" || exit 126
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/lanepush.sh" || exit 126
+lanepushenv || exit 126
 # Outside the sandbox, research-stream.py calls research-ask --serve-one on a private stream per ask.
 # The filer (research-file --serve) reads requests on 7 and answers on 6 in the worktree. Its pipes are
 # named only until both ends are open. Its lock is in its folder (research-filer,

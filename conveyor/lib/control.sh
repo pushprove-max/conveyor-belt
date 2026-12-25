@@ -1967,7 +1967,7 @@ newestissue() {
 # ctlsaid: that one line, also printed by commands/control.sh for a hold or release of card ids and issue numbers.
 ctlsaid() { local IFS=' '; printf 'conveyor: control %s: saved\n' "$*"; } # <action> [arguments]
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' pw='' um='' fl=0 lw=() rl=() ul=()
+  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' ov='' open='' hc='' ma='' pw='' um='' fl=0 lw=() rl=() ul=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   undokept "$@" || return
@@ -2187,10 +2187,7 @@ control() { # [action [arguments]]
         || { testcardact release "$1" >&2 && { [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear; }; } || return ;&
     release)
       [ "$a" != release ] || [ -n "${CONVEYOR_RELEASEBY:-}" ] || ! declare -F lanefastcheck >/dev/null || lanefastcheck "$MAIN" fl || return
-      if [ "$a" = now ] && [[ $1 == c* ]]; then
-        f='.now = ([.now[] | select(IN('"$o"'[]))] + $v | unique) | .nowAsked = ((.nowAsked // 0) + 1)
-          | .now as $n | .nowAt = ((.nowAt // {}) | with_entries(select(.key | tonumber | IN($n[]))))'
-      else
+      if [ "$a" != now ] || [[ $1 != c* ]]; then
       [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
@@ -2211,15 +2208,9 @@ control() { # [action [arguments]]
         [ -z "$um" ] || declare -F umbrellaparts >/dev/null \
           || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
       elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi
-      f='.held -= ($v | map(tonumber)) | .startSeen = (.startSeen + ($v | map(tonumber)) | unique)'
-      [ -n "${CONVEYOR_RELEASEBY:-}" ] || { p=$(relsums "$c" "$@") || return 1
-        f='((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t | .held as $h | ($p | fromjson) as $s
-         | .released += ([$v[] | tonumber | select(IN($h[]) or ($ENV.CONVEYOR_UNLABELED // "") != "")]
-           | map({key: tostring, value: ($s[tostring] | if . == null then $t else {at: $t, sum: .} end)}) | from_entries) | '"$f"; }
-      # A now drops the closed issues of now and the card ids of shut cards (o: the open ones and the card ids that
-      # count, nowrefuse()), so they hold no place of NOWMAX.
-      [ "$a" != now ] || f="$f"' | .now = ([.now[] | select(IN('"$o"'[]))] + ($v | map(tonumber)) | unique) | .nowAsked = ((.nowAsked // 0) + 1)
-        | .now as $n | .nowAsked as $k | .nowAt = (((.nowAt // {}) | with_entries(select(.key | tonumber | IN($n[])))) + ($v | map({key: (tonumber | tostring), value: $k}) | from_entries))'; fi ;;
+      ov=$(ovlsums "$c" "${um:-[]}" "$@") || return 1
+      [ -n "${CONVEYOR_RELEASEBY:-}" ] || p=$(relsums "$c" "$@") || return 1
+      fi ;;
     # order and unpin take issue numbers and card ids (CARDIDRE); a card id stays a string in the record. order sets
     # the whole list, so an order with none is refused: it would clear the list (`control` alone prints it).
     # order --was <pins> (each order the Board sends, and its Undo: parts/app-pins.js): the whole list the order was worked out from, a JSON
@@ -2529,7 +2520,7 @@ ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
 # a card's seat, the light judge or a Self-heals step set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
   local k=() rv
-  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
+  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ -z "${ov:-}" ] || k+=("ovlsums=$ov"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
     hold) case ${CONVEYOR_HOLDBY:-} in
@@ -2621,15 +2612,17 @@ signinpause() { # <reason>
 # (the dependency would not stop it), and a remove of a number the issue's lines do not name. Runs in the main
 # checkout, so gh reads and writes that project's issues.
 depends() ( # <issue> <add|remove> <issue>...
-  local n=${1:-} how=${2:-} x open body new d cyc
+  local n=${1:-} how=${2:-} x open body title='' new d cyc fields=number,body
   [ $# -ge 3 ] && [ $# -le 22 ] && [[ $how =~ ^(add|remove)$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }
   for x in "$n" "${@:3}"; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }; done
   shift 2
   if [ "$how" = add ]; then for x; do [ "$x" != "$n" ] || { echo "conveyor: #$n cannot depend on itself; nothing changed" >&2; exit 2; }; done; fi
   cd "$MAIN" || exit 1
-  open=$(openissues number,body) || { echo "conveyor: the open issues could not be read; nothing changed" >&2; exit 1; }
+  [ -z "${DEPSBODY:-}" ] || fields=number,title,body
+  open=$(openissues "$fields") || { echo "conveyor: the open issues could not be read; nothing changed" >&2; exit 1; }
   body=$(jq -ec --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$open") \
     || { echo "conveyor: #$n is not an open issue of this project; nothing changed" >&2; exit 2; }
+  [ -z "${DEPSBODY:-}" ] || title=$(jq -ec --argjson n "$n" '.[] | select(.number == $n) | .title // ""' <<<"$open") || exit 1
   if [ "$how" = add ]; then
     for x; do jq -e --argjson x "$x" 'any(.[]; .number == $x)' <<<"$open" >/dev/null \
       || { echo "conveyor: #$x is not an open issue of this project; #$n cannot depend on it; nothing changed" >&2; exit 2; }; done
@@ -2659,7 +2652,7 @@ depends() ( # <issue> <add|remove> <issue>...
           | if $d == . then . elif $d | test("#[0-9]") then $d else empty end else . end] | join("\n") end' --args "$@") || exit 1
   # With DEPSBODY (a file: overlap(), lib/pick.sh), the body read and the body written, {was, now}, go there: here both
   # the body read, as nothing is written.
-  [ "$new" != "$body" ] || { [ -z "${DEPSBODY:-}" ] || jq -cn --argjson w "$body" '{was: $w, now: $w}' > "$DEPSBODY" \
+  [ "$new" != "$body" ] || { [ -z "${DEPSBODY:-}" ] || { jq -cn --argjson w "$body" '{was: $w, now: $w}' > "$DEPSBODY" && printf '%s\n' "$title" > "$DEPSBODY.title"; } \
     || echo "conveyor: #$n: the body read could not be kept in $DEPSBODY" >&2
     echo "conveyor: #$n already depends on $(printf '#%s, ' "$@" | sed 's/, $//'); nothing changed"; exit 0; }
   if [ "$how" = add ]; then
@@ -2672,8 +2665,8 @@ depends() ( # <issue> <add|remove> <issue>...
     [ -z "$cyc" ] || { echo "conveyor: #$n depending on $(printf '#%s, ' "$@" | sed 's/, $//') would make a dependency cycle ($cyc): none of them would ever be picked; nothing changed" >&2; exit 2; }
   fi
   jq -j . <<<"$new" | gh_write issue edit "$n" --body-file - >/dev/null || { echo "conveyor: the body of #$n could not be written; nothing changed" >&2; exit 1; }
-  # With DEPSBODY, the body read and the body written, {was, now}, go there.
-  [ -z "${DEPSBODY:-}" ] || jq -cn --argjson w "$body" --argjson b "$new" '{was: $w, now: $b}' > "$DEPSBODY" \
+  # With DEPSBODY, the body read and the body written, {was, now}, go there, and the issue title in $DEPSBODY.title.
+  [ -z "${DEPSBODY:-}" ] || { jq -cn --argjson w "$body" --argjson b "$new" '{was: $w, now: $b}' > "$DEPSBODY" && printf '%s\n' "$title" > "$DEPSBODY.title"; } \
     || echo "conveyor: #$n: the body written could not be kept in $DEPSBODY" >&2
   # A first dependency it waits on, added after a release the snapshot has not judged yet (movedsaw(), snaptail.py), is not what held
   # it then. What it waited on before is read as the snapshot reads it (waits(): open and not landed, and its follow-ups,
@@ -3106,6 +3099,30 @@ nowpicked() { # <names, a JSON list> <card>
   local c new
   c=$(ctl) && { [[ $(nowof "$c") != *'"'* ]] || { new=$(jq -c --argjson k "$1" '.now -= $k' <<<"$c") && [ -n "$new" ] && ctlput "$c" "$new"; }; } \
     || echo "conveyor: card $2 stays in the control record's now list, though it was picked" >&2
+}
+# The sha256 of an issue's or queued card's title and body (compact JSON [title, body]):
+# shared by ovlhold(), ovlsums(), ovlkeep(), tcovl() and testcardact() so every hold, release
+# and Depends-on adjustment hashes the exact same text.
+ovlsum() { # stdin: JSON object -> sha256 of [title, body]
+  local j s
+  j=$(jq -ce '[.title, (.body // "")] | select(all(type == "string"))') || return 1
+  s=$(printf '%s\n' "$j" | p_sha256) && [ -n "$s" ] && printf '%s\n' "$s"
+}
+# The present [title, body] sha256 of each issue in <issue>... that <control record> holds in
+# .covered (and is not in <umbrellas json>): release and now store it in ovlBuild so editing
+# an issue while held does not leave Build it anyway pointing at the stale pre-edit hash.
+ovlsums() { # <control record> <umbrellas json> <issue>...
+  local d x n s out='{}'
+  d=$(jq -c --argjson u "$2" '(.covered // {}) as $cov | [$ARGS.positional[] | select(($cov[.] != null) and ((tonumber | IN($u[])) | not))]' --args "${@:3}" <<<"$1") || return 1
+  [ "$d" != '[]' ] || { echo '{}'; return 0; }
+  x=$(openissues number,title,body 2>/dev/null | jq -ce --argjson d "$d" 'arrays | [.[] | select((.number | tostring) | IN($d[])) | {n: .number, title, body: (.body // "")}]') \
+    || { echo "conveyor: cannot read the open issues, so the current text of the covered issue cannot be hashed; nothing changed" >&2; return 1; }
+  for n in $(jq -r '.[].n' <<<"$x"); do
+    s=$(jq -ce --argjson n "$n" '.[] | select(.n == $n)' <<<"$x" | ovlsum) \
+      && out=$(jq -c --arg k "$n" --arg s "$s" '.[$k] = $s' <<<"$out") \
+      || { echo "conveyor: cannot hash the current text of #$n; nothing changed" >&2; return 1; }
+  done
+  printf '%s\n' "$out"
 }
 # For the owner's `control release`: {"<issue>": the sha256 of its body} for each issue the release dates (one the
 # record holds, or each one named under CONVEYOR_UNLABELED) that is open and not the owner's (openedby, lib/paths.sh),

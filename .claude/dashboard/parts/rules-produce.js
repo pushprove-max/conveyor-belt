@@ -347,7 +347,7 @@
   }
 
   // ---- under them all: every open issue of the project, with its state, to filter, sort, pick and manage ----
-  // The state is the snapshot's: on the belt (building), blocked, held by you (the record in force), held by a
+  // The state is the snapshot's: on the belt (building), blocked, held in the control record, held by a
   // label, skipped by a rule (or a standing rule that names a rule), waiting on an open issue, waiting for the yes
   // before its build, waiting for its parent card, already having a card, next up (the first NEXT in pick order),
   // queued, or an unknown reason. Each row says who opened it (Opened by). Filters
@@ -355,7 +355,8 @@
   // address with the project. Hold, Queue (a release), Order first and Retry act on the picked rows and name their count; hold
   // and release go RELEASE_MAX issues a request, retry one, as the host takes them.
   const NEXT = 5;
-  const STATES = [['next', 'Builds next'], ['queued', 'Queued'], ['split', 'Split into parts'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
+  const STATES = [['next', 'Builds next'], ['queued', 'Queued'], ['split', 'Split into parts'], ...Object.entries(window.DASH_REASONS.holdTitles),
+    ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
     ['blocked', 'Blocked'], ['rule', 'Skipped by a rule'], ['approve', 'Waits for your yes'], ['parent', 'Waits for its parent card to land'], ['card', 'Already has a card'], ['landed', 'Landed, not pushed'],
     ['landedOpen', window.DASH_REASONS.LANDED_OPEN_GROUP], ['other', window.DASH_REASONS.UNKNOWN_REASON]];
   const ISORTS = [['age', 'Age'], ['number', 'Issue #'], ['priority', 'Priority'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
@@ -367,14 +368,17 @@
   // the old form is drawn again), as one text (S.shown keeps the ones each panel shows).
   const filtersOf = (ctx) => JSON.stringify([...IFILTERS.map((k) => ctx.param(k) || ''), window.DASH_APP.form()]);
   const queueState = (why, at, hadYou) => (why.length ? 'other' : at >= 0 ? (at < NEXT ? 'next' : 'queued') : hadYou ? 'queued' : 'other');
-  const issueStateOf = (issue, sets, why, k, card, cardOpen, at, hadYou, hasRule) => {
+  const issueStateOf = (issue, sets, why, k, card, cardOpen, at, you, hasRule, split) => {
     // Only a reason that names a rule is Skipped by a rule; an unknown reason shows Held: reason not known.
     if (k('split')) return 'split';
     if (sets.belt.has(issue)) return 'building';
     if (sets.blocked.has(issue)) return 'blocked';
     // Its card landed while push is off: done, waiting for the push, not open work.
     if (card && card.notPushed === true) return 'landed';
-    if (sets.mine.has(issue)) return 'you';
+    if (sets.mine.has(issue)) {
+      if (split || sets.planHeld.has(issue)) return 'parents';
+      return window.DASH_REASONS.holdOrigin(you, sets.handHeld.has(issue));
+    }
     if (k('label')) return 'label';
     if (hasRule) return 'rule';
     if (k('waits')) return 'waits';
@@ -384,7 +388,7 @@
     if (card) return 'card';
     if (k('parent')) return 'parent';
     // A held issue released since the snapshot (only you in held, not in mine, not in d.queue yet) waits for the next snapshot.
-    return queueState(why, at, hadYou);
+    return queueState(why, at, Boolean(you));
   };
   function openIssues() {
     const d = S.d, c = ctl();
@@ -392,30 +396,30 @@
     const held = new Map(list(d.open.held).map((x) => [x.issue, x]));
     const mine = new Set(c ? list(c.held) : list(d.open.held).filter((x) => list(x.reasons).some((r) => r && r.kind === 'you')).map((x) => x.issue));
     const q = list(d.queue).map((x) => x.issue), belt = new Set(list(d.onBelt)), blocked = new Set(list(d.blocked).map((x) => x.issue));
-    const splitting = new Set(list(d.splitting)), sets = { belt, blocked, mine };
-    const holdOf = (issue) => {
+    const splitting = new Set(list(d.splitting)), sets = { belt, blocked, mine, handHeld: new Set(list(c?.handHeld)), planHeld: new Set(list(c?.planHeld)) };
+    const holdOf = (issue, you) => {
       const h0 = held.get(issue) || {};
       const split = splitting.has(issue) || list(h0.umbrella).some((n) => num(n) !== null) || list(h0.sliceCards).some((c) => c && typeof c.card === 'string');
-      // A plain hold (plainHold, read by bulk() only): held by you alone, as Queue would release it. Its you reason is
+      // A plain hold (plainHold, read by bulk() only) has no extra fields. Its you reason is
       // {kind: "you"} and nothing more: one opened by someone outside the project (outside), one held again after an
       // edit (changed), one of another shape and one the snapshot does not list yet stay held after Order first. It is
       // only the snapshot's word: bulk() releases one only when the host's last answer still holds it plainly.
-      const you = list(h0.reasons).find((r) => r && r.kind === 'you');
       return { split, plainHold: mine.has(issue) && !split && !!you && Object.keys(you).every((key) => key === 'kind') };
     };
     const R = window.DASH_REASONS, ruleName = S.ctx && S.ctx.text && S.ctx.text.ruleName;
     return d.open.issues.filter((x) => x && num(x.issue) !== null).map((x) => {
       const h0 = held.get(x.issue) || {};
       const rs = list(h0.reasons), why = rs.filter((r) => !(r && r.kind === 'you')), k = (kind) => why.find((r) => r && r.kind === kind);
-      const hadYou = rs.some((r) => r && r.kind === 'you');
+      const you = rs.find((r) => r && r.kind === 'you');
       const at = q.indexOf(x.issue), card = k('card'), cardOpen = R.landedOpenCount(h0) || R.landedOpenCount(null, card);
       const ruleHit = why.find((r) => R.isNamedRule(r, ruleName)), rule = ruleHit ? R.namedRule(ruleHit, ruleName) : null;
-      const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, hadYou, Boolean(ruleHit));
+      const hold = holdOf(x.issue, you);
+      const state = issueStateOf(x.issue, sets, why, k, card, cardOpen, at, you, Boolean(ruleHit), hold.split);
       const cardStep = state === 'card' ? (card && typeof card.step === 'string' && card.step ? card.step : 'open') : null;
       // A split umbrella (as held(): its held entry names slices in umbrella or sliceCards; or its card, still on the
       // belt, has filed its slices and holds it before it closes: splitting) is held by the split: a release would
       // clear that hold and build nothing, so Queue leaves it out (split). holdOf() works out split and plainHold.
-      return Object.assign({}, x, { state, rule: state === 'rule' ? rule : null, cardStep, landedOpen: state === 'landedOpen' ? cardOpen : null, mine: mine.has(x.issue), waiting: k('split')?.waiting, ...holdOf(x.issue), waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
+      return Object.assign({}, x, { state, rule: state === 'rule' ? rule : null, cardStep, landedOpen: state === 'landedOpen' ? cardOpen : null, mine: mine.has(x.issue), waiting: k('split')?.waiting, ...hold, waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
     });
   }
   const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}`
@@ -630,7 +634,8 @@
     // The age moves with the Board's clock (since), as a refresh that changes only readAt draws no row again.
     const age = h('span', 'board-from rules-age', Number.isNaN(t0) ? 'age not known' : '');
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
-    const tone = { blocked: 'bad', you: 'warn', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet';
+    const tone = Object.hasOwn(window.DASH_REASONS.holdTitles, x.state) ? 'warn'
+      : { blocked: 'bad', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet';
     const stateChip = x.state === 'rule' && x.rule && S.ctx.text && typeof S.ctx.text.named === 'function'
       ? (() => { const c = S.ctx.chip('Skipped by a rule: ', tone); c.lastChild.append(S.ctx.text.named('rule', x.rule)); return c; })()
       : S.ctx.chip(stateWord(x), tone);
@@ -687,7 +692,7 @@
     allBox.addEventListener('change', () => { shown.forEach((x) => { if (allBox.checked) S.picked.add(x.issue); else S.picked.delete(x.issue); }); draw(); });
     allLab.append(allBox, h('span', null, `Select all shown (${shown.length})`));
     acts.append(allLab, h('span', 'board-from', `${picked.length} selected`), ...(all.length ? [h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.')] : []));  // help: open issues only
-    // Held by you is the record's hold, whatever state shows first (a blocked or building issue may be held too). A
+    // mine covers every hold in the record, whatever state shows first (a blocked or building issue may be held too). A
     // split umbrella is never queued (openIssues, split), and `control release` keeps its hold (splitholds(), lib/control.sh).
     const group = {
       hold: picked.filter((x) => !x.mine), release: picked.filter((x) => x.mine && !x.split),

@@ -262,6 +262,30 @@ test('Ops targets the row’s project and waits for removal before releasing or 
   assert.match(remove.textContent, /Handled/);
 });
 
+test('Already done shows the evidence and sends the commit only for Close as done', async () => {
+  const d = full(), data = d.panels.needs.data, repo = 'sample', sha = 'ab12345678';
+  const repoUrl = 'https://example.com/org/sample', reason = 'Already done by #12: same fix';
+  data.entries.covered = [{ issue: 5 }, { card: 'c20261210T182707-r-0' }].map((x) => ({
+    ...x, repo, repoUrl, sha, reason, priority: 'P2', title: 'Fix copy',
+  }));
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const group = $(w, '[data-group="covered"]');
+  assert.equal(group.querySelector('h3').textContent, 'Already done');
+  const rows = group.querySelectorAll('li.row');
+  assert.equal(rows.length, 2);
+  for (const [i, id] of ['5', data.entries.covered[1].card].entries()) {
+    const row = rows[i];
+    assert.ok(row.querySelector('.hint').textContent.includes(reason));
+    assert.equal(row.querySelector('.hint a').href, `${repoUrl}/commit/${sha}`);
+    const buttons = [...row.querySelectorAll('.answer button')];
+    assert.deepEqual(buttons.map(b => b.textContent), ['Build it anyway', 'Close as done']);
+    buttons[i].click();
+    await settle();
+    const body = i ? { repo, action: 'close', args: [id, sha] } : { repo, action: 'release', args: [id] };
+    assert.deepEqual(w.posts.splice(0), [{ url: 'control', body }]);
+  }
+});
+
 test('Held cards without issues raise the badge and each button targets its own card', async () => {
   const d = full(), data = d.panels.needs.data, repo = 'sample';
   data.cards = { waiting: [], blocked: [] };

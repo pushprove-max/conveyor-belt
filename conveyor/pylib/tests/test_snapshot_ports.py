@@ -155,8 +155,7 @@ class Track(unittest.TestCase):
     def test_steps_after_a_passed_review(self):
         """Bug caught (#2958): after a GO review the fit check and the lint after it have no step the track knows, so
         the card was drawn on Build, running, "writing the brief", as if it went back to its build. Each card: Build
-        done; a start line of the fit (and its fit line), of the lint after a review or of a wait is Land, running,
-        ready, named for what the engine does, with the Test step still to come; a lint line after a GO review with no
+        done; fit, lint and waits must not jump to Land before Test (#4139). A lint line after a GO review with no
         start line (an older card) is between steps, no step running; a card before its build keeps the set-up's
         name. jq's track gives the same."""
         head = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
@@ -178,16 +177,31 @@ class Track(unittest.TestCase):
         got = [track.track(c, 3, None) for c in cards]
         self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
         marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
-        seen = [[t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["steps"][4].get("ready"), t["lastReview"]] for t in got]
+        seen = [[t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"]), t["steps"][t["at"] or 0].get("ready"), t["lastReview"]] for t in got]
         go = {"round": 2, "verdict": "GO"}
         self.assertEqual(seen, [
-            ["checking that the change still fits main", 4, "+++.>.", True, go],
-            ["lint", 4, "+++.>.", True, go],
+            ["checking that the change still fits main", 3, "+++>..", True, go],
+            ["lint", 3, "+++>..", True, go],
             ["between steps", None, "+++...", None, go],
             ["waiting for the landing turn", 4, "++++>.", True, go],
-            ["waiting for room under the card cap", 4, "+++.>.", True, go],
+            ["waiting for room under the card cap", 3, "+++>..", True, go],
             ["writing the brief", 0, ">.....", None, None],
-            ["waiting on a card that changes the same files", 4, "+++.>.", True, go]])
+            ["waiting on a card that changes the same files", 3, "+++>..", True, go]])
+        for t in got:
+            if t["at"] == 3:
+                self.assertEqual(t["steps"][3], {"name": "Test", "state": "now", "sec": None, "ready": True})
+                self.assertIsNone(t["tests"])
+                self.assertIsNone(t["files"])
+        # A completed Test or the skip rule must keep even a new fit or lint on Land.
+        later = []
+        for k in ("fit", "lint", "cap"):
+            for skip in (False, True):
+                tests = [] if skip else [ln("test", "01:40:01", result="pass")]
+                later.append({"result": "", "testSkip": skip, "x": {"log": head + tests + tail[k]}})
+        tracks = [track.track(c, 3, None, testskip=c["testSkip"]) for c in later]
+        self.assertEqual(enc(tracks), jq(source("jq/track.jq") + " map(track(3; null))", later))
+        for t in tracks:
+            self.assertEqual((t["at"], t["steps"][4].get("ready")), (4, True))
         self.assertFalse(any("writing the brief" in json.dumps(t) for t in got[:5]), "a card past its build named as writing the brief")
         self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4, 13], "the 17 steps' step in work")
 
@@ -213,9 +227,9 @@ class Track(unittest.TestCase):
         marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
         seen = {c["card"]: [t["label"], t["at"], "".join(marks[s["state"]] for s in t["steps"])] for c, t in zip(cards, got)}
         self.assertEqual(seen, {
-            "c-fit-lint": ["lint", 4, "+++.>."], "c-fix-lint": ["lint", 4, "+++.>."],
+            "c-fit-lint": ["lint", 3, "+++>.."], "c-fix-lint": ["lint", 4, "+++.>."],
             "c-fit-found": ["Lint: fix starts", 1, "+>+..."], "c-fix-found": ["Lint: fix starts", 2, "++>..."],
-            "c-build-found": ["Lint: fix starts", 0, ">....."], "c-start-found": ["Lint: fix starts", 4, "+++.>."],
+            "c-build-found": ["Lint: fix starts", 0, ">....."], "c-start-found": ["Lint: fix starts", 3, "+++>.."],
             "c-pass": ["between steps", None, "+++..."], "c-decision": ["waiting for your decision", 1, "+-+..."],
             "c-blocked": ["", None, "+++..."]})
         # Bug caught: the wait for the lint fix counted a Review or Fix round that had not started (Review 3 after the

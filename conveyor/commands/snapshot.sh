@@ -431,6 +431,12 @@ snapheld() {
   elif [ "$CONTROL" -nt "$KEPT" ]; then { ct=$(< "$CONTROL"); } 2>/dev/null && cn=1 || [ -e "$CONTROL" ] || cn=1; fi
   [ -n "$cn" ] || return 0
   ch=' | (if $ctl == "" then [] else ($ctl | fromjson? | objects | if has("held") then .held else [] end | select(type == "array" and all(type == "number"))) end // null) as $ch'
+  # Close clears coverage but keeps the issue held against an in-flight pick.
+  if LC_ALL=C grep -q '"covered":\[' "$KEPT"; then
+    jf+="$ch"' | if $ch == null then . else (($ctl | fromjson? | .covered) // {}) as $cov
+      | (.needsYou | objects | .covered | arrays) |= map(select((.issue // 0) == 0 or
+          ((.issue | IN($ch[])) and $cov[.issue | tostring].sha == .sha))) end'
+  fi
   if LC_ALL=C grep -q '"pushFlaky":{' "$KEPT"; then
     jf+="$ch"' | if $ch == null then . else (.health | objects | .pushFlaky | objects | select(.issues | type == "array")) |= (.held = [.issues[] | select(IN($ch[]))]) end'
   fi
@@ -733,7 +739,9 @@ snapprint() {
   if [ "$TESTACTS/cards.json" -nt "$KEPT" ]; then
     heldargs=(--slurpfile tc "$TESTACTS/cards.json")
     jf+=' | (INDEX($tc[0].cards[] | select(.held == true); .id)) as $heldcards
-      | (.needsYou | objects | .heldCards | arrays) |= map(select($heldcards[.card]))'
+      | (.needsYou | objects | .heldCards | arrays) |= map(select($heldcards[.card]))
+      | (.needsYou | objects | .covered | arrays) |= map(select((.issue // 0) > 0 or
+          ($heldcards[.card] and $heldcards[.card].covered.sha == .sha)))'
   fi
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
   triage "$SNAPDEFS"'$rs[0] as $r | '"$na$jf" "${heldargs[@]}" --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --slurpfile d "$HERE/lib/control-defaults.json" --rawfile pb <(printf '%s' "$pb") "$KEPT" | tail -c +2

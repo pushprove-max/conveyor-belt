@@ -31,7 +31,7 @@
   const reasonRef = (t) => { const six = sixOf(t); return six && six.steps[5].state === 'done' ? undefined : null; };
   // The place of track t's last failed step among its six (failure(), the blocked drawer's failed step), -1 with none.
   const lastFailed = (t) => { const six = sixOf(t); return six ? six.steps.map((s) => s.state).lastIndexOf('failed') : -1; };
-  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed };
+  window.DASH_TRACK_RULES = { stepBefore, reasonRef, lastFailed, stepName };
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
   // the build's reply started is Build's (track.jq replyFix), never Fix: "Build · reply check fix" while it runs. So is
@@ -58,20 +58,20 @@
     if (s.lintFix === 'done' && s.state === 'done') return 'Build · lint fixed';
     return null;
   }
-  // Fix or Land step s's name, with its round n, or Land's while the card gets ready; null for another step, or for one that keeps its own name.
+  // The fix round or the step the card is getting ready for.
   function fixName(s, n) {
     const lint = s.lintFix === 'now' && s.state === 'now';
     if (s.name === 'Fix' && lint) return `Fix ${Math.max(n, 1)}: lint findings`;
     if (s.name === 'Land' && lint) return 'Land · lint fix';
     // Between a passed review and the Test or Land step (the fit check, the lint after the review, a wait: track.jq ready).
-    if (s.name === 'Land' && s.ready === true && s.state === 'now') return 'Land: getting ready';
+    if (s.ready === true && s.state === 'now') return `${s.name}: getting ready`;
     if (s.name === 'Fix' && n >= 1 && (n > 1 || s.state === 'now')) return `Fix ${n}`;
     return null;
   }
   // A test step's time is its runs' wait for a test slot and their run, apart, when its records give them.
   const testTime = (s) => (num(s.wait) && num(s.run) ? `wait ${took(s.wait)} · run ${took(s.run)}` : null);
   function stepTime(s, t) {
-    if (s.state === 'now') return since(t.since, '');
+    if (s.state === 'now') return s.name === 'Test' && s.ready === true ? null : since(t.since, '');
     if (s.state === 'skipped') return h('span', null, 'skipped');
     if ((s.state === 'done' || s.state === 'failed') && (testTime(s) || num(s.sec))) return h('span', null, testTime(s) || took(s.sec));
     return null;
@@ -103,7 +103,7 @@
       setText(name, label);
       // The step's time is drawn again only when what it shows changed (its key, kept on the node): a running step's
       // time counts on in place (since) through a refresh.
-      const tk = JSON.stringify([s.state, s.state === 'now' ? six.since : null, testTime(s), s.sec, form()]);
+      const tk = JSON.stringify([s.state, s.ready, s.state === 'now' ? six.since : null, testTime(s), s.sec, form()]);
       if (time.key !== tk) { time.key = tk; const tm = stepTime(s, six); time.replaceChildren(...(tm ? [tm] : [])); }
       const extra = x.i === 5 && num(s.followups) && s.followups > 0 ? `, ${s.followups} follow-up${s.followups === 1 ? '' : 's'} filed` : '';
       const why = s.state === 'failed' && x.i === 5 && six.reason ? `: ${six.reason}` : '';

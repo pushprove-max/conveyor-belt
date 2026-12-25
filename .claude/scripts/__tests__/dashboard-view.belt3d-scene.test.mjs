@@ -191,6 +191,22 @@ async function openPanel(opts = {}) {
   return { w, stage };
 }
 
+test('belt3d redraw must drop the Test clock and file progress while getting ready', async () => {
+  const { w } = await openPanel();
+  try {
+    const d = clockSnap();
+    const card = d.panels.belt3d.data.belt[2];
+    card.track.steps[3].ready = true;
+    next(w, d);
+    tick(w, 1000);
+    frames(w);
+    const lane = $(w, '.b3-nm[data-issue="9"]').nextElementSibling;
+    assert.equal(lane.querySelector('.b3-l1 > span').textContent, 'Test: getting ready');
+    const row = $(w, `.b3-list > li[data-key="card:${card.repo}:${card.card}"]`);
+    assert.equal(row.querySelector('.b3-row-min').textContent, '');
+  } finally { w.close(); }
+});
+
 // Bug it catches: periodic 1 s tick() called full draw() -> drawRows() -> room() and drawList(), forcing layout reads
 // and rebuilding the phone list every second even when snapshot data did not change.
 test('belt3d panel: periodic ticks refresh elapsed labels, minute transitions, and open details without drawRows/room/phone-list rebuilds', async () => {

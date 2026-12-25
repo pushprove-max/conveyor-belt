@@ -449,14 +449,22 @@ turn starts no card. The next turn checks the queue again.
 
 The same-file check writes one line per judged batch to `overlap.jsonl` in the state folder. Its prompt
 includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
-the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. It also records semantic `verdicts`
-(`none`, `marginal`, `large` or `complete`, with a covering reference and evidence) and any `refused` outcome lines.
+the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. For each valid `OUTCOME` line,
+`verdicts` lists the result (`none`, `marginal`, `large` or `complete`). For a match, it names the covering work
+and gives the evidence.
 Only a card on the belt or a card that landed a commit can cover other work. A queued issue or card cannot.
 The prompt names each split part's parent. A parent and its parts cannot cover each other. One part can cover
 another if it is on the belt or landed a commit.
 
 If a card on the belt covers the whole change (`complete`), the queued issue or card waits for it.
-Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
+The verdict's `did` field says `waits`. Conveyor checks the work again after that card lands.
+If the card ends without landing, the wait ends.
+If a landed commit covers the whole change, Conveyor holds the issue or card and records `held` in `did`.
+**Needs you** shows the evidence and the commit under **Already done**.
+The **Needs you** tile, the **Overview** count and the Foreman's idle message count each held card once.
+**Build it anyway** releases
+the item. The same check can hold it again if its title or body changes.
+**Close as done** closes the issue or shuts the card as done on main and names the commit.
 For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
 repeating that work. If the other card ends without landing before the pick, the brief omits that note.
@@ -464,7 +472,8 @@ The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
 For other verdicts, it says `waits` if the check made the item wait, or `started` if it let the item start.
 An issue or card you start with `control now` skips the check.
 
-The check records unreadable answers in `refused`. For each refused line,
+The check records unreadable answers and invalid references to covering work in `refused`.
+These answers alone never stop a card. For each refused line,
 the loop logs `conveyor: overlap outcome line <n> refused (<reason>): <text>`. A refused `OUTCOME` line leaves a valid
 `NONE` or `DEPENDS` result in effect. If that result is missing or invalid, the check fails and stops no card.
 
@@ -1258,8 +1267,10 @@ while the sandbox blocks writes outside the writable folders. The guard blocks E
 folders and on tracked files, and the worktree is never the main checkout. Reports go to the untracked
 `reports/research/<date>/`, each with a line in `reports/research/INDEX.md`.
 
-The sandboxed shell can reach the network, so a command with credentials can still push to a remote repository.
-It blocks connections to Unix sockets except for the macOS name service.
+The sandboxed shell can reach the network. It blocks connections to Unix sockets except for the macOS name service.
+Git refuses a push from the Research worktree or a clone in the lane. This setting prevents mistakes.
+It does not stop a command that changes the setting or uses the GitHub API through `gh`.
+
 The lane files work with `lanes/research-file <title> < <body>`, whose filer the shell runs outside
 the sandbox. When invoked directly in a non-Claude research worktree without that pipe, `research-file` runs the same
 filer flow under `filing.lock`. An issue filed that way starts held, as the Foreman's do, and is built only once the
@@ -1506,7 +1517,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
   `test` or `both` and the check ran (below, Mutation checks).
-- `hidden`: the run of the hidden test files of the card's issue, when the issue has some (`docs/cards.md`, Tests):
+- `hidden`: the run of the hidden test files you store for the issue with `conveyor.sh hidden put` (`docs/cards.md`, Tests):
   `commit` (the card's commit that ran them), `patchId` (the `git patch-id` of the card's change), `files` (for each
   file, `path`, `says` (its sentence; none on a line from before the field), `rc` and `seconds`) and `pass`.
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
@@ -4211,7 +4222,8 @@ left out. `--full` prints all of it. A missing or wrong argument exits 2, and a 
 The Board's 3D View tab (after Overview; `?tab=belt3d` opens it) shows a factory floor: one belt lane for each card
 on the belt, with six pads (Build, Review, Fix, Test, Land, Push), each coloured by what happened at that step, and the
 card's crate on the step it is in. Each lane has the card's number and title at its left (a long name or title ends in
-"…" before the Build step) and its live status at its right: how many tests have run, with a bar, while it is in Test, else the time in its step. While a card is in Test and
+"…" before the Build step) and its live status at its right. **Test: getting ready** shows no count or time.
+While tests run, the lane shows how many have run, with a bar. Other steps show the time in the step. While a card is in Test and
 runs one test file, its lane names the file by its short name: hover over the card or click it to see the full path. Stuck cards (blocked, or
 waiting for your yes) are in red lanes below, with the reason. Four bays along the bottom hold the queued issues, those
 waiting on another card (and on which), the held ones and the cards that just landed. The header strip counts each state

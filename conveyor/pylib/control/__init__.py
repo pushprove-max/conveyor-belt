@@ -28,6 +28,8 @@ The keys, each a value the caller has (the daemon has not the caller's environme
                                                        planHeld
   sums                                                 for the owner's release and now (no releaseby): relsums()'s
                                                        JSON object
+  ovlsums                                              for release and now of an issue held in covered: ovlsums()'s
+                                                       JSON object of present [title, body] sha256 sums
   umbrellas                                            for the owner's release: the umbrellas of splits into cards
                                                        (splitrefuse --cards), a JSON list: dated, and still held
   open                                                 for now: the open issues' numbers and the card ids of now
@@ -90,7 +92,7 @@ PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
-KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "catalog", "host", "ctlheld",
+KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "ovlsums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "catalog", "host", "ctlheld",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes",
         "umbrellas", "repo")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
@@ -105,15 +107,18 @@ def value(k, v):
         return v if v == "1" else None
     if k == "holdby":
         return v if v in ("split", "ask", "plan", "owner", "tracker") else None
-    if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes", "umbrellas"):
+    if k in ("lanekinds", "sums", "ovlsums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes", "umbrellas"):
         try:
             x = json.loads(v)
         except ValueError:
             return None
+        def iss_sums():
+            return type(x) is dict and all(core.ISSUE.fullmatch(i) and type(s) is str and re.fullmatch("[0-9a-f]{64}", s)
+                                           for i, s in x.items())
         ok = {"lanekinds": lambda: type(x) is list and all(type(i) is str for i in x),
               "open": lambda: type(x) is list and all(type(i) in (int, str) for i in x),
-              "sums": lambda: type(x) is dict and all(core.ISSUE.fullmatch(i) and type(s) is str and re.fullmatch("[0-9a-f]{64}", s)
-                                                     for i, s in x.items()),
+              "sums": iss_sums,
+              "ovlsums": iss_sums,
               "efforts": lambda: type(x) is dict and all(type(e) is list and all(type(i) is str for i in e) for e in x.values()),
               "clis": lambda: type(x) is dict,
               "collab": lambda: type(x) is list and all(type(i) is int for i in x),

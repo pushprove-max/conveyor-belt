@@ -57,6 +57,8 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
       continue
     fi
     # A permanent tracker dependency on the covering issue would outlive a blocked card.
+    [[ $n == c:* ]] && ref=${n#c:} || ref="#$n"
+    [[ " ${held:-} " != *" $ref "* ]] || continue
     covered=${covers[#$n]-}
     [ "$covered" != "#$d" ] || continue
     # A queued card with no GitHub issue: the line goes in its entry (no issue to comment on), and ovlDeps lists it, so
@@ -73,7 +75,7 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
     c=$(ctl) || return 0 # the owner can put an issue on now while the check runs
     jq -e --argjson n "$n" '.now | index($n) == null' <<<"$c" >/dev/null || continue
     b=$(mktemp) || b=''
-    ans=$(DEPSBODY=$b depends "$n" add "$d" 2>&1) || { rm -f "$b"; echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
+    ans=$(DEPSBODY=$b depends "$n" add "$d" 2>&1) || { rm -f "$b" "$b.title"; echo "conveyor: #$n changes $f as #$d does, and the dependency could not be added ($ans); it is picked without it" >&2; continue; }
     # The pick's first ready issue may now be one after it, and a card placed before that one in the order, which
     # this check never read, would start: the turn starts only the cards it read (bug: self-heals entry h465cf3059e6b).
     OVL_SEEN[$n]=1
@@ -91,10 +93,14 @@ ovlapply() { # <answer> <belt issues> <read cards> <ready cards> <active cards>
     if [ -n "$b" ] && [ -s "$b" ]; then
       if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else relkeepout "$n" "$b"; fi \
         || echo "conveyor: #$n now waits on #$d; the sum of its released text could not follow the change, so the pick holds it again" >&2
+      if [ -s "$b.title" ]; then
+        if [ -n "${LOCKHELD:-}" ]; then ovlkeep "$n" "$b" "$b.title"; else locked ovlkeep "$n" "$b" "$b.title"; fi \
+          || echo "conveyor: #$n now waits on #$d; the sum of its Build it anyway override could not follow the change" >&2
+      fi
       m=''; jq -e --argjson n "$n" --slurpfile b "$b" 'any(.[]; .number == $n and (.body // "") != $b[0].was)' <<<"$OVL" >/dev/null && m=$(jq -j .now "$b" | p_sha256) && [ -n "$m" ] && ctl 2>/dev/null | relkeeps "$n" "$m" && OVLN=0 waits=1 || m=''
       OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" --arg m "$m" \
         'map(if .number == $n then .body = (if (.body // "") == $b[0].was or $m != "" then $b[0].now else (.body // "") + "\n" + $l end) else . end)' <<<"$OVL")
     else OVL=$(jq -c --argjson n "$n" --arg l "Depends on: #$d" 'map(if .number == $n then .body = ((.body // "") + "\n" + $l) else . end)' <<<"$OVL")
-    fi; r=$?; rm -f "$b"; [ "$r" = 0 ] || return 0
+    fi; r=$?; rm -f "$b" "$b.title"; [ "$r" = 0 ] || return 0
   done
 }

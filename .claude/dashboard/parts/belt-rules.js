@@ -180,13 +180,13 @@
   }
   // What a belt row of card c says in place of a model, when its step runs none: a proof run that waits for a test slot
   // (its live action, testrun.sh), a card whose test was skipped, a step that runs tests, else no model. A card that
-  // gets ready to land after a review (its Land step running with ready, track.jq ready: the fit check, the lint, a
+  // gets ready after a review (its Test or Land step running with ready, track.jq ready: the fit check, the lint, a
   // wait) runs no test, though its step can still read tests (rowsview.py x.at).
   function idleWords(c) {
     const o = c && typeof c === 'object' ? c : {};
     if (o.step === 'proof' && o.live && typeof o.live.action === 'string' && o.live.action.startsWith('waiting for a test slot')) return 'waiting for a test slot';
     if (testSkippedNow(o) && (o.step === 'tests' || o.step === 'landing')) return 'waiting to land';
-    const ready = o.track && typeof o.track === 'object' && list(o.track.steps).some((s) => s && s.name === 'Land' && s.state === 'now' && s.ready === true);
+    const ready = o.track && typeof o.track === 'object' && list(o.track.steps).some((s) => s && s.state === 'now' && s.ready === true);
     return (o.step === 'tests' && !ready) || o.step === 'proof' ? 'running tests' : 'no AI model in this step';
   }
   // The card of list cards that the Card Inspector, open on card shown, shows next: the one with its project and card

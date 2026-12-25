@@ -448,6 +448,7 @@ EOF
 t_projectaddretrytoken() {
   local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST PA_SRV_PID='' PA_SRV_PORT='' base=$CASE
   local old_tok='pa_old_revoked_111' new_tok='pa_new_valid_222' ans id rc
+  local other store=$XDG_CONFIG_HOME/conveyor/tracker-auth.json
   trap 'pa_stop_pid "${PA_SRV_PID:-}"; chmod -R u+w "$T/$base" 2>/dev/null || :' EXIT
   pa2_azdo_setup "$base" "$old_tok"
   ans=$T/$CASE/answers.json
@@ -503,10 +504,28 @@ PY
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "credential") | .state == "done") and (.steps[] | select(.name == "setup") | .state == "failed")' <<<"$PA_ST" >/dev/null \
     || fail "F4: expected setup failure after credential done: $PA_ST"
+
+  # A second project could overwrite the first login even before setup ran.
+  jq --arg dir "$T/$CASE/second" '.targetDir = $dir' "$ans" > "$T/$CASE/second.json" || fail "second answers"
+  other=$(printf '%s\n' "$new_tok" | PATH="$PA_BIN:$PATH" bash "$X" project add "$PA_URL" \
+    --answers "$T/$CASE/second.json" --token-stdin) || fail "second project did not start"
+  # Only the worker's terminal state shows which step stopped the second project.
+  pa_wait_terminal "$other"
+  jq -e '.state == "failed" and any(.steps[]; .name == "credential" and .state == "failed"
+    and (.reason | contains("a login named ado-rot exists already")))
+    and any(.steps[]; .name == "setup" and .state == "waiting")' <<<"$PA_ST" >/dev/null \
+    || fail "duplicate login did not stop before setup: $PA_ST"
+  jq -e --arg old "$old_tok" '.refs["ado-rot"].token == $old' "$store" >/dev/null || fail "first login changed"
+
+  printf '%s\n' "$old_tok" | bash "$X" tracker auth set unrelated --type azure-devops --method token \
+    --host "http://127.0.0.1:$PA_SRV_PORT" --org acme --token-stdin >/dev/null || fail "save unrelated login"
   printf '%s\n' "$new_tok" | PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --token-stdin >/dev/null || fail "F4: retry --token-stdin failed"
   pa_wait_terminal "$id"
   jq -e '.state == "done" and all(.steps[]; .state == "done")' <<<"$PA_ST" >/dev/null \
     || fail "F4: retry --token-stdin did not save new token and finish: $PA_ST log=$(cat "$PA_JOBS/$id.log" 2>/dev/null || :)"
+  jq -e --arg old "$old_tok" --arg new "$new_tok" \
+    '.refs["ado-rot"].token == $new and .refs.unrelated.token == $old' "$store" >/dev/null \
+    || fail "retry must replace only its own login"
   pa_assert_no_token_leak "$old_tok"
   pa_assert_no_token_leak "$new_tok"
 }

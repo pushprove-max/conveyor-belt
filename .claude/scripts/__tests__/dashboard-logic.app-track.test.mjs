@@ -16,6 +16,14 @@ vm.runInNewContext(read('parts/app-sentence.js'), win);
 vm.runInNewContext(read('parts/app-track.js'), { window: win });
 const six = (push) => ({ steps: STEP_NAMES.map((name, i) => ({ name, state: i === 5 ? push : 'done' })) });
 
+test('stepName: preparation must not look like an active Test run', () => {
+  const { stepName } = win.DASH_TRACK_RULES;
+  for (const name of ['Test', 'Land']) {
+    assert.equal(stepName({ name, state: 'now', ready: true }), `${name}: getting ready`);
+  }
+  assert.equal(stepName({ name: 'Test', state: 'now' }), 'Test');
+});
+
 // Bug it catches: when the fast resolver failed, the failed "fits main" row came between the passed tests and the
 // running fix, so the fix was named "Fix 1" with no cause, not "Fix 1: main changed under it".
 test('fixNow: a fix running after a failed fit to main is named for main having moved', () => {

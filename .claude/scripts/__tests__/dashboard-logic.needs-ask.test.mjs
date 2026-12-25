@@ -11,6 +11,23 @@ const win = { DASH_APP: { part: (name, make) => { parts[name] = make(); } } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-ask.js', import.meta.url), 'utf8'), { window: win });
 const { sentNote, choices } = parts['needs-ask'];
 
+test('A covered card alone must not leave the Needs you tile or Overview at zero', () => {
+  let tile, panel;
+  const window = { DASH_APP: {
+    needActions: {},
+    head: ({ tiles }) => { tile = tiles.find((t) => t.key === 'needs'); },
+    panel: (mod) => { panel = mod; },
+  } };
+  for (const file of ['head', 'panels/needs']) {
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/${file}.js`, import.meta.url), 'utf8'), { window });
+  }
+  const needs = { cards: { waiting: [], blocked: [] }, entries: { heldCards: [], covered: [{ card: 'cQ', repo: 'a' }] } };
+  const result = tile.read((key) => (key === 'needs' ? needs : { repos: ['a', 'b'] }));
+  assert.equal(result.value, 1);
+  assert.equal(result.sub, '· a 1 · b 0');
+  assert.equal(panel.attention(needs), 1);
+});
+
 test('A precedent that moves the second answer first must not renumber the answers', () => {
   const ask = { card: 'c3-16', options: ['One', 'Two'], triage: {
     recommended: { action: 'answer', args: ['c3-16'] }, ruling: { answer: 'Two' },

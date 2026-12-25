@@ -34,7 +34,10 @@ test('sameCard: the same card, else its retry in the same project, else none', (
 
 // Bug it catches: after a GO, a card checking that its change still fits main has step "tests" (rowsview.py), so its
 // row said "running tests" beside its getting-ready track; a Test step in work is no getting ready.
-test('idleWords: a card getting ready to land runs no tests; one in its Test step runs them', () => {
+test('idleWords: a card getting ready for Test or Land runs no tests', () => {
+  const step = { name: 'Test', state: 'now' };
+  assert.equal(R.idleWords({ step: 'tests', track: { steps: [{ ...step, ready: true }] } }), 'no AI model in this step');
+  assert.equal(R.idleWords({ step: 'tests', track: { steps: [step] } }), 'running tests');
   assert.equal(R.idleWords({ step: 'tests', track: track('checking that the change still fits main', { ready: true }) }), 'no AI model in this step');
   assert.equal(R.idleWords({ step: 'tests', track: track('tests after the rebuild') }), 'running tests', 'tests after a rebuild run on Land, not ready');
   assert.equal(R.idleWords({ step: 'tests', track: { steps: 'odd' } }), 'running tests', 'steps that are no list');

@@ -824,14 +824,14 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # that on this judgement (turnpick(); a card with no GitHub issue it starts does not count, and the next pick judges again, as it does once that many have started: an issue then next is judged before it starts). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
 # the issues to be picked as they are (OVLN empty: no count), unless the owner released a new text while the call ran
 # (ovlrel(), lib/relfix.sh: the queue then starts no card in this turn). An issue is judged once against the same cards on the
-# belt and beside the same issues (OVL_SEEN, ovlseen()), so a pick the machine holds back is not asked again at every
-# turn; one that got a dependency is
-# never judged again by this loop, so the owner's × on the Board is not undone. That line is the engine's own edit: an
+# belt, landed history and other issues (OVL_SEEN, ovlseen()), so a pick the machine holds back is not asked again
+# at every turn. A new landing needs another judgement even after a dependency. ovlapply() keeps the loop from
+# adding the line again after the owner's × on the Board. That line is the engine's own edit: an
 # issue the owner released, whose text no one else changed, is not held again for it (relkeep()). CONVEYOR_OVERLAP_CMD runs in place of
 # the CLI, the prompt on its stdin and the answer on its stdout (the tests' seam).
 # Cards with no GitHub issue (a split part, a review follow-up) are in the same call: those on the belt (a picked line
 # and no landed, closed or blocked one) by card id, and the ready ones the free slots would start (testpick() looking
-# only as pick() takes them, its first <free slots>, each on its free lane, read only with a card on the belt) by entry id, each with its title
+# only as pick() takes them, its first <free slots>, each on its free lane) by entry id, each with its title
 # and the first 4000 characters of its entry's body. A queued card waits only on a card on the belt: it gets
 # `Depends on: <card id>` or `Depends on: #N` in its entry (tcovl(), lib/ovlcards.sh), which testpick() waits on,
 # listed in its ovlDeps. When overlap() runs, ovlended() reads retried cards too and removes the line if the card
@@ -848,7 +848,6 @@ declare -gA OVL_SEEN=()
 ovlseen() { # <space-separated issue numbers> <belt>
   local n m
   for n in $1; do
-    [ -z "${OVL_SEEN[$n]+1}" ] || continue
     for m in $1; do [[ ${OVL_SEEN[$n $2]-} == *" $m "* ]] || return 1; done
   done
   return 0
@@ -883,6 +882,18 @@ ovlfailed() { # <original control> <belt key> <issues> <cards> <error>
   echo "conveyor: the same-file check of $(jq -rn --argjson q "$3" --argjson c "$4" '$q | map("#\(.)") + $c | join(", ")') failed ($5); $w" >&2
 }
 overlap() { # <open issues json> <retried or ""> <the control record> [<free slots>, 1 when not given]: sets OVL to the open issues, with the lines it added, OVLREL, OVLN and OVLCARDS
+  # A landed hold frees a slot. Check the replacement before the pick can take it.
+  local held
+  while :; do
+    held=''
+    ovlbatch "$@" || return 1
+    [ -n "$held" ] || return 0
+    ctl=$(ctl) || return 1
+    [ "${OVLN:-1}" -gt 0 ] || return 0
+    set -- "$OVL" "$2" "$ctl" "${4:-1}"
+  done
+}
+ovlbatch() {
   local all n belt bc bk r ln c q qc qa='[]' tk='' nq=() k=${4:-1} o=$3 MAINRED=${MAINRED:-} p='' rd='' TCKEPT=''
   local OVL_COVER OVLANS OVLARGS=() waited=() active
   OVL=$1 OVLREL=- OVLN='' OVLCARDS='' OVLQ=''
@@ -915,7 +926,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # issues.
   if [ "$ln" = true ]; then
     # Share the parent issue reads between lanequeue() and ovlqa(). With open lanes only ovlqa() needs the queue.
-    if [ -z "$2" ] && [ -s "${TACARDS:-}" ] && [ "$bk" != '[] []' ]; then TCKEPT=$(RELONLY=$OVLREL TCKEEP=1 testpick "$OVL" 2>/dev/null) || TCKEPT=''; fi
+    if [ -z "$2" ] && [ -s "${TACARDS:-}" ]; then TCKEPT=$(RELONLY=$OVLREL TCKEEP=1 testpick "$OVL" 2>/dev/null) || TCKEPT=''; fi
     q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null)
     p=$(head -n 1 <<<"$q") && tk=$(jq -c '.take | arrays' <<<"$p" 2>/dev/null) && [ -n "$tk" ] || return 0; q=$(tail -n +2 <<<"$q")
   else q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number') || return 0; fi
@@ -923,32 +934,43 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # Bug: with the machine full the now pick waited, and this check gave the now issue a Depends on line.
   q=$(jq -Rcn --argjson w "$(nowof "$3")" '[inputs | select(test("^[0-9]+$")) | tonumber | select(IN($w[]) | not)]' <<<"$q") || return 0
   # The ready cards with no GitHub issue the turn's picks would start (qa: ovlqa(), above): none in a turn of retried
-  # cards only (<retried>). On an empty belt only a landing needs another judgement.
+  # cards only (<retried>). Landed work can cover even a lone candidate on an empty belt.
   # Those judged against this belt before are not sent again (qc: OVL_SEEN). They do not
   # count in OVLN: the turn starts them as before. rd: they were read.
-  if [ -z "$2" ] && [ -s "${TACARDS:-}" ] && { [ "$bk" != '[] []' ] || [ "$OVL_COVER" != '{}' ]; }; then rd=1
+  if [ -z "$2" ] && [ -s "${TACARDS:-}" ]; then rd=1
     qa=$(ovlqa "$3" "$q" "$k" "$p") || qa='[]'
     qa=$(jq -c --argjson now "$(nowof "$3")" 'map(select(IN($now[]) | not))' <<<"$qa") || return 0
   fi
-  local again
+  [ "$q" != '[]' ] || [ "$qa" != '[]' ] || return 0
+  # A landing can leave the belt empty again. Key both caches on the work in the prompt.
+  local again history recent
+  history=$(ovlhistory "$all" "$q" "$belt" "$qa" "$bc" "$OVL") || return 1
+  recent=$(jq -c '.history | map([.card, .sha])' <<<"$history") || return 1
+  [ "$recent" = '[]' ] || bk+=" $recent"
   again=$(jq -r --argjson q "$q" --argjson qa "$qa" 'keys[] | select(IN($qa[], ($q[] | "#\(.)")))' <<<"$OVL_COVER") || return 0
   for n in $(jq -r '.[]' <<<"$qa"); do [ -z "$again" ] && [ -n "${OVL_SEEN[c:$n $bk]+1}" ] || nq+=("$n"); done
   qc=$(jq -cn '$ARGS.positional' --args "${nq[@]}") || return 0
   [ "$q" != '[]' ] || [ "$qc" != '[]' ] || return 0
   [ "$q" = '[]' ] || OVLN=$(jq length <<<"$q")
-  [ -n "$again" ] || [ "$bk" != '[] []' ] || [ "$(jq length <<<"$q")" -gt 1 ] || return 0
-  # The issues judged, which the pick reads (JUDGED, pickrun()): set only past the stop above, as an issue the pick takes
-  # in place of one held there has nothing to wait on either. Bug: a hold of the one issue on an empty belt stopped the pick.
+  # The pick may take only an issue in this batch (JUDGED, pickrun()).
   OVLQ=$q
   local batch
   batch=$(jq -r 'join(" ")' <<<"$q") || return 0
   if [ -z "$again" ] && [ "$qc" = '[]' ] && ovlseen "$batch" "$bk"; then return 0; fi
   for n in $batch; do unset 'OVL_TOLD[#$n]'; done
   for n in "${nq[@]}"; do unset 'OVL_TOLD[$n]'; done
-  overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$(ovlhistory "$all" "$q" "$belt" "$qc" "$bc" "$OVL")" defer ||
+  # With no other work to compare, a single issue cannot clash or be covered.
+  if [ -z "$again" ] && [ "$bk" = '[] []' ] && [ "${OVLN:-0}" -lt 2 ]; then
+    OVLQ=''
+    return 0
+  fi
+  overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$history" defer ||
     { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$OVLANS"; return 0; }
-  for n in $batch; do OVL_SEEN[$n $bk]=" $batch "; done
-  for n in "${nq[@]}"; do OVL_SEEN[c:$n $bk]=1; done
+  local landed=''
+  ovlholds || { echo "conveyor: could not apply the landed overlap verdict" >&2; return 1; }
+  # A release overrides only this text. Even on the same belt a later edit needs a fresh judgement.
+  for n in $batch; do [[ "$landed" == *" #$n "* ]] || OVL_SEEN[$n $bk]=" $batch "; done
+  for n in "${nq[@]}"; do [[ "$landed" == *" $n "* ]] || OVL_SEEN[c:$n $bk]=1; done
   ovlrel "$o" "$bk" "$q"
   if [ "$OVLANS" != NONE ]; then
     ovlapply "$OVLANS" "$belt" "$rd" "$qa" "$active" || { echo "conveyor: could not apply the overlap waits" >&2; OVLN=0; }
