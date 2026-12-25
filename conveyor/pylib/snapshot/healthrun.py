@@ -429,6 +429,8 @@ def body(f, k, c, r, old, v):
     red = k.redpush or []
     out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
+           "only": m.says["only"] if m.only else None,
+           "others": (m.says or {}).get("others") or [],
            "guard": {"at": g, "reading": rd.get("pct"), "readAt": rd.get("time"), "missing": g is not None and "pct" not in rd,
                      "account": rd.get("account"), "window": rd.get("window"), "resetsAt": rd.get("resetsAt"),
                      "fiveHourAt": short, "fiveHourReading": rd.get("fiveHourReading"), "fiveHourResetsAt": rd.get("fiveHourResetsAt"),

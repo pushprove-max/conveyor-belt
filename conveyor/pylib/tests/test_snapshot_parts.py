@@ -404,7 +404,7 @@ class Cards(unittest.TestCase):
 
         def deps(end, ctl):
             i["q"]["waiting"] = [{"issue": n, "title": str(n), "waitsFor": [d]} for n, d in ((81, 80), (82, 86), (86, end))]
-            i["ua"] = [{"number": 86, "waits": [end]}]  # the pick list's entry, whose waits give #86's state
+            i["ua"] = [up(86, waits=[end])]  # the pick list's entry, whose waits give #86's state
             return [(x["issue"], x["dependency"]) for x in snapmain.out({**i, "control": ctl})["needsYou"]["shutDeps"]]
         self.assertEqual(deps(85, {}), [], "a chain that ends in a build")
         self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a chain that ends in a held issue")
@@ -431,7 +431,7 @@ class Cards(unittest.TestCase):
         # Also a chain through #86 waiting on a running card ID (depstate is "waiting for <card-id>", not "#...").
         i["q"]["waiting"] = [{"issue": 81, "title": "81", "waitsFor": [80]}, {"issue": 82, "title": "82", "waitsFor": [86]},
                              {"issue": 86, "title": "86", "waitsFor": [cid]}]
-        i["ua"] = [{"number": 86, "waits": [cid]}]
+        i["ua"] = [up(86, waits=[cid])]
         self.assertEqual([(x["issue"], x["dependency"]) for x in snapmain.out(i)["needsYou"]["shutDeps"]], [],
                          "a chain ending in a running card ID")
 

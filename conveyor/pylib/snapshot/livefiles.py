@@ -6,7 +6,7 @@ Each is one object by card; a file that is gone or does not read gives no entry,
 import glob
 import os
 
-from .facts import readjson, readtext
+from .facts import readtext
 from .jqv import cut, fromdate_or, isnum, jmax, loads, todate
 
 
@@ -106,11 +106,6 @@ def redtitle(e):
     return cut(t, 200)
 
 
-def redtitles(path):
-    """Current titles by card and the entries they came from, including previous owners."""
-    v = readjson(path)
-    try:
-        entries = [e for e in (v.get("reds") or []) if isinstance(e, dict) and e.get("card")]
-        return {e["card"]: redtitle(e) for e in entries}, entries
-    except (AttributeError, TypeError):
-        return {}, []
+def redtitles(entries):
+    """Current titles by card from the same copy as the pick order."""
+    return {e["card"]: redtitle(e) for e in entries if e.get("card")}

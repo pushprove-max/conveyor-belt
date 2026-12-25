@@ -586,6 +586,105 @@ class Daemon(Folder):
                 f.write(old)
             self.assertEqual(self.rpc(*self.call_of(source, "c1", module=b"records")), (0, old, ""))
 
+    def pick_records(self):
+        daemon.start()
+        path = os.path.join(self.folder, "cards.jsonl")
+        with open(path, "w") as f:
+            for row in (line("picked", lane=1), line("landed", issue=21, card="a", followups=[22]),
+                        line("landed", issue=22, card="b", followups=[23])):
+                print(state.dumps(row), file=f)
+        with open(os.path.join(self.folder, "retried.jsonl"), "w") as f:
+            print(state.dumps(line("picked", issue=7, card="old")), file=f)
+        with open(os.path.join(self.folder, "landed.tsv"), "w") as f:
+            print("archived\t2", file=f)
+        return path
+
+    def pick_request(self):
+        def issue(n, **fields):
+            return {"number": n, "authorAssociation": "OWNER", "labels": [], "createdAt": T, **fields}
+
+        ctl = {"order": [8, "part"], "now": [9, "now"], "held": [6], "cap": 3, "lanes": [[], ["test"], []]}
+        entries = [{"id": "held", "held": True}, {"id": "review", "label": "Review follow-up of #24", "parent": 24},
+                   {"id": "part", "label": "Split part of #24", "parent": 24}, {"id": "now", "file": "t"},
+                   {"id": "test", "file": "t"}]
+        issues = [issue(2), issue(4), issue(3), issue(6), issue(7), issue(8), issue(9), issue(10, body="Depends on: #6"),
+                  issue(23, parts=[{"number": 24}]), issue(24, createdAt="2000-01-01T00:00:00Z")]
+        opts = {"ctl": ctl, "entries": entries, "issues": issues, "reds": [{"sha": "fix", "cases": [{"case": "x"}]}],
+                "own": ["c1"], "live": {"c1": {"waits": {"on": "old-7"}}}, "release": None, "mode": "",
+                "now": 0, "nowMax": 3, "cap0": 3, "lmax": 100, "sh": 1, "fu": "follow-up", "prio": ["P1", "P2"],
+                "area": "area:", "np": [], "guarded": [], "ow": [], "built": "built", "nobenefit": "benefit",
+                "shuts": [], "off": [], "far": {}, "parents": {"24": ""}}
+
+        def ask(**changes):
+            data = json.dumps({**opts, **changes}).encode()
+            rc, out, err = self.rpc(*self.call_of("upnext", module=b"records", data=data))
+            self.assertEqual((rc, err), (0, ""), err)
+            answer = json.loads(out)
+            return {x["id"]: x.get("lane") for x in answer["ready"]}, {x["id"]: x for x in answer["waiting"]}
+
+        return opts, ask
+
+    def test_record_server_pick_order(self):
+        """A separate issue queue missed urgent retries, now entries, repair priority and changes after a pick."""
+        path = self.pick_records()
+        opts, ask = self.pick_request()
+        ctl, entries = opts["ctl"], opts["entries"]
+        # A push already on the remote and a document-only failure must not take the repair slot.
+        stale = [{"sha": "sent", "push": {"check": "push"}, "cases": []},
+                 {"sha": "doc", "cases": [{"file": "readme.md", "case": "doc"}]}]
+        ready, waits = ask(reds=stale + opts["reds"], pushed=["sent"])
+        self.assertEqual(list(ready), ["fix", 7, "now", 9, 8, "part", "test", 24, 4, 3])
+        self.assertEqual((ready["test"], ready[4], ready[9]), (2, 3, None))
+        self.assertEqual({k: x["reason"] for k, x in waits.items()},
+                         {6: "held", "held": "held", 10: "dependencies", "review": "dependencies"})
+        self.assertEqual((waits[10]["waitsFor"], waits["review"]["waitsFor"]), ([6], ["part"]))
+        # A follow-up of a follow-up leads to the umbrella's part and its no-issue cards.
+        ready, waits = ask(only=[21])
+        self.assertEqual(list(ready), ["part", 24])
+        self.assertEqual((waits[7]["reason"], waits["fix"]["reason"]), ("--only", "--only"))
+        ready, waits = ask(release={"issues": [4], "cards": ["part"]})
+        self.assertEqual(list(ready), ["fix", "part", 4])
+        self.assertEqual((waits[9]["reason"], waits["now"]["reason"]), ("release limit", "release limit"))
+        # A failed release lifts an owner pause for its fixes alone, never a sign-in hold.
+        paused = {**ctl, "mode": "pause"}
+        fixes = {"release": {"issues": [4], "cards": ["part"]}, "releaseRun": {"state": "failed", "ended": T}}
+        ready, waits = ask(ctl=paused, **fixes)
+        self.assertEqual(list(ready), ["part", 4])
+        self.assertEqual(waits["fix"]["reason"], "paused")
+        self.assertEqual(ask(ctl={**paused, "signin": "login"}, **fixes)[1][4]["reason"], "paused")
+        # A red commit still precedes now when a busy repair prevents a beyond-cap pick.
+        busy = [{"sha": "busy", "card": "c1"}, *opts["reds"]]
+        self.assertEqual(list(ask(reds=busy)[0])[:3], [7, "fix", "now"])
+        # A held lane leaves the test lane free. Lending must wait for the last test to leave.
+        narrow = {**ctl, "cap": 2, "lanes": [[], ["test"]], "laneLend": True, "now": []}
+        ready, waits = ask(ctl=narrow)
+        self.assertEqual(list(ready), ["now", "test", 7])
+        self.assertEqual(waits[4]["reason"], "no free lane")
+        self.assertEqual(ask(ctl=narrow, entries=[])[0][4], 2)
+        # No issue lane is free, but now can start the urgent retry without one.
+        self.assertEqual(list(ask(ctl={**narrow, "now": [7]})[0]), [7, "now", "test"])
+        # At the cap, only the repair, urgent retry and now list can go past it.
+        full = {**ctl, "cap": 1}
+        ready, waits = ask(ctl=full)
+        self.assertEqual(list(ready), ["fix", 7, "now", 9])
+        self.assertEqual(waits[4]["reason"], "no free slot")
+        repair = {"id": "repair", "file": "t", "title": "Fix t on main", "foreman": True}
+        ready, waits = ask(ctl=full, reds=[], entries=[*entries, repair],
+                           release={"issues": [7, 9], "cards": ["now", "test"]},
+                           live={"c1": {**opts["live"]["c1"], "mainWait": {"cases": ["t: case"]}}})
+        self.assertEqual(list(ready), ["repair", 7, "now", 9])
+        self.assertEqual(waits["test"]["reason"], "no free slot")
+        quiet = {**ctl, "rules": {"quiet": "22:00-06:00"}}
+        ready, waits = ask(ctl=quiet)
+        self.assertEqual((ready, waits[4]["reason"]), ({}, "paused by quiet hours (until 06:00 UTC)"))
+        self.assertIn(4, ask(ctl=quiet, now=21600)[0])
+        with open(path, "a") as f:
+            print(state.dumps(line("picked", card="new", issue=4)), file=f)
+            print(state.dumps(line("picked", card="beyond", issue=30, beyond="control now")), file=f)
+        self.assertNotIn(4, ask()[0])
+        self.assertEqual(list(ask(ctl=full, nowMax=1, own=["c1", "beyond"])[0]), ["fix", 7])
+        self.assertEqual(list(ask(mode="retried")[0]), [7])
+
     def test_record_server_turn(self):
         """An ended card must not occupy a slot or demand a pick. A split and an adopted card can still do both."""
         daemon.start()

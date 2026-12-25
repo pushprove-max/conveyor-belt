@@ -115,7 +115,7 @@ def loads(lines):
 
 @contextlib.contextmanager
 def redheld(f):
-    """redheld(), lib/views.sh: the main-red record's push entries (redpush()), read under its lock held shared, which
+    """redheld(), lib/views.sh: the main-red record, read under its lock held shared, which
     stays held until the with ends. redpick() (lib/mainred.sh) names a fix card in the record and appends its picked
     line under that lock, so the card records read in the with show both or neither. A lock not had in locklimit
     seconds (a pick stopped while it held it) reads the record as it is."""
@@ -123,7 +123,7 @@ def redheld(f):
     with contextlib.ExitStack() as s:
         with contextlib.suppress(TimeoutError):
             s.enter_context(waited(p + ".lock", f.locklimit, shared=True))
-        yield redpush(readjson(p))
+        yield readjson(p)
 
 
 def redpush(v):
@@ -488,8 +488,13 @@ def landedissues(f, cards):
 
 def landedtsv(f):
     """landedall() as upread() reads it: each card of the landed list as its landed line."""
+    try:
+        with open(os.path.join(f.st, "landed.tsv"), encoding="utf-8", errors="surrogateescape") as stream:
+            text = stream.read()
+    except FileNotFoundError:
+        return []
     out = []
-    for y in (readtext(os.path.join(f.st, "landed.tsv")) or "").split("\n"):
+    for y in text.split("\n"):
         p = y.split("\t")
         if len(p) >= 2 and re.fullmatch("[0-9]+", p[1]):
             out.append({"card": p[0], "issue": int(p[1]), "step": "landed", "sha": p[2] if len(p) > 2 else "",
@@ -619,6 +624,7 @@ class Copy:
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
         self.readings, self.guardlog = [], []
         self.redpush, self.ended, self.control = None, None, None
+        self.reds = []
         self.archat = []
         self.link, self.lineage, self.health = None, None, None
 
@@ -778,7 +784,10 @@ def copy(f, issues, err):
     _, yes, _ = f.names()
     with locks.held(f.state + ".checked.lock"):
         e, m, _, _ = keptat(f.state + ".copy")
-        with redheld(f) as k.redpush:
+        with redheld(f) as red:
+            k.redpush = redpush(red)
+            if isinstance(red, dict) and isinstance(red.get("reds"), list):
+                k.reds = [x for x in red["reds"] if isinstance(x, dict)]
             since, k.retried, pushes, ys, samples, k.declined, readings, guardlog = ask(
                 f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
                        ("lines", ["declined"]), ("lines", ["limit"]), ("lines", ["guardlog"])])

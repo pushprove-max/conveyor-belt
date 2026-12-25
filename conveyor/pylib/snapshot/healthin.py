@@ -220,12 +220,16 @@ def statenow(f, c, pct, free, spent, mday=None):
 
 def quietuntil(f, c):
     """The UTC end HH:MM when c.rules.quiet holds f's UTC clock, else None."""
+    return quietend(c, lambda: f.clockstr()[11:16])
+
+
+def quietend(c, clock):
     r = c.get("rules") if isinstance(c, dict) else None
     q = r.get("quiet") if isinstance(r, dict) else None
     if not isinstance(q, str) or not quietok(q):
         return None
     start, end = q.split("-", 1)
-    hm = f.clockstr()[11:16]
+    hm = clock()
     active = (start <= hm < end) if start < end else (hm >= start or hm < end)
     return end if active else None
 

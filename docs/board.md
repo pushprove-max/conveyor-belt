@@ -3031,6 +3031,7 @@ Some cards wait to be picked and have no GitHub issue, for example review follow
 - "skipped by a rule" counts the same issues that **All open issues** shows as Skipped by a rule, and the cards that
   a rule skips.
 - **Builds next, in this order** shows the cards that are ready, at their place in the pick order.
+  A repair of main can go first. An urgent retry can go before **Start now** when another card waits for it.
 - "waiting on another card" opens the list of the cards that wait. Each one says what it waits on.
 - **Skipped** shows each card that a rule skips, with the rule.
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub

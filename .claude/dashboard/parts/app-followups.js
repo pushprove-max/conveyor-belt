@@ -51,5 +51,25 @@
     const take = new Set(both.next.concat(both.cards)), seen = new Set();
     return inPick(lists.cards, lists.order, (x) => take.has(x)).filter((x) => typeof x.card !== 'string' || (!seen.has(x.card) && !!seen.add(x.card)));
   }
-  globalThis.DASH_FOLLOWUPS = { place, ready, inPick, followups, readyCards, nextCards };
+  // Waiting issues and local edits have no pick position. Keep their pins in the forecast.
+  function pickRows(issues, cards, reds, order) {
+    // nextUp already ranked waiting issues. Keep each unpinned one before its next ranked issue.
+    const anchors = new Map();
+    let next = Infinity;
+    for (let i = issues.length - 1; i >= 0; i -= 1) {
+      const x = issues[i];
+      if (Number.isInteger(x.pick)) next = x.pick;
+      else if (!order.includes(x.issue)) anchors.set(x, next);
+    }
+    const position = (x) => {
+      if (Number.isInteger(x.pick)) return x.pick;
+      if (anchors.has(x)) return anchors.get(x);
+      if (x.cardKind === 'red') return -1;
+      if (x.issue === undefined) return place(order, x);
+      const i = order.indexOf(x.issue);
+      return i < 0 ? Infinity : i;
+    };
+    return [...reds, ...objs(cards).filter((x) => !x.held && ready(x)), ...issues].sort((a, b) => position(a) - position(b));
+  }
+  globalThis.DASH_FOLLOWUPS = { place, ready, inPick, followups, readyCards, nextCards, pickRows };
 })();

@@ -98,12 +98,11 @@ def urgent(cards, live, only):
         match = re.search(r"-([0-9]+)$", dep)
         if match and (only is None or int(match[1]) in only):
             issues.add(int(match[1]))
-    if issues:
-        print(views.enc(sorted(issues)))
+    return sorted(issues)
 
 
 def redfix(cards, ended, reds, live, own):
-    mine = set(own.splitlines()).intersection(r.get("card") for r in reds)
+    mine = set(own).intersection(r.get("card") for r in reds)
     waits = [live.get(c, {}).get("mainWait") for c in mine]
     if None in waits:
         return
@@ -111,8 +110,7 @@ def redfix(cards, ended, reds, live, own):
     for red in reds:
         c = red.get("card")
         if c not in cards and c not in ended and (not mine or any(x["case"] in cases for x in red.get("cases") or [])):
-            print(red["sha"])
-            return
+            return red["sha"]
 
 
 def ovlended(cards, retried, entries, issues):
@@ -163,6 +161,49 @@ def current(folder, cache, unknown):
     return cards, lines
 
 
+def taken(cards, own):
+    return {r["lane"] for c in own for r in cards.get(c, ()) if r.get("step") == "picked" and r.get("lane") is not None}
+
+
+def priorities(cards, ended, history, old, issues, only, live, own, reds, queued, entries, maximum, offcap, others):
+    from .snapshot.upnext import expanded, landed, now_room, redtests
+    numbers = urgent(cards, live, only)
+    if numbers:
+        numbers = expanded(numbers, issues, history, old, landed(history))
+    repair = redfix(cards, ended, [r for r in reds if r.get("card") in cards] + queued, live, own)
+    return {"held": taken(cards, own), "urgent": numbers, "repair": repair, "only": only,
+            "building": len(set(own).union(others).difference(offcap)),
+            "redcards": redtests(entries, reds, own, live) if only is None and not repair else [],
+            "nowroom": now_room(cards, own, maximum)}
+
+
+def nextcards(folder, cache, cards, lines, request):
+    from .snapshot.records import landedtsv
+    from .snapshot.release import pendingreds
+    from .snapshot.upnext import check_inputs, pickanswer
+    check_inputs(request)
+    ended, archive = read(folder, cache, "ended")
+    reds = pendingreds(request["reds"], cards, ended, lambda sha: sha in request["pushed"])
+    history = landedtsv(SimpleNamespace(st=folder)) + archive + lines
+    old = read(folder, cache, "retried")[1]
+    priority = priorities(cards, ended, history, old, request["issues"], request.get("only"), request["live"],
+                          request["own"], request["reds"], reds, request["entries"], request["nowMax"],
+                          request.get("offCap", ()), request.get("others", ()))
+    return pickanswer(history, old, request, reds, priority)
+
+
+def priority(q, cards, data, arg, folder, cache):
+    if q == "urgent":
+        numbers = urgent(cards, json.loads(data), json.loads(arg))
+        if numbers:
+            print(views.enc(numbers))
+    else:
+        reds, live = json.loads(data)
+        sha = redfix(cards, read(folder, cache, "ended")[0], reds["reds"], live, arg.splitlines())
+        if sha:
+            print(sha)
+
+
 def answer(folder, cache, args, data, unknown):
     q, *a = args
     cards, lines = read(folder, cache, q) if q in SOURCES else current(folder, cache, unknown)
@@ -171,15 +212,13 @@ def answer(folder, cache, args, data, unknown):
     elif q == "filingopen":
         print(views.enc(filingopen(cards.get(a[0], ()))))
     elif q == "lanestaken":
-        print(views.enc(sorted({r["lane"] for c in a for r in cards.get(c, ())
-                                if r.get("step") == "picked" and r.get("lane") is not None})))
+        print(views.enc(sorted(taken(cards, a))))
     elif q in ("owed", "checkheld"):
         pushes(q, lines, a)
-    elif q == "urgent":
-        urgent(cards, json.loads(data), json.loads(a[0]))
-    elif q == "redfix":
-        reds, live = json.loads(data)
-        redfix(cards, read(folder, cache, "ended")[0], reds["reds"], live, a[0])
+    elif q in ("urgent", "redfix"):
+        priority(q, cards, data, a[0], folder, cache)
+    elif q == "upnext":
+        print(views.enc(nextcards(folder, cache, cards, lines, json.loads(data))))
     elif q == "ovlended":
         entries, issues = json.loads(data)
         ovlended(cards, read(folder, cache, "retried")[0], entries["cards"], issues)
@@ -198,7 +237,7 @@ def answer(folder, cache, args, data, unknown):
 
 
 ARITY = {"turncards": 0, "revive": 0, "revivefiling": 0, "filingopen": 1, "cardsother": 0, "owed": 0,
-         "checkheld": 5, "urgent": 1, "redfix": 1, "ovlended": 0, "dayspent": 3}
+         "checkheld": 5, "urgent": 1, "redfix": 1, "upnext": 0, "ovlended": 0, "dayspent": 3}
 
 
 def run(folder, args, data=b""):

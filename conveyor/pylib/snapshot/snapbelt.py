@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The belt and the queue as the snapshot gives them (the comments in lib/snapshot.sh; unserved,
 LANEUNSERVED in lib/cardlanes.sh)."""
-from . import cards
+from .. import recordserver
+from . import cards, upnext
 from .jqv import (
     alt,
     capture,
@@ -152,7 +153,7 @@ def lanekinds(c, cap0, mx):
     ls = alt(c.get("lanes"), [])
     if not isinstance(cap, (int, float)) or cap < 2 or not isinstance(ls, list):
         return []
-    return [alt(ls[n - 1] if n - 1 < len(ls) else None, []) if n <= mx else [] for n in range(1, int(cap) + 1)]
+    return upnext.lanes(c, cap0, mx)
 
 
 def unserved(c, cap0, mx, queued):
@@ -194,6 +195,25 @@ def room(s, e):
     return {"room": g(r, "reason")} if g(r, "issue") == e.get("issue") else {}
 
 
+def boardpicks(s, cs):
+    i = s.i
+    active = {x["card"]: x for x in s.c if x.get("result") == "" and g(x, "x", "after") is None}
+    others = set(i["others"])
+    own = active.keys() - others
+    offcap = {c for c, x in active.items() if x.get("offCap")}
+    pause = s.h.get("state")
+    if pause == "paused":
+        run = next((r for r in i["su"] if r.get("kind") == "release"), None)
+        pause = upnext.pickpause(s.ctl, i["rw"], run, lambda: s.h["time"][11:16])
+    repairs = i["repairs"]
+    priority = recordserver.priorities(i["pickRecords"], i["ended"], i["history"], i["old"], i["iss"],
+                                       s.h.get("only"), i["live"], own, i["reds"], repairs, i["tt"]["queued"] or [], s.h["nowMax"],
+                                       offcap, others)
+    return upnext.pickorder(i["ua"], cs or [], repairs, s.ctl, i["fu"], i["rw"], i["cap0"], i["lmax"],
+                            pause=pause if pause and pause.startswith(("paused", "stopped")) else None,
+                            **priority)
+
+
 def queue(s):
     """queue: next, order, holding, skipped and waiting (cards.queue(), cards.waitson()) with each issue's umbrella and
     who opened it, the cards with no GitHub issue (cards.queuecards()), the main-red fixes, the kinds no lane takes,
@@ -204,15 +224,32 @@ def queue(s):
     nx, ordr = i["next"], q.get("order")
     rules = alt(g(s.ctl, "rules"), {})
     cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], s.c, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"],
-                                        alt(i.get("soff"), []), alt(i.get("rp"), []), alt(i.get("unrec"), ())), i["rw"],
+                                        alt(i.get("soff"), []), alt(i.get("rp"), []), alt(i.get("unrec"), ()), i["allowed"]), i["rw"],
                           s.places, alt(i.get("fuch"), {}))
+    picks = None
+    if i["ua"] is not None and isinstance(s.ctl, dict):
+        picks = boardpicks(s, cs)
+        # A Foreman repair past the cap can start even when the release excludes its file.
+        ready = {x["id"] for x in picks["ready"]}
+        for card in cs or []:
+            if card["card"] in ready:
+                card.pop("release", None)
+        positions = {x["id"]: n for n, x in enumerate(picks["ready"] + picks["waiting"])}
+        for row in (ordr or []) + (cs or []) + (i["rq"] or []):
+            key = row.get("issue", row.get("card", row.get("sha")))
+            if key in positions:
+                row["pick"] = positions[key]
+        if ordr:
+            ordr.sort(key=lambda x: x.get("pick", len(positions)))
+        if i["ua"]:
+            nx = cards.nextup(sorted(i["ua"], key=lambda x: positions[x["number"]]), i["rw"])
     hd, sk, wt = alt(q.get("holding"), None), alt(q.get("skipped"), None), alt(q.get("waiting"), None)
     out = {"next": None if nx is None else [{**e, "parent": s.parent(e), **s.umbrella(e), **s.byof(e), **room(s, e), **s.issmeta(e)} for e in nx],
            "order": [{**e, **s.umbrella(e), **s.byof(e), **room(s, e), **s.issmeta(e)} for e in ordr] if isinstance(ordr, list) else None,
            "holding": None if hd is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in hd],
            "skipped": None if sk is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in sk],
            "waiting": None if wt is None else [{**e, **s.umbrella(e), **s.byof(e), **s.issmeta(e)} for e in wt],
-           "cards": cs, "red": i["rq"]}
+           "cards": cs, "red": i["rq"], "picks": picks}
     od = [{"id": e.get("issue"), "kind": e.get("cardKind")} for e in alt(out["order"], [])]
     rd = [{"id": e.get("sha"), "kind": "red"} for e in alt(i["rq"], [])]
     qc = [e for e in alt(cs, []) if not truth(e.get("held")) and e.get("rule") is None]

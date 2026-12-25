@@ -579,21 +579,23 @@ def relbodies(f, c):
     return out
 
 
-def redqueued(f, cards, ended, nt):
-    """redqueued(): the main-red entries no card on the belt fixes: {title, sha}. cards: the card lines; ended: the
-    ended list's text; nt: the commits the remote has (pushed(), refs/remotes/REMOTE/BRANCH)."""
-    v = readjson(f.path("MAINRED"))
-    if not isinstance(v, dict):
-        return []
-    on = {o.get("card") for o in (_obj(y) for y in cards) if isinstance(o, dict)}
-    try:
-        r = [{"title": redtitle(e), "sha": e.get("sha"), "card": e.get("card"), "pushonly": (e.get("cases") or []) == [] and not e.get("post")}
-             for e in v.get("reds") or [] if isinstance(e, dict) and ((e.get("cases") or []) != [] or e.get("push") is not None or e.get("post") is not None)
-             and (e.get("card") is None or e["card"] not in on)]
-    except (AttributeError, TypeError):
-        return []
-    at = [x["sha"] for x in r if x["pushonly"] and isinstance(x["sha"], str) and x["sha"]
-          and any(git(f, "merge-base", "--is-ancestor", x["sha"], a) is not None for a in nt)]
-    es = set(re.findall(r'^\{"card":"([^"]+)",', ended or "", re.MULTILINE))
-    return [{"title": x["title"], "sha": x["sha"]} for x in r
-            if (x["card"] is None or x["card"] not in es) and not (x["pushonly"] and x["sha"] in at)]
+def pendingreds(reds, on, ended, pushed):
+    """As in redpick, remove document cases and pushes the remote already has before choosing a repair."""
+    queued = []
+    for red in reds:
+        if red.get("card") in on or red.get("card") in ended:
+            continue
+        cases = [c for c in red.get("cases") or [] if not (c.get("file") or "").lower().endswith((".md", ".txt", ".rst"))]
+        entry = {**red, "cases": cases}
+        if entry.get("push") is not None and pushed(entry["sha"]):
+            del entry["push"]
+        if cases or entry.get("push") is not None or entry.get("post") is not None:
+            queued.append(entry)
+    return queued
+
+
+def redqueued(f, reds, on, ended, nt):
+    def pushed(sha):
+        return any(git(f, "merge-base", "--is-ancestor", sha, a) is not None for a in nt)
+
+    return [{**r, "title": redtitle(r)} for r in pendingreds(reds, on, ended, pushed)]

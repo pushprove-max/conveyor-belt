@@ -69,27 +69,12 @@
     const wants = (i) => rest.size > 0 && (!at(i).length || lend || at(i).some((k) => rest.has(k)));
     return { flow: queue.map((x) => ({ x, to: to.has(x) ? to.get(x) : runs(x.kind) ? 'wait' : 'never' })), none: IDS.filter((k) => !runs(k)), wants };
   }
-  // The queue in pick order (pick(), conveyor/lib/pick.sh; nextUp() in parts/rules-produce.js draws the same order): the
-  // ready cards with no GitHub issue go before the issues, but a pinned issue goes after the cards pinned before it.
-  // The main-red fix cards (red) go ahead of them all. While the release limit is on, a card or issue it keeps off the
-  // belt (release: the version it waits for) is not in it. The ready cards are Queue's (DASH_FOLLOWUPS.inPick,
-  // parts/app-followups.js), not held.
+  // The lane preview uses the same snapshot positions as Builds next.
   function queueNow() {
-    const order = list((ctl() || {}).order);
-    const pin = (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
-    const place = (x) => window.DASH_APP.control.place(order, x);
-    const ready = window.DASH_FOLLOWUPS.inPick(S.d.cards, order, (x) => !x.held);
-    const out = list(S.d.red).map((x) => ({ ...x, cardKind: 'red' }));
-    let k = 0;
-    const cardsTo = (lim) => { while (k < ready.length && (lim === null || place(ready[k]) < lim)) { out.push(ready[k]); k += 1; } };
     const issues = list(S.d.queue).filter((y) => !y.release);
-    issues.forEach((y, i) => {
-      if (pin(y.issue) !== Infinity) cardsTo(pin(y.issue));
-      else if (i === 0 || pin(issues[i - 1].issue) !== Infinity) cardsTo(null);
-      out.push(y);
-    });
-    cardsTo(null);
-    return out.map((x) => ({ x, kind: kindOf(x) }));
+    const reds = list(S.d.red).map((x) => ({ ...x, cardKind: 'red' }));
+    return window.DASH_FOLLOWUPS.pickRows(issues, S.d.cards, reds, list((ctl() || {}).order))
+      .map((x) => ({ x, kind: kindOf(x) }));
   }
   // What a card is called in the preview: its issue and title, the title as the Board's text (a code span for text in
   // backticks).

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The pick order (upnext(), upread(), lib/pick.sh, jq/upnext.jq): the open issues with no card, each with why it
+"""The shared pick order. upnext gives the open issues with no card, each with why it
 waits, in the order pick takes them; with all, every one of them. The dependency graph and its cycles (DEPS's graph,
 reach and cyclesof, lib/prompts.sh) and who opened an issue (OPENEDBY, lib/paths.sh) are here too."""
 import re
 import time
 
 from ..fences import Unparsed, unfenced
+from . import cards as queue
 from .benefitwait import benefitwait
 from .cards import (
     SLICE,
@@ -260,8 +261,8 @@ def rule(x, k, o):
 
 
 def upnext(issues, cards, retried, o):
-    """The pick list of the open issues. cards: the card lines (landed list, ended list and records, as health reads
-    them), retried the retried ones; o: {mode, all, ctl, sh, ow, fu, prio, area, np, guarded, nobenefit, built, now,
+    """The pick list of the open issues. cards: the landed list, ended list and full records,
+    retried the retried ones; o: {mode, all, ctl, sh, ow, fu, prio, area, np, guarded, nobenefit, built, now,
     shuts, off (optional: the landed commits main does not hold)}."""
     k = Ctx(cards, retried, issues, o["shuts"], o.get("off"))
     ctl = o["ctl"] if isinstance(o["ctl"], dict) else {}
@@ -281,7 +282,13 @@ def upnext(issues, cards, retried, o):
         x["forced"] = x["waits"] != [] and ctl.get("depGuard") is False and x.get("number") in (ctl.get("forced") or [])
         x["hold"] = x.get("number") in (ctl.get("held") or []) or ((heldnew(x, o["ow"], ctl) or filedheld(x, o["fu"])) and x.get("number") not in (ctl.get("startSeen") or []))
         x["rule"] = rule(x, k, o)
-    nm = {str(d) for x in out for d in x["waits"] if isnum(d) and d != x.get("number")}
+    only = o.get("only")
+    if only is not None:
+        allowed = expanded(only, issues, cards, retried, k.done)
+        for x in out:
+            if x["number"] not in allowed:
+                x["rule"] = "--only"
+    nm = {str(d) for x in out if x["rule"] != "--only" for d in x["waits"] if isnum(d) and d != x.get("number")}
     if o["all"] == "":
         out = [x for x in out if not x["hold"] and x["rule"] is None and (x["waits"] == [] or x["forced"]) and not x["before"]]
     order = ctl.get("order") if isinstance(ctl.get("order"), list) else None
@@ -290,3 +297,223 @@ def upnext(issues, cards, retried, o):
         i = next((j for j, y in enumerate(order) if jcmp(y, x.get("number")) == 0), None) if order is not None else None
         return [i if i is not None else len(order or []), x["later"], x["rank"], str(x.get("number")) not in nm, x.get("createdAt")]
     return sort_by(out, key)
+
+
+def expanded(numbers, issues, lines, retried=(), done=()):
+    """Follow filed chains and umbrellas. A grown slice joins an issue pick only after its parent lands."""
+    from .rellimit import grow
+    grown = [{"issue": x["issue"], "followups": x["grown"]["filed"]} for rows in (lines, retried) for x in rows
+             if x.get("issue") in done and (x.get("grown") or {}).get("filed")]
+    return grow({"issues": numbers, "cards": []}, lines + grown, issues, [], None)["issues"]
+
+
+def lanes(ctl, cap0, maximum):
+    cap = int(cap0 if ctl.get("cap") is None else ctl["cap"])
+    ls = ctl.get("lanes") or []
+    return [ls[i] or [] if cap >= 2 and i < min(maximum, len(ls)) else [] for i in range(cap)]
+
+
+def assignments(ctl, slots, held, kinds):
+    """A dedicated lane wins over an open one, then a loan. Ties go to the lowest lane number."""
+    choices = {}
+    for n, names in enumerate(slots, 1):
+        if n in held:
+            continue
+        top = next((k for k in names if k in kinds), None)
+        if names and not top and not ctl.get("laneLend"):
+            continue
+        for kind in [top] if top else kinds:
+            rank = (0 if top else 2 if names else 1, n)
+            if kind not in choices or rank < choices[kind]:
+                choices[kind] = rank
+    return {k: v[1] for k, v in choices.items()}
+
+
+REPAIR, URGENT, RED, NOW_CARD, NOW_ISSUE, NORMAL, LAST = range(7)
+
+
+def issue_reason(x, waits, release, retried):
+    if x["hold"]:
+        return "held"
+    if x["rule"]:
+        return x["rule"]
+    if waits:
+        return "dependencies"
+    if x["before"]:
+        return "visible change approval"
+    if release is not None and x["number"] not in release["issues"]:
+        return "release limit"
+    return "retried only" if retried and not x["again"] else None
+
+
+def card_reason(x, ids, release, retried):
+    if x["held"]:
+        return "held"
+    if x["rule"]:
+        return x["rule"]
+    if x["waitsFor"]:
+        return "dependencies"
+    if release is not None and not any(p in release["cards"] for p in ids):
+        return "release limit"
+    return "retried only" if retried else None
+
+
+def pickpause(ctl, release, run, clock):
+    from .healthin import quietend
+    from .rellimit import pauselift
+    if ctl.get("mode") == "stop":
+        return "stopped"
+    if ctl.get("mode") == "pause" and (not release or not pauselift(ctl, run)):
+        return "paused"
+    end = quietend(ctl, clock)
+    return f"paused by quiet hours (until {end} UTC)" if end else None
+
+
+def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urgent, repair, *,
+              only=None, retried=False, pause=None, redcards=(), nowroom=True, building):
+    """Answer one question. Lanes describe alternatives for this pick, never reservations for the next one."""
+    pins = ctl.get("order") or []
+    slots = lanes(ctl, cap0, maximum)
+    full = building >= len(slots)
+    # A lifted pause admits only ordinary picks from the release's fix list.
+    paused = ctl.get("mode") == "pause"
+    now = (ctl.get("now") or []) if not paused and slots and (not full or nowroom) else []
+    rows = []
+
+    def add(key, kind, place, first, reason, waits=()):
+        row = {"id": key, "kind": kind}
+        if reason or pause:
+            row["reason"] = reason or pause
+        if waits:
+            row["waitsFor"] = waits
+        rows.append((first, place, row))
+
+    for red in reds:
+        sha = red["sha"]
+        reason = "--only" if only is not None else "retried only" if retried else None
+        if paused:
+            reason = reason or "paused"
+        if full and sha != repair:
+            reason = reason or "no free slot"
+        add(sha, "red", -1, REPAIR if sha == repair else RED, reason)
+    for x in issues:
+        n = x["number"]
+        waits = [] if x["forced"] else x["waits"]
+        reason = issue_reason(x, waits, release, retried)
+        first = URGENT if not paused and x["again"] and n in urgent else NOW_ISSUE if n in now else NORMAL
+        add(n, queue.cardkind(x, fu), pins.index(n) if n in pins else len(pins) + 1, first, reason, waits)
+    for x in entries:
+        ids = [p for p in x["pins"] if isinstance(p, str)]
+        beyond = full and not paused and x["card"] in redcards
+        reason = card_reason(x, ids, None if beyond else release, retried)
+        place = min((pins.index(p) for p in x["pins"] if p in pins), default=len(pins))
+        first = NOW_CARD if any(p in now for p in ids) else NORMAL
+        if beyond:
+            first = REPAIR
+        add(x["card"], x["cardKind"], place, first, reason, x["waitsFor"])
+    return place_rows(rows, ctl, slots, held, full)
+
+
+def place_rows(rows, ctl, slots, held, full):
+    kinds = {r["kind"] for _, _, r in rows if "reason" not in r}
+    take = {} if full else assignments(ctl, slots, held, kinds)
+    ready, waiting = [], []
+    for first, _, row in sorted(rows, key=lambda t: t[:2]):
+        kind = row["kind"]
+        if "reason" not in row and first not in (NOW_CARD, NOW_ISSUE) and not (full and slots and first in (REPAIR, URGENT)):
+            if kind in take:
+                row["lane"] = take[kind]
+            elif not full and not any(slots):
+                pass  # A landing card can hold the last open lane without using a slot.
+            elif first == URGENT and slots:
+                first = NOW_ISSUE if row["id"] in (ctl.get("now") or []) else LAST
+            else:
+                row["reason"] = "no free slot" if full else "no free lane"
+        if "reason" in row:
+            waiting.append(row)
+        else:
+            ready.append((first, row))
+    return {"ready": [r for _, r in sorted(ready, key=lambda t: t[0])], "waiting": waiting}
+
+
+def now_room(records, own, maximum):
+    """At the cap only earlier starts beyond it for control now count against NOWMAX."""
+    return sum(any(x.get("step") == "picked" and x.get("beyond") == "control now" for x in records.get(c, ()))
+               for c in own) < maximum
+
+
+def redtests(entries, reds, own, live):
+    """Only a Foreman repair for a failing file that a running card waits on can go past the cap."""
+    waits = {c: live.get(c, {}).get("mainWait") for c in own}
+    files = {name.partition(": ")[0] for w in waits.values() if w for name in w.get("cases") or []}
+    matches = []
+    for x in entries:
+        file, title = x.get("file"), x.get("title")
+        if file and file in files and x.get("foreman") is True and isinstance(title, str) and (
+                title == f"Tests page: {file}" or re.match(r"^Fix .+ on main\b", title)):
+            matches.append(x)
+    if any(x.get("card") in waits and waits[x["card"]] is None for x in reds + matches):
+        return []
+    return [x["id"] for x in matches]
+
+
+def check_turn(o, ctl):
+    if not isinstance(o["live"], dict) or not all(isinstance(o[k], list) for k in ("reds", "own", "prio", "off", "guarded")):
+        raise TypeError("expected live records and lists of repairs, active cards, priorities, missing commits and guarded issues")
+    for key in ("own", "offCap", "others", "pushed"):
+        if key in o and (not isinstance(o[key], list) or not all(isinstance(c, str) and c for c in o[key])):
+            raise ValueError(f"{key} needs a list of ids")
+    for key in ("cap0", "lmax", "nowMax"):
+        if type(o[key]) is not int or o[key] < 1:
+            raise ValueError(f"{key} needs a positive integer")
+    if ctl.get("cap") is not None and (type(ctl["cap"]) is not int or ctl["cap"] < 0):
+        raise ValueError("cap needs a nonnegative integer")
+
+
+def check_inputs(o):
+    iss, ctl, entries, only = o["issues"], o["ctl"], o["entries"], o.get("only")
+    if not isinstance(ctl, dict) or not isinstance(iss, list) or not isinstance(entries, list):
+        raise TypeError("expected a control object and lists of issues and entries")
+    check_turn(o, ctl)
+    if only is not None and (not isinstance(only, list) or not all(type(n) is int and n > 0 for n in only)):
+        raise ValueError("--only needs issue numbers")
+    if o["mode"] not in ("", "retried") or not o["prio"]:
+        raise ValueError("invalid pick mode or priority list")
+    if any(type(x["number"]) is not int or x["number"] <= 0 for x in iss):
+        raise ValueError("expected positive issue numbers")
+    if any(not isinstance(x["id"], str) or not x["id"] or type(x.get("held", False)) is not bool for x in entries):
+        raise ValueError("expected card ids and boolean holds")
+    release = o["release"]
+    if release is not None and not all(isinstance(release[k], list) for k in ("issues", "cards")):
+        raise ValueError("release needs issue and card lists")
+
+
+def card_rows(lines):
+    # tcqueue reads one row per card. Keep the picked entry and the filed chain across subsequent steps.
+    rows = {}
+    for r in lines:
+        if r.get("step") == "push":
+            continue
+        row = rows.setdefault(r["card"], {"x": {}})
+        if r.get("step") == "picked":
+            row["name"] = r.get("noIssue")
+            row["x"]["entry"] = r.get("entry")
+        if r.get("followups"):
+            row["x"]["followups"] = r["followups"]
+        if r.get("step") != "filed":
+            row.update(r)
+    return list(rows.values())
+
+
+def pickanswer(lines, old, o, reds, priority):
+    """Record question. The caller supplies the issue read, pack, control and live inputs from this turn."""
+    from .growwaits import replaced
+    iss, ctl, entries, only = o["issues"], o["ctl"], o["entries"], o.get("only")
+    issues = upnext(iss, lines, old, {**o, "mode": "", "all": "all"})
+    allowed = expanded(only, iss, lines) if only is not None else None
+    tc = queue.tcqueue(entries, card_rows(lines), iss, o["far"], o["parents"], o["shuts"], o["fu"],
+                       ctl.get("rules"), o["prio"], filingnow(lines, readat(iss) if iss else o.get("readAt")), o["off"],
+                       replaced(lines + old, iss, o["ow"]), unrecorded(lines + old), allowed)
+    pause = pickpause(ctl, o["release"], o.get("releaseRun"), lambda: time.strftime("%H:%M", time.gmtime(o["now"])))
+    return pickorder(issues, tc, reds, ctl, o["fu"], o["release"], o["cap0"], o["lmax"],
+                     retried=o["mode"] == "retried", pause=pause, **priority)
