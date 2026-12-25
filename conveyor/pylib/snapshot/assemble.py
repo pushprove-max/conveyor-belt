@@ -56,7 +56,7 @@ from .metrics import guardwindows
 from .rellimit import held as relheld
 from .rellimit import rellimit
 from .testfiles import testowners
-from .upnext import pending, resumedsplits, upnext
+from .upnext import expanded, pending, resumedsplits, upnext
 
 USAGE = "usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>..."
 # The keys that name a path: in the daemon each is checked with its mine().
@@ -208,7 +208,7 @@ def issueinputs(iss):
     return [cards.drop(x, "readAt") for x in iss] if iss is not None else None
 
 
-def keptpicks(f, c, iss, k, ended, area, fu, builtl):
+def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
     """Keep the pick lists under the records and the live decisions that upnext and the Board lists read."""
     if iss is None:
         return None, None, None, None, None
@@ -217,19 +217,16 @@ def keptpicks(f, c, iss, k, ended, area, fu, builtl):
     if not isinstance(c, dict):
         return unread
     try:
-        o = {"mode": "", "all": "all", "ctl": c, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
+        o = {"mode": "", "all": "all", "ctl": c, "only": only, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
              "fu": fu, "prio": f.get("labels.priorities"), "area": area,
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": builtl,
              "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
-        r, old = healthrun.recs(f, k)
         path = os.path.join(f.st, "overlap-waits.json")
         if os.path.exists(path):
             cover = readjson(path)
             if not isinstance(cover, dict):
                 raise JqError(f"cannot read covering cards from {path}")
             o["cover"] = cover
-        landed = records.landedtsv(f)
-        cs = ended + landed + r
         o["off"] = parts.offlanded(f, [x["sha"] for x in cs if isinstance(x, dict) and x.get("issue") == 0
                                        and x.get("step") == "landed" and isinstance(x.get("sha"), str)])
         # Only the local hour affects survey eligibility. Hash the source lines instead of encoding every card.
@@ -427,6 +424,22 @@ def closewait(f):
     return wait + 300 if isnum(wait) else None
 
 
+def pickrecords(f, c, k, ended, only, iss, area, fu, builtl):
+    current, old = records.loads(k.cards), records.loads(k.retried)
+    landed = records.landedtsv(f)
+    history = landed + ended + current
+    ua, rw, q, nx, bl = keptpicks(f, c, iss, k, history, old, landed, area, fu, builtl, only)
+    grouped = {}
+    for row in current:
+        grouped.setdefault(row["card"], []).append(row)
+    allowed = expanded(only, iss or [], history) if only is not None else None
+    ended_ids = {x["card"] for x in ended}
+    queued = release.redqueued(f, k.reds, grouped, ended_ids, pushedto(f, c))
+    return current + old, {"pickRecords": grouped, "allowed": allowed, "history": history, "old": old, "ended": ended_ids,
+                           "ua": ua, "rw": rw, "q": q, "next": nx, "built": bl,
+                           "repairs": queued, "rq": [{"title": r["title"], "sha": r["sha"]} for r in queued]}
+
+
 def inputs(f, err):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
     page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
@@ -455,7 +468,7 @@ def inputs(f, err):
     with procs.stage("archive"):
         allrows, apushes, ajudged = rowsio.archrows(f, k.archat, cst, k.cards, rows)
     aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
-    redtitles, reds = livefiles.redtitles(f.path("MAINRED"))
+    redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
     al = rowsio.withlive(allrows, rowsio.rows(k.retried, cst), models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
     every, wait = f.tun("sample"), closewait(f)
@@ -467,7 +480,7 @@ def inputs(f, err):
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     ended = records.loads((k.ended or "").split("\n"))
-    ua, rw, q, nx, bl = keptpicks(f, c, iss, k, ended, area, fu, builtl)
+    lines, picks = pickrecords(f, c, k, ended, h["only"], iss, area, fu, builtl)
     onm, soff = parts.onmain(f, rows, ended)
     ht = int(fromdate(h["time"]))
     day, since, prev, t0d, t0w, t0p = parts.days(ht)
@@ -483,29 +496,29 @@ def inputs(f, err):
         tp = tests.parts(f, ks, c, since, defs, refs)
     rem = {x["file"] for x in (tp[0].get("files") or []) if isinstance(x, dict) and x.get("removed") is True} if isinstance(tp[0], dict) else ()
     tt = tacards(f)
-    lines = records.loads(k.cards + k.retried)  # the live and the retried card lines
     i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
+            **picks, "live": lv["live"], "others": h.pop("others"),
             "fuch": parts.fufiles(f, tt["queued"]),
             "foreman": {"delivery": wakes.status(folder, ht)},
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
             "privshut": f.o.get("privshut") or "",
-            "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
+            "prio": parts.pk(f, "labels.priorities", []), "cf": cf, "cp": cp,
             # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), each with its state
             # (filingstates()), from the card lines health read (health_() read them above): the queue's cards with no
             # GitHub issue wait on them.
             "fn": cards.filingstates(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
-            "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
+            "rb": release.relbodies(f, c),
             "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs, c, rem), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
-            "tr": parts.testrulesburst(f), "np": np_, "built": bl, "smp": k.samples, "pu": k.pushes + apushes, "every": every,
+            "tr": parts.testrulesburst(f), "np": np_, "smp": k.samples, "pu": k.pushes + apushes, "every": every,
             "t0d": t0d, "t0w": t0w, "t0p": t0p, "priced": pricedok, "m": models, "ow": parts.pk(f, "owners", []),
             "wait": wait, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
             "accts": cards.accounts(f.host), "ga": hostcli.guardaccts(host), "pla": f.text("push.landAs"),
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "sd": parts.suitedefaults(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
-            "reds": reds, "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
+            "reds": k.reds, "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
             "shots": parts.yesshots(f, k.yes), "onm": onm})
     return i, k, pr, ajudged, tp, {**suite.parts(f, k, c, pool), **bench.parts(f, host)}

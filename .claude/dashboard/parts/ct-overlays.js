@@ -117,6 +117,9 @@
   // ---- the keys (before app.js's and the shell's own: capture) ----
   const typing = (e) => Boolean(e.target && e.target.closest && e.target.closest(FIELD));
   function onKey(e) {
+    const native = document.querySelector('dialog[open]');
+    if (native && !shows(native)) return;
+    if (native && e.key !== 'Escape' && e.key !== 'Tab') return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && typeof e.key === 'string' && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); return; }
     const s = current();
     // Esc that closes an overlay goes no further: the page behind does not act on it too (a lane kind Rules holds, the
@@ -128,6 +131,9 @@
       else if (KEYS.has(e.key) && !typing(e)) e.preventDefault();
       return;
     }
+    globalShortcut(e);
+  }
+  function globalShortcut(e) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || typing(e)) return;
     const act = { '?': keys, t: () => pref('theme', 'Theme'), d: () => pref('density', 'Density') }[e.key];
     if (!act) return;
@@ -152,7 +158,7 @@
     app.drawCustomize();
     toast(`${said}: ${to[0].toUpperCase()}${to.slice(1)}`);
   }
-  // A toast at the bottom right, under the ones before it; text: a text, or a node text.fill drew; undo: its action
+  // Toasts stack on the right, at the top when the decision dock shows. text: a text, or a node text.fill drew; undo: its action
   // button callback (labelled actionLabel, default 'Undo'). It goes after TOAST_MS, or by default UNDO_MS with an action.
   function toast(text, tone = 'ok', undo = null, duration = undo ? UNDO_MS : TOAST_MS, actionLabel = 'Undo') {
     const stack = byId('toast-stack'), h = env.app.h;

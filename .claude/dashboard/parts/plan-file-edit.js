@@ -11,7 +11,7 @@
     if (res.status === 413) throw new Error('Reduce the draft to 16 MiB or less.');
     const text = await res.text();
     if (!res.ok) throw new Error(text || `The server answered ${res.status}.`);
-    dr.note = { word: 'Draft', tone: 'ok', text };
+    dr.note = { word: 'Draft', tone: 'ok', text: text.replace(' · rev ', ' · revision ') };
     dr.armed = null;
     await api.reread(repo);
   }
@@ -62,7 +62,7 @@
     modes.setAttribute('role', 'group');
     modes.setAttribute('aria-label', 'Editor mode');
     const writeBtn = button(h, 'Write', 'active', 'plan-edit-write', false, () => setSplit(false));
-    const splitBtn = button(h, 'Split Preview', '', 'plan-edit-split', false, () => setSplit(true));
+    const splitBtn = button(h, 'Split preview', '', 'plan-edit-split', false, () => setSplit(true));
     writeBtn.setAttribute('aria-pressed', 'true');
     splitBtn.setAttribute('aria-pressed', 'false');
     function setSplit(next) {
@@ -160,7 +160,7 @@
     const { fill, canEdit, fetchSource } = deps;
     const { dr, plan: p, button } = api;
     const box = h('dialog', 'modal-card plan-confirm plan-edit-modal'), head = h('div', 'plan-start-foot');
-    const heading = h('h2', 'grow', `Edit draft · rev ${p.planRev}`), error = h('div');
+    const heading = h('h2', 'grow', `Edit draft · revision ${p.planRev}`), error = h('div');
     const tools = h('div', 'plan-edit-tools');
     heading.id = 'plan-edit-heading';
     box.setAttribute('aria-labelledby', heading.id);
@@ -186,7 +186,7 @@
     openEditor(box, dismiss);
     function show(edit) {
       const state = { split: false, previews: [] };
-      heading.textContent = `Edit draft · rev ${edit.rev}`;
+      heading.textContent = `Edit draft · revision ${edit.rev}`;
       tools.replaceChildren(editModeToggle(h, button, state), closeBtn);
       box.replaceChildren(head);
       editFields(h, box, edit, state);

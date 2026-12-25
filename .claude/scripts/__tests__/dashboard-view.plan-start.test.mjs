@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule, cssAt } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -192,7 +192,7 @@ const barText = (w) => $(w, '#plan-bar').textContent;
 test('Start plan disables on a blank brief and nothing is armed or sent', async () => {
   const w = await page('?tab=plan');
   type(w, '#plan-brief', '   \n ');
-  assert.equal($(w, '#plan-start').disabled, true, 'blank brief disables Start Planning');
+  assert.equal($(w, '#plan-start').disabled, true, 'blank brief disables Start planning');
   assert.match($(w, '#plan-start').title, /Write a plan brief before starting/);
   $(w, '#plan-start').click();
   assert.ok(!$(w, '#plan-confirm'), 'no confirmation is armed');
@@ -321,12 +321,12 @@ test('an armed confirmation ends when the plan\'s planRev changes, and nothing i
   const d = full();
   const w = await page('?tab=plan', { sample: [FAILED] }, d);
   $(w, `#plan-rerun-${PLAN.id}`).click();
-  assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 1\)/);
+  assert.match(barText(w), /Confirm \(plan 0123456789ab at revision 1\)/);
   w.plansReply = () => reply([{ ...FAILED, planRev: 2 }])();
   w.clock += 31000;
   next(w, d); await settle(); await settle();
   assert.ok(!$(w, '#plan-confirm'), 'the armed confirmation is gone');
-  assert.match(barText(w), /The plan changed since you armed "Run the last turn of plan 0123456789ab again" \(now plan 0123456789ab at rev 2\)/);
+  assert.match(barText(w), /The plan changed\. Check the updated plan and confirm again\. You chose “Run the last turn of plan 0123456789ab again” \(plan 0123456789ab at revision 2\)/);
   assert.deepEqual(w.planPosts, []);
 });
 
@@ -340,7 +340,7 @@ test('Start Planning reads the plan list again and sends nothing once the rev ch
   $(w, '#plan-start').click();
   await settle(); await settle();
   assert.deepEqual(w.planPosts, []);
-  assert.match(barText(w), /The plan changed since you armed "Start a new plan on claude · claude-opus-5-5 · high" \(now plan 0123456789ab at rev 3\)/);
+  assert.match(barText(w), /The plan changed\. Check the updated plan and confirm again\. You chose “Start a new plan on claude · claude-opus-5-5 · high” \(plan 0123456789ab at revision 3\)/);
 });
 
 // Bug it catches: Run turn again offered on a plan whose last turn has its answer, which `plan resume` refuses.
@@ -479,7 +479,7 @@ test('retry opens a dialog instead of an off-screen section and dismissal restor
     const dialog = $(w, 'dialog.plan-confirm');
     assert.ok(dialog?.open);
     assert.equal(w.document.activeElement, $(w, '#plan-confirm'));
-    assert.match(dialog.textContent, /sample.*0123456789ab at rev 1.*Final cost unknown.*\$0\.12.*\$5\.00/);
+    assert.match(dialog.textContent, /sample.*0123456789ab at revision 1.*Final cost unknown.*\$0\.12.*\$5\.00/);
     if (label === 'Escape') dialog.dispatchEvent(new w.Event('cancel', { cancelable: true }));
     else if (label === 'backdrop') dialog.dispatchEvent(new w.MouseEvent('click', { clientX: 10 }));
     else [...dialog.querySelectorAll('button')].find((b) => b.textContent === label).click();
@@ -546,11 +546,11 @@ test('Refine posts the reselected issue number after refresh, switching issues a
   const w = await started();
   const click = (text) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === text).click();
   w.issues = [];
-  click('Load GitHub Issue');
+  click('Load GitHub issue');
   await settle();
   assert.match($(w, '#gh-list').textContent, /No open issues/);
   w.issues = ISSUES;
-  click('Refresh Issues');
+  click('Refresh issues');
   await settle();
   const first = '#3341 area:board P1 Board: Surface stalled release checks in a digest strip';
   click(first);
@@ -636,7 +636,7 @@ test('typing in issue search filters immediately and clearing it restores all op
   const w = await page('?tab=plan');
   $(w, '#plan-src-issue').click();
   await settle();
-  assert.equal($(w, '#plan-start').textContent, 'Load & Refine Issue → Paid run');
+  assert.equal($(w, '#plan-start').textContent, 'Load & refine issue → Paid run');
   assert.ok($(w, '#plan-start').disabled);
   type(w, '#gh-search', 'batch');
   assert.equal($(w, '[data-gh="3341"]'), null);
@@ -701,6 +701,13 @@ test('document paste attaches image items once on All Plans and leaves text and 
   assert.equal(paste([item], [file]), true);
   await settle(); await settle(); await settle();
   assert.equal(w.document.querySelectorAll('.plan-thumb img').length, 2);
+  // jsdom has no layout. Check that the small remove button and Brief get the phone rules.
+  const style = w.document.createElement('style');
+  style.textContent = cssAt(700);
+  w.document.head.append(style);
+  const remove = w.getComputedStyle($(w, '.shot-remove'));
+  assert.deepEqual([remove.minWidth, remove.minHeight], ['44px', '44px']);
+  assert.equal(w.getComputedStyle($(w, '#plan-brief')).fontSize, '16px');
   $(w, '.saved-card .btn-primary').click();
   assert.equal(paste([item]), false);
 });
@@ -709,17 +716,17 @@ test('Start Planning sends pasted and dropped images in order and leaves out the
   const w = await started();
   $(w, '#plan-back').click();
   const click = (label) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === label).click();
-  click('New Idea');
-  click('Load GitHub Issue');
+  click('New idea');
+  click('Load GitHub issue');
   assert.ok($(w, '#composer-issue-pane'));
-  click('New Idea');
+  click('New idea');
   assert.equal($(w, '#composer-issue-pane'), null);
   type(w, '#plan-brief', 'Show the queue');
   const file = (name) => new w.File([name], name, { type: 'image/png' });
   const input = $(w, '.shot-bar input');
   let opened = false;
   input.addEventListener('click', () => { opened = true; });
-  click('+ Attach Image');
+  click('+ Attach image');
   assert.ok(opened);
   Object.defineProperty(input, 'files', { value: [file('remove.png')] });
   input.dispatchEvent(new w.Event('change'));
@@ -747,7 +754,7 @@ test('Start Planning sends pasted and dropped images in order and leaves out the
   assert.equal($(w, '#shot-compare img').alt, 'paste.png');
   $(w, '#shot-compare button').click();
   assert.equal(w.document.activeElement, $(w, '.shot-thumb'));
-  click('Start Planning → Paid run');
+  click('Start planning → Paid run');
   await settle(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: 'api/plans', body: {
     repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Show the queue',
@@ -903,18 +910,18 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   };
   deliver(w, full());
   await settle(); await settle();
-  assert.equal($(w, '#plan-brief').getAttribute('aria-label'), 'Plan brief');
+  assert.equal($(w, '#plan-brief').labels[0].textContent, 'Brief');
   assert.match($(w, '#plan-brief').placeholder, /plan brief/i);
   const composer = () => $(w, '#plan-brief').closest('details');
   assert.equal(composer().open, false, 'an empty composer must not push saved plans down');
   $(w, '#plan-new').click();
   assert.equal(composer().open, true);
-  assert.equal($(w, '#plan-start').disabled, true, 'Start Planning disabled while New Idea brief is blank');
+  assert.equal($(w, '#plan-start').disabled, true, 'Start planning disabled while New idea brief is blank');
   assert.match($(w, '#plan-start').title, /plan brief/i);
   type(w, '#plan-brief', '   \n ');
-  assert.equal($(w, '#plan-start').disabled, true, 'whitespace-only brief keeps Start Planning disabled');
+  assert.equal($(w, '#plan-start').disabled, true, 'whitespace-only brief keeps Start planning disabled');
   type(w, '#plan-brief', 'Unify empty states');
-  assert.equal($(w, '#plan-start').disabled, false, 'typing a brief enables Start Planning');
+  assert.equal($(w, '#plan-start').disabled, false, 'typing a brief enables Start planning');
   const cardActs = [...$(w, '.saved-card .card-icon-acts').querySelectorAll('button')].map((b) => b.textContent);
   assert.deepEqual(cardActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
   $(w, `#plan-resume-${PLAN.id}`).click();
@@ -1135,7 +1142,7 @@ test('empty-brief validation highlights #plan-brief and shows an inline error ne
   // Untouched fresh brief has no error highlight yet.
   assert.equal(brief().classList.contains('is-invalid'), false);
   assert.equal(err().hidden, true);
-  assert.equal(err().nextElementSibling, start(), 'inline error sits directly next to Start Planning ->');
+  assert.equal(err().nextElementSibling, start(), 'inline error sits directly next to Start planning ->');
   // Typing whitespace highlights #plan-brief and shows the inline error while keeping Start Planning disabled.
   type(w, '#plan-brief', '   \n ');
   assert.equal(start().disabled, true);
@@ -1286,9 +1293,9 @@ test('all paid Plan buttons render .cost-hint with runUsd or Paid run, drop stal
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${undrafted.id}`).click();
   $(w, '#plan-dec-2').click();
-  assert.equal(hint('#plan-dec-next')?.textContent, '~$0.08', 'Draft Plan -> shows estimated run cost');
+  assert.equal(hint('#plan-dec-next')?.textContent, '~$0.08', 'Draft plan -> shows estimated run cost');
   choose(w, '#plan-planner-effort', 'medium');
-  assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft Plan -> drops stale runUsd after reseat');
+  assert.equal(hint('#plan-dec-next')?.textContent, 'Paid run', 'Draft plan -> drops stale runUsd after reseat');
   // Retry last turn in #plan-bar (resumable plan) shows ~$0.08 and drops stale runUsd after reseat.
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${resumable.id}`).click();
@@ -1478,7 +1485,7 @@ test('loaded GitHub issue body renders formatted Markdown safely in #gh-sel-body
     ].join('\n'),
   }];
   const click = (text) => [...w.document.querySelectorAll('.composer-card button')].find((b) => b.textContent === text).click();
-  click('Load GitHub Issue');
+  click('Load GitHub issue');
   await settle();
   click('#4100 area:board Render issue Markdown');
   const body = $(w, '#gh-sel-body');

@@ -46,7 +46,7 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   const brief = $(w, '#plan-brief');
   brief.value = 'Add a retry list';
   brief.dispatchEvent(new w.Event('input', { bubbles: true }));
-  assert.equal($(w, '#plan-start').textContent, 'Start Planning → Paid run');
+  assert.equal($(w, '#plan-start').textContent, 'Start planning → Paid run');
   assert.match($(w, '.composer-foot').textContent, /claude-opus-5-5 \(medium\)/);
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-start').click();
@@ -156,7 +156,7 @@ test('All Plans keeps the decision count, Planner menus follow the roster and St
   const p = { ...RUNNING, decisions, cli: 'codex', model: 'gpt-6.1-sol', effort: 'low' };
   const w = await onPlan([p]);
   const tabs = () => Array.from(w.document.querySelectorAll('.subtabs button'));
-  assert.deepEqual(tabs().map((b) => b.textContent), ['1. Brief', '2. Decisions (4/5)', '3. Draft & Review', '4. Preflight & File']);
+  assert.deepEqual(tabs().map((b) => b.textContent), ['1. Brief', '2. Decisions (4/5)', '3. Draft & review', '4. Preflight & file']);
   assert.equal(tabs()[3].disabled, true);
   tabs()[0].click();
   assert.ok($(w, '.plan-resume'));
@@ -496,14 +496,14 @@ test('All Plans keeps phone padding and Decisions highlights the saved column an
 const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
   { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
 
-test('long names and four choices wrap without losing the comparison, note or return path on refresh', async () => {
+test('long names and four choices keep the active decision, comparison scroll, note and return path on redraw', async () => {
   const options = [
     { id: 'A', name: 'Above the list', summary: 'The active filter stays visible.', cons: 'Uses one row.' },
     { id: 'B', name: 'In a menu', summary: 'Leaves room for more cards.', cons: 'A filter can be easy to miss.' },
     { id: 'C', name: 'Beside the count', summary: 'Shows why the count changed.', cons: 'Wraps on a phone.' },
     { id: 'D', name: 'Below the list', summary: 'Keeps the header short.', cons: 'Needs a scroll.' },
   ];
-  const second = { id: 'D2', title: 'Where should Clear filter go?', chosen: 'B', options, comparison: [['Tradeoff', ...options.map((o) => o.cons)]] };
+  const second = { id: 'D2', title: 'Where should the Clear filter button go?', chosen: 'B', options, comparison: [['Tradeoff', ...options.map((o) => o.cons)]] };
   const p = { ...PLAN, name: 'W'.repeat(80), saved: { ...SAVED, decision: true }, decisionNames: ['D1', 'D2'],
     decisions: [{ ...DECIDED.decisions[0], id: 'D1' }, second] };
   const w = await onPlan([p], TALK), style = w.document.createElement('style'), fetch = w.fetch;
@@ -545,12 +545,32 @@ test('long names and four choices wrap without losing the comparison, note or re
     $(w, '#plan-stage-2').click();
     assert.equal($(w, '.plan-head .plan-title').textContent, p.name);
     assert.equal(css('.plan-head .plan-title').overflowWrap, 'anywhere');
-    if (width < 960) assert.equal(css('#plan-back').minHeight, '44px');
-    click('#plan-dec-1', '✓ Store');
+    if (width < 960) {
+      assert.equal(css('#plan-back').minHeight, '44px');
+      assert.equal(css('#plan-dec-custom').fontSize, '16px');
+      assert.equal(css('.qp-btn').minWidth, '44px');
+      assert.equal(css('.qp-btn').minHeight, '44px');
+    }
+    assert.equal(css('.plan-dec-rail').flexWrap, 'nowrap');
+    assert.equal(css('.plan-dec-rail').overflowX, 'auto');
+    assert.equal(css('#plan-dec-2').whiteSpace, 'nowrap');
+    assert.equal(css('.plan-dec-row > span:last-child').textOverflow, 'ellipsis');
+    click('#plan-dec-1', '#1 ✓ Store');
     assert.equal($(w, '#plan-question').textContent, 'Store');
-    click('#plan-dec-2', `✓ ${second.title}`);
+    // jsdom has no layout. Place the second pill beyond the right edge of the new rail.
+    const rect = w.Element.prototype.getBoundingClientRect;
+    w.Element.prototype.getBoundingClientRect = function () {
+      if (this.matches('.plan-dec-rail')) return { left: 0, width: 300 };
+      if (this.id === 'plan-dec-2') return { left: 320 - this.parentElement.scrollLeft, width: 200 };
+      return rect.call(this);
+    };
+    try { click('#plan-dec-2', `#2 ✓ ${second.title}`); }
+    finally { w.Element.prototype.getBoundingClientRect = rect; }
+    assert.equal($(w, '.plan-dec-rail').scrollLeft, 270, 'the new rail centers the active decision');
     assert.equal($(w, '#plan-question').textContent, second.title);
+    $(w, '.compare-wrap').scrollLeft = 35;
     await pick(`#plan-opt-${choice}`, labels[options.findIndex((o) => o.id === choice)]);
+    assert.equal($(w, '.compare-wrap').scrollLeft, 35, 'picking another option keeps the comparison in view');
     assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (b) => b.textContent.trim()),
       labels.map((label, i) => options[i].id === choice ? label.replace(options[i].name, options[i].name + ' Chosen') : label));
     assert.equal(css('.opt-card').whiteSpace, 'normal');
@@ -560,6 +580,7 @@ test('long names and four choices wrap without losing the comparison, note or re
   const comparison = () => $(w, '.compare-wrap');
   assert.match(comparison().textContent, /Wraps on a phone\./);
   comparison().scrollLeft = 35;
+  click('#plan-customize', 'Customize ▾');
   const note = $(w, '#plan-dec-custom');
   note.focus(); note.value = 'Keep it visible.'; note.setSelectionRange(2, 6);
   note.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -572,7 +593,7 @@ test('long names and four choices wrap without losing the comparison, note or re
   assert.match($(w, 'dialog.plan-confirm').textContent, /Option C, changed: Keep it visible/);
   click('#plan-cancel', 'Cancel');
   assert.equal(w.document.activeElement.id, 'plan-send-choices');
-  click('#plan-document', '3. Draft & Review');
+  click('#plan-document', '3. Draft & review');
   assert.ok($(w, '#plan-document-view'));
   $(w, '#plan-stage-2').click();
   await pick('#plan-clear', 'Clear pick');
@@ -722,7 +743,7 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
   w.listNow = [{ ...p, planRev: 8 }];
   advance(w, 30000); await settle(); await settle();
   click('plan-delete-' + p.id);
-  assert.match($(w, 'dialog').textContent, /rev 8.*No automatic purge/);
+  assert.match($(w, 'dialog').textContent, /revision 8.*No automatic purge/);
   assert.equal($(w, '#plan-confirm-trash').textContent, 'Move to Trash');
   click('plan-confirm-trash'); await settle(); await settle();
   assert.match(w.plansAsks.at(-1), /&includeTrash=1/);
@@ -794,14 +815,14 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
       w.listNow = w.listNow.filter((x) => x.id !== p.id);
       if (act !== 'purge') w.listNow.push(current);
     }
-    click(label, label === 'Undo' ? '.toast-stack' : label === 'Save Changes' ? '.edit-form'
+    click(label, label === 'Undo' ? '.toast-stack' : label === 'Save changes' ? '.edit-form'
       : act === 'purge' ? 'dialog' : card);
     await settle(); await settle();
     assert.deepEqual(posts.splice(0), [['POST', `api/plans/${p.id}/${act}`, { repo: 'sample', rev, ...body }]], label);
     assert.equal(reads(w), before + 1, label);
     assert.match(w.plansAsks.at(-1), /includeTrash=1/);
   };
-  await write('Save Changes', 'rename', fields, fields);
+  await write('Save changes', 'rename', fields, fields);
   assert.equal($(w, card + ' p').textContent, fields.description);
   await write('Duplicate', 'copy', {}, { name: 'Release (Copy)' });
   assert.equal($(w, '#plan-title-dddddddddddd').textContent, 'Release (Copy)');
@@ -826,7 +847,7 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
   // Opening or dismissing Delete Forever must never send a request.
   const before = reads(w);
   for (const dismiss of ['Cancel', 'Escape']) {
-    click('Delete Forever', card);
+    click('Delete forever', card);
     const dialog = $(w, 'dialog');
     assert.equal(dialog.querySelector('strong').textContent, fields.name);
     assert.match(dialog.textContent, /saved drafts and its screenshots will be permanently deleted/);
@@ -838,8 +859,8 @@ test('Saved Plans rereads after each lifecycle POST and Undo uses the changed re
     assert.deepEqual(posts, [], dismiss);
     assert.equal(reads(w), before, dismiss);
   }
-  click('Delete Forever', card);
-  await write('Delete Forever', 'purge', {});
+  click('Delete forever', card);
+  await write('Delete forever', 'purge', {});
   assert.equal($(w, `#plan-restore-${p.id}`), null);
   click('Active (3)');
   click('Open →', '.saved-card:has(#plan-title-dddddddddddd)');
@@ -884,12 +905,12 @@ test('stage 2 shows the category chip, revisit and open rows, the cost of More o
   $(w, '#plan-stage-2').click(); await settle();
   const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail button'), (li) => li.textContent);
   assert.deepEqual(Array.from(sec.querySelectorAll('.cat-pill'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
-  assert.deepEqual(rows, ['! revisit Store', '2 Pager']);
+  assert.deepEqual(rows, ['#1 ! revisit Store', '#2 Pager']);
   assert.equal($(w, '#plan-more').title, 'Generate 4 more options with the planner (paid run, ~$0.08)', 'the mean of runs of 0.06 and 0.10');
   $(w, '#plan-dec-2').click();
   assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.cat-pill'), (c) => c.textContent), ['Layout']);
   $(w, '#plan-more').click();
-  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 4 more visual options of D-02/);
+  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at revision 1\):Ask the planner for 4 more visual options of D-02/);
   $(w, '#plan-cancel').click();
 });
 
@@ -1029,7 +1050,7 @@ test('final decision Draft Plan confirms with reseated seat, budget and unsent n
     return Promise.resolve({ ok: true, status: 202, text: async () => `{"plan":"${base.id}","run":2,"runId":"${base.id}.2"}` });
   };
   $(w, '#plan-dec-2').click();
-  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan → Paid run');
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft plan → Paid run');
   // Type an unsent custom note on D-02 and reseat the planner effort to medium.
   const note = $(w, '#plan-dec-custom');
   note.value = 'Keep cards compact';
@@ -1039,7 +1060,7 @@ test('final decision Draft Plan confirms with reseated seat, budget and unsent n
   effort.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-dec-next').click();
   await settle();
-  assert.deepEqual(posts, [], 'clicking Draft Plan on the last decision never posts without confirmation');
+  assert.deepEqual(posts, [], 'clicking Draft plan on the last decision never posts without confirmation');
   const dialog = $(w, 'dialog.plan-confirm');
   assert.ok(dialog, 'confirmation dialog opens on the Plan tab');
   assert.match(dialog.textContent, /claude · claude-opus-5-5 · medium/, 'confirmation shows the reseated seat');
@@ -1069,14 +1090,14 @@ test('final decision Draft Plan confirms with reseated seat, budget and unsent n
   posts.length = 0;
   $(w, '#plan-stage-2').click();
   $(w, '#plan-dec-2').click();
-  assert.equal($(w, '#plan-dec-next').textContent, 'View Plan →', 'already-drafted plan shows View Plan navigation');
+  assert.equal($(w, '#plan-dec-next').textContent, 'View plan →', 'already-drafted plan shows View plan navigation');
   $(w, '#plan-apply').click();
   $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.equal($(w, '#plan-dec-custom').value, '', 'confirmed Apply clears the sent note');
   $(w, '#plan-dec-next').click();
   await settle();
-  assert.equal($(w, 'dialog.plan-confirm'), null, 'View Plan on an already-drafted plan navigates without arming');
+  assert.equal($(w, 'dialog.plan-confirm'), null, 'View plan on an already-drafted plan navigates without arming');
   $(w, '#plan-rv-draft').click();
   assert.doesNotMatch($(w, 'dialog.plan-confirm').textContent, /unsent note/i, 'sent note no longer warns');
   $(w, '#plan-cancel').click();
@@ -1292,10 +1313,10 @@ test('optimistic pick highlights option card and quick-pick immediately before /
 
   // Quick-pick on an undecided decision highlights immediately, turns Next Decision green, and persists after reread.
   $(w, '#plan-dec-2').click();
-  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next Decision starts neutral on unpicked decision');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next decision starts neutral on unpicked decision');
   $(w, '#quick-A').click();
   assert.ok($(w, '#plan-opt-A').closest('.opt-card').classList.contains('chosen'), 'quick-pick highlights card immediately');
-  assert.equal($(w, '#plan-dec-next').className, 'btn btn-ok btn-sm', 'Next Decision turns green optimistically');
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-ok btn-sm', 'Next decision turns green optimistically');
   finishPick(true, 200, 'ok', () => {
     w.listNow = [{ ...p, planRev: 2, decisions: [decisions[0], { ...decisions[1], chosen: 'A' }] }];
   });
@@ -1333,10 +1354,17 @@ test('Decisions dock clarifies controls, supports Previous navigation, and allow
   assert.doesNotMatch($(w, '#plan-dec-custom').placeholder, /Snooze 1 hour/i, 'hardcoded Snooze placeholder is gone');
   assert.equal($(w, '#plan-dec-prev').textContent, '← Previous');
   assert.equal($(w, '#plan-dec-prev').disabled, true, 'Previous is disabled on Decision 1');
-  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next Decision is neutral while unpicked');
-  assert.match($(w, '#plan-apply').title, /tweak this decision.*with or without a pick/i);
-  assert.ok($(w, '#plan-more').classList.contains('btn-cost'), '+ 4 More shows cost cue');
-  assert.match($(w, '.plan-dec-dock-help').textContent, /Apply.*tweak this decision.*\+ 4 More/i);
+  assert.equal($(w, '#plan-dec-next').className, 'btn btn-sm', 'Next decision is neutral while unpicked');
+  assert.match($(w, '#plan-apply').title, /with or without a choice.*paid run/i);
+  assert.ok($(w, '#plan-more').classList.contains('btn-cost'), 'Get 4 more options shows cost cue');
+  assert.match($(w, '.plan-dec-dock-help').textContent, /Send note.*change this decision.*Get 4 more options/i);
+  const toggle = $(w, '#plan-customize'), panel = w.document.getElementById(toggle.getAttribute('aria-controls'));
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.ok(panel.hidden && panel.contains($(w, '#plan-dec-custom')) && panel.contains($(w, '#plan-apply')) && panel.contains($(w, '#plan-more')));
+  toggle.click();
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(panel.hidden, false);
+  assert.equal($(w, '#plan-dec-custom').labels[0].textContent, 'Change this decision');
   assert.match($(w, '.plan-dec-send-note').textContent, /follow-up questions before drafting/i);
   assert.match($(w, '#plan-send-choices').title, /follow-up questions before drafting/i);
 
@@ -1411,7 +1439,7 @@ test('Pick all Recommended saves recommended options on undecided decisions sequ
     return baseFetch(url, opt);
   };
 
-  assert.equal($(w, '#plan-pick-recommended').textContent, 'Pick all Recommended');
+  assert.equal($(w, '#plan-pick-recommended').textContent, 'Pick all recommended');
   $(w, '#plan-pick-recommended').click();
   await settle(); await settle(); await settle(); await settle();
   assert.deepEqual(posts, [['d1', 'A', 1], ['d4', 'B', 2]], 'only undecided decisions with recommended option are picked with sequential revs');
@@ -1647,6 +1675,12 @@ test('Decisions support Cmd/Ctrl+Enter customize, guarded ArrowLeft/ArrowRight s
   assert.equal(cmdApply.defaultPrevented, true);
   assert.ok($(w, 'dialog.plan-confirm[open]'), 'Cmd+Enter on customize input arms Apply confirmation dialog');
 
+  // Number and dock shortcuts used to act behind native confirmation dialogs.
+  for (const key of ['1', 'n', '?']) {
+    const event = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    $(w, '#plan-confirm').dispatchEvent(event);
+    assert.equal(event.defaultPrevented, false, key);
+  }
   // While an open <dialog> is active, ArrowLeft/ArrowRight and Alt+1 must not fire.
   w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
   w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: '¡', code: 'Digit1', altKey: true, bubbles: true, cancelable: true }));
@@ -1794,7 +1828,7 @@ test('run completion fires toast with Open action and opt-in browser Notificatio
   openBtn.click();
   await settle(); await settle();
   assert.equal(w.document.documentElement.dataset.ctDest, 'plan');
-  assert.ok($(w, '#plan-document-view'), 'Open jumps to 3. Draft & Review for a finished draft');
+  assert.ok($(w, '#plan-document-view'), 'Open jumps to 3. Draft & review for a finished draft');
 
   // Plans list (unopened plan, so readLog does not follow it): switching to Live, hiding and showing the browser tab
   // must restart the list poll so the completion toast still fires when the plan later ends.
@@ -2030,7 +2064,7 @@ test('plan header shows the plan project chip before the plan id on every stage'
   $(w, `#plan-resume-${plan.id}`).click();
   await settle(); await settle();
 
-  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & review'], ['#plan-file-step', '4. Preflight & file']]) {
     $(w, sel).click();
     await settle();
     const head = $(w, '.plan-head');
@@ -2078,7 +2112,7 @@ test('plan header marks a plan whose project is no longer in the host file as no
   next(w, stale);
   await settle(); await settle();
 
-  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & Review'], ['#plan-file-step', '4. Preflight & File']]) {
+  for (const [sel, stage] of [['#plan-stage-2', '2. Decisions'], ['#plan-document', '3. Draft & review'], ['#plan-file-step', '4. Preflight & file']]) {
     $(w, sel).click();
     await settle();
     const proj = $(w, '.plan-head .plan-project-chip');
@@ -2330,7 +2364,7 @@ test('Plan paint() structural redraws preserve window.scrollX/Y on Brief, Draft,
     w.plansReply = reply([{ ...plan, planRev: 2 }]);
     advance(w, 30000);
     await settle(); await settle();
-    assertRestored('Draft & Review');
+    assertRestored('Draft & review');
 
     // Switch to Preflight & File; trigger a structural redraw via planRev bump.
     clampOnReplace = false;
@@ -2340,7 +2374,7 @@ test('Plan paint() structural redraws preserve window.scrollX/Y on Brief, Draft,
     w.plansReply = reply([{ ...plan, planRev: 3 }]);
     advance(w, 30000);
     await settle(); await settle();
-    assertRestored('Preflight & File');
+    assertRestored('Preflight & file');
 
     // On-screen fresh error banner keeps restored scroll and does not call scrollIntoView.
     sx = 8; sy = 360; calls.length = 0; clamped = 0; intoView.length = 0;

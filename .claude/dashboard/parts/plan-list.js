@@ -15,7 +15,7 @@
     root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-move-"], [id^="plan-copy-"], [id^="plan-archive-"], [id^="plan-unarchive-"], [id^="plan-delete-"],
       #plan-start, #plan-budget-edit, #plan-budget-continue, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom, .plan-stage button:disabled:not(#plan-md-copy):not(#plan-md-download)`).forEach((b) => {
       b.disabled = true;
-      b.title = 'A run of this plan is in flight';
+      b.title = 'This plan is running.';
     });
   }
   function lock(studio, h, r, api) {
@@ -114,7 +114,9 @@
   }
   function editForm(h, api, p, edit, off, cancel, save) {
     const form = h('div', 'edit-form'), buttons = h('div', 'plan-name-actions');
-    form.append(h('strong', null, 'Editing Plan'));
+    const heading = h('strong', null, 'Edit plan');
+    heading.id = `plan-title-${p.id}`;
+    form.append(heading);
     for (const [key, label] of [['name', 'Plan title'], ['description', 'Plan description']]) {
       const field = h(key === 'name' ? 'input' : 'textarea', 'field');
       field.id = `plan-${key}-${p.id}`;
@@ -126,13 +128,24 @@
       form.append(field);
     }
     buttons.append(api.button(h, 'Cancel', 'btn btn-xs', `plan-cancel-${p.id}`, edit.saving, cancel),
-      api.button(h, 'Save Changes', 'btn btn-xs btn-primary', `plan-save-${p.id}`, off, save));
+      api.button(h, 'Save changes', 'btn btn-xs btn-primary', `plan-save-${p.id}`, off, save));
     form.append(buttons);
     if (edit.rev !== p.planRev) form.append(h('p', 'board-danger', 'This plan changed. Cancel and edit the latest version.'));
     return form;
   }
-  function planRow(h, ctx, api, { p, title, badge, spend, seat, shots, tone, label, when, locked }, state, change, blocked) {
+  function planHead(h, ctx, { p, title, badge, tone }) {
+    const head = h('div', 'saved-card-head'), info = h('div', 'plan-list-info');
+    const name = h('strong', 'plan-title');
+    name.id = `plan-title-${p.id}`;
+    info.append(ctx.text.fill(name, title, '', new Set(), 'title'));
+    if (p.issueNum) info.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
+    head.append(info, ctx.chip(badge, tone));
+    return head;
+  }
+  function planRow(h, ctx, api, item, state, change, blocked) {
+    const { p, title, spend, seat, shots, label, when, locked } = item;
     const row = h('article', 'plan-resume-row saved-card' + (p.archivedAt && !p.deletedAt ? ' archived' : ''));
+    row.setAttribute('aria-labelledby', `plan-title-${p.id}`);
     row.classList.toggle('is-selected', p.id === api.selected);
     const off = blocked || locked;
     const edit = state.edits.get(p.id);
@@ -144,13 +157,7 @@
       }, () => change(p, 'rename', { name: edit.name, description: edit.description })));
       return row;
     }
-    const head = h('div', 'saved-card-head'), info = h('div', 'plan-list-info');
-    const name = h('strong', 'plan-title');
-    name.id = `plan-title-${p.id}`;
-    info.append(ctx.text.fill(name, title, '', new Set(), 'title'));
-    if (p.issueNum) info.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
-    head.append(info, ctx.chip(badge, tone));
-    row.append(head);
+    row.append(planHead(h, ctx, item));
     if (typeof p.description === 'string' && p.description) row.append(ctx.text.fill(h('p'), p.description, '', new Set(), 'reason'));
     const meta = h('div', 'saved-card-meta'), foot = h('div', 'saved-card-foot'), acts = h('div', 'card-icon-acts');
     meta.append(label, ctx.since(when, ' ago'));
@@ -165,7 +172,7 @@
     };
     if (p.deletedAt) {
       action('restore', 'Restore');
-      action('purge', 'Delete Forever', (event) => confirmPurge(h, ctx, api, event.currentTarget, title, () => change(p, 'purge')));
+      action('purge', 'Delete forever', (event) => confirmPurge(h, ctx, api, event.currentTarget, title, () => change(p, 'purge')));
     } else {
       action('edit', 'Rename', () => {
         state.edits.set(p.id, { rev: p.planRev, name: title, description: p.description || '' });
@@ -372,7 +379,7 @@
     head.append(heading, dismiss);
     actions.append(cancel, save);
     dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_ACTIONS.titleOf(p), '', new Set(), 'title'),
-      h('small', 'board-from', `${repo} · ${p.id} · rev ${p.planRev}`));
+      h('small', 'board-from', `${repo} · ${p.id} · revision ${p.planRev}`));
     if (named) dialog.append(label);
     dialog.append(h('div', remove ? 'plan-bar plan-delete-info' : 'plan-bar plan-name-info',
       copy ? 'Copy the conversation, picks and mockups. Start at $0 with the same cap. Drafts, reviews and issues stay here.'
@@ -429,7 +436,7 @@
     const info = h('div', 'plan-bar plan-delete-info');
     info.append(ctx.text.fill(h('strong'), title, '', new Set(), 'title'),
       h('p', null, 'This plan, its saved drafts and its screenshots will be permanently deleted. You cannot undo this.'));
-    trashDialog(h, ctx, api, from, 'purge', 'Delete Forever', info, ({ close }) => {
+    trashDialog(h, ctx, api, from, 'purge', 'Delete forever', info, ({ close }) => {
       close();
       purge();
     });
@@ -522,7 +529,7 @@
     head.append(heading, dismiss);
     acts.append(cancel, save);
     dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_ACTIONS.titleOf(p), '', new Set(), 'title'),
-      h('small', 'board-from', `${api.repo} · ${p.id} · rev ${p.planRev}`), label,
+      h('small', 'board-from', `${api.repo} · ${p.id} · revision ${p.planRev}`), label,
       h('div', 'plan-bar plan-name-info', 'Move this plan and its messages, decisions, mockups, and reviews to the selected project.'),
       acts, error);
     document.body.append(dialog);

@@ -35,8 +35,8 @@ const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.reso
 const type = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
 
 // Bug it catches (#3609 D1): Plan subbar showed only 3 unnumbered tabs without a 4-step workflow progression,
-// labeled open archived plans as "Active:", or kept "Start Planning" in the composer note in Load GitHub Issue mode.
-test('Plan subbar renders 4 workflow steps with open/archived breadcrumb and mode-aware composer note', async () => {
+// mislabeled archived plans, or implied that starting a plan changes GitHub.
+test('Plan shows four steps, names saved cards and explains GitHub confirmation for both sources', async () => {
   const drafted = {
     ...PLAN,
     id: 'fedcba987654',
@@ -56,21 +56,22 @@ test('Plan subbar renders 4 workflow steps with open/archived breadcrumb and mod
   const expectNote = () => $(w, '#plan-composer-expect');
   $(w, '#plan-new').click();
   assert.ok(expectNote(), 'composer workflow note is drawn');
-  assert.match(expectNote().textContent, /^Start Planning reads the repo, proposes visual decisions, and drafts issues\. Nothing writes to GitHub until you click File\.$/);
-  // Load GitHub Issue mode updates the composer note to match the visible action button.
+  const notice = 'Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue.';
+  assert.equal(expectNote().textContent, notice);
+  // The GitHub confirmation applies to both sources, even after picking an issue.
   $(w, '#plan-src-issue').click();
   await settle();
-  assert.match(expectNote().textContent, /^Load & Refine Issue reads the repo.*Nothing writes to GitHub until you click File\.$/);
+  assert.equal(expectNote().textContent, notice);
   $(w, '#gh-3341').click();
-  assert.match(expectNote().textContent, /^Refine #3341 reads the repo.*Nothing writes to GitHub until you click File\.$/);
+  assert.equal(expectNote().textContent, notice);
   const stepLabels = () => [...w.document.querySelectorAll('.subtabs button')].map((b) => b.textContent);
-  assert.deepEqual(stepLabels(), ['1. Brief', '2. Decisions (0/0)', '3. Draft & Review', '4. Preflight & File']);
+  assert.deepEqual(stepLabels(), ['1. Brief', '2. Decisions (0/0)', '3. Draft & review', '4. Preflight & file']);
   assert.equal($(w, '#plan-back').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-file-step').disabled, true, 'Step 4 stays disabled for a plan with no draft');
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Plan:');
   // Opening the drafted plan shows Open breadcrumb and enables Step 4.
   $(w, `#plan-resume-${drafted.id}`).click();
-  assert.deepEqual(stepLabels(), ['1. Brief', '2. Decisions (1/1)', '3. Draft & Review', '4. Preflight & File']);
+  assert.deepEqual(stepLabels(), ['1. Brief', '2. Decisions (1/1)', '3. Draft & review', '4. Preflight & file']);
   assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-file-step').disabled, false, 'Step 4 enables once a draft exists');
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Open:');
@@ -112,6 +113,7 @@ test('Saved Plan cards show stage badges, spend, model, non-wrapping footer rule
   style.textContent = cssAt(1280);
   w.document.head.append(style);
   const card = $(w, `.saved-card:has(#plan-title-${active.id})`);
+  assert.equal(card.getAttribute('aria-labelledby'), card.querySelector('.plan-title').id);
   const status = card.querySelector('.saved-card-head > .chip-info:not(.cat-pill)');
   assert.equal(status.textContent, 'Decisions 0/3');
   assert.equal(w.getComputedStyle(status).whiteSpace, 'normal');

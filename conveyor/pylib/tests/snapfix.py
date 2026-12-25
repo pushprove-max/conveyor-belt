@@ -158,7 +158,9 @@ SAMPLES = [{"time": "2026-11-10T00:30:00Z", "slots": 2, "cap": 2, "wait": {"3": 
 
 def inputs(cards, waits):
     """The last jq's inputs (Snap's i) of the snapshot of the cards: nothing else known, no GitHub issue but three."""
-    return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": []}, "control": {}, "all": [cards, waits], "max": 2, "lim": [],
+    return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": [], "nowMax": 3}, "control": {}, "all": [cards, waits], "max": 2, "lim": [],
+            "pickRecords": {}, "allowed": None, "reds": [], "repairs": [],
+            "history": [], "old": [], "ended": [], "live": {}, "others": [],
             "iss": [{"number": n, "title": t, "labels": [], "body": b} for n, t, b in
                     ((4, "four", "## Why\n\nThe snapshot is slow\non 500-issue repos.\n\nMore."), (5, "five", ""), (11, "eleven", None))],
             "tt": {"tac": {}, "tid": {}, "queued": None}, "pn": {"notes": [], "filed": []}, "day": "2026-11-10", "since": "2026-11-04",

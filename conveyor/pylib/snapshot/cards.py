@@ -387,7 +387,7 @@ def tcentry(x, d):
     return o
 
 
-def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=(), rp=(), unrec=()):
+def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=(), rp=(), unrec=(), allowed=None):
     """tcqueue (TCQUEUE): each card of e with no GitHub issue that waits to be picked, in record order; None for no
     record. now: filingnow() of the card lines, or filingstates() (its keys) (the rows do not keep a landed line's filing). off: the landed commits
     main does not hold (offmain(), parts.onmain()): a card landed so has not ended, as testpick() reads it. rp: the
@@ -407,7 +407,12 @@ def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=(), rp=(),
          "unrec": set(unrec)}
     have = {r.get("card") for r in rows}
     xs = [x for x in d["e"] if x.get("card") is None or x.get("card") not in have]
-    return splitwaits(xs, [tcentry(x, d) for x in xs], rows)
+    out = [tcentry(x, d) for x in xs]
+    if allowed is not None:
+        for x, item in zip(xs, out):
+            if x.get("parent") not in allowed:
+                item["rule"] = "--only"
+    return splitwaits(xs, out, rows)
 
 
 def splitwaits(xs, out, rows):

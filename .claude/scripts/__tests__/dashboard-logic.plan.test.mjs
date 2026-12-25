@@ -444,7 +444,7 @@ test('planDraftState, discardDraft, planStartGate, and planShortTitle enforce dr
   assert.equal(CT.planStartGate({ source: 'prompt', brief: '  ', shots: [] }).disabled, true);
   assert.match(CT.planStartGate({ source: 'prompt', brief: '  ', shots: [] }).title, /plan brief/i);
   assert.equal(CT.planStartGate({ source: 'prompt', brief: 'Build queue', shots: [] }).disabled, false);
-  assert.equal(CT.planStartGate({ source: 'prompt', brief: 'Build queue', shots: [] }, { running: true }).title, 'A run of this plan is in flight');
+  assert.equal(CT.planStartGate({ source: 'prompt', brief: 'Build queue', shots: [] }, { running: true }).title, 'This plan is running.');
   assert.equal(CT.planStartGate({ source: 'issue', record: '#12', brief: '', shots: [] }, { selected: true }).disabled, false);
   assert.equal(CT.planStartGate({ source: 'issue', record: '', brief: '', shots: [] }, { selected: false }).disabled, true);
   assert.equal(CT.planShortTitle('Short title', 20), 'Short title');
@@ -540,6 +540,9 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
   const two = x(2, { seen: 'change', section: 'The list shows the new wording.', approved: true });
   const p = { id: '0123456789ab', planRev: 3, batch: [x(1), two], filing: null };
   const st = { pre: { rev: 3, key: PF.preKey(p), ok: true, text: '' }, yes: {} };
+  // The filing notice must name the revision in plain language before the first check.
+  assert.match(PF.gate(p, {}).why, /revision 3/);
+  assert.match(PF.gate({ ...p, batch: null }, {}).why, /Draft the issues/);
   assert.equal(PF.visibleNeed(two).need, 'ask', 'a carried approval line still asks for your yes');
   assert.deepEqual(plain(PF.gate(p, st)).ok, false, 'File stays off with no yes to the wording now');
   st.yes[2] = 'The list shows the old wording.';
@@ -782,11 +785,11 @@ test('plan decisions: unsentCustom, nextAction and staleNotice/staleOf gate draf
   assert.deepEqual(plain(D.unsentCustom({ custom: {} }, [{ id: 'constructor', title: 'Proto' }])), [], 'inherited keys ignored');
 
   const ready = { id: '0123456789ab', batch: null, filing: null, saved: { decision: true, filed: false, mockup: false, review: false } };
-  assert.deepEqual(plain(D.nextAction(ready, list[1], false)), { label: 'Next Decision →', draft: false });
-  assert.deepEqual(plain(D.nextAction(ready, undefined, false)), { label: 'Draft Plan →', draft: true });
-  assert.deepEqual(plain(D.nextAction({ ...ready, batch: [{}] }, undefined, false)), { label: 'View Plan →', draft: false });
-  assert.deepEqual(plain(D.nextAction({ ...ready, saved: { ...ready.saved, decision: false } }, undefined, false)), { label: 'View Plan →', draft: false });
-  assert.deepEqual(plain(D.nextAction(ready, undefined, true)), { label: 'View Plan →', draft: false });
+  assert.deepEqual(plain(D.nextAction(ready, list[1], false)), { label: 'Next decision →', draft: false });
+  assert.deepEqual(plain(D.nextAction(ready, undefined, false)), { label: 'Draft plan →', draft: true });
+  assert.deepEqual(plain(D.nextAction({ ...ready, batch: [{}] }, undefined, false)), { label: 'View plan →', draft: false });
+  assert.deepEqual(plain(D.nextAction({ ...ready, saved: { ...ready.saved, decision: false } }, undefined, false)), { label: 'View plan →', draft: false });
+  assert.deepEqual(plain(D.nextAction(ready, undefined, true)), { label: 'View plan →', draft: false });
 
   const doneRound = { round: 1, state: 'done', key: { planRev: 1 }, seats: [], findings: [] };
   const freshPlan = { id: '0123456789ab', batch: null, round: null };
@@ -878,8 +881,8 @@ test('plan decisions and settled rows (#3605): optimistic chosenOf, Previous/Nex
   assert.equal(D.prevOf(list, d1), undefined, 'no Previous before Decision 1');
   assert.equal(D.prevOf(list, d2), d1, 'Previous on Decision 2 returns Decision 1');
   assert.equal(D.prevOf([], d1), undefined, 'empty list has no Previous');
-  assert.equal(D.nextClass(''), 'btn btn-sm', 'unpicked Next Decision uses neutral styling');
-  assert.equal(D.nextClass('A'), 'btn btn-ok btn-sm', 'picked Next Decision uses green primary styling');
+  assert.equal(D.nextClass(''), 'btn btn-sm', 'unpicked Next decision uses neutral styling');
+  assert.equal(D.nextClass('A'), 'btn btn-ok btn-sm', 'picked Next decision uses green primary styling');
 
   assert.deepEqual(plain(D.recommendedPicks(list, null)), [
     { id: 'D-01', option: 'A' }, { id: 'D-04', option: 'B' },

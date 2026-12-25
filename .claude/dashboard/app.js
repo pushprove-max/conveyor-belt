@@ -575,6 +575,7 @@
     };
     close.addEventListener('click', () => show(false));
     doc.addEventListener('keydown', (e) => {
+      if (doc.querySelector('dialog[open]')) return;
       if (e.key === 'Escape') { if (!sheet.hidden) show(false); return; }
       if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
       const t = e.target;

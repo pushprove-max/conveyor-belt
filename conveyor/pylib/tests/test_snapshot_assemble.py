@@ -642,6 +642,9 @@ class QueueRecords(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             q = json.loads(out)["queue"]
             self.assertEqual([c["waitsFor"] for c in q["cards"]], [[5]])
+            # The shared pick answer must keep the same split and filing waits on the Board.
+            self.assertEqual({x["id"]: x["waitsFor"] for x in q["picks"]["waiting"] if "waitsFor" in x},
+                             {"s1": [5], 8: [7]})
             self.assertEqual([w["waitsOn"] for w in q["waiting"] if w["issue"] == 8], [[{"issue": 7, "state": "filing its follow-ups"}]])
 
 

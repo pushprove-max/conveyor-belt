@@ -258,14 +258,14 @@
     const no = (why) => ({ ok: false, why, label, queueLabel, queueWhy });
     if (refused) return no(REFUSED);
     if (journalError) return no(journalError);
-    if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
+    if (error || !list.length) return no(error || 'Draft the issues before you file them.');
     const multiDeps = batchHasDepRefs(list);
     if (filing || answer?.resolution) {
       const c = continueGate(filing, answer, no, multiDeps);
       return c.ok ? { ...c, queueLabel, queueWhy } : c;
     }
     const check = (why) => ({ ...no(why), preflight: true });
-    if (!st.pre || st.pre.rev !== p.planRev) return check(`${label} runs Preflight on rev ${p.planRev} first.`);
+    if (!st.pre || st.pre.rev !== p.planRev) return check(`The Board checks revision ${p.planRev} with Preflight before filing.`);
     if (st.pre.key !== preKey(p)) return check(CHANGED);
     if (!st.pre.ok) return check('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => ['ask', 'changed'].includes(visibleNeed(x, st.yes[x.at]).need));
@@ -384,7 +384,8 @@
     const input = h('textarea', 'field'), busy = api.busy || dr.live?.id === p.id;
     dr.reviseText ||= {};
     input.id = 'plan-revise-input';
-    input.setAttribute('aria-label', 'Modify plan');
+    const label = h('label', null, 'Revise');
+    label.htmlFor = input.id;
     input.placeholder = 'Tell the planner what to change…';
     input.rows = 2;
     input.value = dr.reviseText[p.id] || '';
@@ -403,7 +404,7 @@
       e.preventDefault();
       if (!send.disabled) send.click();
     });
-    box.append(input, send, hint);
+    box.append(label, input, send, hint);
     return box;
   }
   function planSource(h, ctx, api, read) {
@@ -427,7 +428,7 @@
     return card;
   }
   function editIssue(h, ctx, api, source, at, recovery = false) {
-    return api.button(h, recovery ? `Edit Issue ${at}` : 'Edit issue', recovery ? 'btn btn-primary' : 'btn',
+    return api.button(h, recovery ? `Edit issue ${at}` : 'Edit issue', recovery ? 'btn btn-primary' : 'btn',
       (recovery ? 'plan-fix-' : 'plan-edit-issue-') + at, api.busy,
       () => window.PLAN_FILE_EDIT.editor(h, ctx, api, source.issues.length, { fill, canEdit, fetchSource }, at));
   }
@@ -733,6 +734,7 @@
   function taskRowEl(h, ctx, x) {
     const row = h('div', 'task-row');
     row.id = 'task-' + x.at;
+    row.tabIndex = -1;
     const { summary, labels } = taskSummaryOf(x.body);
     row.append(fill(ctx, h('strong'), `${x.at}. ${x.title}`));
     if (labels.length) {
@@ -864,14 +866,14 @@
     actions.append(draftBtn);
     if (draft.primary && draft.why) actions.append(fill(ctx, h('small', 'board-from'), draft.why));
     const reviewWhy = window.PLAN_REVIEW.reviewDrawerWhy(p);
-    const review = api.button(h, 'Review with Another Model', 'btn btn-quiet', 'btn-open-drawer', Boolean(reviewWhy), api.review);
+    const review = api.button(h, 'Review with another model', 'btn btn-quiet', 'btn-open-drawer', Boolean(reviewWhy), api.review);
     if (reviewWhy) review.title = reviewWhy;
     const menu = h('details');
     menu.id = 'plan-export';
     menu.append(h('summary', 'btn btn-quiet', 'Export'), ...markdownActions(h, api, st, read));
     actions.append(review, menu);
     if (p.issueNum) {
-      actions.append(api.button(h, `Update GitHub Issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
+      actions.append(api.button(h, `Update GitHub issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
         api.busy || !list.length || !p.batchFresh, api.update));
     }
     return { actions, review };
@@ -879,7 +881,7 @@
   function documentEl(h, ctx, api, list, draft, st, read) {
     const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
     const { actions, review } = docActions(h, ctx, api, draft, list, st, read);
-    head.append(h('h2', 'eyebrow', 'Implementation Plan'), actions);
+    head.append(h('h2', 'eyebrow', 'Implementation plan'), actions);
     section.append(head);
     if (!p.filing && !p.frozen) {
       const points = window.PLAN_FILE_EDIT.pointsEl(h, ctx, api, list, read?.source, { fill, canEdit, fetchSource });
@@ -896,11 +898,11 @@
     const shots = Array.isArray(p.shots) ? p.shots.filter((x) => x?.id && x.name) : [];
     if (shots.length) {
       const base = `api/plans/${encodeURIComponent(p.id)}/shots/`;
-      section.append(h('h2', null, 'Attached Reference Screenshots'), window.PLAN_START.thumbnails(h, api,
+      section.append(h('h2', null, 'Attached reference screenshots'), window.PLAN_START.thumbnails(h, api,
         shots.map(({ id, name }) => ({ name, src: base + encodeURIComponent(id) + '?repo=' + encodeURIComponent(api.repo) }))));
     }
-    section.append(h('h2', null, 'Settled Decisions'), decisionsEl(h, ctx, p, list.length, api),
-      h('h2', null, 'Implementation Tasks'));
+    section.append(h('h2', null, 'Settled decisions'), decisionsEl(h, ctx, p, list.length, api),
+      h('h2', null, 'Implementation tasks'));
     if (p.batch == null) {
       const msg = window.CT_SHELL.planDraftInFlight(p)
         ? 'Drafting the plan and issues. Tasks will appear here when the draft finishes.'
@@ -958,7 +960,7 @@
     section.append(documentEl(h, ctx, api, list, draft, st, read));
     if (p.batch == null && !p.filing) return section;
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
-    const revChip = ctx.chip(`rev ${p.planRev}`, 'info');
+    const revChip = ctx.chip(`Revision ${p.planRev}`, 'info');
     revChip.title = `Revision ${p.planRev} of this plan`;
     const heading = h('h2', 'board-head', 'Issues');
     heading.id = 'plan-file-heading';

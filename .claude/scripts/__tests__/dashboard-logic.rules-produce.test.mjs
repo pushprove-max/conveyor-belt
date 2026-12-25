@@ -79,7 +79,13 @@ test('openIssues and issueRow: landedOpen shows Landed, open for N item(s); unkn
 // in only when the list reached the ready pinned issue #5, though pick takes C first.
 test('nextPlan: a card pinned before a waiting pinned issue comes before that issue', () => {
   const i7 = { issue: 7, waitsFor: [5] }, i5 = { issue: 5 }, c = { card: 'C' };
-  assert.deepEqual(said(nextPlan([i7, i5], [i5], [c], ['C', 7, 5])), ['C', '#7', '#5']);
+  assert.deepEqual(said(nextPlan([i7, i5], [c], ['C', 7, 5])), ['C', '#7', '#5']);
+});
+
+test('nextPlan keeps an urgent retry and a now card ahead of a pinned issue', () => {
+  const issues = [{ issue: 7, pick: 0 }, { issue: 5, pick: 2 }];
+  const cards = [{ card: 'A', pick: 3 }, { card: 'B', pick: 1 }];
+  assert.deepEqual(said(nextPlan(issues, cards, [5])), ['#7', 'B', '#5', 'A']);
 });
 
 // Order first (bulk('order'), parts/rules-produce.js) run through its part, with run() caught: the steps it sends and

@@ -573,7 +573,7 @@
     const { selected, blocked, running, needProject, project } = obj(opts) || {};
     const d = obj(dr) || {}, issue = d.source === 'issue';
     const reading = Array.isArray(d.shots) && d.shots.some((shot) => !shot?.src);
-    if (running) return { disabled: true, reason: 'running', title: 'A run of this plan is in flight' };
+    if (running) return { disabled: true, reason: 'running', title: 'This plan is running.' };
     if (blocked || d.busy || reading) return { disabled: true, reason: 'blocked', title: '' };
     if (needProject && !project) return { disabled: true, reason: 'project', title: 'Choose a project before starting.' };
     if (!issue && !planDraftState(d).hasBrief) return { disabled: true, reason: 'brief', title: 'Write a plan brief before starting.' };
@@ -586,7 +586,7 @@
     return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : text;
   }
   // A GitHub issue adds its number before the brief. A new idea needs only the brief.
-  const PLAN_SOURCES = Object.freeze([['prompt', 'New Idea', null], ['issue', 'GitHub issue', 'open issue']]);
+  const PLAN_SOURCES = Object.freeze([['prompt', 'New idea', null], ['issue', 'GitHub issue', 'open issue']]);
   // The model family of seat ({cli, model}), by the rule of the mockup's M539-549: by its model's name (claude, gpt,
   // gemini, and the OpenCode families of the mockup's model list: deepseek, qwen), else by its CLI's own models
   // (Claude's, Codex's); 'unknown' for any other.

@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Board and the record question must agree on the same turn."""
+# unit: conveyor/pylib/snapshot/assemble.py
+# unit: conveyor/pylib/snapshot/snapbelt.py
+# unit: conveyor/pylib/snapshot/upnext.py
+# unit: conveyor/pylib/recordserver.py
+import contextlib
+import importlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+asm = importlib.import_module("pylib.tests.asmfix")
+healthin = importlib.import_module("pylib.snapshot.healthin")
+server = importlib.import_module("pylib.recordserver")
+
+
+class Picks(unittest.TestCase):
+    def test_full_turn(self):
+        """Landing keeps its lane, outside builds fill slots, and only the matching, unarchived repair goes first."""
+        asm.putback(self)
+        with tempfile.TemporaryDirectory() as d:
+            st, args = asm.fixture(d)
+            card = os.path.join(d, "cards", asm.OPEN)
+            # A saved lane above the cap must not block starts while the landing holds lane one.
+            ctl = {"cap": 1, "lanes": [[], ["followup"]]}
+            asm.write(os.path.join(st, "control.json"), json.dumps(ctl))
+            asm.write(os.path.join(st, "cards.jsonl"), "\n".join([
+                asm.CARDS[0], asm.line(asm.LANDED, 4, "grown", "01:30:00", result="split",
+                                       grown={"files": 3, "limit": 2, "mode": "on", "verdict": "split", "why": "size", "filed": [11]}),
+                asm.CARDS[1], asm.line(asm.OPEN, 5, "picked", "02:00:00", title="five", lane=1), asm.CARDS[3]]) + "\n")
+            asm.write(os.path.join(st, "retried.jsonl"), asm.line("old-11", 11, "picked", "00:00:00", title="eleven") + "\n")
+            asm.write(os.path.join(st, "archive", "ended.jsonl"), asm.line("ended", 0, "closed", "00:00:01") + "\n")
+            reds = [{"sha": sha, "card": owner, "cases": [{"case": case}]} for sha, owner, case in
+                    (("a", asm.OPEN, "w"), ("b", "ended", "x"), ("c", None, "y"), ("d", None, "x"))]
+            asm.write(os.path.join(st, "mainred.json"), json.dumps({"reds": reds}))
+            live = {"mainWait": {"cases": ["x"]}, "waits": {"on": "old-4"}}
+            asm.write(card + ".live", json.dumps(live))
+            asm.write(card + ".nocap", "land\n")
+            labels = asm.PACK["labels"]
+            assert isinstance(labels, dict)
+            opts = {"ctl": ctl, "issues": asm.ISSUES, "own": [asm.OPEN], "offCap": [asm.OPEN], "live": {asm.OPEN: live},
+                    "reds": reds, "entries": [], "now": asm.NOW, "nowMax": 3, "cap0": 6, "lmax": 100, "mode": "", "release": None,
+                    "sh": 1, "fu": labels["followup"], "prio": labels["priorities"], "area": labels["areaPrefix"],
+                    "np": labels["nonProductAreas"], "guarded": [], "ow": [], "built": labels["built"],
+                    "nobenefit": "benefit", "shuts": [], "off": [], "far": {}, "parents": {}}
+
+            def ask(**turn):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(server.run(st, ["upnext"], json.dumps({**opts, **turn})), 0)
+                with mock.patch.object(healthin, "loopruns", return_value=True), mock.patch.object(healthin, "says", return_value=turn):
+                    rc, board, err = asm.run_in(st, args)
+                self.assertEqual(rc, 0, err)
+                queue = json.loads(board)["queue"]
+                self.assertEqual(queue["picks"], json.loads(out.getvalue()))
+                return queue
+
+            free = ask()["picks"]["ready"]
+            self.assertEqual([x["id"] for x in free], ["d", 11, "c"])
+            self.assertTrue(all("lane" not in x for x in free))
+            full = ask(others=["outside"])["picks"]
+            self.assertEqual([x["id"] for x in full["ready"]], ["d", 11])
+            self.assertEqual([(x["id"], x["reason"]) for x in full["waiting"]], [("c", "no free slot")])
+            # A health summary drops grown.filed, losing both the urgent retry above and the --only slice.
+            self.assertEqual([x["issue"] for x in ask(only=[4])["order"]], [11])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -334,7 +334,7 @@ turnopen() {
   # wait for it (the new loop makes the push). turnrestart joins the worker before exec. due: the script (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
   restartdue
   if upkeeps || pushbusy; then new=''; fi
-  if [ -n "${worker:-}" ] && [ -z "$firstturn" ] && ! pushbusy; then echo "turn $EPOCHSECONDS" >&"${PUSHWORK[1]}" || exit 1; fi
+  if [ -n "${worker:-}" ] && [ -z "$firstturn" ] && ! pushbusy; then echo "turn $EPOCHSECONDS" >&"${PUSHWORK[1]}" || return 1; fi
   firstturn=''
   packturn
   [ -n "$nopack" ] || { fullreap || :; relpaused || :; } # a full test or release run whose process is gone (fullreap(), lib/fulltest.sh; relpaused(), lib/pick.sh)
@@ -928,7 +928,7 @@ run() { # [max-cards] [serve]
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
   runtraps
-  local CONVEYOR_STDB_SOCK CONVEYOR_STDB_DIRECT=1 recordtried=''
+  local CONVEYOR_STDB_SOCK CONVEYOR_STDB_DIRECT=1 recordtried='' turnfails=0
   recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 1
   CONVEYOR_STDB_SOCK=$recorddir/sock
   # Only loop questions use this socket. Writes and other commands keep their own clients.
@@ -944,11 +944,12 @@ run() { # [max-cards] [serve]
   local pushsince=$SECONDS triedat=0 firstturn=1
   pushstart || exit 1
   while :; do
-    turnmark open; turnopen || { [ -e "$recorddir/failed" ] || exit 1; recordretry; continue; }
+    turnmark open; turnopen || { turnretry open; continue; }
     [ -z "${!mine[*]}" ] || issueafter=''
-    turnmark ended; turnended || { [ -e "$recorddir/failed" ] || exit 1; recordretry; continue; }
+    turnmark ended; turnended || { turnretry ended; continue; }
     turnmark side; turnside
-    turnmark count; turncount || { [ -e "$recorddir/failed" ] || exit 1; recordretry; continue; }
+    turnmark count; turncount || { turnretry count; continue; }
+    [ "$turnfails" -eq 0 ] || turnfails=0
     turnmark restart; [ -z "$old" ] || [ -z "$new" ] || turnrestart
     if pinskips; then # a machine hold's look that runs (prober) and the Self-heals upkeep job (keeper) are waited for, as runends() waits for them; a loop from its checkout short of RESTARTGAP seconds (turnopen()) picks and waits as any turn does: a turn at once (the continue below) would only find its restart not due again, with no wait between
       [ -n "$serve" ] || break

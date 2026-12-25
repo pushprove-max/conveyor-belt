@@ -292,7 +292,7 @@ test('Save draft keeps both edits on an uncovered control and shows the revision
   $(w, '#plan-save-draft').click();
   await settle();
   assert.equal($(w, '#plan-edit-plan'), null);
-  assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
+  assert.match($(w, '#plan-bar').textContent, /Draft saved · revision 4/);
 });
 
 test('a stale save preserves all edits for copying and Load latest replaces the stale revision only on success', async () => {
@@ -381,9 +381,9 @@ for (const source of ['log', 'list', 'error']) {
 
 test('Plan lets a picked plan without a batch draft issues after confirmation', async () => {
   const w = await page({ ...PLAN, batch: null });
-  assert.match($(w, '.plan-doc h2:last-of-type + p').textContent, /No draft yet.*Draft Plan & Issues/);
+  assert.match($(w, '.plan-doc h2:last-of-type + p').textContent, /No draft yet.*Draft plan & issues/);
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
-  assert.equal(draft.textContent, 'Draft Plan & Issues Paid run');
+  assert.equal(draft.textContent, 'Draft plan & issues Paid run');
   assert.equal(draft.disabled, false);
   assert.equal($(w, '#plan-document-view .plan-start-foot, #plan-file'), null);
   assert.equal($(w, '.plan-revise'), null);
@@ -399,11 +399,11 @@ test('Draft Plan on the last decision confirms before posting while the Plan tab
   const w = await page({ ...PLAN, batch: null, decisions });
   assert.deepEqual(w.planPosts, []);
   $(w, '#plan-stage-2').click();
-  assert.equal($(w, '#plan-dec-next').textContent, 'Draft Plan → Paid run');
+  assert.equal($(w, '#plan-dec-next').textContent, 'Draft plan → Paid run');
   $(w, '#plan-dec-next').click();
   await settle();
   assert.ok($(w, '#plan-document-view'));
-  assert.deepEqual(w.planPosts, [], 'Draft Plan waits for confirmation');
+  assert.deepEqual(w.planPosts, [], 'Draft plan waits for confirmation');
   assert.ok($(w, 'dialog.plan-confirm'));
   $(w, '#plan-confirm').click();
   await settle();
@@ -412,7 +412,8 @@ test('Draft Plan on the last decision confirms before posting while the Plan tab
 
 test('Revise plan keeps the instructions and planner seat on refusal and clears the field only on acceptance', async () => {
   const w = await page({ ...PLAN, batchFresh: true });
-  const input = () => $(w, '#plan-revise-input[aria-label="Modify plan"]');
+  const input = () => $(w, '#plan-revise-input');
+  assert.equal(input().labels[0].textContent, 'Revise');
   const message = 'Split the last issue into two.';
   assert.equal($(w, '#plan-revise-send').disabled, true);
   input().value = message;
@@ -454,7 +455,7 @@ test('an outdated draft at the cap explains the disabled header action, gates re
   const draftReady = new Promise((resolve) => { finishRead = resolve; });
   const w = await page({ ...PLAN, batchFresh: false, spent: PLAN.planusd }, '', draftReady);
   const draft = $(w, '.plan-doc-head #plan-rv-draft.btn-ok');
-  assert.equal(draft.textContent, 'Re-draft Plan & Issues Paid run');
+  assert.equal(draft.textContent, 'Re-draft plan & issues Paid run');
   assert.ok(draft.disabled);
   assert.match($(w, '.plan-doc-head').textContent, /reached its cap/);
   assert.equal($(w, '#plan-file'), null);
@@ -487,7 +488,7 @@ test('Review with Another Model is disabled with a tooltip before a draft exists
   const active = await page({ ...PLAN, batchFresh: true, state: 'running', live: { kind: 'draft', run: 2 } });
   const b2 = $(active, '.plan-doc-head #btn-open-drawer');
   assert.ok(b2.disabled);
-  assert.match(b2.title, /in flight|Wait for the run/);
+  assert.equal(b2.title, 'This plan is running.');
 });
 
 // Bug it catches (#3603): Edit draft opened an empty modal while /draft was in flight, and claimed a change needed another review.
@@ -562,11 +563,11 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
   assert.equal($(w, '#shot-compare img').getAttribute('src'), `api/plans/${ID}/shots/222222222222?repo=sample`);
   $(w, '#shot-compare button').click();
   const press = (label) => [...w.document.querySelectorAll('.plan-doc-head button')].find((b) => b.textContent === label).click();
-  press('Review with Another Model');
+  press('Review with another model');
   assert.ok($(w, '.plan-review-drawer[open] .plan-review'));
   $(w, '#plan-review-close').click();
   assert.equal($(w, '.plan-review-drawer'), null);
-  press('Update GitHub Issue #3334');
+  press('Update GitHub issue #3334');
   await settle();
   assert.equal(w.planPosts.length, 1, 'one click must not overwrite the issue body');
   assert.match($(w, '.plan-confirm').textContent, /Replace the body of GitHub issue sample#3334/);
@@ -596,9 +597,9 @@ test('a privacy refusal opens the named issue and lets the user retry before pay
   $(w, '#plan-preflight').click();
   await settle(); await settle();
   const step = $(w, '#plan-file-preview');
-  const actions = [...step.querySelectorAll('button')].filter((b) => /^(Edit Issue |Run preflight|Draft again)/.test(b.textContent));
+  const actions = [...step.querySelectorAll('button')].filter((b) => /^(Edit issue |Run preflight|Draft again)/.test(b.textContent));
   assert.deepEqual(actions.map((b) => b.id), ['plan-fix-2', 'plan-preflight', 'plan-file-draft']);
-  assert.equal(actions[0].textContent, 'Edit Issue 2');
+  assert.equal(actions[0].textContent, 'Edit issue 2');
   actions[0].click();
   await settle();
   assert.equal(w.document.activeElement.id, 'plan-edit-body-1');
@@ -726,7 +727,7 @@ test('Confirm refuses filing if another reviewer changes the result at the same 
   w.plansReply = () => ({ ok: true, json: async () => [{ ...plan, saved: { ...plan.saved, review: false } }] });
   $(w, '#plan-confirm').click();
   await settle(); await settle();
-  assert.match($(w, '#plan-bar').textContent, /File is no longer armed/);
+  assert.match($(w, '#plan-bar').textContent, /Cannot file issues\./);
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${ID}/preflight`]);
 });
 
@@ -898,7 +899,7 @@ test('Edit draft opens in a wide modal with tall editors, live Write/Split Previ
   releaseSave({ ok: true, status: 200, text: async () => 'Draft saved · rev 4' });
   await settle(); await settle();
   assert.equal($(w, '#plan-edit-plan'), null);
-  assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
+  assert.match($(w, '#plan-bar').textContent, /Draft saved · revision 4/);
 });
 
 // Bug it catches (review E2 of #3600): renderKey omitted readDoc()'s private mockup cache, so when the mockup source
@@ -1101,7 +1102,7 @@ test('an in-flight draft run shows drafting status in the banner and tasks, sing
   assert.equal(spend(), '$1.38 / $5.00', 'Plan spend includes live.usd');
   const taskMsg = $(w, '.plan-doc h2:last-of-type + p').textContent;
   assert.match(taskMsg, /Drafting the plan and issues/);
-  assert.doesNotMatch(taskMsg, /No draft yet|Click Draft Plan & Issues/);
+  assert.doesNotMatch(taskMsg, /No draft yet|Click Draft plan & issues/);
   assert.equal($(w, '#plan-rv-draft').disabled, true);
   // Once the draft finishes and spend is settled, Plan spend must not double-count a lingering live.usd.
   w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...PLAN, state: 'done', run: 2, draftRun: 2, spent: 1.38, batchFresh: true, live: { ...drafting.live, alive: false } }] });
@@ -1320,7 +1321,7 @@ test('clicking a Settled Decisions row on the Plan tab opens that decision direc
   ];
   const w = await page({ ...PLAN, batchFresh: true, decisions, decisionNames: ['d1', 'd2'] });
   const rows = Array.from(w.document.querySelectorAll('.plan-summary button.plan-file-dec'));
-  assert.equal(rows.length, 2, 'each Settled Decisions row renders as a button');
+  assert.equal(rows.length, 2, 'each Settled decisions row renders as a button');
   assert.equal(rows[1].id, 'plan-settled-2');
   assert.equal(rows[1].dataset.decision, 'D-02');
   rows[1].click();
@@ -1333,7 +1334,7 @@ test('clicking a Settled Decisions row on the Plan tab opens that decision direc
   advance(w, 30000); await settle(); await settle();
   assert.equal($(w, '#plan-dec-prev').disabled, false, 'Previous stays enabled in read-only mode on Decision 2');
   $(w, '#plan-document').click();
-  assert.equal($(w, '#plan-settled-1').disabled, false, 'Settled Decisions rows stay clickable in read-only mode');
+  assert.equal($(w, '#plan-settled-1').disabled, false, 'Settled decisions rows stay clickable in read-only mode');
   $(w, '#plan-settled-1').click();
   assert.equal($(w, '#plan-question').textContent, 'Store');
 });

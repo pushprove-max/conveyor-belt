@@ -25,6 +25,30 @@ async function page(plan) {
   $(w, '.saved-card .btn-primary').click();
   return w;
 }
+test('Full size skips missing previews and Choose saves the displayed option, not the opener', async () => {
+  const w = await page({ ...PLAN, decisionNames: ['store'], decisions: [{ id: 'D1', title: 'Store', options: [
+    { id: 'A', name: 'Files', visualHtml: '<b>Files</b>' }, { id: 'B', name: 'Table' },
+    { id: 'C', name: 'Cache', visualHtml: '<b>Cache</b>' },
+  ] }] });
+  $(w, '#plan-opt-zoom-A').click();
+  const dialog = $(w, 'dialog.opt-preview-modal[open]'), frame = dialog.querySelector('iframe');
+  const prev = $(w, '#plan-preview-prev'), next = $(w, '#plan-preview-next');
+  assert.ok(prev.disabled);
+  next.click();
+  assert.ok(next.disabled && frame.srcdoc.endsWith('<b>Cache</b>'));
+  assert.equal(frame.getAttribute('sandbox'), '');
+  prev.click();
+  assert.ok(frame.srcdoc.endsWith('<b>Files</b>'));
+  next.click();
+  const key = new w.KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true });
+  dialog.dispatchEvent(key);
+  assert.equal(key.defaultPrevented, false, 'shell navigation must ignore the preview');
+  assert.equal(w.planPosts.length, 0);
+  $(w, '#plan-preview-choose').click();
+  await settle();
+  assert.equal(dialog.isConnected, false);
+  assert.deepEqual(w.planPosts.map(({ body }) => [body.decision, body.option]), [['store', 'C']]);
+});
 test('run end refreshes the reply before the list changes without replacing the preview or losing typing', async () => {
   const w = await page({ ...PLAN, state: 'running', decisionNames: ['d1'],
     live: { kind: 'talk', run: PLAN.run, startedAt: new Date(T0).toISOString(), alive: true },
@@ -69,7 +93,7 @@ test('a live mockup must count up without a refresh and block conflicting action
   const check = (selector, locked, idleTitle = '') => {
     const b = $(w, selector);
     assert.equal(b.disabled, locked, selector);
-    assert.equal(b.title, locked ? 'A run of this plan is in flight' : idleTitle, selector);
+    assert.equal(b.title, locked ? 'This plan is running.' : idleTitle, selector);
   };
   const controls = (locked) => {
     for (const act of ['rename', 'copy', 'archive', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
@@ -78,7 +102,7 @@ test('a live mockup must count up without a refresh and block conflicting action
     const brief = $(w, '#plan-brief');
     brief.value = 'Check run lock';
     brief.dispatchEvent(new w.Event('input', { bubbles: true }));
-    check('#plan-start', locked, 'Start Planning (Cmd+Enter or Ctrl+Enter)');
+    check('#plan-start', locked, 'Start planning (Cmd+Enter or Ctrl+Enter)');
   };
   controls(true);
   // When the planner and review share a number, only the review owns this output and cost.
@@ -175,15 +199,18 @@ test('switching source tabs or picking another issue while a start error note sh
   $(w, '#gh-2').click();
   assert.equal($(w, '#gh-sel-num').textContent, 'sample#2', 'issue selection repainted to sample#2');
   assert.equal($(w, '#gh-refine-note').value, '', 'refine note reset for newly picked issue');
+  assert.equal($(w, '#gh-refine-note').labels[0].textContent, 'Refinement notes');
   assert.equal($(w, '#plan-bar').hidden, true, 'bar note cleared');
 
   // Trigger another start error note, then switch to New Idea: composer must show the prompt pane and activate New Idea.
   $(w, '#plan-start').click();
   assert.match($(w, '#plan-bar').textContent, /not started/i, 'start error note is visible before tab switch');
   $(w, '#plan-src-prompt').click();
-  assert.equal($(w, '#composer-issue-pane'), null, 'issue pane removed after switching to New Idea');
-  assert.ok($(w, '#plan-brief'), 'prompt brief shown after switching to New Idea');
-  assert.equal($(w, '#plan-src-prompt').getAttribute('aria-selected'), 'true', 'New Idea tab marked active');
+  assert.equal($(w, '#composer-issue-pane'), null, 'issue pane removed after switching to New idea');
+  assert.ok($(w, '#plan-brief'), 'prompt brief shown after switching to New idea');
+  assert.equal($(w, '#plan-src-prompt').parentElement.getAttribute('role'), 'group');
+  assert.equal($(w, '#plan-src-prompt').getAttribute('aria-pressed'), 'true');
+  assert.equal($(w, '#plan-src-issue').getAttribute('aria-pressed'), 'false');
 
   // Typing in #plan-brief after a start error note clears the bar in place and keeps #plan-brief mounted on idle poll.
   const brief = $(w, '#plan-brief');
@@ -219,6 +246,8 @@ test('structural redraw on Decisions patches in place so unchanged preview ifram
   const frameA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
   const frameB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');
   assert.ok(frameA && frameB, 'both preview iframes mounted');
+  $(w, '#plan-opt-zoom-B').click();
+  assert.equal($(w, '#plan-preview-choose').disabled, false);
 
   const mutations = [];
   const obs = new w.MutationObserver((recs) => mutations.push(...recs));
@@ -233,6 +262,7 @@ test('structural redraw on Decisions patches in place so unchanged preview ifram
   await settle(); await settle();
   mutations.push(...obs.takeRecords());
   obs.disconnect();
+  assert.ok($(w, '#plan-preview-choose').disabled, 'an old preview cannot save a replacement option after refresh');
 
   const reusedA = $(w, '#plan-opt-A').closest('.opt-card').querySelector('.opt-preview iframe');
   const updatedB = $(w, '#plan-opt-B').closest('.opt-card').querySelector('.opt-preview iframe');

@@ -323,6 +323,12 @@ behind. They hold its run lock, and no loop is over them. When `loop.json` names
 next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
 `"loop": false` until that start, as the snapshot does.
 
+If the record server stops answering at the start of a turn, the loop reports the fault and restarts the server
+at once. If the server fails again on the next turn, the loop says why it stops.
+
+For other failures in `open`, `ended` or `count`, the loop names the step and tries the turn again after 1 second.
+Cards in flight keep running. On the fifth failure in a row across these steps, the loop gives the reason and stops.
+
 The loop starts one push worker for the project. A landing, a change to the control record or the end of a push
 wakes it, even during a pick. It checks the files once a second in case it missed a wake. It applies the batch
 and retry rules and writes the reason for a wait to `pushwait`. Push now takes the same lock. When a restart is
@@ -1525,8 +1531,9 @@ again. It runs only the other test files of its list. Of a file that the run gav
 keeps an `ok` line for each case that passed, not a `pass` line: the Test step runs the cases that its list adds to
 that file, such as a case that a link names.
 When a fix after a `NO-GO` changed the tree, the Test step runs the tests again. A failure writes a `fail` line with `before: "review"`, and the card goes
-on as after a failed Test step. The failed cases run on main. When each one also fails there, the card waits for
-main. When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
+on as after a failed Test step. If the run finishes and each failed case has the verdict `main` or `slow`,
+the review starts at once. The review prompt lists each case and its verdict.
+When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
 lane. When the lane passes the card, the review starts. If not, the card waits until the machine passes its checks
 again. When main moved since the card's commit, the change first goes onto main as it is now, and what failed runs
 again there, with no fix session, once before each fix round. Otherwise a test fix session starts, with the same
@@ -1737,7 +1744,7 @@ failure gets a verdict:
   The landed record and the pull request list each case, for example
   `Tests: landed with a.test: one (fails on main too), a.test: two (ran out of time)`.
   Main's fix card still gets the `main` cases. A release still needs every test to pass.
-  Before review or with a P0 or P1 left, the card gives way and waits for main to change. It also waits
+  With a P0 or P1 left, the card gives way and waits for main to change. It also waits
   if only main's cases failed but the run timed out or left files untested. Conveyor then fits the change
   onto main and tests it again.
   A main-red fix card and a Foreman Tests page repair must pass the cases they repair.

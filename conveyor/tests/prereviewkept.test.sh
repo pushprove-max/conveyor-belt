@@ -52,6 +52,30 @@ t_checkretrytree() {
     fail "the new tree lost the session check's retry: $(tail -1 "$ST/cards.jsonl"; tail "$T/$CASE/run.out")"
 }
 
+# A failure shared with main used to mark the passing file's times as recorded without saving them.
+t_pretestmaintimes() {
+  ckpt after_build
+  fx_in 'real=$(declare -f slowtests passrec locked); '"$PRETEST"'eval "$real"
+    tests() { printf "TESTRUN sec\ta.test\t2\t1\nTESTRUN sec\tb.test\t4\t3\n" > "$wt.times"; return 1; }
+    cardfailed() { mainreason="a.test: one: main"; repaired=$mainreason; rc=0; go=""; }
+    pretest'
+  allset
+  [ "$RC" = 0 ] && [ -e "$FXWT.timesrec" ] &&
+    jq -es 'any(.card == "c7" and .step == "test" and .before == "review" and .result == "pass"
+      and .clocks["b.test"] == 4 and .times["b.test"] == 3)' "$ST/cards.jsonl" >/dev/null ||
+    fail "missing passing file times before review: $(tail -1 "$ST/cards.jsonl"; tail "$T/$CASE/run.out")"
+}
+
+# An unreadable timing report must not tell the Test step to discard the runner's times.
+t_pretesttimeserror() {
+  ckpt after_build
+  fx_in "${PRETEST}tests() { :; }; slowtests() { return 1; }
+    pretest && [ -z \"\$go\" ]"
+  allset
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.timesrec" ] && grep -q "could not read file times" "$T/$CASE/run.out" ||
+    fail "timing error hidden or review stopped: $(tail "$T/$CASE/run.out")"
+}
+
 # Bug it catches: after a fit onto a moved main whose checks before a review passed (pretest(): again), the tests ran
 # again with go left empty by prereview(), so a block in them (tests() wrote .stop: a file the run did not expect)
 # ended pretest() with go empty, and cardreview() started the review of a blocked card.

@@ -12,13 +12,14 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 
-# Run the failed Test step from a reviewed tree. Only the probe on main decides which failures it shares.
+# Run a failure before review or at the Test step. Only the probe on main decides which failures it shares.
 redreview() {
-  ckpt ready_to_land
+  if [[ $1 = pre* ]]; then ckpt after_build; else ckpt ready_to_land; fi
   case $1 in land|slow|both) la_prstub ;; esac
   # shellcheck disable=SC2016 # expanded by fx_in
-  fx_in 'kind='"$1"'
-    c=c7 n=7 br="" wt=$FXWT rc=1 own="" sec=1 go=end last="" res=GO fileup="" dec="" left="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready")
+  fx_in 'kind='"${1#pre}"'
+    c=c7 n=7 br="" wt=$FXWT rc=1 own="" sec=1 go=end last="" res=GO fileup="" dec="" left="" yesfrom="" ro="[]" cwaived="" tskip=""
+    if [ -f "$FXWT.ready" ]; then cmsg=$(jq -r .msg "$FXWT.ready"); fi
     issue=$(jq -c ".[0]" "$STUB/issues.json") sprompt="" tmain="" tfix="" repaired="" fixed=0 mainsec=0 waitsec=0 behind="[]"
     failures=$(jq -cn "{files:[{file:\"a.test\",cases:[{name:\"one\"},{name:\"two\"}]}]}")
     depsblame() { :; }; voidrun() { return 1; }; testrulespass() { :; }
@@ -54,6 +55,14 @@ redreview() {
       echo "{" > "$MAINRED"
       block() { echo "blocked $4"; }
     fi
+    if [[ '"$1"' = pre* ]]; then
+      res="" fin="" pass=1 voids=0 pretold=""
+      testskip() { return 1; }; owntests() { echo changed.test; }; treecheck() { :; }; stepwait() { :; }
+      tests() { return 1; }; passrec() { echo "{}"; }
+      pretest || exit 1
+      if [ -z "$go" ]; then echo "$pretold" > "$STUB/review"; fi
+      exit 0
+    fi
     cardfailed || [ "$kind" = unreadable ] || exit 1
     echo "route=$route go=$go"
     if [[ $kind = @(land|slow|both) ]] && [ -z "$go" ]; then
@@ -62,6 +71,26 @@ redreview() {
       [ "$go" = landed ] && landpr "c7 7 $(git rev-parse HEAD)"
     fi'
   [ "$RC" = 0 ] && ! grep -qx waited "$T/$CASE/run.out" || fail "$1 waited or failed: $(tail "$T/$CASE/run.out")"
+}
+
+# Before review a shared failure used to wait for main, and a timeout went to a fix.
+t_mainprewait() {
+  redreview preland
+  grep -Fq "a.test: one: main" "$STUB/review" && grep -Fq "a.test: two: main" "$STUB/review" ||
+    fail "review missing main failures: $(tail "$T/$CASE/run.out")"
+  jq -es '[.[] | select(.card == "c7" and .step == "test" and .result == "pass" and .before == "review").reason]
+    == ["a.test: one: main, a.test: two: main"]' "$ST/cards.jsonl" >/dev/null ||
+    fail "the Board should show the failed cases without instructions to the reviewer"
+}
+t_mainpreslow() {
+  redreview preslow
+  grep -Fq "a.test: two: slow" "$STUB/review" || fail "review missing timeout: $(tail "$T/$CASE/run.out")"
+}
+
+# A shared failure must not send a card-only failure straight to review.
+t_mainpreown() {
+  redreview premixed
+  [ ! -f "$STUB/review" ] && [ "$(cat "$STUB/fix")" = "fix testFix" ] || fail "missing fix before review"
 }
 
 # A GO used to wait for main. The landing and the PR must name both failures on that same pass.

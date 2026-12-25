@@ -254,32 +254,19 @@
   }
   // An issue's place in the pins (order), Infinity when it has none.
   const pinOf = (order) => (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
-  // Builds next as data, in the order pick takes it: each entry an issue ({ issue }) or a run of ready cards with no
-  // GitHub issue ({ cards, where }, where: the key of its fold). next: the issues, those that wait among them, in their
-  // order; q: the ready ones; cards: the ready cards, put in pick order (inPick: their place in the pins, `control
-  // order`, then the snapshot's order); order: the pins. Pick takes a ready pinned issue after the cards placed before
-  // it, and the other cards after the last ready pinned issue, before the rest (pick(), conveyor/lib/pick.sh). A
-  // waiting pinned issue is drawn after the cards placed before it too: pick takes those while the issue waits. It
-  // uses nothing of the page: window.DASH_PRODUCE_RULES gives it to dashboard-logic.rules-produce.test.mjs.
-  function nextPlan(next, q, cards, order) {
-    const F = window.DASH_FOLLOWUPS, pin = pinOf(order), ready = F.inPick(cards, order, () => true), place = (x) => F.place(order, x);
-    let at = 0;
-    next.forEach((y, i) => { if (q.includes(y) && pin(y.issue) !== Infinity) at = i + 1; });
+  // Fold adjacent cards without changing the snapshot order. The next issue names each fold.
+  function nextPlan(next, cards, order) {
     const plan = [];
-    let k = 0;
-    // The cards not taken yet that are placed before lim (an issue's place; with none, every one left).
-    const cardsTo = (lim, where) => {
-      let j = k;
-      while (j < ready.length && (lim === null || place(ready[j]) < lim)) j += 1;
-      if (j > k) plan.push({ cards: ready.slice(k, j), where });
-      k = j;
-    };
-    for (let i = 0; i <= next.length; i += 1) {
-      const y = next[i];
-      if (i === at) cardsTo(null, 'next');
-      else if (y && pin(y.issue) !== Infinity) cardsTo(pin(y.issue), `next-${y.issue}`);
-      if (y) plan.push({ issue: y });
+    let group = [];
+    for (const x of window.DASH_FOLLOWUPS.pickRows(next, cards, [], order)) {
+      if (x.issue === undefined) group.push(x);
+      else {
+        if (group.length) plan.push({ cards: group, where: `next-${x.issue}` });
+        group = [];
+        plan.push({ issue: x });
+      }
     }
+    if (group.length) plan.push({ cards: group, where: 'next' });
     return plan;
   }
   window.DASH_PRODUCE_RULES = { nextPlan };
@@ -295,7 +282,7 @@
     const before = (x, y) => { const a = pin(x.issue), b = pin(y.issue); return a !== b ? a < b : a === Infinity && ahead(x, y); };
     w.forEach((x) => { const at = next.findIndex((y) => before(x, y)); next.splice(at < 0 ? next.length : at, 0, x); });
     const rows = [];
-    for (const p of nextPlan(next, q, readyCards(), order)) {
+    for (const p of nextPlan(next, readyCards(), order)) {
       if (rows.length >= NEXT_ROWS) break;
       rows.push(...(p.cards ? folded(p.where, p.cards, (x) => cardRow('rules-next', x, waitMarks(x))) : [nextRow(p.issue)]));
     }

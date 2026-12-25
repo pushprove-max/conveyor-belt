@@ -290,9 +290,8 @@ class Rates(unittest.TestCase):
 
 class CardsFolder(unittest.TestCase):
     def test_pushed_postcheck_still_needs_a_fix(self):
-        with mock.patch.object(release, "readjson", return_value={"reds": [{"sha": "a", "cases": [], "post": {"checks": ["lint"]}}]}):
-            rows = release.redqueued(mock.Mock(), [], "", ["origin/main"])
-        self.assertEqual(rows, [{"sha": "a", "title": "Main is red: checks after landing"}])
+        rows = release.redqueued(mock.Mock(), [{"sha": "a", "cases": [], "post": {"checks": ["lint"]}}], {}, set(), ["origin/main"])
+        self.assertEqual([(r["sha"], r["title"]) for r in rows], [("a", "Main is red: checks after landing")])
 
     def test_live_claims_and_red(self):
         # Each card's live record (the last value of its file), each claim that gave way, and a main-red fix card's
@@ -304,14 +303,11 @@ class CardsFolder(unittest.TestCase):
                     f.write(text)
             self.assertEqual(livefiles.live(d), {"c1": {"step": "fix"}})
             self.assertEqual(livefiles.aways(d), {"c3": {"to": 0, "toCard": "c9", "fixing": False}, "c4": {"to": 7, "toCard": None, "fixing": True}})
-            red = os.path.join(d, "red.json")
-            with open(red, "w", encoding="utf-8") as f:
-                json.dump({"reds": [{"card": "r1", "cases": [{"case": "a"}, {"case": "b"}]}, {"card": "r2", "push": {"check": "lint"}, "cases": []},
-                                    {"card": "r3", "cases": [{"case": "x" * 300}]}, {"cases": []}]}, f)
-            t, entries = livefiles.redtitles(red)
-            self.assertEqual([e["card"] for e in entries], ["r1", "r2", "r3"])
+            t = livefiles.redtitles([{"card": "r1", "cases": [{"case": "a"}, {"case": "b"}]},
+                                     {"card": "r2", "push": {"check": "lint"}, "cases": []},
+                                     {"card": "r3", "cases": [{"case": "x" * 300}]}, {"cases": []}])
             self.assertEqual([t["r1"], t["r2"], len(t["r3"]), sorted(t)], ["Main is red: a, b", "Push blocked: lint fails on main", 200, ["r1", "r2", "r3"]])
-            self.assertEqual(livefiles.redtitles(os.path.join(d, "none.json")), ({}, []))
+            self.assertEqual(livefiles.redtitles([]), {})
 
     def test_testouts_count_the_mutation_check(self):
         """Bug caught (#2590): the mutation check's files (<card>.mut, <card>.mut.*) were no card's output, and

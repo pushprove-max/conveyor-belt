@@ -797,7 +797,7 @@ redholdwait() { # <worktree> <the card's id>
   done
   rm -f "$1.live" "$1.idle"
 }
-# A card whose every failure is main's (verdicts()) waits in its test step until main's state changes: main is at
+# When mainfailure() sends a card here, it waits until main's state changes: main is at
 # another commit than <main's commit>, and the run on main there (mainprobe(), one for every card waiting there,
 # issue 1313) does not fail each of <case>... as main's (verdicts(): a case `<file>: <name>`, or a file failing naming
 # no case). While each fails at main's new commit, it waits on at that commit. Its live record says so (mainWait:

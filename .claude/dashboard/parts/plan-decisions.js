@@ -93,9 +93,9 @@
     }, []);
   }
   function nextAction(p, next, busy) {
-    if (next) return { label: 'Next Decision →', draft: false };
+    if (next) return { label: 'Next decision →', draft: false };
     const draft = Boolean(obj(p) && p.batch == null && !window.PLAN_REVIEW.draftAction(p, busy, 0, p.filing).why);
-    return { label: draft ? 'Draft Plan →' : 'View Plan →', draft };
+    return { label: draft ? 'Draft plan →' : 'View plan →', draft };
   }
   // The change to decision d's option set to s: true when it changed (marks an existing draft or review stale).
   function custom(st, d, s, p) {
@@ -168,7 +168,7 @@
     const u = (Array.isArray(messages) ? messages : []).filter((m) => obj(m) && m.role === 'assistant' && isUsd(m.usd));
     return u.length ? u.reduce((a, m) => a + m.usd, 0) / u.length : null;
   }
-  // The + 4 More tooltip includes the cost to two decimals when available for the selected seat.
+  // The Get 4 more options tooltip includes the cost to two decimals when available for the selected seat.
   const moreText = (ctx, messages, p, seat) => {
     const u = moreUsd(messages, p, seat);
     return `Generate 4 more options with the planner (paid run${u === null ? '' : `, ${ctx.money(u, true)}`})`;
@@ -217,7 +217,7 @@
     list.forEach((x, i) => {
       const c = chosenOf(x, st), revisit = again.has(x.id), done = c && !revisit;
       const b = api.button(h, '', 'step-pill plan-dec-row', `plan-dec-${i + 1}`, false, () => api.go(x.id));
-      b.append(h('span', null, revisit ? '! revisit' : done ? '✓' : String(i + 1)), ' ',
+      b.append(h('span', null, `#${i + 1}${revisit ? ' ! revisit' : done ? ' ✓' : ''}`), ' ',
         ctx.text.fill(h('span'), x.title, '', new Set(), 'title'));
       b.title = x.id + (c ? ' · ' + c : '');
       if (done) b.classList.add('done');
@@ -258,7 +258,7 @@ html,body { margin:0; background:transparent; color-scheme:${theme} }
 ${bodyCss}
 </style>${visualHtml}`;
   }
-  function watchPreview(doc, root, modal, OV) {
+  function watchPreview(doc, root, modal, OV, syncPick) {
     const bg = doc.getElementById('overlay-bg');
     const onBackdrop = (event) => {
       if (event.target === bg && OV.shows(modal)) OV.close(true);
@@ -274,19 +274,17 @@ ${bodyCss}
         watch.disconnect();
         bg.removeEventListener('click', onBackdrop);
         modal.remove();
-      }
+      } else syncPick();
     });
     watch.observe(doc.body, { childList: true, subtree: true });
     watch.observe(modal, { attributes: true, attributeFilter: ['hidden'] });
   }
-  function openPreview(h, ctx, o, api, zoomBtn) {
-    const OV = window.CT_OVERLAYS;
-    const doc = zoomBtn.ownerDocument;
-    const prev = doc.getElementById('plan-opt-preview-modal');
-    if (prev) prev.remove();
-    const modal = h('div', 'modal-card opt-preview-modal');
+  function previewDialog(h, OV) {
+    const modal = h('dialog', 'modal-card opt-preview-modal');
+    modal.open = true;
     const head = h('header', 'sheet-head');
-    const heading = ctx.text.fill(h('h2'), `Option ${o.id}: ${o.name}`, '', new Set(), 'title');
+    const heading = h('h2');
+    heading.setAttribute('aria-live', 'polite');
     const close = h('button', 'btn btn-quiet', 'Close');
     const body = h('div', 'sheet-body');
     const frame = h('iframe');
@@ -299,16 +297,53 @@ ${bodyCss}
     close.addEventListener('click', () => OV.close(true));
     head.append(heading, close);
     frame.setAttribute('sandbox', '');
-    frame.title = `Option ${o.id}: ${o.name} preview`;
-    frame.srcdoc = previewDoc(o.visualHtml, true);
     body.append(frame);
-    modal.append(head, body);
+    const foot = h('footer', 'sheet-foot');
+    modal.append(head, body, foot);
+    return { modal, heading, close, frame, foot };
+  }
+  function openPreview(h, ctx, d, o, api, zoomBtn) {
+    const OV = window.CT_OVERLAYS;
+    const doc = zoomBtn.ownerDocument;
+    doc.getElementById('plan-opt-preview-modal')?.remove();
+    const { modal, heading, close, frame, foot } = previewDialog(h, OV);
     const root = api.workspace;
+    const choice = zoomBtn.closest('.options-grid').dataset.choice;
+    const options = d.options.filter((x) => x.visualHtml.trim());
+    let thumbnail;
+    const previous = api.button(h, 'Previous', 'btn', 'plan-preview-prev', false, () => show(prevOf(options, o)));
+    const next = api.button(h, 'Next', 'btn', 'plan-preview-next', false, () => show(nextOf(options, o)));
+    const choose = api.button(h, 'Choose', 'btn btn-primary', 'plan-preview-choose', false, () => {
+      const pick = syncPick();
+      if (choose.disabled) return;
+      OV.close(true);
+      pick.click();
+    });
+    function syncPick() {
+      const pick = root.querySelector('#plan-opt-' + o.id);
+      const grid = pick?.closest('.options-grid');
+      choose.disabled = !pick || pick.disabled || grid.dataset.choice !== choice
+        || pick.closest('.opt-card').querySelector('iframe')?.srcdoc !== thumbnail;
+      return pick;
+    }
+    function show(option) {
+      o = option;
+      heading.replaceChildren();
+      ctx.text.fill(heading, `Option ${o.id}: ${o.name}`, '', new Set(), 'title');
+      frame.title = `Option ${o.id}: ${o.name} preview`;
+      frame.srcdoc = previewDoc(o.visualHtml, true);
+      thumbnail = previewDoc(o.visualHtml);
+      previous.disabled = !prevOf(options, o);
+      next.disabled = !nextOf(options, o);
+      syncPick();
+    }
+    show(o);
+    foot.append(previous, choose, next);
     const opener = () => root.querySelector('#' + zoomBtn.id);
     OV.dialog(modal, 'modal', close, opener);
-    watchPreview(doc, root, modal, OV);
+    watchPreview(doc, root, modal, OV, syncPick);
   }
-  function preview(h, ctx, o, api) {
+  function preview(h, ctx, d, o, api) {
     const box = h('span', 'opt-preview');
     if (o.visualHtml.trim()) {
       const frame = h('iframe');
@@ -319,11 +354,11 @@ ${bodyCss}
       const zoomBtn = h('button', 'btn btn-xs opt-zoom', 'Full size');
       zoomBtn.type = 'button';
       zoomBtn.id = 'plan-opt-zoom-' + o.id;
-      zoomBtn.setAttribute('aria-label', `View Option ${o.id} preview full size`);
+      zoomBtn.setAttribute('aria-label', `View option ${o.id} preview full size`);
       zoomBtn.setAttribute('aria-haspopup', 'dialog');
       zoomBtn.addEventListener('click', (event) => {
         event.stopPropagation();
-        openPreview(h, ctx, o, api, zoomBtn);
+        openPreview(h, ctx, d, o, api, zoomBtn);
       });
       box.append(frame, zoomBtn);
       return box;
@@ -348,7 +383,7 @@ ${bodyCss}
     if (d.recommended === o.id) badges.append(' ', h('span', 'badge-rec', 'Recommended'));
     if (on) badges.append(' ', h('span', 'badge-chosen', 'Chosen'));
     top.append(name, badges, b);
-    article.append(top, preview(h, ctx, o, api));
+    article.append(top, preview(h, ctx, d, o, api));
     if (o.summary) article.append(' ', ctx.text.fill(h('span', 'opt-what'), o.summary, '', new Set(), 'title'));
     const trade = h('div', 'tradeoffs');
     for (const [cls, label, items] of [['opt-pro', 'Works well when', o.pros], ['opt-con', 'Watch out for', o.cons]]) {
@@ -394,7 +429,7 @@ ${bodyCss}
   }
   function quickPick(h, api, d, o, chosen) {
     const pick = api.button(h, o.id, 'qp-btn', 'quick-' + o.id, api.busy, () => api.pick(d.id, o.id));
-    pick.title = 'Choose Option ' + o.id;
+    pick.title = 'Choose option ' + o.id;
     pick.setAttribute('aria-pressed', String(o.id === chosen));
     return pick;
   }
@@ -402,11 +437,10 @@ ${bodyCss}
     const dock = h('div', 'float-dock');
     const f = h('input', 'field plan-dec-custom');
     f.id = 'plan-dec-custom'; f.maxLength = 800; f.value = customOf(st, d);
-    f.placeholder = 'Request a tweak to this decision, e.g. "Option A, but keep the label compact"...';
-    f.setAttribute('aria-label', 'Request a tweak to this decision');
-    const apply = api.button(h, 'Apply', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
-      () => api.turn(`Customize decision ${d.id}${chosen ? ', Option ' + chosen : ''}: ${f.value.trim()}`, 'Apply', { [d.id]: f.value }));
-    apply.title = 'Send a paid planner turn to tweak this decision. Works with or without a pick (Cmd+Enter or Ctrl+Enter).';
+    f.placeholder = 'For example, use option A with a shorter label.';
+    const apply = api.button(h, 'Send note', 'btn btn-primary btn-sm', 'plan-apply', api.busy || !f.value.trim(),
+      () => api.turn(`Customize decision ${d.id}${chosen ? ', Option ' + chosen : ''}: ${f.value.trim()}`, 'Send note', { [d.id]: f.value }));
+    apply.title = 'Send the note with or without a choice (Cmd+Enter or Ctrl+Enter). This starts a paid run.';
     apply.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     f.addEventListener('input', () => {
       apply.disabled = api.busy || !f.value.trim();
@@ -417,7 +451,7 @@ ${bodyCss}
       e.preventDefault();
       if (!api.busy && !apply.disabled) apply.click();
     });
-    const more = api.button(h, '+ 4 More', 'btn btn-cost btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
+    const more = api.button(h, 'Get 4 more options', 'btn btn-cost btn-sm', 'plan-more', api.busy || d.options.length === LETTERS.length, api.run);
     more.title = moreText(ctx, api.talk, api.plan, api.seat);
     more.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     const prevBtn = api.button(h, '← Previous', 'btn btn-sm', 'plan-dec-prev', !prev, () => prev && api.go(prev.id));
@@ -426,15 +460,28 @@ ${bodyCss}
       () => next ? api.go(next.id) : api.document(act.draft));
     if (act.draft) nextBtn.append(' ', window.PLAN_START.costHintEl(h, ctx, api.plan, api.seat));
     const help = ctx.text.fill(h('p', 'plan-dec-dock-help'),
-      'Apply sends a paid planner turn to tweak this decision (pick optional). + 4 More asks for 4 more options (paid).',
+      'Send note asks the planner to change this decision with or without a pick. Get 4 more options asks for more choices. Both cost money.',
       '', new Set(), 'why');
-    dock.append(picks, f, apply, more, prevBtn, nextBtn, help);
+    const panel = h('div', 'plan-custom-panel');
+    panel.id = 'plan-custom-panel';
+    const label = h('label', null, 'Change this decision');
+    label.htmlFor = f.id;
+    panel.append(label, f, apply, more, help);
+    const toggle = api.button(h, 'Customize ▾', 'btn btn-sm', 'plan-customize', false, () => {
+      st.customizing = panel.hidden ? d.id : null;
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+    panel.hidden = st.customizing !== d.id;
+    toggle.setAttribute('aria-controls', panel.id);
+    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    dock.append(picks, prevBtn, nextBtn, toggle, panel);
     return dock;
   }
   function footerEl(h, ctx, d, st, list, bad, chosen, api) {
     const footer = h('div', 'plan-dec-footer'), btns = h('div', 'plan-dec-btns'), sendBox = h('div', 'plan-dec-send');
     const ready = !bad && list.every((x) => x.chosen);
-    const keyHint = window.PLAN_STATE.submitHint(h, 'apply note');
+    const keyHint = window.PLAN_STATE.submitHint(h, 'send note');
     keyHint.prepend(
       h('kbd', null, 'Alt+1'), '–', h('kbd', null, 'Alt+8'), ' pick · ',
       h('kbd', null, '←'), ' / ', h('kbd', null, '→'), ' switch decision · ',
@@ -512,12 +559,13 @@ ${bodyCss}
     const recPicks = recommendedPicks(list, st);
     if (recPicks.length) {
       const headActs = h('div', 'plan-dec-head-acts');
-      const recBtn = api.button(h, 'Pick all Recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended());
+      const recBtn = api.button(h, 'Pick all recommended', 'btn btn-sm', 'plan-pick-recommended', api.busy, () => api.pickRecommended());
       recBtn.title = `Pick the recommended option on ${recPicks.length} undecided decision${recPicks.length === 1 ? '' : 's'}.`;
       headActs.append(recBtn);
       line.append(headActs);
     }
     grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', `Options of ${d.id}`);
+    grid.dataset.choice = JSON.stringify([api.plan.id, d.id]);
     const picks = h('div', 'quick-picks');
     d.options.forEach((o, i) => {
       grid.append(card(h, ctx, d, o, i, api, chosen));
@@ -526,9 +574,9 @@ ${bodyCss}
     main.append(line, grid);
     if (d.comparison.length) {
       const compare = h('div', 'compare-wrap');
-      compare.dataset.choice = JSON.stringify([api.plan.id, d.id]);
+      compare.dataset.choice = grid.dataset.choice;
       compare.append(table(h, ctx, d, chosen));
-      main.append(h('h2', null, 'How They Compare'), compare);
+      main.append(h('h2', null, 'How they compare'), compare);
     }
     main.append(dockEl(h, ctx, d, st, prev, next, picks, chosen, api), footerEl(h, ctx, d, st, list, bad, chosen, api));
     sec.append(rail(h, ctx, list, d, api, revisitOf(api.plan), st), main);
