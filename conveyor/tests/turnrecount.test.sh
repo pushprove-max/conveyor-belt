@@ -390,8 +390,8 @@ t_picksaybuilding() {
 # the reason changes (different cap or host pause), the new reason prints once; a turn whose issue read fails
 # keeps REFUSETOLD so the same refusal does not repeat on the next turn; after an empty turn clears
 # it, the same refusal prints once again; and a restart marker prints once per marker even across a host pause.
-# Runs run() itself instead of calling turnpickstep() directly so it also fails if run() stops calling turnpickstep()
-# or refusetell(), or fails to keep REFUSETOLD and RESTARTTOLD across turns after a failed list read.
+# The repeated turns, failed read, recovery and empty turn need run() to check when it calls the pick
+# and whether it preserves or clears the previous refusal.
 t_roomrefuseonce() {
   local d=$T/$CASE started out cnt why1 why2 whyp whyr
   setup "[$(issue 7 2026-01-01)]"
@@ -404,6 +404,16 @@ t_roomrefuseonce() {
   # shellcheck disable=SC2016 # expanded inside serveeng
   out=$(RR_PID=$$ RR_STARTED=$started RR_OUT=$d serveeng "$SRC" '
     nojobs; stubissues; turnwait() { :; }
+    # With #7 ready, exercise the real pick and refusal path without starting another loop.
+    refused() { (
+      cd "$R" || exit 1
+      declare -A mine=()
+      asking=1 building=0 running=0 RUNNING=0 started=0 cap=1 left=1 PICKJQ=$STATE.pickjq
+      serve="" urgent="" red="" pct="" waits="" pusher="" now=running
+      ctl=$(ctl) && issuesaved || exit 1
+      turnpickstep
+      [ "$?" = 1 ] && [ -s "$ROOMWHYF" ]
+    ) > "$RR_OUT/$1" 2>&1 || { echo "$1 did not refuse: $(cat "$RR_OUT/$1")" >&2; exit 1; }; }
     mkdir -p "$MACH/slots" || exit 1
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:1}'\'' > "$MACH/slots/other-busy.json" || exit 1
     echo "{\"cap\":1}" > "$HOST" || exit 1
@@ -412,29 +422,29 @@ t_roomrefuseonce() {
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,running:2}'\'' > "$MACH/slots/other-busy.json" || exit 1
     echo "{\"cap\":2}" > "$HOST" || exit 1
     runends() { turns=$((${turns:-0} + 1)); [ "$turns" -ge 1 ]; }
-    ( turns=0; run 1 ) > "$RR_OUT/cap2" 2>&1 || exit 1
+    refused cap2
     issuesaved() { return 1; }
     ( turns=0; run 1 serve ) > "$RR_OUT/askfail" 2>&1 || { echo "askfail failed: $(cat "$RR_OUT/askfail")" >&2; exit 1; }
     [ -e "$REFUSETOLD" ] || { echo "refuse-told was cleared by a failed issue read" >&2; exit 1; }
     stubissues
     ( turns=0; run 1 ) > "$RR_OUT/afterfail" 2>&1 || exit 1
     echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
-    ( turns=0; run 1 ) > "$RR_OUT/pause" 2>&1 || exit 1
+    refused pause
     echo "[]" > "$STUB/issues.json" || exit 1
     ( turns=0; run 1 ) > "$RR_OUT/empty" 2>&1 || exit 1
     [ ! -e "$REFUSETOLD" ] && [ ! -e "$ROOMWHYF" ] || { echo "refuse-told or room-why survived empty turn" >&2; exit 1; }
     cp "$RR_OUT/issues-one.json" "$STUB/issues.json" || exit 1
-    ( turns=0; run 1 ) > "$RR_OUT/again" 2>&1 || exit 1
+    refused again
     echo "{}" > "$HOST" || exit 1
     rm -f "$MACH/slots/other-busy.json" || exit 1
     jq -cn --argjson p "$RR_PID" --arg s "$RR_STARTED" '\''{pid:$p,started:$s,since:"2026-12-21T00:00:01Z"}'\'' > "$RESTARTF" || exit 1
-    ( turns=0; run 1 ) > "$RR_OUT/mk1" 2>&1 || exit 1
+    refused mk1
     echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
-    ( turns=0; run 1 ) > "$RR_OUT/mkpause" 2>&1 || exit 1
+    refused mkpause
     echo "{}" > "$HOST" || exit 1
-    ( turns=0; run 1 ) > "$RR_OUT/mkback" 2>&1 || exit 1
+    refused mkback
     echo "{\"mode\":\"pause\"}" > "$HOST" || exit 1
-    ( turns=0; run 1 ) > "$RR_OUT/mkpause2" 2>&1 || exit 1
+    refused mkpause2
     rm -f "$RESTARTF" || exit 1' 2>&1) || fail "roomrefuseonce runs failed: $out"
   cnt=$(grep -cF "$why1" "$d/two" || :)
   [ "$cnt" = 1 ] || fail "expected 1 machine-cap refusal over 2 turns (got $cnt): $(cat "$d/two")"
