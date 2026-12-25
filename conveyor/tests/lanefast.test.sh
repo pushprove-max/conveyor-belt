@@ -224,12 +224,130 @@ t_lanefastedit() {
   fl_check_edit_post
 }
 
+fl_probe_setup() {
+  local pin=4234567890123456789012345678901234567890
+  setup '[]'
+  XDG_DATA_HOME=$STUB/data
+  mkdir -p "$XDG_DATA_HOME/conveyor/versions"
+  ln -s "$SRC/.." "$XDG_DATA_HOME/conveyor/versions/$pin" || fail "install Fast lane guards"
+  tune --arg pin "$pin" '.plugin = {commit:$pin}'
+}
+
+# A broken shell used to pass create and each terminal start without a probe.
+t_lanefastprobe() {
+  local lane out action start noclaude
+  local -x XDG_DATA_HOME
+  fl_probe_setup
+  lane=$R-fast-lane
+  noclaude=$(. "$SRC/tests/helpers/doctor.sh" && without claude) || fail "without claude failed"
+  out=$(PATH=$noclaude loop lane fast create --cli claude 2>&1) && fail "created without Claude"
+  [[ $out == *"claude: command not found"* && ! -e $lane ]] || fail "checked before finding Claude: $out"
+
+  # stub: prove only the selected reviewer starts, in the linked worktree and without a model.
+  printf '%s\n' '#!/bin/bash' '[[ $* == --version ]] || exit 9' 'pwd -P >> "$STUB/probes"' > "$STUB/codex"
+  # stub: retrying an unrelated model fault could exhaust the Codex reviewer deadline.
+  printf '%s\n' '#!/bin/sh' 'echo "$*" >> "$STUB/agy-calls"' 'exit 1' > "$STUB/agy"
+  chmod +x "$STUB/agy"
+  echo '{"faults":{"antigravity":"timed out after 20 seconds"}}' > "$ST/clis.json"
+  out=$(loop lane fast create --cli claude 2>&1) || fail "Fast create failed: $out"
+  for start in 1 2; do
+    out=$(cd "$lane" && loop lane fast check --cli claude 2>&1) || fail "Fast start $start failed: $out"
+  done
+  [[ $(sort "$STUB/probes" | uniq -c | xargs) == "3 $(cd "$lane" && pwd -P)" ]] || fail "missing reviewer probe"
+  [[ ! -e $STUB/agy-calls ]] || fail "Codex reviewer waited for agy: $(cat "$STUB/agy-calls")"
+  [[ ! -e $lane/reports && -z $(git -C "$lane" status --porcelain) &&
+     $(git -C "$lane" rev-parse HEAD) == "$(git -C "$R" rev-parse HEAD)" ]] || fail "Fast probes changed the lane"
+
+  # Direct shell probes missed a refusal from the interactive Codex hook.
+  for action in create check; do
+    out=$(cd "$lane" && CONVEYOR_GUARD_BIN=invalid loop lane fast "$action" --cli codex 2>&1) && fail "$action bypassed Codex"
+    [[ $out == *"Fast self-check list failed:"*"CONVEYOR_GUARD_BIN=invalid"* ]] || fail "$action lost Codex refusal: $out"
+  done
+
+  printf '#!/bin/sh\necho "cannot list" >&2\nexit 1\n' > "$STUB/ls"
+  chmod +x "$STUB/ls"
+  for action in create check; do
+    out=$(cd "$lane" && loop lane fast "$action" --cli claude 2>&1) && fail "$action ignored failed list"
+    [[ $out == *"Fast self-check list failed: cannot list"* ]] || fail "$action lost first failure: $out"
+  done
+  out=$(cd "$lane" && PATH=$noclaude loop lane fast check --cli claude 2>&1) && fail "started without Claude"
+  [[ $out == *"claude: command not found"* ]] || fail "missing CLI lost its reason: $out"
+  # Shorten the real timer only for list. A hung command must stop launch.
+  printf '%s\n' '#!/bin/bash' 'if [[ $* == *"ls -a"* ]]; then set -- -k 2 0.001 cat "$STUB/block"; fi' \
+    "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
+  mkfifo "$STUB/block"
+  chmod +x "$STUB/timeout"
+  out=$(cd "$lane" && loop lane fast check --cli claude 2>&1) && fail "start ignored timeout"
+  [[ $out == *"Fast self-check list timed out"* && $(wc -l < "$STUB/probes") == 3 ]] || fail "timeout or early stop failed: $out"
+}
+
 # The owner, 2026-12-23: the web is open in the Fast lane. Bug: the lane's config refused every transport, so git
 # ls-remote and git fetch failed there with "transport 'https' not allowed". The remote is a real one over ssh, whose
 # stub runs the server's command here, so a push that the lane did not refuse would arrive (the control push does).
 t_lanefastweb() { lanefast_web create; }
 # A manual session used to keep the old transport block until the Board started the lane.
 t_lanefastwebstart() { lanefast_web start; }
+
+# A private CLI list or executable mapping would miss changes to the host's commands.
+t_lanefastcommands() {
+  setup '[]'
+  seatset reviewer gpt-5 codex
+  fx_in 'CLINAMES+=" fixture"
+    CLIBIN[fixture]=git
+    CLIBIN[codex]=git
+    LANE=$MAIN
+    lanefastcli fixture && lanefastreviewcheck'
+  [[ $RC == 0 && $(cat "$T/$CASE/run.out") == "$(git --version)" ]] || fail "Fast CLI or reviewer ignored the host commands: $(cat "$T/$CASE/run.out")"
+}
+
+# A working terminal CLI does not prove that the configured reviewer can start.
+t_lanefastreviewer() {
+  local out
+  local -x XDG_DATA_HOME
+  fl_probe_setup
+  seatset reviewer claude-test claude
+  # stub: fail the real reviewer version probe without answering a model request.
+  printf '%s\n' '#!/bin/sh' '[ "$*" = --version ] && echo "reviewer unavailable"' 'exit 1' > "$STUB/claude"
+  out=$(loop lane fast create --cli codex 2>&1) && fail "opened with broken reviewer"
+  [[ $out == *"Fast self-check reviewer failed: reviewer unavailable"* ]] || fail "wrong reviewer or reason: $out"
+}
+
+# OpenCode and Antigravity use different hook payloads and refusal replies.
+t_lanefastbridges() {
+  local -x XDG_DATA_HOME
+  local out
+  fl_probe_setup
+  ln -s "$(type -P false)" "$STUB/agy"
+  out=$(loop lane fast create --cli opencode 2>&1) || fail "OpenCode guards: $out"
+  out=$(cd "$R-fast-lane" && loop lane fast check --cli antigravity 2>&1) || fail "Antigravity guards: $out"
+}
+
+# A working --version used to hide a reviewer route with no readable key.
+t_lanefastroute() {
+  local out
+  setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  jq -n --arg key "$STUB/missing" '{codexProxy:{kind:"proxy",baseUrl:"https://px.example.com",keyFile:$key,roles:{reviewer:"proxy"}}}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json"
+  seatset reviewer gpt-5 codex
+  out=$(loop lane fast create 2>&1) && fail "created with an unusable reviewer route"
+  [[ $out == *"Fast self-check reviewer failed:"*"no readable key"*"fix the route"* ]] || fail "lost reviewer route error: $out"
+
+  # Fire the real reviewer timer at family lookup so slow startup cannot win the race.
+  seatset reviewer sol codex
+  mkfifo "$STUB/models"
+  printf '%s\n' '#!/bin/bash' \
+    'if [[ $1 == 20 && $2 == python3 ]]; then' \
+    '  touch "$STUB/lookup"' \
+    '  kill -ALRM "$reviewer_timer" || exit 1' \
+    '  exec cat "$STUB/models"' \
+    'elif [[ $* == *"lane fast check-reviewer" ]]; then export reviewer_timer=$$; fi' \
+    "exec \"$(type -P timeout)\" \"\$@\"" > "$STUB/timeout"
+  chmod +x "$STUB/timeout"
+  out=$(cd "$R-fast-lane" && loop lane fast check --cli shell-local 2>&1) && fail "ignored stuck model lookup"
+  [[ -e $STUB/lookup && $out == *"Fast self-check reviewer timed out"* ]] || fail "unbounded reviewer lookup: $out"
+}
+
 lanefast_web() {
   local lane url=ssh://example.com out up
   setup '[]'

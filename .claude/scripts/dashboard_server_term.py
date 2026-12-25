@@ -219,7 +219,7 @@ def term_local_targets():
 
 
 def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_options=(), before_create=None,
-                         extra_fields=None, engine_main=None, env_args=()):
+                         extra_fields=None, engine_main=None):
     """Under TERM_LOCAL_SESSIONS_LOCK: inspect existing sessions via before_create(existing), allocate a unique ct-<hex> id, spawn a detached tmux session
     with optional command and @conveyor_* options, map tmux errors, and return the session dict."""
     refuse = _term_grants._term_refuse
@@ -233,7 +233,7 @@ def _term_create_session(*, kind, repo, label, owner, cwd, command=None, extra_o
         while sid in existing_ids:
             sid = f'ct-{secrets.token_hex(6)}'
         command = _term_create.term_prepend_path_cmd(
-            _term_create.term_engine_bin_dir(engine_main or cwd), command, env_args=env_args,
+            _term_create.term_engine_bin_dir(engine_main or cwd), command,
         )
         args = _term_host._term_new_session_args(sid, cwd, kind, repo, owner, label, command=command,
                                            extra_options=extra_options)

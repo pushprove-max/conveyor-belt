@@ -4,6 +4,22 @@ import subprocess
 
 import dashboard_handlers as dh
 
+LANE_UNSET_ENV = (
+    'CONVEYOR_FOREMAN',
+    'CONVEYOR_FOREMAN_DIR',
+    'CONVEYOR_FOREMAN_TAKEOVER',
+    'CONVEYOR_FOREMAN_LAUNCH',
+    'CONVEYOR_CARD',
+)
+
+
+def lane_env_args(main_real):
+    args = ['env']
+    for name in LANE_UNSET_ENV:
+        args.extend(['-u', name])
+    args.append(f'CONVEYOR_MAIN={main_real}')
+    return args
+
 
 def init_main_repo(path):
     os.makedirs(path, exist_ok=True)

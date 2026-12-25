@@ -727,8 +727,15 @@ seatrouteok() { # <role> <its seat>
 # read it, never start a CLI removed longer ago than that. Why a seat's CLI is missing is kept for each seat while the
 # host's report is the one it was worked out on (READY_H), so a step that asks again starts no program.
 declare -gA READY_V=(); READY_H=''
-seatready() { # <role> <its seat>
-  local why h; hostclis due >/dev/null; h=$HOST_R
+seatready() { # <role> <its seat> [installed-only]
+  local why h
+  # missing() needs only the installed CLI names, which even a plain read checks on PATH.
+  if [ "${3:-}" = installed-only ]; then
+    hostclis >/dev/null || { echo "cannot read the CLI report $CLIS"; return 1; }
+  else
+    hostclis due >/dev/null
+  fi
+  h=$HOST_R
   [ "$h" = "$READY_H" ] || { READY_V=(); READY_H=$h; }
   if [ -n "${READY_V[$2]+1}" ]; then why=${READY_V[$2]}
   else why=$(jq -r --argjson h "$h" "$MISSING"'missing($h) // empty' <<<"$2" 2>/dev/null) || why=''; [ -z "$h" ] || READY_V[$2]=$why; fi

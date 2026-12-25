@@ -282,7 +282,8 @@ require_claude() {
 }
 
 research_check() (
-  local step rc reason hooks=$cfg/research.settings
+  local step hooks=$cfg/research.settings
+  . "$HERE/check.sh" || return 1
   cd "$w" || return 1
   if [ "$cli" = claude ]; then
     mkdir -p "$cfg" && hooks=$(mktemp "$cfg/check.XXXXXX") ||
@@ -292,15 +293,7 @@ research_check() (
       { echo "conveyor: Research self-check shell failed: cannot read $settings" >&2; return 1; }
   fi
   for step in shell report tracked broker; do
-    reason=$(timeout -k 2 15 python3 -IS "$HERE/research-check.py" "$step" "$cli" "$hooks" "$REPORT_DIR" "${jail%/lanes/*}/opencode/guard.sh" 2>&1) || {
-      rc=$?
-      case $rc in
-        124 | 137) echo "conveyor: Research self-check $step timed out after 15 seconds" >&2 ;;
-        *) echo "conveyor: Research self-check $step failed: ${reason//$'\n'/ } (exit $rc)" >&2 ;;
-      esac
-      return 1
-    }
-    [ -z "$reason" ] || echo "$reason" >&2
+    laneprobe Research "$step" python3 -IS "$HERE/research-check.py" "$step" "$cli" "$hooks" "$REPORT_DIR" "${jail%/lanes/*}/opencode/guard.sh" || return 1
   done
 )
 

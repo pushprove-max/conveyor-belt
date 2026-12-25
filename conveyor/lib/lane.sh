@@ -515,7 +515,7 @@ lanepath() {
 }
 # The lane is there: a linked worktree of this repository at its folder, on its branch fast-lane (LBR).
 lanefind() {
-  lanepath || return 2
+  if [ -n "${1:-}" ]; then LANE=$1; else lanepath || return 2; fi
   [ "$(git -C "$LANE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] \
     && [ "$(git -C "$LANE" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$LANE" && pwd -P)" ] \
     || { echo "conveyor: no fast lane of $MAIN at $LANE: make it with conveyor.sh lane fast create" >&2; return 2; }
@@ -609,18 +609,64 @@ laneseal() {
   for p in $(laneprotos); do git -C "$LANE" config --worktree "protocol.$p.allow" "$(laneproto "$p")" || return 1; done
   lanesealed
 }
+lanefastcli() {
+  local bin
+  [ "$1" != shell-local ] || return 0
+  [[ $1 != *" "* && " $CLINAMES " == *" $1 "* ]] || { echo "conveyor: unknown Fast lane CLI: $1" >&2; return 2; }
+  bin=${CLIBIN[$1]:-$1}
+  type -P "$bin" >/dev/null || { echo "conveyor: fast lane ($1) cannot launch: $bin: command not found" >&2; return 1; }
+}
+
+lanefastreviewcheck() {
+  local s agent
+  codexready || return 1
+  s=$(seat reviewer) && jqget "$s" agent agent || { echo "no reviewer could be resolved"; return 1; }
+  # An unrelated CLI's model query can outlast the whole reviewer probe.
+  seatready reviewer "$s" installed-only || return 1
+  cd "$LANE" && "${CLIBIN[$agent]:-$agent}" --version
+}
+
+lanefastprobe() (
+  local -a shell=(bash -eo pipefail -c)
+  if [ "$1" != shell-local ]; then
+    shell=(python3 -IS "$HERE/lanes/fast-check.py" "$1")
+  fi
+  . "$HERE/lanes/check.sh" || return 1
+  cd "$LANE" || return 1
+  laneprobe Fast list "${shell[@]}" "ls -a | grep -x '[.]git' >/dev/null" || return 1
+  laneprobe Fast search "${shell[@]}" 'grep -q "^gitdir:" .git' || return 1
+  laneprobe Fast file bash -ec '
+    f=$(mktemp .conveyor-fast.XXXXXXXX)
+    trap '\''rm -f -- "$f"'\'' EXIT
+    "$@" "echo first > $f && grep -qx first $f && echo second > $f && grep -qx second $f && rm -- $f"
+    [ ! -e "$f" ] || { echo "the probe file was not deleted"; exit 1; }
+  ' _ "${shell[@]}" || return 1
+  laneprobe Fast status "${shell[@]}" 'git status --porcelain >/dev/null' || return 1
+  # HEAD: names the root tree of HEAD.
+  laneprobe Fast commit "${shell[@]}" 'git commit-tree HEAD: -p HEAD -m "Fast lane self-check" >/dev/null' || return 1
+  laneprobe Fast push bash -c '
+    reason=$(LC_ALL=C GIT_ALLOW_PROTOCOL= git push --dry-run . HEAD 2>&1) && { echo "Git allowed a push"; exit 1; }
+    [[ ${reason,,} == *push.gpgsign* ]] || { echo "$reason"; exit 1; }
+  ' || return 1
+  if [ "$1" != shell-local ]; then
+    laneprobe Fast push "${shell[@]}" 'git push' || return 1
+  fi
+  CONVEYOR_MAIN=$MAIN laneprobe Fast reviewer bash "$HERE/conveyor.sh" lane fast check-reviewer </dev/null
+)
+
 lanecreate() {
+  lanefastcli "${2-shell-local}" || return $?
   lanepath || return 2
   if [ -e "$LANE" ] || [ -L "$LANE" ]; then
-    lanefind || { echo "conveyor: $LANE is there and is not this checkout's fast lane; nothing changed" >&2; return 2; }
+    lanefind "$LANE" || { echo "conveyor: $LANE is there and is not this checkout's fast lane; nothing changed" >&2; return 2; }
     laneseal || { echo "conveyor: the lane $LANE is there, but its push refusal could not be set" >&2; return 1; }
-    lanenote "$HOST" fast "$MAIN" "$LANE" || return 1
+    lanefastprobe "${2-shell-local}" && lanenote "$HOST" fast "$MAIN" "$LANE" || return 1
     echo "conveyor: the fast lane is already at $LANE; it never pushes"; return 0
   fi
   if git show-ref -q --verify "refs/heads/$LANEBR"; then git worktree add -q "$LANE" "$LANEBR"
   else git worktree add -q -b "$LANEBR" "$LANE" "refs/heads/$BRANCH"; fi || return 1
   laneseal || { git worktree remove --force "$LANE"; echo "conveyor: the lane's push refusal could not be set up; the lane is removed" >&2; return 1; }
-  lanenote "$HOST" fast "$MAIN" "$LANE" || return 1
+  lanefastprobe "${2-shell-local}" && lanenote "$HOST" fast "$MAIN" "$LANE" || return 1
   echo "conveyor: made the fast lane $LANE on branch $LANEBR; it never pushes: conveyor.sh lane fast land lands its change"
 }
 laneland() { owneronly land && lanehere land || return 2; landbranch "$LBR"; }
