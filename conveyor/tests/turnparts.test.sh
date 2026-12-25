@@ -119,6 +119,8 @@ t_turnupkeepbg() {
 # while the job runs, and names it once the job has ended. The job is a stand-in that runs until the case ends it.
 t_upkeeprestart() {
   setup '[]'
+  # fx_in loads state-dir, which skips the card records that run creates before turnopen checks them.
+  : >> "$ST/cards.jsonl" || fail "could not create the card records"
   # packturn(), the call after the restart script is named, says it and ends the engine shell there. The job's pid is
   # read as a job of the shell that runs the turn (p_jobruns()), so each state is a shell of its own.
   # shellcheck disable=SC2016 # expanded in the engine shell
