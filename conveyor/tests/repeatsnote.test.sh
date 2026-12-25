@@ -10,6 +10,15 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/loopstdb.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/repeats.sh"
 
+# Different stall times looked like the same reason with unexplained N placeholders.
+t_repeatstallbody() {
+  setup '[]'
+  local reason='stalled at build: no progress since'
+  rpblocks c20261101T000000-x-1 "$reason 10:01" c20261101T000000-x-2 "$reason 11:02" c20261101T000000-x-3 "$reason 12:03"
+  jq -e --arg r "$reason N:N" '(.body | contains($r)) and (.body | contains("digits, paths, commit ids and card ids"))' "$STUB/filed" >/dev/null \
+    || fail "repeat issue did not explain the normalized stall times"
+}
+
 # The issue claimed it removed digits even though the CLI status distinguishes two session failures.
 t_repeatsessionbody() {
   setup '[]'

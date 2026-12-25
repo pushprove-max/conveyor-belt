@@ -1927,7 +1927,8 @@ issue instead, as a comment and a Done-when line. A new issue for a later case o
 it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Flaky tests).
 
 When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
-block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
+block: <reason> (<n> cards in 30 days)". In the reason it compares, Conveyor puts `N` in place of numbers, paths,
+commit ids and card ids.
 For a failed session, Conveyor also compares the full error shown after `session failed (exit <n>):`.
 Blocks from the Done-when check are compared by the first failure listed after the opening words, not by the opening
 words themselves: a missing item line, an unnamed mark, or the start of a not-met reason (`conveyor/README.md`,

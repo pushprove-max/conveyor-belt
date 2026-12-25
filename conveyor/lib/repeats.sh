@@ -46,6 +46,7 @@ REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub(
   def dropnotes: sub(" \\[evidence not moved to [^\\]]*(?:\\]|$)$"; "")
   | sub(" \\[(?:this|the review\u0027s findings) (?:could not be posted on the issue\\]|not posted on the issue: .*)$"; "")
   | sub(" \\[the (?:card\u0027s change|reviewed change from before the rebuild) could not be kept as a patch in [^\\]]*(?:\\]|$)$"; "");
+  def sessionfailed: test("session failed \\(exit [0-9]+[^)]*\\): ");
   def sig: (split("\n")[0] // "")
   | if startswith("the Done-when check failed again after its one fix session: ") then
       ("Done-when: " + ((.[60:] | dropnotes | split("; ")[0] // "")
@@ -53,7 +54,7 @@ REPEATSIG='def norm: gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub(
           elif test("^D[0-9]+ was reported not met: ") then "not met: " + (sub("^D[0-9]+ was reported not met: "; "") | gsub("\\[(?:likely|uncertain)\\]"; ""; "i") | norm)
           elif test("^.+? added in .+ is not named in the reply$") then "\(capture("^(?<k>.+?) added in .+ is not named in the reply$").k) is not named in the reply"
           else norm end)) | .[0:60] | rtrimstr(" ")
-    elif test("session failed \\(exit [0-9]+[^)]*\\): ") then
+    elif sessionfailed then
       dropnotes | capture("^(?<prefix>.*?session failed \\(exit [0-9]+[^)]*\\): )(?<error>.*)$")
       | (.prefix | norm) + " " + .error
     else norm | .[0:60] end;'
@@ -216,8 +217,9 @@ repeatcount() { # <record file> <card> <reason>
   done < <(jq -r '.[].card' <<<"$cards")
   m=$(jq length <<<"$cards")
   title="Repeated block: $sig ($m cards in $REPEAT_DAYS days)"; title=${title:0:200}
-  body=$(jq -rn --arg s "$sig" --argjson cs "$cards" --argjson usd "$usd" --arg old "$old" --arg at "$at" --argjson d "$REPEAT_DAYS" '
-    "\($cs | length) cards of this repository were blocked in \($d) days with the same reason:\n\n`\($s)`\n\n"
+  body=$(jq -rn --arg s "$sig" --argjson cs "$cards" --argjson usd "$usd" --arg old "$old" --arg at "$at" --argjson d "$REPEAT_DAYS" "$REPEATSIG"'
+    (if $cs[-1].reason | split("\n")[0] | sessionfailed then "" else ", its digits, paths, commit ids and card ids taken out" end) as $note
+    | "\($cs | length) cards of this repository were blocked in \($d) days with the same reason\($note):\n\n`\($s)`\n\n"
     + (if $old != "" then "#\($old) was closed on \($at[0:10]), and this reason came back on \($cs | length) cards since.\n\n" else "" end)
     + "The cards:\n"
     + ([$cs[] | "- \(.card) (issue #\(.issue)), blocked at \(.time), " + ($usd[.card] | if type == "number" then "$\((. * 100 | round) / 100)" else "cost not known" end)] | join("\n"))

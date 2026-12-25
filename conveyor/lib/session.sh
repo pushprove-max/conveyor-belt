@@ -874,6 +874,7 @@ NOSTARTSAID='[inputs | select(test("\\S")) | (fromjson? // {type: "plain", messa
   | strings] | .[-5:][]'
 # The words of a CLI whose login failed (nostart(), loginfallback()).
 LOGINSAID='not logged in|log ?in|invalid api key|authenticat|unauthori[sz]ed|oauth|credentials'
+CODEXREFRESH='access token could not be refreshed|please sign in again'
 # Whether a one-answer call that failed (the judge, askmodel(), a test action, a check session)
 # runs again at once through the proxy: it failed (its exit not 0 and not the timeout's 124) and its words
 # (NOSTARTSAID, then the last lines of its stderr) say its login failed, and the proxy set for its CLI is its role's
@@ -883,7 +884,9 @@ loginfallback() { # <exit> <cli> <its output file> [<its stderr file>]
   NOSTART_LOGIN=''
   [ "$1" != 0 ] && [ "$1" != 124 ] || return 1
   raw=$( { jq -rRn "$NOSTARTSAID" "$3" 2>/dev/null; [ -z "${4:-}" ] || tail -n 20 "$4" 2>/dev/null; } | tr -d '\000')
-  grep -Eqi "$LOGINSAID" <<<"$raw" && ! grep -Eqi "(^|[^a-z])$2: (command )?not found" <<<"$raw" || return 1
+  if [ "$2" = codex ] && [[ ${raw,,} == *"hardware key"* ]]; then return 1; fi
+  [[ $2 == codex && ${raw,,} =~ $CODEXREFRESH ]] || grep -Eqi "$LOGINSAID" <<<"$raw" || return 1
+  ! grep -Eqi "(^|[^a-z])$2: (command )?not found" <<<"$raw" || return 1
   NOSTART_LOGIN='not set'; ! grep -Eqi 'expired|refresh|revoked|refused' <<<"$raw" || NOSTART_LOGIN=expired
   proxyfallback "$2"
 }
@@ -925,10 +928,8 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
   [ "$1" != 0 ] && [ "$1" != 124 ] && [ ! -e "$9.stalled" ] || return 1
   # Codex can lose its login after work starts. A hardware key challenge must stay blocked even on the first turn.
   if [ "$5" = codex ]; then
-    case ${last,,} in
-      *"hardware key"*) return 1 ;;
-      *"access token could not be refreshed"*|*"please sign in again"*) refused=1 ;;
-    esac
+    [[ ${last,,} != *"hardware key"* ]] || return 1
+    [[ ${last,,} =~ $CODEXREFRESH ]] && refused=1
   fi
   [ -n "$refused" ] || jq -e '([.tokens // {} | .[] | numbers] | add // 0) == 0 and (.stats.turns // 0) <= 1' <<<"$2" >/dev/null 2>&1 || return 1
   raw=$( { jq -rRn "$NOSTARTSAID" "$3" 2>/dev/null; tail -n 20 "$4" 2>/dev/null; } | tr -d '\000')
