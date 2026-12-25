@@ -413,7 +413,7 @@ t_projectaddclonelink() {
 t_projectaddghauthcheck() {
   local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ans id rc hits=$T/$CASE/gh.hits exp_env='ghp_expired_env_999' exp_tok='ghp_expired_saved_888'
   pa_fresh_sample "$CASE"
-  # stub: GitHub rejects expired tokens on the user lookup before the repository check.
+  # stub: Let repo and label reads succeed so they cannot mask an ignored 401.
   cat > "$PA_BIN/gh" <<EOF
 #!/usr/bin/env bash
 REAL_GH=${G@Q}/gh
@@ -424,6 +424,9 @@ case "\${1:-} \${2:-}" in
       echo "HTTP 401: Bad credentials (\${GH_TOKEN})" >&2; exit 1
     fi
     echo "saved-bot"; exit 0 ;;
+  "repo view") echo '{"nameWithOwner":"example/sample","visibility":"PRIVATE"}'; exit 0 ;;
+  "label list")
+    case " \$* " in *" --limit 1 "*) echo '[]'; exit 0 ;; esac ;;
 esac
 exec "\$REAL_GH" "\$@"
 EOF
