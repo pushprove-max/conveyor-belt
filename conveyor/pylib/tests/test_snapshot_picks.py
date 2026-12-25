@@ -20,9 +20,29 @@ if CONVEYOR not in sys.path:
 asm = importlib.import_module("pylib.tests.asmfix")
 healthin = importlib.import_module("pylib.snapshot.healthin")
 server = importlib.import_module("pylib.recordserver")
+upnext = importlib.import_module("pylib.snapshot.upnext")
 
 
 class Picks(unittest.TestCase):
+    def test_relnotes_and_pushed_do_not_reopen_card_dependencies(self):
+        landed, active = "c20261110T010000-ex-0", "c20261110T020000-ex-0"
+        lines = [{"card": landed, "issue": 0, "step": step} for step in ("picked", "landed", "relnotes", "pushed")]
+        lines.append({"card": active, "issue": 0, "step": "picked"})
+        dependency = f"Depends on: {landed}"
+        entries = [{"id": "part", "body": dependency},
+                   {"id": "review", "label": "Review follow-up of #7", "parent": 7},
+                   {"id": "blocked", "body": f"Depends on: {active}"}]
+        labels = asm.PACK["labels"]
+        assert isinstance(labels, dict)
+        opts = {"ctl": {}, "issues": [], "entries": entries, "parents": {"7": dependency},
+                "now": asm.NOW, "sh": 1, "cap0": 3, "lmax": 100, "mode": "", "release": None,
+                "fu": labels["followup"], "prio": labels["priorities"], "nobenefit": "benefit",
+                "ow": [], "shuts": [], "off": [], "far": {}}
+        picks = upnext.pickanswer(lines, [], opts, [], {"held": set(), "urgent": [], "repair": None, "building": 0})
+        self.assertCountEqual([x["id"] for x in picks["ready"]], ["part", "review"])
+        self.assertEqual([(x["id"], x["reason"], x["waitsFor"]) for x in picks["waiting"]],
+                         [("blocked", "dependencies", [active])])
+
     def test_full_turn(self):
         """Landing keeps its lane, outside builds fill slots, and only the matching, unarchived repair goes first."""
         asm.putback(self)

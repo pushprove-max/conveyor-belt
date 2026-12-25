@@ -476,6 +476,27 @@ O = {"mode": "", "all": "all", "ctl": {}, "sh": 99, "ow": [], "fu": "follow-up",
 
 
 class PickList(unittest.TestCase):
+    def test_filed_clears_issue_wait_and_issue_close_keeps_card_landed(self):
+        card = "c20261110T010000-ex-7"
+        base = {"card": card, "issue": 7}
+        lines = [dict(base, step="picked"), dict(base, step="landed", filing=True)]
+        entries = [{"id": "part", "body": "Depends on: #7"},
+                   {"id": "review", "body": f"Depends on: {card}"}]
+        opts = {**O, "issues": [issue(7)], "entries": entries, "parents": {}, "off": [], "far": {},
+                "cap0": 3, "lmax": 100, "release": None}
+        priority = {"held": set(), "urgent": [], "repair": None, "building": 0}
+        picks = upnext.pickanswer(lines, [], opts, [], priority)
+        self.assertIn("part", [x["id"] for x in picks["waiting"]])
+
+        lines.append(dict(base, step="filed", followups=[]))
+        lines.extend(dict(base, step=step) for step in ("relnotes", "pushed"))
+        picks = upnext.pickanswer(lines, [], opts, [], priority)
+        self.assertIn("part", [x["id"] for x in picks["ready"]])
+
+        lines.append(dict(base, step="issue"))
+        picks = upnext.pickanswer(lines, [], opts, [], priority)
+        self.assertIn("review", [x["id"] for x in picks["ready"]])
+
     def test_followup_line_first_only(self):
         # A follow-up issue whose text starts `Follow-up to #<n> (Conveyor card ` waits for that card's landing; one
         # whose such line is only further down is a plain follow-up (jq's ^ is the start of the text).
