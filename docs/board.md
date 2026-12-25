@@ -2132,6 +2132,11 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
      **Keep on this machine only**. Changes nothing.
 3. **Issue tracker**: pick a provider, enter connection details and authentication, and run **Test connection** to
    check access without saving credentials to disk. Tokens are never saved in browser session storage.
+   Choose **Use a saved login** to use its name without changing the login. To store a token or name an
+   environment variable, choose **Save a new login**. The Board suggests a name such as `github-demo`.
+   If that name is in use, it tries `github-demo-2`, then `github-demo-3`, until it finds a free name.
+   If you enter a name that is in use, choose the saved login or enter another name.
+   If the Board cannot load saved logins, choose **Try again** to reload the list.
    **Keep on this machine only** allows only **Local Markdown**. **Create on GitHub** allows only host CLI login or
    **Local Markdown**. Changes nothing.
 4. **Project**: confirm the project name. For an existing project, answer each setup question that needs an answer
@@ -2150,14 +2155,14 @@ The wizard walks through six steps. Nothing changes on the build machine, in Git
 6. **Set up**: tracks the background job in the address (`?job=<id>`) so a reload resumes progress. Each step shows
    its state (`waiting`, `running`, `done`, or `failed`), last line, and failure reason.
    - **Add an existing project** runs `check` (checks record name, folder or clean checkout, Git name and email,
-     Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (writes tracker `authRef`
-     to `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
+     Conveyor commit, and tracker before any write), `clone` (for an address), `credential` (saves a new login
+     in `tracker-auth.json` at mode `0600`), `setup` (writes `.conveyor/project.json` and registers the project in
      `host.json`), `commit` (commits the pack), and `doctor` (checks faults, readiness, and held open issues).
    - **Create a new project** runs `check`, `mkdir` (creates the folder), `copy` (copies starter files or validated
      template files without `.git`), `first-commit` (initializes `main` and creates the initial commit), `repository`
      (creates the GitHub repo via `gh`, creates a bare repo at `$XDG_DATA_HOME/conveyor/repos/<name>.git` for
      **Keep on this machine only**, or connects the empty remote), `push` (pushes `main` and sets `origin/HEAD`),
-     `credential` (only for an empty repository address with `authRef`), `setup`, `commit`, and `doctor`.
+     `credential` (only for an empty repository address with a new login), `setup`, `commit`, and `doctor`.
 
 The Board wizard has no control for a starting preset or skipping the pack commit. When you run
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which

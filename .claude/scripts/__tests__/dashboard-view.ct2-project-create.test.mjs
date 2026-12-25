@@ -67,6 +67,7 @@ async function bootCreate(opts = {}) {
       calls.push({ method, url: u, body: null });
       return asRes(options());
     }
+    if (path === '/api/projects/logins') return asRes({ logins: [] });
     if (path.startsWith('/api/projects/')) {
       const body = fetchOpts.body ? JSON.parse(fetchOpts.body) : null;
       calls.push({ method, url: u, body });

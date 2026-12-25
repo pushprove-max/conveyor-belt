@@ -3,6 +3,7 @@
 # Conveyor host over ssh (two-machine) or locally (one machine). Handler (dashboard_server_handler.py) inherits
 # Projects after Terms and before Plans.
 #   GET  /api/projects/options       admin: `conveyor.sh project options --json` (starters and GitHub sign-in state)
+#   GET  /api/projects/logins        admin: names and tracker types from `conveyor.sh tracker auth list --json`
 #   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target> --json`
 #   POST /api/projects/test          admin, own_page: unsaved tracker connection test via `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
@@ -623,6 +624,15 @@ def _default_folder_base(records):
     return None
 
 
+def _project_logins(data):
+    auth = _tracker._tracker_auth_mod()
+    if not isinstance(data, list) or any(
+        not isinstance(item, dict) or item.get('type') not in auth.AUTH_TYPES for item in data
+    ):
+        raise auth.AuthError('invalid tracker login list')
+    return [{'ref': auth._validate_ref(item.get('ref')), 'type': item['type']} for item in data]
+
+
 class Projects:
     """Mixin adding /api/projects/* routes to Handler (between Terms and Plans in MRO)."""
 
@@ -704,15 +714,14 @@ class Projects:
         obj['stderr'] = _redact_secret(obj.get('stderr') or '', token)
         return None, obj
 
-    def _projects_get_options(self):
-        if urllib.parse.urlsplit(self.path).query:
-            return self._projects_reply_err(400, 'options accepts no query parameters')
+    def _projects_get_options(self, logins=False):
         try:
             host, target, engine, records = _control.conveyor_host()
         except ValueError as e:
             return self._projects_reply_err(503, str(e))
         q = shlex.quote
-        script = f'{_base.portable_path(engine)}env -u CONVEYOR_MAIN bash {q(engine + "/conveyor/conveyor.sh")} project options --json'
+        command = 'tracker auth list' if logins else 'project options'
+        script = f'{_base.portable_path(engine)}env -u CONVEYOR_MAIN bash {q(engine + "/conveyor/conveyor.sh")} {command} --json'
         err, run = self._tracker_exec(host, target, script, None, PROJECTS_READ_LIMIT)
         if err:
             return self._projects_reply_err(*err)
@@ -723,9 +732,14 @@ class Projects:
             data = json.loads(run.stdout)
         except ValueError:
             return self._projects_reply_err(502, f'{host} returned invalid JSON')
-        if not isinstance(data, dict):
+        if logins:
+            try:
+                data = {'logins': _project_logins(data)}
+            except ValueError as e:
+                return self._projects_reply_err(502, f'{host} returned an invalid login list: {e}')
+        elif not isinstance(data, dict):
             return self._projects_reply_err(502, f'{host} returned an unexpected JSON shape')
-        if 'folderBase' not in data:
+        elif 'folderBase' not in data:
             base = _default_folder_base(records)
             if base:
                 data['folderBase'] = base
@@ -886,11 +900,13 @@ class Projects:
         return self._projects_finish_job(host, target, job_id, 'retry', job_id, 'retried', user)
 
     def projects_get(self, path):
-        """Handle GET /api/projects/options and GET /api/projects/job?id=<id>."""
+        """Handle GET /api/projects/options, logins and job?id=<id>."""
         if not self._authorize_project_get():
             return None
-        if path == '/api/projects/options':
-            return self._projects_get_options()
+        if path in ('/api/projects/options', '/api/projects/logins'):
+            if urllib.parse.urlsplit(self.path).query:
+                return self._projects_reply_err(400, f'{path.rsplit("/", 1)[1]} accepts no query parameters')
+            return self._projects_get_options(logins=path == '/api/projects/logins')
         if path == '/api/projects/job':
             return self._projects_get_job()
         return self.send_error(404)

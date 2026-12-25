@@ -35,6 +35,7 @@
 
   let sh = null;
   let ps = null;
+  let login = null;
   let pc = null;
   let pf = null;
   let pr = null;
@@ -140,6 +141,7 @@
         render();
       },
       onInput: () => {
+        login.update(rootEl);
         const hadTest = Boolean(W.tracker.testing || W.tracker.testResult || W.tracker.testTime || W.tracker.testError);
         invalidateTest(W.tracker);
         W.needsToken = W.tracker.authMethod === 'token' && !W.tracker.tokenDraft.trim();
@@ -330,6 +332,7 @@
   function runTestConnection() {
     const tf = trackerForm(), st = ensureTracker();
     if (!tf || st.testing || !isAdmin()) return;
+    if (ps.usesAuthPayload(W, st) && ps.loginError(st)) return;
     if (st.draft.type !== 'local' && st.authMethod === 'token' && !st.tokenDraft.trim()) {
       st.testError = 'Enter your token again to test the connection.';
       st.testResult = null; st.testTime = null;
@@ -367,6 +370,7 @@
   function runStart() {
     const st = ensureTracker();
     if (W.starting || !isAdmin()) return;
+    if (ps.usesAuthPayload(W, st) && ps.loginError(st)) { W.step = 2; render(); return; }
     if (ps.usesAuthPayload(W, st) && st.authMethod === 'token' && !st.tokenDraft.trim()) {
       W.startError = 'Enter your token again before setting up the project.';
       render();
@@ -696,9 +700,9 @@
       }
       grid.append(card);
     });
-    const authBlock = (ghHome && st.draft.type !== 'local')
+    const authBlock = ghHome && st.draft.type !== 'local'
       ? ghTrackerAuthBlock(tf, st)
-      : tf.authControls(hEl, '', st);
+      : login.controls(tf, st);
     out.push(grid, tf.renderConnection(hEl, '', st), errLine('tracker'), authBlock, errLine('token'), tf.renderAdvanced(hEl, '', st), tf.renderTestBox(hEl, '', st));
     return out.filter(Boolean);
   }
@@ -909,6 +913,8 @@
       return;
     }
     ps.loadDraft(W, paramOf('job'), freshTrackerState, trackerForm());
+    const st = ensureTracker();
+    if ((W.step === 2 || W.step === 4) && ps.usesAuthPayload(W, st)) login.load(st);
     if (!W.optionsError) pc.loadOptions('init');
     syncJobFromUrl(entering);
     needsRender = false;
@@ -919,6 +925,7 @@
     const builders = [bodyStart, bodyRepo, bodyTracker, bodyProject, bodyReview, bodySetup];
     body.append(...builders[W.step]());
     el.replaceChildren(buildStudio(body, buildFoot()));
+    login.update(el);
     restoreFocus(el, savedFocus);
   }
 
@@ -945,6 +952,7 @@
   window.DASH_APP.part('project-wizard', (shared) => {
     sh = shared;
     ps = window.DASH_APP.use('project-wizard-state');
+    login = window.DASH_APP.use('project-wizard-login').create({ W, ps, apiCall, render, fillText, hEl, mkBtn, currentName });
     pc = window.DASH_APP.use('project-wizard-create').create({
       W, ps, hEl, mkBtn, textField, errLine, fillText, trackerForm,
       apiCall, isAdmin, isWizardView, ensureTracker, invalidateTest, hostName,

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for /api/projects/* (dashboard_server_projects.py) through Handler in-process
-(dashboard_handlers.py): admin-only auth and CSRF on all six routes, unsaved tracker testing, async 202 start/retry
+(dashboard_handlers.py): admin-only auth and CSRF on project routes, unsaved tracker testing, async 202 start/retry
 with ruling logs, 404 unknown job id and 409 running job id, token isolation across responses/logs/argv/files,
 host_argv() routing on two-machine SSH setups, and idempotent host.json record updates."""
 import datetime
@@ -90,9 +90,9 @@ class ProjectsHandlerTests(unittest.TestCase):
     def _mock_host(self, target='user@buildhost', host='buildhost', engine=HM):
         return mock.patch.object(ds, 'conveyor_host', return_value=(host, target, engine, {'sample': HM}))
 
-    def test_non_admin_gets_403_and_anon_gets_401_on_all_six_routes(self):
+    def test_non_admin_gets_403_and_anon_gets_401_on_project_routes(self):
         # Bug caught: any signed-in non-admin or anonymous caller inspecting, testing, starting, reading, or retrying project jobs.
-        for path in ('/api/projects/options', f'/api/projects/job?id={JOB_1}'):
+        for path in ('/api/projects/options', '/api/projects/logins', f'/api/projects/job?id={JOB_1}'):
             self.assertEqual(dh.get(path, self.mem).status, 403, path)
             self.assertEqual(dh.get(path, dh.Jar()).status, 401, path)
         for path, body in POST_BODIES:
@@ -141,6 +141,8 @@ class ProjectsHandlerTests(unittest.TestCase):
         def fake_run(argv, timeout, env=None, stdin=None):
             if 'project options --json' in argv[-1]:
                 return _cp(argv, 0, json.dumps(OPTIONS_OK))
+            if 'tracker auth list --json' in argv[-1]:
+                return _cp(argv, 0, json.dumps([{'type': 'github', 'ref': 'demo', 'token': SECRET}]))
             if 'project inspect' in argv[-1]:
                 return _cp(argv, 0, json.dumps(INSPECT_OK))
             if 'project status' in argv[-1]:
@@ -168,6 +170,9 @@ class ProjectsHandlerTests(unittest.TestCase):
             r_opts = dh.get('/api/projects/options', self.adm)
             self.assertEqual(r_opts.status, 200)
             self.assertEqual(r_opts.json().get('folderBase'), os.path.dirname(HM))
+            # A remote wizard must read the build host's names without returning credentials.
+            logins = dh.get('/api/projects/logins', self.adm)
+            self.assertEqual(logins.json(), {'logins': [{'ref': 'demo', 'type': 'github'}]})
             self.assertEqual(dh.post('/api/projects/inspect', {'target': '/srv/repos/demo'}, self.adm).status, 200)
             self.assertEqual(dh.post('/api/projects/test', {
                 'tracker': {'type': 'github', 'repo': 'example/demo'},
@@ -188,8 +193,8 @@ class ProjectsHandlerTests(unittest.TestCase):
             self.assertFalse(r2.json()['registered'])
             self.assertEqual(dh.post('/api/projects/retry', {'id': JOB_1}, self.adm).status, 202)
 
-        # Bug caught (E5): all six routes (options, inspect, test, start, job x2, retry) must pass through host_argv().
-        self.assertEqual(len(host_argv_calls), 7)
+        # Bug caught (E5): all routes (options, logins, inspect, test, start, job x2, retry) must pass through host_argv().
+        self.assertEqual(len(host_argv_calls), 8)
         self.assertTrue(all(target == 'user@buildhost' for target, _ in host_argv_calls))
         # GET /api/projects/job leaves host.json unchanged; start/retry persist the 0600 pending entry.
         self.assertEqual(_read_host_json(), before_host)

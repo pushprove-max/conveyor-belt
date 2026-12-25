@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure unit tests for the project wizard finish page rules in parts/project-wizard-state.js.
+// Pure unit tests for the project wizard rules in parts/project-wizard-state.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,6 +10,31 @@ let state = null;
 const load = (name) => vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${name}.js`, import.meta.url), 'utf8'), { window, URL });
 load('project-wizard-state');
 load('ct-shell-rules');
+
+test('folder spaces cannot leave a login name that setup will reject', () => {
+  const st = { draft: { type: 'linear' }, logins: [], authMethod: 'token' };
+  const { proposal } = state.loginOptions(st, 'My Project');
+  assert.equal(proposal, 'linear-My-Project');
+  assert.equal(state.loginError({ ...st, authRef: proposal }), '');
+  for (const authRef of ['linear-My Project', '_name', 'a'.repeat(65)]) {
+    assert.match(state.loginError({ ...st, authRef }), /Start with a letter or digit/, authRef);
+  }
+});
+
+test('a suffix must fit inside the store limit even when the first 64 characters are taken', () => {
+  const project = 'x'.repeat(64);
+  const st = { draft: { type: 'github' }, logins: [{ ref: 'github-' + project.slice(0, 57), type: 'github' }] };
+  const { proposal } = state.loginOptions(st, project);
+  assert.equal(proposal, 'github-' + project.slice(0, 55) + '-2');
+  assert.equal(state.loginError({ ...st, authMethod: 'env', authRef: proposal }), '');
+});
+
+test('a restored saved login cannot be used after removal or a tracker change', () => {
+  const st = { draft: { type: 'linear' }, authMethod: 'saved', authRef: 'shared', logins: [] };
+  assert.match(state.loginError(st), /Choose a saved login/);
+  st.logins.push({ ref: 'shared', type: 'github' });
+  assert.match(state.loginError(st), /Choose a saved login/);
+});
 
 const tf = {
   provOf: (id) => ({
