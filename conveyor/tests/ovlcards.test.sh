@@ -336,7 +336,7 @@ t_ovloutcomesibling() {
   # The picker holds a split parent, so give the judge a batch that includes it.
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) &&
     qc="[\"cQ\"]" && bc=$(jq -cs "[.[0]]" "$ST/cards.jsonl") &&
-    h=$(ovlhistory "$(turncards)" "[7]" "[]" "$qc" "$bc" "$is") &&
+    h=$(ovlhistory "$(turncards history)" "[7]" "[]" "$qc" "$bc" "$is") &&
     overlapcall "[7]" "[]" "$is" "$c" "$qc" "$bc" "$h"'
   unset CONVEYOR_OVERLAP_CMD
   jq -e '.queued == [7] and [.verdicts[].ref] == ["eDone"] and [.refused[].reason] ==
