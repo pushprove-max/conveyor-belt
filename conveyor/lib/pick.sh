@@ -635,7 +635,9 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   pickcap "$c" "${4:-}" || { echo wait; return 0; } # the cap, read again (above)
   PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1 # the mode on disk as read, a pause pickstate() lifts too (room(), above, reads it again)
   pickstate "${2:-}" "${1:-}"; [ "$s" = running ] || { relpaused; [ "$s" != paused ] || [ -n "${NOWONLY:-}${REDFIRST:-}" ] || [ -n "$(blocknow "$c")" ] || ghwait > /dev/null || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now or red-first pick (NOWONLY, REDFIRST), nor while the pause after cards blocked in a row stands (blocknow(), below), nor before GitHub's limit for the account resets (ghwait(), below)
-  [ -n "$issues" ] && { [ -z "${issueuntil:-}" ] || (( EPOCHSECONDS < issueuntil )); } || { echo wait; return 0; }
+  [ -n "$issues" ] || { echo wait; return 0; }
+  # The age of the list saved now, not of the turn's copy (issuesaved(), lib/run.sh): bug, a turn longer than SAMPLE started no card.
+  [ -z "${issueuntil:-}" ] || p_newer "$ISSUES" "$SAMPLE" || { echo "conveyor: The saved list of open issues is too old. Picks wait for a new list." >&2; echo wait; return 0; }
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
   # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
   # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane
@@ -680,13 +682,30 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # first one a free lane starts: one no free lane starts holds back no card. The now pick (NOWONLY) takes only the ready cards with no GitHub issue of now (`control now <card id>`: testpick() given NOWCARDS, ahead of the pins and the queue), then the ready issues of now, in queue order.
   if [ -z "${1:-}" ] && [ -s "${TACARDS:-}" ] && { [ -z "${NOWONLY:-}" ] || [[ $(nowof "$c") == *'"'* ]]; }; then
     if [ -z "${NOWONLY:-}" ] && jq -e '.order != []' <<<"$c" >/dev/null; then
-      u=$(pickq "$issues" "" | jq -r '.[] | "\(.number) \(.again)"') || return 1
+      u=$(picklines "") || return 1
       m=${u%%$'\n'*}; m=${m%% *}
       [ -z "$LANEON" ] || m=$(while read -r m _; do [ -n "$m" ] && [[ $LANETAKE == *" ${ik[$m]:-issue} "* ]] && { echo "$m"; break; }; done <<<"$u")
     fi
     if n=$(NOWCARDS=${NOWONLY:+$(nowof "$c")} tcq "$issues" "$m") && [ -n "$n" ]; then echo "$n"; return 0; fi
   fi
-  [ -n "${u+x}" ] || u=$(pickq "$issues" "${1:-}" | jq -r --arg w "${NOWONLY:+$c}" '($w | if . == "" then null else fromjson.now end) as $w | .[] | select($w == null or (.number | IN($w[]))) | "\(.number) \(.again)"') || return 1
+  pickcandidate "${1:-}"
+}
+# The reader can close or relabel an issue during overlap(). Order, NOISSUE and the pick need the same ready list.
+picklines() { # retried or ""
+  local saved=/dev/null
+  [ -z "${issueuntil:-}" ] || saved=$ISSUES
+  pickq "$issues" "$1" | jq -r --arg w "${NOWONLY:+$c}" --arg check "${issueuntil:-}" --slurpfile saved "$saved" '
+    ($w | if . == "" then null else fromjson.now end) as $w
+    | (if $check == "" then null
+       elif ($saved | length) == 1 and ($saved[0] | type) == "array" then INDEX($saved[0][]; .number)
+       else error("Conveyor cannot read the saved list of open issues.") end) as $open
+    | .[] | select($w == null or (.number | IN($w[])))
+    | $open[.number | tostring] as $current
+    | select($open == null or ($current != null and $current.labels == .labels))
+    | "\(.number) \(.again)"'
+}
+pickcandidate() { # [retried or ""] in pickrun(), with its queue and lane assignments
+  [ -n "${u+x}" ] || u=$(picklines "${1:-}") || return 1
   [ -z "${NOISSUE:-}" ] || { ! ghmissed || { echo again; return 0; }; while read -r m; do [ -n "$m" ] && { [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]]; } || continue; { [ "${PICKPASS:-}" != commit ] || planissueas "${m% *}" "$issues"; } && { echo issue; jd=''; break; }; jd=1; done <<<"$u"; [ -z "$jd" ] || { echo judged; return 0; }; [ -z "${PICKEMPTY:-}" ] || ! pickempty "$u" "$issues" "${1:-}" || echo empty; return 0; } # a pick of a card with no GitHub issue only (NOISSUE, turnpick(), lib/run.sh: its next one after such a card) takes no issue of the queue: it says issue when one is next (a free lane takes it), else nothing (empty when PICKEMPTY asks and no issue is ready at all, below); in the commit, one changed since the plan (the turn's same-file check gave it a `Depends on` line: planissueas()) is no next issue, as the pick passes it over (planissue()), and saying issue ran the check again for it: with no other issue next, it says judged (jd), as the check stopped it (bug: the turn ended none)
   # The first issue whose fields for its picked line read as JSON: one that does not is named in the log and skipped,
   # and the next one is taken on this same pick, so it holds back no other ready issue. With the lanes, an issue no free

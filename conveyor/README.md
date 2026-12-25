@@ -381,7 +381,10 @@ Each turn calls these functions in this order:
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
   loop after the turn read its list of issues. A slow reply from GitHub leaves the saved list available for
   picks until its age in seconds reaches the pack's `tunables.sample`. Then picks wait for a new list and
-  the Board says why. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
+  the Board says why. Each pick checks the age of the list that is saved at that time, not of the copy that the turn
+  read. A pick skips an issue if it left the saved list or its labels changed. A turn that takes longer than `tunables.sample`
+  still starts cards while the reader saves new lists. When the picks started a card, the loop writes `loop.json`
+  again, with those cards counted.
   In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
   GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
