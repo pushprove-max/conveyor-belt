@@ -246,6 +246,7 @@ local and remote sessions, the rail header shows each label separated by a comma
   The browser tab title shows **(1 waiting)** for one agent, or **(2 · 1 waiting)** if two Overview items also need attention.
   When no agent needs input, the blue badge shows the session count.
   While terminals are unlocked, Conveyor checks activity every five seconds.
+  An online build host with no open sessions shows no warning. If it refuses the connection, Conveyor shows a warning.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
   Click **Alerts** and allow browser notifications to get an alert when a background session needs input.

@@ -10,6 +10,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
+from fixture_dir import fixture_dir
 
 TARGET = 'ops@buildbox.example.com'
 OLD_SOCK = '/run/user/1000/conveyor-term/tmux.sock'
@@ -62,6 +63,32 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
             self.assertEqual(dh.get('/api/terms', self.jar).json()['sessions'], [])
             self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), NEW_SOCK)
             self.assertNotIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
+
+    def test_remote_state_empty_tmux_has_no_host_error_but_refused_ssh_does(self):
+        # tmux 3.6 lists no sessions, then list-panes fails on the running, empty server.
+        ssh = os.path.join(dh.BIN, 'ssh')
+        dh.write(ssh, f"""#!/bin/sh
+case "$*" in
+  *list-sessions*'list-panes -a'*)
+    echo '{NEW_SOCK}'
+    echo 'no current target' >&2
+    exit 1 ;;
+  *) exit 2 ;;
+esac
+""", mode=0o755)
+        ds._TERM_HOST_PROBE_BACKOFF[TARGET] = (2, 0, None)
+        local = fixture_dir(self.addCleanup, 'local.', 24)
+        with mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=local), \
+                mock.patch.object(ds, '_STATE_CACHE', {}) as cache:
+            state = dh.get('/api/terms?state=1', self.jar).json()
+            self.assertEqual(state['sessions'], [])
+            self.assertIsNone(state.get('hostError'))
+            self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), NEW_SOCK)
+            self.assertNotIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
+
+            cache.clear()
+            dh.write(ssh, "#!/bin/sh\necho 'ssh: Connection refused' >&2\nexit 255\n", mode=0o755)
+            self.assertIn('SSH', dh.get('/api/terms?state=1', self.jar).json()['hostError'])
 
     def test_remote_list_sessions_backs_off_and_preserves_host_error(self):
         # Bug (#3780 D3): unreachable build hosts blocked every GET /api/terms poll/focus event with no backoff,

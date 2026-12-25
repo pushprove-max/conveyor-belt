@@ -442,7 +442,7 @@ def _term_host_list_run(target, active_sock, tmux_args):
 
 def _term_host_list_error(res, target, sock, *, require_service, from_cold=False):
     """Handle a non-zero remote list-sessions or list-panes exit, updating cache/backoff."""
-    if res.returncode == 1 and 'no sessions' in (res.stderr or '').lower():
+    if res.returncode == 1 and _term._term_tmux_matches(res.stderr, ('no sessions', 'no current target')):
         new_sock = _term_host_split_probe_stdout(res.stdout)[0] if from_cold else None
         with _TERM_HOST_PROBE_LOCK:
             if new_sock is not None:
