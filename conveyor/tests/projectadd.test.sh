@@ -362,9 +362,9 @@ t_projectaddcloneretry() {
   [ "$(cat "$T/$CASE/clone.count")" = 2 ] || fail "F2: expected 2 clone attempts, got $(cat "$T/$CASE/clone.count")"
 }
 
-# Bug caught: E1 cloning via a sibling temp dir and refusing symlinks broke empty targetDir in a read-only parent and symlinked empty dirs.
+# Bug caught: E1 cloning via a sibling temp dir broke empty targetDir in a read-only parent.
 t_projectaddcloneempty() {
-  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ro_parent dst real_empty link fail_once ans id rc
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ro_parent dst fail_once ans id rc
   local base=$CASE
   trap 'chmod u+w "$T/$base/ro-parent" 2>/dev/null || :' EXIT
   pa_fresh_sample "$base"
@@ -389,7 +389,13 @@ t_projectaddcloneempty() {
   [ -d "$dst/.git" ] || fail "E1 ro-parent: cloned .git missing"
   [ "$(cat "$T/$CASE/clone.count")" = 2 ] || fail "E1 ro-parent: expected 2 clone attempts, got $(cat "$T/$CASE/clone.count")"
   chmod u+w "$ro_parent" || fail "E1: could not restore ro-parent mode"
+}
 
+# Bug caught: E1 refusing symlinks broke clones into symlinked empty directories.
+t_projectaddclonelink() {
+  local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST real_empty link ans id rc
+  pa_fresh_sample "$CASE"
+  ans=$T/$CASE/answers.json
   real_empty=$T/$CASE/real-empty
   link=$T/$CASE/link-app
   mkdir -p "$real_empty" && ln -s "$real_empty" "$link" || fail "E1 link: could not prepare symlink"
@@ -407,20 +413,17 @@ t_projectaddcloneempty() {
 t_projectaddghauthcheck() {
   local PA_URL PA_MACH PA_JOBS PA_BIN PA_ST ans id rc hits=$T/$CASE/gh.hits exp_env='ghp_expired_env_999' exp_tok='ghp_expired_saved_888'
   pa_fresh_sample "$CASE"
-  # stub: enforce GH_TOKEN validity on gh repo view so expired env/saved tokens fail reach check.
+  # stub: GitHub rejects expired tokens on the user lookup before the repository check.
   cat > "$PA_BIN/gh" <<EOF
 #!/usr/bin/env bash
 REAL_GH=${G@Q}/gh
 case "\${1:-} \${2:-}" in
-  "auth token") echo "\${GH_TOKEN:-stub-gh-tok}"; exit 0 ;;
-  "repo view")
+  "api user")
     printf '%s\n' "\${GH_TOKEN:-}" >> ${hits@Q}
     if [ "\${GH_TOKEN:-}" = ${exp_env@Q} ] || [ "\${GH_TOKEN:-}" = ${exp_tok@Q} ]; then
       echo "HTTP 401: Bad credentials (\${GH_TOKEN})" >&2; exit 1
     fi
-    echo '{"nameWithOwner":"example/sample","visibility":"PRIVATE","isPrivate":true}'; exit 0 ;;
-  "label list")
-    case " \$* " in *" --limit 1 "*) echo '[]'; exit 0 ;; esac ;;
+    echo "saved-bot"; exit 0 ;;
 esac
 exec "\$REAL_GH" "\$@"
 EOF
@@ -436,7 +439,7 @@ EOF
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached"))) and (.steps[] | select(.name == "credential") | .state == "waiting") and (.steps[] | select(.name == "setup") | .state == "waiting")' <<<"$PA_ST" >/dev/null \
     || fail "F3 env: expired GH_PAT passed check: $PA_ST"
-  grep -qxF "$exp_env" "$hits" || fail "F3 env: gh repo view was not called with PA_GH_PAT"
+  grep -qxF "$exp_env" "$hits" || fail "F3 env: gh api user was not called with PA_GH_PAT"
   pa_assert_no_token_leak "$exp_env"
 
   printf '%s\n' "$exp_tok" | PATH="$PA_BIN:$PATH" bash "$X" tracker auth set gh-tok --type github --method token --token-stdin >/dev/null || fail "F3 tok: could not save token"
@@ -450,7 +453,7 @@ EOF
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "failed" and (.reason | test("tracker could not be reached"))) and (.steps[] | select(.name == "setup") | .state == "waiting")' <<<"$PA_ST" >/dev/null \
     || fail "F3 tok: expired saved token passed check: $PA_ST"
-  grep -qxF "$exp_tok" "$hits" || fail "F3 tok: gh repo view was not called with saved token"
+  grep -qxF "$exp_tok" "$hits" || fail "F3 tok: gh api user was not called with saved token"
   pa_assert_no_token_leak "$exp_tok"
 }
 
