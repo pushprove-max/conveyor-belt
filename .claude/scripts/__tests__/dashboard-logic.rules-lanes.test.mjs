@@ -14,8 +14,21 @@ const c = vm.createContext({
   DASH_APP: { part: (n, f) => { if (n === 'rules-lanes') factory = f; } },
 });
 c.window = c;
+vm.runInContext(readFileSync(new URL('../../dashboard/parts/app-followups.js', import.meta.url), 'utf8'), c);
 vm.runInContext(readFileSync(new URL('../../dashboard/parts/rules-lanes.js', import.meta.url), 'utf8'), c);
-const { slotsNow, laneFlow, laneIdle } = factory({ S, list: (v) => (Array.isArray(v) ? v : []) });
+const { slotsNow, laneFlow, laneIdle, queueNow } = factory({ S, ctl: () => S.d.control, list: (v) => (Array.isArray(v) ? v : []) });
+
+test('opening Card 2 starts the P0 issue ahead of the test that fit the saved lanes', () => {
+  const control = { cap: 2, lanes: [['issue'], ['test']] }, busy = new Set([0]);
+  S.d = { control, building: 1, queue: [
+    { issue: 9, p: 'P2', title: 'Flaky test: x', cardKind: 'test', pick: 0, previewPick: 1 },
+    { issue: 5, p: 'P0', cardKind: 'issue', pick: 1, previewPick: 0 },
+  ] };
+  const starts = (lanes) => laneFlow(lanes, control.cap, false, queueNow(), busy, slotsNow(control.cap, busy))
+    .flow.find((f) => f.to === 1).x.x.issue;
+  assert.equal(starts(control.lanes), 9);
+  assert.equal(starts([['issue'], []]), 5);
+});
 
 // Bug it catches: a card that lands keeps its lane (busy: Card 2) but the loop does not count it against the cap
 // (building 0, offcap() in conveyor/lib/run.sh): the forecast took the held lane for a full belt, though the loop

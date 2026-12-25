@@ -69,11 +69,11 @@
     const wants = (i) => rest.size > 0 && (!at(i).length || lend || at(i).some((k) => rest.has(k)));
     return { flow: queue.map((x) => ({ x, to: to.has(x) ? to.get(x) : runs(x.kind) ? 'wait' : 'never' })), none: IDS.filter((k) => !runs(k)), wants };
   }
-  // The lane preview uses the same snapshot positions as Builds next.
+  // Undo the saved lanes' ready/waiting split before trying the lanes in the editor.
   function queueNow() {
     const issues = list(S.d.queue).filter((y) => !y.release);
     const reds = list(S.d.red).map((x) => ({ ...x, cardKind: 'red' }));
-    return window.DASH_FOLLOWUPS.pickRows(issues, S.d.cards, reds, list((ctl() || {}).order))
+    return window.DASH_FOLLOWUPS.pickRows(issues, S.d.cards, reds, list((ctl() || {}).order), (x) => x.previewPick ?? x.pick)
       .map((x) => ({ x, kind: kindOf(x) }));
   }
   // What a card is called in the preview: its issue and title, the title as the Board's text (a code span for text in
@@ -371,7 +371,7 @@
     ({ S, list, ctl, send, run, say, words, CAP0, button, choice, seg, plural, row, draw, on } = shared);
     SH = shared;  // its paintViews, set later by parts/rules-studio.js
     // lanesCtl and LANE_KINDS (the kinds' names): the Presets editor's Lanes row and its preview; lanesIndex: index();
-    // laneFlow, slotsNow, laneIdle: dashboard-logic.rules-lanes.test.mjs.
-    return { rulesLanes, lanesIndex, capSend, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, laneFlow, slotsNow, laneIdle, LANE_KINDS: KINDS };
+    // queueNow, laneFlow, slotsNow, laneIdle: dashboard-logic.rules-lanes.test.mjs.
+    return { rulesLanes, lanesIndex, capSend, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, queueNow, laneFlow, slotsNow, laneIdle, LANE_KINDS: KINDS };
   });
 })();

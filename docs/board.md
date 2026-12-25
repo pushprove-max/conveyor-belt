@@ -2543,7 +2543,8 @@ for the capability comparison table.
      read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each
      kind shows its full name and its ↑ ↓ × buttons.
 
-     Under the lanes, **The queue now, through these lanes** shows the queued cards in pick order, in three parts,
+     **The queue now, through these lanes** uses the lanes you see in Rules or in the preset editor. If you open a
+     lane, a higher priority card that waited for a lane can start first. The preview shows the cards in three parts,
      each with its own heading: **1. Would start now**, **2. Waits for an open slot** and **3. Stays in the queue (no
      lane runs its kind)**. A part with no card is not shown. A part whose cards are all past the cards listed shows its
      first card. Chips above the parts count the cards of each part, such

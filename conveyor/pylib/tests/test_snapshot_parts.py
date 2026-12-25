@@ -220,6 +220,17 @@ EXPECT = {k: v.replace("T200", "t" * 200) for k, v in EXPECT.items()}
 
 
 class Cards(unittest.TestCase):
+    def test_preview_keeps_p0_ahead_of_test_when_saved_lane_is_busy(self):
+        run = snapfix.card("busy", 4, "build", "2026-11-10T05:00:00Z", None, lane=1)
+        i = snapfix.inputs(*metrics.cardruns([run], snapfix.NOW, [], 60, YES))
+        i["control"] = {"cap": 2, "lanes": [["issue"], ["test"]]}
+        i["lmax"] = 2
+        i["pickRecords"] = {"busy": [{"step": "picked", "lane": 1}]}
+        i["ua"] = [up(5, p="P0"), up(9, title="Flaky test: x")]
+        i["q"] = cards.queue(i["ua"], None, i["area"], i["fu"])
+        queue = snapmain.out(i)["queue"]
+        self.assertEqual([(x["issue"], x["pick"], x["previewPick"]) for x in queue["order"]], [(9, 0, 1), (5, 1, 0)])
+
     def test_queue(self):
         """queue's four lists keep each field and its order: a forced issue's waitsFor, a held one's waitsFor, the
         release only on order, areas sorted, the title cut at 200 characters (bug: a field moved or dropped is a schema
