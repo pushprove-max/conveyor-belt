@@ -52,7 +52,20 @@
     return null;
   }
 
+  function resolveSessionAgentStatus(session, entry, effStatus) {
+    if (session.dead || (effStatus !== 'idle' && effStatus !== 'connected')) return null;
+    const live = effStatus === 'connected' && entry && entry.programStatus;
+    if (live && PROGRAM_STATUS_STATES.has(live.state)) {
+      const state = live.state === 'blocked' ? 'waiting' : live.state === 'done' ? 'idle' : live.state;
+      return { ...live, state };
+    }
+    const state = session.agentState;
+    if (!['idle', 'working', 'waiting'].includes(state)) return null;
+    return { state, label: sanitizeProgramLabel(session.agentDetail) };
+  }
+
   window.CT_TERM_STATUS = Object.freeze({
     normalizeProgramStatus,
+    resolveSessionAgentStatus,
   });
 })();

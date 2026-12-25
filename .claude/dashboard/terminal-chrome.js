@@ -11,49 +11,9 @@
     return 'dot dot-muted';
   }
 
-  const PROGRAM_STATUS_UI = Object.freeze({
-    idle: { dot: 'dot dot-ok', chip: 'chip-muted' },
-    working: { dot: 'dot dot-info', chip: 'chip-info' },
-    done: { dot: 'dot dot-ok', chip: 'chip-ok' },
-    blocked: { dot: 'dot dot-warn', chip: 'chip-warn' },
-    error: { dot: 'dot dot-bad', chip: 'chip-bad' },
-  });
-
-  function activeProgramStatus(session, entry) {
-    if (effectiveStatus(session, entry) !== 'connected') return null;
-    const ps = entry && entry.programStatus;
-    if (!ps || typeof ps !== 'object' || !Object.hasOwn(PROGRAM_STATUS_UI, ps.state)) return null;
-    return ps;
-  }
-
-  function programStatusText(ps) {
-    if (ps.state === 'working' && Number.isInteger(ps.progress)) return `working ${ps.progress}%`;
-    if (ps.state === 'blocked' && ps.kind) return `blocked (${ps.kind})`;
-    if (ps.state === 'blocked' && Number.isInteger(ps.progress)) return `blocked ${ps.progress}%`;
-    return ps.state;
-  }
-
-  function programStatusTitle(ps, text) {
-    return ps.label ? `${text}: ${ps.label}` : text;
-  }
-
-  function buildProgramStatusBadge(ps) {
-    const ui = PROGRAM_STATUS_UI[ps.state];
-    const text = programStatusText(ps);
-    const badge = document.createElement('span');
-    badge.className = 'chip pstatus-badge ' + ui.chip;
-    badge.dataset.programState = ps.state;
-    badge.textContent = text;
-    badge.title = programStatusTitle(ps, text);
-    return badge;
-  }
-
-  function buildProgramStatusLabel(ps, className) {
-    const el = document.createElement('span');
-    el.className = className;
-    el.textContent = ps.label;
-    el.title = ps.label;
-    return el;
+  function sessionMarker(session, entry, container) {
+    const status = effectiveStatus(session, entry);
+    return window.DASH_TERM_STATUS.marker(session, entry, status, dotClassForStatus(status), container);
   }
 
   function sameProgramStatus(a, b) {
@@ -65,10 +25,7 @@
   function setProgramStatus(ctx, entry, status) {
     if (!entry || entry.disposed || ctx.state.tabs.get(entry.id) !== entry) return;
     const session = ctx.state.sessions.find((s) => s.id === entry.id);
-    const next = (effectiveStatus(session, entry) === 'connected'
-      && status && typeof status === 'object' && Object.hasOwn(PROGRAM_STATUS_UI, status.state))
-      ? status
-      : null;
+    const next = effectiveStatus(session, entry) === 'connected' ? status : null;
     if (sameProgramStatus(entry.programStatus, next)) return;
     entry.programStatus = next;
     renderTabs(ctx);
@@ -238,21 +195,11 @@
       sel.className = 'gtab-sel';
       sel.setAttribute('role', 'tab');
       sel.setAttribute('aria-selected', String(isActive));
-      const dot = document.createElement('span');
-      const ps = activeProgramStatus(session, entry);
-      dot.className = ps ? PROGRAM_STATUS_UI[ps.state].dot : dotClassForStatus(effectiveStatus(session, entry));
-      if (ps) {
-        const tip = programStatusTitle(ps, programStatusText(ps));
-        dot.setAttribute('aria-label', tip);
-        dot.title = tip;
-      }
+      const { dot } = sessionMarker(session, entry, tab);
+      if (entry) updatePaneHead(state, entry, session);
       const label = document.createElement('span');
       label.textContent = name;
       sel.append(dot, label);
-      if (ps) {
-        sel.appendChild(buildProgramStatusBadge(ps));
-        if (ps.label) sel.appendChild(buildProgramStatusLabel(ps, 'gtab-pstatus'));
-      }
       tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
       syncElementProgress(tab, entry);
       tab.addEventListener('click', () => { actions.activateSession(session.id); });
@@ -333,14 +280,7 @@
     sel.className = 'sitem-sel';
     const top = document.createElement('span');
     top.className = 'sitem-top';
-    const dot = document.createElement('span');
-    const ps = activeProgramStatus(session, entry);
-    dot.className = ps ? PROGRAM_STATUS_UI[ps.state].dot : dotClassForStatus(effectiveStatus(session, entry));
-    if (ps) {
-      const tip = programStatusTitle(ps, programStatusText(ps));
-      dot.setAttribute('aria-label', tip);
-      dot.title = tip;
-    }
+    const { dot, state: activity } = sessionMarker(session, entry, item);
     const lbl = document.createElement('span');
     lbl.textContent = name;
     top.append(dot, lbl);
@@ -349,14 +289,11 @@
       badge.className = 'chip ' + exitedChipClass(session, entry);
       badge.textContent = 'exited';
       top.appendChild(badge);
-    } else if (ps) {
-      top.appendChild(buildProgramStatusBadge(ps));
     }
     const sub = document.createElement('span');
     sub.className = 'sitem-sub';
-    sub.textContent = window.DASH_TERM_UI.sessionCliLabel(session);
+    window.DASH_TERM_STATUS.subtitle(sub, session, activity);
     sel.append(top, sub);
-    if (ps && ps.label) sel.appendChild(buildProgramStatusLabel(ps, 'sitem-pstatus'));
     item.append(sel, buildCloseButton('sitem-close', session.id, name, actions));
     syncElementProgress(item, entry);
     item.addEventListener('click', () => { actions.activateSession(session.id); });
@@ -563,9 +500,9 @@
     }
   }
 
-  function updatePaneHead(state, entry) {
+  function updatePaneHead(state, entry, session) {
     if (!entry) return;
-    const session = state.sessions.find((s) => s.id === entry.id);
+    session ||= state.sessions.find((s) => s.id === entry.id);
     if (!session) return;
     entry.headLeft.textContent = '';
     const strong = document.createElement('strong');
@@ -575,7 +512,11 @@
       entry.headLeft.appendChild(document.createTextNode(` · ${sessionScopeLabel(session)} · ${session.repo}`));
     }
     const dims = entry.cols && entry.rows ? `${entry.cols}×${entry.rows}` : '—';
-    entry.headRight.textContent = `${window.DASH_TERM_UI.sessionCliLabel(session)} · ${dims}`;
+    const info = document.createElement('span');
+    const marker = sessionMarker(session, entry, info);
+    window.DASH_TERM_STATUS.subtitle(info, session, marker.state);
+    info.prepend(marker.dot);
+    entry.headRight.replaceChildren(info, ` · ${dims}`);
   }
 
   function fillBannerDiscText(el, info) {

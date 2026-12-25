@@ -236,11 +236,12 @@ local and remote sessions, the rail header shows each label separated by a comma
   that session's tab and rail row. Normal progress uses the theme's accent color. Error progress uses the error color
   (red), paused uses the warning color (amber), and indeterminate progress uses a moving info bar (static with reduced
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
-- While a session is connected, its tab and left-rail row show live program status from OSC 7501 sequences: a colored
-  dot, a status badge (`idle`, `working`, `done`, `blocked` or `error`, with progress percentage or `permission`,
-  `question` or `auth` kind when reported) and an optional plain-text label (up to 40 characters). The status bar
-  still shows **Connected**. Disconnecting, an error or a session exit clears the program status so only the
-  connection status or **exited** badge shows.
+- The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
+  A dim green dot means **Idle**, a blue ring means **Working** and an amber dot means **Waiting for input**.
+  The rail highlights waiting sessions in amber. Hover over the dot for details.
+- While connected, a program can report its own status with OSC 7501. The rail and split pane header show
+  the percentage when the program reports progress. The status bar still shows **Connected**.
+  A disconnect, connection error or session exit replaces the activity dot with the connection status.
 - When you resume OpenCode with `opencode --continue`, the first prompt sets the pane status to `working`,
   even if you used another CLI in that pane.
 - **Split** shows two terminals side by side on viewports 1,100 pixels wide or wider.

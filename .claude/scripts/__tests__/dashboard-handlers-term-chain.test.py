@@ -159,7 +159,7 @@ class TerminalChainTests(unittest.TestCase):
     def _copy_assets(self):
         # Serve real /terminal, /pulse, and JS/CSS assets alongside published data.js.
         for name in ('terminal.html', 'terminal.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-paste.js', 'terminal-pastebox.js',
-                     'terminal-find.js', 'terminal-ui.js', 'terminal-chrome.js', 'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js',
+                     'terminal-find.js', 'terminal-ui.js', 'terminal-status.js', 'terminal-chrome.js', 'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-viewport.js',
                      'terminal-touchselect.js',
                      'focus.js', 'pulse.html', 'actions.json', 'icon.svg'):
             src = os.path.join(dh.VIEW, name)
@@ -169,6 +169,7 @@ class TerminalChainTests(unittest.TestCase):
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-osc52.js'), os.path.join(dh.OUT, 'parts', 'ct-term-osc52.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-search.js'), os.path.join(dh.OUT, 'parts', 'ct-term-search.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term-status.js'), os.path.join(dh.OUT, 'parts', 'ct-term-status.js'))
+        shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-notify-rules.js'), os.path.join(dh.OUT, 'parts', 'ct-notify-rules.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 

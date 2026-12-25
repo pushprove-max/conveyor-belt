@@ -5543,11 +5543,79 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
   }
 });
 
-// Bug it catches (#3848): OSC 7501 program status was not rendered safely via textContent on .gtab and .sitem,
-// leaked HTML into badges/labels, replaced Connected on the status bar, stayed visible after disconnect/exit,
-// or left a stale entry.programStatus that reappeared on reconnect after ws close, Disconnect, or ws error.
-test('program status badges render via textContent on tabs and rail while connected and clear on disconnect, error, and exit', async () => {
-  const sessions = [{ id: 's-ps', kind: 'shell-local', repo: 'api', label: 'api shell' }];
+// jsdom cannot run CSS animations. Both activity markers must respect reduced motion.
+test('reduced motion stops working spin and waiting pulse', () => {
+  const css = read('terminal.css');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.dot-working,\s*\.dot-waiting\s*\{\s*animation:\s*none;/);
+});
+
+test('server agent indicators survive rail activation and split without exposing detail as HTML', async () => {
+  const detail = '<img src=x onerror=1> approve';
+  const sessions = [
+    { id: 'a', cli: 'claude', label: 'conveyor-belt foreman (claude)', agentState: 'idle' },
+    { id: 'b', cli: 'antigravity', label: 'research', agentState: 'working' },
+    { id: 'c', cli: 'claude', label: 'app foreman', agentState: 'waiting', agentDetail: detail },
+    { id: 'd', cli: 'claude', label: 'second foreman', agentState: 'waiting' },
+  ];
+  const page = await bootTerminalPage({ width: 1280, fetchHandler: makeLastSessionFetch(() => sessions) });
+  try {
+    const { doc, sockets } = page;
+    const style = doc.createElement('style');
+    style.textContent = read('terminal.css');
+    doc.head.append(style);
+    const get = (surface, id) => doc.querySelector(`.${surface}[data-session-id="${id}"]`);
+    const railStyle = id => doc.defaultView.getComputedStyle(get('sitem', id));
+    const check = (id, state, subtitle, open) => {
+      const row = get('sitem', id);
+      const tab = get('gtab', id);
+      assert.equal(row.querySelector('.sitem-sub').textContent, subtitle);
+      assert.ok(row.querySelector('.sitem-state.is-' + state));
+      assert.ok(row.querySelector('.sitem-close'));
+      for (const el of [row, tab]) {
+        assert.ok(el.querySelector('.dot-' + state));
+        assert.equal(el.classList.contains('is-waiting'), state === 'waiting');
+        if (state === 'waiting') assert.equal(el.title, 'Waiting for input: ' + detail);
+      }
+      if (open) {
+        const head = get('pane', id).querySelector('.pane-head');
+        assert.ok(head.querySelector('.dot-' + state));
+        assert.ok(head.textContent.includes(subtitle));
+      }
+      assert.equal(doc.querySelector('.sitem img, .gtab img, .pane-head img'), null);
+    };
+    assert.equal(sockets.length, 0);
+    check('a', 'idle', 'Claude Code · Idle', false);
+    check('b', 'working', 'Antigravity · Working', false);
+    check('c', 'waiting', 'Claude Code · Waiting for input', false);
+    const foreman = get('sitem', 'a').querySelector('.sitem-sel');
+    assert.equal(foreman.querySelector('.sitem-top').textContent, 'conveyor-belt foreman (claude)');
+    foreman.click();
+    await settle();
+    sockets[0].open();
+    assert.equal(get('gtab', 'a').querySelector('.gtab-sel').getAttribute('aria-selected'), 'true');
+    const accent = railStyle('a').borderTopColor;
+    doc.getElementById('btn-split').click();
+    await settle();
+    sockets[1].open();
+    assert.ok(doc.querySelector('.shell-app.split-mode'));
+    check('a', 'idle', 'Claude Code · Idle', true);
+    check('b', 'working', 'Antigravity · Working', true);
+    get('sitem', 'c').querySelector('.sitem-sel').click();
+    await settle();
+    sockets[2].open();
+    check('c', 'waiting', 'Claude Code · Waiting for input', true);
+    // Waiting must not erase the selection border when two sessions need input.
+    assert.equal(railStyle('c').borderTopColor, accent);
+    assert.notEqual(railStyle('d').borderTopColor, accent);
+    assert.equal(railStyle('c').borderLeftColor, railStyle('d').borderLeftColor);
+  } finally {
+    page.close();
+  }
+});
+
+// A stale OSC report must not override a fault or return on reconnect.
+test('OSC 7501 renders literal details and clears on close, disconnect, error and exit', async () => {
+  const sessions = [{ id: 's-ps', kind: 'shell-local', repo: 'api', label: 'api shell', agentState: 'idle' }];
   let ticketSeq = 0;
   const page = await bootPage('https://localhost:8443/terminal?session=s-ps', (url, opts) => {
     const method = (opts && opts.method) || 'GET';
@@ -5565,13 +5633,14 @@ test('program status badges render via textContent on tabs and rail while connec
   });
   try {
     const { doc, sockets, adapters } = page;
-    const assertNoProgramStatus = () => {
-      const t = doc.querySelector('#tab-list .gtab[data-session-id="s-ps"]');
-      const i = doc.querySelector('#srail-list .sitem[data-session-id="s-ps"]');
-      assert.equal(t.querySelector('.pstatus-badge'), null);
-      assert.equal(i.querySelector('.pstatus-badge'), null);
-      assert.equal(t.querySelector('.gtab-pstatus'), null);
-      assert.equal(i.querySelector('.sitem-pstatus'), null);
+    const surfaces = () => ['.gtab', '.sitem', '.pane-head'].map((sel) => doc.querySelector(sel));
+    const assertNoProgramStatus = (fault) => {
+      for (const el of surfaces()) {
+        assert.equal(el.querySelector('.dot').className, fault ? 'dot dot-' + fault : 'dot dot-ok dot-idle');
+        assert.equal(el.querySelector('.sitem-state')?.textContent, fault || el.matches('.gtab') ? undefined : 'Idle');
+        assert.equal(el.matches('.is-waiting'), false);
+      }
+      const [t, i] = surfaces();
       return { t, i };
     };
     const ws = sockets[0];
@@ -5582,31 +5651,28 @@ test('program status badges render via textContent on tabs and rail while connec
     // Emitting working status with HTML-like label renders literal text with no injected elements.
     const xssLabel = '<img src=x onerror=1> running task';
     adapter.emitProgramStatus({ state: 'working', progress: 42, label: xssLabel });
-    const tab = doc.querySelector('#tab-list .gtab[data-session-id="s-ps"]');
-    const item = doc.querySelector('#srail-list .sitem[data-session-id="s-ps"]');
-    assert.ok(tab.querySelector('.dot').classList.contains('dot-info'));
-    assert.ok(item.querySelector('.dot').classList.contains('dot-info'));
-    assert.equal(tab.querySelector('.pstatus-badge').textContent, 'working 42%');
-    assert.equal(item.querySelector('.pstatus-badge').textContent, 'working 42%');
-    assert.equal(tab.querySelector('.gtab-pstatus').textContent, xssLabel);
-    assert.equal(item.querySelector('.sitem-pstatus').textContent, xssLabel);
-    assert.equal(tab.querySelector('img'), null);
-    assert.equal(item.querySelector('img'), null);
-    assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
-
-    // Blocked state switches dot and badge to warning style with kind label.
+    const assertLive = (classes, word, tip) => {
+      for (const el of surfaces()) {
+        const dot = el.querySelector('.dot');
+        assert.equal(dot.className, 'dot ' + classes);
+        assert.equal(dot.title, tip);
+        assert.equal(dot.getAttribute('aria-label'), tip);
+        if (!el.matches('.gtab')) assert.equal(el.querySelector('.sitem-state').textContent, word);
+        assert.equal(el.querySelector('img'), null);
+      }
+      assert.equal(doc.getElementById('sbar-state').textContent, 'Connected');
+    };
+    assertLive('dot-info dot-working', 'Working 42%', 'Working 42%: ' + xssLabel);
+    adapter.emitProgramStatus({ state: 'blocked', kind: 'permission', label: xssLabel });
+    assertLive('dot-warn dot-waiting', 'Waiting for input', 'Waiting for input (permission): ' + xssLabel);
     adapter.emitProgramStatus({ state: 'blocked', kind: 'permission' });
-    assert.ok(doc.querySelector('#tab-list .gtab[data-session-id="s-ps"] .dot').classList.contains('dot-warn'));
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'blocked (permission)');
-    assert.equal(doc.querySelector('#srail-list .pstatus-badge').textContent, 'blocked (permission)');
-    assert.equal(doc.querySelector('#tab-list .gtab-pstatus'), null);
-    assert.equal(doc.querySelector('#srail-list .sitem-pstatus'), null);
+    assertLive('dot-warn dot-waiting', 'Waiting for input', 'Waiting for input (permission)');
 
     // WebSocket close clears entry.programStatus (checked after reconnect before any new status arrives).
     ws.close(1000, 'session detached');
     await settle();
     await settle();
-    assertNoProgramStatus();
+    assertNoProgramStatus('warn');
     assert.equal(doc.getElementById('sbar-state').textContent, 'Connecting…');
 
     doc.getElementById('btn-reconnect').click();
@@ -5622,12 +5688,12 @@ test('program status badges render via textContent on tabs and rail while connec
 
     // Disconnect via End modal clears entry.programStatus (closeEntryWs suppresses the ws close handler).
     adapter.emitProgramStatus({ state: 'working', progress: 60, label: 'before disconnect' });
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working 60%');
+    assertLive('dot-info dot-working', 'Working 60%', 'Working 60%: before disconnect');
     doc.getElementById('btn-sbar-end').click();
     doc.getElementById('end-disconnect').click();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5642,11 +5708,11 @@ test('program status badges render via textContent on tabs and rail while connec
 
     // WebSocket error (setEntryError) clears entry.programStatus (Retry calls closeEntryWs, suppressing close handler).
     adapter.emitProgramStatus({ state: 'working', progress: 70, label: 'before error' });
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working 70%');
+    assertLive('dot-info dot-working', 'Working 70%', 'Working 70%: before error');
     ws3.dispatchEvent(new Event('error'));
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Error');
-    assertNoProgramStatus();
+    assertNoProgramStatus('bad');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5663,9 +5729,9 @@ test('program status badges render via textContent on tabs and rail while connec
     doc.getElementById('btn-sbar-disconnect').click();
     await settle();
     assert.equal(doc.getElementById('sbar-state').textContent, 'Disconnected');
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
     adapter.emitProgramStatus({ state: 'working', label: 'stale' });
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
 
     doc.getElementById('btn-reconnect').click();
     await settle();
@@ -5680,10 +5746,10 @@ test('program status badges render via textContent on tabs and rail while connec
 
     // Session exit clears program status display and keeps exited authoritative.
     adapter.emitProgramStatus({ state: 'working', label: 'building' });
-    assert.equal(doc.querySelector('#tab-list .pstatus-badge').textContent, 'working');
+    assertLive('dot-info dot-working', 'Working', 'Working: building');
     ws5.receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
     await settle();
-    assertNoProgramStatus();
+    assertNoProgramStatus('muted');
     assert.equal(doc.getElementById('sbar-state').textContent, 'Exited (0)');
   } finally {
     page.close();

@@ -28,6 +28,23 @@ const ESC = '\u001b';
 // Copy vm-realm objects into this realm so deepStrictEqual compares values rather than Object.prototype.
 const plain = (x) => (x && typeof x === 'object' ? { ...x } : x);
 
+test('agent status rejects stale activity on faults and uses OSC only while connected', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
+  const session = { agentState: 'waiting', agentDetail: 'ask\u202e\nnow' };
+  const entry = { programStatus: { state: 'done' } };
+  assert.deepEqual(plain(resolve(session, entry, 'idle')), { state: 'waiting', label: 'ask now' });
+  assert.equal(resolve(session, entry, 'connected').state, 'idle');
+  entry.programStatus = { state: 'error' };
+  assert.equal(resolve(session, entry, 'connected').state, 'error');
+  for (const status of ['ended', 'exited', 'error', 'connecting', 'disconnected']) {
+    assert.equal(resolve(session, entry, status), null);
+  }
+  assert.equal(resolve({ ...session, dead: true }, entry, 'connected'), null);
+  assert.equal(resolve({ agentState: 'unknown' }, null, 'idle'), null);
+});
+
 function dispatchTouch(env, term, type, x, y, id = 1) {
   const ev = new env.window.Event(type, { cancelable: true });
   ev.touches = type === 'touchend' ? [] : [{ identifier: id, clientX: x, clientY: y }];
