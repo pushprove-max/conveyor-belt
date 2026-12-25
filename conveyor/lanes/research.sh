@@ -486,7 +486,7 @@ researchsettings() { # <cli: antigravity | codex | opencode>
         "CONVEYOR_RESEARCH_CLI=\($cli)", "CONVEYOR_RESEARCH_REPORTS=\($r)", "CONVEYOR_RESEARCH_DIR=\($ld)", $shim] + $c
         | map(@sh) | join(" "))};
     '"$RESEARCH_PRETOOLUSE"'
-    {hooks: {PreToolUse: research_pretooluse}}' > "$cfg/research.settings.new" \
+    {conveyorLane: "research", hooks: {PreToolUse: research_pretooluse}}' > "$cfg/research.settings.new" \
     && mv "$cfg/research.settings.new" "$cfg/research.settings" || return 1
 }
 
@@ -591,7 +591,7 @@ start() {
   echo "# You can run scripts and Git reads. Do not commit, push or edit tracked files."
   case $cli in
     antigravity | codex | opencode)
-      echo "# Tracked files in this worktree are read-only; write only under $REPORT_DIR/. No subagents are available."
+      echo "# Tracked files in this worktree are read-only; write only under $REPORT_DIR/."
       case $cli in
         antigravity) echo "# Tools: run_command, read_file, write_file, edit_file, list_dir, find_by_name, grep_search, search_web, read_url_content." ;;
         codex) echo "# Tools: Bash, apply_patch, update_plan, view_image, web_search, web_fetch." ;;
@@ -601,6 +601,7 @@ start() {
       echo "# Tools: Bash, Read, Write, Edit, Grep, Glob, WebSearch, WebFetch."
       echo "# Bash runs in a sandbox. Write in $REPORT_DIR/, the lane's folder or this session's scratch folder. Claude Code can also save the current folder after cd." ;;
   esac
+  echo "# Use the CLI's subagents and step list when available. Subagents have the same limits as this research lane."
   echo "# Reports: write each to $REPORT_DIR/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to $REPORT_DIR/INDEX.md: \"<date> <path> <what it found, in one line>\"."
   [ ! -f "$top/$OLD_REPORTS/INDEX.md" ] || echo "# Read earlier reports in $OLD_REPORTS/INDEX.md. Leave that index unchanged."
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).

@@ -195,7 +195,15 @@ checkocparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted res
           console.error(`WRAP_FAIL ${label}: ${call.input.command}`); process.exit(1)
         }
       }
-      const no = async (label, call) => { try { await before(call); console.error(`DENY_FAIL ${label}: allowed`); process.exit(1) } catch {} }
+      const no = async (label, call) => {
+        try { await before(call) } catch (e) {
+          if (e.message.includes("research lane")) return
+          throw Error(`DENY_FAIL ${label}: ${e.message}`)
+        }
+        throw Error(`DENY_FAIL ${label}: allowed`)
+      }
+      // The card tool list refused delegation even though child calls use the same plugin.
+      for (const tool of ["subagent", "todowrite", "todoread"]) await ok(tool, { tool, sessionID: "parent", input: {} })
       await ok("read-tracked", { tool: "read", sessionID: "s1", input: { path: `${w}/a.txt` } })
       await ok("write-report", { tool: "write", sessionID: "s1", input: { path: `${w}/reports/research/2026-12-17/r.md`, content: "ok" } })
       await ok("patch-report", { tool: "patch", sessionID: "s1", input: { patchText: "*** Begin Patch\n*** Add File: reports/research/2026-12-17/p.md\n+ok\n*** End Patch\n" } })
@@ -235,7 +243,9 @@ checkcodexparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted 
   hook=$(python3 -I -c 'import json, sys, tomllib
 cfg = json.load(sys.stdin)["args"][12]
 print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"])' < "$STUB/exec-codex.json") || fail "could not parse codex hook from launch: $out"
-  for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}'; do
+  # Codex prefixes agent calls with the collaboration namespace in its live hook payload.
+  for cmd in '{"tool_name":"web_search","tool_input":{"query":"example"}}' '{"tool_name":"web_fetch","tool_input":{"url":"https://example.com"}}' \
+    '{"tool_name":"spawn_agent"}' '{"tool_name":"collaborationspawn_agent"}' '{"tool_name":"collaborationwait_agent"}' '{"tool_name":"update_plan","tool_input":{"plan":[]}}'; do
     out=$(CONVEYOR_CODEX_RESEARCH_GUARD=1 bash -c "$hook" <<<"$cmd" 2>&1) || fail "codex refused $cmd: $out"
   done
   for cmd in "git status" "${RESEARCH_COMMANDS[@]}" "$rfq --tell hi" "chmod u+w a.txt && printf x > a.txt"; do
@@ -254,6 +264,7 @@ print(tomllib.loads("h = " + cfg.split("=", 1)[1])["h"][0]["hooks"][0]["command"
     "$(jq -cn --arg d "$w" '{session_id:"c1",cwd:$d,hook_event_name:"PreToolUse",tool_name:"mcp_mail_send",tool_input:{}}')"; do
     rc=0; out=$(bash -c "$hook" <<<"$bad" 2>&1) || rc=$?
     [ "$rc" = 2 ] || fail "codex guard hook allowed denied call (rc=$rc, $bad): $out"
+    [[ $out == *"research lane"* ]] || fail "codex gave the wrong refusal for $bad: $out"
   done
   # Fail closed when codex lacks --dangerously-bypass-hook-trust (cxready).
   local oldcx=$T/$CASE/oldcodex; mkdir -p "$oldcx"

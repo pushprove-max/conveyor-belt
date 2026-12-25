@@ -512,7 +512,7 @@ class Delivery(Interactive):
                     "Research lane:",
                     "reports/research/<today, YYYY-MM-DD>/<name>.md",
                     "reports/research/INDEX.md",
-                    "No subagents",
+                    "Subagents have the same limits as this research lane.",
                     {"antigravity": "run_command", "codex": "apply_patch", "opencode": "webfetch"}[cli],
                     "research-file",
                     "research-file --tell",

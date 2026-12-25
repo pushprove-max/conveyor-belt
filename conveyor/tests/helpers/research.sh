@@ -190,7 +190,9 @@ checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted re
     jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy did not approve wrapped run_command ($cmd): $out"
     checkwrapped "agy($cmd)" "$(jq -r '.overwrite.CommandLine // empty' <<<"$out")" "$jail" "$w/reports/research" "$ld" "$cmd"
   done
-  for cmd in '{"name":"search_web","args":{"query":"example"}}' '{"name":"read_url_content","args":{"Url":"https://example.com"}}'; do
+  # The card allowlist used to block the lane's agent and step tools.
+  for cmd in '{"name":"search_web","args":{"query":"example"}}' '{"name":"read_url_content","args":{"Url":"https://example.com"}}' \
+    '{"name":"invoke_subagent","args":{"Subagents":[]}}' '{"name":"manage_subagents"}' '{"name":"send_message"}' '{"name":"update_steps","args":{"steps":[]}}'; do
     out=$(bash -c "$hook" <<<"{\"toolCall\":$cmd}")
     jq -e '.decision == "auto_approve"' <<<"$out" >/dev/null || fail "agy refused $cmd: $out"
   done
@@ -202,6 +204,9 @@ checkagyparity() { # <version dir> <worktree> <lane dir> <config dir> <quoted re
     out=$(bash -c "$hook" <<<"$bad" 2>/dev/null)
     jq -e '.decision == "deny"' <<<"$out" >/dev/null || fail "agy allowed $bad: $out"
   done
+  cmd='{"toolCall":{"name":"schedule","args":{}}}'
+  out=$(bash -c "$hook" <<<"$cmd")
+  jq -e '.decision == "deny" and (.reason | contains("research lane"))' <<<"$out" >/dev/null || fail "agy gave the wrong refusal for $cmd: $out"
   fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" --settings "'"$cfg/missing.settings"'"'
   [ "$RC" != 0 ] || fail "agyready --settings accepted a missing file"
   fx_in 'AGY_GUARD=$SRC/agy/guard.mjs agyready "'"$w"'" bogus'

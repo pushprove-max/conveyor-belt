@@ -191,6 +191,23 @@ the Foreman's next start. A message is one line. A long message is refused: writ
 
 ## Call other CLIs, models, and agents
 
+In a fast or research lane, you can ask the CLI to split work among subagents.
+You can also use its step list if the CLI offers one. The same lane rules apply to each subagent.
+
+On 2026-12-25, a subagent in each CLI tried to append to a tracked file in a research lane.
+It also tried to change the file with an edit tool. All four files stayed unchanged.
+
+| CLI | Shell attempt | Edit attempt |
+| --- | --- | --- |
+| Claude Code 2.1.357 | Claude Code required approval. | The lane guard refused Edit. |
+| Codex 0.180.0 | Bubblewrap could not start. | The lane guard refused `apply_patch`. |
+| OpenCode 2.6.7 | Bubblewrap could not start. | The lane guard refused `edit`. |
+| Antigravity 1.6.4 | Bubblewrap could not start. | The lane guard refused `edit_file`. |
+
+The host blocked new Linux namespaces. The check confirmed that the shell and edit calls reached
+the hooks. It could not show a running sandbox blocking a write. Codex used its read-only sandbox
+for this check, so its shell read also failed.
+
 A lane session started from the Board's `/terminal` keeps the project's engine `bin/` folder first on `PATH`. When
 `SHELL` is a POSIX shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `ash`, or `mksh`), it loads your login shell `PATH`
 first. Non-POSIX shells such as `fish` keep the terminal service's `PATH`. The terminal service forwards

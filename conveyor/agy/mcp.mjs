@@ -42,5 +42,5 @@ export const mcpwhy = (tool, args, dir) => {
   const t = tool === "call_mcp_tool" ? (a.ServerName === "serena" ? a.ToolName : null)
     : tool.startsWith("mcp_serena_") ? tool.slice("mcp_serena_".length) : null
   return typeof t === "string" && tools.includes(t) ? ""
-    : `the MCP call ${named} is refused: a card session may call only the server serena's tools ${tools.join(", ")}`
+    : `the MCP call ${named} is refused: this session may call only the server serena's tools ${tools.join(", ")}`
 }
