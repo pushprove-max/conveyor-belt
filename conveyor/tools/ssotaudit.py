@@ -72,11 +72,11 @@ def _load_exclude_file(path):
     return frozenset(data)
 
 
-def _load_fingerprints(path):
+def _load_fingerprints(path, pair_re=PAIR_ID_RE):
     with open(path, encoding='utf-8') as fh:
         data = json.load(fh)
     if not isinstance(data, dict) or any(
-            not PAIR_ID_RE.fullmatch(pid) or not isinstance(fp, str) or not FINGERPRINT_RE.fullmatch(fp)
+            not pair_re.fullmatch(pid) or not isinstance(fp, str) or not FINGERPRINT_RE.fullmatch(fp)
             for pid, fp in data.items()):
         raise ValueError(f'--exclude-fingerprints {path} must map pairIds to SHA-256 fingerprints')
     return data
@@ -124,11 +124,11 @@ def scan_candidates(root, sha, project=None, area=None, exclude_ids=None, finger
 
 
 def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROUPS, max_bytes=MAX_BYTES,
-              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES, fingerprints=None):
-    """Run deterministic SSOT drift pre-scan at pinned SHA and return compact JSON string."""
+              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES, fingerprints=None, scanner=scan_candidates):
+    """Run the selected audit at pinned SHA and return compact JSON."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
-    meta, actionable = scan_candidates(root, sha, project, area, exclude_ids, fingerprints)
+    meta, actionable = scanner(root, sha, project, area, exclude_ids, fingerprints)
     total = meta['candidateGroupsTotal']
     handled_groups = meta['handledGroups']
     doc = {
@@ -161,8 +161,10 @@ def _validate_args(p, a):
         p.error('--batches-dir and --exclude-file cannot be combined with --check-judge or --verify-finding')
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog='ssotaudit.py', description=__doc__.split('\n', 1)[0])
+def main(argv=None, *, scanner=scan_candidates, gate=None):
+    if gate is None:
+        import ssotaudit_gate as gate
+    p = argparse.ArgumentParser(description=gate.__doc__.split('\n', 1)[0])
     p.add_argument('--repo', default='.')
     p.add_argument('--sha', default='HEAD')
     p.add_argument('--project')
@@ -189,24 +191,23 @@ def main(argv=None):
         if a.check_judge:
             if not a.dossier or not a.text:
                 p.error('--check-judge requires --dossier and --text')
-            import ssotaudit_gate as gate
             text = gate.check_judge_output(a.repo, a.sha, a.dossier, a.text, a.dismissed)
-        elif a.verify_finding:
-            import ssotaudit_gate as gate
+        elif a.verify_finding is not None:
             text = gate.verify_finding(a.repo, a.sha, a.project, a.verify_finding,
                                        a.canonical_path, a.copy_path, a.area, a.canonical_symbol, a.copy_symbol)
         else:
             exclude_ids = _load_exclude_file(a.exclude_file) if a.exclude_file else None
             text = scan_repo(a.repo, a.sha, a.project, a.area, a.max_groups, a.max_bytes,
                              exclude_ids=exclude_ids, batches_dir=a.batches_dir, max_batches=a.max_batches,
-                             fingerprints=_load_fingerprints(a.exclude_fingerprints) if a.exclude_fingerprints else None)
+                             scanner=scanner, fingerprints=_load_fingerprints(a.exclude_fingerprints, gate.PAIR_ID_RE)
+                             if a.exclude_fingerprints else None)
         if a.out:
             if not writeatomic(a.out, text):
                 raise ValueError(f'{a.out} could not be written')
         else:
             sys.stdout.write(text)
     except (ValueError, TypeError, OSError) as e:
-        print(f'ssotaudit.py: {e}', file=sys.stderr)
+        print(f'{p.prog}: {e}', file=sys.stderr)
         return 1
     return 0
 

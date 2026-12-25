@@ -14,6 +14,45 @@ ca_is_audit() { (ca_spec "$@"); }
 
 ca_spec() { # <action>
   case ${1:-} in
+    fallback-audit)
+      CA_SUB=fallbacks
+      CA_STORE=$CA_SUB/findings.json
+      CA_LOCK=$CA_SUB/findings.lock
+      CA_PAIRRX='^(swallowed-error|default-fallback|error-coerced|silent-degrade):[0-9a-f]{16}$'
+      CA_TOOL=fallbackaudit.py # closure: load
+      CA_LABEL='Silent Fallbacks'
+      CA_TOPIC='Silent fallback'
+      CA_PRIORITY='{"Hides failure": 1, "Masks missing": 2, "Silent degrade": 3}'
+      CA_MAX_GROUPS='' CA_MAX_BYTES='' CA_MAX_BATCHES='' CA_BATCH_BODY_MAX=''
+      CA_PROMPT="Judge silent fallbacks at the pinned commit. Read only. Never edit files, file issues or change state.
+Ignore handled pairIds. For each safe default or false positive, give one line:
+SKIP: <pairId> | <one-line reason>
+
+For each real failure give both blocks. Use exact pinned lines at the listed site and its symbol.
+Include CALLER and CALLER QUOTE together only when a listed caller explains the effect.
+Use separate, non-overlapping spans. Name no person, email address, link, handle or home path.
+
+FINDING: <pairId>
+KIND: <Error handler | Config/parse | Check/gate | Shell/CLI | State/cache>
+CONDITION: <Hides failure | Masks missing | Silent degrade>
+FIX: <PROPAGATE | FAIL-CLOSED | SURFACE-ERROR>[, LINT-GUARD]
+TRIGGER: <one line, up to 300 characters>
+HIDDEN EFFECT: <one line, up to 300 characters>
+SITE: <path>:<startLine>-<endLine> | <symbol>
+SITE QUOTE:
+<exact lines>
+END QUOTE
+CALLER: <path>:<startLine>-<endLine> | <symbol>
+CALLER QUOTE:
+<exact lines>
+END QUOTE
+END FINDING
+
+CARD: <one-line title>
+FOR: <pairId>
+<issue body with ## Cause, ## Design and ## Done when with at least one bullet>
+END CARD"
+      ;;
     ssot-audit)
       CA_SUB=ssot
       # Suite filing also reads the SSOT paths directly.
@@ -94,6 +133,7 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>]
 # Extract coverage summary from a dossier or batch manifest file written by tools/$CA_TOOL.
 ca_cov() { # <facts file>
   jq -ce 'objects | {scannedFiles, skipped, candidateGroupsTotal, handledGroups: (.handledGroups // 0), includedGroups, truncated, truncationReason}
+    + (if has("suppressed") then {suppressed} else {} end)
     + (if (.batchCount | type) == "number" then {batchCount} else {} end)' "$1" 2>/dev/null
 }
 
@@ -308,7 +348,8 @@ ca_parse() { # <text file> <the record> [<dossier file>]
     fi
     bad=$(jq -c --arg p "$pid" --argjson l "$ln" --arg w "$why" '.[$p] = {line: $l, why: $w}' <<<"$bad")
   done < <(jq -r '(.skipped[] | select(.pairId) | "SKIP\t\(.line)\t\(.pairId | tojson)\t\"\"\t\"\"\t\(.why | tojson)"),
-    (.findings as $fs | .cards[] | .pairId as $p | (first($fs[] | select(.pairId == $p) | .summary) // "") as $s
+    (.findings as $fs | .cards[] | .pairId as $p | (first($fs[] | select(.pairId == $p)
+      | [.summary, .trigger, .hiddenEffect] | map(strings) | join("\n")) // "") as $s
     | "\(.n)\t\(.line)\t\(.pairId | tojson)\t\(.title | tojson)\t\(.body | tojson)\t\($s | tojson)")' <<<"$raw")
   jq -c --argjson bad "$bad" '
     .skipped |= map(if .pairId then $bad[.pairId] // . else . end)
@@ -447,7 +488,7 @@ ca_mark() { # <scan id> <pairId> filed <ref>
 ca_file() { local spact=$CA_ACT; spfile "$@"; }
 
 # Build area-grouped, size- and body-limit-bounded batch chunks for ca_filebatch(). Reads rules.batchsize from
-# control record <c> (default 10), maps each finding's canonical/copy path (else card body) through labels.areaPaths
+# control record <c> (default 10), maps each finding's paths (else card body) through labels.areaPaths
 # (areamap()/AREAJQ), groups by area in wave/card order, and chunks by batchsize and CA_BATCH_BODY_MAX (default 60000).
 ca_batchplan() { # <id> <rec json> <plan json> <control json>
   local id=$1 bsize bmax m
@@ -498,19 +539,22 @@ ca_batchplan() { # <id> <rec json> <plan json> <control json>
         "Consolidated \($topic) findings from audit `\($id)`"
         + (if $sha != "" then " at commit `\($sha)`" else "" end)
         + (if $area != "" then " (area: `\($area)`)" else "" end)
-        + ". Fix each finding below in one change, keeping canonical implementations as the single source of truth.\n\n## Findings\n\n"
+        + ". Fix each finding below in one change"
+        + (if $items[0].finding.site then "" else ", keeping canonical implementations as the single source of truth" end)
+        + ".\n\n## Findings\n\n"
         + ([$items | to_entries[] | (.key + 1) as $idx | .value as $it | $it.finding as $f
             | ($it.kind // $f.kind // null) as $kd | ($it.condition // $f.condition // null) as $cd
             | ($it.fix // $f.fix // null) as $fx
             | (if ($it.lintGuard // $f.lintGuard) == true then ", LINT-GUARD" else "" end) as $lg
             | ([$kd, $cd, (if $fx != null then $fx + $lg else null end)] | map(select(. != null and . != "")) | join(" / ")) as $cls
-            | ($f.canonical | fmtloc) as $can | ($f.copy | fmtloc) as $cpy
+            | (($f.site // $f.canonical) | fmtloc) as $can | (($f.caller // $f.copy) | fmtloc) as $cpy
             | ($f.summary | strings // "") as $sum | ($it.body | details) as $det
             | (["### F\($idx): \($it.title)",
                 "- Pair: `\($it.pairId)`",
                 (if $cls != "" then "- Classification: \($cls)" else empty end),
-                (if $can != null then "- Canonical: \($can)" else empty end),
-                (if $cpy != null then "- Copy: \($cpy)" else empty end),
+                (if $f.site then "- Site: \($can)", "- Trigger: \($f.trigger)", "- Hidden effect: \($f.hiddenEffect)"
+                 elif $can != null then "- Canonical: \($can)" else empty end),
+                (if $f.caller then "- Caller: \($cpy)" elif $cpy != null then "- Copy: \($cpy)" else empty end),
                 (if $sum != "" and $sum != $it.title then "- Summary: \($sum)" else empty end)]
                | join("\n"))
               + (if $det != "" then "\n\n" + $det else "" end)]
@@ -524,8 +568,8 @@ ca_batchplan() { # <id> <rec json> <plan json> <control json>
             .[-1] += [$it]
           else . + [[$it]] end);
       [$plan[0].todo[] | ($fmap[.pairId] // {}) as $f
-        | . + {finding: $f, area: (((($f.canonical.path | strings // "") | areaof($m))
-            // (($f.copy.path | strings // "") | areaof($m))
+        | . + {finding: $f, area: ((((($f.site // $f.canonical).path | strings // "") | areaof($m))
+            // ((($f.caller // $f.copy).path | strings // "") | areaof($m))
             // (.body | filingarea($m; $c)) // ""))}]
       | group_by(.area) | map(sort_by(.wave, .n)) | sort_by(.[0].wave, .[0].n)
       | [ .[] | .[0].area as $area | chunk($area)[] | (length) as $cnt
@@ -625,8 +669,8 @@ ca_land() { psland "$CA_STORE" "$CA_LOCK" "$CA_STOREOK" findings Filed Landed '.
 ca_verifyone() { # <finding json> <head sha>
   local f=$TESTACTS/$CA_STORE pid lsha area cpath kpath csym ksym res st why lock cur new args=()
   jqget "$1" pairId pid landedSha lsha area area || return 1
-  cpath=$(jq -r '.canonical.path // ""' <<<"$1") kpath=$(jq -r '.copy.path // ""' <<<"$1")
-  csym=$(jq -r '.canonical.symbol // ""' <<<"$1") ksym=$(jq -r '.copy.symbol // ""' <<<"$1")
+  cpath=$(jq -r '(.site // .canonical).path // ""' <<<"$1") kpath=$(jq -r '(.caller // .copy).path // ""' <<<"$1")
+  csym=$(jq -r '(.site // .canonical).symbol // ""' <<<"$1") ksym=$(jq -r '(.caller // .copy).symbol // ""' <<<"$1")
   if [ -z "$2" ] || [[ ! $lsha =~ ^[0-9a-f]{40,64}$ ]] || ! git -C "$MAIN" merge-base --is-ancestor "$lsha" "$2" 2>/dev/null; then
     st='Could not verify' why="landed commit is not on $BRANCH"
   else

@@ -746,8 +746,20 @@ Tests:
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
-  a suite plan, a pattern scan or an SSOT audit (use `testaction suite-plan stop <id>`, `testaction pattern-scan stop <id>` or `testaction ssot-audit stop <id>` for those;
-  `conveyor/README.md`, Test actions).
+  a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit` or
+  `fallback-audit` before `stop`.
+- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` checks a pinned commit for code
+  that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
+  each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
+  Each run checks up to four open candidates per file and 24 per detector. If the run reaches a limit and
+  leaves candidates out, run the audit again after you handle the findings.
+  Use `testaction fallback-audit stop <id>` to stop the audit.
+- `fallback-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Hides failure** (P1)
+  before **Masks missing** (P2) and **Silent degrade** (P3).
+- `fallback-audit dismiss <pair id> --why <reason>` dismisses a finding. `fallback-audit restore <pair id>` opens it again.
+- `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
+  `Could not verify`. A fallback in the same symbol gives `Still present`. A clean scan gives `Verified`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
