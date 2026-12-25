@@ -364,7 +364,8 @@ Each turn calls these functions in this order:
   `conveyor/lib/test-*.md` files and `conveyor/README.md` are not engine code. After a commit that changes no engine code, the loop goes on picking with no restart and says
   so.
 - Each project has one issue reader beside the loop. It saves GitHub's open issues in `issues.json` with the
-  time of the read. The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
+  time of the read. If the read fails or GitHub returns an incomplete answer, the reader keeps the saved list.
+  The pack's `tunables.poll` and `tunables.idle` set the seconds between the starts of reads
   during work and at idle. The reader shortens the interval to start before the list expires. A release,
   `control now` or an issue filed through Conveyor wakes the reader. If a read is in progress, the next read
   starts as soon as it ends. The reader waits for GitHub's rate limit to reset. Before an empty pick ends a

@@ -174,6 +174,35 @@ t_ghlimitask() {
   [ ! -e "$STUB/listed" ] || fail "before GitHub's limit resets, the reader, turn or sample asked GitHub for the open issues $(wc -l < "$STUB/listed") times: $(cat "$T/$CASE/run.out")"
 }
 
+# A truncated GraphQL reply used to replace the saved queue even when another page was due.
+t_issuepartial() {
+  setup "[$(issue 7 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8
+    now=paused
+    asked > "$STUB/saved" || exit 1
+    echo "[]" > "$STUB/issues.json"
+    gh_run() {
+      if [ "$1 $2" != "api graphql" ]; then gh "$@"; return; fi
+      case $reply in
+        failed) return 1 ;;
+        missing) return 0 ;;
+        partial) gh "$@" | jq ".data.repository.issues.pageInfo.hasNextPage = true" ;;
+        incomplete) gh "$@" | jq ".data.repository.issues.nodes = [null]" ;;
+        errors) gh "$@" | jq ".errors = [{message: \"incomplete\"}]" ;;
+        complete) gh "$@" ;;
+      esac
+    }
+    for reply in partial missing incomplete errors failed; do
+      echo "$reply"
+      asked >/dev/null && exit 2
+      cmp "$STUB/saved" "$ISSUES" || exit 3
+    done
+    reply=complete
+    asked >/dev/null && jq -e ". == []" "$ISSUES"'
+  [ "$RC" = 0 ] || fail "reader accepted a bad reply or changed the queue: $(cat "$T/$CASE/run.out")"
+}
+
 # A blocked list read used to stop even the first pick. Age the list after that start, with #8 still ready.
 t_issuereader() {
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"

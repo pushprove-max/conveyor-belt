@@ -898,7 +898,14 @@ openissues() { # <json fields> [gh issue list arguments]
       repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number body authorAssociation author { login } editor { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
         pageInfo { hasNextPage endCursor } } } }') \
-      && a=$(jq -cse '[.[].data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {body, repoOwner: ($me | split("/")[0]), authorAssociation, author: (.author | if . == null then null else {login} end), editor: (.editor.login? // null),
+      && a=$(jq -cse '
+        if (.[-1].data.repository.issues.pageInfo.hasNextPage == false
+            and all(.[:-1][]; .data.repository.issues.pageInfo.hasNextPage == true)
+            and all(.[]; (.errors // []) == [] and (.data.repository.issues.nodes | type) == "array")
+            and all(.[].data.repository.issues.nodes[]; (.number | type) == "number"
+              and (.authorAssociation | type) == "string" and (.subIssues.nodes | type) == "array"))
+        then . else error("incomplete GitHub issue pages or GraphQL errors") end
+        | [.[].data.repository | .nameWithOwner as $me | .issues.nodes[] | {key: (.number | tostring), value: {body, repoOwner: ($me | split("/")[0]), authorAssociation, author: (.author | if . == null then null else {login} end), editor: (.editor.login? // null),
           umbrella: (.parent | if . != null and .repository.nameWithOwner == $me then .number else null end),
           parts: [(.subIssues.nodes // [])[] | (.repository.nameWithOwner == $me) as $here
             | {ref: (if $here then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end), number: (if $here then .number else null end), open: (.state == "OPEN")}]}}]
