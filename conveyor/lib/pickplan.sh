@@ -255,13 +255,13 @@ planfail() { # <the candidate: what changed>
 # Control record fields that can make a pick's plan stale, matching conveyor/jq/upnext.jq (one source for planctlcode(),
 # planctl(), planorder(), planreadyget() and planctlsig()): whole-queue fields (order is checked first by planorder()
 # so pick() plans again; rules and depGuard, and order if changed later, by planctlcode()), per-issue fields (checked
-# per candidate in planctlcode() with startSeen allowed to grow, and in planreadyget()), and ready-plan-only fields
-# that upnext.jq does not read (now, released).
+# per candidate in planctlcode() with startSeen and now allowed to grow, and in planreadyget()), and released
+# for ready plans only.
 PLANCTL='def planctl_order: "order";
   def planctl_queue: ["rules", "depGuard", planctl_order];
-  def planctl_issue: ["held", "forced", "startSeen"];
+  def planctl_issue: ["held", "forced", "startSeen", "now"];
   def planctl_fields: planctl_queue + planctl_issue;
-  def planctl_ready: ["now", "released"];
+  def planctl_ready: ["released"];
   def planctl_val($k):
     if $k == "order" then (.[$k] // [])
     elif $k | IN("held", "forced", "startSeen", "now") then (.[$k] // [] | sort)
@@ -271,18 +271,18 @@ PLANCTL='def planctl_order: "order";
   def planctl_same($p; $keys): . as $c | all($keys[]; . as $k | ($c | planctl_val($k)) == ($p | planctl_val($k)));'
 # Machine-readable check of a candidate against <the control record> read under the lock: prints nothing when ok, or
 # held, rule or rel. An issue (<issue>, 0 for a card) held; a whole-queue field of PLANCTL changed; or, for an issue,
-# its own forced entry changed or it left startSeen (the queue's reading of each candidate, jq/upnext.jq and testpick(),
+# its own forced entry changed or it left startSeen or now (the queue's reading of each candidate, jq/upnext.jq and testpick(),
 # rests on them); or out of the release limit read under the lock (RELONLY: rellimit(), lib/pick.sh), by the issue's
 # number or the card's names (<names>, a json list). A start seen that only grew (a `control now` or a release since:
 # issue 2689) changes no candidate of the plan: it lets only its own issues out of a hold, and those the plan read as
-# held are none of its candidates. A start seen or forced change for another issue changes no candidate of the plan.
+# held are none of its candidates. Adding an issue to now can only lift a wait for a covering card.
 planctlcode() { # <the control record> <issue, or 0> [<names>]
   jq -r --slurpfile p "$GHPLAN/reads/pick.ctl" --argjson n "$2" --argjson e "${3:-[]}" --argjson rel "${RELONLY:-null}" "$PLANCTL"'
     . as $c
     | if $n != 0 and ($n | IN($c.held[]?)) then "held"
       elif ($c | planctl_same($p[0]; planctl_queue) | not) then "rule"
       elif $n != 0 and any(planctl_issue[] | select(. != "held"); . as $f
-        | if $f == "startSeen" then ($n | IN($p[0][$f][]?)) and ($n | IN($c[$f][]?) | not)
+        | if $f | IN("startSeen", "now") then ($n | IN($p[0][$f][]?)) and ($n | IN($c[$f][]?) | not)
           else ($n | IN($c[$f][]?)) != ($n | IN($p[0][$f][]?)) end) then "rule"
       elif $rel != null and (if $n != 0 then $n | IN($rel.issues[]?) else any($e[]; IN($rel.cards[]?)) end | not) then "rel"
       else empty end' <<<"$1"
@@ -470,7 +470,7 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpi
 # of retried, no card with no GitHub issue is either, whatever lane would take it (testpick() looking only, TCPROBE,
 # or in the commit the plan's reading of them, tcq()):
 # Tests page cards that no free lane takes are no empty queue. False when that look fails, and in the commit when a
-# rule, or an untaken ready issue's own forced or startSeen state, changed since the plan (planctlcode(), read under the
+# rule, or an untaken ready issue's own forced, startSeen or now state, changed since the plan (planctlcode(), read under the
 # lock) and the plan had an untaken ready issue or card to reject: a plan that had no ready candidate at all is still
 # empty.
 pickempty() { # <the queue's lines> <the open issues json> [retried or ""]
@@ -539,7 +539,7 @@ planreadyput() { # <src_dir> <only>
   printf '%s\n' "$id"
 }
 # Copies the newest ready base plan into <dest_dir> when it matches <only>, its RETRIED and TACARDS inputs still match,
-# its planctl_queue and per-issue fields other than held/startSeen (planctl_issue), untaken candidates' startSeen, held
+# its planctl_queue and per-issue fields other than held/startSeen/now (planctl_issue), untaken candidates' startSeen, held
 # (no issue dropped), now (no item added), and released (no key added) still hold, and when it has no untaken
 # candidate (in pick.up or pick.tc) none of its local inputs
 # (STATE, RETRIED, CONTROL, TACARDS), open issues (less readAt), control record or far-repo waits changed.
@@ -573,7 +573,7 @@ planreadyget() { # <dest_dir> <only> <issues> <ctl>
     if [ "${cur_in[1]}" != "${src_in[1]}" ] || [ "${cur_in[3]}" != "${src_in[3]}" ] \
       || ! jq -en --arg t "$took" --slurpfile p "$src/reads/pick.ctl" --slurpfile u "$src/reads/pick.up" --slurpfile c <(printf '%s' "${4:-null}") "$PLANCTL"'
         ($t | split("\n")) as $t
-        | ($c[0] | planctl_same($p[0]; planctl_queue + (planctl_issue - ["held", "startSeen"])))
+        | ($c[0] | planctl_same($p[0]; planctl_queue + (planctl_issue - ["held", "startSeen", "now"])))
         and ([$p[0].held[]? | select(IN($c[0].held[]?) | not)] | length == 0)
         and ([$c[0].now[]? | select(IN($p[0].now[]?) | not)] | length == 0)
         and ([($c[0].released // {}) | keys[] | select(IN((($p[0].released // {}) | keys)[]) | not)] | length == 0)

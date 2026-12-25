@@ -192,17 +192,20 @@ t_pickturnownrule() {
 
 # Bug it catches (#3929): scoping planctl() to the candidate's own issue must still refuse the candidate when its own
 # startSeen entry leaves or its own forced membership changes (added or removed), while still allowing startSeen to
-# grow and ignoring another issue's startSeen or forced change.
+# grow and ignoring another issue's startSeen or forced change. Leaving now can restore a covering wait
+# for that issue alone. Joining now can only lift one.
 t_pickturnownctl() {
   setup '[]'
   fx_in 'GHPLAN=$T/$CASE/plan; mkdir -p "$GHPLAN/reads"
-    base=$(ctl | jq -c ".depGuard = false | .startSeen = [7, 8] | .forced = [7]")
+    base=$(ctl | jq -c ".depGuard = false | .startSeen = [7, 8] | .forced = [7] | .now = [8]")
     printf "%s\n" "$base" > "$GHPLAN/reads/pick.ctl"
     c_drop=$(jq -c ".startSeen = [8]" <<<"$base")
     c_unforce=$(jq -c ".forced = []" <<<"$base")
     c_force9=$(jq -c ".forced = [7, 9]" <<<"$base")
     c_grow=$(jq -c ".startSeen = [7, 8, 9]" <<<"$base")
     c_other=$(jq -c ".startSeen = [7] | .forced = [7, 8]" <<<"$base")
+    c_now=$(jq -c ".now = [9]" <<<"$base")
+    echo "now: $(planctl "$c_now" 8)|$(planctl "$c_now" 7)|$(planctl "$c_now" 9)"
     echo "drop7: $(planctl "$c_drop" 7)"
     echo "drop7_for8: $(planctl "$c_drop" 8)"
     echo "unforce7: $(planctl "$c_unforce" 7)"
@@ -213,8 +216,8 @@ t_pickturnownctl() {
     echo "other_for7: $(planctl "$c_other" 7)"
     echo "other_for0: $(planctl "$c_other" 0)"'
   local out; out=$(cat "$T/$CASE/run.out")
-  [ "$out" = $'drop7: a rule of the control record changed\ndrop7_for8: \nunforce7: a rule of the control record changed\nunforce7_for0: \nforce9_for9: a rule of the control record changed\nforce9_for7: \ngrow9_for9: \nother_for7: \nother_for0: ' ] \
-    || fail "planctl() did not scope startSeen and forced to the candidate's own issue: $out"
+  [ "$out" = $'now: a rule of the control record changed||\ndrop7: a rule of the control record changed\ndrop7_for8: \nunforce7: a rule of the control record changed\nunforce7_for0: \nforce9_for9: a rule of the control record changed\nforce9_for7: \ngrow9_for9: \nother_for7: \nother_for0: ' ] \
+    || fail "planctl() did not scope startSeen, forced and now to the candidate's own issue: $out"
 }
 
 # Bug it catches (#3929): in a single turn, REDFIRST (main-red), urgent, NOWONLY (now list), and the regular queue
