@@ -2076,8 +2076,11 @@ When `agentSource` is `hook`, the response can include `agentUpdatedAt` in UTC a
 is idle at its own prompt and working while it runs a command. Exited sessions have no activity fields.
 
 Use `GET /api/terms?state=1` to check activity. Each session has only its `id`, `dead` flag and activity fields.
-The Board shares the result for four seconds. After three seconds without output, it checks the visible local
-pane for a prompt. If it finds one, it reports `waiting` with `agentSource` set to `pane`. The time in
+The Board shares the result for four seconds. After three seconds without output, it checks the visible
+pane for a prompt. On a build host, it checks only when it knows the socket path and can retry the connection.
+Local and remote checks share a two-second limit. If a pane check times out, the hook state still shows.
+If the build host takes too long to list sessions, the activity check omits them. You can still request the full list.
+If the Board finds a prompt, it reports `waiting` with `agentSource` set to `pane`. The time in
 `agentUpdatedAt` stays the same until the wait ends. If the last working hook and the last output are both
 over 60 seconds old, a pane without a prompt counts as idle. The full list uses the last pane result.
 

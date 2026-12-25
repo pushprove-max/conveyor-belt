@@ -18,6 +18,7 @@ import dashboard_server_control as _control
 import dashboard_server_term as _term
 import dashboard_server_term_create as _term_create
 import dashboard_server_term_grants as _term_grants
+import dashboard_server_term_state as _state
 
 TERM_HOST_SESSION_PREFIX = 'host-'
 TERM_SSH_TARGET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._@-]*$')
@@ -388,11 +389,12 @@ def term_host_attach_command(target, remote_sock, raw_sid):
     return shlex.join(_term_ssh_build_argv(target, inner, tty=True, opts=TERM_SSH_ATTACH_OPTS))
 
 
-def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None):
+def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None, *, panes):
     """Parse tmux list-sessions output lines, prefixing each valid id with TERM_HOST_SESSION_PREFIX."""
     sessions = []
     for line in stdout.splitlines():
-        item = _term._term_parse_session_line(line)
+        active = {}
+        item = _term._term_parse_session_line(line, panes=active)
         if item is None:
             continue
         raw_sid = item['id']
@@ -401,6 +403,8 @@ def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None):
             continue
         item['id'] = prefixed
         item['host'] = host
+        for (sid, created, *fields), row in active.items():
+            panes[(sid, (target, remote_sock, created), *fields)] = row
         attach_cmd = term_host_attach_command(target, remote_sock, raw_sid) if (target and remote_sock) else None
         if attach_cmd:
             item['attachCommand'] = attach_cmd
@@ -462,7 +466,50 @@ def _term_host_list_error(res, target, sock, *, require_service, from_cold=False
         raise
 
 
-def term_host_list_sessions(target, host, remote_sock=None, *, require_service=False):
+def _term_host_rows(stdout, target, host, sock, panes):
+    if sock is None:
+        sock, stdout = _term_host_split_probe_stdout(stdout)
+        if sock is None:
+            err = _term_grants._term_refuse(f'remote conveyor-term socket path on {target} is invalid', 502, 'tmux-failed')
+            _term_host_probe_fail(target, error=err)
+            raise err
+        with _TERM_HOST_PROBE_LOCK:
+            _TERM_HOST_SOCK_CACHE[target] = sock
+    return _term_parse_host_sessions(stdout, host, target, sock, panes=panes), sock
+
+
+def _term_host_state(target, host, active_sock, deadline, observations):
+    cold = active_sock is None
+    with _TERM_HOST_PROBE_LOCK:
+        backoff = _TERM_HOST_PROBE_BACKOFF.get(target)
+    probing = not backoff or time.monotonic() >= backoff[1]
+
+    def argv(args):
+        if cold:
+            return term_ssh_argv(target, _term_host_sock_tmux_script(args))
+        return term_ssh_tmux_argv(target, active_sock, args)
+
+    def parse(rows, panes):
+        sessions, _ = _term_host_rows(rows, target, host, active_sock, panes)
+        if backoff and probing:
+            with _TERM_HOST_PROBE_LOCK:
+                if _TERM_HOST_PROBE_BACKOFF.get(target) is backoff:
+                    _TERM_HOST_PROBE_BACKOFF.pop(target)
+        return sessions
+
+    try:
+        sessions, seen = _state._term_batch_state(
+            deadline, argv, parse,
+            lambda run: _term_host_list_error(run, target, active_sock, require_service=False, from_cold=cold),
+            prefix=TERM_HOST_SESSION_PREFIX, capture=not cold and probing)
+    except (subprocess.TimeoutExpired, OSError):
+        # The shared poll deadline says nothing about availability under the full list's SSH timeout.
+        return []
+    observations.update(seen)
+    return sessions
+
+
+def term_host_list_sessions(target, host, remote_sock=None, *, require_service=False, deadline=None, observations=None):
     """List active tmux sessions on the remote conveyor-term socket, prefixing exposed ids with host-.
     Reuses _TERM_HOST_SOCK_CACHE (single combined probe+list when cold) and updates/honors
     _TERM_HOST_PROBE_BACKOFF on failures when polling (remote_sock is None and not require_service)."""
@@ -470,20 +517,14 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     if skip:
         return []
     cold = active_sock is None
+    if deadline is not None:
+        return _term_host_state(target, host, active_sock, deadline, observations)
     run = _term_host_list_run(target, active_sock, ['list-sessions', '-F', _term.TERM_TMUX_LIST_FMT])
     if run.returncode != 0:
         return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
-    list_out = run.stdout
-    if cold:
-        new_sock, list_out = _term_host_split_probe_stdout(run.stdout)
-        if new_sock is None:
-            err = _term_grants._term_refuse(f'remote conveyor-term socket path on {target} is invalid', 502, 'tmux-failed')
-            _term_host_probe_fail(target, error=err)
-            raise err
-        active_sock = new_sock
-        with _TERM_HOST_PROBE_LOCK:
-            _TERM_HOST_SOCK_CACHE[target] = new_sock
-    sessions = _term_parse_host_sessions(list_out, host, target=target, remote_sock=active_sock)
+    panes = {}
+    sessions, active_sock = _term_host_rows(run.stdout, target, host, active_sock, panes)
+    _state.term_reuse_panes(panes)
     hit_error = False
 
     def _on_reconcile_error(res):
@@ -503,7 +544,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     return result
 
 
-def term_host_status_sessions():
+def term_host_status_sessions(*, deadline=None, observations=None):
     """Fetch remote sessions for GET /api/terms; returns (sessions, error_or_None) so local sessions stay usable."""
     try:
         host, target, _, _ = _control.conveyor_host()
@@ -512,7 +553,7 @@ def term_host_status_sessions():
     if not target:
         return [], None
     try:
-        return term_host_list_sessions(target=target, host=host, require_service=False), None
+        return term_host_list_sessions(target=target, host=host, deadline=deadline, observations=observations), None
     except _auth.Refused as e:
         print(f'dashboard: term_host_status_sessions failed: {e}', file=sys.stderr, flush=True)
         return [], str(e)

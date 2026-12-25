@@ -107,43 +107,45 @@ def _term_read_lists(proc, marker, deadline):
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stdout, selectors.EVENT_READ)
         while not data.endswith(marker):
-            if not selector.select(deadline - time.monotonic()):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
                 raise subprocess.TimeoutExpired(proc.args, 2)
             chunk = os.read(proc.stdout.fileno(), 65536)
             if not chunk:
-                return None
+                return data.decode(errors='replace'), False
             data.extend(chunk)
-    return data[:-len(marker)].decode(errors='replace')
+    return data[:-len(marker)].decode(errors='replace'), True
 
 
-def _term_local_state(deadline):
+def _term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True):
     # source-file waits for stdin after flushing both lists. No client attaches to a session.
     marker = secrets.token_hex(16)
     separator = marker + '\n'
-    args = ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', 'list-sessions', '-F', _term.TERM_TMUX_LIST_FMT,
+    args = argv(['list-sessions', '-F', _term.TERM_TMUX_LIST_FMT,
             ';', 'display-message', '-p', marker, ';', 'list-panes', '-a', '-F', _term.TERM_TMUX_PANES_FMT,
-            ';', 'display-message', '-p', marker + 'end', ';', 'source-file', '-']
+            ';', 'display-message', '-p', marker + 'end', ';', 'source-file', '-'])
     with tempfile.TemporaryFile() as err, subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True) as proc:
         try:
-            data = _term_read_lists(proc, (marker + 'end\n').encode(), deadline)
-            if data is None:
+            data, complete = _term_read_lists(proc, (marker + 'end\n').encode(), deadline)
+            if not complete:
                 proc.wait(timeout=max(0, deadline - time.monotonic()))
                 err.seek(0)
-                run = subprocess.CompletedProcess(args, proc.returncode, '', err.read().decode(errors='replace'))
-                return _term._term_list_error(run), {}
+                run = subprocess.CompletedProcess(args, proc.returncode, data, err.read().decode(errors='replace'))
+                return on_error(run), {}
             rows, dead = data.split(separator)
             panes = {}
-            sessions = _file.term_local_sessions(rows, lambda line: _term._term_parse_session_line(line, panes=panes))
-            _term._term_apply_dead_sessions(sessions, dead)
+            sessions = parse(rows, panes)
+            _term._term_apply_dead_sessions(sessions, dead, prefix)
             previous = _term_previous_panes(panes)
             now = time.time()
-            targets = _term_capture_targets(panes, now)
+            targets = _term_capture_targets(panes, now) if capture else []
             commands = ''.join(f"capture-pane -p -J -t ={key[0]}:\ndisplay-message -p {marker}\n" for key in targets)
             # One batch deadline bounds every capture, even if the first pane stalls.
             try:
-                out, _ = proc.communicate(commands.encode(), timeout=min(1, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
+                remaining = deadline - time.monotonic()
+                out, _ = proc.communicate(commands.encode(), timeout=remaining if prefix else min(1, remaining))
+            except (subprocess.TimeoutExpired, OSError):
                 return sessions, previous
             if proc.returncode or time.monotonic() >= deadline:
                 return sessions, previous
@@ -164,6 +166,8 @@ def _term_local_state(deadline):
                                        else _auth.stamp(now))
             observations[key] = state
     term_reuse_panes(panes, observations)
+    if not capture:
+        observations.update(previous)
     return sessions, observations
 
 
@@ -171,13 +175,22 @@ def term_status_read():
     with _STATE_LOCK:
         if time.monotonic() < _STATE_CACHE.get('expires', 0):
             return _STATE_CACHE['response']
+        deadline = time.monotonic() + 2
         try:
-            sessions, panes = _term_local_state(time.monotonic() + 2)
+            sessions, panes = _term_batch_state(
+                deadline, lambda args: ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', *args],
+                lambda rows, items: _file.term_local_sessions(
+                    rows, lambda line: _term._term_parse_session_line(line, panes=items)),
+                _term._term_list_error)
         except subprocess.TimeoutExpired:
             raise _grants._term_refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
         except OSError as exc:
             raise _grants._term_refuse(f'could not run conveyor-term tmux helper: {exc}', 503, 'service-unavailable') from exc
-        remote, error = _host.term_host_status_sessions()
+        remote, error = _host.term_host_status_sessions(deadline=deadline, observations=panes)
+        if not remote:
+            # A missing host list cannot end a wait. Only remote keys include (target, socket, created).
+            panes.update((key, state) for key, state in _STATE_CACHE.get('panes', {}).items()
+                         if isinstance(key[1], tuple))
         response = {'sessions': [{k: v for k, v in row.items() if k in ('id', 'dead') or k.startswith('agent')}
                                  for row in sessions + remote]}
         if error:
