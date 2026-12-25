@@ -642,14 +642,17 @@ _pa_saved_token_matches() { # <spec_json>
   ' >/dev/null 2>&1
 }
 
-_pa_step_credential() { # <spec_json>
-  local spec=$1 ref type method host org envvar
+_pa_step_credential() { # <job_id> <spec_json>
+  local id=$1 spec=$2 ref type method host org envvar state owns next
   local -a args=()
   [ "$(jq -r '.authRef != null' <<<"$spec")" = true ] || { echo "no credential to save"; return 0; }
   IFS=$'\037' read -r ref type method host org envvar < <(
     jq -r '.authRef | [.ref, .type, .method, (.host // ""), (.org // ""), (.envVar // "")] | join("\u001f")' <<<"$spec"
   )
   args=(tracker auth set "$ref" --type "$type" --method "$method")
+  state=$(_pa_state_path "$id")
+  owns=$(jq -r --arg ref "$ref" '.savedAuthRef == $ref' "$state") || return 1
+  [ "$owns" = true ] || args+=(--new)
   [ -z "$host" ] || args+=(--host "$host")
   [ -z "$org" ] || args+=(--org "$org")
   [ -z "$envvar" ] || args+=(--env-var "$envvar")
@@ -666,6 +669,12 @@ _pa_step_credential() { # <spec_json>
     fi
   else
     env -u CONVEYOR_MAIN "$BASH" "$HERE/conveyor.sh" "${args[@]}" || return 1
+  fi
+  if [ "$owns" != true ]; then
+    next=$(jq -c --arg ref "$ref" '.savedAuthRef = $ref' "$state") && _pa_state_write "$id" "$next" || {
+      echo "Saved login '$ref' but could not record it in job $id" >&2
+      return 1
+    }
   fi
 }
 
@@ -714,7 +723,7 @@ _pa_run_step() { # <job_id> <step_name> <spec_json> <log_file>
     repository) ( _pa_close_lock; _pa_step_repository "$spec" ) >"$out" 2>&1 || rc=$? ;;
     push) ( _pa_close_lock; _pa_step_push "$spec" ) >"$out" 2>&1 || rc=$? ;;
     clone) ( _pa_close_lock; _pa_step_clone "$spec" ) >"$out" 2>&1 || rc=$? ;;
-    credential) ( _pa_close_lock; _pa_step_credential "$spec" ) >"$out" 2>&1 || rc=$? ;;
+    credential) ( _pa_close_lock; _pa_step_credential "$id" "$spec" ) >"$out" 2>&1 || rc=$? ;;
     setup) ( _pa_close_lock; _pa_step_setup "$spec" ) >"$out" 2>&1 || rc=$? ;;
     preset) ( _pa_close_lock; _pa_step_preset "$spec" ) >"$out" 2>&1 || rc=$? ;;
     commit) ( _pa_close_lock; _pa_step_commit "$spec" ) >"$out" 2>&1 || rc=$? ;;
