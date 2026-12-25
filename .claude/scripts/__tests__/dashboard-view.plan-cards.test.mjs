@@ -54,6 +54,7 @@ test('Plan subbar renders 4 workflow steps with open/archived breadcrumb and mod
   deliver(w, full());
   await settle(); await settle();
   const expectNote = () => $(w, '#plan-composer-expect');
+  $(w, '#plan-new').click();
   assert.ok(expectNote(), 'composer workflow note is drawn');
   assert.match(expectNote().textContent, /^Start Planning reads the repo, proposes visual decisions, and drafts issues\. Nothing writes to GitHub until you click File\.$/);
   // Load GitHub Issue mode updates the composer note to match the visible action button.
@@ -77,12 +78,20 @@ test('Plan subbar renders 4 workflow steps with open/archived breadcrumb and mod
   $(w, '#plan-file-step').click();
   assert.equal($(w, '#plan-file-step').getAttribute('aria-current'), 'step');
   assert.ok($(w, '#plan-file-preview'), 'clicking Step 4 opens the document and preflight/file section');
+  assert.ok($(w, '.subbar #plan-back.done'));
+  $(w, '#plan-switch').click();
+  assert.equal($(w, '#plan-switch').getAttribute('aria-expanded'), 'true');
+  $(w, `#plan-switch-${PLAN.id}`).click();
+  assert.equal($(w, '#plan-stage-2').getAttribute('aria-current'), 'step', 'switching leaves the previous plan’s file step');
+  assert.equal($(w, '.plan-head .plan-id-chip').textContent, PLAN.id);
   // Opening an archived plan labels the breadcrumb Archived:, never Active:.
   $(w, '#plan-back').click();
   $(w, '#plan-filter-Archived').click();
   $(w, `#plan-resume-${archived.id}`).click();
   assert.equal($(w, '.subbar-crumb-label').textContent, 'Archived:');
   assert.equal($(w, '#plan-subbar-target').textContent, 'Old archived plan');
+  $(w, '#plan-back').click();
+  assert.ok($(w, `.saved-card.is-selected #plan-title-${archived.id}`), 'the archived selection must survive Back');
 });
 
 // Bug it catches (#3609 D2): Saved Plan cards showed bare `0 / 3` pills without spend or CLI/model, wrapped Open -> onto

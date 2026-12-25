@@ -543,7 +543,8 @@ test('Plan refreshes the document and screenshots after drafting, keeps review o
     decisions,
     shots: [{ id: '111111111111', name: 'before.png' }] };
   const w = await page(plan);
-  assert.equal($(w, '.plan-doc h1').textContent, plan.name);
+  assert.equal($(w, '.subbar h1').textContent, plan.name);
+  assert.equal($(w, '.plan-doc-head').textContent.includes(plan.name), false, 'draft actions must not repeat the plan title');
   assert.equal($(w, '.plan-doc-head #plan-rv-draft.btn-quiet').textContent, 'Re-draft Paid run');
   assert.equal($(w, '.plan-summary .chosen').textContent, 'Option B: Grid');
   assert.equal($(w, '.plan-thumb img').alt, 'before.png');

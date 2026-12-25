@@ -494,6 +494,7 @@ test('a capped plan opens a blank draft without starting another paid run', asyn
     const start = $(w, '#plan-at-cap');
     assert.equal(start.textContent, 'New plan');
     start.click();
+    assert.ok($(w, 'details[open] #plan-brief'), 'New plan at the cost limit must reveal the form');
     assert.equal($(w, '#plan-brief').value, '');
   assert.deepEqual(w.planPosts, []);
 });
@@ -518,6 +519,7 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
 // A selected issue must survive navigation and count towards the brief limit.
 test('Back keeps the source and brief while Discard clears them without sending a plan', async () => {
   const w = await page('?tab=plan');
+  assert.ok($(w, 'section.new-plan #plan-brief'), 'the first brief needs no disclosure');
   w.issues = [{ number: 81, title: 'Keep the queue filter' }];
   $(w, '#plan-src-issue').click();
   await settle();
@@ -903,6 +905,10 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   await settle(); await settle();
   assert.equal($(w, '#plan-brief').getAttribute('aria-label'), 'Plan brief');
   assert.match($(w, '#plan-brief').placeholder, /plan brief/i);
+  const composer = () => $(w, '#plan-brief').closest('details');
+  assert.equal(composer().open, false, 'an empty composer must not push saved plans down');
+  $(w, '#plan-new').click();
+  assert.equal(composer().open, true);
   assert.equal($(w, '#plan-start').disabled, true, 'Start Planning disabled while New Idea brief is blank');
   assert.match($(w, '#plan-start').title, /plan brief/i);
   type(w, '#plan-brief', '   \n ');
@@ -912,19 +918,27 @@ test('Start Planning disables on blank New Idea brief and Saved Plan cards match
   const cardActs = [...$(w, '.saved-card .card-icon-acts').querySelectorAll('button')].map((b) => b.textContent);
   assert.deepEqual(cardActs, ['Rename', 'Duplicate', 'Archive', 'Delete']);
   $(w, `#plan-resume-${PLAN.id}`).click();
-  const headerActs = [...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent);
-  assert.deepEqual(headerActs, ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
+  const headerActs = () => {
+    assert.ok($(w, '#plan-header-more-panel').hidden);
+    $(w, '#plan-header-more').click();
+    assert.equal($(w, '#plan-header-more-panel').hidden, false);
+    return [...$(w, '#plan-header-more-panel').querySelectorAll('button')].map((b) => b.textContent);
+  };
+  assert.deepEqual(headerActs(), ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
   // Archive and Unarchive work directly from the open-plan header.
   $(w, `#plan-archive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/archive`, { repo: 'sample', rev: 1 }]]);
-  assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
+  assert.deepEqual(headerActs(),
     ['Rename', 'Move to…', 'Duplicate', 'Unarchive', 'Delete']);
   $(w, `#plan-unarchive-${PLAN.id}`).click();
   await settle(); await settle();
   assert.deepEqual(posts.splice(0), [[`api/plans/${PLAN.id}/unarchive`, { repo: 'sample', rev: 2 }]]);
-  assert.deepEqual([...$(w, '.plan-head').querySelectorAll('button')].map((b) => b.textContent),
+  assert.deepEqual(headerActs(),
     ['Rename', 'Move to…', 'Duplicate', 'Archive', 'Delete']);
+  $(w, '#plan-back').click();
+  assert.ok(composer().open, 'returning to a typed draft must reveal it');
+  assert.equal($(w, '#plan-brief').value, 'Unify empty states');
 });
 
 // Bug it catches: after POST api/plans returns 202 and before reread() resolves, Plan flashed "No plan open yet"

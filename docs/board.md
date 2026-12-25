@@ -1265,6 +1265,9 @@ in view. In **3D View** full screen, the dock is hidden. When you open **Plan**,
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
 **Plan** opens on **1. Brief**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, use the single-project steering bar above the panel to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
+With saved plans, click **New plan** above the search box to start a brief. The form opens automatically for your first plan or an unsent draft.
+The highlighted card shows which plan the steps open.
+
 Choose **Active**, **Archived** or **Trash**. The counts cover the whole project. Search by name, id,
 description or issue number. The most recently changed plan comes first. When a search matches no plans,
 **Clear search** clears the search box. When **Active** is empty while **Archived** or **Trash** holds plans,
@@ -1277,30 +1280,30 @@ Click **Open →** to read **2. Decisions** for free. **1. Brief** keeps your se
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
 On a plan card, click **Rename** to change the title or description. Enter 1 to 80 characters on one line for the title.
-Click **Save Changes** or **Cancel**. In an open plan, click **Rename** and **Save name**.
+Click **Save Changes** or **Cancel**. In an open plan, click **More**, then **Rename** and **Save name**.
 Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
 From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
 
-In an open plan header, click **Move to…** beside **Rename** to move the plan to another project on this Board.
+In an open plan, click **More**, then **Move to…** to move the plan to another project on this Board.
 Pick the target project and click **Move plan**. The plan keeps its id, messages and spend in the target project.
 **Move to…** stays off when the plan has a filed issue, a run in progress, an unfinished filing, or no other project to move to, or when its project is no longer in the host file.
 From the command line, run `conveyor.sh plan move <id> --to <project> --rev <revision>`.
 
 After the planner replies, click **Duplicate** on a card to add a copy to **Active**. Wait for any run, review or filing to
-finish first. In an open plan, click **Duplicate**, check the name and click **Duplicate** again.
+finish first. In an open plan, click **More**, then **Duplicate**. Check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, planner and cap. It starts at $0.
 Drafts, reviews and issues stay with the original.
 If the Board loses the reply from **Duplicate** on a card, it reads the plan list again and tells you to check **Saved plans** before duplicating again.
 If it loses the reply from the open-plan **Duplicate** dialog, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
 
-**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**. Both actions appear on plan cards and in the open plan header.
+**Archive** moves a plan to **Archived**. **Unarchive** returns it to **Active**. Both actions appear on plan cards and under **More** in an open plan.
 **Delete** moves a plan to **Trash**. In an open plan, confirm with **Move to Trash**.
 After you archive a plan, or delete a plan from its card, you have 5 seconds to click **Undo**.
 In **Trash**, click **Restore** to return the plan to its previous list.
 **Delete Forever** opens a dialog that shows the plan name. If you confirm, the Board permanently deletes the plan, its saved drafts and its screenshots.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
 
-Use **+ Start New Plan** above the saved plans. A note under its heading explains that starting a plan reads the repository, proposes visual decisions and drafts issues, and that nothing writes to GitHub until you click **File**. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
+Under **New plan**, a note explains that starting a plan reads the repository, proposes visual decisions and drafts issues, and that nothing writes to GitHub until you click **File**. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
 When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
 If the read fails, click **Retry list**.
 If one automatic check times out or the host is busy, the Board marks the last list as stale.
@@ -1335,7 +1338,7 @@ You can still copy an earlier answer while you wait to retry.
 **Save draft** and **Cancel** stay at the bottom as you scroll. If you changed the plan or an issue, Escape, **Cancel** and **Close** ask before discarding your edits.
 Escape has no effect while the Board saves. If a save fails, your edits stay in the dialog and focus moves to **Copy my edits**.
 Click **Copy my edits** to copy the plan and issues as JSON. Click **Load latest** and confirm to replace your edits with the saved draft.
-When a plan is open or targeted, its short title appears beside the plan steps.
+On **1. Brief**, the short title beside the steps identifies the selected plan. In an open plan, click **Saved plans** to switch plans. A check mark shows each completed step.
 Before you open a plan, the later steps target only an active plan: a running active plan first, else the first active plan.
 After you open an active or archived plan, they keep it until you open another plan or delete it. Archiving that plan from its card on **1. Brief** also clears the target.
 Use the **Planner** menus to pick a CLI, then a model and an effort. The choices depend on the previous menu.

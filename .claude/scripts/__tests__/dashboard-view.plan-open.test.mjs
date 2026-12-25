@@ -239,6 +239,17 @@ test('a failed read after a pick blocks another pick and sending stale choices',
   assert.ok($(w, '#plan-send-choices').disabled);
 });
 
+// jsdom has no layout or pseudo-elements, so check the card and step marker rules directly.
+test('the brief stays left aligned and only a drag shows a dashed outline, with check marks on completed steps', () => {
+  const box = cssRule('.new-plan');
+  assert.equal(box['text-align'], 'left');
+  assert.match(box.border, /solid/);
+  const card = cssRule('.composer-card');
+  assert.doesNotMatch([card.border, card.outline].join(' '), /dashed/);
+  assert.match(cssRule('.composer-card.drag-over').outline, /dashed/);
+  assert.match(cssRule('.subtab.done::before').content, /✓/);
+});
+
 test('Saved plans isolates projects and opens each saved plan and the inline draft without a write', async () => {
   const d = full(), rules = d.panels.rules.data, w = v2({ query: '?tab=plan' });
   const names = ['Remember queue filters', 'Show why a card waits', 'Group the build log by step', 'Keep the last search',
@@ -283,7 +294,9 @@ test('Saved plans isolates projects and opens each saved plan and the inline dra
     const layout = w.document.querySelectorAll('.composer-card, .plans-toolbar, .plans-grid');
     assert.deepEqual(Array.from(layout, (el) => el.matches('.composer-card') ? 'composer' : el.matches('.plans-toolbar') ? 'toolbar' : 'grid'),
       ['composer', 'toolbar', 'grid']);
-    assert.equal($(w, '.plan-resume h1, #plan-new, #plan-empty-new'), null);
+    assert.equal($(w, '.plan-resume h1, .plan-resume #plan-new, #plan-empty-new'), null);
+    assert.equal(Boolean($(w, 'details:not([open]) > #plan-new')), rows[repo].length > 0,
+      'only projects with saved plans fold the blank composer');
     assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-resume-row .plan-title'), (b) => b.textContent), rows[repo].map((p) => p.title));
     for (const p of rows[repo]) {
       $(w, `#plan-resume-${p.id}`).click();
@@ -523,7 +536,7 @@ test('long names and four choices wrap without losing the comparison, note or re
     assert.equal(css('.topbar').display, 'flex');
     assert.equal($(w, '#plan-back').tabIndex, 0);
     click('#plan-back', '1. Brief');
-    assert.equal(w.document.activeElement.id, 'plan-brief');
+    assert.equal(w.document.activeElement.id, 'plan-new', 'focus stays outside the folded composer');
     assert.equal($(w, '.plan-title').textContent, p.name);
     assert.equal(css('.plan-title').overflowWrap, 'anywhere');
     assert.equal(css('.plan-list-info').minWidth, '0px');
@@ -696,9 +709,14 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
     return Promise.resolve({ ok: true, status: 200 });
   };
   for (const dismiss of ['plan-cancel', 'plan-close']) {
+    click('plan-header-more');
     click('plan-delete-' + p.id);
+    const dialog = $(w, 'dialog');
+    assert.equal(w.document.getElementById(dialog.getAttribute('aria-labelledby')).textContent, 'Delete plan',
+      'the dialog must announce the action instead of the More menu');
     click(dismiss);
     assert.equal(w.document.querySelector('dialog'), null);
+    assert.equal(w.document.activeElement.id, 'plan-header-more');
   }
   assert.deepEqual(posts, []);
   w.listNow = [{ ...p, planRev: 8 }];
@@ -709,6 +727,7 @@ test('Delete dismissals never write and Restore reopens the same plan with its o
   click('plan-confirm-trash'); await settle(); await settle();
   assert.match(w.plansAsks.at(-1), /&includeTrash=1/);
   assert.match($(w, '.plan-trash-status').textContent, /Moved to Trash/);
+  assert.ok($(w, 'section.new-plan #plan-brief'), 'moving the last plan to Trash must reveal the composer');
   assert.equal(w.document.querySelector('.plan-resume-row'), null);
   click('plan-filter-Trash');
   assert.equal($(w, '.plan-resume-row .plan-title').textContent, p.title);

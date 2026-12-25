@@ -878,11 +878,8 @@
   }
   function documentEl(h, ctx, api, list, draft, st, read) {
     const p = api.plan, section = h('section', 'plan-doc'), head = h('header', 'plan-doc-head');
-    const title = h('div'), label = h('div', 'eyebrow', 'Implementation Plan');
-    if (p.issueNum) label.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
     const { actions, review } = docActions(h, ctx, api, draft, list, st, read);
-    title.append(label, fill(ctx, h('h1'), window.PLAN_ACTIONS.titleOf(p)));
-    head.append(title, actions);
+    head.append(h('h2', 'eyebrow', 'Implementation Plan'), actions);
     section.append(head);
     if (!p.filing && !p.frozen) {
       const points = window.PLAN_FILE_EDIT.pointsEl(h, ctx, api, list, read?.source, { fill, canEdit, fetchSource });

@@ -212,7 +212,7 @@
   }
   function composerHead(h, api) {
     const { dr, src } = api;
-    const head = h('div', 'composer-head'), tabs = h('div', 'mode-seg');
+    const tabs = h('div', 'mode-seg');
     tabs.setAttribute('role', 'tablist');
     tabs.setAttribute('aria-label', 'New plan source');
     for (const [key, label] of [['prompt', 'New Idea'], ['issue', 'Load GitHub Issue']]) {
@@ -232,8 +232,7 @@
       tab.setAttribute('aria-selected', String(active));
       tabs.append(tab);
     }
-    head.append(h('div', 'composer-title', '+ Start New Plan'), tabs);
-    return head;
+    return tabs;
   }
   function projectField(h, dr, api) {
     const repos = api.projectRepos;
@@ -366,7 +365,18 @@
       if (!dr.busy && !startBtn.disabled) startBtn.click();
     });
     card.append(composerFoot(h, api, seat, dr, startErr, startBtn));
-    return card;
+    return composerBox(h, api, card);
+  }
+  function composerBox(h, { saved, dr }, card) {
+    const box = h(saved ? 'details' : 'section', 'new-plan');
+    const heading = h(saved ? 'summary' : 'h2', null, 'New plan');
+    heading.id = 'plan-new';
+    if (saved) {
+      box.open = Boolean(dr.composing || CT().planDraftState(dr).hasDraft);
+      heading.addEventListener('click', () => { dr.composing = !box.open; });
+    }
+    box.append(heading, card);
+    return box;
   }
   // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,
   // from the project's prices d.prices): "$<in> / $<out> per 1M", or "No price (not listed)" when no row prices it;

@@ -363,6 +363,7 @@
     // older plan. The page then opens Decisions.
     if (a.act === 'start' && id) {
       dr.screen = 'work'; dr.open = id; dr.last = id; dr.wait = dr.open;
+      dr.composing = false;
       dr.waitBrief = typeof a.body?.message === 'string' ? a.body.message : '';
       dr.sections[id] = 2;
     }
@@ -577,12 +578,15 @@
   function screen(name, id = null, stage) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
+    Object.assign(dr, { screen: name, open: id, composing: false, wait: null, waitBrief: '', budgetDialog: null, reviewOpen: false, discardConfirm: false, note: null, missing: null, listNotice: null, briefTouched: false, startError: '' });
     window.PLAN_ACTIONS.dropArm(dr);
     if (id) { dr.last = id; dr.sections[id] = stage ?? dr.sections[id] ?? 2; }
     followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
+    const folded = view.el.querySelector('details:not([open]) > #plan-new');
+    if (folded && stage !== 'new') return view.ctx.focusInto(folded);
+    if (folded) folded.click();
     view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
   }
   function reviewDrawer(h, ctx, api) {
@@ -697,10 +701,11 @@
     const text = armProblem(dr, dr.armed, dr.armed.act === 'start' ? readOf(dr.armed.repo) : r);
     if (text) window.PLAN_ACTIONS.dropArm(dr, text);
   }
-  function listFormEl(h, ctx, repo, dr, seat) {
+  function listFormEl(h, ctx, repo, dr, seat, saved) {
     const form = h('div', 'onboard-work'), header = h('header', 'plan-intro');
-    header.append(h('h1', null, 'Plans'), h('p', null, 'Start a new visual plan from an idea or an existing GitHub issue, paste reference screenshots, or rename, duplicate, archive, and manage saved plans.'));
+    header.append(h('h1', null, 'Plans'));
     if (view.localPicker) header.append(window.PLAN_LIST.picker(h, view, select));
+    form.append(bar(h, ctx, dr), header);
     const runDiscard = () => {
       discardDraft(dr);
       if (view) { view.renderSig = null; view.renderParts = null; }
@@ -716,7 +721,7 @@
       runDiscard();
     });
     const { problem, running } = view.target;
-    form.append(bar(h, ctx, dr), header, window.PLAN_START.el(h, ctx, { workspace: view.el, discard, dr, seat, src: sourceOf(dr), bindPaste,
+    form.append(window.PLAN_START.el(h, ctx, { saved, workspace: view.el, discard, dr, seat, src: sourceOf(dr), bindPaste,
       select, projectRepos: view.steering ? view.repos : null, loadIssues: () => { loadIssues(dr, dr.targetRepo); paint(); },
       problem, blocked: Boolean(problem), running, button, paint, edited, start, refresh: () => redraw(repo) }));
     if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
@@ -728,29 +733,31 @@
     const h = ctx.h;
     const studio = h('div', 'plan-studio'), canvas = h('div', 'plan-canvas');
     studio.dataset.repo = repo;
-    const locked = Boolean(dr.busy || r.failed || r.readOnly || view?.missingHost);
+    const locked = Boolean(dr.busy || r.failed || r.readOnly || view.missingHost);
     const api = { button, seatWords, select, screen, inFlight, locked, repo, hostRepos: view?.hostRepos ?? null, reread, refresh: () => redraw(repo), syncListFilter: () => syncListFilter(repo), retry: () => { r.at = 0; load(repo, false); }, openBudget: (p, mode, from) => window.PLAN_ACTIONS.openBudget(budgetHost(), p, mode, from), closeBudget: () => window.PLAN_ACTIONS.closeBudget(budgetHost()), submitBudget: (p, raw) => window.PLAN_ACTIONS.submitBudget(budgetHost(), p, raw) };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(locked || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
-      (event) => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, event.currentTarget, act, openPlan));
+      () => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, label, act, openPlan));
     api.archive = (p) => {
       const act = p.archivedAt ? 'unarchive' : 'archive';
       const off = Boolean(locked || CT().planBusy([p]) || (p.filing && p.filing.state !== 'done'));
       return button(h, p.archivedAt ? 'Unarchive' : 'Archive', 'btn btn-quiet', `plan-${act}-${p.id}`, off,
         () => window.PLAN_LIST.changePlan(h, ctx, api, r, dr, p, act));
     };
-    const current = dr.screen === 'work' ? plan : null;
-    const selected = current || (!dr.wait && window.PLAN_STATE.selected(dr, r.list));
+    const selected = selectedOf(dr, r, plan);
+    api.selected = selected?.id;
+    api.read = r;
     const seat = activeSeat(dr, plan);
-    const planner = plannerEl(h, ctx, dr, seat, current?.id);
-    studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen), canvas);
+    const planner = plannerEl(h, ctx, dr, seat, dr.screen === 'work' ? plan?.id : undefined);
+    const tools = dr.screen === 'work' && window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat);
+    studio.append(window.PLAN_STATE.subbar(h, ctx, dr, selected, planner, button, screen, tools), canvas);
     const stop = stopFor(dr, r);
     canvas.append(...window.PLAN_ACTIONS.banners(h, ctx, selected, dr, r, { button, armOn, stop, toggleNotify }));
     if (dr.screen !== 'work') {
-      canvas.append(listFormEl(h, ctx, repo, dr, seat), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
+      canvas.append(listFormEl(h, ctx, repo, dr, seat, r.list?.some((p) => !p.deletedAt)), window.PLAN_LIST.renderList(h, ctx, r, api, dr));
     } else {
-      canvas.append(window.PLAN_ACTIONS.el(h, ctx, plan, api, dr, seat), work(h, ctx, plan, r, stop, seat));
+      canvas.append(work(h, ctx, plan, r, stop, seat));
       if (dr.budgetDialog && plan && dr.budgetDialog.id === plan.id) canvas.append(window.PLAN_ACTIONS.budgetDialog(h, ctx, repo, plan, dr, api));
       if (r.stale || r.failed || r.readOnly || view?.missingHost) window.PLAN_LIST.lock(canvas, h, r, api);
     }
