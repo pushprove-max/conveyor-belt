@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Paste box fallback dialog for /terminal (#3969): opens when the browser refuses or lacks
-// clipboard read access so users can paste or type text/images without clipboard permissions.
+// Paste box for /terminal when a direct clipboard read fails or gives no usable content.
 (() => {
   'use strict';
 
   const NO_CLIPBOARD_REASON = 'this browser gives no clipboard access';
+  const EMPTY_CLIPBOARD_REASON = 'the browser gave no text or image to paste';
   const SESSION_DISCONNECTED_ERR = 'The session is not connected.';
 
   function formatPasteReason(err) {
@@ -88,20 +88,16 @@
     if (imgMatch) {
       ev.preventDefault();
       ev.stopPropagation();
-      const blob = imgMatch.item.getAsFile();
-      if (!blob) return;
       const entry = connectedTargetEntry(ctx);
       if (!entry) {
         actions.setErr(els.pasteError, SESSION_DISCONNECTED_ERR);
         return;
       }
       actions.setModalState(els.modalPaste, false);
-      paste.uploadAndPasteImage(ctx, entry, blob, imgMatch.type);
+      paste.uploadAndPasteImage(ctx, entry, imgMatch.blob, imgMatch.type);
       return;
     }
-    const raw = ev.clipboardData && typeof ev.clipboardData.getData === 'function'
-      ? ev.clipboardData.getData('text/plain')
-      : '';
+    const { text: raw } = paste.readClipboardDataText(ev.clipboardData);
     if (!raw) return;
     ev.preventDefault();
     ev.stopPropagation();
@@ -133,6 +129,7 @@
 
   window.DASH_TERM_PASTEBOX = Object.freeze({
     NO_CLIPBOARD_REASON,
+    EMPTY_CLIPBOARD_REASON,
     collectPasteBoxEls,
     openPasteBox,
     clearPasteBox,

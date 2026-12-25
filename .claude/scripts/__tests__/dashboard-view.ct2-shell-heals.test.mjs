@@ -54,6 +54,7 @@ test('Terminal tab is first before Live Floor, opens by default when enabled, an
   assert.ok(frame, 'terminal iframe created on default open');
   assert.equal(frame.getAttribute('src'), '/terminal');
   assert.equal(frame.getAttribute('title'), 'Conveyor Terminal');
+  assert.equal(frame.getAttribute('allow'), 'clipboard-read; clipboard-write', 'embedded terminal needs clipboard access');
 
   // Switching to Live Floor, Queue, and 3D View and back keeps the exact same iframe node mounted.
   for (const id of ['nav-live', 'nav-queue', 'nav-belt3d']) {

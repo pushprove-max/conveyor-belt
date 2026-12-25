@@ -726,6 +726,31 @@ test('pasting a PNG image uploads to /api/terms/<id>/image and pastes the return
     await settle();
     assert.equal(notice.textContent, 'network down');
     assert.equal(adapters[0].pasteCalls.length, 2);
+
+    // Safari can expose native images only in files and links only in text/uri-list.
+    imageReply = () => jsonResp({ path: savedPath });
+    Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: undefined });
+    const link = 'https://example.com/path';
+    for (const target of [panes, doc.getElementById('paste-input')]) {
+      for (const [data, expected] of [
+        [{ files: [pngBlob] }, `${savedPath} `],
+        [{ getData: type => type === 'text/uri-list' ? `# link\r\n${link}\r\n` : '' }, link],
+      ]) {
+        if (target !== panes) {
+          doc.querySelector('.touch-key[data-touch-key="Paste"]').click();
+          await settle();
+          assert.equal(doc.getElementById('modal-paste').hidden, false);
+        }
+        const before = adapters[0].pasteCalls.length;
+        const ev = new w.Event('paste', { bubbles: true, cancelable: true });
+        ev.clipboardData = data;
+        target.dispatchEvent(ev);
+        await settle();
+        assert.equal(ev.defaultPrevented, true);
+        assert.equal(doc.getElementById('modal-paste').hidden, true);
+        assert.deepEqual(adapters[0].pasteCalls.slice(before), [expected]);
+      }
+    }
   } finally {
     page.close();
   }
@@ -799,9 +824,8 @@ test('plain-text paste with clipboardData.items makes no image POST and keeps te
   }
 });
 
-// Bug it catches (#3945, D3-D5): touch Paste fell back to readText() when read() rejected, silently ignored
-// empty clipboards or empty text/plain items, or broke readText() fallback when read is missing.
-test('touch Paste rejects without readText, notifies on empty clipboard or empty text, and uses readText when read is absent', async () => {
+// Empty reads stranded touch users on a notice with no editable field for native Paste.
+test('touch Paste opens a focused box on failed or empty reads and tries all representations in one read', async () => {
   const sessions = [{ id: 's-clip', kind: 'shell-local', repo: 'api', label: 'api shell' }];
   let readTextCalls = 0;
   let clip = {
@@ -839,8 +863,6 @@ test('touch Paste rejects without readText, notifies on empty clipboard or empty
     await settle();
     await settle();
     sockets[0].open();
-    const notice = doc.getElementById('term-notice');
-
     // D4: read() rejects -> paste box opens with reason, readText() not called.
     await clickPaste();
     assert.equal(doc.getElementById('modal-paste').hidden, false);
@@ -849,27 +871,53 @@ test('touch Paste rejects without readText, notifies on empty clipboard or empty
     assert.deepEqual(adapters[0].pasteCalls, []);
     doc.getElementById('paste-cancel').click();
 
-    // D5: no image and no text -> empty notice, readText() not called.
-    setClip({
-      read: async () => [],
-      readText: async () => { readTextCalls += 1; return 'should not run'; },
+    const item = (type, value) => ({
+      types: [type],
+      getType: async raw => raw === type ? new Blob([value]) : null,
     });
-    await clickPaste();
-    assert.equal(notice.hidden, false);
-    assert.equal(notice.textContent, 'The clipboard has no text or image to paste.');
-    assert.equal(readTextCalls, 0);
-    assert.deepEqual(adapters[0].pasteCalls, []);
-
-    // D5: empty text/plain -> empty notice, readText() not called.
-    setClip({
-      read: async () => [{ types: ['text/plain'], getType: async () => new Blob([''], { type: 'text/plain' }) }],
-      readText: async () => { readTextCalls += 1; return 'should not run'; },
-    });
-    await clickPaste();
-    assert.equal(notice.hidden, false);
-    assert.equal(notice.textContent, 'The clipboard has no text or image to paste.');
-    assert.equal(readTextCalls, 0);
-    assert.deepEqual(adapters[0].pasteCalls, []);
+    const empty = item('text/plain', '');
+    const links = item('Text/URI-List; charset=utf-8', '# links\r\nhttps://example.com/a\r\n\r\nhttps://example.com/b');
+    const plain = item('text/plain', 'plain');
+    // A bad representation must not hide usable text, even on the same item.
+    const mixed = {
+      types: ['image/png', 'text/plain'],
+      async getType(type) {
+        if (type === 'image/png') throw new Error('unavailable');
+        return new Blob(['after rejection']);
+      },
+    };
+    // When every representation fails, show the first error instead of reporting an empty clipboard.
+    const denied = {
+      types: ['image/png', 'text/plain'],
+      async getType(type) {
+        if (type === 'image/png') throw new w.DOMException('denied', 'NotAllowedError');
+        return { text: async () => { throw new Error('unreadable'); } };
+      },
+    };
+    for (const [items, expected, reason = 'the browser gave no text or image to paste'] of [
+      [[denied], null, 'NotAllowedError: denied'],
+      [[], null],
+      [[empty], null],
+      [[item('text/html', '<b>unsupported</b>')], null],
+      [[item('text/plain;charset=utf-8', 'parameterized')], 'parameterized'],
+      [[empty, links], 'https://example.com/a\nhttps://example.com/b'],
+      [[empty, links, plain], 'plain'],
+      [[item('image/png', ''), plain], 'plain'],
+      [[mixed], 'after rejection'],
+    ]) {
+      let reads = 0;
+      setClip({ read: async () => { reads += 1; return items; }, readText: clip.readText });
+      await clickPaste();
+      assert.equal(reads, 1);
+      assert.equal(readTextCalls, 0);
+      assert.equal(doc.getElementById('modal-paste').hidden, expected !== null);
+      if (expected === null) {
+        assert.equal(doc.activeElement, doc.getElementById('paste-input'));
+        assert.equal(doc.getElementById('paste-reason').textContent, `Reason: ${reason}`);
+        doc.getElementById('paste-cancel').click();
+      }
+      assert.deepEqual(adapters[0].pasteCalls.splice(0), expected === null ? [] : [expected]);
+    }
 
     // D3: no read method -> readText() pastes text.
     setClip({ readText: async () => 'fallback text' });
