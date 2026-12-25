@@ -555,7 +555,8 @@ t_planchainaccepted() {
   pl_wait "$PCID" 'done'
   ! grep -qF 'No undo of a pick' "$STUB/pl-prompt" || fail "a turn after the one that had F-1 was given it again: $(cat "$STUB/pl-prompt")"
   # Chat and a rejected answer must both leave the finding for the next draft. Only the runner saves the answer.
-  echo 'Missing blocks.' > "$STUB/pl-ans-draft"
+  # An empty batch forces a full draft retry. Missing blocks request only a format correction.
+  pl_draft '[]' "$STUB/pl-ans-draft"
   loop plan draft "$PCID" || fail "draft after chat did not start"
   pl_wait "$PCID" failed
   grep -qF '### Round 1, F-1 (P1)' "$STUB/pl-prompt" && ! grep -qF 'Labels too long' "$STUB/pl-prompt" \
