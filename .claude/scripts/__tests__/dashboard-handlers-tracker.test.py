@@ -750,6 +750,9 @@ class TrackerRoutes(unittest.TestCase):
             self.assertEqual(ctl.get('start'), 'held')
             self.assertIn(12, ctl.get('held', []))
             self.assertIn(19, ctl.get('held', []))
+            # A tracker switch used to put every open issue in Held by you.
+            self.assertTrue({12, 19}.issubset(ctl['startSeen']))
+            self.assertTrue({12, 19}.isdisjoint(ctl.get('handHeld', [])))
 
 
 if __name__ == '__main__':

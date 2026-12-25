@@ -149,15 +149,22 @@ test('pushBlocked: a live push stops both buttons; a stale one and no push do no
 
 // issues: panels/board.js's, which the parts read.
 const list = (l) => (Array.isArray(l) ? l : []);
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'), ctx);
+function statusParts(S) {
+  const shared = { S, num, issues: list, ctl: () => ({ handHeld: [20, 76] }), splitHold: () => null };
+  Object.assign(shared, parts['board-filters'](shared), parts['board-push'](shared));
+  return shared;
+}
+const heldRow = (issue) => ({ issue, reasons: [{ kind: 'you' }] });
 
 // Bug it catches: an issue released (#76, counted held by you) or held (#20, counted queued) on the Board was in no
 // count until the next snapshot: counted() wanted the snapshot's count and its column both, so neither filter showed it.
 test('counted: an issue moved between Held and Queue on the Board counts as the column it is in now', () => {
   const S = { count: 'queued', d: { open: { split: { queued: 1, you: 1 }, issues: [{ issue: 76, countIn: 'you' }, { issue: 20, countIn: 'queued' }, { issue: 9, countIn: 'belt' }] } } };
-  const { counted } = parts['board-push']({ S, num, issues: list });
+  const { counted } = statusParts(S);
   assert.deepEqual([counted('queue', { issue: 76 }), counted('held', { issue: 76 }), counted('queue', { issue: 20 })], [true, false, true], 'released #76 shows under queued');
   S.count = 'you';
-  assert.deepEqual([counted('held', { issue: 20 }), counted('queue', { issue: 20 }), counted('queue', { issue: 76 })], [true, false, false], 'held #20 shows under held by you');
+  assert.deepEqual([counted('held', heldRow(20)), counted('queue', { issue: 20 }), counted('queue', { issue: 76 })], [true, false, false], 'held #20 shows under held by you');
   assert.equal(counted('held', { issue: 9 }), false, 'an issue counted on the belt is no hold of the owner');
 });
 
@@ -167,12 +174,14 @@ test('counted: an issue moved between Held and Queue on the Board counts as the 
 // disabled state, and pressed state), and countLine() says countNow().
 test('tilesOf: a hold or a release on the Board moves its issue between the counts at once', () => {
   const S = { d: { open: { count: 2, split: { queued: 0, you: 1, labelOrRule: 0, belt: 1 }, issues: [{ issue: 76, countIn: 'you' }, { issue: 9, countIn: 'belt' }] } } };
-  const { tilesOf, countNow } = parts['board-push']({ S, num, issues: list });
+  const { tilesOf, countNow } = statusParts(S);
   const tiles = (raw) => Object.fromEntries(tilesOf(raw).map((t) => [t.k, [t.n, t.active]]));
-  assert.deepEqual(tiles({ held: [], queue: [{ issue: 76 }, { issue: 9 }] }), { count: [2, true], queued: [1, true], you: [0, false], labelOrRule: [0, false], belt: [1, true] }, 'released #76; #9 on the belt and in Queue stays on the belt');
-  assert.deepEqual(tiles({ held: [{ issue: 76 }], queue: [] }), { count: [2, true], queued: [0, false], you: [1, true], labelOrRule: [0, false], belt: [1, true] }, 'not moved: still held');
+  const unchanged = { count: [2, true], parents: [0, false], new: [0, false], changed: [0, false], held: [0, false], labelOrRule: [0, false], belt: [1, true] };
+  assert.deepEqual(tiles({ held: [], queue: [{ issue: 76 }, { issue: 9 }] }), { ...unchanged, queued: [1, true], you: [0, false] }, 'released #76; #9 on the belt and in Queue stays on the belt');
+  assert.deepEqual(tiles({ held: [heldRow(76)], queue: [] }), { ...unchanged, queued: [0, false], you: [1, true] }, 'not moved: still held');
   S.d.open = { count: 1, split: { queued: 1, you: 0 }, issues: [{ issue: 20, countIn: 'queued' }] };
-  assert.deepEqual([countNow('you', { held: [{ issue: 20 }, { issue: 20 }], queue: null }), countNow('queued', { held: [{ issue: 20 }], queue: null })], [1, 0], 'held #20 counts once, with no Queue list known');
+  const raw = { held: [heldRow(20), heldRow(20)], queue: null };
+  assert.deepEqual([countNow('you', raw), countNow('queued', raw)], [1, 0], 'held #20 counts once, with no Queue list known');
   assert.equal(countNow('landed', { held: [], queue: [] }), undefined, 'a count the snapshot does not give stays unknown');
 });
 

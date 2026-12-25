@@ -180,25 +180,36 @@
   // part of the project steered, or another project's, for its card's own lines: parts/board-cards.js).
   const ownCols = (d) => ({ building: issues(d.building), review: issues(d.review),
     needs: issues(d.waiting).map((x) => Object.assign({ waiting: true }, x)).concat(issues(d.blocked)), landed: issues(d.landed) });
-  // The group of a held card: its first reason; a label is a group of its own.
+  // Group by hold origin, then the first remaining reason. Each label has a group of its own.
   // Conveyor's own standing rules that name a rule are skipped by a rule too: one group.
   // A split comes first even when the owner also held the issue.
   // An issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's landedOpen), waits
   // for no one: a group of its own, apart from those that wait for the owner.
-  const KNOWN_GROUPS = new Set(['split', 'you', 'card', 'parent', 'waits', 'approve']);
+  const KNOWN_GROUPS = new Set(['card', 'parent', 'waits', 'approve']);
+  const holdTitles = { parents: 'Parents of parts', new: 'New, not released', you: 'Held by you', changed: 'Held again after an edit', held: 'Held' };
+  function holdGroup(x) {
+    const c = later.ctl();
+    if (later.slicesOf(x).length || later.splitHold(x) || issues(c?.planHeld).includes(x.issue)) return 'parents';
+    const r = issues(x.reasons).find((why) => why?.kind === 'you');
+    if (!r) return null;
+    if (issues(c?.handHeld).includes(x.issue)) return 'you';
+    if (typeof r.changed === 'string' && r.changed) return 'changed';
+    return r.new === true || r.outside === true ? 'new' : 'held';
+  }
   function groupOf(x) {
+    const hold = holdGroup(x);
+    if (hold) return hold;
     if (isLandedOpen(x)) return 'landedOpen';
     const R = window.DASH_REASONS, r = issues(x.reasons)[0];
     if (!r || typeof r !== 'object') return 'other';
     if (r.kind === 'label') return `label:${r.label}`;
     if (R.isNamedRule(r)) return 'rule';
-    if (r.kind === 'you' && r.split) return 'card';
     return KNOWN_GROUPS.has(r.kind) ? r.kind : 'other';
   }
   function groupTitle(key) {
     if (key.startsWith('label:')) return `Held by a label: ${key.slice(6)}`;
     const R = window.DASH_REASONS;
-    return { split: 'Split into parts', you: 'Held by you', rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', other: R.UNKNOWN_REASON, landedOpen: R.LANDED_OPEN_GROUP }[key] || key;
+    return holdTitles[key] || { rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', other: R.UNKNOWN_REASON, landedOpen: R.LANDED_OPEN_GROUP }[key] || key;
   }
   // The help line under a held group's heading, for a group whose heading alone does not say enough; null for the others.
   const groupHelp = (key) => ({ card: 'Each of these issues has a card that landed, is blocked or was stopped. The chip on the issue says which.' }[key] || null);
@@ -331,6 +342,6 @@
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
     return { filtering, sorted, shape, clearFilters, viewParts, chipParts, EMPTY, UNMATCHED, heldBack, queueEmpty, unshaped, ownCols, groupOf,
-      groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built, syncIssuesNow, applyIssuesNow, insertQueued };
+      holdGroup, holdTitles, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built, syncIssuesNow, applyIssuesNow, insertQueued };
   });
 })();

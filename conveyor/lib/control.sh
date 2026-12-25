@@ -21,8 +21,9 @@
 # the owner's new issues start, queue or held (startCollaborator, held by default, is where a collaborator's start:
 # openedby, lib/paths.sh; an outside issue always starts held), startHeld the spans it was held ({from, to}: the newest issue number at each switch;
 # to is null for the one in force, the last), startSeen the issues this setting has had its say on: held by adopt(),
-# held as a plan's parent (`CONVEYOR_HOLDBY=plan`), or released.
-# Of startSeen, handHeld lists the owner's `control hold` issues and planHeld the parents held by `plan file --queue`.
+# held by the tracker, held as a plan's parent (`CONVEYOR_HOLDBY=plan`), or released.
+# handHeld lists the owner's `control hold` issues, including those that went straight to the queue.
+# planHeld lists the parents held by `plan file --queue`.
 # Both omit released issues. The Board does not call either kind new (handheld(), pylib/control/core.py).
 # released is when the owner last released each issue the record or a label held (`control release`, the Board's
 # Queue, its "Remove the label and queue it"), keyed
@@ -2531,7 +2532,10 @@ ctlpy() { # <file> <hold log> <by> [args]
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
-    hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask|plan)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
+    hold) case ${CONVEYOR_HOLDBY:-} in
+      split|ask|plan|tracker) k=("holdby=$CONVEYOR_HOLDBY") ;;
+      '') [ "${CMD_RUN:-}" != control.sh ] || k=("holdby=owner") ;;
+    esac ;;
     model | reviewer | judge | tests | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;;
     card | heals) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("catalog=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   [ -z "${CTLHELD:-}" ] || k+=("ctlheld=1") # the daemon that may run it has not this shell's environment

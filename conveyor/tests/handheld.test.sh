@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Engine cases: the control record's handHeld, the issues of startSeen the owner held with `control hold` (handheld(),
+# Engine cases: the control record's handHeld, the issues the owner held with `control hold` (handheld(),
 # pylib/control/core.py), which the Board shows as "Held by you", not "New, not released" (yourhold(),
 # pylib/snapshot/snapopen.py). The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and
 # runs its cases; run alone, this file runs its own cases through the runner.
@@ -16,6 +16,14 @@ handstart() {
   [ "$(jq -c '[.held, .startSeen, .handHeld]' "$C")" = '[[5,6,7],[5,6,7],null]' ] || fail "the start rule's holds: $(cat "$C")"
 }
 closeissue() { jq -c --argjson n "$1" 'map(select(.number != $n))' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"; } # <issue>
+
+# A hold from Up Next lost its owner when the default queue start left the issue out of startSeen.
+t_handheldqueue() {
+  startsetup
+  ctl hold 4 >/dev/null || fail "control hold 4 exited non-zero"
+  jq -e '.held == [4] and .handHeld == [4] and .startSeen == []' "$C" >/dev/null \
+    || fail "control hold 4 lost the owner of the queued issue: $(cat "$C")"
+}
 
 # Bug: `control hold 6` of #6, held already with no handHeld (as a record from before handHeld keeps an issue released
 # and then held), left it out of handHeld, so the Board still showed "New, not released"; the owner could not correct it.

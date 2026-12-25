@@ -18,7 +18,9 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   holdlog, by                                          the hold log (HOLDLOG) and who a hold this drops is logged as
                                                        dropped by; both needed
   clock, releaseby, unlabeled                          CONVEYOR_NOW, CONVEYOR_RELEASEBY and CONVEYOR_UNLABELED
-  holdby                                               for hold: split when a split holds its umbrella
+  holdby                                               for hold: owner for an explicit control hold,
+                                                       tracker for a new local issue or a tracker switch,
+                                                       split when a split holds its umbrella
                                                        (CONVEYOR_HOLDBY=split), ask for a card's question
                                                        (CONVEYOR_HOLDBY=ask), or plan when plan file --queue
                                                        holds its parent (CONVEYOR_HOLDBY=plan); split and ask
@@ -102,7 +104,7 @@ def value(k, v):
     if k == "member":
         return v if v == "1" else None
     if k == "holdby":
-        return v if v in ("split", "ask", "plan") else None
+        return v if v in ("split", "ask", "plan", "owner", "tracker") else None
     if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes", "umbrellas"):
         try:
             x = json.loads(v)

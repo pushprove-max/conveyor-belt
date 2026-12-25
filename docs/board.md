@@ -723,10 +723,11 @@ the note under **Pause all projects** say what the button does, at each width.
     search box (**Search # or title…**), **Sort** (**Column order**, **Priority**, **Number**, **Time in column**) and
     the direction toggle (`↑` or `↓`), over a row of filter chips: **Priority**, **Area**, **Label**, **Status** and
     **? Why held**. **Status** shows the open issue count for the active view, such as **Status: All (12)**, and opens
-    a menu for **All**, **Up Next**, **Held by you**, **Held by a label or skipped by a rule** and **On the belt** (plus
+    a menu for **All**, **Up Next**, **Parents of parts**, **New, not released**, **Held by you**, **Held again after an edit**, **Held**,
+    **Held by a label or skipped by a rule** and **On the belt** (plus
     **Landed, not pushed** and **Landed, open for unmet items** when any exist). A bucket with a count of 0 is disabled.
     Choosing **On the belt** lists the open issues with a card in work, each with its step and **Show its card**. An
-    issue held only by its split stays under **On the belt** while a part is queued or in work. An issue released on the
+    issue with filed parts counts under **Parents of parts** even while a part is in work. An issue released on the
     Board counts under **Up Next**, and one held on the Board counts under **Held by you**, until the next update says
     otherwise. On a phone, choosing a held bucket opens **Held Back**. Empty columns and groups hide under a filter, and
     parent rows hide too. A line below the chips names the active bucket, such as "Showing 2 held by you", with
@@ -3051,7 +3052,16 @@ these cards wait.
 
 ## Held issues and dependencies
 
-**Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). Select a row to open it in the **Issue Inspector** (click it, or focus it and press Enter or Space). An issue that is not being built is in **Held Back** for one of these reasons: **Held by you**, **Split into parts**, **Held by a label**,
+**Held and queued issues** stacks **Up Next (build order)** above **Held Back**, beside the **Issue Inspector** (a drawer at the right on narrow screens). Select a row to open it in the **Issue Inspector** (click it, or focus it and press Enter or Space).
+
+**Held Back** groups issues by the reason they wait. Empty groups stay hidden. Choose a group in **Status** to see its issues.
+
+- **Parents of parts** lists parents from a plan, a split or `parts --new`. The tag says **Parent: closes when its parts land**.
+- **New, not released** lists issues that wait for their first release. This includes issues the Foreman filed and issues from outside the project.
+- **Held by you** lists issues you held on the Board or with `conveyor.sh control hold <issue>`.
+- **Held again after an edit** lists issues someone changed after you released them.
+
+If the record does not say who held an issue, the Board shows **Held**. Other reasons include **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
 An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
 repository's issue. Each issue that the snapshot
@@ -3084,12 +3094,8 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
-A new issue that Conveyor held because its start rule holds new issues, and that nobody released or held by hand,
-shows **New, not released** in place of **Held by you**. This is so whoever opened it: you, the Foreman, another
-session or a collaborator. If you run `conveyor.sh control hold <issue>` on it, the Board shows **Held by you**
-instead, even if nobody released it first. The parent issue of a plan with two or more issues that **File and queue**
-keeps held also shows **Held by you** instead. **Queue** or `conveyor.sh control release <issue>` releases it, and the
-next pick can take it.
+If you hold a new issue by hand, it moves to **Held by you** even if nobody released it first.
+Choose **Queue** or run `conveyor.sh control release <issue>` to release it.
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 When Conveyor reads the open issues and a held issue is closed, it leaves the held list (a number above every open
@@ -3136,7 +3142,7 @@ before it showed the split, and a release that names the umbrella with card ids:
 When the slices are cards with no GitHub issue, **Order first** refuses the umbrella in the same way. A plain release saves your release on the umbrella, which stays held, and releases each slice
 that the umbrella's hold held: it prints one line for each slice with its card id. A slice that waits on another slice that has not landed stays held by that wait,
 and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A slice whose card is blocked on a slice that was shut without landing stays blocked: its line names that card, and you retry it or shut the slice. A shut slice that the umbrella still waits for has "(shut)" after its id. The umbrella is
-in **Split into parts**. **All open issues** shows the same state. If you held it before the split, it keeps your hold too. When each
+in **Parents of parts**. **All open issues** shows **Split into parts**. If you held it before the split, it keeps your hold too. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
 when you shut one. If a slice's landed commit is not on the default branch (`defaultBranch` in `.conveyor/project.json`),
 the Board can still show that line, while the loop keeps the umbrella open and names the umbrella and that slice in its
@@ -3224,7 +3230,7 @@ issue are acted on as usual.
 
 ## Settings for one card
 
-Each row in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models**, **Judge's pick**, or **Closes when parts land** for a split umbrella). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
+Each issue that Conveyor can build in **Up Next (build order)** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
 the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another

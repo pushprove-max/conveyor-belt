@@ -486,18 +486,21 @@ def hold(c, a, args, o):
     if o.get("holdby") in ("split", "ask"):
         return
     c["released"] = {k: x for k, x in c["released"].items() if k not in args}
-    if o.get("holdby") == "plan":
+    if o.get("holdby") in ("plan", "tracker"):
         c["startSeen"] = sorted({*c["startSeen"], *v})
+    if o.get("holdby") == "plan":
         handheld(c, plan=v)
-    else:
-        handheld(c, hand=[n for n in v if n in c["startSeen"]])
+    elif o.get("holdby") == "tracker":
+        handheld(c, new=v)
+    elif o.get("holdby") == "owner":
+        handheld(c, hand=v)
 
 
-def handheld(c, hand=(), plan=()):
+def handheld(c, hand=(), plan=(), new=()):
     """Keep one origin per hold. Like ctlwrite(), forget both origins on release or closure."""
     held = set(c.get("held") or [])
     for key, add, remove in (("handHeld", hand, plan), ("planHeld", plan, hand)):
-        nums = sorted(({*(c.get(key) or []), *add} - set(remove)) & held)
+        nums = sorted(({*(c.get(key) or []), *add} - set(remove) - set(new)) & held)
         # An empty planHeld distinguishes current owner holds from legacy mixed holds.
         if nums or (key == "planHeld" and c.get("handHeld") and (hand or key in c)):
             c[key] = nums

@@ -866,7 +866,7 @@ export function full(now = T0) {
       } },
       // The Board: the loop on the host's main, as dashboard.sh cuts it from that record's snapshot.
       board: { error: null, data: {
-        repo: 'sample', state: 'running', loop: true, commit: 'abc1234def5678abc1234def5678abc1234def56', control: clone(CONTROL), cap: 3,
+        repo: 'sample', state: 'running', loop: true, commit: 'abc1234def5678abc1234def5678abc1234def56', control: { ...clone(CONTROL), handHeld: [76] }, cap: 3,
         guard: { at: 90, reading: 44, readAt: iso(now - 60000), missing: false }, modelSettings: clone(MODELS), limit: { pct: 44, from: 'loop' },
         held: [{ repo: 'sample', card: null, issue: 76, title: 'Split the PROD stack', url: `${P}/76` }],
         queue: [

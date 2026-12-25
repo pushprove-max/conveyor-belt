@@ -36,6 +36,7 @@ function studioData() {
     { repo: 'sample', card: null, issue: 78, title: 'Label held', url: `${P}/78`, priority: 'P3', reasons: [{ kind: 'label', label: 'hold' }] },
   ];
   b.control.held = [77];
+  b.control.handHeld = [77];
   open.held = b.held;
   b.open = open;
   return d;
@@ -805,6 +806,8 @@ test('Queue Studio filters: new snapshot refreshes counts in Status chip, open p
 // clicks, or group Select all swept in nested follow-up rows or failed to show/hide the sticky .board-selbar.
 test('Queue Studio bulk select: always-on checkboxes without Select toggle and group Select all toggles .board-selbar', () => {
   const d = studioData();
+  d.panels.board.data.control.held.push(78);
+  d.panels.board.data.control.handHeld.push(78);
   d.panels.board.data.cards = [
     { card: 'c-pin-1', kind: 'followup', cardKind: 'followup', title: 'Pinned followup card', held: false },
     { card: 'c-fu-2', kind: 'followup', cardKind: 'followup', title: 'Queued followup card', held: false },
@@ -852,7 +855,7 @@ test('Queue Studio bulk select: always-on checkboxes without Select toggle and g
   assert.equal(board.querySelector('.board-selbar'), null, 'bulk bar hides after Clear these');
 
   // Held group Select all toggles only that group's rows without toggling the group fold.
-  // (With no control reply yet, lanesOf() puts both #77 and #78 in "you" while #76 stays in "split".)
+  // The owner held both #77 and #78. The split stays with the parents.
   const grp = column(w, 'held').querySelector('details[data-group="you"]');
   const grpAll = grp.querySelector('[data-act="select-all"]');
   assert.equal(grp.open, true);

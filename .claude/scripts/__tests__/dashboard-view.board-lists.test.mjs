@@ -21,18 +21,42 @@ test('Board: Builds Next keeps pick order without repeating or counting held fol
   assert.equal(column(w, 'held').querySelector('[data-card="paused"] .chip').textContent, 'Waiting for release');
 });
 
-// Drawing the row from the control record or filtering by the belt lost the split's reason.
-test('Board: a split stays out of Held by you and has no release action', () => {
+test('Board: a refreshed parent leaves the owner filter and its Inspector stops offering release', () => {
+  const d = full();
+  d.panels.board.data.open = clone(OPEN);
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  next(w, d);
+  const board = shown(w, 'board');
+  board.querySelector('[data-filter="status-chip"]').click();
+  board.querySelector('[data-filter="count:you"]').click();
+  assert.match(board.querySelector('[data-filter="status-chip"]').textContent, /Held by you \(1\)/);
+  const update = clone(d);
+  update.panels.board.data.open.held[0].umbrella = [20, 21];
+  next(w, update);
+  assert.match(board.querySelector('[data-filter="status-chip"]').textContent, /Held by you \(0\)/);
+  assert.equal(board.querySelector('[data-group="you"]'), null);
+  board.querySelector('[data-act="count-all"]').click();
+  const row = bcard(w, 76);
+  assert.equal(row.closest('details').dataset.group, 'parents');
+  row.click();
+  const why = board.querySelector('.board-insp-why');
+  assert.match(why.textContent, /Parent: closes when its parts land/);
+  assert.doesNotMatch(why.textContent, /Release hold/);
+});
+
+// The old belt filter counted the split twice once parents had a filter of their own.
+test('Board: a split stays in Parents of parts with one closure tag and no release action', () => {
   const d = full(), open = clone(OPEN), row = open.held[0], cards = ['ca', 'cb'];
   row.reasons = [{ kind: 'split', cards, waiting: 2 }];
   row.sliceCards = cards.map((card) => ({ card, state: 'waiting' }));
-  open.issues = [{ issue: row.issue, title: row.title, url: row.url, countIn: 'belt' }];
+  open.issues = [{ issue: row.issue, title: row.title, url: row.url, countIn: 'belt' }, { issue: 63, title: 'Building', countIn: 'belt' }];
   open.split.you = 0;
-  open.split.belt++;
   d.panels.board.data.open = open;
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' }); next(w, d);
   const card = bcard(w, row.issue);
   assert.match(card.textContent, /Split · 2 parts/);
+  assert.match(card.textContent, /Parent: closes when its parts land/);
+  assert.doesNotMatch(card.textContent, /Closes when parts land/);
   assert.doesNotMatch(card.textContent, /\bca\b|\bcb\b/, 'list row hides raw slice card IDs');
   assert.doesNotMatch(card.textContent, /by you/i);
   assert.equal(card.querySelector('[data-act="release"]'), null);
@@ -43,8 +67,13 @@ test('Board: a split stays out of Held by you and has no release action', () => 
   assert.match(insp.textContent, /cb/);
   const board = shown(w, 'board');
   board.querySelector('[data-filter="status-chip"]').click();
+  assert.equal(board.querySelector('[data-filter="count:belt"] .panel-count').textContent, '1');
+  board.querySelector('[data-filter="count:parents"]').click();
+  assert.deepEqual(Array.from(column(w, 'held').querySelectorAll('details[data-group]'), (g) => g.dataset.group), ['parents'], 'empty groups hide');
+  assert.ok(bcard(w, row.issue));
+  board.querySelector('[data-filter="status-chip"]').click();
   board.querySelector('[data-filter="count:belt"]').click();
-  assert.match(board.querySelector('.board-count-belt').textContent, /Split into parts: waits for 2 parts/);
+  assert.deepEqual(Array.from(board.querySelectorAll('.board-count-belt li'), (li) => li.dataset.issue), ['63']);
 });
 
 // Bug it catches: under a sort the Queue took a drag from the Queue as a drop (dragover's preventDefault, the column
