@@ -130,6 +130,9 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   its files (including open replacements recovered from older handoffs) until each lands or closes. A `Depends on:` line
   that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
   correct it. The card is not shown as ready, and its rule names the line.
+- **Work already on the belt**. If a card on the belt covers the whole change, the queued issue or card waits.
+  Conveyor checks it again when that card lands. If the card ends without landing, the wait ends.
+  `control now` skips this check.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
 - **On a block**: Conveyor tries the card again one time, with its work kept. It does not retry automatically when the

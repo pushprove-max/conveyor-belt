@@ -3125,6 +3125,10 @@ groups of Queue. It shows `Click again to start <card id> now`, and the second c
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now" and the card id.
 
+**Start now** skips the same-file check. In the queue, if a card on the belt covers the whole change,
+the issue or card waits. Conveyor checks it again when the card lands. If the card ends without landing,
+the wait ends.
+
 ### Select several issues
 
 Every actionable row in **Up Next (build order)** and **Held Back** has a checkbox on the left, with no Select mode

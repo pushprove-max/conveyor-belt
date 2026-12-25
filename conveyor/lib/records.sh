@@ -921,7 +921,7 @@ ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the ses
 # of the line (upnext's whole list, less those a rule other than the guard leaves out, that wait for the owner's yes
 # before their build or that are stuck) up to and with the first one the pick would take. Each issue before that one
 # waits on its own cause: "held" (the control record holds it), "guard" (the usage guard holds its seats) or a
-# dependency, "overlap" when this loop's same-file check added its Depends on: line (overlap(), OVL_SEEN; after a
+# dependency, "overlap" for a covering card or when this loop added its Depends on: line (overlap(), OVL_SEEN; after a
 # restart it reads "Depends on"), else "Depends on". The one the pick would take waits on "guard" while the guard
 # pauses the loop (state "paused by guard"), else on "machine hold" while the machine hold stands (a fault of the
 # machine, not a red main: machineheld(), lib/mainred.sh), else on "cap" while every slot is taken or the machine
@@ -938,10 +938,12 @@ sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stan
     ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'
     room=$(jq -r '.issue | numbers' "$ROOMF" 2>/dev/null) || room=''
     full=false; [[ ${2:-} =~ ^[0-9]+$ && $1 =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ] && [ "$1" -ge "$2" ] && full=true
-    w=$(jq -c --argjson ovl "$ovl" --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
+    local cover
+    cover=$(ovlread) || return 1
+    w=$(jq -c --argjson cover "$cover" --argjson ovl "$ovl" --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
       def guarded: .rule | IN("the weekly limit guard", "the usage guard");
       def why: if .hold then "held" elif guarded then "guard"
-        elif .waits != [] and (.forced | not) then (if .number | IN($ovl[]) then "overlap" else "Depends on" end) else null end;
+        elif .waits != [] and (.forced | not) then $cover["#\(.number)"] as $ref | (if (.number | IN($ovl[])) or (.waits | index([$ref])) then "overlap" else "Depends on" end) else null end;
       [.[] | select((.rule == null or guarded) and (.stuck | not) and (.before | not))] as $l
       | ([range($l | length) | select($l[.] | why == null)] | first) as $i
       | [$l[:(if $i == null then ($l | length) else $i + 1 end)][]

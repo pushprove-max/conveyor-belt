@@ -233,8 +233,12 @@ def entry(x, k, o):
     ls = [y.get("name") for y in x.get("labels") or []]
     ctl = o["ctl"]
     rules = ctl.get("rules") if isinstance(ctl.get("rules"), dict) else {}
+    cover = o.get("cover", {}).get(f"#{x['number']}")
+    waits = waitsof(x, k.fc, k.open, k.done, k.now) + [d for d in carddeps(x.get("body")) if not k.depdone(d)]
+    if isinstance(cover, str) and x["number"] not in (ctl.get("now") or []):
+        waits.append(cover)
     return {**x, "later": o["fu"] not in ls, "p": level(ls, o["prio"]), "rank": rank(ls, o["prio"]), "again": x.get("number") in o["again"],
-            "waits": waitsof(x, k.fc, k.open, k.done, k.now) + [d for d in carddeps(x.get("body")) if not k.depdone(d)],
+            "waits": waits,
             "before": rules.get("visible") is not False and before(x, o["area"], o["np"]),
             "stuck": o["all"] != "" and any(y in o["cyc"] for y in reach(k.g, x.get("number")))}
 

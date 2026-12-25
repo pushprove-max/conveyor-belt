@@ -222,6 +222,12 @@ def keptpicks(f, c, iss, k, ended, area, fu, builtl):
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": builtl,
              "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
         r, old = healthrun.recs(f, k)
+        path = os.path.join(f.st, "overlap-waits.json")
+        if os.path.exists(path):
+            cover = readjson(path)
+            if not isinstance(cover, dict):
+                raise JqError(f"cannot read covering cards from {path}")
+            o["cover"] = cover
         landed = records.landedtsv(f)
         cs = ended + landed + r
         o["off"] = parts.offlanded(f, [x["sha"] for x in cs if isinstance(x, dict) and x.get("issue") == 0

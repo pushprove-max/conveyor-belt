@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The same-file check's one model call and its waits on cards with no GitHub issue (sourced by lib/pick.sh, whose
 # overlap() runs them): overlapcall() judges the queued issues and cards, ovlhistory() supplies bounded recently landed
-# and verified already-done work, ovlparse() separates unchanged NONE/DEPENDS admission from log-only semantic OUTCOME
+# and verified already-done work, ovlparse() separates NONE/DEPENDS admission from semantic OUTCOME
 # verdicts, ovllog() appends pick-time outcome records to OVLLOG, tcovl() writes or takes out a card's `Depends on:`
 # line, and ovlended() takes out each such line whose card or issue ended without landing, or that names the entry's own
 # parent.
@@ -13,7 +13,7 @@ OVERLAP='Queued issues are about to be built while other cards are being built (
 change the same lines of a file clash when the second one lands. Decide, for each queued issue in order, whether it
 must wait for one of the cards on the belt or for a queued issue listed before it. The queued cards with no GitHub
 issue, and the cards on the belt with no GitHub issue, are named by their card id (c<date>T<time>-<project>-0): a
-queued card may wait only for a card on the belt, and a queued issue never waits for a card named by its card id.
+queued card may wait only for a card on the belt. For DEPENDS, a queued issue may name only an issue number.
 Answer DEPENDS only when the queued issue or card and that card or issue clearly change the same part of the same
 file: both name the same function, the same test file or the same panel, for example. Sharing an area, a folder, or a
 file many changes touch such as README.md is not enough. When in doubt, leave the issue or card out.
@@ -22,7 +22,8 @@ First, write one DEPENDS line for each queued issue or card that must wait:
 <the queued card'"'"'s id> DEPENDS <#the number of the card'"'"'s issue, or the card id of the card on the belt>: <the file both change>
 When no queued issue or card must wait, write this single line instead:
 NONE
-Then write one log-only OUTCOME line for each queued issue or card. Only a card on the belt or a finished card
+Then write one OUTCOME line for each queued issue or card. A complete match on the belt makes it wait.
+Only a card on the belt or a finished card
 with a landed commit can cover the same outcome. Queued work never counts, even when listed earlier.
 A split part is a piece of its parent. Never credit its parent under any name, or credit an issue with its own
 parts. A sibling counts only if it is on the belt or has a landed commit.
@@ -127,7 +128,7 @@ ovlprompt() { # <q> <b> <open issues> <qc> <bc> <hist> <parents>
     + (if $hist == [] then "" else "\n# Recently finished work\n" + ($hist | map(showh) | join("\n")) + "\n" end)' <<<"$3"
 }
 
-# Strictly parses <answer file> into admission (unchanged NONE/DEPENDS allowlist) and log-only semantic OUTCOME verdicts.
+# Strictly parses <answer file> into admission (NONE/DEPENDS) and semantic OUTCOME verdicts.
 # Lines whose second token is OUTCOME are validated separately so a malformed outcome line is refused (naming line and
 # text) without breaking admission control. Any other unrecognized line still fails admission as before.
 ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
@@ -176,12 +177,15 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
             then {ok: false, n: $row.n, raw: $row.raw, reason: "unknown target \($m1.t)"}
             elif validref((if $tk == "issue" then "#\($tx)" else $m1.t end); $m1.r) | not
             then {ok: false, n: $row.n, raw: $row.raw, reason: "invalid covering ref \($m1.r)"}
-            else {ok: true, n: $row.n, raw: $row.raw, item: {target: $m1.t, targetKind: $tk, verdict: $m1.v, ref: $m1.r, evidence: (($m1.e // "") | gsub("^[[:space:]]+|[[:space:]]+$"; "") | .[0:200])}} end
+            else {ok: true, n: $row.n, raw: $row.raw, item: {target: (if $tk == "issue" then "#\($tx)" else $m1.t end), targetKind: $tk, verdict: $m1.v, ref: $m1.r, evidence: (($m1.e // "") | gsub("^[[:space:]]+|[[:space:]]+$"; "") | .[0:200])}} end
         else {ok: false, n: $row.n, raw: $row.raw, reason: "malformed OUTCOME line"} end)) as $parsed
     | ($parsed | map(select(.ok) | .item.target) | group_by(.) | map(select(length > 1) | .[0]) | INDEX(.)) as $dups
     | ($parsed | map(if .ok and $dups[.item.target] != null then {ok: false, n, raw, reason: "duplicate target \(.item.target)"} else . end)) as $final
+    | ($final | map(select(.ok) | .item)) as $items
+    | ($items | map(select(.verdict == "complete" and (.ref | IN($bcards[], ($b[] | "#\(.)")))))) as $covers
     | $adm + {
-        verdicts: ($final | map(select(.ok) | .item)),
+        covers: $covers,
+        verdicts: $items,
         refused: ((if $adm.admission == null then
           if $arows == [] then [{line: 1, text: "", reason: "missing NONE or DEPENDS"}]
           else $arows | map({line: .n, text: .raw[0:300], reason: "invalid NONE or DEPENDS"}) end
@@ -189,7 +193,7 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
       }' < "$f"
 }
 
-# Appends one log-only overlap outcome line to OVLLOG (lib/paths.sh). Warns on stderr on failure
+# Appends one overlap outcome line to OVLLOG (lib/paths.sh). Warns on stderr on failure
 # without affecting admission control.
 ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use json> <error>
   local log=$OVLLOG row
@@ -201,7 +205,6 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
     ($use // {}) as $u |
     {
       time: $time,
-      mode: "log-only",
       queued: $q,
       queuedCards: $qc,
       belt: $b,
@@ -209,7 +212,7 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
       history: ($hist | map(.card)),
       admission: $p.admission,
       depends: $p.depends,
-      verdicts: $p.verdicts,
+      verdicts: ($p.verdicts | map(.did = (if .target | IN($ARGS.positional[]) then "waits" else "started" end))),
       refused: $p.refused,
       latencyMs: $ms,
       sec: $sec,
@@ -221,7 +224,7 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
       usage: ($u.usage // null),
       unread: ($u.unread // null),
       error: (if $err == "" then null else $err end)
-    }' 2>/dev/null) || { echo "conveyor: overlap outcome log entry could not be formatted" >&2; return 0; }
+    }' --args "${@:12}" 2>/dev/null) || { echo "conveyor: overlap outcome log entry could not be formatted" >&2; return 0; }
   local logdir=${log%/*}
   { { [ "$logdir" = "$log" ] || mkdir -p "$logdir"; } && printf '%s\n' "$row" >> "$log"; } 2>/dev/null \
     || echo "conveyor: overlap outcome log $log could not be written" >&2
@@ -230,15 +233,15 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
 # One same-file judgement of every queued issue and queued card with no GitHub issue (overlap()): prints NONE, or one
 # "<issue>\t<N>\t<file>" line for each issue that waits, N a card's issue on the belt or a queued issue before it, and
 # one "c:<entry id>\t<N, or a card id>\t<file>" line for each such card that waits, on a card on the belt; else why not and fails.
-# Also logs log-only semantic outcome verdicts, covering references, latency, and model usage to OVLLOG.
+# With the eighth argument, leave the answer and log fields for overlap() to log after applying the waits.
 overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's issues, a JSON array> <open issues json> <the control record> [<the queued cards' entry ids, a JSON array>] [<the belt's cards with no GitHub issue: {card, title, entry} list>] [<ovlhistory result>]
   local p d rc s a parsed qc=${5:-[]} bc=${6:-[]} hist='[]' parents='{}' t0 t1 us ms sec agent='' model='' use='null' err=''
   if [ "$#" -ge 7 ]; then
-    jqget "$7" history hist parents parents || { echo "the overlap history could not be read"; return 1; }
+    jqget "$7" history hist parents parents || { OVLANS="the overlap history could not be read"; return 1; }
   fi
   p=$(ovlprompt "$1" "$2" "$3" "$qc" "$bc" "$hist" "$parents") \
-    || { echo "the issues could not be read"; return 1; }
-  d=$(mktemp -d) || { echo "no scratch folder"; return 1; }
+    || { OVLANS="the issues could not be read"; return 1; }
+  d=$(mktemp -d) || { OVLANS="no scratch folder"; return 1; }
   t0=${EPOCHREALTIME/[.,]/}
   if [ -n "${CONVEYOR_OVERLAP_CMD:-}" ]; then
     (cd "$d" && exec timeout --kill-after=10 "$OVERLAP_TIMEOUT" bash -c "$CONVEYOR_OVERLAP_CMD" <<<"$p" > "$d/answer" 2>/dev/null 8>&- 9>&-); rc=$?
@@ -262,24 +265,22 @@ overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's i
   fi
   rm -rf "$d"
   jq -r '.refused[]? | "conveyor: overlap outcome line \(.line) refused (\(.reason)): \(.text)"' <<<"$parsed" >&2
-  if [ -n "$err" ]; then
-    ovllog "$1" "$2" "$qc" "$bc" "$hist" "$parsed" "$ms" "$sec" "$rc" "$use" "$err"
-    echo "$err"; return 1
-  fi
-  a=$(jq -r '.out // ""' <<<"$parsed")
-  if [ "$rc" != 0 ]; then
+  a=$(jq -r 'if .admission == null then ""
+    elif .covers == [] then .out
+    else (.covers[] | "cover\t\(.target)\t\(.ref)"), (if .out != "NONE" then .out else empty end) end' <<<"$parsed")
+  if [ -z "$err" ] && [ "$rc" != 0 ]; then
     err="exit $rc; 124 is the ${OVERLAP_TIMEOUT}s timeout"
-    ovllog "$1" "$2" "$qc" "$bc" "$hist" "$parsed" "$ms" "$sec" "$rc" "$use" "$err"
-    echo "$err"; return 1
-  fi
-  if [ -z "$a" ]; then
+  elif [ -z "$err" ] && [ -z "$a" ]; then
     err="the answer was not NONE or DEPENDS lines, each of a queued issue on a card on the belt or an issue queued before it, or of a queued card on a card on the belt"
-    ovllog "$1" "$2" "$qc" "$bc" "$hist" "$parsed" "$ms" "$sec" "$rc" "$use" "$err"
-    echo "$err"; return 1
   fi
-  ovllog "$1" "$2" "$qc" "$bc" "$hist" "$parsed" "$ms" "$sec" "$rc" "$use" ""
-  printf '%s\n' "$a"
+  OVLANS=${err:-$a}
+  OVLARGS=("$1" "$2" "$qc" "$bc" "$hist" "$parsed" "$ms" "$sec" "$rc" "$use" "$err")
+  if [ "$#" -lt 8 ] || [ -n "$err" ]; then ovllog "${OVLARGS[@]}"; fi
+  [ "$#" -ge 8 ] || printf '%s\n' "$OVLANS"
+  [ -z "$err" ]
 }
+. "${BASH_SOURCE[0]%/*}/ovlwait.sh" || return 1
+
 # The same-file check's own wait in the record of the cards with no GitHub issue (TACARDS): add puts the line
 # `Depends on: <card id>` (or `Depends on: #N` for an issue number) at the end of the body of the entry <entry id> and
 # the card id or number in its ovlDeps; drop takes out that line and that item, only one ovlDeps lists. A line the body
@@ -290,10 +291,13 @@ overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's i
 tcovl() { # add|drop <entry id> <card id, or issue number>
   local lock rec
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && jq -e --arg e "$2" 'any(.[]; .id == $e)' <<<"$rec" >/dev/null || { exec {lock}>&-; return 1; }
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) &&
+    TCOVLWAIT=$(jq -er --arg e "$2" --arg d "$3" '.[] | select(.id == $e) |
+      if (.parent | tostring) == $d then "" else "waits" end' <<<"$rec") || { exec {lock}>&-; return 1; }
+  if [ "$1" = add ] && [ -z "$TCOVLWAIT" ]; then exec {lock}>&-; return 0; fi
   jq -c --arg o "$1" --arg e "$2" --arg d "$3" '($d | if test("^[0-9]+$") then tonumber else . end) as $v | ("Depends on: " + if ($v | type) == "number" then "#\($v)" else $v end) as $l
     | {cards: map(if .id != $e then . else (.body // "" | split("\n")) as $b | (.ovlDeps // [] | arrays) as $w
-      | if $o == "add" then (if ($b | index([$l])) != null or $v == .parent then . else .body = ((.body // "") + "\n" + $l) | .ovlDeps = ($w + [$v] | unique) end)
+      | if $o == "add" then (if ($b | index([$l])) != null then . else .body = ((.body // "") + "\n" + $l) | .ovlDeps = ($w + [$v] | unique) end)
         elif ($w | index([$v])) == null then .
         else .body = ($b | map(select(. != $l)) | join("\n")) | .ovlDeps = ($w - [$v]) | if .ovlDeps == [] then del(.ovlDeps) else . end end end)}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; exec {lock}>&-; return 1; }

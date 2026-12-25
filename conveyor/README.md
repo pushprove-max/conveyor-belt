@@ -432,7 +432,7 @@ entry has, while the parent is still open. The check reads two queued issues tog
 side. If you hold an issue that the check read, or `control order` moves an issue ahead of them, and the pick would start an issue that the check did not read, that
 turn starts no card. The next turn checks the queue again.
 
-The same-file check also writes one log-only line per judged batch to `overlap.jsonl` in the state folder. Its prompt
+The same-file check writes one line per judged batch to `overlap.jsonl` in the state folder. Its prompt
 includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
 the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. It also records semantic `verdicts`
 (`none`, `marginal`, `large` or `complete`, with a covering reference and evidence) and any `refused` outcome lines.
@@ -440,7 +440,12 @@ Only a card on the belt or a card that landed a commit can cover other work. A q
 The prompt names each split part's parent. A parent and its parts cannot cover each other. One part can cover
 another if it is on the belt or landed a commit.
 
-These verdicts do not change scheduling. The check records unreadable answers in `refused`. For each refused line,
+If a card on the belt covers the whole change (`complete`), the queued issue or card waits for it.
+Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
+An issue or card you start with `control now` skips the check. Each verdict's `did` field says `waits`
+if the check made the item wait, or `started` if the check let it start.
+
+The check records unreadable answers in `refused`. For each refused line,
 the loop logs `conveyor: overlap outcome line <n> refused (<reason>): <text>`. A refused `OUTCOME` line leaves a valid
 `NONE` or `DEPENDS` result in effect. If that result is missing or invalid, the check fails and stops no card.
 

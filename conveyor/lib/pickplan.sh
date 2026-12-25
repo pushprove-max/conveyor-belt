@@ -41,13 +41,18 @@
 # still plans its own.
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   [ -z "${LOCKHELD:-}" ] || { pickrun "$@"; return; }
-  local d r rc t=2 k='' kept='' m base='' rid
+  local d r rc t=2 k='' kept='' m base='' rid cover
   : >> "$STATE" || return 1 # the card records, made as the lock makes them (lockedfor): the plan's check() reads them first
   if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && { [ -z "${PLANONLY:-}" ] || [ -z "${NOWONLY:-}" ]; } \
     && { [ -n "${PICKBASE+x}" ] || [ -z "${NOWONLY:-}${BEYOND:-}${REDFIRST:-}" ]; } \
     && { if [ -n "${PICKBASE+x}" ]; then base=1; k=$(printf '%s\0' "$PICKBASE" | p_sha256); else k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${2:-}" "${4:-}" "$k" | p_sha256); fi; } && [ -n "$k" ]; then
     d=$PICKTURN/plan.$k; [ ! -e "$d/key" ] || [ "$(cat "$d/key" 2>/dev/null)" != "$k" ] || ! { m=$(cat "$d/mode" 2>/dev/null) && { [ "$m" = "${1:-}" ] || [ -z "$m" ]; }; } || kept=1
     [ -n "$kept" ] || [ -z "$base" ] || [ -n "${PLANONLY:-}" ] || ! planreadyget "$d" "$PICKBASE" "${3:-}" "${4:-}" || kept=1
+    # The turn can add or lift a covering wait after either plan was made, without changing an issue body.
+    if [ -n "$kept" ]; then
+      cover=$(ovlread) || return 1
+      [ -f "$d/reads/pick.cover" ] && [ "$(<"$d/reads/pick.cover")" = "$cover" ] || kept=''
+    fi
     if [ -n "$kept" ] && [ -n "$base" ] && [ -n "${BEYOND:-}" ] && [ -n "${REDFILES:-}" ] && [ -n "$(cat "$d/reads/pick.rel" 2>/dev/null)" ]; then
       kept='' base='' k=''; d=$(mktemp -d) && ghplan "$d" || { rm -rf "${d:-}"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
     else
@@ -191,9 +196,10 @@ PLANSUM='def plansum: map([.card, .step, .time]) | sort;'
 # records say (lines) of each of them (by number) and of each card the record of the cards with no GitHub issue names
 # ("c:<card>"), and of that card in the retried file ("r:<card>").
 planstamp() { # <the open issues json> <the control record>
-  local tc l r c
+  local tc l r c cover
   local -a cids=() q=()
   [ "${PICKPASS:-}" = plan ] || return 0
+  cover=$(ovlread) && planput cover "$cover" || return 1
   tc=$(jq -c '[.cards[]? | .card | strings]' "${TACARDS:-}" 2>/dev/null) || tc='[]'
   planput ctl "$2" && planput issues "${1:-[]}" && l=$(stdb ask lines cards) || return 1
   if [ "$tc" = '[]' ]; then
