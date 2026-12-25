@@ -138,6 +138,23 @@ class Steps(unittest.TestCase):
 
 
 class Rows(unittest.TestCase):
+    def test_past_call_still_counts_in_hourly_cost(self):
+        """The hourly jq report dropped the retired call's dollars even when the card row kept them."""
+        timerates = importlib.import_module("pylib.snapshot.timerates")
+        lines = [line("picked"), line("hiddenauthor", model="m", sec=5, usage={"output": 100})]
+        self.assertEqual(views.schema.check(lines), [])
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines))
+        self.assertEqual((code, err), (0, ""))
+        rows = json.loads(out)
+        step, = rows[0]["steps"]
+        self.assertEqual(step["usage"], {"output": 100})
+        step["usd"] = 2
+        now = timerates.fromdate(step["time"]) + 60
+        calls = timerates.steps(rows, now, now - 86400)
+        self.assertEqual(sum(c["usd"] for c in calls), 2)
+        prog = source("jq/metrics.jq") + "\n.now as $n | rates(.rows; {}; []; []; 60; []; $n; $n - 604800; $n - 1209600; {}; {}; null) | .h24.usd"
+        self.assertEqual(json.loads(jq(prog, {"now": now, "rows": rows})), 2)
+
     def test_relnotes_preserve_landing_and_spend_through_archive_and_retry(self):
         """A note could replace the landing, disappear from history or leave an unpriced call out of spend."""
         rowsio = importlib.import_module("pylib.snapshot.rowsio")

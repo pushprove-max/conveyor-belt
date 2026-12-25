@@ -1513,7 +1513,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
   `test` or `both` and the check ran (below, Mutation checks).
-- `hidden`: the run of the hidden test files of the card's issue, when the issue has some (`docs/cards.md`, Tests):
+- `hidden`: the run of the hidden test files you store for the issue with `conveyor.sh hidden put` (`docs/cards.md`, Tests):
   `commit` (the card's commit that ran them), `patchId` (the `git patch-id` of the card's change), `files` (for each
   file, `path`, `says` (its sentence; none on a line from before the field), `rc` and `seconds`) and `pass`.
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
