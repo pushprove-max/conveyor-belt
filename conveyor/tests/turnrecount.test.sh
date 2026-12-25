@@ -14,6 +14,43 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# loop: only run owns the child and decides whether a failed turn reaches a pick.
+t_recordrestart() {
+  setup '[]'
+  serveeng "$SRC" 'nojobs
+    pushstart() {
+      [ -S "${CONVEYOR_STDB_SOCK:-}" ] && [ -n "${recordpid:-}" ] || exit 3
+      record c7 7 picked ok || exit 4
+      kill -KILL "$recordpid" || exit 5
+      wait "$recordpid" 2>/dev/null
+      return 0
+    }
+    turnended() { jq -es "map(.issue) == [7]" <<< "$TURNOPEN" || exit 6; exit 0; }
+    run 1' > "$STUB/run.out" 2>&1 && grep -q "restarting the record server" "$STUB/run.out" \
+    || fail "the loop lost the open card after its server died: $(tail "$STUB/run.out")"
+}
+
+# loop: an unavailable server must stop run before it can dispatch a pick.
+t_recordnostart() {
+  setup '[{"number":7,"title":"build"}]'
+  if serveeng "$SRC" 'nojobs
+    recordlaunch() { echo attempt >> "$STUB/launch"; return 1; }
+    turnpickstep() { echo picked > "$STUB/picked"; exit 0; }
+    run 1' > "$STUB/run.out" 2>&1; then fail "run accepted a missing record server"; fi
+  [ ! -e "$STUB/picked" ] && [ "$(wc -l < "$STUB/launch")" -eq 2 ] && grep -q "record server.*failed" "$STUB/run.out" \
+    || fail "run did not stop after one record server restart: $(tail "$STUB/run.out")"
+}
+
+# A separate process walk for each root used to read the process list repeatedly.
+t_recordtrees() {
+  setup '[]'
+  fx_in 'ps() { echo read >> "$STUB/reads"; printf "%s\n" "30 20" "20 10" "50 40"; }
+    localprocs=$(p_children) || exit 1
+    tree 10; tree 40'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/reads")" = read ] && [ "$(cat "$T/$CASE/run.out")" = $'10\n20\n30\n40\n50' ] \
+    || fail "two trees did not share one process list: $(tail "$T/$CASE/run.out")"
+}
+
 # Review finding E2 of self-heals entry h8532fbcface7. Bug it catches: the turn's ordinary pick checked the cap only
 # against the turn's count, so a `land-branch` card that started during the same-file check (overlap(), outside the
 # records' lock) was missed: at cap 2 with one loop card building, the pick started #7 as a third card. The stand-in

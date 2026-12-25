@@ -577,7 +577,7 @@ cardfailed() {
 # checks, tests or a session): its land step was off the cap, so the loop may have filled the cap with new cards
 # meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until a turn of the loop finds room for it
 # under the cap and takes both marks away (capfree()). It wakes the loop (wakeloop(), lib/control.sh), so with room
-# already there that turn comes at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/run.sh)
+# already there that turn comes at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/runjobs.sh)
 # and `shut` (shutopen(), lib/stuck.sh) end a card that waits here: no landing of it is under way.
 # A card that no loop runs (land-branch, `lane fast land`) has no turn to
 # let it go: it goes on at once. Nor does a main-red fix card or a Tests page repair card for main (capred(): named in

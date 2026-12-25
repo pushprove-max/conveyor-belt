@@ -86,7 +86,7 @@ def liveof(c, w):
 
 def begun(c, ls):
     """The step the card's last line of ls (its lines, oldest first) began (a start line's of), which Stop now lets it
-    finish (halt(), lib/run.sh, which the Board's and /units's stays read through done.step); None when that line opens
+    finish (halt(), lib/runjobs.sh, which the Board's and /units's stays read through done.step); None when that line opens
     a wait halt() ends the card in (waitFor release, turn or cap) or the card waits for its seat's CLI (its live record
     names one): halt() stops such a card and puts its issue back in the queue. "file" whatever its last line once a
     split or grown line of the card filed its slices (filed or cards not empty), which halt() keeps running too. Bug: a

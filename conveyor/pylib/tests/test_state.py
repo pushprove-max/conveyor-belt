@@ -704,6 +704,58 @@ class Daemon(Folder):
             go.set()
             t.join()
 
+    def test_serve_keeps_running_after_py39_socket_timeout(self):
+        """Bug caught: on Python 3.9 and older, socket.timeout is not TimeoutError, so accept() timing out after 5 s
+        with no request left serve() uncaught and removed the socket. With socket.timeout not a TimeoutError, serve()
+        keeps accepting connections and exits cleanly when its parent pid changes."""
+        class Py39Timeout(OSError):
+            pass
+
+        sock_path = os.path.join(self.folder, "d.sock")
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        timeouts = []
+        calls = 0
+
+        class FakeServer:
+            def bind(self, p):
+                with open(p, "w"):
+                    pass
+
+            def listen(self, n):
+                pass
+
+            def settimeout(self, t):
+                timeouts.append(t)
+
+            def accept(self):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise Py39Timeout("timed out")
+                return b, ""
+
+            def close(self):
+                pass
+
+        ppids = iter([100, 100, 1])
+        ready = io.StringIO()
+        a.sendall(rpchelp.frames(*self.call_of("cards", "c1", module=b"records")))
+        with mock.patch.object(socket, "timeout", Py39Timeout), \
+             mock.patch.object(socket, "socket", return_value=FakeServer()), \
+             mock.patch.object(os, "getppid", side_effect=lambda: next(ppids)), \
+             mock.patch("signal.signal"), \
+             mock.patch.object(sys, "__stdout__", ready):
+            daemon.serve(sock_path, parent=100)
+        with a.makefile("rb") as f:
+            a.settimeout(10)
+            self.assertEqual(rpchelp.answer(f.read()), (0, "", ""))
+        self.assertEqual(timeouts, [5])
+        self.assertEqual(calls, 2)
+        self.assertEqual(ready.getvalue(), "ready\n")
+        self.assertFalse(os.path.exists(sock_path))
+
 
 class Load(unittest.TestCase):
     def test_keeps_unknown_fields_and_steps_and_refuses_a_wrong_type(self):

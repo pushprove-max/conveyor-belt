@@ -16,6 +16,38 @@ workerfixture() {
   : > "$STUB/pushcalls"
 }
 
+# loop: the worker can be the first reader after a kill. Losing it also stops the next turn.
+t_pushrecordrestart() {
+  workerfixture
+  local out
+  out=$(serveeng "$SRC" '
+    nojobs
+    ev_open ask
+    ev_open failed
+    eval "orig_$(declare -f pushturn)"
+    pushturn() {
+      if [ -z "${askedonce:-}" ]; then
+        askedonce=1
+        ev_wait ask 10 || return 1
+        orig_pushturn
+        status=$?
+        ev_signal failed
+        return "$status"
+      fi
+      orig_pushturn
+    }
+    turnask() {
+      asking=""
+      [ -z "${killed:-}" ] || return 0
+      killed=1
+      kill -KILL "$recordpid" || exit 3
+      wait "$recordpid" 2>/dev/null
+      ev_signal ask && ev_wait failed 10 || exit 4
+    }
+    run 1' 2>&1) && [[ $out == *"restarting the record server"* ]] \
+    || fail "the push worker did not survive the record restart: $out"
+}
+
 # Unless the case pushes to the fixture's origin, a failed transport leaves main owed after joining.
 workerturn() {
   local out rc target=${2:-}

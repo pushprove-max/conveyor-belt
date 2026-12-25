@@ -4241,9 +4241,11 @@ engine gets its file at its next waiter run. In all other cases the hook runs `w
 
 The daemon's record server (`recordserver.py`) keeps decoded card lines in memory for each state folder.
 Ask for a card in the live records (`cards`), the retry history (`retried`) or the archive's ended list (`ended`).
-The loop can ask for open cards and their last steps, unfinished filings, occupied lanes, today's spend,
-pushes and holds, urgent issues, main repairs and dependencies to remove. With the socket set, a failed
-request reports the fault. The loop does not repeat that request against the files.
+The loop starts its own server and asks it for open cards and their last steps, unfinished filings, occupied
+lanes, today's spend, pushes and holds, urgent issues, main repairs and dependencies to remove. When the
+loop restarts on new code, it starts a new server too. If the server fails to start or stops answering,
+the loop logs one restart. If that fails, the loop reports the fault and picks no card. It never repeats
+the question against the files.
 The server checks the file before each answer. It decodes new lines after an append and reads the lines
 again after a rewrite. A missing file counts as empty. For any other read error or a line it cannot decode,
 the call fails and names the file.

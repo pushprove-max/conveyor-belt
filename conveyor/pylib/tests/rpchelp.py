@@ -4,10 +4,7 @@ cases of its own. A test file imports it as pylib.tests.rpchelp."""
 import socket
 import struct
 
-
-def frames(*fs):
-    """The stdb_rpc frames (type, payload) as the client sends them: type byte, 4-byte big-endian length, payload."""
-    return b"".join(t + struct.pack(">I", len(p)) + p for t, p in fs)
+from ..daemon import wire as frames
 
 
 def rpc(daemon, *fs):

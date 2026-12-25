@@ -2,14 +2,16 @@
 """The engine's daemon: it serves the calls of its Python modules on one Unix socket, with no process start for each
 call. Each call is one connection in the stdb_rpc wire format (tools/sh-accel/conveyor_builtins.c).
 
-Usage: python3 -S -m pylib.daemon <sock>    (state.py --daemon <sock> runs it too)
+Usage: python3 -S -m pylib.daemon <sock>                        (state.py --daemon <sock> runs it too)
+       python3 -S -m pylib.daemon --loop <sock> <parent-pid>    (stops when <parent-pid> is gone too)
+       python3 -S -m pylib.daemon --ask <sock> <folder> [args]  (calls the records module; exit 69 on transport error)
 
 A call: 'M' <module>, optional, first (with none, the module is state); 'F' <folder>; 'A' <arg> for each arg; 'D';
 then, when the module reads the call's stdin (its reads(args)), 'I' <stdin bytes> until 'E'. A call whose module
 does not read its stdin is answered without waiting for its end. The answer is the call's stderr ('R', each write sent
 as it is made), its stdout ('O') and its exit code ('X'), as a call of the module run on its own gives them. A module the daemon does not serve, and
 any other frame order, are refused with exit 2. The daemon prints "ready" on stdout once it listens, and runs until a
-SIGTERM or SIGINT; the socket file is removed then. A path it is given (the folder, a path in the args that the
+SIGTERM, a SIGINT, or (with --loop) its parent process ends; the socket file is removed then. A path it is given (the folder, a path in the args that the
 module checks with mine()) must be absolute, and not under /dev or /proc: it has not the caller's working folder or
 files.
 
@@ -177,8 +179,9 @@ def start():
     sys.stdout, sys.stderr = Stream("out", sys.stdout), Stream("err", sys.stderr)
 
 
-def serve(path):
-    """The daemon (see the usage), on the Unix socket path, until a SIGTERM or SIGINT; the socket file is removed then."""
+def serve(path, parent=None):
+    """The daemon (see the usage), on the Unix socket path, until a SIGTERM, a SIGINT, or (when parent is set) its
+    parent process ends; the socket file is removed then."""
     import signal
     import socket
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -197,12 +200,18 @@ def serve(path):
             os.remove(path)
             s.bind(path)
     s.listen(64)
+    if parent:
+        s.settimeout(5)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     start()
     print("ready", file=sys.__stdout__, flush=True)
+    timedout = socket.timeout  # Python 3.9: not an alias of TimeoutError there
     try:
-        while True:
-            c, _ = s.accept()
+        while not parent or os.getppid() == parent:
+            try:
+                c, _ = s.accept()
+            except timedout:
+                continue
             threading.Thread(target=request, args=(c,), daemon=True).start()
     except KeyboardInterrupt:
         return 0
@@ -288,7 +297,40 @@ def snapshotrun(folder, args):
 register("snapshot", snapshotrun)
 
 
+def wire(*fs):
+    """The stdb_rpc frames, each with a type byte and a four-byte big-endian length."""
+    return b"".join(t + struct.pack(">I", len(p)) + p for t, p in fs)
+
+
+def ask(path, folder, *args):
+    """Bound the loop's read even if the server stops responding. Only transport failures return 69."""
+    import socket
+    request = wire((b"M", b"records"), (b"F", os.fsencode(folder)),
+                   *((b"A", os.fsencode(a)) for a in args), (b"D", b""))
+    if MODULES["records"].reads(args):
+        request += wire((b"I", sys.stdin.buffer.read()), (b"E", b""))
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+        c.settimeout(30)
+        try:
+            c.connect(path)
+            c.sendall(request)
+            while True:
+                kind, data = frame(c)
+                if kind == b"X" and len(data) == 4:
+                    return struct.unpack(">I", data)[0]
+                if kind not in (b"O", b"R"):
+                    raise OSError("missing or invalid reply")
+                (sys.stdout if kind == b"O" else sys.stderr).buffer.write(data)
+        except OSError as e:
+            print(f"record server {path}: {e}", file=sys.stderr)
+            return 69
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--ask"]:
+        sys.exit(ask(*sys.argv[2:]))
+    if sys.argv[1:2] == ["--loop"]:
+        sys.exit(serve(sys.argv[2], int(sys.argv[3])))
     if len(sys.argv) != 2:
-        fail("usage: python3 -S -m pylib.daemon <sock>")
+        fail("usage: python3 -S -m pylib.daemon <sock> | --loop <sock> <parent-pid> | --ask <sock> <folder> [args]")
     sys.exit(serve(sys.argv[1]))

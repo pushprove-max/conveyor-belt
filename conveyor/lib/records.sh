@@ -50,7 +50,7 @@ lockedfor() { # <step> <command> [args]
     LOCKHELD=1; LOCKAT=${EPOCHREALTIME//[!0-9]/}; "$@" & p=$!
     ( exec > /dev/null 9>&- 8>&-; s=''; trap 'kill "$s" 2>/dev/null; exit 0' TERM; sleep "$LOCKLIMIT" 2> /dev/null & s=$!; wait "$s" || exit 0; trap '' TERM
       echo "conveyor: $step ran out of time: it held the card records' lock for over $LOCKLIMIT s; it is stopped and the lock is free" >&2
-      # shellcheck disable=SC2046 # the pids freeze() (lib/run.sh, loaded by the pick and the snapshot) prints, one word each
+      # shellcheck disable=SC2046 # the pids freeze() (lib/runjobs.sh, loaded with lib/run.sh by the pick and the snapshot) prints, one word each
       kill -KILL $(freeze "$p") 2>/dev/null; exit 3 ) & k=$!
     wait "$p"; rc=$?; kill "$k" 2>/dev/null; wait "$k"; [ $? != 3 ] || exit 124; exit "$rc" ) 9>>"$STATE"
 }
@@ -151,14 +151,20 @@ stdb() {
 recordask() {
   local rc m
   if [ "$1" != owed ] && m=$(checkedunknown "$STATE.checked"); then set -- "$@" "--unknown=$m"; fi
-  if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
+  if [ -n "${recorddir:-}" ]; then
+    PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.daemon --ask "$CONVEYOR_STDB_SOCK" "${STATE%/*}" "$@" && return 0
+    rc=$?
+    [ "$rc" != 69 ] || : > "$recorddir/failed"
+  elif [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
     stdbrpc records "$CONVEYOR_STDB_SOCK" 0 "${STATE%/*}" "$@" && return 0
     rc=$?
-    echo "conveyor: record server $CONVEYOR_STDB_SOCK failed to answer $1 (exit $rc)" >&2
-    return "$rc"
+  else
+    [ -d "${CODE:-}" ] || CODE=$HERE
+    PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.recordserver "${STATE%/*}" "$@"
+    return
   fi
-  [ -d "${CODE:-}" ] || CODE=$HERE
-  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.recordserver "${STATE%/*}" "$@"
+  echo "conveyor: record server $CONVEYOR_STDB_SOCK failed to answer $1 (exit $rc)" >&2
+  return "$rc"
 }
 # Keep open cards for stuck checks and prime the parent shell's cache for history readers.
 stdbkeeps() {
@@ -407,8 +413,8 @@ heldpick() { # <card>
 }
 # The start line of a fit (lib/claim.sh) or a lint run (lib/lint.sh) names, for the Board, the fit or lint work a card runs before a
 # review (at the review gate, including after its lint fix) or between its review and its Test or Land step; one of a lint run before any review has
-# stood is marked before "review", and the Board keeps that card on the step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() (lib/run.sh) and stuckcard() (lib/stuck.sh) read past it (stepline): a landing card is still landing.
-# shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh and lib/stuck.sh
+# stood is marked before "review", and the Board keeps that card on the step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() (lib/runjobs.sh) and stuckcard() (lib/stuck.sh) read past it (stepline): a landing card is still landing.
+# shellcheck disable=SC2034 # STEPLINE: read in lib/runjobs.sh and lib/stuck.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
 # Of a card's lines (a jq array), the one that names its process: the last worktree line, or split judge's start line
 # (splitpid(), lib/slices.sh), with a number pid and a text started; null when none has. The one rule of stuckcard()

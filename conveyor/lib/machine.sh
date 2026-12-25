@@ -126,7 +126,7 @@ machineleft() {
 # The run lock held while loop.json names a loop that is gone (saysloop(), lib/paths.sh): that loop was killed alone (a
 # stop of it, as after an update), and what holds its lock is its cards' processes (forks of it, so still `conveyor.sh
 # serve` or `run`), which go on with no loop over them (issue 2710). Each process that holds the run file open and
-# runs conveyor.sh run or serve is ended with all under it (freeze(), lib/run.sh: TERM, then KILL for one still there
+# runs conveyor.sh run or serve is ended with all under it (freeze(), lib/runjobs.sh: TERM, then KILL for one still there
 # 3 s later, as machinestop() above), and the lock taken on fd 8: one engine runs after it. A process that only tries
 # the lock (health) is none of them. In run() (lib/run.sh), under its start lock, with fd 8 open on the run file and
 # refused; 1 when loop.json names no gone loop, or the lock is still held 10 s later.

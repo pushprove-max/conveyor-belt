@@ -302,7 +302,7 @@ _PANELS_JQ='
     umbrellas: (.umbrellas | if type == "array" then few($r) else null end)} else null end;
   # The Board of one record: the loop as its control record steers it, its two columns (Held and Queue), and the
   # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
-  # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
+  # stays: Stop now leaves the card running (halt() in conveyor/lib/runjobs.sh): it has landed, is filing its follow-ups
   # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown). A card that waits at
   # its land step (the landing turn, room under the cap, a release, its seat'"'"'s CLI) has no done.step (begun(),
   # conveyor/pylib/snapshot/snapbelt.py): halt() stops it. One that has filed the slices of a split has done.step file,

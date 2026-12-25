@@ -62,3 +62,24 @@ issuesstart() { # <loop pid> <running cards>
     exit 1
   fi
 }
+onlyreport() { # <issues> what a run limited by --only will not build by itself, said at its start
+  local issues=${1-}
+  local q w # q goes to jq as a file: as an argument it is over the kernel limit with a few hundred open issues
+  if w=$(ghwait); then
+    echo "conveyor: $w; the dependencies of the listed issues are not checked" >&2; return 0
+  fi
+  q=$(upnext "$issues" '' all) \
+    || { echo "conveyor: the open issues could not be read: the dependencies of the listed issues are not checked" >&2; return 0; }
+  jq -r --argjson only "$ONLY" --slurpfile qs <(printf '%s\n' "$q") --slurpfile cards <(recs) "$DEPS"'$qs[0] as $q |
+    map(.number) as $open | (cycles($cards) | add // []) as $cyc | ($q | INDEX(.number)) as $in | ($cards | map(.issue)) as $taken
+    | ($only[] | select(IN($open[]) | not) | "conveyor: #\(.) is not open: nothing to build"),
+      (.[] | select(.number | IN($only[])) | .number as $n | $in[$n | tostring] as $e
+        | ([needs[] | select(IN($open[]) and (IN($only[]) | not)) | "#\(.)"] + [farneeds[] as $r | select(.far[$r].open != false) | $r]) as $out
+        | (select($out != []) | "conveyor: #\($n) depends on \($out | join(", ")), outside this run: it waits until \(if ($out | length) == 1 then "that issue closes" else "those close" end)"),
+          (select($n | IN($cyc[])) | "conveyor: #\($n) is in a dependency cycle: it will not be picked"),
+          (select($n | IN($taken[]) | not) | if (.parts // []) != [] then "conveyor: #\($n) is a parent: it is not built, " + ([.parts[] | select(.open) | .ref]
+              | if . == [] then "and its parts are all closed: the loop closes it at its next turn" else "its open parts \(join(", ")) are built in its place, and it closes when each is closed or landed" end)
+            elif $e == null then "conveyor: #\($n) is kept off the belt by a label: it will not be picked"
+            elif $e.hold then "conveyor: #\($n) is held: the run waits until it is released"
+            elif $e.rule != null then "conveyor: #\($n) is excluded by the rule \($e.rule): it will not be picked" else empty end))' <<<"$issues"
+}
