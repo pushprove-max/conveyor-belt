@@ -17,7 +17,7 @@ speedretry() {
     echo "conveyor: card $c of issue #$n: $SPEEDWHY"
     jq -cn --arg c "$c" --argjson n "$n" --argjson v "$v" --arg t "$(date -u +%FT%TZ)" '{card: $c, issue: $n, speedcheck: $v, time: $t}' >> "$SPEEDRETRIED" \
       || echo "conveyor: card $c could not be noted in $SPEEDRETRIED as retried" >&2
-  done < <(turncards | jq -rs --argjson now "$SPEEDCHECK" --argjson held "$held" --slurpfile was <(cat "$SPEEDRETRIED" 2>/dev/null) '
+  done < <(turncards history | jq -rs --argjson now "$SPEEDCHECK" --argjson held "$held" --slurpfile was <(cat "$SPEEDRETRIED" 2>/dev/null) '
       ($was | map(.card)) as $d | map(objects | select((.issue | type) == "number" and .issue != 0)) | group_by(.issue)[]
       | map(select(.step | IN("picked", "blocked", "landed", "closed", "pushed"))) | last | select(.step == "blocked")
       | (.speedcheck // (.reason // "" | if startswith("build: the files of the split are not faster: ")

@@ -12,7 +12,7 @@ signinstop() { [ -z "$NOSTART_SIGNIN" ] || locked signinpause "$1: $NOSTART_SIGN
 startonce() { # <issue, or the card id of a main-red fix card or of a card with no GitHub issue>
   local n=$1 s=''; [[ $1 =~ ^[1-9][0-9]*$ ]] || { [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-.*-0$ ]] && n=0 && s=$(stdb ask card "$1" 2>/dev/null | jq -cs '(map(.mainRed? | strings) | first) as $m
     | (map(select(.noIssue? | strings) | .entry? | strings) | first) as $e | if $m then {k: "mainRed", v: $m} elif $e then {k: "entry", v: $e} else empty end' 2>/dev/null) && [ -n "$s" ]; } || return 1
-  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see checkheld(), lib/push.sh).
+  # Subshell resets caught traps before the pipeline runs in bash 5.3 (see pushunpushed(), lib/push.sh).
   ! ( stdb ask issue retried "$n" 2>/dev/null | jq -se --arg c "$1" --argjson s "${s:-null}" --arg tc "$TCRETRY" 'group_by(.card)[] | select(.[0].issue != 0 or .[0].card == $c or ($s != null and any(.[]; .[$s.k]? == $s.v)))
     | .[] | select(.step == "blocked" and (.spent.start | type) == "object" and .retriedWhy != $tc)' ) >/dev/null 2>&1
 }

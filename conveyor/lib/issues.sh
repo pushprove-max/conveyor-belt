@@ -215,7 +215,7 @@ reopened() { # <open issues, a json list>
   # The open list goes in by file, not as an argument: one argument over 128 KiB (a few long bodies) fails to start jq on Linux.
   done < <(jq -rs --arg shut "$SHUT" --slurpfile open <(printf '%s' "$1") '$open[0] as $open | map(select(.step != "push")) | group_by(.issue)[]
     | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and (.step != "closed" or .reason == $shut)))
-    | group_by(.card) | max_by(.[0].time) | select(any(.step == "closed" and .reason == $shut)) | .[0].issue' < <(endedrecs; echo; turncards) 2>/dev/null)
+    | group_by(.card) | max_by(.[0].time) | select(any(.step == "closed" and .reason == $shut)) | .[0].issue' < <(endedrecs; echo; turncards history) 2>/dev/null)
 }
 # At a turn of the loop, outside the lock: an issue of the open list given whose newest card stopped for the owner's
 # yes (to a visible change, YES, or to a lint policy change, LINTYES) is given back with `retry` (under the lock) once its body, as the list has it (relbody(), lib/pick.sh: a released outside issue's counts only the owner's lines), holds more approval lines than
@@ -232,7 +232,7 @@ approved() { # <open issues, a json list>
     | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and .step != "closed"))
     | group_by(.card) | max_by(.[0].time) | map(select(.step == "blocked")) | last | select(. != null) | (.reason // "") as $r
     | ($r | oldown($yes)) as $o | select($o or (($r | startswith($yes) or startswith($lintyes)) and (.kept // "") != ""))
-    | "\(.issue) \(.card) \(if (.kept // "") == "" then "-" else .kept end) \(if $o then "old" else "-" end)"' < <(turncards) 2>/dev/null)
+    | "\(.issue) \(.card) \(if (.kept // "") == "" then "-" else .kept end) \(if $o then "old" else "-" end)"' < <(turncards history) 2>/dev/null)
 }
 # At a turn of the loop, outside the lock: an issue of the open list given whose newest card was blocked by a session
 # or review that never began its work (nostart(): its spent names the seat, CLI, model and account it ran on), or by a
@@ -261,7 +261,7 @@ startagain() { # <open issues, a json list>
     map(select(.step != "push")) | group_by(.issue)[]
     | if .[0].issue == 0 then group_by(.card)[] | select(open) else select((.[0].issue | IN($open[].number)) and open) | group_by(.card) | max_by(.[0].time) end
     | map(select(.step == "blocked")) | last | select(. != null)
-    | select((.spent.start | type) == "object" and (try (.time | fromdate) catch now) + $p <= now) | "\(if .issue == 0 then .card else .issue end)\t\(.spent.start | tojson)"' < <(turncards) 2>/dev/null)
+    | select((.spent.start | type) == "object" and (try (.time | fromdate) catch now) + $p <= now) | "\(if .issue == 0 then .card else .issue end)\t\(.spent.start | tojson)"' < <(turncards history) 2>/dev/null)
 }
 # Under the lock, at `control resume` (the Board's Resume too), as a sign-in failure paused the loop (signinpause()):
 # each issue whose newest card was blocked by a session whose sign-in failed (nostart(): its spent's start has signin) is given back with

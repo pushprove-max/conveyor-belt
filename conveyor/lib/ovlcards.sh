@@ -305,18 +305,11 @@ tcovl() { # add|drop <entry id> <card id, or issue number>
 # record can hold one from before). The lines of the retried cards are read too: a retry
 # (`conveyor.sh retry`) moves a blocked card's lines there. Else the card would wait on it with no end. A line that
 # cannot be taken out, or a retried file that cannot be read, is said in the log, and the next turn tries again.
-ovlended() { # <open issues json> <the card records' lines>
+ovlended() { # <open issues json>
   local e x r
   [ -s "${TACARDS:-}" ] && jq -e 'any(.cards[]?; (.ovlDeps // []) != [])' "$TACARDS" >/dev/null 2>&1 || return 0
-  r=$(stdb ask lines retried) || { echo "conveyor: the retried card records could not be read; the same-file check's Depends on: lines stay this turn" >&2; return 0; }
+  r=$(recordask ovlended <<<"[$(<"$TACARDS"),$1]") || return 1
   while IFS=$'\t' read -r e x; do
     [ -z "$e" ] || tcovl drop "$e" "$x" || echo "conveyor: the same-file check's Depends on: line for $x could not be taken out of card $e; it waits on it" >&2
-  done < <(printf '%s\n%s\n' "$2" "$r" | jq -Rc 'fromjson? | objects' | jq -rn --slurpfile r "$TACARDS" --argjson open "$(jq -c 'map(.number)' <<<"$1" 2>/dev/null || echo null)" '
-    ([inputs | objects] | group_by(.card)) as $g
-    | def over: any(.[]; .step | IN("blocked", "closed")) and all(.[]; .step != "landed");
-    $r[0].cards[]? | objects | select(.id | strings) | .id as $e | (.ovlDeps // [] | arrays)[] as $x
-    | select(if ($x | type) == "string" then any($g[]; .[0].card == $x and over)
-      elif ($x | type) == "number" then $x == .parent or ($open != null and ($open | index([$x])) == null) or ([$g[] | select(.[0].issue == $x)] | max_by(.[0].time) // null | . != null and over)
-      else false end)
-    | "\($e)\t\($x)"' 2>/dev/null)
+  done <<<"$r"
 }

@@ -44,6 +44,17 @@ t_pushblockedpick() {
   [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "blocked pick held the push"
 }
 
+# A bad line after turnopen used to stop the worker before the loop could check again.
+t_pushbadrecord() {
+  workerfixture
+  # shellcheck disable=SC2016 # evaluated by serveeng
+  workerturn 'pickstandin() {
+    echo broken >> "$STATE" && stubland 1 && ev_wait pushed 5 || exit 3
+  }'
+  jq -se 'map(.record) == ["broken"]' "$ST/quarantined.jsonl" || fail "worker did not set aside the bad line"
+  [ "$(cat "$STUB/pushcalls")" = c1 ] || fail "bad line stopped the owed push"
+}
+
 # Two landings during a push must start just one more push after the first ends.
 t_pushmidbusy() {
   workerfixture

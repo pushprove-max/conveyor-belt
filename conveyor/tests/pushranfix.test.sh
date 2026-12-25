@@ -14,6 +14,37 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/sigurg.sh"
 
+# A finite run reported success when its final owed question failed.
+t_runpushedfailed() {
+  setup '[]'
+  fx_in 'ctl() { echo "{}"; }
+    unset CONVEYOR_STDB_DIRECT
+    CONVEYOR_STDB_SOCK=$T/$CASE/missing
+    if runpushed; then exit 1; fi'
+  [ "$RC" = 0 ] && grep -q "failed to answer owed" "$T/$CASE/run.out" \
+    || fail "the finite run did not report a failed push query: $(cat "$T/$CASE/run.out")"
+}
+
+# A failed owed question cleared the waiting push, including on a recheck after a fetch.
+t_pushowedfailed() {
+  setup '[]'
+  fx_in 'cd "$R" || exit 1
+    nopack="" new="" pusher="" heldn=0
+    owed="c1 1 $(git rev-parse HEAD)"
+    pushheld waiting || exit 2
+    ctl() { echo "{}"; }
+    atorigin() { return 1; }
+    pushbatch() { return 1; }
+    tried=$owed triedat=$SECONDS PUSH_RETRY=600
+    recordask() { [ "$available" = yes ] || return 2; echo "$tried"; }
+    pushfillturn() { available=no; }
+    for available in no yes; do
+      if pushturn; then exit 3; fi
+      [ "$available" = no ] && [ "$(jq -r .held "$PUSHWAIT")" = waiting ] || exit 4
+    done'
+  [ "$RC" = 0 ] || fail "pushturn lost the hold or accepted a failed owed query (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A failed history read used to leave pushlast without a reason for holding the push.
 t_pushreadreason() {
   setup '[]'
@@ -125,14 +156,13 @@ t_pushtestsexcerpt() {
 }
 
 # Bug it catches (#3912): in bash 5.3, a caught signal (the loop's URG trap) arriving during setup of a bare pipeline
-# leaves the loop waiting on cmd1 (turncards 2>/dev/null in checkheld()) with the read end still open, so cmd1 blocks
-# on a full 64 KiB pipe and cmd2 never starts. Wrapping the pipeline in a subshell resets caught traps before bash sets
-# up the pipe, so pushturn() finishes with > 64 KiB of card records and still counts wakes.
+# can leave the loop waiting on a writer with a full pipe before the reader starts. The push checks must finish
+# with > 64 KiB of card records and still count wakes.
 t_pushcheckheldsigurg() {
   local pad i rc n
   pushfix false
   printf -v pad '%0300d' 0
-  # Add valid picked lines so turncards exceeds the 64 KiB Linux pipe buffer.
+  # Add valid picked lines so the records exceed the 64 KiB Linux pipe buffer.
   for i in $(seq 1 650); do
     printf '{"card":"pad-%d","issue":%d,"step":"picked","time":"2026-11-18T09:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","repo":"r","title":"%s"}\n' "$i" "$((1000 + i))" "$pad"
   done >> "$ST/cards.jsonl"

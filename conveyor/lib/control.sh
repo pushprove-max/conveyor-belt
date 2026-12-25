@@ -2979,7 +2979,7 @@ nowrefuse() { # <control record> <issue | card id>
         elif .before then "is a visible change that waits for the owner'"'"'s yes"
         else empty end' <<<"$o") || return 1
     # Left out of the queue with no rule: a card of it (live, or in the ended list: endedrecs()), else a label.
-    [ "$x" != - ] || x=$({ endedrecs && turncards; } | jq -Rrn --argjson n "$2" '[inputs | fromjson? | objects | select(.issue == $n) | .card | strings] | unique
+    [ "$x" != - ] || x=$({ endedrecs && turncards history; } | jq -Rrn --argjson n "$2" '[inputs | fromjson? | objects | select(.issue == $n) | .card | strings] | unique
         | if . == [] then "is kept off the belt by a label" else "already has a card (\(join(", "))), so the pick does not take it again" end') \
       || { echo "conveyor: control now: cannot read the card records, so why the queue leaves #$2 out is not known; nothing changed" >&2; return 1; }
   fi
@@ -3034,7 +3034,7 @@ nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's
   local n
   [[ $1 == *'"now":['[1-9]* || $1 == *'"now":["'* ]] && [ "$3" -gt 0 ] || return 1
   [ "$2" -ge "$3" ] || return 0
-  n=$(turncards | jq -Rn --arg own "${4:-}" '($own | [splits("\n") | select(. != "")]) as $o
+  n=$(turncards history | jq -Rn --arg own "${4:-}" '($own | [splits("\n") | select(. != "")]) as $o
     | [inputs | fromjson? | objects | select(.step == "picked" and .beyond == "control now" and (.card | IN($o[]))) | .card] | unique | length') || return 1
   [ "$n" -lt "$NOWMAX" ]
 }
@@ -3130,7 +3130,7 @@ splitholds() { # <control record> <issue>...
   local d cs x
   d=$(jq -c '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]))]' --args "${@:2}" <<<"$1") || return 1
   [ "$d" != '[]' ] || return 0
-  cs=$(endedrecs && echo && turncards) || { echo "conveyor: cannot read the card records, so whether a split holds the issues is not known; nothing changed" >&2; return 1; }
+  cs=$(endedrecs && echo && turncards history) || { echo "conveyor: cannot read the card records, so whether a split holds the issues is not known; nothing changed" >&2; return 1; }
   [[ $cs == *'"split"'* ]] || return 0
   x=$(jq -Rrn --argjson d "$d" 'reduce (inputs | fromjson? | objects | select(.step == "split" and (.issue | IN($d[])))) as $l ({}; .[$l.issue | tostring] = $l)
     | .[] | if (.split | type) != "object" or any(.split.filed, .split.cards; . != null and type != "array")

@@ -68,14 +68,13 @@ LANEPLAN='def laneplan($lanes; $lend; $cap; $held; $queued):
 # end: one that lands too, though offcap() (lib/run.sh) leaves it out of the count, as a landing that fails sends it
 # back to work (caphold(), lib/cardland.sh) with that lane. A card with no lane holds none: one picked past the cap, or before lanes. Fails when the card records cannot be read.
 lanestaken() { # <the loop's own cards in progress, "<pid> <card>" one a line>
-  local p c r on=()
+  local p c on=()
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     on+=("$c")
   done <<<"$1"
   [ ${#on[@]} != 0 ] || { echo '[]'; return 0; }
-  r=$(turncards) || return 1
-  jq -sc --args '[.[] | objects | select(.step == "picked" and (.card | IN($ARGS.positional[]))) | .lane | numbers] | unique' "${on[@]}" <<<"$r"
+  recordask lanestaken "${on[@]}" </dev/null
 }
 # Under the lock (pick()), in two passes. lanejq <control record> <held> null: the plan with the queue not read yet:
 # while every free lane is open, its of is the lane of each kind (the first free lane), and narrow is false; with a free
@@ -226,7 +225,7 @@ laneovl() { # <control record> <held> <open issues json> <retried or ""> <count>
 # (atorigin(), lib/push.sh: pushed by hand) is left out: redpick() drops it and starts no card.
 redqueued() {
   local r e s at=()
-  [ -s "${MAINRED:-}" ] && r=$(jq -c --slurpfile s <(turncards) "$REDTITLE"'[$s[].card] as $on
+  [ -s "${MAINRED:-}" ] && r=$(jq -c --slurpfile s <(turncards history) "$REDTITLE"'[$s[].card] as $on
     | [.reds[]? | select((.cases // []) != [] or .push != null or .post != null) | select(.card == null or (.card | IN($on[]) | not))
       | {title: redtitle, sha, card, pushonly: ((.cases // []) == [] and .post == null)}]' "$MAINRED" 2>/dev/null) \
     || { echo '[]'; return 0; }

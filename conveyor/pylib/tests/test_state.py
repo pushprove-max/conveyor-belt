@@ -586,6 +586,67 @@ class Daemon(Folder):
                 f.write(old)
             self.assertEqual(self.rpc(*self.call_of(source, "c1", module=b"records")), (0, old, ""))
 
+    def test_record_server_turn(self):
+        """An ended card must not occupy a slot or demand a pick. A split and an adopted card can still do both."""
+        daemon.start()
+        split = next(x for x in GOOD if x["step"] == "split")
+        paid = line("build", repo="r", time="2026-11-01T00:00:00Z", model="claude-opus-5-5",
+                    usage={"input": 0, "write": 0, "write1h": 0, "read": 0, "output": 50000})
+        rows = [
+            line("picked", lane=2), line("worktree", pid=21, started="old"),
+            line("picked", card="blocked", issue=2, lane=1), line("blocked", card="blocked", issue=2),
+            line("picked", card="split", issue=3, lane=3),
+            line("start", card="split", issue=3, of="split", pid=31, started="then"),
+            dict(split, card="split", issue=3),
+            line("worktree", card="filing", issue=4, pid=41, started="past"),
+            line("landed", card="filing", issue=4, sha="aaa", filing=True),
+            line("picked", card="done", issue=5), line("landed", card="done", issue=5, sha="bbb"),
+            line("push", card="done", sha="bbb"), line("push", "fail", card="filing", kind="check",
+                                                       sha="bbb", reason="ran all: test"),
+            line("worktree", pid=22, started="adopted"), paid, line("start", of="test"),
+        ]
+        os.mkdir(os.path.join(self.folder, "archive"))
+        for name, records in (("cards.jsonl", rows), ("archive/ended.jsonl", [line("closed", card="archive")]),
+                              ("retried.jsonl", [dict(paid, card="old", issue=6), line("blocked", card="old", issue=6)])):
+            with open(os.path.join(self.folder, name), "w") as f:
+                for row in records:
+                    print(state.dumps(row), file=f)
+
+        def ask(q, *args, data=None):
+            payload = None if data is None else json.dumps(data).encode()
+            rc, out, err = self.rpc(*self.call_of(q, *args, module=b"records", data=payload))
+            self.assertEqual((rc, err), (0, ""), q + ": " + err)
+            return out.splitlines()
+
+        live = {"c1": {"waits": {"on": "r-7"}, "mainWait": {"cases": ["x"]}},
+                "blocked": {"waits": {"on": "r-9"}}, "split": {"waits": {"on": "done"}}}
+        reds = [{"card": "c1", "sha": "busy"}, {"card": "archive", "sha": "past", "cases": [{"case": "x"}]},
+                {"sha": "other", "cases": [{"case": "y"}]}, {"sha": "fix", "cases": [{"case": "x"}]}]
+        entries = {"cards": [{"id": "wait", "ovlDeps": ["done", "blocked", "old", 1, 2, 3, 8]}]}
+        cases = [
+            ("revive", (), None, ["c1\t1\t22\tadopted\ttest\tfalse", "split\t3\t31\tthen\tsplit\ttrue"]),
+            ("revivefiling", (), None, ["filing\t4\t41\tpast"]),
+            ("filingopen", ("filing",), None, ["true"]),
+            ("cardsother", (), None, ["c1\t1\t22\tadopted", "split\t3\t31\tthen"]),
+            ("lanestaken", ("split", "c1"), None, ["[2,3]"]),
+            ("owed", (), None, ["done 5 bbb"]),
+            ("checkheld", ("bbb", "ran ", "all: ", "true", "true"), None, ["true"]),
+            ("checkheld", ("bbb", "ran ", "all: ", "true", "false"), None, ["false"]),
+            ("urgent", ("null",), live, ["[7]"]),
+            ("urgent", ("[9]",), live, []),
+            ("redfix", ("c1",), [{"reds": reds}, live], ["fix"]),
+            ("ovlended", (), [entries, [{"number": i} for i in (1, 2, 3)]],
+             ["wait\tblocked", "wait\told", "wait\t2", "wait\t8"]),
+        ]
+        for q, args, data, expected in cases:
+            with self.subTest(question=q, args=args):
+                self.assertEqual(ask(q, *args, data=data), expected)
+        opened = [json.loads(x) for x in ask("turncards")]
+        self.assertEqual([(x["card"], x["step"], x.get("of"), x["pid"]) for x in opened],
+                         [("c1", "start", "test", 22), ("split", "split", None, 31)])
+        spend, = ask("dayspent", "r", "1793491200", "1793577600", data={})
+        self.assertEqual(json.loads(spend), {"usd": 2, "unpriced": 0})
+
     def test_refuses_a_module_it_does_not_serve(self):
         """Bug caught: a call that names a module no card has added yet (or an empty name) runs as a state call, or
         hangs; the daemon refuses it with 2 at its 'M' frame, before it reads one more, names the module and the ones
