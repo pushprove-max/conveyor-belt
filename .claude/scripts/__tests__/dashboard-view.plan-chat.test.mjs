@@ -466,8 +466,9 @@ test('a plan whose start event has sharedAccount says under the planner that it 
   };
   await open(shared.id);
   assert.equal(line() && line().textContent, 'This plan spends the same Claude usage limit as the cards.', 'the listed sharedAccount shows after a reload');
-  // The planner's chip is in the stepper's head: the line is the first under it.
-  assert.ok(!line().previousElementSibling && line().parentElement.previousElementSibling.classList.contains('plan-tools'), 'the line is under the planner');
+  // The planner is in the subbar above the canvas, with the usage line first in the work area.
+  assert.ok($(w, '.plan-studio > .subbar .inline-seat-bar'), 'the header shows the planner');
+  assert.equal($(w, '.plan-studio > .subbar + .plan-canvas > .onboard-work > :first-child'), line(), 'the line is under the planner');
   await open(PLAN.id);
   assert.ok(!line(), 'a plan the list gives no sharedAccount shows no line');
   w.logReply = { events: [{ run: 2, kind: 'start', cli: 'claude', sharedAccount: true }], cursor: 3, more: false };
