@@ -421,7 +421,7 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     debug:*) shift; tadebug "$@"; return ;;
     pattern-scan:*) shift; patternscan "$@"; return ;; # lib/patternscan.sh: the Tests seat (taseat()) unless --model
     judge:2 | explain:2 | suite-plan:*) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction ssot-audit stop <id> | testaction stop <id>" >&2; return 2 ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction ssot-audit stop <id> | testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] | testaction fallback-audit stop <id> | testaction stop <id>" >&2; return 2 ;;
   esac
   local how=$1 f=${2:-} cli model effort id out sha
   taseat || return # lib/testdebug.sh

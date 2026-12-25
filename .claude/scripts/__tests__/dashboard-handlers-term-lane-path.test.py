@@ -106,18 +106,39 @@ class TerminalLaneLoginPathTests(unittest.TestCase):
 
         self.addCleanup(cleanup)
 
-    def _enroll_and_unlock(self):
+    def _write_host(self):
         short_host = socket.gethostname().split('.')[0]
         dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
             'host': short_host,
             'main': os.path.join(dh.M, 'api'),
             'records': [{'repo': 'api', 'main': os.path.join(dh.M, 'api')}],
         }))
+
+    def _enroll_and_unlock(self):
+        self._write_host()
         _, jar = dh.login()
         owner = dh.get('/me', jar).json()['user']
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', owner]))
         self.assertEqual(dh.call('POST', '/api/terms/unlock', {}, dh.page(), jar, jar).status, 200)
         return jar
+
+    def test_fast_check_failure_reaches_terminal_without_starting_cli(self):
+        import dashboard_server_term_lane as lane
+
+        _, wt, _ = _init_repo_with_lanes(dh.M, 'api')
+        self._write_host()
+        engine = os.path.join(dh.M, 'check.sh')
+        dh.write(engine, 'echo "Fast self-check list failed: cannot list" >&2\nexit 1\n')
+        # stub: any CLI output means the failed check allowed the terminal to start.
+        dh.write(os.path.join(dh.BIN, 'codex'), '#!/bin/sh\necho started\n', mode=0o755)
+        with mock.patch.object(lane._term_foreman, '_term_foreman_script', return_value=engine), \
+                mock.patch.object(lane._term, '_term_create_session') as launch:
+            lane.term_create_lane_fast('api', 'codex', 'owner')
+        result = subprocess.run(['sh', '-c', launch.call_args.kwargs['command']], cwd=wt, input='\n',
+                                capture_output=True, text=True, check=False, env=dict(os.environ, PATH=dh.BIN + ':/usr/bin:/bin'))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Fast self-check list failed: cannot list', result.stderr)
+        self.assertNotIn('started', result.stdout)
 
     def test_fast_and_research_lanes_resolve_login_zsh_path_with_engine_bin_first(self):
         # Bug (#3880): Fast lane and Research lane CLI commands ran under non-login `sh -c`, omitting login profile
@@ -162,7 +183,8 @@ class TerminalLaneLoginPathTests(unittest.TestCase):
         dh.write(os.path.join(login_bin, 'codex'), probe_body, mode=0o755)
         dh.write(os.path.join(login_bin, 'orca'), '#!/bin/sh\nexit 0\n', mode=0o755)
         fake_conv = os.path.join(base, 'conveyor.sh')
-        dh.write(fake_conv, probe_body, mode=0o755)
+        checks = os.path.join(base, 'checks')
+        dh.write(fake_conv, f'if [ "$2" = fast ]; then echo "$*" >> "{checks}"; exit 0; fi\n' + probe_body, mode=0o755)
 
         server_env = {
             'PATH': '/usr/bin:/bin',
@@ -177,6 +199,8 @@ class TerminalLaneLoginPathTests(unittest.TestCase):
         rfd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
         self.addCleanup(os.close, rfd)
         for body in (
+            # The next start must use the same login PATH and run the check again.
+            {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex'},
             {'kind': 'lane-fast', 'repo': 'api', 'cli': 'codex'},
             {'kind': 'lane-research', 'repo': 'api', 'cli': 'codex'},
         ):
@@ -196,6 +220,7 @@ class TerminalLaneLoginPathTests(unittest.TestCase):
             self.assertEqual(kv.get('CV_CMD'), '<unset>', f'{body}: __cv_cmd leaked into CLI env')
             self.assertEqual(kv.get('MAIN'), api_real, f'{body}: CONVEYOR_MAIN mismatch')
             self.assertEqual(kv.get('CARD'), '<unset>', f'{body}: CONVEYOR_CARD not unset')
+        self.assertEqual(dh.lines(checks), ['lane fast check --cli codex'] * 2)
 
     def _make_fake_bash_fixture(self):
         base = tempfile.mkdtemp(prefix='ctl-lane-bash.')

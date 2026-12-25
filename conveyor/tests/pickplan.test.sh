@@ -538,12 +538,12 @@ t_pickplanpause() {
 # (`Release fix: 1.1.0`), #22 and cO (`Release fix: 1.0.0`, another version's), #5 and cP (no such line) and cH (a
 # land-branch card with `Release fix: 1.1.0`). The dry pick (`pick --dry`) names #21, as the pick takes it. The paused
 # turn asks for the open issues (turnask(), lib/run.sh, in run()'s variables as t_redfixarchived sets them, PPTURN;
-# asked() gives the stub's list), and its picks take cX, then #21, then nothing. Both lanes start main-red fixes, lend
+# ISSUES holds the stub's list), and its picks take cX, then #21, then nothing. Both lanes start main-red fixes, lend
 # on, and a main-red fix is ready: the pause starts no main-red fix, so no lane is kept for one (lanequeue(), and the
 # same-file check, overlap()), and the free lane lends itself to the release's fix cards. With cB (#9) in flight on
 # lane 1, the turn's own pick (turnpick()) has the check judge #21: one that kept lane 2 for a main-red fix judged
 # nothing, and the pick then started #21 unjudged.
-PPTURN='asked() { cat "$STUB/issues.json"; }
+PPTURN='cp "$STUB/issues.json" "$ISSUES"
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 cap=2 left=5 pct="" now=paused inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
     '
 ppfixes() { # the fixture above: release 1.1.0 failed, the belt paused

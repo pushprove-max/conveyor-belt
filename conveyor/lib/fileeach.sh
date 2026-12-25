@@ -153,6 +153,8 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     # The file's own process: its trap makes its stop mark (st), ends its clock (c: fe_clock) and the file's group when the run is ended, before the file's run has begun too.
     # shellcheck disable=SC2030,SC2031 # p and c are the subshell's own
     ( p='' c='' st=${TMPDIR:-/tmp}/conveyor-stop.$BASHPID; wf=${TMPDIR:-/tmp}/conveyor-slotwait.$BASHPID; trap '[ -z "$c" ] || kill "$c" 2>/dev/null; [ -z "$p" ] || { : > "$st"; kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -f "$st"; }; [ ! -e "$wf" ] || rm -f "$wf"; exit 143' TERM
+      # The runner reads its own slot timer after it switches TMPDIR. Keep it in the traced run's private /tmp folder.
+      [ -z "$pd" ] || wf=$pd/conveyor-slotwait.$BASHPID
       [ ! -e "$st" ] || rm -f "$st"; [ ! -e "$wf" ] || rm -f "$wf"; [ -z "$sl" ] || { exec > "$o/$i" 2>&1; slot_mine; }
       tf=$(mktemp "${TMPDIR:-/tmp}/conveyor-times.XXXXXXXX") || exit 1
       trap 'rm -f "$tf"' EXIT
@@ -225,12 +227,14 @@ fe_finish() {
 # Prepare the traced command environment for fileeach(): isolated HOME and PATH, machine XDG_* dirs, and existing
 # ~/.cargo and ~/.rustup preserved in CARGO_HOME and RUSTUP_HOME when unset.
 fe_traceenv() {
+  local node
   pd=$(mktemp -d /tmp/conveyor-path.XXXXXXXX) && he=$(fe_tracepath "$pd" "$PATH") \
     || { echo "conveyor: the test run's PATH folder ${pd:-in /tmp} cannot be made" >&2; [ -z "$pd" ] || rm -rf "$pd"; exit 1; }
   # shellcheck source=/dev/null
   [ -z "${CONVEYOR_TEST_SLOTS:-}" ] || sd=$(. "$CONVEYOR_TEST_SLOTS" && slot_pool > /dev/null 2>&1 && echo "$SLOT_DIR/shares") || sd=''
   [ -n "${CARGO_HOME:-}" ] || [ ! -d "${HOME:-}/.cargo" ] || printf -v ce ' CARGO_HOME=%q' "$HOME/.cargo"
   [ -n "${RUSTUP_HOME:-}" ] || [ ! -d "${HOME:-}/.rustup" ] || printf -v ce '%s RUSTUP_HOME=%q' "$ce" "$HOME/.rustup"
+  if node=$(type -P node); then printf -v ce '%s CONVEYOR_DEPS_NODE=%q' "$ce" "$node"; fi
   printf -v he 'HOME=%q XDG_CONFIG_HOME=%q XDG_CACHE_HOME=%q XDG_DATA_HOME=%q PATH=%q CONVEYOR_TEST_SHARES=%q%s' "$pd.home" "${XDG_CONFIG_HOME:-$HOME/.config}" \
     "${XDG_CACHE_HOME:-$HOME/.cache}" "${XDG_DATA_HOME:-$HOME/.local/share}" "$he" "$sd" "$ce"
   fc='export LD_PRELOAD="$CONVEYOR_DEPS_LIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$CONVEYOR_DEPS_DIR/${CONVEYOR_TEST_FILE//\//:}" '$he'; unset CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB; '$fc

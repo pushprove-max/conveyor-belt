@@ -33,10 +33,10 @@ FIX_RE = re.compile(r'^(CONSOLIDATE|EXTRACT)(?:\s*,\s*(LINT-GUARD))?$')
 PAIR_ID_RE = sa.PAIR_ID_RE
 
 
-def _parse_skip(text):
+def _parse_skip(text, pair_re=PAIR_ID_RE):
     pid, _, reason = text.partition('|')
     pid, reason = _unquote_val(pid), reason.strip()
-    if not PAIR_ID_RE.fullmatch(pid) or not reason or any(c in reason for c in '\r\x00'):
+    if not pair_re.fullmatch(pid) or not reason or any(c in reason for c in '\r\x00'):
         raise ValueError('expected <pairId> | <one-line reason>')
     return {'pairId': pid, 'why': reason}
 
@@ -75,13 +75,13 @@ def _candidate_locations(cand):
         raise ValueError(f'dossier candidate {cand.get("id")} has invalid location {i}: {loc!r}')
 
 
-def _load_dossier_pairs(dossier_path, sha):
+def _load_dossier_pairs(dossier_path, sha, spec=SPEC):
     with open(dossier_path, encoding='utf-8') as fh:
         dossier = json.load(fh)
     if not isinstance(dossier, dict) or not isinstance(dossier.get('candidates'), list):
-        raise TypeError(f'dossier {dossier_path} is not a valid SSOT dossier')
+        raise TypeError(f'dossier {dossier_path} is not a valid {spec.name} dossier')
     dossier_sha = dossier.get('sha')
-    if isinstance(dossier_sha, str) and dossier_sha != sha:
+    if dossier_sha != sha:
         raise ValueError(f'pinned sha {sha} does not match dossier sha {dossier_sha}')
     pair_meta = {}
     for cand in dossier['candidates']:
@@ -90,7 +90,7 @@ def _load_dossier_pairs(dossier_path, sha):
         meta = {'groupId': cand.get('id'), 'detectorKind': cand.get('kind'), 'key': cand.get('key'),
                 'locations': list(_candidate_locations(cand)), 'evidenceFingerprint': cand.get('evidenceFingerprint')}
         for pid in cand['pairIds']:
-            if not isinstance(pid, str) or not PAIR_ID_RE.fullmatch(pid):
+            if not isinstance(pid, str) or not spec.pair_id_re.fullmatch(pid):
                 raise ValueError(f'invalid dossier pairId: {pid!r}')
             pair_meta.setdefault(pid, meta)
     return pair_meta
@@ -100,7 +100,7 @@ def _overlaps(a, b):
     return a['path'] == b['path'] and a['startLine'] <= b['endLine'] and b['startLine'] <= a['endLine']
 
 
-def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs):
+def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs, spec=SPEC, bind=None):
     pid = f['pairId']
     if pid not in pair_meta:
         return f'FINDING {pid} is not a candidate pairId of the dossier'
@@ -108,19 +108,24 @@ def _gate_finding(f, pair_meta, dismissed, seen, entries, blobs):
         return f'FINDING {pid} was dismissed by the owner'
     if pid in seen:
         return f'a second FINDING for {pid}'
-    cn, cp = f['canonical'], f['copy']
-    if _overlaps(cn, cp):
+    cn, cp = f[spec.primary.lower()], f.get(spec.secondary.lower())
+    if cp and _overlaps(cn, cp):
         return (f'FINDING {pid} has overlapping spans in {cn["path"]}: '
                 f'{cn["startLine"]}-{cn["endLine"]} overlaps {cp["startLine"]}-{cp["endLine"]}')
-    err_c, prod_c = _verify_quote('canonical', cn, entries, blobs)
-    if err_c:
-        return f'FINDING {pid}: {err_c}'
-    err_k, prod_k = _verify_quote('copy', cp, entries, blobs)
-    if err_k:
-        return f'FINDING {pid}: {err_k}'
-    if not (prod_c or prod_k):
-        return f'FINDING {pid}: neither canonical nor copy is a production file'
-    locations = pair_meta[pid]['locations']
+    production = False
+    for label in spec.labels:
+        key = label.lower()
+        if key in f:
+            err, prod = _verify_quote(key, f[key], entries, blobs)
+            if err:
+                return f'FINDING {pid}: {err}'
+            production |= prod
+    if not production:
+        return f'FINDING {pid}: no production file in quoted spans'
+    return (bind or _bind_ssot)(pid, cn, cp, pair_meta[pid]['locations'])
+
+
+def _bind_ssot(pid, cn, cp, locations):
     if not any(_overlaps(cn, loc) for loc in locations):
         return f'FINDING {pid}: canonical quote does not overlap a candidate location'
     if not any(_overlaps(cp, loc) or re.search(rf'(?<!\w){re.escape(loc["symbol"])}(?!\w)', cp['quote'])
@@ -160,16 +165,16 @@ def _link_cards(kept_findings, kept_by_pair, raw_cards, skipped):
     return final_findings, kept_cards
 
 
-def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv=''):
+def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='', *, spec=SPEC, bind=None):
     """Parse judge text and enforce all hard proof gates against pinned-SHA Git blobs."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
-    pair_meta = _load_dossier_pairs(dossier_path, sha)
+    pair_meta = _load_dossier_pairs(dossier_path, sha, spec)
     dismissed = {x.strip() for x in dismissed_csv.split(',') if x.strip()}
     with open(text_path, 'rb') as fh:
         raw_text = fh.read().decode('utf-8', 'replace')
     lines = raw_text[:-1].split('\n') if raw_text.endswith('\n') else (raw_text.split('\n') if raw_text else [])
-    raw_findings, raw_cards, skipped = _parse_blocks(lines)
+    raw_findings, raw_cards, skipped = auditcommon._parse_blocks(lines, spec)
     seen = dismissed | {f['pairId'] for f in raw_findings}
     for item in skipped:
         if 'pairId' not in item:
@@ -186,11 +191,11 @@ def check_judge_output(repo, sha_ref, dossier_path, text_path, dismissed_csv='')
             item.update(pairId=pid, fingerprint=fp)
             seen.add(pid)
 
-    paths = {loc['path'] for f in raw_findings for loc in (f['canonical'], f['copy'])}
+    paths = {f[label.lower()]['path'] for f in raw_findings for label in spec.labels if label.lower() in f}
     entries, blobs = _load_pinned_blobs(root, sha, paths)
     kept_by_pair, kept_findings = {}, []
     for f in raw_findings:
-        why = _gate_finding(f, pair_meta, dismissed, kept_by_pair, entries, blobs)
+        why = _gate_finding(f, pair_meta, dismissed, kept_by_pair, entries, blobs, spec, bind)
         if why:
             skipped.append({'line': f['line'], 'why': why})
             continue

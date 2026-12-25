@@ -245,6 +245,29 @@ t_cardspinerefit() {
   fx_in "listcmd \"$FXWT\" && mkdir -p \"$FXWT.testlog\" && runfiles \"$FXWT\" && printf '%s\n' \"\$TEST_FILES\" > \"$T/$CASE/files\""
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/files")" = s1.test.sh ] || fail "test.changed took the Spine file off the run, or kept the own file it took off before: $(cat "$T/$CASE/files" "$T/$CASE/run.out" 2>&1)"
 }
+# A same-main fix restarted an unaffected Spine file and let test.changed skip an own file with no saved pass.
+t_cardspinefixpass() {
+  spinefx '["s1.test.sh", "s2.test.sh"]'
+  tune '.test.cache = "manifest" | .test.changed = "x" | .test.command = ": > \"$CONVEYOR_TEST_LIST\""'
+  # Stand in for the tracer only. The own file has no manifest and only s2 reads the fix.
+  printf '%s\n' 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/starts"' \
+    'case $CONVEYOR_TEST_FILE in' \
+    '  s1.test.sh) echo "F s1.test.sh" > "$CONVEYOR_DEPS_OUT" ;;' \
+    '  s2.test.sh) printf "F s2.test.sh\nF a.txt\n" > "$CONVEYOR_DEPS_OUT" ;;' \
+    'esac' > "$STUB/test-cmd"
+  # Only two Test steps exercise the saved list, the staged fix and the files actually started.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
+    cachedeps() { echo "$STUB/tracer.so"; }
+    tests "$FXWT" || exit 1
+    : > "$STUB/starts"
+    echo fix >> "$FXWT/a.txt" && git -C "$FXWT" add a.txt || exit 1
+    tests "$FXWT" || exit 1
+    testrec "$FXWT" 0 0 > "$STUB/record"'
+  [ "$RC" = 0 ] && [ "$(sort "$STUB/starts" | paste -sd,)" = o.test.sh,s2.test.sh ] &&
+    jq -e --arg sha "$(git -C "$FXWT" rev-parse HEAD)" 'any(.why["s1.test.sh"][]; startswith("kept from the run at \($sha):"))' "$STUB/record" >/dev/null ||
+    fail "wrong files or missing kept run after a fix: $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/record" "$FXWT.test" 2>&1)"
+}
 # Bug it catches: the Spine narrowed release-prep's list of its draft's tests (reltests()): the file the links give
 # docs/releases/1.1.0.md must still run, and no Spine file. The run of each file is stubbed (pushfile): this case reads
 # the list, not a test's result.

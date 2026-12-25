@@ -284,12 +284,17 @@ tc_check() { # <worktree> <test file>
 # (<key>-<digest>), empty when it kept none.
 # shellcheck disable=SC2034 # TC_STORED is read by fullstore() (lib/fullcache.sh)
 tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
-  local dir=${ST:?}/testcache/v1 l h k
+  local dir=${ST:?}/testcache/v1 l h k first
   TC_STORED=''
   [ "$4" = 0 ] || return 0
   cachedeps > /dev/null || return 0
   l=$(tc_lines "$3") || return 1
-  ! grep -q '^X ' <<<"$l" || return 0
+  if [[ $'\n'$l == *$'\nX '* ]]; then
+    # tc_lines sorts for the digest. Report the first outside read in the run's order.
+    first=$(grep -m1 '^X ' "$3") || return 1
+    printf 'conveyor: the test cache did not keep %s. It read or looked for %s\n' "$2" "${first#X }" | tee -a "$1.test" >&2
+    return
+  fi
   h=$(tc_digest "$1" "$2" "$3") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
   printf '%s\n' "$l" > "$dir/.$k-$h.$$" && mv -f "$dir/.$k-$h.$$" "$dir/$k-$h" || { rm -f "$dir/.$k-$h.$$"; return 1; }
   TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir"

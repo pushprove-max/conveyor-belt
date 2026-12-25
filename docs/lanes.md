@@ -10,6 +10,13 @@ Existing Fast and Research lanes get web access on start. An older command that 
 can need one restart in the Research lane.
 
 - **Fast lane**, the owner's own worktree for a change made by hand. `conveyor.sh lane fast create` makes it.
+  Add `--cli claude`, `--cli codex`, `--cli opencode` or `--cli antigravity` to check that CLI and its hooks.
+  On creation and each time you open the terminal on the Board, Conveyor checks the shell in the worktree.
+  It lists the folder, searches for text, then writes, changes and deletes a new file. It runs `git status`
+  and makes a commit object without moving a branch. It checks that Git refuses a push. When you choose a CLI,
+  its hooks must allow the work and refuse a push. Conveyor checks the model and route for `lane fast review`
+  and asks the reviewer CLI for its version. It calls no model. If a step fails or times out, Conveyor
+  shows the step and the reason and stops before the session starts.
   Git can read from remotes over HTTPS, SSH and `git://`. The lane never pushes. Codex can use the network in Auto mode.
   `lane fast review` previews its change with the card reviewer. `lane fast land` lands it as one
   card, reviewed and tested as any card is. `lane fast reset` sets the lane to main once that card has landed. Only the

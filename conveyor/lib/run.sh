@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
+. "${BASH_SOURCE[0]%/*}/issuereader.sh" || return 1
 # Up to the cap in force of cards at once, each launched and waited on here: no panes, no relay, no watcher. Nothing to
 # pick does not end the run while a card is in flight: that card may land on a NO-GO and so make its follow-ups
-# pickable. The loop asks again each time a card ends, and stops only when a pick finds nothing and no card was running
-# when that pick began. The running cards are counted before the pick, not after it: a card that lands while the pick is
-# asking, or just after, is then still followed by one more pick, which sees its follow-ups. While a builder slot is
+# pickable. A young saved list can start work immediately. An empty pick ends a run only on a read begun after
+# the run started and its last card ended, so the reader can see that card's follow-ups. While a builder slot is
 # free it also asks at least every POLL seconds, so an issue given back by `retry` is taken without a restart and
 # without waiting for a card to end. A retried card does not count toward max-cards: once the run has used them up it
-# still picks, but retried issues only. A pick that fails while cards are in flight does not end the run under them (gh
-# is asked far more often now): it is asked again at the next turn. A run limited by --only builds every issue of its
+# still picks, but retried issues only. A pick that fails while cards are in flight does not end the run under them.
+# The next turn tries again. A run limited by --only builds every issue of its
 # list, however many cards that takes: max-cards is then how many build at once in it (never more than the cap in
 # force), not how many it starts. It goes on while an issue of the list waits on a dependency or is held (pick says
 # `wait`) and ends once nothing of the list is left to pick or waiting: each one has landed, closed or blocked, or will
@@ -42,11 +42,11 @@ halt() { # <pid> <card> lines
   done
 }
 onlyreport() { # what a run limited by --only will not build by itself, said at its start
-  local issues q w # q goes to jq as a file: as an argument it is over the kernel limit with a few hundred open issues
+  local q w # q goes to jq as a file: as an argument it is over the kernel limit with a few hundred open issues
   if w=$(ghwait); then
     echo "conveyor: $w; the dependencies of the listed issues are not checked" >&2; return 0
   fi
-  issues=$(openissues "$FIELDS") && q=$(upnext "$issues" '' all) \
+  q=$(upnext "$issues" '' all) \
     || { echo "conveyor: the open issues could not be read: the dependencies of the listed issues are not checked" >&2; return 0; }
   jq -r --argjson only "$ONLY" --slurpfile qs <(printf '%s\n' "$q") --slurpfile cards <(recs) "$DEPS"'$qs[0] as $q |
     map(.number) as $open | (cycles($cards) | add // []) as $cyc | ($q | INDEX(.number)) as $in | ($cards | map(.issue)) as $taken
@@ -278,8 +278,9 @@ cardsother() { # <the loop's own cards, one a line>
 # Optional pid arguments are jobs runends() saw live (RUNWAIT), waited on even if they ended before p_jobruns() runs here.
 turnwait() {
   local j=("$@") p
-  [ -z "${nudged:-}" ] || { nudged=''; return 0; }
+  [ -z "${nudged:-}${issueready:-}" ] || { nudged=''; return 0; }
   [ -z "${worker:-}" ] || j+=("$worker")
+  [ -z "${reader:-}" ] || j+=("$reader")
   for p in "$prober" "${sorter:-}" "${keeper:-}"; do [ -z "$p" ] || ! p_jobruns "$p" || j+=("$p"); done
   for p in "${j[@]}" "${!mine[@]}"; do kill -0 "$p" 2>/dev/null || return 0; done
   wait -n "$timer" "${j[@]}" "${!mine[@]}" 2>/dev/null; nudged=''
@@ -637,7 +638,7 @@ turnsay() { # What the loop says of itself (SAYS, loop.json), from run()'s own v
   # others: the ids of the `land-branch` cards building counts (cardsother()), so the snapshot does not count one again (recordsnow(), commands/snapshot.sh).
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.
   turnsleep
-  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "$why" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
+  say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
     --arg oc "${othercards:-}" \
     '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o}')
@@ -659,6 +660,7 @@ sayself() { # <commit, or ""> <checkout, or "">
 # installed ends the loop only once nothing of its own runs. A `run` ends then too. They carry on only while this
 # process does: a stop of the loop, or of the machine's Conveyor over it (its service's restart too), ends them with all under it (machinestop, lib/machine.sh), and the restart's line says so (#1332). Called by run() and turnbroke().
 turnrestart() {
+  issuesend
   pushjoin stop || exit 1
   # The list of the last turn is kept with what runs under each card now: a card killed since then has none under it.
   held=$(for k in "${!mine[@]}"; do
@@ -718,6 +720,24 @@ turnupkeep() {
   turnmark end; wait
   { for p in $TURNKEPT; do echo "$p ${TURN_US[$p]:-0}"; done > "$UPKEEPPARTS.new" && mv -f "$UPKEEPPARTS.new" "$UPKEEPPARTS"; } 2>/dev/null || rm -f "$UPKEEPPARTS.new"
 }
+# Read the time first. A concurrent atomic replacement can only make the list younger.
+issuesaved() {
+  local stamp data
+  # A list saved before the first background read proves no control request predates it.
+  issueseen='{}'
+  if ! stamp=$(p_stat "$ISSUES"); then issuewhy="Waiting for the first list of open issues."
+  elif issueuntil=$((${stamp##* } + SAMPLE)); (( EPOCHSECONDS >= issueuntil )); then
+    issuewhy="The saved list of open issues is too old. Picks wait for a new list."
+  elif [ -e "$ISSUES.seen" ] && ! issueseen=$(jq -cse 'select(length == 1) | .[0] | objects' "$ISSUES.seen"); then
+    issuewhy="Conveyor cannot read the control values saved with the open issues."
+  elif ! data=$(jq -cse 'select(length == 1) | .[0] | arrays' "$ISSUES"); then
+    issuewhy="Conveyor cannot read the saved list of open issues."
+  else
+    issues=$data
+    return 0
+  fi
+  return 1
+}
 turnask() {
   # healsparked() stays in the turn: this turn's pick reads what it writes. The rest of the upkeep is a job beside the
   # turns (turnupkeep()), as idlemerge() is in run(): started when none runs, no restart is due (new), and UPKEEPGAP
@@ -731,16 +751,36 @@ turnask() {
     if [ -z "${serve-x}" ] && ! upkeeps && runends; then turnmark healssweep; [ "$now" != running ] || { healssweep; swept=1; }; fi
   fi # in the job: until its mark is written, the judge names the way of healing of each open self-heals entry that has none, in the background (healsrejudgeturn()); after a landing, the open entries main now fixes leave the list, in the background (healsfixedturn()); until its mark is written, the dropped entries the check of 3 Dec 2026 found fixed get that check's reasons (healscheck1203()); an entry of the self-heals list that nobody fixed or saw again, but a harm or parked cleanup one (healsexpiry()), leaves it at each job, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   turnmark issues
-  # The open issues a pick reads, asked before the sample starts, so the sample reads them from ISSUES, never from GitHub under the records' lock.
+  local lastwhy=${issuewhy:-}
+  issuewhy='' issues='' issueuntil='' issueready=''
+  [ -z "${loopid:-}" ] || issuesstart "$loopid" "$running"
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ "$building" -lt "$cap" ] || [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests(), at the cap only; red below it too: the pick below the cap takes that entry's fix card (REDONLY, turnpick())
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
   # A paused belt (`control pause`) asks as a running one, for the issues, the seats and a machine slot, while a red release lifts the pause for its fix cards and no other hold stands (pauselift(), lib/relfix.sh; pickrun(), lib/pick.sh).
-  local ask=$now NOWISSUES=''; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
+  local ask=$now; [ "$now" != paused ] || ask=$(DAYSPENT=${dayspend:-} state "$(pauselift "${ctl:-}")" "$pct") || ask=$now
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
-    # shellcheck disable=SC2034 # ISSUESWOKE (the wakes before the issues' read began) is read by turnpicks() in lib/pick.sh
-    if apifresh || ! healsonce || { [ "$ask" = running ] && ghwait > /dev/null; }; then waits=1; else asking=1; [ "$ask" != running ] || ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
-    [ "$asking" != 1 ] || [ "$now" != running ] || [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t; fi; [ "$asking" = 1 ] || [ "$now" != running ] || [ -n "$nopack" ] || ghwait > /dev/null 2>&1 || nowclosed "${ctl:-}" # --only's closed parts, read again as they close or move; a turn with no pick drops the closed issues of now (nowclosed(), lib/control.sh: NOFAR=1, never running farstates() in the foreground), but not before GitHub's limit resets (ghwait(): no open issues are asked for then)
+    if apifresh || ! healsonce || { [ "$ask" = running ] && ghwait > /dev/null; }; then waits=1
+    elif [ "$ask" != running ]; then asking=1
+    else
+      # shellcheck disable=SC2034 # turnpicks compares the wake count before each pick.
+      ISSUESWOKE=${nudged:-}
+      if issuesaved; then
+        asking=1
+        if [ -n "${issueafter:-}" ] && ! jq -e --argjson after "$issueafter" '.began >= $after' <<<"$issueseen" >/dev/null; then waits=1; fi
+        if [ -n "${reportonly:-}" ]; then onlyreport; reportonly=''; fi
+        [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t
+      else waits=1
+      fi
+    fi
+  fi
+  if [ -z "$asking$issuewhy" ] && [ "$now" = running ] && [ -z "$nopack" ] && ! ghwait >/dev/null && issuesaved; then
+    nowclosed "${ctl:-}" "$issues" "$issueseen"
+  fi
+  if [ "$lastwhy" != "$issuewhy" ]; then
+    [ -z "$issuewhy" ] || echo "conveyor: $issuewhy" >&2
+    turnsay
+  fi
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
   [ "$asking" != 1 ] || [ "$ask" != running ] || [ -z "$guard" ] || [ -z "$issues" ] \
@@ -767,9 +807,8 @@ turnask() {
   for n in $(closedissues "$(for p in $t; do [ -n "${shuts[$p]:-}" ] || echo "$p"; done)" "$([ "$asking" != 1 ] || [ "$now" != running ] || printf '%s' "$issues")"); do shuts[$n]=1; done
   if [ ${#shuts[@]} != 0 ]; then
     t=$(printf '%s\n' "${!shuts[@]}" | jq -cs .)
-    [ -z "$issues" ] || issues=$(jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' <<<"$issues")
-    [ -z "$NOWISSUES" ] || NOWISSUES=$(jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' <<<"$NOWISSUES")
-    [ ! -s "$ISSUES" ] || { jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' "$ISSUES" > "$ISSUES.new" && touch -r "$ISSUES" "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"; } 2>/dev/null
+    [ -z "$issues" ] || issues=$(issueswithout "$t" <<<"$issues")
+    issuesdrop "$t" || echo "conveyor: could not remove shut issues from $ISSUES" >&2
     ! locked shut "$t" || shuts=(); stdbkeeps
   fi
   # A shut card's issue opened again is given back as `retry` gives it, before this turn's pick reads the open list.
@@ -779,28 +818,14 @@ turnask() {
   # So is a card blocked by a session that never began its work, or that the model API refused at each try, once a check session starts (startagain()).
   [ "$asking" != 1 ] || [ -z "$issues" ] || startagain "$issues"
   redstale # A main-red fix card blocked with no change closes once newer fix cards on the belt hold each of its cases (bugproof.sh).
-  # A parent whose GitHub sub-issues are each closed or landed, and an umbrella of a split issue whose slices have all landed, are already done on main or had their card shut (a plain `shut <card>`), is closed (umbrellas(), lib/slices.sh).
-  [ "$asking" != 1 ] || [ -z "$issues" ] || umbrellas "$issues"
-  # A turn that asks GitHub for nothing (the cap full, a hold) closes them too. When nowclosed() already read the open
-  # issues this turn (NOWISSUES, with parts), umbrellas() closes from that list directly without a second read; else
-  # ISSUES only tells whether one could close (umbrellas()'s reader, with a done line that names no card), as its parts
-  # can be old, and GitHub is asked once (asked()) before umbrellas() closes. Bug: the close waited for a free slot.
-  if [ -z "$asking" ] && [ "$now" = running ] && [ -z "$nopack" ]; then
-    if [ -n "$NOWISSUES" ]; then umbrellas "$NOWISSUES"
-    elif [ -s "$ISSUES" ] && ! ghwait > /dev/null 2>&1 \
-      && t=$(umbrellas "$(cat "$ISSUES")" '{}' 2>/dev/null) && [[ $'\n'$t =~ $'\n'(parts|split)$'\t' ]] \
-      && t=$(asked); then umbrellas "$t"; fi
-  fi
-  # The sample of the minute, and while a card is in progress a weekly limit reading (reading() asks at
-  # most every LIMIT_TTL seconds). Both are taken out of the loop's job list (they may take seconds: the sample asks
-  # GitHub for the queue, and no turn waits for them).
+  # The sample and the weekly limit reading run beside the turn.
   if [ "$asking" = 1 ] && [ -n "${issues:-}" ]; then
     local isig; isig=$(jq -c 'map(del(.readAt))' <<<"$issues" 2>/dev/null | p_sha256) || isig=''
     [ -z "${planiss_prev:-}" ] || [ -z "$isig" ] || [ "$isig" = "$planiss_prev" ] || ! planreadyhas || planbg
     [ -z "$isig" ] || planiss_prev=$isig
   fi
   if [ $((SECONDS - sampled)) -ge "$SAMPLE" ]; then
-    sampled=$SECONDS; ( sample "$building" "$cap" "$now" "$mhold" "$NOWISSUES" >/dev/null 2>&1 8>&- & )
+    sampled=$SECONDS; ( sample "$building" "$cap" "$now" "$mhold" >/dev/null 2>&1 8>&- & )
     [ "$running" = 0 ] || ( reading >/dev/null 2>&1 8>&- & )
   fi
 }
@@ -856,8 +881,19 @@ pushwake() {
   pushwoke=$EPOCHSECONDS
   echo wake >&"${PUSHWORK[1]}"
 }
+runtraps() {
+  # A wake (wakeloop(), lib/control.sh, on control hold/release/now/order/resume/adopt/start/cap/guard/guard-5h/dep-guard/force/rules/unpin, preset apply/undo, an unheld retry, a filing, a card's end (cardrun()), a ready card queued (tcadd()), a card entering land (capmark()), or a card waiting for cap room (caphold())) is URG: it kills the turn's timer, as the turn's own end does,
+  # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
+  # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
+  trap 'issueready=1; [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' WINCH
+  trap 'nudged=$((${nudged:-0} + 1)); pushwake; [ -z "${reader:-}" ] || kill -URG "$reader" 2>/dev/null; [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
+  # A stop (TERM) ends the turn's timer and the Self-heals upkeep job (upkeepend()); the loop then ends as a TERM ends it.
+  trap 'p_inhibit_stop "${inhibitor:-}"; planbgstop; issuesend' EXIT
+  trap 'p_inhibit_stop "${inhibitor:-}"; inhibitor=""; [ -z "${timer:-}" ] || { kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=""; }; issuesend; planbgstop; upkeepend; trap - TERM; kill -TERM "$BASHPID"' TERM
+}
 run() { # [max-cards] [serve]
   local inhibitor='' inhibitfailed=''
+  local loopid=$BASHPID reader='' issuewhy='' issueuntil='' issueready='' issueseen reportonly='' issueafter=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer worker='' pushwoke='' owed tried='' batchheld='' ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards='' runseen='' swept=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000 planner='' planctl_prev='' planrel_prev='' planiss_prev=''
@@ -891,20 +927,19 @@ run() { # [max-cards] [serve]
   sessionsweep || exit 1
   codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   locked nightlyask || : # one Needs you note when the nightly run is off in a record from before the rule (lib/control.sh)
-  # A wake (wakeloop(), lib/control.sh, on control hold/release/now/order/resume/adopt/start/cap/guard/guard-5h/dep-guard/force/rules/unpin, preset apply/undo, an unheld retry, a filing, a card's end (cardrun()), a ready card queued (tcadd()), a card entering land (capmark()), or a card waiting for cap room (caphold())) is URG: it kills the turn's timer, as the turn's own end does,
-  # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
-  # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
-  trap 'nudged=$((${nudged:-0} + 1)); pushwake; [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
-  # A stop (TERM) ends the turn's timer and the Self-heals upkeep job (upkeepend()); the loop then ends as a TERM ends it.
-  trap 'p_inhibit_stop "${inhibitor:-}"; planbgstop' EXIT
-  trap 'p_inhibit_stop "${inhibitor:-}"; inhibitor=""; [ -z "${timer:-}" ] || { kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=""; }; planbgstop; upkeepend; trap - TERM; kill -TERM "$BASHPID"' TERM
+  runtraps
   speedretry
   [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in upnext.jq judgelines.jq ranlines.jq linkslive.jq mutants.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
-  if [ -n "$ONLY" ] && [ -z "$serve" ]; then [ "$left" -le 0 ] || lim=$left; left=-1; onlyreport; ONLYNAMED=$ONLY; fi
+  if [ -n "$ONLY" ] && [ -z "$serve" ]; then
+    [ "$left" -le 0 ] || lim=$left
+    left=-1 ONLYNAMED=$ONLY
+    if ghwait >/dev/null; then onlyreport; else reportonly=1; fi
+  fi
   local pushsince=$SECONDS triedat=0 firstturn=1
   pushstart || exit 1
   while :; do
     turnmark open; turnopen # turnmark: each part's seconds, in the turn's line (lib/turns.sh)
+    [ -z "${!mine[*]}" ] || issueafter=''
     turnmark ended; turnended
     turnmark side; turnside
     turnmark count; turncount
@@ -943,6 +978,7 @@ run() { # [max-cards] [serve]
     # The timer is cleared once it is waited for: a wake then kills no other process given its pid.
     turnwait "${RUNWAIT[@]}"; kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=''
   done
+  issuesend
   pushjoin finish && pushread || exit 1
   runfin; turnlog
   if [ -n "$old" ]; then echo "conveyor: this run ends: the pack pins another Conveyor commit; start it again from that commit's install"

@@ -47,11 +47,7 @@ _TERM_LANE_FIND_SCRIPT = (
     'MAIN=$main\n'
     'HOST=$host\n'
     'cd "$MAIN" || exit 2\n'
-    'if [ -n "$explicit" ]; then\n'
-    '  LANE=$explicit\n'
-    '  lanepath() { return 0; }\n'
-    'fi\n'
-    'lanefind || exit 2\n'
+    'lanefind "$explicit" || exit 2\n'
     'gd=$(git -C "$LANE" rev-parse --path-format=absolute --git-dir 2>/dev/null) || exit 2\n'
     'gcd=$(git -C "$LANE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 2\n'
     'if [ "$gd" = "$gcd" ]; then\n'
@@ -321,10 +317,13 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
     env_args = _term_lane_env_args(main_real)
     extra_options = (('@conveyor_cli', cli),)
     extra_fields = {'cli': cli}
-    session_env_args = ()
+    conveyor_sh = _term_foreman._term_foreman_script()
+    if conveyor_sh is None:
+        raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
+    check = shlex.join([*env_args, 'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])
     if cli == 'shell-local':
-        command = None
-        session_env_args = env_args
+        create = _term_create_mod()
+        command = create.term_prepend_path_cmd(create.term_engine_bin_dir(main_real), env_args=env_args)
     else:
         perm_mode = mode_mod.TERM_DEFAULT_MODE if mode is None else mode
         binary = 'agy' if cli == 'antigravity' else cli
@@ -338,6 +337,8 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
         if effort:
             extra_options += (('@conveyor_effort', effort),)
             extra_fields['effort'] = effort
+    # Keep the refusal visible even when the check finishes before the Board attaches.
+    command = f'{check} || {{ echo "Press Enter to close."; read -r reply; exit 1; }}; exec {command}'
     return _term._term_create_session(
         kind='lane-fast',
         repo=repo,
@@ -348,7 +349,6 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
         extra_options=extra_options,
         extra_fields=extra_fields,
         engine_main=main_real,
-        env_args=session_env_args,
     )
 
 

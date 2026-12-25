@@ -46,6 +46,7 @@ t_pushblockpick() {
   fx_in 'cd "$R" && declare -A shuts=() mine=([1]="c20260101T000000-x-7 7") ranon=() took=()
     cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= ctl=$(ctl) left=-1 started=0 pct= serve= pusher= picked=
     cardrun() { echo "started $1 $2"; }
+    asked >/dev/null || exit 1
     turnask >/dev/null 2>&1; echo "red $red"; turnpick || :; wait'
   out=$(cat "$T/$CASE/run.out"); c=$(tail -n 1 <<<"$out"); c=${c#started }; c=${c%% *}
   [ "$(head -n 1 <<<"$out")" = "red $l1" ] && [[ $(tail -n 1 <<<"$out") =~ ^started\ c[0-9]{8}T[0-9]{6}-.*-0\ 0$ ]] \

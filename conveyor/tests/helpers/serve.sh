@@ -32,6 +32,11 @@ serveeng() {
 # In serveeng(): the jobs a loop starts beside its cards at a turn (the whole test on main, the idle mutation checks, a
 # red release run's fix cards, Merge PR idle) do nothing. None is under test, and each would outlive the shell.
 nojobs() { maintest() { :; }; mutnext() { :; }; relfixes() { :; }; idlemerge() { :; }; }
+# Turns with a fixed issue fixture need neither a reader nor its wakes.
+stubissues() {
+  issuesstart() { :; }
+  issuesaved() { issues=$(<"$STUB/issues.json") && [ -n "$issues" ]; }
+}
 # stubland <n> [file], in serveeng(): card c<n> of issue <n> lands with no card run, as land() (lib/claim.sh) leaves it:
 # a commit on main adding the line <n> to the file (f<n>), and picked, review (GO) and landed lines (dashboard stage 5).
 # For the cases of a push, not of the card (whole cards land #7 in t_serve and the three cards of t_heldpush).

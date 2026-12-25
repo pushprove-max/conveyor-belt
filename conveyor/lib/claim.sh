@@ -664,15 +664,13 @@ indoubt() { # <worktree> <why>
 # another function has the same one); a marker with no tree there fails. After main moved, the patch-id alone decides,
 # so a card that waits while others land keeps its pass.
 testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C "$1" write-tree 2>/dev/null); jq -e --arg p "$(cardpatch "$1")" --arg h "$h" --arg t "$t" '.tested == true and $p != "" and .patch == $p and $h != "" and (.head != $h or ($t != "" and .tree == $t))' "$1.ready" >/dev/null 2>&1; } # <worktree>
-# The passes of a card's test files that main's move leaves standing (tests(), lib/testrun.sh, before a card's run
-# whose list, <worktree>.rerun, has `main` lines: rerunsince(), lib/testlist.sh), by the test cache (lib/testcache.sh)
-# in place of main's changed files and their areas. With the pack's test.cache "manifest" and test.fileCommand set and
+# The passes a card keeps after a fix or a move of main (testkeep(), lib/testrun.sh). With the pack's
+# test.cache "manifest" and test.fileCommand set and
 # the tracer there, each file the list keeps whole as passed (a `pass` line) is checked under test.fileCommand's key,
 # as cardstore() (lib/fullcache.sh) keeps it: a kept pass whose read manifest still gives its digest in the worktree
-# (tc_check(): main touched no file the test read) gets an `off` line, so the file does not run though main's change
-# selects it (filecmd()); a file with kept passes none of which holds there (main touched a file it read) loses its
+# (tc_check()) gets an `off` line, so the file does not run even if selected (filecmd()). A miss loses its
 # `pass` and `ok` lines, so it runs whole (runfiles()), and its entry in <worktree>.keptat goes, as in rerunsince().
-# Left as the list has it: a file with no kept pass, one of the pack's noCache (tc_nocache()), one a `fail` line names
+# Left as the list has it: a file with no `pass` line, one of the pack's noCache (tc_nocache()), one a `fail` line names
 # and one an `off` line keeps off whole already (cacheoff(), flakyoff()). Prints the why line of each such file that
 # the card's list holds (TEST_FILES), as cacheoff() does, for the run's log; that of a kept file starts with its
 # <worktree>.keptat entry's "kept from the run at <sha>: ", so the test line (testrec(), which puts that entry in place
@@ -686,7 +684,7 @@ testedhere() { local h t; h=$(git -C "$1" rev-parse HEAD 2>/dev/null) t=$(git -C
 # through tc_lines(): one it refuses drops the pass.
 sharedtests() { # <worktree> [<merged files, one a line>]
   local f k c h mode fc TC_CMD keep=() clean=() drop=() ms=(); local -A skip=() own=()
-  grep -q $'^main\t' "$1.rerun" 2>/dev/null || return 0
+  grep -qE $'^(changed|main)\t' "$1.rerun" 2>/dev/null || return 0
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] && cachedeps > /dev/null 2>&1 || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check()
   TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 0
@@ -696,15 +694,16 @@ sharedtests() { # <worktree> [<merged files, one a line>]
   while IFS= read -r f; do
     [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
     if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
-    elif k=$(tc_key "$f") && compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
+    elif [ -n "${2:-}" ] && k=$(tc_key "$f") && compgen -G "${ST:?}/testcache/v1/$k-*" > /dev/null; then
       # clean: no manifest read (the run's own, else each kept) reads a merged file (F, M) or lists its folder (D).
       if [ -n "${own[$f]:-}" ]; then ms=("$ST/testcache/v1/${own[$f]}"); [[ ${own[$f]} == "$k"-* && ${own[$f]} != */* ]] || ms=(-)
       else ms=("$ST/testcache/v1/$k"-*); fi
-      if [ -n "${2:-}" ] && c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
+      if c=$(for h in "${ms[@]}"; do tc_lines "$h" || exit 1; done 2>/dev/null) \
         && M=$2 awk 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { m[a[i]] = 1
           p = a[i]; if (!sub(/\/[^\/]*$/, "", p)) p = "."; d[p] = 1 } }
           (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { r = 1; exit } END { exit r }' <<<"$c"; then
         clean+=("$f"); else drop+=("$f"); fi
+    else drop+=("$f")
     fi
   done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
   [ ${#keep[@]} -gt 0 ] || [ ${#clean[@]} -gt 0 ] || [ ${#drop[@]} -gt 0 ] || return 0
@@ -716,7 +715,7 @@ sharedtests() { # <worktree> [<merged files, one a line>]
   for f in "${keep[@]}"; do
     [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
     h=$(jq -r --arg f "$f" 'first(.[$f] | arrays | .[] | strings | capture("^kept from the run at (?<h>[0-9a-f]+)").h) // empty' "$1.keptat" 2>/dev/null)
-    printf 'TESTRUN why\t%s\t%smain changed no file its last pass read, so the test does not run again\n' "$f" "${h:+kept from the run at $h: }"
+    printf 'TESTRUN why\t%s\t%sthe inputs match a saved pass, so the test does not run again\n' "$f" "${h:+kept from the run at $h: }"
   done
   for f in "${clean[@]}"; do
     [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
@@ -724,7 +723,7 @@ sharedtests() { # <worktree> [<merged files, one a line>]
   done
   for f in "${drop[@]}"; do
     [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
-    printf 'TESTRUN why\t%s\tmain changed a file its last pass read, so the test runs again\n' "$f"
+    printf 'TESTRUN why\t%s\tno saved pass matches the current inputs, so the test runs again\n' "$f"
   done
 }
 # When its tests passed (since, tested()), for a card whose tests passed on the change it holds (testedhere()); fails

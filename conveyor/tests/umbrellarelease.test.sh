@@ -9,6 +9,24 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A turn reused a saved closed part to close its parent after the owner reopened the part.
+t_savedparent() {
+  setup "[$(issue 4 2026-01-01)]"
+  echo "4 5" > "$STUB/subs"
+  issue 5 2026-01-02 > "$STUB/reopened"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 1
+    openissues "$FIELDS" > "$ISSUES" &&
+      jq -e ".[0].parts[0].open == false" "$ISSUES" >/dev/null || exit 2
+    jq -cs ".[0] + [.[1]]" "$STUB/issues.json" "$STUB/reopened" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json" || exit 3
+    declare -A shuts=() took=() mine=()
+    building=0 others=0 cap=1 left=-1 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl)
+    turnask
+    [ "$asking" = 1 ] && asked >/dev/null && jq -e "any(.number == 4 and .parts[0].open)" "$ISSUES" >/dev/null'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/closed" ] ||
+    fail "turn or reader closed #4 after #5 reopened (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A card record line: <card> <issue> <step> [<reason>].
 recln() { jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" --arg r "${4:-}" '{card: $c, issue: $n, step: $s, time: "2026-12-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: $r}'; }
 

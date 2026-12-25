@@ -567,8 +567,7 @@ PRIVVIS=${STATE%/*}/privacy-visibility.json # {"repo", "visibility", "at"}: the 
 # the open issues, when the awaiting-deploy labels were added, and whether gh is signed in. Read from there, a slow
 # GitHub never holds up a card's snapshot; nor does a weekly limit reading, which such a snapshot never asks for.
 GITHUB=${CONVEYOR_GITHUB:-}
-# The loop asks GitHub for the open issues before each pick, never under the records' lock (every card's line waits
-# on that lock), and keeps the answer here; the minute's sample takes it while it is younger than SAMPLE.
+# The background reader saves the open issues here. Picks and samples use them while younger than SAMPLE.
 ISSUES=${STATE%/*}/issues.json
 # When a full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
 # lib/issues.sh): the last such read, or an older one that was after the second of the card records' last

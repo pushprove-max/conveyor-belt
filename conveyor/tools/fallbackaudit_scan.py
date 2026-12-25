@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Import-only silent fallback spike. Pass scan() production inputs from ssotaudit.load_files."""
+"""Detect silent fallbacks in production inputs from auditcommon.load_files."""
 import ast
 import hashlib
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+import auditcommon
 import ssotaudit_scan as shared
 
 PER_FILE = 4
@@ -232,10 +233,12 @@ def single_line_function(line):
     return None
 
 
-def index_file(pf, calls, dropped):
+def index_file(pf, calls, dropped, symbols):
     sf = pf.sf
     shell = sf.lang == 'shell'
     spans, detect = functions(pf)
+    symbols.update((sf.path, span.name) for span in spans)
+    symbols.add((sf.path, '<module>'))
     scopes = {}
     for span in spans:
         for n in range(span.line, span.end_line + 1):
@@ -247,6 +250,7 @@ def index_file(pf, calls, dropped):
     family = shared.FAMILY.get(sf.lang, sf.lang)
     for n, line in enumerate(pf.masked_text.splitlines(), 1):
         if family == 'js' and (name := single_line_function(line)):
+            symbols.add((sf.path, name))
             scopes[n] = (name, n)
         owner, end = scopes.get(n, ('<module>', len(lines)))
         pattern = r'(?:^|[;( |&])(\w+)(?=\s|[;)]|$)' if shell else r'\b(\w+)\s*\('
@@ -315,7 +319,8 @@ def rank(sites, calls, project, dropped):
         ordinal = ordinals[key]
         digest = shared.stable_digest([project, site.detector, sf.path, owner, ordinal])
         evidence = '\n'.join(sf.lines[site.start - 1:site.end])
-        item = {'id': f'{site.detector}:{digest}', 'detector': site.detector, 'path': sf.path,
+        pid = f'{site.detector}:{digest}'
+        item = {'id': pid, 'pairIds': [pid], 'detector': site.detector, 'path': sf.path,
                 'symbol': owner, 'ordinal': ordinal, 'line': site.start, 'evidence': evidence,
                 'evidenceFingerprint': hashlib.sha256(evidence.encode()).hexdigest(), 'callers': context}
         ranked.append((priority(site), item))
@@ -323,20 +328,28 @@ def rank(sites, calls, project, dropped):
     return [item for _, item in sorted(ranked, key=lambda pair: pair[0])]
 
 
-def scan(files, project):
+def scan(files, project, *, verify_symbols=None, exclude_ids=None, fingerprints=None):
     """Return ranked candidates and suppression counts, independent of input order."""
     prepared, errors = shared.prepare_files(sorted(
         (f for f in files if f.production and f.lang in ('python', 'javascript', 'typescript', 'shell')),
         key=lambda f: f.path))
     dropped = Counter()
     calls = defaultdict(list)
-    sites = [site for pf in prepared for site in index_file(pf, calls, dropped)]
+    symbols = set() if verify_symbols is None else verify_symbols
+    sites = [site for pf in prepared for site in index_file(pf, calls, dropped, symbols)]
     ranked = rank(sites, calls, project, dropped)
+    total = len(ranked)
+    handled = 0
+    if exclude_ids or fingerprints:
+        ranked, handled = auditcommon.filter_handled(ranked, exclude_ids or frozenset(), fingerprints)
     by_path, by_kind = Counter(), Counter()
     candidates = []
+    # Verification must see matches beyond the presentation quotas.
     for item in ranked:
         path, kind = item['path'], item['detector']
-        if by_path[path] >= PER_FILE:
+        if verify_symbols is not None:
+            candidates.append(item)
+        elif by_path[path] >= PER_FILE:
             dropped['fileQuota'] += 1
         elif by_kind[kind] >= PER_DETECTOR:
             dropped['detectorQuota'] += 1
@@ -345,4 +358,5 @@ def scan(files, project):
             by_kind[kind] += 1
             candidates.append(item)
     return {'candidates': candidates, 'coverage': {'scannedFiles': len(prepared), 'parseErrors': errors,
+                                                   'candidateGroupsTotal': total, 'handledGroups': handled,
                                                    'suppressed': dict(dropped)}}

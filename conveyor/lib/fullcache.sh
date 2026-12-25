@@ -55,7 +55,7 @@ fullcached() { # <worktree> <commit>
     scoped FULLCMD "export CONVEYOR_TEST_FILELIST=$(printf %q "$wt.run") CONVEYOR_DEPS_DIR=$(printf %q "$wt.deps") CONVEYOR_DEPS_LIB=$(printf %q "$so")"$'\n'"$(filecmd "$fc" files)" \
       tests "$wt" test.full; rc=$?
   fi
-  fullstore "$wt" "${!off[@]}"
+  fullstore "$wt" '' "${!off[@]}"
   # A pass stopped at its time limit (124) may not have reached a spot-checked file: only a failure it gave is one.
   # Bug: such a file was read as failed, so the whole suite ran again and its exit took the place of 124.
   for f in "${spot[@]}"; do
@@ -108,25 +108,26 @@ fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <work
 # (${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json: the test runner reads where and how a file runs from it, not
 # its result) and of a sh-accel builtins library in its cache folder (conveyor/builtins-*.so under
 # ${XDG_CACHE_HOME:-$HOME/.cache}, tools/sh-accel/load.sh: a build of the repository's own source, named by its hash).
+# The card runner reads its own .rerun to select cases (cardstore excludes partial runs).
 # An X line of any other path (a PATH lookup that finds nothing, a home file, a path that only starts with one of
 # these folders' names) still keeps the pass out. Sets FS_STORED: "<file>\t<the name
 # tc_store() kept its pass under>", a line for each pass kept. The cache is pruned (tc_prune()) once, after the last
 # file, when any pass was kept, not after each one.
-fullstore() { # <worktree> [<file never kept>...]
+fullstore() { # <worktree> <card's case list or empty> [<file never kept>...]
   local f r m g='' c=''; local -A no=()
   FS_STORED=''
-  for f in "${@:2}"; do no[$f]=1; done
+  for f in "${@:3}"; do no[$f]=1; done
   { read -r g; read -r c; } < <(git -C "$1" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null)
   [[ $g == /* && $c == /* ]] || { g=''; c=''; }
   [ "$g" != "$c" ] || g='' # not a linked worktree: its Git folder is the common one, whose worktrees/ is not its own
   while IFS=$'\t' read -r f r; do
     m=$1.deps/${f//\//:}
     [ "$r" = ok ] && [ -f "$m" ] && [ -z "${no[$f]:-}" ] || continue
-    P=$1.testlog G=$g C=$c H=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json B=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins- awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
+    L=$2 P=$1.testlog G=$g C=$c H=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json B=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins- awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
       function so(b, n) { n = substr(p, length(b) + 1); return substr(p, 1, length(b)) == b && n ~ /^[^\/]+\.so$/ }
       { p = substr($0, 3) }
       substr($0, 1, 2) == "X " && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees") \
-        || p == ENVIRON["H"] || so(ENVIRON["B"])) { next }
+        || p == ENVIRON["H"] || so(ENVIRON["B"]) || (p != "" && p == ENVIRON["L"])) { next }
       { print }' "$m" > "$m.own" \
       && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
     TC_NOPRUNE=1 tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"
@@ -145,20 +146,21 @@ cardtrace() { # <worktree>
 }
 # After each run of a card's tests under the tracer (tests(), which gives traced after cardtrace()), each file it
 # passed whole is kept in the test cache (fullstore()), under test.fileCommand's key, as fullcached() keeps a file run
-# alone, so sharedtests() (lib/claim.sh) keeps its pass once main moves. Not kept: a file of the pack's noCache, one the
+# alone, so sharedtests() (lib/claim.sh) checks its pass after a fix or a move of main. Not kept: a file of the pack's noCache, one the
 # run ran only some cases of (testrec()'s ranCases, but those of its ranWhole: a runner logs each case of a file it
 # runs whole too) and one its list (<worktree>.rerun) keeps, fails or keeps off cases of
 # (`ok`, `fail` and `off` lines). The manifests then go, so a run again keeps none of this run's; what this run kept
 # stays in <worktree>.deps/.stored (fullstore()'s FS_STORED), for sharedtests() (lib/claim.sh) to read the pass of
 # this card's own run, until the next run under the tracer (cardtrace()).
 cardstore() { # <worktree> [traced: anything not empty]
-  local fc TC_CMD no=() FS_STORED=''
+  local fc TC_CMD no=() FS_STORED='' list=''
   [ -n "${2:-}" ] && [ -d "$1.deps" ] || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_store()
   if packget test.fileCommand fc 2>/dev/null && [ -n "$fc" ] && TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc"); then
     mapfile -t no < <(tc_nocache; awk -F'\t' '$1 == "ok" || $1 == "fail" || $1 == "off" { print $2 }' "$1.rerun" 2>/dev/null
       testrec "$1" 0 0 | jq -r '(.ranWhole // [] | arrays) as $w | .ranCases // {} | objects | keys - $w | .[]' 2>/dev/null)
-    fullstore "$1" "${no[@]}" >&2
+    [ ! -s "$1.rerun" ] || list=$1.rerun
+    fullstore "$1" "$list" "${no[@]}" >&2
   fi
   rm -rf "$1.deps"; mkdir -p "$1.deps" && printf '%s' "$FS_STORED" > "$1.deps/.stored"
 }

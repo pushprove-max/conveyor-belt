@@ -204,6 +204,8 @@ class Machine:
         elif st == "running":
             why = healthin.ghwait(f) or ""
         sy = self.says or {}
+        if self.loop and st == "running" and not why and sy.get("state") == "running":
+            why = sy.get("reason") or ""
         if self.loop and sy.get("state") == "control record unreadable" and isinstance(sy.get("pid"), int) and _alive(sy["pid"]):
             st, why = "control record unreadable", sy.get("reason") or ""
         self.state, self.why = st, why

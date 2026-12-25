@@ -267,8 +267,8 @@ def cap_dossier(doc, all_candidates, max_groups, max_bytes, total=None, handled_
         doc['candidateGroupsTotal'] = cand_total
         doc['handledGroups'] = handled_groups
         doc['includedGroups'] = len(items)
-        doc['truncated'] = len(items) < actionable_total
-        doc['truncationReason'] = reason
+        doc['truncated'] = len(items) < cand_total - handled_groups
+        doc['truncationReason'] = reason or ('quota' if doc['truncated'] else None)
         doc['candidates'] = items
         return _serialize(doc)
 
@@ -334,7 +334,8 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
     hit_max_batches = i < len(actionable)
     reason = ('max_batches_and_max_bytes' if hit_max_batches and oversized
               else 'max_batches' if hit_max_batches
-              else 'max_bytes' if oversized else None)
+              else 'max_bytes' if oversized
+              else 'quota' if included < total - handled_groups else None)
     manifest = {
         **doc,
         'candidateGroupsTotal': total,
@@ -342,7 +343,7 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
         'includedGroups': included,
         'batchCount': len(batch_files),
         'batchFiles': batch_files,
-        'truncated': hit_max_batches or oversized,
+        'truncated': reason is not None,
         'truncationReason': reason,
         'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes, 'maxBatches': max_batches},
     }
@@ -368,6 +369,7 @@ class AuditSpec:
     secondary: str = ''
     secondary_optional: bool = False
     parse_skip: Callable[[str], dict] | None = None
+    text_fields: tuple = (('SUMMARY', 'summary'),)
 
     @property
     def labels(self):
@@ -376,8 +378,9 @@ class AuditSpec:
     @property
     def stray_tag_re(self):
         spans = '|'.join(re.escape(label) for label in self.labels)
+        fields = '|'.join(re.escape(label) for label, _ in self.text_fields)
         return re.compile(
-            rf'^(KIND|CONDITION|FIX|SUMMARY|(?:{spans})(?: QUOTE)?|FOR):'
+            rf'^(KIND|CONDITION|FIX|{fields}|(?:{spans})(?: QUOTE)?|FOR):'
             r'|^(END QUOTE|END FINDING|END CARD)$',
             re.IGNORECASE,
         )
@@ -466,7 +469,8 @@ def _finalize_finding(cur, findings, skipped, spec):
     if not spec.pair_id_re.fullmatch(cur['pairId']):
         skipped.append({'line': ln, 'why': f'FINDING id "{cur["pairId"]}" is not a valid {spec.name} pairId'})
         return
-    req = ['kind', 'condition', 'fix', 'summary']
+    text = {key: cur[key] for _, key in spec.text_fields}
+    req = ['kind', 'condition', 'fix', *text]
     spans = {}
     for label in spec.labels:
         key = label.lower()
@@ -482,7 +486,7 @@ def _finalize_finding(cur, findings, skipped, spec):
         return
     findings.append({
         'line': ln, 'pairId': cur['pairId'], 'kind': cur['kind'], 'condition': cur['condition'],
-        'fix': cur['fix'], 'lintGuard': cur['lintGuard'], 'summary': cur['summary'],
+        'fix': cur['fix'], 'lintGuard': cur['lintGuard'], **text,
         **spans,
     })
 
@@ -544,12 +548,13 @@ def _parse_finding_field(cur, ln, s, spec):
         elif _set_once(cur, 'fix', m.group(1) if m.re.groups else val, ln, 'FIX'):
             cur['lintGuard'] = m.re.groups >= 2 and bool(m.group(2))
         return True
-    if s.startswith('SUMMARY:'):
-        val = s[8:].strip()
-        if not val or len(val) > 300:
-            _set_bad(cur, ln, 'SUMMARY must be 1 to 300 characters')
+    label, sep, val = s.partition(':')
+    if sep and (key := dict(spec.text_fields).get(label)):
+        val = val.strip()
+        if not val or len(val) > 300 or '\r' in val or '\x00' in val:
+            _set_bad(cur, ln, f'{label} must be 1 to 300 characters')
         else:
-            _set_once(cur, 'summary', val, ln, 'SUMMARY')
+            _set_once(cur, key, val, ln, label)
         return True
     return False
 
@@ -562,7 +567,8 @@ def _handle_finding_line(cur, ln, raw, s, spec):
     for label in spec.labels:
         prefix, key = label + ':', label.lower()
         if s.startswith(prefix):
-            loc = _parse_loc(s[len(prefix):])
+            # A trailing underscore belongs to the symbol, even inside backticks.
+            loc = _parse_loc(raw.partition(':')[2].rstrip(' \t*`'))
             if loc is None:
                 _set_bad(cur, ln, f'{label} does not read as <path>:<start>[-<end>] | <symbol>')
             else:
@@ -582,7 +588,8 @@ def _handle_finding_line(cur, ln, raw, s, spec):
 def _new_finding(ln, pair_id, spec):
     return {
         'line': ln, 'pairId': _unquote_val(pair_id), 'kind': None, 'condition': None,
-        'fix': None, 'lintGuard': False, 'summary': None, 'bad': None,
+        'fix': None, 'lintGuard': False, 'bad': None,
+        **{key: None for _, key in spec.text_fields},
         **{label.lower() + suffix: None for label in spec.labels for suffix in ('', 'Quote')},
     }
 

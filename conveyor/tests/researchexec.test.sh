@@ -100,8 +100,12 @@ t_researchexec() {
 
   # 1. Claude: prepare settings, hooks, env, and exec from inside the research worktree.
   out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
-  (cd "$w" && loop lane research exec --cli claude) > "$STUB/exec-claude.out" 2>&1 \
-    || fail "claude exec failed: $(cat "$STUB/exec-claude.out")"
+  # A start must not leave settings that break the next start.
+  local start
+  for start in 1 2; do
+    (cd "$w" && loop lane research exec --cli claude) > "$STUB/exec-claude.out" 2>&1 \
+      || fail "claude start $start failed: $(cat "$STUB/exec-claude.out")"
+  done
   rec=$STUB/exec-claude.json
   jq -e --arg w "$(cd "$w" && pwd -P)" \
     '.cwd == $w and .args == ["--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--permission-mode", "auto"]' "$rec" >/dev/null \

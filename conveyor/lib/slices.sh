@@ -840,7 +840,7 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
   record "$1" "$2" grown split "$(jq -c --arg r "$5" --arg k grown --arg m "$model" --argjson u "${use:-null}" ".why += \"; \(\$r)\" | $JUDGELINE" <<<"$4")"
   block "$1" "$2" "$3" "split for its size: $5; the change kept whole beside them could build their work twice"
 }
-# At a turn of the loop, outside the lock: each open issue of the list that is a parent (it has GitHub sub-issues,
+# After a fresh read, outside the lock: each open issue of the list that is a parent (it has GitHub sub-issues,
 # parts: openissues()) whose parts are each closed, or landed (its newest card has a landed or pushed line: landed()
 # in DEPS, so a part built again after a landing waits for its new card; not one landed with items not met, $dwo), is closed, with a comment that names them and says which landed, and released from held, once the slice cards of its split line (below), if it has one, have each ended too (one plainly shut is named in the comment and read again, as for a split; one landed off main is named on stderr). Push on or off alike: with push off (rules.push), a landed part stays
 # open until the owner's push, and a split's slices are its parts, so its umbrella waited for that push.
@@ -889,9 +889,9 @@ umbrellas() { # <open issues, a json list> [<done line>]
     x=$(CUT=$cur GHGATE=$([ -z "$w" ] || echo umbrellagate) gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
       || { echo "conveyor: #$n is $([ "$k" = parts ] && echo "a parent whose parts are all closed or landed" || echo "an umbrella whose follow-ups have all landed, are already done on main or were shut"), and it could not be closed (${x:0:300}); the next turn tries again" >&2; continue; }
     CONVEYOR_RELEASEBY=closed locked control release "$n" >/dev/null 2>&1 || :
-    # Closed: it leaves the open issues kept (ISSUES, keeping its read time so a stale file does not look fresh) and any turn-local NOWISSUES (turnask(), lib/run.sh), so the background sample does not count it queued.
-    [ ! -s "$ISSUES" ] || { jq -c --argjson n "$n" 'map(select(.number != $n))' "$ISSUES" > "$ISSUES.new" && touch -r "$ISSUES" "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"; } 2>/dev/null
-    [ -z "${NOWISSUES:-}" ] || { x=$(jq -c --argjson n "$n" 'map(select(.number != $n))' <<<"$NOWISSUES" 2>/dev/null) && NOWISSUES=$x; } || :
+    # Remove it from both the previous list and the one asked() is about to save.
+    closedparents+=",$n"
+    issuesdrop "[$n]" || echo "conveyor: could not remove #$n from $ISSUES" >&2
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --rawfile off <(printf '%s' "$off") --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SPLITGROWN$PLAINSHUT"'$open[0] as $open
     # A card whose landed commit main does not hold: its landed and pushed lines are left out.
     | ($off | split("\n") - [""]) as $off | ([.[] | select(.step == "landed" and (.sha | IN($off[]))) | .card] | unique) as $offc

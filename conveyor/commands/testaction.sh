@@ -33,7 +33,7 @@
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/testdebug.sh" || exit 1
 . "$HERE/lib/suiteplan.sh" || exit 1
-. "$HERE/lib/codeaudit.sh" || exit 1 # also loads patternscan.sh
+. "$HERE/lib/codeaudit.sh" || exit 1 # ca_spec routes ssot-audit and fallback-audit, including stop and filing
 . "$HERE/lib/testcardact.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/mutate.sh" || exit 1

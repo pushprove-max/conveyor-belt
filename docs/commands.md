@@ -386,12 +386,21 @@ The loop:
   starts at most `max-cards` cards. With `--only`, it builds those issues and the follow-ups filed from them, and
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
+- Each project reads GitHub's open issues in the background. The pack's `tunables.poll` sets the seconds between
+  the starts of reads, and `tunables.idle` sets them at idle. The reader starts sooner if the list would expire.
+  A release, `control now` or an issue filed through Conveyor wakes the reader. GitHub's rate limit can delay
+  the read. Before an empty pick ends a `run`, Conveyor checks a list read after the run started and its last
+  card ended. While GitHub takes time to answer, Conveyor can
+  start cards from the saved list. When the list reaches the age set by `tunables.sample` in seconds, picks
+  stop and the Board says why. They resume when the reader saves a new list.
+  Conveyor checks a fresh answer from GitHub before it closes a parent issue. A read that began before you
+  released an issue cannot put it back on hold for an edit.
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. A hold, a release, an
   order, the end of a card or a new card that is not held wakes it. The turn then starts the cards it had already
   chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. When `control now` names an
-  issue that the turn did not read, the turn stops at the wake. The next turn then starts at once, and reads that issue.
-  With no wake, a turn fills every free slot.
+  issue missing from the saved list, the turn stops at the wake. Conveyor can pick that issue once the reader
+  saves a list that includes it.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file.
   `machine pause [--for <duration> | --until <UTC|HH:MM>]` and `machine resume` pause and resume every project.
   With `--for`, give `<N>m` (1 to 1440) or `<N>h` (1 to 168). With `--until`, give a UTC time `YYYY-MM-DDTHH:MM:SSZ`
@@ -737,8 +746,20 @@ Tests:
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
-  a suite plan, a pattern scan or an SSOT audit (use `testaction suite-plan stop <id>`, `testaction pattern-scan stop <id>` or `testaction ssot-audit stop <id>` for those;
-  `conveyor/README.md`, Test actions).
+  a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit` or
+  `fallback-audit` before `stop`.
+- `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>]` checks a pinned commit for code
+  that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
+  each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
+  Each run checks up to four open candidates per file and 24 per detector. If the run reaches a limit and
+  leaves candidates out, run the audit again after you handle the findings.
+  Use `testaction fallback-audit stop <id>` to stop the audit.
+- `fallback-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Hides failure** (P1)
+  before **Masks missing** (P2) and **Silent degrade** (P3).
+- `fallback-audit dismiss <pair id> --why <reason>` dismisses a finding. `fallback-audit restore <pair id>` opens it again.
+- `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
+  `Could not verify`. A fallback in the same symbol gives `Still present`. A clean scan gives `Verified`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card

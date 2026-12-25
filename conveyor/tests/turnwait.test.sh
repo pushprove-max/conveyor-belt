@@ -15,6 +15,7 @@ t_sleepactive() {
   setup "[$(issue 7 2026-01-01)]"; tune '.tunables.preventSleep = true'
   inhibit() { echo "$BASHPID" >> "$STUB/starts"; ev_signal awake; exec sleep 300; } # sleep: stand in for the inhibitor until the loop stops it
   serveeng "$SRC" 'nojobs
+    asked >/dev/null || exit 1
     card() { ev_wait awake 10 && record "$1" "$2" closed ok; }
     eval "orig_$(declare -f turnask)"
     turnask() { if [ -e "$STUB/ready" ]; then orig_turnask; else asking=""; fi; }
@@ -48,6 +49,8 @@ t_sleepdefault() {
 t_sleepunavailable() {
   setup "[$(issue 7 2026-01-01)]"; tune '.tunables.preventSleep = true'
   echo "$GO" > "$STUB/review.1"
+  fx_in 'asked >/dev/null'
+  [ "$RC" = 0 ] || fail "could not seed the open list: $(cat "$T/$CASE/run.out")"
   # loop: a failed inhibitor must neither flood later turns with notices nor prevent a real landing.
   CONVEYOR_INHIBIT_CMD=false CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" run 1 > "$STUB/run.out" 2>&1 &&
     [ "$(grep -c 'cannot prevent idle sleep' "$STUB/run.out")" = 1 ] && # sleep: count the notice about idle sleep

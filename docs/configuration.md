@@ -203,8 +203,8 @@ Some pack settings that this site names:
   `--survey`. Without it, setup files no survey. It keeps a saved answer, and writes `false` when there is none. Setup does not write `test.main` or `test.rules`,
   so the whole test on main and the test rules stay off until you set them.
 - `test.cache`: `"off"` (the default) or `"manifest"`. `test.fullPerFile`: `true` or `false` (the default). With
-  `"manifest"`, the full test suite does not run a test file whose inputs did not change. When `main` moves, a card's
-  test run does not run again a file that it passed if `main` changed no file that the test read
+  `"manifest"`, the full test suite does not run a test file whose inputs did not change. After a fix or a move of
+  `main`, a card can also skip a file whose inputs match a saved pass
   ([The test cache of the full test suite](#the-test-cache-of-the-full-test-suite)).
 - `test.passEnv`: names of values in this machine's environment that the release suite gets when it runs on a box
   over ssh or a devbox, for example `["PRERENDER_BOOTSTRAP_SECRET"]`. Each value goes on the input of the command
@@ -693,9 +693,8 @@ why. Each check adds up to 21 runs of each changed test file. A card that change
 - `both`: the `build` and the `test` checks both run, and the Test step fails under the minimum. This costs the two
   together.
 
-When a run fails, the card runs again only the files that did not pass. After a fix session that changed the card's
-change, every file of its list runs again. A test file with a failed case in the run before the fix can also run
-again, though the fix did not change it. This occurs when the card's change links the file to a changed file.
+When a run fails, the card runs again only the files that did not pass. After a fix, Conveyor also checks
+[saved passes](#the-test-cache-of-the-full-test-suite) when the pack sets `test.cache` to `"manifest"`.
 
 Before each push, Conveyor runs the test files that the test map and `.conveyor/test-links.json` link to the
 landings since the last push. Each file runs alone. If a file fails, Conveyor finds the landing that broke it, files
@@ -794,7 +793,7 @@ set, a run that uses passes from the cache is not a whole run either. When `test
 `conveyor.sh full-test --no-cache` runs every file and makes a new whole run. With no `test.full`, `full-test` runs
 nothing, so the line of `conveyor.sh doctor` tells you to set `test.full` first. Neither notice starts a run.
 
-When the setting lists a file, the Test step of each card runs these files and no others:
+When the setting lists a file, the Test step of each card selects these files and no others:
 
 - each file in `test.cardSpine`
 - the test files that the card's change adds or changes
@@ -947,7 +946,10 @@ These test files always run:
   worktree also do not count: its folder under the common Git folder's `worktrees/`, and the common Git folder
   outside `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
   test accelerator's build in your cache folder also do not count: they set where and how a test runs, not its
-  result.
+  result. The card runner also reads its case list and slot timer. For files run through `test.fileCommand`,
+  Node can load its own program without losing the pass. Node's clock check and initial heap sizing do not
+  count. A test that reads CPU or memory limits still loses its pass. If an outside read prevents Conveyor from keeping a pass,
+  the run log names the test file and the first such path.
   A program that you start by its name looks for itself in each `PATH` folder. A test file that runs through
   `test.fileCommand` under the tracer gets a `PATH` that finds the same programs with no lookup in your home folder,
   and an empty `HOME` of its own. Your config, cache and data folders (`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and
@@ -970,11 +972,13 @@ How the files run with the cache:
 - `test.fullPerFile: false`, the default: `test.full` does not run. Each file that the cache does not keep runs alone
   through `test.fileCommand`, under the tracer, on the machine's test slots.
 
-With `"manifest"` and `test.fileCommand` set, a card's test run also runs each test file under the tracer. Conveyor
-keeps the pass of each file that the run ran whole. When `main` moves before the card lands, the card's next test run
-does not run a file that it passed if `main` changed no file that the test read, and the card's test line says why.
-A file that read a file that `main` changed runs again. A file with `"noCache": true` runs again when `main` moves:
-no pass of it from the test cache is used in a card's run or in the full test suite. With `test.poolCommand` set, the files run on its workers
+With `"manifest"` and `test.fileCommand` set, a card's test run also runs each test file under the tracer.
+After a fix on the same main or a move of main, Conveyor checks the files that passed in full, including the
+Card Spine even with `test.changed` set. If the inputs still match a saved pass, Conveyor skips the file.
+The test line's `why` says `kept from the run at <sha>`. A changed input or a missing or unreadable pass makes
+the file run again. The first Test step runs the whole Spine. If the merge is in doubt, Conveyor runs the whole
+list. This check does not apply to failures, partial runs or `noCache` files.
+With `test.poolCommand` set, the files run on its workers
 and Conveyor keeps no pass of them.
 
 The host file's `testCacheSpotCheck` is the percentage of the files that the cache keeps that run anyway, chosen at

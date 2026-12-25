@@ -35,7 +35,7 @@ t_h19nowclosedfar() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 11 2026-01-01 P2))"
   ctlset '.now = [7,12] | .nowAsked = 2 | .nowAt = {"7":1,"12":2}'
   # shellcheck disable=SC2016 # expanded in the engine's shell
-  fx_in 'nowclosed "$(ctl)"; echo "rc=$?"'
+  fx_in 'c=$(ctl); nowclosed "$c" "$(<"$STUB/issues.json")" "$c"; echo "rc=$?"'
   [ "$RC" = 0 ] && jq -e '.now == [12] and .nowAt == {"12":2}' "$ST/control.json" >/dev/null \
     || fail "nowclosed should keep #12 and drop closed #7 (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
   [ ! -e "$STUB/far-viewed" ] || fail "nowclosed asked GitHub for another repository's issue: $(cat "$STUB/far-viewed")"

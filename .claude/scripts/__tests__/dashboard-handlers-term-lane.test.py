@@ -14,28 +14,21 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import AU, ds
-from term_lane_helpers import add_worktree, init_main_repo
+from term_lane_helpers import add_worktree, init_main_repo, lane_env_args
 
 REAL_TMUX = shutil.which('tmux')
-LANE_UNSET_ENV = (
-    'CONVEYOR_FOREMAN',
-    'CONVEYOR_FOREMAN_DIR',
-    'CONVEYOR_FOREMAN_TAKEOVER',
-    'CONVEYOR_FOREMAN_LAUNCH',
-    'CONVEYOR_CARD',
-)
-
-
-def lane_env_args(main_real):
-    args = ['env']
-    for name in LANE_UNSET_ENV:
-        args.extend(['-u', name])
-    args.append(f'CONVEYOR_MAIN={main_real}')
-    return args
 
 
 def wrap_lane_cmd(cmd):
     return ds.term_prepend_path_cmd(os.path.join(ds.PLUGIN_ROOT, 'bin'), cmd)
+
+
+def checked_fast_cmd(env_prefix, cli, command):
+    engine = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
+    return wrap_lane_cmd(
+        f'{env_prefix} bash {engine} lane fast check --cli {cli} || '
+        f'{{ echo "Press Enter to close."; read -r reply; exit 1; }}; exec {command}'
+    )
 
 
 def unlock_local(jar):
@@ -66,7 +59,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         )
         # stub: keep lane tmux panes from launching real CLIs that write into dh.M/home and race dh.fresh()'s rmtree.
         for cli in ('claude', 'codex', 'opencode', 'agy'):
-            dh.write(os.path.join(dh.BIN, cli), '#!/usr/bin/env bash\nexec cat\n', mode=0o755)
+            dh.write(os.path.join(dh.BIN, cli), '#!/usr/bin/env bash\n[ "$1" != --version ] || exit 0\nexec cat\n', mode=0o755)
         env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
         if extra_env:
             env.update(extra_env)
@@ -190,9 +183,9 @@ class TerminalFastLaneLauncher(unittest.TestCase):
                 want_shell = ds.term_prepend_path_cmd(
                     os.path.join(ds.PLUGIN_ROOT, 'bin'), None, env_args=lane_env_args(os.path.realpath(api)),
                 )
-                self.assertIn(f'-c {real_wt} {want_shell} ; set-option', launch)
+                self.assertIn(f'-c {real_wt} {checked_fast_cmd(env_prefix, cli, want_shell)} ; set-option', launch)
             else:
-                self.assertIn(f'-c {real_wt} {wrap_lane_cmd(f"{env_prefix} {expect_cmd}")} ; set-option', launch)
+                self.assertIn(f'-c {real_wt} {checked_fast_cmd(env_prefix, cli, f"{env_prefix} {expect_cmd}")} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # Explicit records[].lanes.fast.worktree is also honored when it is a verified linked worktree on fast-lane.
@@ -460,7 +453,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             sess = r.json()
             self.assertEqual(sess['model'], model)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
-            self.assertIn(f'-c {fast_real} {wrap_lane_cmd(f"{env_prefix} {want_cmd}")} ; set-option', launch)
+            self.assertIn(f'-c {fast_real} {checked_fast_cmd(env_prefix, cli, f"{env_prefix} {want_cmd}")} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
         # CLI default (omitted or empty model) passes no --model / -m / --effort flag.
@@ -801,7 +794,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             sess = r.json()
             self.assertEqual(sess['mode'], mode)
             launch = next((ln for ln in dh.lines(log) if f'-s {sess["id"]} -c {fast_real}' in ln), '')
-            self.assertIn(f'-c {fast_real} {wrap_lane_cmd(f"{env_prefix} {expect_cmd}")} ; set-option', launch)
+            self.assertIn(f'-c {fast_real} {checked_fast_cmd(env_prefix, cli, f"{env_prefix} {expect_cmd}")} ; set-option', launch)
             self.assertIn(f'@conveyor_mode {mode}', launch)
             self.assertNotIn('--dangerously-bypass-hook-trust', launch)
             self.assertNotIn('--bare', launch)
@@ -861,7 +854,9 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         jar = self._enroll_and_unlock()
 
         def read_path(body):
-            r = dh.post('/api/terms', body, jar)
+            # This fixture has only a bin directory for the pinned engine.
+            with mock.patch.object(ds._term_foreman, '_term_foreman_script', return_value=os.devnull):
+                r = dh.post('/api/terms', body, jar)
             self.assertEqual(r.status, 201, r.body)
             with open(fifo, encoding='utf-8') as f:
                 val = f.readline().strip()
@@ -986,7 +981,8 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         add_worktree(api, os.path.join(lanes_dir, 'api-bash-fast-lane'), 'fast-lane')
         self._write_host([{'repo': 'api-bash', 'main': api}], extra={'lanesDir': lanes_dir})
         jar = self._enroll_and_unlock()
-        r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api-bash', 'cli': 'shell-local'}, jar)
+        with mock.patch.object(ds._term_foreman, '_term_foreman_script', return_value=os.devnull):
+            r = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api-bash', 'cli': 'shell-local'}, jar)
         self.assertEqual(r.status, 201, r.body)
         with open(fifo, encoding='utf-8') as f:
             got_path = f.readline().strip()

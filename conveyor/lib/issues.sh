@@ -863,7 +863,7 @@ labelled() {
 # parent gets parts ([{ref: "#N", or "owner/repo#N" for another repository's, number: N, null for another
 # repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (jq/upnext.jq), and umbrellas()
 # (lib/slices.sh) closes one whose parts are each closed or landed. With NOFAR set, the far states of other
-# repositories' issues are not asked (farstates()), and no issue has far (nowclosed(), lib/control.sh). The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
+# repositories' issues are not asked (farstates()), and no issue has far. The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
 . "$HERE/lib/benefit.sh" || exit 1
 # issuesreadput <time>: the time of a full read that found no open issue, written to ISSUESREAD (lib/paths.sh), except
 # while the kept time is after the second of the card records' last write: a read time counts only against a filed
@@ -958,9 +958,26 @@ onlyparts() { # <the named issues json>
   done
   printf '%s\n' "$only"
 }
-# The open issues as a pick reads them, asked of GitHub now and kept in ISSUES for the minute's sample.
+# Publish the control values last. A turn reads them first, so it never treats a request
+# made during or after the GitHub read as one the saved list could have answered.
 asked() {
-  local i; i=$(openissues "$FIELDS") || return 1
-  { printf '%s\n' "$i" > "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"; } 2>/dev/null
+  local i seen closedparents='' mode=${now:-running}
+  seen=$(ctl | jq -ce --argjson began "${EPOCHREALTIME//[!0-9]/}" '{held,startSeen,released,order,nowAsked,forced,$began}') && i=$(openissues "$FIELDS") || return 1
+  # Keep the time of the answer even if a parent's whole-feature review takes minutes.
+  printf '%s\n' "$seen" > "$ISSUES.seen.new" || return 1
+  [ -z "${loopid:-}" ] || mode=$(jq -er '.state' "$SAYS") || return 1
+  if [ "$mode" = running ]; then
+    umbrellas "$i" || return 1
+    [ -z "$closedparents" ] || i=$(issueswithout "[${closedparents#,}]" <<<"$i") || return 1
+  fi
+  ( flock 6 && printf '%s\n' "$i" > "$ISSUES.new" && touch -r "$ISSUES.seen.new" "$ISSUES.new" &&
+    mv -f "$ISSUES.new" "$ISSUES" && mv -f "$ISSUES.seen.new" "$ISSUES.seen" ) 6>>"$ISSUES.lock" || return 1
   printf '%s\n' "$i"
 }
+issueswithout() { jq -c --argjson s "$1" 'map(select(.number | IN($s[]) | not))'; } # <closed issue numbers>
+issuesdrop() ( # <closed issue numbers>
+  flock 6 || return 1
+  [ -s "$ISSUES" ] || return 0
+  issueswithout "$1" < "$ISSUES" > "$ISSUES.new" &&
+    touch -r "$ISSUES" "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"
+) 6>>"$ISSUES.lock"

@@ -610,7 +610,8 @@ planworker() { # <only> <pct>
     rm -f "$PICKREADY/dirty"
     stdbkeeps
     ! relunder || break
-    issues=$(cat "$ISSUES" 2>/dev/null) || issues=''
+    # A worker can outlive the turn whose release values it inherited.
+    issuesaved || break
     c=$(ctl 2>/dev/null) || c=''
     [ -n "$issues" ] && [ -n "$c" ] || break
     planreadybuild "$1" "$2" "$issues" "$c" || :
