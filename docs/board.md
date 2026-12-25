@@ -3131,6 +3131,7 @@ beyond **Cards at once**, its Card Inspector shows "beyond the cap: control now"
 the issue or card waits. Conveyor checks it again when the card lands. If the card ends without landing,
 the wait ends. For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence.
+If the other card ends without landing before the pick, the brief omits that note.
 
 ### Select several issues
 

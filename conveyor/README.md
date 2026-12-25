@@ -449,7 +449,8 @@ If a card on the belt covers the whole change (`complete`), the queued issue or 
 Conveyor checks the work again after that card lands. If the card ends without landing, the wait ends.
 For a `marginal` or `large` match, the card starts as soon as its dependencies allow.
 Its brief names the work that covers part of the change and gives the evidence so the builder can avoid
-repeating that work. The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
+repeating that work. If the other card ends without landing before the pick, the brief omits that note.
+The verdict's `did` field says `told` even if a `DEPENDS` line delays the start.
 For other verdicts, it says `waits` if the check made the item wait, or `started` if it let the item start.
 An issue or card you start with `control now` skips the check.
 

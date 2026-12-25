@@ -584,7 +584,7 @@ pickslices() { # <issue> <the open issues>
   { pickended; recs; pickretried; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "split") | .split.filed? | arrays | .[] | numbers] | unique'
 }
 # The fields of <issue>'s picked line (pickrun()), from <the open issues>: its title, created time, origin
-# (cardorigin(), with the slices pickslices() reads), what it depends on, optional key (when non-empty), url (when
+# (cardorigin(), with the slices pickslices() reads), what it depends on, optional overlap note, key (when non-empty), url (when
 # present; null when empty or non-string), beyond the cap why (BEYOND), and with the lanes (LANEOF) its kind and lane.
 # Fails when they do not read as JSON.
 pickfields() { # <issue> <the open issues>
@@ -948,7 +948,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   if [ "$OVLANS" != NONE ]; then
     ovlapply "$OVLANS" "$belt" "$rd" "$qa" "$active" || { echo "conveyor: could not apply the overlap waits" >&2; OVLN=0; }
   fi
-  ovltell "${waited[@]}" || { echo "conveyor: could not prepare the overlap evidence for the brief" >&2; return 1; }
+  ovltell "$active" "${waited[@]}" || { echo "conveyor: could not prepare the overlap evidence for the brief" >&2; return 1; }
   ovllog "${OVLARGS[@]}"
   if [ -n "$again" ]; then
     local next

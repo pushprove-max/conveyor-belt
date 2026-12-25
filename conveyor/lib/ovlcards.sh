@@ -193,20 +193,33 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
       }' < "$f"
 }
 
-# A DEPENDS wait can outlast the belt that was judged. Keep the note by target
-# until the next check of that target, even if that check fails.
+# A DEPENDS wait can outlast the belt that was judged. Keep the covering card
+# with the note so both picks can check it even when the empty belt skips a check.
 declare -gA OVL_TOLD=()
 ovlnote() { # <#issue or entry id>
-  if [ -n "${NOWONLY:-}" ] || [ -z "$1" ]; then echo null
-  else printf '%s\n' "${OVL_TOLD[$1]-null}"; fi
+  local card note lines
+  if [ -n "${NOWONLY:-}" ] || [ -z "$1" ] || [ -z "${OVL_TOLD[$1]-}" ]; then echo null; return; fi
+  read -r card note <<<"${OVL_TOLD[$1]}"
+  if [ "$card" = - ]; then printf '%s\n' "$note"; return; fi # already landed when judged
+  lines=$(stdb ask card "$card") || return 1
+  if [ -z "$lines" ]; then
+    # Archived landings stay in the landed list. A retried block does not.
+    landedall | jq -Rsc --arg c "$card" --argjson note "$note" '
+      if any(split("\n")[]; startswith($c + "\t")) then $note else null end'
+  else
+    jq -cs --argjson note "$note" 'if any(.step == "landed") or all(.step != "blocked" and .step != "closed")
+      then $note else null end' <<<"$lines"
+  fi
 }
-ovltell() {
-  local target note notes
-  notes=$(jq -r '
-    .verdicts |= map(if .verdict | IN("large","marginal") then .did = "told"
+ovltell() { # <active cards> [waiting targets...]
+  local target note notes active=$1
+  shift
+  notes=$(jq -r --argjson active "$active" '
+    INDEX($active[]; if .issue == 0 then .card else "#\(.issue)" end) as $belt
+    | .verdicts |= map(if .verdict | IN("large","marginal") then .did = "told"
       elif .target | IN($ARGS.positional[]) then .did = "waits" else . end)
     | tojson, (.verdicts[] | select(.did == "told") |
-      "\(.target) " + ({overlap: "Do not repeat the work covered by \(.ref) (\(.verdict) overlap): \(.evidence)"} | tojson))' \
+      "\(.target) \($belt[.ref].card // "-") " + ({overlap: "Do not repeat the work covered by \(.ref) (\(.verdict) overlap): \(.evidence)"} | tojson))' \
     --args "$@" <<<"${OVLARGS[5]}") || return 1
   {
     IFS= read -r 'OVLARGS[5]'
