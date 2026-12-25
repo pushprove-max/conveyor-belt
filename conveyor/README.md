@@ -544,6 +544,16 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
 
 ## The judge
 
+For a card review, Claude gets the staged change in its prompt if the diff has
+1 to 1,199 lines and takes at most 65,536 bytes. Otherwise Claude reads
+`staged.diff` from the review folder. If a review finishes with GO but lacks a
+Done-when confirmation, Conveyor asks again at once. It still waits before it
+retries a stalled review, a provider error or a review with no clear verdict.
+
+When the judge reads the lines around a finding, Conveyor also saves the exact
+lines it cites for the Board. This includes deleted lines. Conveyor can reuse
+them while the staged change, the base and the tree before the fix stay the same.
+
 The judge is set in each project's control record, by `conveyor.sh control judge ...` or in the Judge row of the
 Board's Rules tab, never in the pack: a pack (`.conveyor/project.json`) that still holds a `judge` object fails its
 check, with a line naming these commands. `conveyor.sh control judge on` switches it on and

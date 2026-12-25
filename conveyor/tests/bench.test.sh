@@ -84,7 +84,7 @@ t_benchpromptcheck() {
   [ "$(<"$d/prod/head")" = "$(git -C "$wt" rev-parse HEAD)" ] && cmp -s "$d/prod/trailers" "$wt.trailers" && cmp -s "$d/prod/context/AGENTS.md" "$wt/AGENTS.md" \
     && cmp -s "$d/prod/context/ste80.md" "$e1/rules/ste80.md" || fail "snap did not keep HEAD, the trailers, AGENTS.md and the writing method"
   "$p" snap "$e1" "$wt" "$d/prompt" "$d/same" && out=$("$p" compare "$d/prod" "$d/same") && [ "$out" = exact ] || fail "two snaps of one review are not exact: $out"
-  # The same change at another path: the prompt names <worktree>.rv/staged.diff, so it is another review.
+  # A moved worktree must fail comparison even when the prompt and staged change are identical.
   cp -a "$wt" "$d/wt2" && cp "$wt.trailers" "$d/wt2.trailers" && "$p" snap "$e1" "$d/wt2" "$d/prompt" "$d/moved" || fail "the snap of the moved worktree failed"
   out=$("$p" compare "$d/prod" "$d/moved") && fail "a replay at another worktree path passed: $out"
   [[ $out == "differs: worktree"* && $out != *$'\n'* ]] || fail "compare does not name the worktree path alone: $out"

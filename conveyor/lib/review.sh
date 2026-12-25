@@ -82,7 +82,7 @@ reviewproblem() { # <review file> <active Done-when numbers>, after reviewverdic
   fi
 }
 reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [first attempt promoted to GO without holds]
-  local t u rc x s r kn n=0 ins=${3:-$REVIEW} ins2 missing=''
+  local t u rc x s r kn n=0 ins=${3:-$REVIEW} ins2 missing='' pause=$REVIEW_PAUSE
   [ "${4:-[]}" = '[]' ] || ins+=$'\nFor both GO and NO-GO, write one line `DONE-WHEN: D<n> holds` for each active Done-when item you verified. Report any item that does not hold as a finding. Use these original item numbers: '"$4"
   ins2=$ins
   rm -f "$1.stalled"
@@ -104,7 +104,8 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
   # pause records it alone (its events, read into it, go), one stopped in the second attempt records both. It is
   # .firsttry.new until its events are gone, so stopped() never reads them on top of it. Its err goes with them, kept or
   # set aside by reviewleft(), so a stop in the pause keeps no err with no events (stopped(), reviewkeep()).
-  printf '%s\n' "$x" > "$1.firsttry.new"; reviewleft "$1" "$kn"; rm -f "$1.spent" "$1.events" "$1.err"; mv -f "$1.firsttry.new" "$1.firsttry"; sleep "$REVIEW_PAUSE"
+  printf '%s\n' "$x" > "$1.firsttry.new"; reviewleft "$1" "$kn"; rm -f "$1.spent" "$1.events" "$1.err"; mv -f "$1.firsttry.new" "$1.firsttry"
+  if [ -n "$missing" ] && [ "$n" = 0 ]; then pause=0; else sleep "$pause"; fi
   u=$(review "$1" "$2" "$ins2"); rc=$?
   [ $rc != 0 ] || [ "$(reviewverdict "$1.review" "${4:-[]}")" = none ] || { jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$u"; return 0; }
   [ $rc != 0 ] || { jq -c '{step: "review"} + .' <<<"$u" > "$1.spent"; kn=$(reviewkeep "$1" ""); u="$(reviewproblem "$1.review" "${4:-[]}")$kn"; }
@@ -112,7 +113,7 @@ reviewed() { # <worktree> <brief> [instructions] [active Done-when numbers] [fir
   s=$(jq -ce objects "$1.spent" 2>/dev/null) || s='{"step":"review"}'
   jq -c --argjson f "$x" --argjson n "$n" "$BOTHTRIES"' | if $n > 0 then .stalls = $n else . end' <<<"$s" > "$1.spent"
   [ "$n" != 2 ] || { echo "stalled twice at review: no progress since $(<"$1.stalled")$(keptnote "$u")"; return 1; }
-  r=$(jq -r .reason <<<"$x"); printf '%s\n' "${r%%$'\n'*}; run again after ${REVIEW_PAUSE}s: $u"; return 1
+  r=$(jq -r .reason <<<"$x"); printf '%s\n' "${r%%$'\n'*}; run again after ${pause}s: $u"; return 1
 }
 review() { # <worktree> <brief> [instructions, in place of REVIEW]
   local model effort agent s e rc t ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
@@ -249,7 +250,13 @@ rulesfirst() { # <worktree> <instructions> <brief>
 noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   local p agents='' a='' fd='' k d shot=''
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
-  p=$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+  p=$'\n\n'"${4:-You have no shell}"
+  # Only Claude passes shell instructions without noagents. OpenCode passes neither.
+  if [ "$#" = 4 ] && [ "$(wc -c < "$1.rv/staged.diff")" -le 65536 ] && judgediffinline "$(wc -l < "$1.rv/staged.diff")"; then
+    p+=$'\n\n'"$JUDGEDIFFHEAD"$'\n'"$(<"$1.rv/staged.diff")"$'\n\n'
+  else
+    p+=": the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+  fi
   [ ! -e "$1.port" ] || { cp "$1.port" "$1.rv/port.diff" && p+=" The difference the review of a port reads (the file $1.port) is the file $1.rv/port.diff: read it there."; } \
     || { echo "the port's difference could not be written for the review"; return 1; }
   [ ! -f "$1.mockup.html" ] || { cp "$1.mockup.html" "$1.rv/mockup.html" && p+=" The approved mockup ($1.mockup.html) is at $1.rv/mockup.html: read it there."; } \
@@ -282,7 +289,7 @@ ocrun() { # <worktree> <opencode:provider/model> <effort> [edit: edit allowed to
   clifallback opencode "$2" || return 1
   cd "$1" && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent "$g" "${m[@]}"
 }
-# One OpenCode review, called by review() and ending as it does, run as claudereview() runs one: the same prompt,
+# One OpenCode review, called by review() and ending as it does, run as claudereview() runs one with the diff in a file,
 # with no shell (noshell()), and the same answer file, record fields (OCREVIEWREAD's) and spent file. Its answer is the
 # text of its last step that wrote any (OPENCODEANSWER). It runs read-only (ocrun()); should a write get through all
 # the same, the worktree is put back to the change review() was given. With no opencode on PATH it fails, saying so.
