@@ -118,7 +118,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
   # --names: in place of the record, the line notwhole() adds of the entries to fix (none: no line). An entry whose
   # removal alone makes the record whole is named; when none is, each entry that is not whole over the defaults, alone
   # or with any one other entry of the record (a pair that is whole only together, as start and startHeld, is not named).
-  local o=(-ce) main='($d * .) | del(.picks, .pickBack, .noMockup) | .rules = ($d.rules * .rules) | select(whole)'
+  local o=(-ce) main='($d * .) | del(.picks, .pickBack, .noMockup, .rules.hiddenauthor) | .rules = ($d.rules * .rules) | select(whole)'
   [ "${1:-}" != --names ] || { shift; o=(-r); main='def ok: try (($d * .) | .rules = ($d.rules * .rules) | whole) catch false;
     if type != "object" then "it is not a JSON object" else . as $r
       | ([keys_unsorted[] | select(. != "rules" or ($r.rules | type) != "object") | [.]] + [$r.rules | objects | keys_unsorted[] | ["rules", .]]) as $ps
@@ -156,7 +156,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
         and (.pushbatchwhen | type == "number" and . >= 1 and . <= 100 and . == floor or type == "string" and test("^([01][0-9]|2[0-3]):[0-5][0-9]$"))
         and (.pushbatchtests | IN("linked", "all")) and (.teststep | IN("on", "solo")) and (.p2followups | IN("queue", "hold", "batch"))
         and (.mutwhen | IN("off", "test", "build", "both")) and (.mutmin | type == "number" and . >= 1 and . <= 100 and . == floor)
-        and ([.reviewsmax, .reviewsmin] | all(. == null or (type == "number" and . >= 1 and . <= 50 and . == floor))) and (.minorstop == null or (.minorstop | type == "boolean")) and (.hiddenauthor == null or (.hiddenauthor | type == "boolean"))
+        and ([.reviewsmax, .reviewsmin] | all(. == null or (type == "number" and . >= 1 and . <= 50 and . == floor))) and (.minorstop == null or (.minorstop | type == "boolean"))
         and (.quiet == null or ((.quiet | type == "string" and test("^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$")) and ((.quiet | split("-")) | .[0] != .[1])))
         and (.serena | type == "array" and all(IN("build", "fix", "testfix", "review", "judge"))))
       and ([.model, .reviewer, .judge, .tests, .fix, .testFix] | all(. == null or (type == "object" and (keys - ["effort", "cli"]) == ["model"] and (.model | type == "string")
@@ -2278,10 +2278,9 @@ control() { # [action [arguments]]
       # p2followups what becomes of a review's follow-ups with no P0 or P1 finding, queue, hold or batch, kept as that word (followups(), lib/followups.sh);
       # reviewsmax and reviewsmin the most and the least reviews of a card, 1 to 50, kept as a number, and minorstop whether
       # a review with only new P2 or P3 findings ends them, on or off, kept as true or false (reviewrules(); a reviewsmin
-      # over the reviewsmax in force is refused: reviewsbad(), pylib/control/rules.py); hiddenauthor whether the pilot
-      # pre-build hidden-test author runs on bug cards (hiddenauthoron(), lib/hiddenauthor.sh; off when unset).
+      # over the reviewsmax in force is refused: reviewsbad(), pylib/control/rules.py).
       packget labels.areaPrefix p || return 1
-      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|minorstop|hiddenauthor)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ || $x =~ ^batchsize=([1-9]|1[0-9]|20)$ || $x =~ ^followupdepth=[1-5]$ || $x =~ ^blockrun=(0|[1-9][0-9]?|100)$ \
+      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|splitissues|minorstop)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ || $x =~ ^batchsize=([1-9]|1[0-9]|20)$ || $x =~ ^followupdepth=[1-5]$ || $x =~ ^blockrun=(0|[1-9][0-9]?|100)$ \
         || $x =~ ^(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ || $x =~ ^p2followups=(queue|hold|batch)$ \
         || $x =~ ^mutwhen=(off|test|build|both)$ || $x =~ ^mutmin=([1-9][0-9]?|100)$ || $x =~ ^(reviewsmax|reviewsmin)=([1-9]|[1-4][0-9]|50)$ || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x =~ ^quiet=(off|(([01][0-9]|2[0-3]):[0-5][0-9])-(([01][0-9]|2[0-3]):[0-5][0-9]))$ ]] && { [ "${BASH_REMATCH[1]}" = off ] || [ "${BASH_REMATCH[2]}" != "${BASH_REMATCH[4]}" ]; }; } || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
       f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "blockrun", "pushbatchwhen", "mutmin", "reviewsmax", "reviewsmin") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd", "dayusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep", "mutwhen", "p2followups") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k == "quiet" then .rules.quiet = (if $r.o == "off" then null else $r.o end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")

@@ -439,15 +439,15 @@ class Actions(Base):
         self.assertIn("control rules: reviewsmin 3 is more than reviewsmax 2", err)
         self.assertEqual(self.rec("rules", "minorstop=on", keys=["prefix=area:"])["rules"]["minorstop"], True)
 
-    def test_hiddenauthor_rule(self):
-        """Bug caught: rules.hiddenauthor could not be toggled via control rules or accepted a non-boolean value."""
-        k = ["prefix=area:"]
-        self.assertEqual(self.rec("rules", "hiddenauthor=on", keys=k)["rules"]["hiddenauthor"], True)
-        self.assertEqual(self.rec("rules", "hiddenauthor=off", keys=k)["rules"]["hiddenauthor"], False)
-        self.put({"rules": {"hiddenauthor": "on"}})
-        rc, _, err = self.act("pause")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("field rules", err)
+    def test_retired_rule_cannot_be_set_or_copied_to_the_next_record(self):
+        self.put({"rules": {"hiddenauthor": True, "P2": False}})
+        rc, _, err = self.act("rules", "hiddenauthor=on", keys=["prefix=area:"])
+        self.assertEqual(rc, 2, err)
+        self.assertIn("is not a rule", err)
+        self.assertNotIn("hiddenauthor", self.rec("pause")["rules"])
+        rules = json.loads(self.file())["rules"]
+        self.assertNotIn("hiddenauthor", rules)
+        self.assertIs(rules["P2"], False)
 
 
 class RuleBoundaries(Base):

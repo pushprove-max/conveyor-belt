@@ -241,7 +241,7 @@ pushgaterun() { # <card> <worktree>
   k=$(jq -Rrs '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")] | last[0] // "the pre-push hook" | .[0:100]' <<<"$out")
   PUSH_WHY="push check: $k failed on the card's change (exit $rc); nothing landed."$'\n'"$out"; return 1
 }
-# The live record of a step waiting or running outside watch() (pushgaterun(), redpushrun(), hiddenauthor(),
+# The live record of a step waiting or running outside watch() (pushgaterun(), redpushrun(),
 # hiddentest()): <step> (default test), doing <action>.
 pushgatelive() { # <worktree> <action> [<step>]
   local s=${3:-test}

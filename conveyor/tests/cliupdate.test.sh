@@ -307,23 +307,6 @@ t_cliupbusy() {
     || fail "active card did not block clis update (rc=$rc): $out"
   kill "$spid" 2>/dev/null || :; wait "$spid" 2>/dev/null || :
   rm -f "$cards_dir/$cid.live"
-  # Bug caught (E3): open card whose .live has no seatCli and no model running claude (e.g. hiddenauthor) must block.
-  (cd "$cards_dir/$cid" && exec -a claude sleep 120) & spid=$! # sleep: long-lived stand-in hiddenauthor claude process
-  wait_until 'a=$(ps -o args= -p '"$spid"'); grep -q "^claude" <<<"$a"'
-  started=$(LC_ALL=C ps -o lstart= -p "$spid" | sed 's/^ *//;s/ *$//')
-  cid2=c20261223T120001-test-78; mkdir -p "$cards_dir/$cid2"
-  printf '{"card":"%s","issue":78,"step":"worktree","pid":%s,"started":"%s"}\n' "$cid2" "$spid" "$started" >> "$ST/cards.jsonl"
-  printf '{"step":"build","action":"running hidden-test author"}\n' > "$cards_dir/$cid2.live"
-  kill "$spid" 2>/dev/null || :; wait "$spid" 2>/dev/null || :
-  (cd "$cards_dir/$cid2" && exec -a claude sleep 120) & spid=$! # sleep: stand-in CLI child under open card without seatCli
-  wait_until 'a=$(ps -o args= -p '"$spid"'); grep -q "^claude" <<<"$a"'
-  started=$(LC_ALL=C ps -o lstart= -p "$spid" | sed 's/^ *//;s/ *$//')
-  printf '{"card":"%s","issue":78,"step":"worktree","pid":%s,"started":"%s"}\n' "$cid2" "$spid" "$started" >> "$ST/cards.jsonl"
-  out=$(_cu_run clis update claude --json); rc=$?
-  [ "$rc" = 3 ] && jq -e --arg c "$cid2" '.ok == false and .error == "busy" and any(.busyCards[]; .card == $c and .issue == 78)' <<<"$out" >/dev/null \
-    || fail "open card without seatCli/model running claude did not block (rc=$rc): $out"
-  kill "$spid" 2>/dev/null || :; wait "$spid" 2>/dev/null || :
-  rm -f "$cards_dir/$cid2.live"
   # (b) Remote SSH host: must not probe remote records[].main (E11), must still catch local Foreman claude process,
   # and must redact sk-/ghp_/Authorization tokens from busyProcesses[].command (E9).
   mkdir -p "$d/remote-repo" "$d/probe"

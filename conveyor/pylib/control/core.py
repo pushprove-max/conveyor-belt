@@ -179,6 +179,8 @@ def parse(raw, path, d, facts):
         r.pop("picks", None)
         r.pop("pickBack", None)
         r.pop("noMockup", None)
+        if isinstance(r.get("rules"), dict):
+            r["rules"].pop("hiddenauthor", None)
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)

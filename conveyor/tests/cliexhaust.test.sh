@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: dynamic schema enum and 4-CLI exhaustiveness contracts (slice 2 of #3795).
 # Checks pack.schema.json plugin.follow enum values against enginepin(), verifies routes(), tasess(),
-# healsrun(), and hiddenauthorcall() each have explicit branches for all CLIs in CLINAMES with no silent fallthrough,
+# and healsrun() each have explicit branches for all CLIs in CLINAMES with no silent fallthrough,
 # and verifies hooks/*-hook.sh preserve per-command Cwd/workdir into filing-hook.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -203,56 +203,6 @@ t_clihealsrun() {
   grep -qF 'not bogus' "$d/out/bogus.err" \
     || fail "healsrun() did not name bogus in error: $(cat "$d/out/bogus.err")"
   [ ! -e "$d/called" ] || fail "healsrun() invoked a CLI for bogus: $(cat "$d/called")"
-}
-
-# Bug (#3795): hiddenauthorcall() must dispatch each of the 4 CLIs to its own branch and fail loudly on unknown CLIs.
-t_clihiddenauthor() {
-  local d=$T/$CASE/ha clis cli awt want_bin
-  setup '[]'; agystub
-  schema_clis clis
-  cli_rec_bins "$d"
-  echo '{"candidates":[]}' > "$STUB/codex-answer"
-  echo '{"candidates":[]}' > "$STUB/opencode-answer"
-  printf '%s\n' 'echo '\''{"type":"result","is_error":false,"subtype":"success","result":"{\"candidates\":[]}","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}'\''' > "$STUB/build"
-  printf '%s\n' 'echo '\''{"event":"result","result":{"status":"SUCCESS","response":"{\"candidates\":[]}","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}}'\''' > "$STUB/agy-cmd"
-  # no-op: models come from catalogue
-  awt=$T/$CASE/cards/awt
-  git -C "$R" worktree add -q --detach "$awt"
-  mkdir -p "$d"
-  for cli in "${clis[@]}"; do
-    local model=""
-    case $cli in
-      claude) model=cl-1 ;;
-      codex) model=cx-1 ;;
-      opencode) model=opencode:p/m ;;
-      antigravity) model=gem-1 ;;
-      *) fail "no test model configured for CLI $cli in t_clihiddenauthor" ;;
-    esac
-    want_bin=${CLIBIN[$cli]:-$cli}
-    rm -f "$d/called" "$awt.answer" "$awt.events" "$awt.err" "$awt.meta"
-    # shellcheck disable=SC2016 # expanded inside fx_in
-    PATH=$d/bin:$PATH CLI=$cli MODEL=$model AWT=$awt fx_in '
-      . "$HERE/lib/hiddenauthor.sh"
-      seat() { jq -cn --arg a "$CLI" --arg m "$MODEL" "{agent: \$a, model: \$m, effort: \"low\"}"; }
-      hiddenauthorcall "$AWT" "prompt" "{}"
-    '
-    [ "$RC" = 0 ] || fail "hiddenauthorcall() failed for $cli (exit $RC): $(cat "$T/$CASE/run.out" "$awt.err" 2>/dev/null)"
-    [ "$(jq -r .cli "$awt.meta")" = "$cli" ] \
-      || fail "hiddenauthorcall() .meta cli mismatch for $cli: $(cat "$awt.meta" 2>/dev/null)"
-    [ -s "$d/called" ] && [ "$(sort -u "$d/called")" = "$want_bin" ] \
-      || fail "hiddenauthorcall() for $cli invoked wrong CLI(s): $(cat "$d/called" 2>/dev/null)"
-  done
-  rm -f "$d/called" "$awt.answer" "$awt.events" "$awt.err" "$awt.meta"
-  # shellcheck disable=SC2016 # expanded inside fx_in
-  PATH=$d/bin:$PATH AWT=$awt fx_in '
-    . "$HERE/lib/hiddenauthor.sh"
-    seat() { echo "{\"agent\":\"bogus\",\"model\":\"m\",\"effort\":\"low\"}"; }
-    hiddenauthorcall "$AWT" "prompt" "{}"
-  '
-  [ "$RC" = 1 ] || fail "hiddenauthorcall() did not exit 1 for bogus CLI (exit $RC)"
-  grep -qF 'unsupported CLI bogus' "$T/$CASE/run.out" \
-    || fail "hiddenauthorcall() did not name bogus in error: $(cat "$T/$CASE/run.out")"
-  [ ! -e "$d/called" ] || fail "hiddenauthorcall() invoked a CLI for bogus: $(cat "$d/called")"
 }
 
 # Bug (#3795): any hooks/*-hook.sh dropping per-command Cwd/workdir before calling filing-hook.sh would hold/adopt the wrong project.
