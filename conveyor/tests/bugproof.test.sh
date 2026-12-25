@@ -8,6 +8,63 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
+
+# Count the two proof invocations and any pretest invocation. Stop at pretest's pass record, before the model call.
+proofreview() { # <change between proof and review> <expected invocations> [extra proof command] [existing]
+  setup '[]'
+  tune '.test.fileCommand = "bash \"$CONVEYOR_TEST_FILE\"" | .test.files["b.test.sh"].noCache = true'
+  local script='echo "$CONVEYOR_TEST_FILE" >> "$STUB/invocations"
+grep -qx fixed a.txt || exit 1'
+  script+=$'\n'"${3:-:}"
+  local base=(b.txt one)
+  if [ "${4:-}" = existing ]; then
+    local before='t_old() { :; }' after='if declare -F t_added >/dev/null; then t_added; fi'
+    base+=(a.test.sh "$before"$'\n'"$after")
+    script="$before"$'\nt_added() {\n'"$script"$'\n}\n'"$after"
+  fi
+  fx_wt 'echo fixed >> a.txt
+    printf "%s\n" "$script" > a.test.sh && cat a.test.sh > b.test.sh' "${base[@]}"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'real=$(declare -f tests owntests)
+    '"$PRETEST"'
+    eval "$real"
+    issue="{\"number\":7,\"body\":\"body\"}"
+    bugproof "$c" "$wt" "$issue" || exit 2
+    '"$1"' || exit 3
+    prereview() { go=""; }
+    cardfailed() { exit 4; }
+    recordtestpass() { exit 0; }
+    cardreview
+    exit 5'
+  allset
+  [ "$RC" = 0 ] && [ "$(grep -cxF a.test.sh "$STUB/invocations")" = "$2" ] &&
+    [ "$(grep -cxF b.test.sh "$STUB/invocations")" = 3 ] ||
+    fail "expected $2 runs of a.test.sh and three of noCache b.test.sh (exit $RC): $(indented "$STUB/invocations" "$FXWT.unfixed" "$T/$CASE/run.out" "$FXWT.test")"
+}
+
+# A clean whole-file proof ran twice with the fix. A noCache file must still run both times.
+t_bugproofreuse() { proofreview ':' 2; }
+# Pretest reran an added case despite a whole-file proof. Only that case may count toward the Test step.
+t_bugproofselected() {
+  proofreview ':' 2 '' existing
+  grep -qxF $'ok\ta.test.sh\tadded' "$FXWT.rerun" && ! grep -qxF $'pass\ta.test.sh' "$FXWT.rerun" ||
+    fail "expected only the added case of a.test.sh: $(indented "$FXWT.rerun")"
+}
+# A staged product edit leaves HEAD alone but invalidates the proof.
+t_bugproofedit() { proofreview 'echo edit >> "$wt/a.txt" && git -C "$wt" add a.txt' 3; }
+# A fit can change only the base commit, leaving the index tree identical.
+t_bugprooffit() { proofreview 'git -C "$wt" commit -qm moved --only --allow-empty' 3; }
+# A different command must run even on the exact tree the proof tested.
+t_bugproofcommand() { proofreview 'jq ".test.fileCommand += \" # changed\"" "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK"' 3; }
+# A runner that passed only a named case gave no whole-file pass.
+t_bugproofpartial() {
+  proofreview ':' 3 'printf "TESTRUN case\t%s\tone\n" "$CONVEYOR_TEST_FILE" >> "$CONVEYOR_TEST_LOG/selection"'
+}
+# Even the passing file of a failed proof run must run in pretest.
+t_bugproofmixed() {
+  proofreview ':' 3 '[[ $PWD != */mainrun/* || $CONVEYOR_TEST_FILE != b.test.sh ]]'
+}
 
 # A passing file hid a renamed red case behind the same reason as a run with no file result.
 t_bugproofrename() {
@@ -120,12 +177,14 @@ t_bugproofstdin() {
 t_bugprooflate() {
   setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
   jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
-  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh" b.txt one # sleep: the file must outrun its limit, which only time passing does
-  local t0=$SECONDS
+  # Start the clock in the file so proof worktree setup cannot use up the ten seconds.
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'echo \$EPOCHSECONDS > \"\$STUB/start\"' 'sleep 60' > a.test.sh" b.txt one # sleep: the file must outrun its limit
   fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
-  [ "$RC" = 1 ] && [ $((SECONDS - t0)) -lt 10 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
+  local t0
+  read -r t0 < "$STUB/start" || fail "a.test.sh did not record its start"
+  [ "$RC" = 1 ] && [ $((EPOCHSECONDS - t0)) -lt 10 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
     && grep -qF 'a.test.sh timed out: it ran past its time limit, 2 s,' "$FXWT.unfixed" && grep -qF 'but no test failed in it' "$FXWT.unfixed" \
-    || fail "a.test.sh, which sleeps past its 2 s limit, did not end at that limit with the reason of a run with no failing test (exit $RC, $((SECONDS - t0)) s, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+    || fail "a.test.sh, which sleeps past its 2 s limit, did not end at that limit with the reason of a run with no failing test (exit $RC, $((EPOCHSECONDS - t0)) s, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
 
 # Bug it catches (#3150 review): one file a time limit ended hid that another file gave no result. a.test.sh sleeps past

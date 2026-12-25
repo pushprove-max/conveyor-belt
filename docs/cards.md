@@ -1762,6 +1762,12 @@ issue, with or without such a line, needs a failing run that shows a test failin
 run stopped by its time limit with a file that was still running. A run that exits non-zero with no test failing is
 no proof, also when its output holds the issue's error text.
 
+Before the first review, Conveyor can count a whole test file that passed with the fix. If the review needs only
+some cases, Conveyor counts those cases and leaves the rest for the Test step. The commit, staged files
+and test command must still match the proof run. After an edit, a rebase or a fit onto a new main, Conveyor runs
+the file again. It also runs the file again if the proof run failed, ran only some cases or the file has
+`noCache` set in the pack's `test.files`. The Test step keeps its usual checks.
+
 When the check proves the card's tests, the test files that failed without the fix, and whose failed cases pass with
 the fix, are locked for the card's fix and test-fix sessions. A test file that passed without the fix is not locked. The paths go in `.claude/bugfix-lock` in the
 card's worktree, and the `bugfix-test-lock.sh` hook refuses an Edit, Write or MultiEdit of them and of the lock file
