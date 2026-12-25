@@ -365,10 +365,13 @@ share_run() (
   # the size limit kills only the command that writes, so a test whose last command passes exits 0 with a file cut at
   # its share there, and a test can write many files there that each stay under the limit (#1394).
   pr=(find "$PWD" \( -path "$PWD/.git" -o -path "${ft%/*}" \) -prune -o -type f -newer "$ft.pid")
-  o=$("${pr[@]}" -exec du -k {} + 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
+  # The checkout scan reads other tests' files. Record neither scan in this test's manifest.
+  o=$(unset CONVEYOR_DEPS_OUT
+    "${pr[@]}" -exec du -k {} + 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
   while IFS= read -r f; do
     echo "$label wrote a file larger than its share, or one the size limit (ulimit -f) cut at its share of $LIMKB KB (the host file's testTmpMB, $SHARE MB): $f: it fails, or a file run beside it wrote it"; st=1
-  done < <("${pr[@]}" -size +$((LIMKB * 1024 - 1))c -print 2>/dev/null)
+  done < <(unset CONVEYOR_DEPS_OUT
+    "${pr[@]}" -size +$((LIMKB * 1024 - 1))c -print 2>/dev/null)
   if [ "${k:-0}" -ge "$LIMKB" ]; then
     echo "$label wrote $k KB in its temp folder, and its share of the space under $SPACE is $LIMKB KB (the host file's testTmpMB, $SHARE MB): it fails"; st=1
   elif [ $((${k:-0} + o)) -ge "$LIMKB" ]; then
