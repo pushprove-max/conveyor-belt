@@ -78,6 +78,31 @@ t_pickservernowretry() { servernowretry 0 ""; }
 # At the cap the same id mismatch charged the start to main red, bypassing the now limit.
 t_pickservernowcap() { servernowretry 1 "control now"; }
 
+# Bug it catches: a running card's own progress line, or the same issue list written anew, gave up each pick made in that
+# time, so free slots stayed empty while cards ran. A landing in that time still defers the start.
+t_pickstampinert() {
+  local line='{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}'
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' "$line" > "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  local run='i=$(cat "$STUB/issues.json"); printf "%s\n" "$i" > "$ISSUES"
+    eval "asked_$(declare -f pickquery)"
+    pickquery() { asked_pickquery "$@" || return 1; jq -c "map(.readAt = \"2026-11-01T00:01:00Z\")" "$ISSUES" > "$ISSUES.new" && mv "$ISSUES.new" "$ISSUES"; cat "$STUB/lines" >> "$STATE"; }
+    echo "got: $(pick "" "" "$i")"'
+  jq -c '.step = "landed" | .sha = "aaa" | .product = false' <<<"$line" > "$STUB/lines"
+  fx_in "$run"
+  grep -qx 'got: wait' "$T/$CASE/run.out" || fail "a card that landed during the choice did not defer the start: $(cat "$T/$CASE/run.out")"
+  # A blocked line holds the step of its failed session, which is no progress line.
+  printf '%s\n' "$line" > "$ST/cards.jsonl"
+  jq -c '.step = "blocked" | .result = "blocked" | .reason = "fix: failed" | .spent = {step: "fix"}' <<<"$line" > "$STUB/lines"
+  fx_in "$run"
+  grep -qx 'got: wait' "$T/$CASE/run.out" || fail "a card that blocked during the choice did not defer the start: $(cat "$T/$CASE/run.out")"
+  printf '%s\n' "$line" > "$ST/cards.jsonl"
+  jq -c '(.step = "start" | .of = "test"), (.step = "test" | .result = "pass")' <<<"$line" > "$STUB/lines"
+  fx_in "$run"
+  grep -q '^got: c.*-7 7 ' "$T/$CASE/run.out" || fail "a running card's progress gave up the start of #7: $(cat "$T/$CASE/run.out")"
+}
+
 # At the run limit a fresh pick must pass over #8 for retried #9.
 t_pickturnleft() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
