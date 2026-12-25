@@ -935,7 +935,9 @@ if all of these are true:
 - Main changed none of the card's files that a lint command's `files` match. Main can change a card's file that no
   lint command reads, such as a page under `docs/` when no command lints `*.md` files.
 - Main changed no trigger of a lint command.
-- Main changed no file that a lint command reads for all changes.
+- For a command that runs on the whole project, main changed none of its files if the card changed one of them
+  or the command sets `ratchet: false`. If the card changes only shell files, for example, a Python change on main
+  can keep the pass for a Python command with the ratchet on.
 - Main did not change the pack's `lint` field.
 - When the card changes a command's triggers or the pack's `lint` field, main changed none of the files that the
   command reads.

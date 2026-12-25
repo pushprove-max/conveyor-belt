@@ -10,6 +10,44 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lint.sh"
 
+# An unrelated Python landing used to rerun the shell card. Only the inactive ratcheted command can be ignored.
+t_lintkeptinactive() {
+  lintsetup
+  lintcmds '[{"files":["*.sh"],"run":"true {files}"},{"files":["*.py"],"triggers":["config"],"run":"true"},
+    {"files":["*.js"],"ratchet":false,"run":"true"}]'
+  lintwt card.sh one other.py one other.js one config one
+  # Commit only the upstream file, keeping the staged card patch intact. Stop at the first actual rerun.
+  # shellcheck disable=SC2016 # expanded in lintin
+  lintin '. "$SRC/lib/claim.sh" || exit 1
+    betweenstart() { exit 42; }
+    checkpass() {
+      local l rc=0
+      packget lint l && lintpassed "$W" "$(git -C "$W" rev-parse HEAD)" "$l" || exit 1
+      echo main >> "$W/$1"
+      git -C "$W" commit -qm main --only -- "$1" || exit 1
+      (lintgate c7 7 "$W" "{}" prompt br land) || rc=$?
+      echo "$1 $rc"
+      [ "$rc" = "$2" ] || exit 1
+    }
+    echo card >> "$W/card.sh"
+    git -C "$W" add card.sh || exit 1
+    checkpass other.py 0
+    checkpass other.js 42
+    checkpass config 42
+    echo card >> "$W/config"
+    git -C "$W" add config || exit 1
+    checkpass other.py 42
+    git -C "$W" restore --staged --worktree config || exit 1
+    echo card > "$W/card.py"
+    git -C "$W" add card.py || exit 1
+    checkpass other.py 42
+    git -C "$W" restore --staged card.py || exit 1
+    jq ".lint.commands[0].run = \"false\"" "$W/.conveyor/project.json" > "$STUB/edit" &&
+      mv "$STUB/edit" "$W/.conveyor/project.json" && git -C "$W" add -f .conveyor/project.json || exit 1
+    checkpass other.py 42'
+  [ "$RC" = 0 ] && grep -q "that pass stands" "$T/$CASE/out" || fail "wrong landing lint decision: $(cat "$T/$CASE/out")"
+}
+
 # Bug it catches: block() kept a <worktree>.linted that a session wrote (a subshell stands in for the session's own
 # process), so a retry that lands on the owner's yes let its review gate take that pass, and ran no linter. A card built
 # with Lint check off gets no real pass, so the file is the session's alone. block() keeps only the pass the engine wrote.

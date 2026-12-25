@@ -668,12 +668,12 @@ lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/c
 # match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card with pages
 # under docs/ ran its whole lint at each fit while main's landings changed files no command of its lint reads, and
 # never landed on a busy belt), no command's triggers
-# or size exempt file, and no file a command without {files} reads. For a changed trigger, check every match of its
+# or size exempt file, and no file an active or unratcheted command without {files} reads. For a changed trigger, check every match of its
 # command. For a lint field edit, conservatively check every command's matches before reusing the pass.
 # LINTEDAS: <worktree>, a tab and the line lintpassed() last wrote, in the shell's own memory (lintedown(), lib/push.sh).
 lintpassed() { LINTEDAS=$1$'\t'$(printf '%s\t%s\t%s' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")") && printf '%s\n' "${LINTEDAS#*$'\t'}" > "$1.linted"; } # <worktree> <base> <lint field>
 lintstands() { # <worktree> <lint field>
-  local p b k h i n all=''
+  local p b k h i n whole all=''
   local -a ps fs cf
   { IFS=$'\t' read -r p b k < "$1.linted"; } 2>/dev/null && [ -n "$p" ] && [ "$p" = "$(cardpatch "$1")" ] && [ "$k" = "$(git hash-object --stdin <<<"$2")" ] \
     && h=$(git -C "$1" rev-parse -q --verify HEAD) || return 1
@@ -686,7 +686,9 @@ lintstands() { # <worktree> <lint field>
     [ ${#ps[@]} = 0 ] || git -C "$1" diff --quiet "$b" "$h" -- "${ps[@]}" 2>/dev/null || return 1
     mapfile -d '' -t fs < <(jq -j --argjson i "$i" '.commands[$i] | (.files // [])[] + "\u0000"' <<<"$2")
     [ ${#fs[@]} = 0 ] || { mapfile -d '' -t cf < <(git -C "$1" diff --cached --name-only --no-renames -z "$h" -- "${fs[@]}") && wait $! && { [ ${#cf[@]} = 0 ] || git -C "$1" diff --quiet "$b" "$h" -- "${cf[@]/#/:(literal)}" 2>/dev/null; }; } || return 1 # the change's files it reads
-    if [ -n "$all" ] || [ "$(jq -r --argjson i "$i" '.commands[$i] | .size == null and (.run | contains("{files}") | not)' <<<"$2")" = true ] \
+    whole=$(jq -r --argjson i "$i" --argjson count "${#cf[@]}" '.commands[$i] |
+      .size == null and (.ratchet == false or $count > 0) and (.run | contains("{files}") | not)' <<<"$2") || return 1
+    if [ -n "$all" ] || [ "$whole" = true ] \
       || { [ ${#ps[@]} != 0 ] && ! git -C "$1" diff --cached --quiet "$h" -- "${ps[@]}" 2>/dev/null; }; then
       [ ${#fs[@]} = 0 ] || git -C "$1" diff --quiet "$b" "$h" -- "${fs[@]}" 2>/dev/null || return 1
     fi

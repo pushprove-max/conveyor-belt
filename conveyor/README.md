@@ -2534,8 +2534,11 @@ the parse check of a merge onto main (`parses`), before the product checks and t
 ratchet run, from the commit the worktree is on after the merge, the same read-only check, `lint` line,
 execution-error block and rule Lint check. After a pass at the review gate or the landing gate, a card that passed review
 unchanged, or was fitted onto a newer main, runs no command at its next landing gate while `lintstands` holds: the
-card's change and the pack's `lint` field are the same as at that pass, and main changed none of the change's files that a command's `files` match, no command's triggers or size exempt file, and no file that a
-command without `{files}` reads (`<worktree>.linted` keeps the pass). That pass stays the card's result, with no new
+card's change and the pack's `lint` field are the same as at that pass. Main changed none of the card's files that a
+command's `files` match and no command's triggers or size exempt file. If the card changed a command's triggers or
+the pack's `lint` field, main must leave all files that command reads unchanged. For a command without `{files}`,
+the same rule applies if the card changed one of its files or the command sets `ratchet: false`.
+`<worktree>.linted` keeps the pass. That pass stays the card's result, with no new
 `lint` line. The card's findings go to one fix session, its reply checked as any fix's
 reply is, with no gate run after it. Its fix line's reason starts `lint:`, and the Board names the step
 `Fix <n>: lint findings`. The card then goes round to a review, which is a last review, as after a test fix. When
