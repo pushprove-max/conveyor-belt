@@ -2874,7 +2874,7 @@ follow-up that a review files is a card with no GitHub issue, and the card names
 filed as an issue. One follow-up holds all the findings of a card that are filed the same way, 8 at most
 ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)). **Release fix cards** On: the fix card of a red release suite starts with no GitHub
 issue, and the suite starts again once each fix card has landed and its change is in the commit the suite tests. Off, it is an issue. **Split parts** On: the parts of a split issue
-are cards with no GitHub issue under the umbrella issue. On the belt, in Needs you and in Landed, such a card shows as `Split part of #<umbrella> (<n>/<of>)`: part `<n>` of the `<of>` parts. When the build machine does not give the part's place, the card shows as `Split part of #<umbrella>`. Off, they are issues. From a shell, the switches are
+are cards with no GitHub issue under the umbrella issue. On the belt, in Needs you and in Landed, such a card shows as `Split part of #<umbrella> (<n> of <of>)`: part `<n>` of the `<of>` parts. When the build machine does not give the part's place, the card shows as `Split part of #<umbrella>`. Off, they are issues. From a shell, the switches are
 `conveyor.sh control rules foremanissues=off`, `followupissues=off`, `releaseissues=off` and `splitissues=off`. As
 for **Tests page actions**, `off` turns the kind On, and `on` turns it Off.
 
@@ -2892,8 +2892,12 @@ code blocks. A code block shows its language and its number of lines above the c
 **Wrap** to wrap the long lines, and **No wrap** to scroll them again. **Copy** copies the code without the line
 numbers. A **Likely** or **Uncertain** chip marks what the session did not verify, and a finding's level and ID at
 the start of a line show as chips too. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
-"no text". When Conveyor no longer keeps the card's record, the row has no **File on GitHub**, as there is
-nothing to file from. **File on GitHub** files an issue with the title and text of the
+"no text".
+
+Split parts have no **File on GitHub** button. Other cards show it if they landed a commit, Conveyor still has
+their record and they have no issue of their own. For a split part, click the issue number in its name to open the parent
+issue. The name stays plain text if the Board has no repository address. A part filed earlier keeps its
+**Filed as** link. **File on GitHub** files an issue with the title and text of the
 card. When the text has no Done-when section, Conveyor appends one that names the card and its commit on main.
 Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has

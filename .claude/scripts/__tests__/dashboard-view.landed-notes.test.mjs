@@ -5,6 +5,32 @@ import { live, shown, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+test('Landed links the split parent instead of offering to file a duplicate and keeps earlier filings', () => {
+  const data = full(), landed = data.panels.landed.data;
+  const repoUrl = 'https://github.com/example/project';
+  const card = { ...landed.cards[0], issue: 0, url: null, repoUrl, step: 'landed', sha: 'abc', body: 'Work' };
+  const split = { ...card, name: 'Split part of #42' };
+  landed.cards = [
+    { ...split, part: { n: 2, of: 3 } },
+    { ...split, card: 'filed', filed: 75, filedUrl: repoUrl + '/issues/75' },
+    { ...split, card: 'offline', repoUrl: null },
+    { ...card, card: 'fix', name: 'Main is red (abc)' },
+  ];
+  landed.count = landed.cards.length;
+  const w = live({ query: '?tab=overview&view=landed', open: ['landed'] }, data);
+  const [part, filed, offline, fix] = shown(w, 'landed').querySelectorAll('ul.rows > li.row');
+  const name = part.querySelector('.row-main .issue');
+  assert.equal(name.textContent, 'Split part of #42 (2 of 3)');
+  assert.equal(name.querySelector('a').textContent, '#42');
+  assert.equal(name.querySelector('a').href, repoUrl + '/issues/42');
+  assert.equal(filed.querySelector('a.issue-link').textContent, 'Filed as #75');
+  assert.equal(filed.querySelector('a.issue-link').href, repoUrl + '/issues/75');
+  assert.equal(offline.querySelector('.row-main .issue').textContent, split.name);
+  assert.equal(offline.querySelector('.row-main a.issue'), null);
+  for (const row of [part, filed, offline]) assert.equal(row.querySelector('[data-act="card-issue"]'), null);
+  assert.ok(fix.querySelector('[data-act="card-issue"]'));
+});
+
 test('Landed today keeps notes and rollout visible and preserves diagnostics, card text and focus when push finishes', () => {
   const data = full(), { cards } = data.panels.landed.data, card = cards[0];
   const notes = { status: 'ok', built: ['Adds <search>.', 'Shows results.'], decisions: [{ kind: 'Default', text: 'Search all cards.' }] };

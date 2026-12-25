@@ -37,7 +37,7 @@ const REPO_COUNT = (d, repo, cs) => {
   return o && typeof o.count === 'number' && Number.isFinite(o.count) ? o.count : cs.filter(LANDING).length;
 };
 // The rules of File on GitHub, with no page (dashboard-logic.landed.test.mjs). committed: a card that landed a commit,
-// whose landed line names one (the only card `conveyor.sh cardissue` files for). fileable: such a card whose record
+// whose landed line names one (the only card `conveyor.sh cardissue` files for). fileable: a non-split card whose record
 // as a card with no GitHub issue is still kept, which the snapshot shows by giving its body, a string: `cardissue`
 // files from that record, and refuses a card whose record was dropped (an old record's body is not given either).
 const committed = (c) => c.step === 'landed' && typeof c.sha === 'string' && c.sha !== '';
@@ -60,7 +60,9 @@ const buildSummary = (c) => {
   if (d) counts.push(`${d} Done when`);
   return counts.length ? `Build details (${counts.join(' · ')})` : 'Build details';
 };
-window.DASH_LANDED_RULES = { committed, fileable: (c) => committed(c) && typeof c.body === 'string', followNames, releaseNotesOf, buildSummary };
+const { isPart } = window.DASH_APP.needActions;
+const fileable = (c) => committed(c) && typeof c.body === 'string' && !isPart(c);
+window.DASH_LANDED_RULES = { committed, fileable, followNames, releaseNotesOf, buildSummary };
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -118,7 +120,6 @@ window.DASH_APP.panel({
     const keyOf = (c) => `${c.repo}/${c.card}`;
     // A split part shut as done on main (`conveyor.sh shut <card> --done`): landed, with no commit to push or file.
     const onMain = (c) => c.step === 'landed' && c.sha === '';
-    const { committed, fileable } = window.DASH_LANDED_RULES;
     // The umbrella of a split, closed with its parts still to land: not already fixed (ctx.splitNotBuilt, app-track.js).
     const split = ctx.splitNotBuilt;
     // The record of a card with no GitHub issue (body: the words it came from): its text, folded and formatted (ctx.md:
@@ -237,6 +238,15 @@ window.DASH_APP.panel({
       }
       return box;
     };
+    const rowIssue = (c) => {
+      const repo = isPart(c) && ctx.text.repoOf(c);
+      if (!repo) return ctx.issueLink(c);
+      const at = c.name.indexOf('#');
+      const parent = ctx.issueLink({ issue: Number(c.name.slice(at + 1)) }, repo);
+      const name = h('span', 'issue');
+      name.append(c.name.slice(0, at), parent, ctx.text.issueLabel(c).slice(c.name.length));
+      return name;
+    };
     // The collector gives them newest first.
     const fill = (li, c) => {
       const json = JSON.stringify([c, FILING.get(keyOf(c)) || null]);
@@ -244,7 +254,7 @@ window.DASH_APP.panel({
       li.json = json;
       const parts = [];
       const head = h('div', 'row-main');
-      head.append(ctx.issueLink(c), h('span', 'title', c.title || 'untitled'));
+      head.append(rowIssue(c), h('span', 'title', c.title || 'untitled'));
       if (typeof c.parent === 'number' && c.parent > 0) head.append(h('span', 'parent', `↳ #${c.parent}`));
       head.append(stateChip(c));
       if (INSPECT.v2()) head.append(inspectBtn(li));
