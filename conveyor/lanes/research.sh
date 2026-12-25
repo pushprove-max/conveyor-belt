@@ -726,8 +726,8 @@ def pipelines:
       | if .reading and ((.docs[0] | test("\\x00")) or
           ($part != "`" and ($part != "(" or (.pipe | endswith("$") | not)))) then
           if $part != "\n" then .pipe += $part
-          # Match the full delimiter line, but check each report pipeline on its own.
-          else .out += [.pipe | splits("[;&]")]
+          # A shell can run this line. Keep groups with their pipeline, apart from the outer stack.
+          else .out += [.pipe | pipelines]
             | if (.docs[0] | startswith("<<-")) then .pipe |= sub("^\\t+"; "") else . end
             | if .pipe == (.docs[0] | sub("^<<-?[ \\t]*\\x00?"; "")) then .docs = .docs[1:] else . end
             | .pipe = "" | .reading = (.docs != [])
