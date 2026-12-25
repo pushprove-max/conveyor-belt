@@ -97,6 +97,10 @@ The rules of a split:
   it follows in that order, and the slice of each later step depends on the slice of the step before it, even when
   they change different code.
 - Each slice changes at most <partFiles> files, documentation (*.md) left out.
+- When the issue replaces existing code, keep the replacement together if it fits in one slice under that limit.
+  Otherwise, move all callers to the new code in one slice. Only the new code runs as soon as that slice lands.
+  Leave the old code in place with no callers and no fallback. A later slice must depend on the first and remove
+  the old code and its tests. Give that later slice the Done-when items about the old code.
 - 2 to 6 slices, never more.
 Keep the issue whole when its parts cannot each work on their own, or when a split does not make each part clearly
 smaller. When you are not sure, keep it.

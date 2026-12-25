@@ -1237,7 +1237,12 @@ When the issue reaches one limit, Conveyor asks the judge (Judge on the Rules ta
 and the files that it names, as they are on main. The judge is told to keep each slice to at most `split.partFiles`
 files (set in `.conveyor/project.json`), with documentation (`*.md`) left out. Conveyor does not count the files of an
 answer. A split part that grows past that limit goes to the judge again before its review (see the grown change below).
-In both cases, Conveyor asks the judge to give each slice only Done-when items that the build and test sessions can
+
+If a replacement exceeds that file limit, Conveyor asks the judge for separate cards. The first moves all callers
+to the new code. Only the new code runs from then on. A later card waits for the first and removes the old code
+and its tests. It covers the Done-when items about the old code. A replacement that fits in one slice can stay together.
+
+Conveyor asks the judge to give each slice only Done-when items that the build and test sessions can
 check. A slice can test how approval works. It must not require the owner to approve the slice, a reviewer to sign
 off, anyone to merge, release or deploy the change, or a repo-wide full-suite command (such as `test.full` or
 `local-checks.sh --full`) to pass inside the sandbox. Conveyor drops full-suite commands from slice Done-when lists
