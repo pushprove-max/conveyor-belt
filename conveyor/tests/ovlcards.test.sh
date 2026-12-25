@@ -300,17 +300,14 @@ t_ovlcovernow() {
   grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcq "$id")" = 1 ] && [ ! -e "$STUB/asked" ] \
     || fail "control now $id did not skip the check: $(cat "$T/$CASE/run.out")"
 }
-# Judging #6 before its now pick could make it wait for #4. Only the next check should judge #7.
+# Judging #6 before its now pick could make it wait for #4. It must start without a check, then the next check judges #7 alone.
 t_ovlnow() {
   setup "[$(issue 6 2000-01-01T00:00:00Z P1),$(issue 7 2000-01-02T00:00:00Z P1)]"
   loop control now 6 > /dev/null || fail "control now 6 was refused"
   echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
   # shellcheck disable=SC2016 # expanded by the check's command
   printf '%s\n' 'cat > "$STUB/asked"' 'echo NONE' > "$STUB/judge"; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
-  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2 && pick "" "" "$is"'
-  [ "$RC" = 0 ] && [ ! -e "$STUB/asked" ] && jq -es '.[-1] | .step == "picked" and .issue == 6' "$ST/cards.jsonl" >/dev/null ||
-    fail "#6 did not start without a same-file check: $(cat "$T/$CASE/run.out")"
-  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
+  ovlcturns '[ "$started" = 1 ] && [ "$n" = 6 ] && [ ! -e "$STUB/asked" ] || exit 1'
   unset CONVEYOR_OVERLAP_CMD
   local q; q=$(sed -n '/^# The queued issues$/,/^# The /p' "$STUB/asked" 2>/dev/null)
   [ "$RC" = 0 ] && grep -q '#7' <<<"$q" && ! grep -q '#6' <<<"$q" \
