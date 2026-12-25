@@ -1661,8 +1661,8 @@ its last output. The Card Inspector has five tabs. The arrow keys move between t
 - **Done when (met/items)**: the card's last Done-when check, open to show each item. If you close it, it stays
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
-  Judge's reason for each seat, "Clamped:" when a limit changed the Judge's choice, and a note when the rule Auto-pick
-  models by card group is in Shadow, and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
+  Judge's reason for each seat and "Clamped:" when a limit changed the Judge's choice. Notes show the weekly limit
+  guard and any Shadow pick on an older card. **Pick for me** asks the judge for the seats. **Apply**
   sets them with one click. The card's buttons, such as **Stop, keep work**, are under the seats. Each acts on the
   second click. When the card leaves the belt, the Card Inspector says so and shows no buttons.
 
@@ -2837,11 +2837,9 @@ you set with the command, and that the row does not list, shows as one more choi
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
 
-**Auto-pick models by card group** has three settings per project: Off, Shadow and On. Off is the default. Shadow and On record the
-group of each card, the builder that the rule chooses for it, and the Judge's choice of seats. With Shadow, the card
-builds on its builder as before, and the tab says "shadow: the pick is recorded, and the card builds on its builder
-as before". With On, the card builds and is reviewed on the Judge's seats. A seat that you set for a card always wins.
-With Shadow or On, the row shows
+**Auto-pick models by card group** has two settings, Off and On. Off is the default. With On, Conveyor records
+each card's group, its builder and the Judge's choice of seats. The card uses those seats for the build and review.
+A seat you set for the card always wins. With On, the row shows
 the three seats side by side under the setting (one under another on a narrow screen): **Builder**, **Reviewer** and
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click

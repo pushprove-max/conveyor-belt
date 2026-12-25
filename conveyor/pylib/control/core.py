@@ -157,6 +157,16 @@ def defaults(path):
     return d
 
 
+def old_picks(record):
+    """Include the applied preset and both sets of values available through Undo."""
+    for path in ((), ("preset", "set"), ("preset", "was"), ("preset", "was", "preset", "set")):
+        obj = record
+        for key in (*path, "rules"):
+            obj = obj.get(key) if isinstance(obj, dict) else None
+        if isinstance(obj, dict) and obj.get("pick") == "shadow":
+            yield obj
+
+
 def read(path, d, facts):
     """(the record at path as ctlread() reads it, the held list of the file's own text, which ctlput() counts the holds
     it drops from), d the defaults; Refused naming what does not read. facts: the engine's (checks.py)."""
@@ -181,6 +191,8 @@ def parse(raw, path, d, facts):
         r.pop("noMockup", None)
         if isinstance(r.get("rules"), dict):
             r["rules"].pop("hiddenauthor", None)
+        for rules in old_picks(r):
+            rules["pick"] = "off"
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)
@@ -295,7 +307,7 @@ def write(path, old, rec, held, log, err, lockheld=False):
 def keepmode(path, was, rec):
     """The mode and pauseUntil on disk put in rec, when they differ from the record as read (was) and rec keeps the
     ones read: a `control pause` saved after the writer's read (it takes no card records' lock) is not undone. A writer
-    that sets the mode or pauseUntil itself wins. A file that does not read keeps rec as it is."""
+    that sets the mode or pauseUntil itself wins. Return the disk record for migration reporting."""
     try:
         disk = json.loads(readfile(path))
     except (OSError, ValueError):
@@ -303,17 +315,18 @@ def keepmode(path, was, rec):
     if not isinstance(was, dict) or not isinstance(disk, dict):
         return
     if rec.get("mode") != was.get("mode"):
-        return
+        return disk
     dm, dp = disk.get("mode"), disk.get("pauseUntil")
     if isinstance(dm, str) and dm != was.get("mode"):
         rec["mode"] = dm
     if (dp is None or isinstance(dp, str)) and dp != was.get("pauseUntil") and rec.get("pauseUntil") == was.get("pauseUntil"):
         rec["pauseUntil"] = dp
+    return disk
 
 
 def written(path, old, was, rec, held, log, err):
     """write() under the control record's lock."""
-    keepmode(path, was, rec)
+    disk = keepmode(path, was, rec)
     new = dump(rec)
     if not isinstance(was, dict) or holdlists(was) != holdlists(rec):
         stamp(path, log[2])
@@ -327,6 +340,8 @@ def written(path, old, was, rec, held, log, err):
         os.replace(path + ".new", path)
     except OSError as e:
         raise Refused(f"conveyor: cannot write {path}; the control record is unchanged") from e
+    if any(old_picks(disk)):
+        print(f"conveyor: {path}: Pick settings was Shadow. Conveyor reads it as Off.", file=err)
     if dropped:
         holdlog(log[0], dropped, log[1], log[2], err)
     return new

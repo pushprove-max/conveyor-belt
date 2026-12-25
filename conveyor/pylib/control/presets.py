@@ -19,7 +19,7 @@ import re
 
 from ..schema import SchemaError, load_control
 from .checks import isnum, unwhole
-from .core import Refused, clock, dump, load, merge, read, readfile, write
+from .core import Refused, clock, dump, load, merge, old_picks, read, readfile, write
 from .jq import Fails, alt, canon, dot, first, getpath, index, same, setpath, text
 from .routes import folder
 from .rules import SOLOBAD, TESTSKIPBAD, reviewsbad, testrulesbad, trio
@@ -167,6 +167,8 @@ def mine(o):
             sk.append({"id": pid, "key": None, "why": "not a whole preset: it needs an id, a name, a version and a set"})
             continue
         try:
+            for rules in old_picks(p["set"]):
+                rules["pick"] = "off"
             c = check(p["set"], o)
         except Fails:
             continue

@@ -14,7 +14,7 @@ SOLOBAD = ("teststep=solo with teststeponly=on is refused: with no Test step, th
 # The rules that are on or off; an area rule (the pack's area prefix and a name) is on or off too.
 ONOFF = ("P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly"
          "|testissues|foremanissues|followupissues|releaseissues|splitissues|minorstop")
-FORMS = (rf"({ONOFF})=(on|off)", "(split|pick)=(off|shadow|on)",
+FORMS = (rf"({ONOFF})=(on|off)", "split=(off|shadow|on)", "pick=(off|on)",
          "healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)", "batchsize=([1-9]|1[0-9]|20)", "followupdepth=[1-5]",
          "blockrun=(0|[1-9][0-9]?|100)", "(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)",
          "pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])", "pushbatchtests=(linked|all)",
@@ -67,6 +67,8 @@ def rules(c, a, args, o):
         raise Refused(f"conveyor: control {a} takes <rule>=<value>... and the pack's area prefix (prefix=); nothing changed", 2)
     for x in args:
         if not ruleok(x, o["prefix"], o["serena"]):
+            if x.startswith("pick="):
+                raise Refused("conveyor: control rules: use pick=off or pick=on", 2)
             raise Refused(f"conveyor: control {a}: {x} is not a rule and a value it takes; nothing changed", 2)
     for x in args:
         k, _, v = x.partition("=")

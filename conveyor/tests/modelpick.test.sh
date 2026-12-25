@@ -7,6 +7,19 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A retired Shadow pick used to pay for a judge call even though the card kept its seats.
+t_pickshadow() {
+  setup '[]'
+  local out
+  out=$(loop control rules pick=shadow 2>&1) && fail "control rules pick=shadow succeeded: $out"
+  [[ $out == *pick=off*pick=on* ]] || fail "control rules pick=shadow did not name both choices: $out"
+  echo '{"held":[7],"rules":{"pick":"shadow","split":"shadow"}}' > "$ST/control.json"
+  fx_in 'c=$(ctl) && ctlput "$c" "$(jq -c ".held = []" <<<"$c")" release'
+  [ "$RC" = 0 ] && jq -e '.rules.pick == "off" and .rules.split == "shadow"' "$ST/control.json" >/dev/null \
+    && jq -e '.issue == 7' "$ST/holds-dropped.jsonl" >/dev/null \
+    || fail "ctlput did not retire only the Shadow pick and log the dropped hold: $(cat "$T/$CASE/run.out")"
+}
+
 # A fifth small issue used to build on a challenger even when the judge picked another builder.
 t_pickfifth() {
   setup "[$(issue 15 2026-01-01 | jq -c '.body = "Change src/a.js."')]"

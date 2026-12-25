@@ -176,8 +176,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   follow-up slices (a split part's slices are part cards). Shadow records the answer on the
   card's `grown` line. On files the slices, drops their files from the change in one fix session, and goes on
   ([Split large issues](../docs/configuration.md#split-large-issues)).
-- `pick`: the rule Pick settings, `off`, `shadow` or `on` (`conveyor.sh control rules pick=<off|shadow|on>`). After
-  the split check and before the build, code puts each card in a group and records the builder that the rule
+- `pick`: the rule Pick settings is `off` by default. Set it with `conveyor.sh control rules pick=off` or `pick=on`.
+  With `on`, after the split check and before the build, Conveyor puts each card in a group and records the builder that the rule
   chooses for it, as `pick` on each step line of the card from then on, up to its end. The choice is the project's builder, or the
   card's own builder when you set it (`control card`). The project's judge then chooses the builder, reviewer and
   judge of the card, from the seat's pick list in `pick.<seat>` when the pack sets one: the models that the judge can
@@ -191,7 +191,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   proxy, `--tools ""` with `--setting-sources ""` came back empty. Unlike a session, a call with no tools runs with
   Claude Code's auto memory left on (`acctrun ... bare`, `lib/paths.sh`): through an API proxy, such a call with
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` came back empty too. That is safe: the call has no tool to write a memory with,
-  runs one or two turns, and runs in a new scratch folder with no memory of its own. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
+  runs one or two turns, and runs in a new scratch folder with no memory of its own. The card uses the judge's
   seats, but a seat that you set for the issue keeps your setting, except that a light judge replaces both the picked
   judge and a per-card judge on reviews with no P0 finding and no change to `pipelineFiles`
   ([Pick settings](../docs/configuration.md#pick-settings)).

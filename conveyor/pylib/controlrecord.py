@@ -46,7 +46,7 @@ class Rules(Shape):
     releaseissues: bool = ABSENT
     splitissues: bool = ABSENT
     split: Literal["off", "shadow", "on"] = ABSENT
-    pick: Literal["off", "shadow", "on"] = ABSENT
+    pick: Literal["off", "on"] = ABSENT
     healsdays: float = ABSENT
     batchsize: float = ABSENT
     followupdepth: float = ABSENT

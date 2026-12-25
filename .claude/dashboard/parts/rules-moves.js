@@ -228,7 +228,7 @@
     r.rules = r.rules && typeof r.rules === 'object' ? r.rules : {};
     a.forEach((x) => {
       const [key, o] = String(x).split('=');
-      if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Auto-pick models by card group keep their word: off, shadow or on
+      if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Auto-pick models by card group keep their word
       if (['healsdays', 'batchsize', 'followupdepth', 'reviewsmax', 'reviewsmin'].includes(key)) { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; Batch card size; the follow-up depth cap; the most and least reviews per card
       if (key === 'cardusd' || key === 'issueusd' || key === 'dayusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
