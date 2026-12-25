@@ -310,8 +310,52 @@ t_ovloutcomesched() {
     || fail "turnpick() did not record OUTCOME complete in overlap.jsonl: $(cat "$ST/overlap.jsonl")"
 }
 
-# Bug it catches: validref() rejected an OUTCOME from a queued card naming an earlier queued card or queued issue (even
-# though the prompt allows "queued before it"), and the prompt contradicted itself with "and nothing else:" / "exactly one line:".
+# A parent on the belt was credited with its own part's work.
+t_ovloutcomeparent() {
+  ovlcparent "printf '%s\n' 'NONE' 'cQ OUTCOME complete BY #5: parent'"
+  ovlcturns 'echo "q1 $(ovlcq)"; mv "$STUB/asked" "$STUB/first"'
+  unset CONVEYOR_OVERLAP_CMD
+  grep -qx 'q1 1' "$T/$CASE/run.out" || fail "cQ did not start beside its parent"
+  jq -es 'any(.[]; .verdicts == [] and .refused[0].text == "cQ OUTCOME complete BY #5: parent"
+    and .refused[0].reason == "invalid covering ref #5")' "$ST/overlap.jsonl" >/dev/null \
+    || fail "parent verdict not refused: $(cat "$ST/overlap.jsonl")"
+  grep -Fq 'cQ (part of #5)' "$STUB/first" && grep -Fq 'Queued work never counts' "$STUB/first" \
+    || fail "prompt omitted the parent of cQ or allowed queued work"
+}
+
+# A landed part can cover its sibling but cannot cover the parent by its card or entry id.
+t_ovloutcomesibling() {
+  ovlcsetup "printf '%s\n' 'NONE' '#7 OUTCOME complete BY cDone: own part' '#7 OUTCOME large BY eDone: same part' '#7 OUTCOME marginal BY $OVB: active part' 'cQ OUTCOME complete BY eDone: sibling' 'cQ OUTCOME large BY cEmpty: no commit' 'cQ OUTCOME marginal BY #9: closed'"
+  printf '[%s]\n' "$(issue 7 2000-01-02T00:00:00Z P1)" > "$STUB/issues.json"
+  printf '%s\n' \
+    '{"card":"cSplit","issue":7,"step":"split","result":"split","split":{"cards":["eDone","eB","cQ"]}}' \
+    '{"card":"cDone","issue":0,"step":"picked","entry":"eDone"}' \
+    '{"card":"cDone","issue":0,"step":"landed","result":"ok","sha":"deadbeef"}' \
+    '{"card":"cEmpty","issue":0,"step":"landed","result":"ok","sha":""}' \
+    '{"card":"cClosed","issue":9,"step":"closed","result":"ok","reason":"ALREADY-DONE: on main"}' >> "$ST/cards.jsonl"
+  # The picker holds a split parent, so give the judge a batch that includes it.
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) &&
+    qc="[\"cQ\"]" && bc=$(jq -cs "[.[0]]" "$ST/cards.jsonl") &&
+    h=$(ovlhistory "$(turncards)" "[7]" "[]" "$qc" "$bc" "$is") &&
+    overlapcall "[7]" "[]" "$is" "$c" "$qc" "$bc" "$h"'
+  unset CONVEYOR_OVERLAP_CMD
+  jq -e '.queued == [7] and [.verdicts[].ref] == ["eDone"] and [.refused[].reason] ==
+    ["invalid covering ref cDone","invalid covering ref eDone","invalid covering ref '"$OVB"'","invalid covering ref cEmpty","invalid covering ref #9"]' \
+    "$ST/overlap.jsonl" >/dev/null || fail "wrong split verdicts: $(cat "$ST/overlap.jsonl")"
+  grep -Fq 'cDone (part of #7)' "$STUB/asked" && grep -Fq "$OVB (part of #7)" "$STUB/asked" \
+    || fail "prompt lost a finished or active part"
+}
+
+# An unreadable answer used to disappear behind a generic admission error.
+t_ovloutcomeunreadable() {
+  ovlcsetup 'echo "unreadable verdict"'
+  ovlcturns 'echo "q1 $(ovlcq)"'
+  unset CONVEYOR_OVERLAP_CMD
+  grep -qx 'q1 1' "$T/$CASE/run.out" && jq -es '.[0].refused[0].text == "unreadable verdict"' "$ST/overlap.jsonl" >/dev/null \
+    || fail "unreadable answer stopped cQ or lost the refusal: $(cat "$T/$CASE/run.out")"
+}
+
+# A queued card or issue used to cover later work before it even started.
 t_ovloutcomequeued() {
   ovlcsetup "printf '%s\n' 'NONE' 'cF OUTCOME complete BY cQ: same fix' 'cQ OUTCOME large BY #7: matches queued issue' 'cQ OUTCOME marginal BY cF: later card' '#7 OUTCOME marginal BY cQ: later card'"
   ovlcadd cF 'Split part F' 2026-11-01T00:00:02Z
@@ -324,11 +368,8 @@ t_ovloutcomequeued() {
     || fail "prompt still contains contradictory NONE/DEPENDS wording: $(head -n 25 "$STUB/asked")"
   jq -e '
     .queuedCards == ["cQ", "cF"]
-    and .verdicts == [
-      {target: "cF", targetKind: "card", verdict: "complete", ref: "cQ", evidence: "same fix"},
-      {target: "cQ", targetKind: "card", verdict: "large", ref: "#7", evidence: "matches queued issue"}
-    ]
-    and ([.refused[].reason] | length == 2 and any(. == "invalid covering ref cF") and any(. == "invalid covering ref cQ"))
+    and .verdicts == []
+    and ([.refused[].reason] == ["invalid covering ref cQ", "invalid covering ref #7", "invalid covering ref cF", "invalid covering ref cQ"])
   ' "$ST/overlap.jsonl" >/dev/null || fail "queued-card outcome refs wrong: $(cat "$ST/overlap.jsonl")"
 }
 

@@ -926,7 +926,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   local batch
   batch=$(jq -r 'join(" ")' <<<"$q") || return 0
   if [ "$qc" = '[]' ] && ovlseen "$batch" "$bk"; then return 0; fi
-  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$(ovlhistory "$all" "$q" "$belt" "$qc" "$bc")") || { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$ans"; return 0; }
+  ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc" "$(ovlhistory "$all" "$q" "$belt" "$qc" "$bc" "$OVL")") || { OVLQ=''; ovlfailed "$o" "$bk" "$q" "$qc" "$ans"; return 0; }
   for n in $batch; do OVL_SEEN[$n $bk]=" $batch "; done
   for n in "${nq[@]}"; do OVL_SEEN[c:$n $bk]=1; done
   ovlrel "$o" "$bk" "$q"

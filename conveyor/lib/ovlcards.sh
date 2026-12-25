@@ -22,22 +22,25 @@ First, write one DEPENDS line for each queued issue or card that must wait:
 <the queued card'"'"'s id> DEPENDS <#the number of the card'"'"'s issue, or the card id of the card on the belt>: <the file both change>
 When no queued issue or card must wait, write this single line instead:
 NONE
-Then write one log-only OUTCOME line for each queued issue or card saying whether another card on the belt, queued
-before it, or in recently finished work already achieves the same outcome (even through different files or functions):
+Then write one log-only OUTCOME line for each queued issue or card. Only a card on the belt or a finished card
+with a landed commit can cover the same outcome. Queued work never counts, even when listed earlier.
+A split part is a piece of its parent. Never credit its parent under any name, or credit an issue with its own
+parts. A sibling counts only if it is on the belt or has a landed commit.
 #<the queued issue> OUTCOME none: <brief reason>
 #<the queued issue> OUTCOME <marginal|large|complete> BY <#N or card id or entry id>: <brief evidence>
 <the queued card'"'"'s id> OUTCOME none: <brief reason>
 <the queued card'"'"'s id> OUTCOME <marginal|large|complete> BY <#N or card id or entry id>: <brief evidence>
 Write nothing else.'
 
-# Bounded JSON array of recently landed and verified already-done cards for overlapcall(), excluding:
+# Parent references for this batch and a bounded history of landed and verified already-done cards, excluding:
 # - split umbrellas (splitroot, jq/metrics.jq), blocked cards, and non-landed/non-verified closures (SHUT, OWNSHUT,
 #   ENGSHUT, MOVEDOUT, Won't fix:, Replaced:, or any unknown closed reason);
 # - any card whose logical issue or entry is currently queued or on the belt (retries of the same logical work).
 # Deduplicates multiple finished cards for the same logical issue/entry/card keeping newest [time, card], and caps at
 # OVERLAP_HISTORY entries ordered newest first by [time, card].
-ovlhistory() { # <live card records> <q json> <belt json> <qc json> <bc json>
-  local tsv='' end='' all=${1:-}
+ovlhistory() { # <live card records> <q json> <belt json> <qc json> <bc json> <open issues>
+  local tsv='' end='' all=${1:-} entries=/dev/null
+  if [ -f "$TACARDS" ]; then entries=$TACARDS; fi
   if declare -F landedall >/dev/null; then
     tsv=$(landedall 2>/dev/null) || { echo "conveyor: overlap history could not read landed.tsv" >&2; tsv=''; }
   fi
@@ -51,11 +54,21 @@ ovlhistory() { # <live card records> <q json> <belt json> <qc json> <bc json>
     [ -z "$all" ] || printf '%s\n' "$all"
   } | jq -Rc 'fromjson? | objects' | jq -cs \
     --argjson q "${2:-[]}" --argjson b "${3:-[]}" --argjson qc "${4:-[]}" --argjson bc "${5:-[]}" \
-    --argjson max "$OVERLAP_HISTORY" \
-    "$CARDEND"'
+    --argjson max "$OVERLAP_HISTORY" --slurpfile issues <(printf '%s\n' "$6") --slurpfile entries "$entries" \
+    --arg fu "$FOLLOWUP" "$CARDEND$CARDKIND"'
     ($q + $b) as $iss_now
     | ($qc + ([$bc[]? | .entry | strings])) as $ent_now
     | ([$bc[]? | .card | strings]) as $card_now
+    | (reduce (.[] | select(.step == "split")) as $s ({};
+        reduce (($s.split.filed[]? | "#\(.)"), $s.split.cards[]?) as $id (.; .[$id] = "#\($s.issue)"))
+      | reduce $issues[0][] as $i (.;
+          if $i.umbrella then .["#\($i.number)"] = "#\($i.umbrella)"
+          elif ($i | cardorigin($fu)) == "split-slice" then
+            .["#\($i.number)"] = ($i.body | split("\n")[0] | slicenote | "#\(.p)")
+          else . end
+          | reduce ($i.parts[]?.number | numbers) as $n (.; .["#\($n)"] = "#\($i.number)"))
+      | reduce ($entries[].cards[] | select(.parent and cardorigin($fu) == "split-slice")) as $e (.;
+          reduce ($e.id, $e.card, $e.was[]? | strings) as $id (.; .[$id] = "#\($e.parent)"))) as $parents
     | map(select((.card | type) == "string"))
     | group_by(.card)
     | map(
@@ -86,18 +99,24 @@ ovlhistory() { # <live card records> <q json> <belt json> <qc json> <bc json>
            _k: (if $issue != 0 then "i:\($issue)" elif $entry != null then "e:\($entry)" else "c:\($lines[0].card)" end)}
       )
     | group_by(._k) | map(max_by([.time, .card]) | del(._k))
-    | sort_by([.time, .card]) | reverse | .[0:$max]' 2>/dev/null || { echo "conveyor: overlap history could not be built" >&2; echo '[]'; }
+    | sort_by([.time, .card]) | reverse | .[0:$max] as $history
+    | (reduce ($bc[], $history[]) as $c ($parents;
+        (.["#\($c.issue)"] // .[$c.entry // ""] // .[$c.card]) as $parent
+        | if $parent then .[$c.card] = $parent else . end))
+    | (($q + $b + [$history[].issue] | map("#\(.)")) + $qc + $card_now + [$history[] | .card, .entry | strings]) as $ids
+    | {history: $history, parents: with_entries(select(.key | IN($ids[])))}'
 }
 
 # Builds the prompt sent by overlapcall(), keeping existing section headings intact and appending recently finished work
 # only when non-empty.
-ovlprompt() { # <q> <b> <open issues> <qc> <bc> <hist>
+ovlprompt() { # <q> <b> <open issues> <qc> <bc> <hist> <parents>
   printf '%s\n\n' "$OVERLAP"
-  jq -r --argjson q "$1" --argjson b "$2" --argjson qc "$4" --argjson bc "$5" --argjson hist "$6" \
+  jq -r --argjson q "$1" --argjson b "$2" --argjson qc "$4" --argjson bc "$5" --argjson hist "$6" --argjson parents "$7" \
     --slurpfile r <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') '
-    def show: "#\(.number) \(.title // "")\n\((.body // "")[0:4000])\n";
-    def showc($id): "\($id) \(.title // "")\n\((.body // "")[0:4000])\n";
-    def showh: "\(.card)" + (if .issue != 0 then " #\(.issue)" elif .entry != null then " \(.entry)" else "" end)
+    def name: if $parents[.] then "\(.) (part of \($parents[.]))" else . end;
+    def showc($id): "\($id | name) \(.title // "")\n\((.body // "")[0:4000])\n";
+    def show: showc("#\(.number)");
+    def showh: (.card | name) + (if .issue != 0 then " #\(.issue)" elif .entry != null then " \(.entry)" else "" end)
       + " (\(.kind)\(if .time != "" then " " + .time else "" end)\(if .sha != "" then ", sha " + .sha[0:12] else "" end)): \(.title)"
       + (if .kind == "already-done" and .reason != "" then " — \(.reason)" else "" end);
     . as $is | ($r[0] // []) as $r |
@@ -111,16 +130,17 @@ ovlprompt() { # <q> <b> <open issues> <qc> <bc> <hist>
 # Strictly parses <answer file> into admission (unchanged NONE/DEPENDS allowlist) and log-only semantic OUTCOME verdicts.
 # Lines whose second token is OUTCOME are validated separately so a malformed outcome line is refused (naming line and
 # text) without breaking admission control. Any other unrecognized line still fails admission as before.
-ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist>
+ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
   local f=$1
-  { [ -f "$f" ] && cat -- "$f" || true; } | jq -Rsc --argjson b "$3" --argjson q "$2" --argjson qc "$4" --argjson bc "$5" --argjson hist "$6" '
+  jq -Rsc --argjson b "$3" --argjson q "$2" --argjson qc "$4" --argjson bc "$5" --argjson hist "$6" --argjson parents "$7" '
     def num: if test("^#[0-9]+$") then .[1:] | tonumber else null end;
-    def pnum: if test("^#[1-9][0-9]*$") then .[1:] | tonumber else null end;
     def trim: gsub("^[[:space:]`*]+|[[:space:]`*]+$"; "");
     ($bc | map(.card)) as $bcards
-    | ($hist | map(.card)) as $hcards
-    | ($hist | map(.issue | select(. != 0))) as $hiss
-    | ($hist | map(.entry | strings)) as $hents
+    | (reduce (($b[] | "#\(.)"), $bcards[]) as $id ({}; .[$id] = $id)
+       | reduce ($hist[] | select(.kind == "landed" and (.sha | type == "string" and test("^[0-9a-fA-F]+$")))) as $h (.;
+           (if $h.issue != 0 then "#\($h.issue)" else $h.card end) as $id
+           | .[$id] = $id | .[$h.card] = $id
+           | if $h.entry then .[$h.entry] = $id else . end)) as $refs
     | split("\n") | to_entries | map({n: (.key + 1), raw: (.value | trim)}) | map(select(.raw != "")) as $rows
     | ($rows | map(select(.raw | test("^[^[:space:]:]+ OUTCOME([[:space:]:]|$)")))) as $orows
     | ($rows | map(select(.raw | test("^[^[:space:]:]+ OUTCOME([[:space:]:]|$)") | not))) as $arows
@@ -138,17 +158,9 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist>
                 out: ($s | map(if (.q | num) != null then "\(.q | num)\t\(.n | num)\t\(.f)" else "c:\(.q)\t\(.n | ltrimstr("#"))\t\(.f)" end) | join("\n"))}
            else {admission: null, depends: [], out: ""} end
        end) as $adm
-    | def validref($t; $tk; $ref):
-        ($ref != $t) and (
-          ($ref | pnum) as $rn |
-          if $rn != null then
-            ($rn | IN($b[])) or ($rn | IN($hiss[]))
-            or ($tk == "issue" and (($q | index([($t | num)])) as $i | ($q | index([$rn])) as $j | $i != null and $j != null and $j < $i))
-            or ($tk == "card" and ($rn | IN($q[])))
-          else
-            ($ref | IN($bcards[])) or ($ref | IN($hcards[])) or ($ref | IN($hents[]))
-            or ($tk == "card" and (($qc | index([$t])) as $i | ($qc | index([$ref])) as $j | $i != null and $j != null and $j < $i))
-          end);
+    | def validref($t; $ref):
+        $refs[$ref] as $id
+        | $id != null and $id != $t and $parents[$id] != $t and $parents[$t] != $id;
     ($orows | map(
       . as $row
       | ([.raw | capture("^(?<t>[^[:space:]:]+)[[:space:]]+OUTCOME[[:space:]]+none(?:[[:space:]]*:[[:space:]]*(?<e>.*))?$")] | first) as $m0
@@ -162,7 +174,7 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist>
           ($m1.t | num) as $tx | (if $tx != null then "issue" else "card" end) as $tk
           | if (($tk == "issue" and ($tx | IN($q[]))) or ($tk == "card" and ($m1.t | IN($qc[])))) | not
             then {ok: false, n: $row.n, raw: $row.raw, reason: "unknown target \($m1.t)"}
-            elif validref($m1.t; $tk; $m1.r) | not
+            elif validref((if $tk == "issue" then "#\($tx)" else $m1.t end); $m1.r) | not
             then {ok: false, n: $row.n, raw: $row.raw, reason: "invalid covering ref \($m1.r)"}
             else {ok: true, n: $row.n, raw: $row.raw, item: {target: $m1.t, targetKind: $tk, verdict: $m1.v, ref: $m1.r, evidence: (($m1.e // "") | gsub("^[[:space:]]+|[[:space:]]+$"; "") | .[0:200])}} end
         else {ok: false, n: $row.n, raw: $row.raw, reason: "malformed OUTCOME line"} end)) as $parsed
@@ -170,8 +182,11 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist>
     | ($parsed | map(if .ok and $dups[.item.target] != null then {ok: false, n, raw, reason: "duplicate target \(.item.target)"} else . end)) as $final
     | $adm + {
         verdicts: ($final | map(select(.ok) | .item)),
-        refused: ($final | map(select(.ok | not) | {line: .n, text: (.raw[0:300]), reason}))
-      }'
+        refused: ((if $adm.admission == null then
+          if $arows == [] then [{line: 1, text: "", reason: "missing NONE or DEPENDS"}]
+          else $arows | map({line: .n, text: .raw[0:300], reason: "invalid NONE or DEPENDS"}) end
+          else [] end) + ($final | map(select(.ok | not) | {line: .n, text: (.raw[0:300]), reason})))
+      }' < "$f"
 }
 
 # Appends one log-only overlap outcome line to OVLLOG (lib/paths.sh). Warns on stderr on failure
@@ -216,9 +231,12 @@ ovllog() { # <q> <b> <qc> <bc> <hist> <parsed json> <latencyMs> <sec> <rc> <use 
 # "<issue>\t<N>\t<file>" line for each issue that waits, N a card's issue on the belt or a queued issue before it, and
 # one "c:<entry id>\t<N, or a card id>\t<file>" line for each such card that waits, on a card on the belt; else why not and fails.
 # Also logs log-only semantic outcome verdicts, covering references, latency, and model usage to OVLLOG.
-overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's issues, a JSON array> <open issues json> <the control record> [<the queued cards' entry ids, a JSON array>] [<the belt's cards with no GitHub issue: {card, title, entry} list>] [<recently finished work json array>]
-  local p d rc s a parsed qc=${5:-[]} bc=${6:-[]} hist=${7:-[]} t0 t1 us ms sec agent='' model='' use='null' err=''
-  p=$(ovlprompt "$1" "$2" "$3" "$qc" "$bc" "$hist") \
+overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's issues, a JSON array> <open issues json> <the control record> [<the queued cards' entry ids, a JSON array>] [<the belt's cards with no GitHub issue: {card, title, entry} list>] [<ovlhistory result>]
+  local p d rc s a parsed qc=${5:-[]} bc=${6:-[]} hist='[]' parents='{}' t0 t1 us ms sec agent='' model='' use='null' err=''
+  if [ "$#" -ge 7 ]; then
+    jqget "$7" history hist parents parents || { echo "the overlap history could not be read"; return 1; }
+  fi
+  p=$(ovlprompt "$1" "$2" "$3" "$qc" "$bc" "$hist" "$parents") \
     || { echo "the issues could not be read"; return 1; }
   d=$(mktemp -d) || { echo "no scratch folder"; return 1; }
   t0=${EPOCHREALTIME/[.,]/}
@@ -236,7 +254,12 @@ overlapcall() { # <the queued issues, a JSON array in queue order> <the belt's i
   if [ -z "${t1:-}" ]; then
     t1=${EPOCHREALTIME/[.,]/}; us=$((t1 - t0)); [ "$us" -ge 0 ] || us=0; ms=$(((us + 500) / 1000)); sec="$((ms / 1000)).$(printf '%03d' $((ms % 1000)))"
   fi
-  parsed=$(ovlparse "$d/answer" "$1" "$2" "$qc" "$bc" "$hist" 2>/dev/null) || parsed='{"admission":null,"depends":[],"out":"","verdicts":[],"refused":[]}'
+  if [ "$rc" != 0 ] && [ ! -s "$d/answer" ]; then
+    parsed='{"admission":null,"depends":[],"verdicts":[],"refused":[]}'
+  elif ! parsed=$(ovlparse "$d/answer" "$1" "$2" "$qc" "$bc" "$hist" "$parents"); then
+    err="${err:+$err. }Could not read the overlap answer"
+    parsed='{"admission":null,"depends":[],"out":"","verdicts":[],"refused":[{"line":1,"text":"","reason":"unreadable answer"}]}'
+  fi
   rm -rf "$d"
   jq -r '.refused[]? | "conveyor: overlap outcome line \(.line) refused (\(.reason)): \(.text)"' <<<"$parsed" >&2
   if [ -n "$err" ]; then

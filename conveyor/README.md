@@ -436,8 +436,13 @@ The same-file check also writes one log-only line per judged batch to `overlap.j
 includes a bounded list of recently finished work: landed cards and verified already-done closures. Each line records
 the batch, its `admission` result (`NONE` or `DEPENDS`), latency and model usage. It also records semantic `verdicts`
 (`none`, `marginal`, `large` or `complete`, with a covering reference and evidence) and any `refused` outcome lines.
-These verdicts do not change scheduling. When the check refuses an outcome line, the loop's log shows
-`conveyor: overlap outcome line <n> refused (<reason>): <text>`, and the `NONE` or `DEPENDS` result still stands.
+Only a card on the belt or a card that landed a commit can cover other work. A queued issue or card cannot.
+The prompt names each split part's parent. A parent and its parts cannot cover each other. One part can cover
+another if it is on the belt or landed a commit.
+
+These verdicts do not change scheduling. The check records unreadable answers in `refused`. For each refused line,
+the loop logs `conveyor: overlap outcome line <n> refused (<reason>): <text>`. A refused `OUTCOME` line leaves a valid
+`NONE` or `DEPENDS` result in effect. If that result is missing or invalid, the check fails and stops no card.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
