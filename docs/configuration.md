@@ -974,12 +974,15 @@ How the files run with the cache:
 - `test.fullPerFile: false`, the default: `test.full` does not run. Each file that the cache does not keep runs alone
   through `test.fileCommand`, under the tracer, on the machine's test slots.
 
-With `"manifest"` and `test.fileCommand` set, a card's test run also runs each test file under the tracer.
-After a fix on the same main or a move of main, Conveyor checks the files that passed in full, including the
-Card Spine even with `test.changed` set. If the inputs still match a saved pass, Conveyor skips the file.
-The test line's `why` says `kept from the run at <sha>`. A changed input or a missing or unreadable pass makes
-the file run again. The first Test step runs the whole Spine. If the merge is in doubt, Conveyor runs the whole
-list. This check does not apply to failures, partial runs or `noCache` files.
+With `"manifest"` and `test.fileCommand` set, Conveyor traces each test file a card runs. Even on its first
+Test step, a card can use another card's pass for a whole file, including a Card Spine file. After it gets a
+test slot, Conveyor checks the inputs again. If they match, it skips the file. The test line's `why` says
+`kept from the run at <sha>` with the commit of the run that passed. If the tracer is unavailable or Conveyor
+cannot verify the pass, the file runs.
+
+Conveyor uses no other card's pass for a test file the card adds or changes, a failed test that must run
+again, a selection of cases or a `noCache` file. If the merge is in doubt, Conveyor runs the whole list.
+After a fix or a move of main, Conveyor also checks the card's own whole passes, even with `test.changed` set.
 With `test.poolCommand` set, the files run on its workers
 and Conveyor keeps no pass of them.
 

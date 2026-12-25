@@ -37,7 +37,7 @@ fullcached() { # <worktree> <commit>
   [ -z "$why" ] || { echo "conveyor: full-test: the test cache is not used: $why; every file runs"; tests "$wt" test.full; return; }
   local TC_CMD
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check() and tc_store()
-  TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc"; fi) \
+  TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc" noreport; fi) \
     || { echo "conveyor: full-test: cannot read the test cache inputs, every file runs"; tests "$wt" test.full; return; }
   while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done < <(tc_nocache)
   mapfile -t all < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths | grep .)
@@ -82,10 +82,19 @@ fullspot() {
 }
 # Capture the batch inputs once, including <command>, then each word of it that is a file of <worktree>'s
 # commit with its blob, so a change to the suite's own script (.conveyor/test-full.sh) keeps no file off.
-fullcmdkey() { # <worktree> <command>
+fullcmdkey() { # <worktree> <command> [noreport]
   local w b ws=() cmd=$2
   read -ra ws <<<"$2"
   for w in "${ws[@]}"; do b=$(git -C "$1" rev-parse -q --verify "HEAD:${w#./}" 2>/dev/null) && cmd+=$'\t'"${w#./}=$b"; done
+  # Card runs share the report settings, but each writes to its own worktree's report.
+  if [[ $2 == "test.fileCommand: "* && ${3:-} != noreport ]]; then
+    local REPORT_ARGS REPORT_ENV=() report
+    reportask '<worktree>' files || return 1
+    if [ -n "$REPORT_ARGS" ] || [ "${#REPORT_ENV[@]}" -gt 0 ]; then
+      printf -v report '\t%q' "$REPORT_ARGS" "${REPORT_ENV[@]}"
+      cmd+=$'\nreport'"$report"
+    fi
+  fi
   tc_inputs "$cmd"
 }
 # The results of the run in <worktree>, `<file><TAB>ok|fail` (fail when any of its lines says FAIL), from its logs and
@@ -145,6 +154,32 @@ cardtrace() { # <worktree>
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] || return 1
   rm -rf "$1.deps" && mkdir -p "$1.deps" && cachedeps 2>/dev/null
 }
+# Only after the slot wait and runfiles: a dependency may have changed since selection.
+# Replace cacheoff's miss reason with the source of each verified whole pass.
+cardkeep() { # <worktree> <prior failures and partial runs>
+  local fc TC_CMD skip f h hits='' log
+  packget test.fileCommand fc || return 1
+  [ -n "$fc" ] && [ "$cmd" = "$(filecmd "$fc${REPORT_ARGS:+ $REPORT_ARGS}" files "$TEST_FAST")" ] || return 0
+  skip=$(tc_nocache && git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- &&
+    cut -f1 <<<"$TEST_CASES") || return 1
+  skip+=$'\n'$2
+  if [ -e "$1.rerun" ]; then
+    skip+=$'\n'$(awk -F'\t' '$1 ~ /^(pass|fail|ok|off)$/ {print $2}' "$1.rerun") || return 1
+  fi
+  TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc") || return 1
+  while IFS= read -r f; do
+    [[ -n $f && $'\n'$skip$'\n' != *$'\n'"$f"$'\n'* ]] || continue
+    h=$(tc_check "$1" "$f" card) || continue
+    hits+=$f$'\t'$h$'\n'
+  done <<<"$TEST_FILES"
+  [ -n "$hits" ] || return 0
+  log=$(awk -F'\t' 'FILENAME == ARGV[1] { kept[$1] = 1; print "TESTRUN why\t" $1 "\tkept from the run at " $2; next }
+    !($2 in kept)' <(printf '%s' "$hits") - <<<"$cw") || return 1
+  { [ ! -e "$1.rerun" ] || cat "$1.rerun"; } > "$1.rerun.new" &&
+    awk -F'\t' 'NF == 2 {print "pass\t" $1; print "off\t" $1}' <<<"$hits" >> "$1.rerun.new" &&
+    mv -f "$1.rerun.new" "$1.rerun" || return 1
+  cw=$log
+}
 # After each run of a card's tests under the tracer (tests(), which gives traced after cardtrace()), each file it
 # passed whole is kept in the test cache (fullstore()), under test.fileCommand's key, as fullcached() keeps a file run
 # alone, so sharedtests() (lib/claim.sh) checks its pass after a fix or a move of main. Not kept: a file of the pack's noCache, one the
@@ -154,11 +189,12 @@ cardtrace() { # <worktree>
 # stays in <worktree>.deps/.stored (fullstore()'s FS_STORED), for sharedtests() (lib/claim.sh) to read the pass of
 # this card's own run, until the next run under the tracer (cardtrace()).
 cardstore() { # <worktree> [traced: anything not empty]
-  local fc TC_CMD no=() FS_STORED='' list=''
+  local fc TC_CMD TC_SOURCE no=() FS_STORED='' list=''
   [ -n "${2:-}" ] && [ -d "$1.deps" ] || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_store()
-  if packget test.fileCommand fc 2>/dev/null && [ -n "$fc" ] && TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc"); then
-    mapfile -t no < <(tc_nocache; awk -F'\t' '$1 == "ok" || $1 == "fail" || $1 == "off" { print $2 }' "$1.rerun" 2>/dev/null
+  if packget test.fileCommand fc 2>/dev/null && [ -n "$fc" ] && TC_SOURCE=$(git -C "$1" rev-parse --verify HEAD) &&
+    TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc"); then
+    mapfile -t no < <(tc_nocache; printf '%s' "${TEST_CASES:-}" | cut -f1; awk -F'\t' '$1 == "ok" || $1 == "fail" || $1 == "off" { print $2 }' "$1.rerun" 2>/dev/null
       testrec "$1" 0 0 | jq -r '(.ranWhole // [] | arrays) as $w | .ranCases // {} | objects | keys - $w | .[]' 2>/dev/null)
     [ ! -s "$1.rerun" ] || list=$1.rerun
     fullstore "$1" "$list" "${no[@]}" >&2

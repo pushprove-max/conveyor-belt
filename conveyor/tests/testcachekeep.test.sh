@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# A new card used to start every Spine file. A lookup before the slot wait would skip race.test.sh too.
+t_tckeep() {
+  local next=$T/$CASE/cards/c8 sha f
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["hit.test.sh","race.test.sh","fail.test.sh","part.test.sh","no.test.sh","bad.test.sh","out.test.sh"]'
+  # Report env and args must allow a hit even though the two cards write different report paths.
+  tune '.test.report = {runner:"jest", format:"jest-json", env:{FORCE_COLOR:"0"}, args:"--json --outputFile=<file>"}'
+  fx_wt 'echo edited > own.test.sh; echo new > new.test.sh' own.test.sh old hit.test.sh hit race.test.sh race \
+    fail.test.sh fail part.test.sh part no.test.sh no bad.test.sh bad out.test.sh out dep original
+  sha=$(git -C "$FXWT" rev-parse HEAD)
+  # Only the tracer is simulated. Each real file start writes the reads for cardstore.
+  printf '%s\n' 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/starts"' \
+    '[ -z "${CONVEYOR_DEPS_OUT:-}" ] || { echo "F $CONVEYOR_TEST_FILE"
+      case $CONVEYOR_TEST_FILE in
+        race.test.sh) echo "F dep" ;;
+        out.test.sh) echo "X /outside/input" ;;
+      esac
+    } > "$CONVEYOR_DEPS_OUT"' > "$STUB/test-cmd"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
+    cachedeps() { echo "$STUB/tracer.so"; }
+    tests "$FXWT" || exit 1
+    while read -r f key; do
+      if [ "$f" = bad.test.sh ]; then echo broken >> "$ST/testcache/v1/$key"; fi
+    done < "$FXWT.deps/.stored"'
+  [ "$RC" = 0 ] || fail "first card failed: $(cat "$T/$CASE/run.out" "$FXWT.test")"
+  for f in hit race fail part no bad own new; do
+    grep -qF "$f.test.sh"$'\t' "$FXWT.deps/.stored" || fail "missing source pass for $f: $(cat "$T/$CASE/run.out")"
+  done
+  ! grep -qF out.test.sh "$FXWT.deps/.stored" || fail "outside read earned a pass"
+  tune '.test.files["no.test.sh"].noCache = true'
+  echo unrelated >> "$R/a.txt" && git -C "$R" commit -qm "unrelated main change" -- a.txt &&
+    git -C "$R" worktree add -q --detach "$next" &&
+    (cd "$next" && echo edited > own.test.sh && echo new > new.test.sh && git add own.test.sh new.test.sh) || fail "second card"
+  printf 'fail\tfail.test.sh\tred\n' > "$next.rerun"
+  : > "$STUB/starts"
+  # slot_served runs after selection and before dispatch. Give one file a case filter at the same boundary.
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
+    cachedeps() { echo "$STUB/tracer.so"; }
+    next=${FXWT%/*}/c8
+    slot_served() { echo changed > "$next/dep"; TEST_CASES=$(printf "part.test.sh\tone"); }
+    tests "$next" && testrec "$next" 0 0 > "$STUB/record"'
+  [ "$RC" = 0 ] && [ "$(sort "$STUB/starts" | paste -sd,)" = bad.test.sh,fail.test.sh,new.test.sh,no.test.sh,out.test.sh,own.test.sh,part.test.sh,race.test.sh ] &&
+    jq -e --arg h "$sha" '.why["hit.test.sh"] == ["kept from the run at " + $h]' "$STUB/record" >/dev/null &&
+    jq -e --arg h "$sha" '.kept["hit.test.sh"] == ["kept from the run at " + $h]' "$next.passed" >/dev/null ||
+    fail "wrong starts or passing commit: $(cat "$T/$CASE/run.out" "$STUB/starts" "$STUB/record" "$next.passed" "$next.test" 2>&1)"
+}
+
+tcspinepass() { # <commands after storing one whole pass> [report settings]
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.cardSpine = ["spine.test.sh"]'
+  [ -z "${2:-}" ] || tune "$2"
+  fx_wt 'echo edit >> a.txt' spine.test.sh spine
+  printf '%s\n' 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/starts"' > "$STUB/test-cmd"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
+    cachedeps() { echo "$STUB/tracer.so"; }
+    unset GOFLAGS
+    mkdir "$FXWT.deps" "$FXWT.testlog" &&
+      echo "-- ok spine.test.sh" > "$FXWT.testlog/files" &&
+      echo "F spine.test.sh" > "$FXWT.deps/spine.test.sh" &&
+      cardstore "$FXWT" 1 && [ -s "$FXWT.deps/.stored" ] || exit 1
+    '"$1"
+}
+
+# An all-hit selection must still save its passed units when no command starts.
+t_tckeepall() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  tcspinepass 'tests "$FXWT"'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/starts" ] &&
+    jq -e '.units == ["spine.test.sh"] and (.kept["spine.test.sh"] | length == 1)' "$FXWT.passed" >/dev/null ||
+    fail "all-hit Spine ran or lost its pass: $(cat "$T/$CASE/run.out" "$FXWT.passed" "$FXWT.test" 2>&1)"
+}
+
+# An inherited change to the runner's report flags must invalidate the stored pass.
+t_tckeepreport() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  tcspinepass 'export GOFLAGS="-count=1"
+    tests "$FXWT"' '.test.report = {runner:"go test", format:"go-text", env:{GOFLAGS:"-v"}}'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/starts")" = spine.test.sh ] ||
+    fail "changed report flags kept a stale pass: $(cat "$T/$CASE/run.out" "$FXWT.test")"
+}
+
+# Even an exact pass must not suppress the Spine during a doubtful merge or without a working tracer.
+t_tckeepuncertain() {
+  # shellcheck disable=SC2016 # expanded in fx_in
+  tcspinepass 'echo conflict > "$FXWT.whole"
+    tests "$FXWT" || exit 2
+    rm -f "$FXWT.rerun" "$FXWT.keptat"
+    cachedeps() { return 1; }
+    tests "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(paste -sd, "$STUB/starts")" = spine.test.sh,spine.test.sh ] ||
+    fail "a merge in doubt or missing tracer skipped the Spine: $(cat "$T/$CASE/run.out" "$STUB/starts" "$FXWT.test" 2>&1)"
+}

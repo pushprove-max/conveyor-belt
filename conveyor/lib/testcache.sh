@@ -196,7 +196,7 @@ cachedeps() {
   printf '%s\n' "$so"
 }
 # The content-addressed test cache (#2052): each pass of a test file whose run the tracer watched, one file a pass in
-# $ST/testcache/v1/, named `<key>-<digest>` (<key>: tc_key() of the test file's path; <digest>: tc_digest()), that holds
+# $ST/testcache/v1/, named <key>-<digest> or <key>-<card HEAD>-<digest> (tc_key(), tc_digest()), that holds
 # the run's read manifest (cachedeps(): its F, M, D and X lines). tc_check() keeps a test off when one of its kept
 # manifests, hashed again in the worktree, gives the digest it is kept under: each file it read, each path it found
 # missing and each folder it listed is as it was at that pass. Only a pass whose manifest has no X line (a read outside
@@ -254,10 +254,11 @@ tc_inputs() {
 }
 # Hash those inputs with the current test file and each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
 # blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
-# a folder, the hidden ones too; untracked files count, as a glob sees them) and an X line as it is.
+# a folder, the hidden ones too; untracked files count, as a glob sees them). An X line rules out the pass.
 tc_digest() { # <worktree> <test file> <manifest>
   local l d e p ls n=0 rc=0 inputs=${TC_CMD-}
   l=$(tc_lines "$3") || return 1
+  [[ $'\n'$l != *$'\nX '* ]] || return 1
   [ -n "$inputs" ] || inputs=$(tc_inputs '') || return 1
   d=$(mktemp -d) || return 1
   { printf '%s\n' "$2"; sed -n 's/^[FM] //p' <<<"$l"; } | LC_ALL=C sort -u | cachesums "$1" > "$d/sums" || rc=1
@@ -279,22 +280,28 @@ tc_digest() { # <worktree> <test file> <manifest>
       awk -v t="$2" 'FILENAME == S { i = index($0, "\t"); h[substr($0, i + 1)] = substr($0, 1, i - 1); next }
         FILENAME == G { i = index($0, "\t"); g[substr($0, 1, i - 1)] = substr($0, i + 1); next }
         !p++ { print "test\t" t "\t" h[t] }
-        { k = substr($0, 1, 1); q = substr($0, 3); print k "\t" q (k == "D" ? "\t" g[q] : k == "X" ? "" : "\t" h[q]) }' \
+        { k = substr($0, 1, 1); q = substr($0, 3); print k "\t" q "\t" (k == "D" ? g[q] : h[q]) }' \
         S="$d/sums" G="$d/dsums" "$d/sums" "$d/dsums" - <<<"$l"
     } > "$d/input" && p_sha256 < "$d/input" || rc=1
   rm -rf "$d"; return $rc
 }
 # Check up to TC_CANDIDATES passes used last. Exit 0 on a matching digest (touch the file so the LRU keeps it),
 # else 1. With no tracer (cachedeps(): macOS, no gcc) each check misses, the reason on stderr: no pass is kept then.
-tc_check() { # <worktree> <test file>
-  local f k h n=0 TC_CMD=${TC_CMD-}
+tc_check() { # <worktree> <test file> [card: require and print the passing commit]
+  local f k h n=0 TC_CMD=${TC_CMD-} source
   cachedeps > /dev/null || return 1
   k=$(tc_key "$2") || return 1
   while IFS= read -r f; do
     (( n++ < TC_CANDIDATES )) || break
+    if [ "${3:-}" = card ]; then
+      [[ ${f##*/} =~ ^$k-([a-f0-9]{40}|[a-f0-9]{64})-[a-f0-9]{64}$ ]] || continue
+      source=${BASH_REMATCH[1]}
+    fi
     [ -n "$TC_CMD" ] || TC_CMD=$(tc_inputs '') || return 1
     [ -f "$f" ] && h=$(tc_digest "$1" "$2" "$f") && [ "$h" = "${f##*-}" ] || continue
-    touch "$f" 2>/dev/null; return 0
+    touch "$f" 2>/dev/null
+    [ "${3:-}" != card ] || printf '%s\n' "$source"
+    return 0
   done < <(ls -td -- "${ST:?}/testcache/v1/$k"-* 2>/dev/null)
   return 1
 }
@@ -302,7 +309,7 @@ tc_check() { # <worktree> <test file>
 # (cachedeps()). Written to a hidden file of its own and renamed, so a check side by side never reads half of one;
 # then tc_prune(), but with TC_NOPRUNE=1 (a bulk store, fullstore(), prunes once at its end). Exit 1 for a manifest
 # tc_lines() refuses, or a pass that cannot be written. Sets TC_STORED to the name the pass is kept under
-# (<key>-<digest>), empty when it kept none.
+# (including TC_SOURCE for a card), empty when it kept none.
 # shellcheck disable=SC2034 # TC_STORED is read by fullstore() (lib/fullcache.sh)
 tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
   local dir=${ST:?}/testcache/v1 l h k first
@@ -317,6 +324,10 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
     return
   fi
   h=$(tc_digest "$1" "$2" "$3") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
+  if [ -n "${TC_SOURCE:-}" ]; then
+    [[ $TC_SOURCE =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]] || return 1
+    k+=-$TC_SOURCE
+  fi
   printf '%s\n' "$l" > "$dir/.$k-$h.$$" && mv -f "$dir/.$k-$h.$$" "$dir/$k-$h" || { rm -f "$dir/.$k-$h.$$"; return 1; }
   TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir"
 }
@@ -324,6 +335,6 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
 # files (a pass being written) are not counted. Two prunes side by side remove the same files.
 tc_prune() { # <folder>
   local f
-  # shellcheck disable=SC2012 # the names are <hex>-<hex>, with no space or newline
+  # shellcheck disable=SC2012 # the names contain only hex digits and hyphens
   ls -t "$1" | tail -n +$((TC_KEEP + 1)) | while IFS= read -r f; do rm -f "$1/$f"; done
 }
