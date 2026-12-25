@@ -42,7 +42,7 @@ def line(step, result="ok", **kw):
 
 # One whole line of each record kind the record check checks, each with the fields that kind carries.
 GOOD = [
-    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, dependsOn=[6, "o/r#2", "c20261101T000000-r-7"], entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
+    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, serverSec=0.14, dependsOn=[6, "o/r#2", "c20261101T000000-r-7"], entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
          queueReadAt="2026-01-01T00:00:00Z", beyond="control now", pick={
              "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "judged": True,
              "seats": {"reviewer": {"model": "m", "effort": "high"}},
@@ -221,7 +221,7 @@ TAKEN = {f"{s} {f}" for s, fs in {
     "landed": "-diff -rollout -testedits -waitSec -passedOn",
     "lint": "-lint.gate",
     "odd": "firstTry judge kept leftover of product stats title usage",
-    "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -pick -pick.asked -pick.judged -pick.seats -queueReadAt -repo -testFile -tip",
+    "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -pick -pick.asked -pick.judged -pick.seats -queueReadAt -serverSec -repo -testFile -tip",
     "pushed": "-check -flaky -kind -log -pr",
     "rebase": "-port",
     "review": "-alsoUsed -alsoUsed.stats -answers -bookSec -cacheFirst -counts -diag -diag.cli -diag.compactions -diag.serviceTier"
@@ -243,11 +243,11 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line: as check.jq did for the fields it knew, and
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
-           "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
+           "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
            "queueReadAt", "dependsOn", "overlap", "key", "offService", "filing", "zeroTests", "landedDiffers", "passedOn", "fixSession", "buildPrompt", "hidden", "timedOut", "releaseNotes"}
 FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
-            "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
+            "noIssue", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "queueReadAt", "dependsOn", "overlap", "key", "url", "offService", "excerpt", "fitKind", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden",

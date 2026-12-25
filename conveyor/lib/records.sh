@@ -58,7 +58,11 @@ lockedfor() { # <step> <command> [args]
 # taken as its last write before the lock is free (pickedput(), lib/control.sh; testpick(), lib/testaction.sh; the red
 # pick, lib/mainred.sh), so the seconds run to the release. With no lock clock (land-branch's pick takes the lock with
 # locked), a clock that is not a number or one later than now, or a line that is not one JSON object, <line> as it is.
-lockstamp() { clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)' "$1"; } # <line>
+lockstamp() { # <line>
+  local line=$1
+  [ -z "${SERVER_US:-}" ] || line=$(jq -c --argjson us "$SERVER_US" '.serverSec = ($us / 1000000)' <<<"$line") || return 1
+  clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)' "$line"
+}
 # The review step's clock, in microseconds (REVIEWAT): began() (lib/card.sh) starts it as the review step begins.
 reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
 # <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
@@ -761,7 +765,7 @@ usdstop() { # <worktree>
 # Fails when the lines or the prices could not be read. DAYSPENT, when set, is the file of the loop's turn (turnopen(),
 # lib/run.sh, empties it as each turn starts): the first call of the turn reads the spend and writes its reading there,
 # "-" for one that failed, and each later call prints that reading and reads nothing, so a turn prices the day once.
-# A pick's commit has a file of its own (pick(), lib/pickplan.sh): it prices the day again under the records' lock.
+# A pick prices the day again under the records lock (pickstart(), lib/pickserver.sh).
 # The reading is written beside the file first and moved in only when that write's local day is the day its lines
 # were chosen for (n): the readers of another project (machinedaywhy(); dayfile(), pylib/snapshot/healthin.py) take
 # the file's time as the reading's day. Else the file stays empty, and the next call reads the day again. Bug: pricing

@@ -271,8 +271,6 @@ t_pushgapbusy() {
       if [ "$RESTARTGAP" != 0 ]; then
         stubland 1 && ev_wait startedpush 5 || exit 3
         RESTARTGAP=0
-        : > "$PICKJQ"
-        turnbroke
       elif [ ! -e "$STUB/pickedagain" ]; then
         : > "$STUB/pickedagain"
         echo picked >> "$STUB/pushcalls"

@@ -32,7 +32,7 @@ YES, LINTYES = "needs yes:", "lint yes:"
 
 
 def up(n, **kw):
-    """An issue of the pick list (upnext.jq ... all) that pick would take, kw over it."""
+    """An issue of the pick list (upnext.py ... all) that pick would take, kw over it."""
     return {"number": n, "title": f"issue {n}", "p": "P2", "later": True, "again": False, "createdAt": "2026-11-01T00:00:00Z",
             "labels": [], "hold": False, "rule": None, "waits": [], "before": False, "forced": False, **kw}
 

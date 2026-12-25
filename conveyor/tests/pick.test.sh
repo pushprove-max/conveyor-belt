@@ -452,38 +452,26 @@ t_bsdrealpath() {
     || fail "with macOS's realpath, strays() named the state folder itself: $out"
 }
 
-# Bug: a ready issue whose number is no JSON text made the pick step's jq --argjson fail; the pick failed with only
-# jq's own error in the log (no step, no issue), and the other ready issue was not picked on that turn, nor on any later
-# one, as the same issue came first again. pick() is called as the loop calls it, once. Bug too: the pick's commit
-# checked the issue against its plan before it read the fields, so #5x was passed over as "its records could not be
-# read since the pick's plan", one of the 3 plan failures, and this step's line was never written.
+# A malformed number must fail the entire question, even with another ready issue.
 t_pickjson() {
   setup "[$(issue 5 2026-01-01 | jq -c '.number = "5x"'), $(issue 6 2026-02-01)]"
-  local out err; mkdir -p "$ST" && : > "$ST/cards.jsonl"
-  out=$(pickfn pick '' '' "$(cat "$STUB/issues.json")") || fail "the pick failed: $(cat "$T/$CASE/err")"
-  err=$(cat "$T/$CASE/err")
-  [ "${out#* }" = '6 false' ] && [ "$(st 'select(.step == "picked") | .issue')" = 6 ] || fail "the other ready issue was not picked by the same pick: out=$out $(st .)"
-  grep -qF 'conveyor: the pick step read #5x, which is no issue number; #5x is skipped, and the next ready issue is picked' <<<"$err" \
-    || fail "the issue skipped is not named with the step in the log: $err"
-  # Catches a commit that skips #5x with the line above but still checks it against its plan (planissue()), so #5x
-  # counts as one of the 3 plan failures: planfail() names each failure in the log.
-  ! grep -qF "since the pick's plan" <<<"$(grep -F '#5x' <<<"$err")" || fail "#5x was counted as one of the plan's failures: $err"
+  local out
+  out=$(pickfn pick '' '' "$(cat "$STUB/issues.json")") && fail "the pick accepted #5x: $out"
+  [ -z "$out" ] && [ ! -s "$ST/cards.jsonl" ] && grep -q 'expected positive issue numbers' "$T/$CASE/err" \
+    || fail "the pick started work or hid the bad issue number: $out $(cat "$T/$CASE/err")"
 }
 
-# Bug: the snapshot's pick order ran jq on every line of the card records (32 s of a minute's build, #398). Given the
-# kept summary's lines (UPREC, UPOLD), upnext() reads those, not the records: the records give #6 a card and the summary
-# gives #5 one, so only #6 is in the order. Reading the records instead lists #5 alone.
+# The issue view must use the server's card records and omit the issue already picked.
 t_pickkept() {
   setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 6 2026-02-01))"
-  mkdir -p "$ST" && jq -cn '{card:"c1-6",issue:6,step:"picked",time:"2026-11-01T00:00:00Z",result:"ok"}' > "$ST/cards.jsonl" \
-    && jq -cn '{card:"c1-5",issue:5,step:"picked",time:"2026-11-01T00:00:00Z",result:"ok"}' > "$T/$CASE/hrec" && : > "$T/$CASE/hold" \
+  jq -cn '{card:"c1-6",issue:6,step:"picked",time:"2026-11-01T00:00:00Z",result:"ok"}' > "$ST/cards.jsonl" \
     || fail "the fixture could not be written"
   local out
-  out=$(UPREC=$T/$CASE/hrec UPOLD=$T/$CASE/hold pickfn upnext "$(cat "$STUB/issues.json")" '' all) || fail "upnext failed: $(cat "$T/$CASE/err")"
-  [ "$(jq -c 'map(.number)' <<<"$out")" = '[6]' ] || fail "the order did not come from the kept summary's lines: $(head -c 400 <<<"$out")"
+  out=$(pickfn upnext "$(cat "$STUB/issues.json")" '' all) || fail "upnext failed: $(cat "$T/$CASE/err")"
+  [ "$(jq -c 'map(.number)' <<<"$out")" = '[5]' ] || fail "the order ignored the server's picked card: $out"
 }
 
-# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, jq/upnext.jq) read a slice
+# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, upnext.py) read a slice
 # note that an issue pasted as indented code after a blank line (#6), which GitHub shows as code, and held that issue
 # while the split of #2 filed its slices; then a fix that dropped every indented line lost the note of a real slice whose
 # owner indented it just under a line of text (#5), which GitHub shows as that paragraph's text, and its hold. Then

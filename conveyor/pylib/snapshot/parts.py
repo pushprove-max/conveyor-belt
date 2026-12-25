@@ -259,7 +259,7 @@ def branchon(f, tip, base):
 
 
 def offlanded(f, shas):
-    """upread()'s off (lib/pick.sh): of shas, those main does not hold (offmain()); [] when main cannot be read."""
+    """The server's off list: of shas, those main does not hold (offmain()); [] when main cannot be read."""
     mc = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
     return offmain(f, mc, shas) if mc and shas else []
 

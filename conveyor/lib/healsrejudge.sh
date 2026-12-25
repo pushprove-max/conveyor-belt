@@ -86,7 +86,7 @@ Read the code a finding names, as it stands in this worktree (main), when you ne
 # issue its Tests page id, healsbatch()), each whose card ended them, as "<batched> TAB <card id>"; one held still
 # prints nothing. Of the card records and the ended list (endedrecs(), lib/records.sh: an archived card's), the last end
 # line (landed, pushed, closed or blocked) of the newest card of the issue, or of the newest card whose picked line names
-# the Tests page entry (entry, pickplan.sh: the Tests page itself drops a landed card's entry, tcput()), else of the
+# the Tests page entry (entry, tctake() in testaction.sh: the Tests page itself drops a landed card's entry, tcput()), else of the
 # card the Tests page's entry of that id names (TACARDS: a card picked before picked lines named their entry; bug: its
 # entries stayed held for good), ends them when it is pushed or work on main
 # (TADONE, lib/paths.sh: landed, or closed for a reason that is no shut; shut() gives the entries back, healsfree(),

@@ -322,7 +322,7 @@ t_snapkeptinputs() {
 # Bug it catches: the writer of a snapshot due on the clock alone kept it (snapsame) while GitHub's answers, but for
 # each issue's readAt, were the same. It did not read $LANDPR, which prsync() brings to GitHub's state as it asks, so a
 # landing pull request merged on GitHub showed only after SNAPIDLE; and a read that began in a later second than the
-# records' last change can clear a resumed slice's hold (upnext.jq), which the kept snapshot still showed. The case
+# records' last change can clear a resumed slice's hold (upnext.py), which the kept snapshot still showed. The case
 # writes GitHub's answers itself (SNAPGH, its asking time in the future: nothing is asked), the issue read 60 s back and
 # the records changed 40 s back, so the kept snapshot's read is older than the records.
 t_snapkeptgh() {

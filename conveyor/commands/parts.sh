@@ -23,7 +23,7 @@ collect=''
 # heldissues <usage> <parent | -> <tail> <title> <body> [<title> <body>]...: the one check and filing of newparts()
 # and planissues(), as below. With <parent> `-` (a plan's issues) heldissues leaves attachment to planissues and adds no
 # `Depends on:` line of its own; in place of that, each `@<k>` in a `Depends on:` line of a body (the line as the engine
-# reads one, upnext.jq) names the k-th issue of the command, with k lower than that body's own index, and is written as
+# reads one, upnext.py) names the k-th issue of the command, with k lower than that body's own index, and is written as
 # `#<its number>` before the body is filed. A `Depends on:` line with an `@` must be one the engine's reader takes
 # (DEPS baddeps and depref, lib/prompts.sh) once each `@<k>` is such a number, each `@<k>` read as an issue of this
 # repository, not as one of a repository named before it (ATDEPS); any other such line,
@@ -42,7 +42,7 @@ collect=''
 # line, so a `## Design` after a quote in a prose line is none, as the hook reads it (common.sections). Each part
 # after the first gets the line `Depends on: #<the part before it>`, so they land in order. Each is attached to
 # <parent> before its hold: the hold wakes the loop, and a parent with no sub-issue yet is an issue it can pick
-# (upnext.jq). Every part is checked before the first is filed. Prints each issue's link as it is filed; when one
+# (upnext.py). Every part is checked before the first is filed. Prints each issue's link as it is filed; when one
 # cannot be filed or attached, says which were filed and fails.
 # ATDEPS, a jq filter on DEPS with $l, the line: true when it passes. Each `@<k>` (not after a name's character) is
 # `#0000<k>`, a number no real reference of the line has, so a placeholder read as another repository's is found.

@@ -12,7 +12,7 @@
 # blocked line its failed filing step writes (a `conveyor.sh card` order while block() keeps its work). It saw a landed
 # card and dropped the entry, so askwork() lost the entry's earlier card (.was), and `retry <card>` wrote a filed line
 # naming only the last card's issue. Entry e0 is {card: c2, was: [c1]}, each with a kept filed list (#100101,
-# #100102), its cards' picked lines naming e0 (tctake(), lib/pickplan.sh); 201 newer picked entries put it past the
+# #100102), its cards' picked lines naming e0 (tctake(), lib/testaction.sh); 201 newer picked entries put it past the
 # newest 200. A real tcadd() trims while c2's last end line is landed and drops e0. Then c2's blocked line is written,
 # with the reason landfile() gives it (ASKEDUNREAD), and `retry <c2>` must write one filed line naming both issues.
 t_askedtrimrace() {

@@ -355,12 +355,8 @@ Each turn calls these functions in this order:
   code, and the new loop adopts the cards in flight. At restart the loop waits for the worker to finish any push
   in progress before it loads the new script. A loop that runs from a checkout also waits until it has run for the time that the
   environment variable `CONVEYOR_RESTARTGAP` sets, in seconds (10 minutes when it is not set). Until then it goes on
-  picking and pushing, so engine commits that land a few minutes apart cause one restart. Its picks use the jq program files
-  of the commit the loop started on, and each card uses the files of the commit it starts on, so a commit that changes a program file and the code that runs it does not
-  stop the picks. When the pick's jq program
-  `conveyor/jq/upnext.jq` does not compile on stale code, the loop names that file and its commit, and restarts on the
-  new code at that turn without that wait. A push that runs still goes first, and so do a release run under way and the
-  self-heals upkeep job (see `turnask` below). A new commit of the loop's checkout, or a commit taken while the
+  picking and pushing, so engine commits that land a few minutes apart cause one restart. A new commit of the loop's
+  checkout, or a commit taken while the
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
@@ -410,33 +406,20 @@ Each turn calls these functions in this order:
   lines of a closed parent from GitHub and keeps them in the state folder as `pickparents`; until a pick has read
   them, a follow-up of a closed parent counts as one that waits.
 
-A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, it asks GitHub
-what the queue needs, and it keeps the list of candidates in their order. Then it takes the lock and goes down that
-list. It does not read the queue again, and it does not ask GitHub again. It checks each candidate against the
-records, the control record and the release run as they are then. While a pick holds the lock, no card can write its
-records, but no card waits for a GitHub read or for a read of the queue. A `control pause` does not wait for this
-lock, so it is saved at once. A pick that holds the lock when the pause comes can still start its card. So the pick does not take an issue or a card
-that was held, shut or picked by another process during the plan, nor an issue whose text changed in the turn's open-issues copy after the plan
-(for example, a `Depends on` line from the same-file check; edits made on GitHub go unseen until a later read), and it obeys a cap, a rule, a pause or a release
-run that changed during the plan. A card or an issue that comes during the plan waits for the next plan. When 3
-candidates fail the check, or the second step needs an answer that the plan did not get, the pick takes nothing and
-makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends. The picks of one turn
-share the plan of the first pick: a candidate that the turn took is not a failed candidate, and a further pick makes a
-new plan only for the causes above. A pick of the `control now` list, and each pick of a turn that starts while a
-release run is under way, makes its own plan.
-The pick counts a card with no GitHub issue that is due to be tried again as given back, so it can take that card at
-once. The card's old records move to the retried file after the pick. A pick while the loop is paused, and a pick for
-the slot past the cap, make a plan in the same way. A pick can hold the
+The loop asks the record server which card to start. The server reads the queue again for each pick.
+If it cannot answer, the loop reports the error and starts no card. The loop reads GitHub before it takes
+the card records' lock. Under the lock it checks the control record again. If you hold the card after the
+server chooses it, the card waits.
+
+Each picked line shows how long the server took to answer in seconds (`serverSec`). For example, a value
+of 0.25 means 250 milliseconds. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The turn counts the pick as failed, and the next turn picks again. The loop's log shows
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
 `conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
 seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
 
-A pick reads the card queue once: the queue of issues, and the queue of cards with no GitHub issue with the cards
-their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick use that one reading. The pick asks
-for the cards that the `Depends on:` lines name all at once, and only for cards that it can start: a held card and a
-card on the belt are not read. The same-file check also covers cards with no GitHub issue: it reads the ready cards
+The same-file check also covers cards with no GitHub issue. It reads the ready cards
 of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
 card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, or a
 `Depends on: #N` line to a queued issue, that turn starts only the cards the check read, and the next turn checks the

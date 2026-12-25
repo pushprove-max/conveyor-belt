@@ -323,7 +323,7 @@
     });
   }
   // Insert a queued row not in snapshot's d.queue into `queue`: pinned rows lead, then follow-ups before non-follow-ups
-  // (upnext.jq), and justAdded rows stand at the end of their priority within that group; others use `ahead`.
+  // (upnext.py), and justAdded rows stand at the end of their priority within that group; others use `ahead`.
   function insertQueued(queue, x, order, ahead) {
     const xFu = x.followup ? 0 : 1;
     const at = queue.findIndex((y) => {

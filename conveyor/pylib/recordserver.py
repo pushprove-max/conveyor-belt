@@ -178,17 +178,27 @@ def priorities(cards, ended, history, old, issues, only, live, own, reds, queued
 
 
 def nextcards(folder, cache, cards, lines, request):
+    from .snapshot.parts import offlanded
     from .snapshot.records import landedtsv
     from .snapshot.release import pendingreds
-    from .snapshot.upnext import check_inputs, pickanswer
-    check_inputs(request)
+    from .snapshot.upnext import check_inputs, pickanswer, upnext
     ended, archive = read(folder, cache, "ended")
-    reds = pendingreds(request["reds"], cards, ended, lambda sha: sha in request["pushed"])
     history = landedtsv(SimpleNamespace(st=folder)) + archive + lines
     old = read(folder, cache, "retried")[1]
+    if "branch" in request:
+        f = SimpleNamespace(main=request["main"], o=request)
+        request["off"] = offlanded(f, [r["sha"] for r in history if r.get("issue") == 0
+                                       and r.get("step") == "landed" and r.get("sha")])
+    if "all" in request:
+        rows = upnext(request["issues"], history, old, request)
+        limit = request["release"]
+        return rows if limit is None else [x for x in rows if x["number"] in limit["issues"]]
+    check_inputs(request)
+    reds = pendingreds(request["reds"], cards, ended, lambda sha: sha in request["pushed"])
     priority = priorities(cards, ended, history, old, request["issues"], request.get("only"), request["live"],
                           request["own"], request["reds"], reds, request["entries"], request["nowMax"],
                           request.get("offCap", ()), request.get("others", ()))
+    priority["held"].update(request.get("held", ()))
     return pickanswer(history, old, request, reds, priority)
 
 

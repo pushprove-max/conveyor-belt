@@ -32,7 +32,7 @@ pickidle() {
 # then the size and the modification time (to the nanosecond, p_filekey()) of the card records, the control record and
 # the record of the cards with no GitHub issue, `none` for one that is not there. readAt (when the read began,
 # openissues(), lib/issues.sh) is new at each read of the same answer, so it stays out of the hash. A pick weighs it
-# only against the card records' lines (jq/upnext.jq holds a split slice until a read in a later second than its split
+# only against the card records' lines (upnext.py holds a split slice until a read in a later second than its split
 # line), so a read that is not in a later second than the card records' last write fails here: the turn makes a full
 # pick and keeps nothing. An answer that is not a list of issues fails too, and so do inputs while a card with no GitHub
 # issue waits on an issue of another repository (pickfar()), whose state no input holds.

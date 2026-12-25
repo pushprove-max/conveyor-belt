@@ -202,7 +202,7 @@ ovlparse() { # <answer file> <q> <b> <qc> <bc> <hist> <parents>
 declare -gA OVL_TOLD=()
 ovlnote() { # <#issue or entry id>
   local card note lines
-  if [ -n "${NOWONLY:-}" ] || [ -z "$1" ] || [ -z "${OVL_TOLD[$1]-}" ]; then echo null; return; fi
+  if [ "${skipOverlap:-}" = true ] || [ -z "$1" ] || [ -z "${OVL_TOLD[$1]-}" ]; then echo null; return; fi
   read -r card note <<<"${OVL_TOLD[$1]}"
   if [ "$card" = - ]; then printf '%s\n' "$note"; return; fi # already landed when judged
   lines=$(stdb ask card "$card") || return 1

@@ -691,7 +691,7 @@ redassign() { # <commit> <card> <reds array> [first card of a hand landing]
 # "Push blocked: <check> fails on main") and names main's commit
 # (mainRed), and, when it takes the slot beyond the project's cap (BEYOND, run(): redfix()), says why (beyond); the
 # record names the card; with the lanes (LANEOF, pick()), the line names its kind, red, and lane. Prints "<card> 0 false", `wait` when the machine holds it back, nothing when
-# no commit waits for a card; asked to look only (REDPROBE, lanequeue(), lib/cardlanes.sh), red when it would pick one, picking none.
+# no commit waits for a card. With REDPROBE set, prints red when it would pick one and takes no card.
 redpick() {
   local lock tl rec s c l p card='' o=() seen
   [ -s "$MAINRED" ] || return 0

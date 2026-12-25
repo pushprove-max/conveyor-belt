@@ -9,20 +9,19 @@
 
 # Each call runs in a fresh shell, as after the loop reloads its code.
 ovlcheck() {
-  fx_in 'cd "$R" && JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") &&
+  fx_in 'cd "$R" &&
     c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 3'
   [ "$RC" = 0 ] || fail "overlap failed: $(cat "$T/$CASE/run.out")"
 }
 
-# A plan published before overlap saved the wait started #5 beside its covering card instead of taking #7.
+# The pick must see the covering wait saved after the first server answer.
 t_ovlreadywait() {
   local id=c20261101T000000-p-0
   setup "[$(issue 5 2000-01-01T00:00:00Z P1),$(issue 7 2000-01-02T00:00:00Z P1)]"
   cardrecline "$id" 0 picked 2026-11-01T00:00:00Z '{"title":"Cover","noIssue":"Card"}'
   export CONVEYOR_OVERLAP_CMD="printf '%s\n' NONE '#5 OUTCOME complete BY $id: same'"
-  fx_in 'cd "$R" && JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") &&
-    ctl=$(ctl) && issues=$(asked) && planreadybuild "" "" "$issues" "$ctl" && planreadyhas || exit 1
-    jq -e "map(.number) == [5,7]" "$PICKREADY/$(cat "$PICKREADY/ready.ptr")/reads/pick.up" >/dev/null || exit 1
+  fx_in 'cd "$R" && ctl=$(ctl) && issues=$(asked) &&
+    upnext "$issues" | jq -e "map(.number) == [5,7]" >/dev/null || exit 1
     declare -A mine=() ranon=()
     cardrun() { :; }
     asking=1 urgent= red= redtc= building=1 others=0 cap=3 left=5 pct= now=running inuse=1 running=0
@@ -44,7 +43,7 @@ t_ovlrestart() {
   # Only the snapshot process exercises the Board's independent queue reader.
   snapfresh | jq -e --arg id "$id" '.queue | .order == [] and any(.waiting[]; .issue == 5 and .waitsFor == [$id])' >/dev/null ||
     fail "the Board did not show #5 waiting for $id"
-  fx_in 'JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq")
+  fx_in '
     asked >/dev/null && sample 0 4 running && stdb ask samples'
   jq -es 'last.wait == {"5":"overlap"}' "$T/$CASE/run.out" >/dev/null || fail "sample lost the overlap wait: $(cat "$T/$CASE/run.out")"
   cardrecline "$id" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$(git -C "$R" rev-parse HEAD)\",\"product\":false}"
@@ -59,7 +58,7 @@ ovlwaitpick() { # <covering card's last step>
   cardrecline "$id" 0 picked 2026-11-01T00:00:00Z '{"title":"Cover","noIssue":"Card"}'
   ppcards <<<"cQ 2026-11-01T00:00:01Z"
   export CONVEYOR_OVERLAP_CMD="printf '%s\n' 'cQ DEPENDS $id: pick.sh' 'cQ OUTCOME large BY $id: shared parser'"
-  fx_in 'cd "$R" && JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") || exit 1
+  fx_in 'cd "$R" || exit 1
     declare -A mine=() ranon=()
     cardrun() { :; }
     asking=1 urgent= red= building=1 cap=4 left=-1 pct= running=0 serve=1 pusher= started=0

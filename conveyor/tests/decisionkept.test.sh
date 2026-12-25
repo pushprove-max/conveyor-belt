@@ -421,9 +421,8 @@ t_askfilingheldword() {
   DKFILE=$(jq -c '.options[2] = "FILE: three separate cards for the Security fix" | .filings["3"][1].body += "\n\nRelease fix: 1.2.3"' <<<"$DKFILE") dkfollow
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   open="jq -sc 'map(. + {authorAssociation: \"OWNER\"})' $(printf '%q' "$STUB/filed")"
-  # The program on disk, as jqran() (lib/paths.sh) reads upnext.jq at this checkout's commit (RAN), not the change.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  dkanswer 3 'JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") || exit 1; eval "dk_$(declare -f control)"; control() { [ "$1" != hold ] || { pick "" "" "$('"$open"')" > '"$(printf '%q' "$mid.list")"' 2>&1; echo $? > '"$(printf '%q' "$mid")"'; }; dk_control "$@"; }'
+  dkanswer 3 'eval "dk_$(declare -f control)"; control() { [ "$1" != hold ] || { pick "" "" "$('"$open"')" > '"$(printf '%q' "$mid.list")"' 2>&1; echo $? > '"$(printf '%q' "$mid")"'; }; dk_control "$@"; }'
   out=$(cat "$T/$CASE/run.out")
   [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] && [[ $out == *"follow-up #100101 filed held: it names the word security; release it with control release 100101: Split a.txt"* ]] \
     || fail "askowner() of $DKC did not go on with a reply line that says #100101 was filed held for the word security: $out"

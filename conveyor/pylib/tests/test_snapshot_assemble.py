@@ -567,7 +567,7 @@ class SameBytes(unittest.TestCase):
 
 class Reads(unittest.TestCase):
     def test_landed_list_and_test_cards(self):
-        """Bug caught: the landed list (landedall(), as upread() maps it) or the cards with no GitHub issue (TACARDS, as
+        """Bug caught: the landed list (landedall(), as the server maps it) or the cards with no GitHub issue (TACARDS, as
         the snapshot's jq reads them) read otherwise than the shell: a line with no issue number taken, a short line
         given no empty sha and time, a record with no list read as one, or a `was` that is not a list kept in tid."""
         with tempfile.TemporaryDirectory() as d:

@@ -52,14 +52,13 @@ t_wholereviewkept() {
   grep -qF 'PARENT-BODY of 7' "$STUB/wr.brief" && grep -qF 'These parts were built to deliver the parent' "$STUB/wr.brief" \
     && [ "$(grep -oE 'PART-BODY of [89]' "$STUB/wr.brief" | tr '\n' ,)" = 'PART-BODY of 9,PART-BODY of 8,' ] \
     || fail "the brief does not hold the parent's body, both parts' bodies in landing order and the question: $(cat "$STUB/wr.brief")"
-  # Bug it catches: the follow-up's number was only in whole.jsonl, so the pick (jq/upnext.jq) never took it, and the
+  # Bug it catches: the follow-up's number was only in whole.jsonl, so the pick (upnext.py) never took it, and the
   # parent waited for it forever. The parent's card (whole-7: #7 has no card) has a whole line that names it.
   [ "$(jq -c --arg c whole-7 'select(.step == "whole" and .card == $c) | [.result, .followups]' "$ST/cards.jsonl")" = "[\"kept\",[${fu#\#}]]" ] \
     || fail "the card records have no whole line of whole-7 naming the follow-up $fu: $(grep whole "$ST/cards.jsonl")"
   issue "${fu#\#}" 2026-12-02 conveyor-followup bug P1 | jq -cs '.[0].body = "Follow-up to #7 (Conveyor card whole-7). x" | .' > "$T/$CASE/fu.json"
-  # The program on disk, as jqran() (lib/paths.sh) reads upnext.jq at this checkout's commit (RAN), not the change.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'JQRAN["$RAN:upnext.jq"]=$(<"$CODE/jq/upnext.jq") || exit 1; upnext "$(cat "$T/$CASE/fu.json")" | jq -r ".[].number"'
+  fx_in 'upnext "$(cat "$T/$CASE/fu.json")" | jq -r ".[].number"'
   grep -qx "${fu#\#}" "$T/$CASE/run.out" || fail "the pick does not take the whole review's follow-up $fu: $(cat "$T/$CASE/run.out")"
   # The restart: the follow-up is still open, so #7 stays open, with no second call.
   fx_in "$(wrstub '"VERDICT: GO"')

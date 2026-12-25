@@ -410,7 +410,7 @@ t_statereaderrules() {
   tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
     ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the state area rules"
   fx_in 'expected=$(cat "$MAIN/.conveyor/rules/records-state.md") && [ -n "$expected" ] || exit 1
-    for name in control heals mainred run packread pickplan testaction testcardact \
+    for name in control heals mainred run packread pickserver testaction testcardact \
       partwait cardlanes relfix turns; do
       path=conveyor/lib/$name.sh
       rules=$(cardrules "{\"title\":\"Edit $path\"}") && [[ $rules == *"$expected"* ]] ||

@@ -383,7 +383,7 @@ const mergeQueues = (queues: Queued[][]): Queued[] => {
     rest.find(q => q[q.length - 1] === best)?.pop()
   }
 }
-// The rule the pick (conveyor/jq/upnext.jq, baddeps in conveyor/lib/prompts.sh) gives an issue whose Depends on line
+// The rule the pick (badrule in conveyor/pylib/snapshot/cards.py, baddeps in conveyor/lib/prompts.sh) gives an issue whose Depends on line
 // is not a list of issues after the exact `Depends on:` (a list such as `Depends on: #7, #9` is not held): one with no
 // #N, one with more after its #N (`Depends on: #12 13`), or a near form that names a #N (`Depends on #12`). The rule
 // is a sentence that holds the whole line, up to 200 characters. /pulse counts these under BAD_DEPS, as one rule however the lines differ, and lists each issue in PICK

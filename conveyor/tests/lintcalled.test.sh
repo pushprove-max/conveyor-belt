@@ -103,7 +103,7 @@ t_lintcalledslice() {
     || fail "a split part whose parent names the policy file stopped for the yes: $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: the owner wrote a line above a split part's note; the pick reads the note on any line of the part's
-# own text (jq/upnext.jq splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
+# own text (upnext.py splitwait), but sliceparent() (lib/paths.sh) read only the first line, so the part lost its
 # parent #5, which names the policy file, and stopped for the yes.
 t_lintcalledsliceprose() {
   calledsetup 'body of 7' 'echo t1 >> .conveyor/lint-traps.sh' "$(issue 5 2026-01-01 | jq -c '.body = "Add a check to .conveyor/lint-traps.sh"')"

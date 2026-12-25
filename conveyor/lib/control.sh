@@ -2963,7 +2963,7 @@ fuparents() { # <control record>
 # reading of that: upnext() in all mode, given the record with the issue released, as control() releases it), or when
 # NOWMAX other open issues are in now (a closed one is not counted: the change drops it, control()); 1 when the open
 # issues, the queue or the card records cannot be read. The line names why the queue leaves the issue out: not open,
-# the parent of GitHub sub-issues, a card of it in the card records or the ended list, a label, a rule (jq/upnext.jq:
+# the parent of GitHub sub-issues, a card of it in the card records or the ended list, a label, a rule (upnext.py:
 # a `Depends on:` line that is not a list of #N too), its open dependencies (each one named), or the owner's yes to a
 # visible change. Each of these would keep the issue in now with no pick. Of a card id (`control now <card id>`), the
 # line says why nowcardwhy() gives. A card id of now counts toward NOWMAX while an entry of TACARDS names it

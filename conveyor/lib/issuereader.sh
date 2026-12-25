@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The list ONLY is at a turn of a run limited by --only that asks for the open issues (turnask(), lib/run.sh): the
 # issues the run names (ONLYNAMED, given) and the closed GitHub sub-issues of this repository under them now, at any
-# depth, printed. The pick grows ONLY from the open issues alone (jq/upnext.jq, testpick(): the parts of an open one,
+# depth, printed. The pick grows ONLY from the open issues alone (upnext.py, testpick(): the parts of an open one,
 # and each whose parent, its umbrella, is in ONLY), so a closed part gave no follow-up and no part of its own. Read
 # again at each refresh: a part that closes during the run (landed and closed by its push) is taken in, and one moved to
 # another parent is let go. An open part is left to that pick, which reads its parent as GitHub has it then. A deleted

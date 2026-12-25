@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine cases: what the loop's turn (lib/run.sh) counts again after its count: a `land-branch` card started before
-# the pick commits (pickrun(), lib/pick.sh), the machine hold's look on a moved pin (turncount(), pinends()), the
+# the pick commits (pick(), lib/pickserver.sh), the machine hold's look on a moved pin (turncount(), pinends()), the
 # counts loop.json says after the picks (turnpickstep()), what a turn that asks GitHub for nothing does (turnask()),
 # and a pause saved between two picks of one turn (turnpicks(), lib/pick.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -547,19 +547,18 @@ t_roomrefuseonce() {
 }
 
 # Self-heals entries hc7557c2b706f and hbee4f41a334a. Bug it catches: turnrestart() prints the wrong cards-in-flight
-# count, commit list, or stop warning when mine is empty versus non-empty. Called through turnbroke() with a stub
+# count, commit list, or stop warning when mine is empty versus non-empty. Called directly with a stub
 # replacement script so exec returns cleanly without starting a real loop.
 t_restartmsg() {
   setup '[]'
   local stub=$STUB/next.sh
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$stub" && chmod +x "$stub" || fail "the stub script could not be written"
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'turndue() { due="'"$stub"'"; }; cardcode() { echo "${2:-$RAN}"; }; tree() { :; }; turnlog() { :; }; p_inhibit_stop() { :; }
-    PICKJQ=$STATE.pickjq
-    ( : > "$PICKJQ"; declare -A mine=() kids=() took=() ranon=(); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""
-      turnbroke )
-    ( : > "$PICKJQ"; declare -A mine=([999999]="c20260101T000000-t-7 7") kids=() took=() ranon=([999999]=def456); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""
-      turnbroke )'
+  fx_in 'new="'"$stub"'"; cardcode() { echo "${2:-$RAN}"; }; tree() { :; }; turnlog() { :; }; p_inhibit_stop() { :; }
+    ( declare -A mine=() kids=() took=() ranon=(); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""
+      turnrestart )
+    ( declare -A mine=([999999]="c20260101T000000-t-7 7") kids=() took=() ranon=([999999]=def456); FOLLOW="" RAN=abc123 pusher="" keeper="" self=x inhibitor=""
+      turnrestart )'
   local want
   want="conveyor: restarting on the new code; 0 cards in flight carry on on abc123
 conveyor: restarting on the new code; 1 cards in flight carry on on def456; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them"
@@ -574,7 +573,7 @@ conveyor: restarting on the new code; 1 cards in flight carry on on def456; a st
 t_pickedsayadopted() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'cd "$R" || exit 8; pickidle() { return 1; }; pickkept() { :; }; turnbroke() { :; }
+  fx_in 'cd "$R" || exit 8; pickidle() { return 1; }; pickkept() { :; }
     ev_wait c9 & a=$!
     declare -A mine=([$a]="c20260101T000000-t-9 9") took=([$a]=x)
     PICKJQ=$STATE.pickjq started=0 building=1 running=1 others=0 othercards="" idles=0 inuse=1 rev=0 tst=0 said="" self=x now=running why="" blockrun=null bhold="" cap=2

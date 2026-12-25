@@ -137,7 +137,7 @@ snapsums() { snapghsum; snapdaysum; }
 # Whether GitHub's answers are still those of the kept snapshot's build (KEPT.gh), as snapsame reads them: the same sum,
 # the same day files' sum and local day (snapdaysum, KEPT.gh's second line), and a read that began in the same second, or the kept
 # build's read began in a later second than the last change of the card records, the retried lines and the control
-# record. A build compares a readAt with a time of theirs (a resumed split's line: upnext.jq; a filed line: cards.py
+# record. A build compares a readAt with a time of theirs (a resumed split's line: upnext.py; a filed line: cards.py
 # readat; a hold: records.py), so a later read can clear a hold while the answers are the same; once the kept read is
 # past every such time, a later one changes nothing.
 snapghsame() {

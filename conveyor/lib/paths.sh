@@ -536,8 +536,6 @@ ovlread() {
 }
 # shellcheck disable=SC2034 # read by lib/turns.sh
 PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
-# shellcheck disable=SC2034 # read by lib/pickplan.sh and lib/run.sh
-PICKREADY=${STATE%/*}/pickplan # the newest ready pick plan folder, rebuilt in the background by the loop (lib/pickplan.sh, lib/run.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/partwait.sh
 PICKPARENTS=${STATE%/*}/pickparents # the review follow-ups' parents' lines the last pick read (tcparentskeep(), lib/partwait.sh; pickfar(), lib/turns.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/run.sh
@@ -655,7 +653,7 @@ fromtext() { # <issue number>
 # The parent issue N of a slice of a split (a line of its own text, not quoted and not in a code fence, opens
 # "Follow-up of #N: slice <i> of <n>. Conveyor card ", lib/slices.sh, lib/grow.sh), filed as an issue or as a card with
 # no issue; nothing for any other issue. The note is read on any such line, as the pick reads it (bodylines of
-# ownbodied(), lib/grow.sh; splitwait, jq/upnext.jq): an owner may write above it. Bug: only the first line was read,
+# ownbodied(), lib/grow.sh; splitwait, upnext.py): an owner may write above it. Bug: only the first line was read,
 # so a part with a line above its note was picked but lost its parent's text (the lint gate stopped it for a policy
 # file only its parent names). cardmockup() (lib/mockup.sh), lintcalled() (lib/lint.sh) and parentbrief() and
 # inherit() (lib/prompts.sh) call it.

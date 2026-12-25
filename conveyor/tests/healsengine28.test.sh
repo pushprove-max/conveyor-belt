@@ -118,7 +118,7 @@ t_h28onlyrel() {
 }
 
 # Self-heals entry he5a7360f73ae. Bug it catches: on a paused belt while a machine hold stands, turnask() skips the pick
-# so pickrun() never reaches relpaused(), leaving a dead release run marked running until the hold clears. turnopen()
+# so pick() never reaches relpaused(), leaving a dead release run marked running until the hold clears. turnopen()
 # now reaps a dead release run on every turn beside fullreap().
 t_h28mholdgone() {
   setup "[$(issue 7 2026-01-01)]"

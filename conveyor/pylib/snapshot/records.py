@@ -487,7 +487,7 @@ def landedissues(f, cards):
 
 
 def landedtsv(f):
-    """landedall() as upread() reads it: each card of the landed list as its landed line."""
+    """landedall() as the server reads it: each card of the landed list as its landed line."""
     try:
         with open(os.path.join(f.st, "landed.tsv"), encoding="utf-8", errors="surrogateescape") as stream:
             text = stream.read()

@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine (36), each by a direct call of the function that had the fault:
 # the same-file check (overlap(), lib/pick.sh; ovlrel(), lib/relfix.sh) and the pick after it (pick(), lib/pick.sh),
-# a paused pick (pausepick(), lib/relfix.sh) and the now pick (pickrun(), lib/pick.sh). The batch's case of the
+# a paused pick (pick(), lib/pickserver.sh) and the now pick (pick(), lib/pickserver.sh). The batch's case of the
 # check's reads is t_lanesnoissue (cardlanes.test.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -43,7 +43,7 @@ t_h36ovlfailrel() {
 }
 
 # Self-heals entry he0df6fb03220. Bug it catches: with GitHub's limit for the account used up ($ST/ghlimit), a paused
-# pick started the release's notes card cN through pausepick(), which never read the limit. It now takes no card
+# pick started the release's notes card cN through the paused pick, which never read the limit. It now takes no card
 # until the limit resets; with the limit gone, the same pick takes cN (so the fixture does let it through).
 t_h36pauselimit() {
   local cN=c20261130T035131-r-0
@@ -66,7 +66,7 @@ t_h36nowred() {
   loop control now 7 > /dev/null || fail "control now 7 was refused"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null}]}' > "$ST/mainred.json" \
     || fail "the main-red record was not written"
-  fx_in 'cd "$R" && NOWONLY=1 pick "" "" "$(asked)" "$(ctl)"'
+  fx_in 'cd "$R" && TURNBUILDING=0 pick "" "" "$(asked)" "$(ctl)"'
   [ "$(jq -sc '[.[] | select(.step == "picked") | {issue, red: (.mainRed != null)}]' "$ST/cards.jsonl")" = '[{"issue":0,"red":true}]' ] \
     || fail "the now pick below the cap, main red, did not take the fix card ahead of #7 (exit $RC): $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $(cat "$T/$CASE/run.out")"
 }
