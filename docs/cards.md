@@ -135,7 +135,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
 - **Held**: a card that a Foreman session starts (a Foreman order, a release fix card) is held until you say yes. So are the parts of a held umbrella. `conveyor.sh control release <card id>`
   releases it, and the loop picks it in its turn.
 - **Depends on**: a line `Depends on: <card id>` in the text of the card holds it until the card of that id lands or is
-  already done on main. A line `Depends on: #<issue>` holds it as it holds an issue: until that issue is closed or its
+  already done on main. Once that card lands, release notes, pushes and issue closures cannot put the card back on hold.
+  A line `Depends on: #<issue>` holds it as it holds an issue: until that issue is closed or its
   card has landed, and until any open follow-ups of that issue land or close. If `#<issue>` was an earlier slice that
   a split of a grown change closed, the card also waits on that parent issue and on each replacement slice that took
   its files (including open replacements recovered from older handoffs) until each lands or closes. A `Depends on:` line

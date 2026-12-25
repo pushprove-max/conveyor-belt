@@ -539,7 +539,7 @@ def card_rows(lines):
     # tcqueue reads one row per card. Keep the picked entry and the filed chain across subsequent steps.
     rows = {}
     for r in lines:
-        if r.get("step") == "push":
+        if r.get("step") in ("push", "relnotes", "pushed", "issue"):
             continue
         row = rows.setdefault(r["card"], {"x": {}})
         if r.get("step") == "picked":
@@ -547,7 +547,9 @@ def card_rows(lines):
             row["x"]["entry"] = r.get("entry")
         if r.get("followups"):
             row["x"]["followups"] = r["followups"]
-        if r.get("step") != "filed":
+        if r.get("step") == "filed":
+            row.pop("filing", None)
+        else:
             row.update(r)
     return list(rows.values())
 

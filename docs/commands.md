@@ -93,7 +93,11 @@
 - Before it picks issues, the loop asks the builder's CLI whether an issue and a card on the belt change
   the same part of the same file. Claude Code chooses the model for `haiku`. The check records the model ID
   from the answer for pricing. Other CLIs use the builder's model. For Antigravity, the check uses the low
-  effort variant if Antigravity lists it. The first check of a turn covers every free slot: it asks about the queued issues
+  effort variant if Antigravity lists it. When all slots are full, the loop checks the next opening in advance.
+  It adds no wait or comment until a slot opens. It checks again if the queue, card texts, control record or
+  check changes, if another card starts, or if a card lands with changes to a file the next card names.
+  The picked line records `overlapAhead` as `used` or gives the reason the loop did not use the answer.
+  The first check of a turn covers every free slot: it asks about the queued issues
   that the free slots can take, in queue order, against the cards on the belt and against the issues before them in
   that list. A card with no GitHub issue can take a lane and make another issue eligible. After the turn starts such a
   card or the last issue that the check looked at, the turn continues if a slot is still free (for example, when

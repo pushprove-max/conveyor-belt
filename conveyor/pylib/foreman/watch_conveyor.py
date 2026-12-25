@@ -73,7 +73,8 @@ snapshot, its reported problems stay reported. A watcher whose waiter's session'
 watcher finds the same problems new.
 A card blocked for two polls or more that no session has got yet (unreported(), below) is named again, on `foreman
 status` and in the next wake: "not yet reported: blocked #N (card <id>)" (a card with no issue: its name and id, who).
-A card that only moves on the belt (build to review, review to tests) needs no one and wakes nothing.
+A card that only moves on the belt (build to review, review to tests) wakes nothing. The second and fourth NO-GO
+reviews with findings that hold the work wake once each (snapshot belt.reviewRounds, including retries).
 Each poll writes one line to conveyor-polls.log in the Foreman's folder: its start, end, time taken, each record's
 outcome and read, and whether it woke (main()).
 --status prints the records' state for the Foreman to read, and reports nothing as seen (status()).

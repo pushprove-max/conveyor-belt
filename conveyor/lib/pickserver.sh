@@ -60,7 +60,7 @@ pickentries() { # Read parent and remote dependencies before taking the records 
   [ -e "$TACARDS" ] || return 0
   have=$(stdb ask issue cards 0 && echo && pickended) && pickentries=$(jq -ce ".cards | arrays | $PICKENTRIES" "$TACARDS") &&
     pickentries=$(tcparents "$pickentries" "$1" "$have") || return 1
-  tcparentskeep "$pickentries"
+  [ -n "${preview:-}" ] || tcparentskeep "$pickentries"
   pickfarrows=$(tcfar "$pickentries" "$have") || return 1
 }
 pickbacks() {

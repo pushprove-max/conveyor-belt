@@ -139,6 +139,7 @@ PROBLEM = (
     ("blockpause:3 cards blocked\t", snap({"blockPause": "3 cards blocked"})),
     ("cycle:1-2\t", snap({"cycles": [[1, 2]]})),
     ("longwait:c1\twaiting", snap({"longWait": [dict(CARD, step="waiting", waitedMin=31, waitedOn=[{"card": "c2", "issue": 2}])]})),
+    ("rounds:c1\tNO-GO", snap(belt=[dict(CARD, reviewRounds={"count": 2, "since": T, "last": ["[P1] a:1 Lost."]})])),
     (f"wait:c1:{T}:12\t", snap({"waitingOnCard": [dict(CARD, waitsOn={"card": "c2"})]})),
     ("tests:7\t", snap(mainTest={"issue": 7, "cases": ["a"]})),
     ("engines:abc\t", snap(needsYou={"engine": {"commit": "abc", "reason": "r"}})),

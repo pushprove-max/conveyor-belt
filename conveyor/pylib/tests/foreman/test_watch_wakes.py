@@ -56,6 +56,95 @@ class Watcher(unittest.TestCase):
             fh.write(text)
 
 
+class ReviewRounds(Watcher):
+    def setUp(self):
+        super().setUp()
+        R.RECS = [("alpha", "ssh://example.com/project")]
+        self.fx = importlib.import_module("pylib.tests.snapfix")
+        self.rowsio = importlib.import_module("pylib.snapshot.rowsio")
+        self.snapshot = importlib.import_module("pylib.snapshot.snapmain")
+        self.first = self.fx.ln("review", "09:00:00", result="NO-GO", tail="[P2] a:1 First.")
+        self.old = [self.first, self.fx.ln("blocked", "09:30:00", result="blocked", reason="limit", retriedAt="2026-11-10T09:55:00Z")]
+        self.last = self.fx.ln("review", "11:59:00", result="NO-GO",
+                               tail="[P1] a.sh:3 The guard `if ! grep -q x f` accepts ``a. `b` ? c`` in error. It must refuse. Proof: run x.\n"
+                                    "[P0] c:3 Missing lock Proof: details\n[P3] d:4 Style.")
+
+    def poll(self, reviews, old=(), issue=12, entry=None, stale=False):
+        fx = self.fx
+        i = fx.inputs([], [])
+        i["hs"].update(loop=True, gh=True, blocked=[], waiting=[], stuck=[], before=[])
+
+        def rows(card, start, log, key):
+            lines = [fx.ln("picked", start, result="ok", **({"entry": key} if key else {})), *log]
+            return self.rowsio.rows([json.dumps(dict(v, card=card, issue=issue)) for v in lines],
+                                    dict(i, nodeps="", shut=i["shuts"]))
+
+        active = rows("c2", "10:00:00" if old else "08:50:00", reviews, entry)
+        retry = rows("c1", "08:50:00", old, "item" if entry else None) if old else []
+        cards = self.rowsio.withlive(active, retry, {}, {}, {}, {}, {}, {})
+        metrics = importlib.import_module("pylib.snapshot.metrics")
+        i["all"] = metrics.cardruns(cards, fx.NOW, [], i["every"], i["yes"])
+        snap = self.snapshot.out(i)
+        snap["recordsNewer"] = stale
+
+        def ask(repo, main, command, *args, **kwargs):
+            self.assertEqual(command, "snapshot")
+            return 0, json.dumps(snap)
+
+        with mock.patch.object(R, "KINDS", f"{CODE}/../.claude/scripts/dashboard_needs.json"), \
+                mock.patch.object(R, "PROBLEMS", watch_jq.problems()), mock.patch.object(R, "ask", ask), \
+                mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(common, "pending_put", return_value=True) as put:
+            W.Poll(fx.NOW).run()
+        return [call.args[0] for call in put.call_args_list]
+
+    def test_second_and_fourth_wake_once(self):
+        # Movement alone must stay quiet, but a repeated NO-GO used to go unnoticed for hours.
+        reviews = [self.first]
+        self.assertEqual(self.poll(reviews), [])
+        reviews.append(self.last)
+        wake, = self.poll(reviews)
+        # A stop inside code used to cut off the claim. An inline proof must still stay out.
+        self.assertIn("#12 (card c2): 2 reviews with NO-GO in 3 h 10 min; the last: "
+                      "[P1] a.sh:3 The guard `if ! grep -q x f` accepts ``a. `b` ? c`` in error.; [P0] c:3 Missing lock", wake)
+        self.assertNotIn("Proof:", wake)
+        self.assertNotIn("[P3]", wake)
+        self.assertIn("alpha/rounds:c2", common_wake.lines_of(R.SEEN))
+        self.assertEqual(self.poll(reviews), [])
+        reviews.append(self.last)
+        self.assertEqual(self.poll(reviews), [])
+        reviews.append(self.last)
+        wake, = self.poll(reviews)
+        self.assertIn("4 reviews with NO-GO", wake)
+        self.assertEqual(self.poll(reviews), [])
+
+    def test_stale_snapshot_neither_wakes_nor_forgets_a_wake(self):
+        # A stale belt may still show a card that has ended, or lack its latest review.
+        reviews = [self.first, self.last]
+        self.assertEqual(self.poll(reviews, stale=True), [])
+        self.assertEqual(len(self.poll(reviews)), 1)
+        self.assertEqual(self.poll([self.first], stale=True), [])
+        self.assertEqual(self.poll(reviews), [])
+
+    def test_block_and_retry_keep_the_first_review_and_pick(self):
+        # A stop for money must not reset either the count or the clock.
+        wake, = self.poll([self.last], self.old)
+        self.assertIn("#12 (card c2): 2 reviews with NO-GO in 3 h 10 min", wake)
+
+    def test_entries_without_issues_do_not_share_reviews(self):
+        # Grouping on issue zero would count a different entry's block.
+        self.assertEqual(self.poll([self.last], self.old, 0, "other"), [])
+        wake, = self.poll([self.last], self.old, 0, "item")
+        self.assertIn("2 reviews with NO-GO in 3 h 10 min", wake)
+
+    def test_only_holding_findings_count(self):
+        # A severity alone misses cleanup identified by the judge or a leading tag.
+        cleanup = "[P2] b:2 Unused."
+        self.assertEqual(self.poll([self.first, dict(self.last, tail="[P3] a:1 Style."),
+                                    dict(self.last, tail="[P2][cleanup] a:1 Unused."),
+                                    dict(self.last, tail=cleanup, judge={"accepted": [{"finding": cleanup, "effect": "cleanup"}]})]), [])
+
+
 class PollLog(Watcher):
     def test_waiter_stop_cannot_lose_a_published_key(self):
         """A waiter can stop the watcher as soon as the wake appears, making the next poll repeat it."""

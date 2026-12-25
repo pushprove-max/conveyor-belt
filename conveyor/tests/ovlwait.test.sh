@@ -74,6 +74,33 @@ ovlwaitpick() { # <covering card's last step>
     [ "$started" = 1 ] && brief cQ "$(testcardissue cQ)" build'
 }
 
+# A non-engine landing moves RAN, but the model's explicit OUTCOME none still clears cQ.
+t_ovlaheadoutcome() {
+  local id=c20261101T000000-p-0
+  setup '[]'
+  cardrecline "$id" 0 picked 2026-11-01T00:00:00Z '{"title":"Cover","noIssue":"Card"}'
+  ppcards <<<"cQ 2026-11-01T00:00:01Z"
+  export CONVEYOR_OVERLAP_CMD='cat >/dev/null; echo asked >> "$STUB/calls"; echo NONE; echo cQ OUTCOME none: distinct'
+  fx_in 'cd "$R" || exit 1
+    declare -A mine=() ranon=()
+    cardrun() { :; }
+    RAN=$(git rev-parse HEAD^) || exit 1
+    OWN=$RAN
+    ovlfile=$STUB/early
+    asking=1 urgent= red= building=1 cap=1 left=-1 pct= running=1 serve=1 pusher= started=0
+    ctl=$(ctl) issues=$(asked) waits= picked=
+    ovlahead "$issues" "$ctl" || exit 1
+    sha=$(git rev-parse HEAD) && samecode "$R" "$sha" || exit 1
+    cardrecline "'"$id"'" 0 landed 2026-11-01T00:05:00Z "{\"sha\":\"$sha\",\"product\":false}"
+    building=0 running=0
+    turnpick; wait
+    [ "$started" = 1 ]'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/calls")" = asked ] &&
+    jq -es 'any(.entry == "cQ" and .overlapAhead == "used")' "$ST/cards.jsonl" >/dev/null &&
+    jq -e '.verdicts[0].verdict == "none"' "$ST/overlap.jsonl" >/dev/null ||
+    fail "cQ lost its early OUTCOME none after a non-engine landing: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl" "$ST/overlap.jsonl")"
+}
+
 # After a DEPENDS wait the brief must carry the fresh judgement of the landed work.
 t_ovlwaitbrief() {
   local id=c20261101T000000-p-0

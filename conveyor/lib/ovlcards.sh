@@ -113,7 +113,8 @@ ovlhistory() { # <live card records> <q json> <belt json> <qc json> <bc json> <o
 ovlprompt() { # <q> <b> <open issues> <qc> <bc> <hist> <parents>
   printf '%s\n\n' "$OVERLAP"
   jq -r --argjson q "$1" --argjson b "$2" --argjson qc "$4" --argjson bc "$5" --argjson hist "$6" --argjson parents "$7" \
-    --slurpfile r <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') '
+    --slurpfile r <(if [ -n "${pickentries:-}" ]; then printf '%s\n' "$pickentries"
+      else jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]'; fi) '
     def name: if $parents[.] then "\(.) (part of \($parents[.]))" else . end;
     def showc($id): "\($id | name) \(.title // "")\n\((.body // "")[0:4000])\n";
     def show: showc("#\(.number)");

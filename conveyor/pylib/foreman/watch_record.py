@@ -218,8 +218,14 @@ def keepkeys(rec, hist=True):
     keep += [f"fuchanged:{re.escape(x['card'])}:" for x in cs if isinstance(x, dict) and isinstance(x.get("card"), str)
              and x["card"] != ""] if isinstance(cs, list) else []
     bl = v.get("belt")
-    keep += [f"longwait:{re.escape(x['card'])}$" for x in bl if isinstance(x, dict) and x.get("landed") is not True
-             and isinstance(x.get("card"), str) and x["card"] != ""] if isinstance(bl, list) else []
+    # A stale poll can miss a threshold or return the second review again after the fourth.
+    if v.get("recordsNewer") is True or not isinstance(bl, list):
+        keep.append("rounds:")
+    if isinstance(bl, list):
+        for x in bl:
+            if isinstance(x, dict) and x.get("landed") is not True and isinstance(x.get("card"), str) and x["card"]:
+                card = re.escape(x["card"])
+                keep.extend([f"longwait:{card}$", f"rounds:{card}(:4)?$"])
     return "|".join(keep + ([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
                     + (["benefit:"] if v.get("open") is None else [])
                     + (["idle"] if v.get("controlNewer") is True and v.get("belt") == [] else []))
